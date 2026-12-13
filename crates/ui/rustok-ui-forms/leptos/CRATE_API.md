@@ -29,9 +29,9 @@
 - `FormHiddenInput`: Hidden input control.
 - `FormTextarea`: Multi-line text input control.
 - `FormSelect`: Accessible dropdown select control.
-- `FormCheckbox`: Accessible checkbox control.
-- `FormSwitch`: Accessible toggle switch control.
-- `FormRadioGroup`: Accessible radio group control.
+- `FormCheckbox`: Native checkbox with optional submitted value; unchecked controls are omitted from native form data.
+- `FormSwitch`: Native checkbox with switch semantics, optional submitted value and required validation.
+- `FormRadioGroup`: Native radio group with field-scoped option IDs, accessible group name and required validation.
 - `FormFileInput`: Browser-safe file input control.
 - `SubmitButton`: Lifecycle-aware submit button with spinner and double-submit guard.
 - `ResetButton`: Dispatches native reset to `Form.on_reset` by default; a supplied button-local callback opts into a separate button action. Interactive reset clears errors and dirty state before the callback and cannot unlock an in-flight submission.

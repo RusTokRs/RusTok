@@ -8,7 +8,12 @@
 use dioxus::prelude::*;
 use rustok_ui_forms::FieldOption;
 
-use crate::context::FieldContext;
+use crate::context::{FieldContext, FormContext};
+
+fn control_disabled(disabled: bool, field: Option<&FieldContext>) -> bool {
+    let form = try_use_context::<FormContext>();
+    disabled || field.is_some_and(|f| f.is_submitting()) || form.is_some_and(|f| f.is_submitting())
+}
 
 // ─── FormInput ─────────────────────────────────────────────────────────────
 
@@ -88,8 +93,7 @@ pub fn FormInput(
 
     let field_name = field.as_ref().map(|f| f.name.clone());
     let field_id = field.as_ref().map(|f| f.id.clone());
-    let is_submitting = field.as_ref().map(|f| f.is_submitting()).unwrap_or(false);
-    let is_disabled = disabled || is_submitting;
+    let is_disabled = control_disabled(disabled, field.as_ref());
     let is_invalid = field.as_ref().map(|f| f.is_invalid()).unwrap_or(false);
 
     let name_attr = name.or(field_name);
@@ -222,6 +226,8 @@ pub fn FormPasswordInput(
     class: Option<String>,
 ) -> Element {
     let mut show_password = use_signal(|| false);
+    let field = try_use_context::<FieldContext>();
+    let is_disabled = control_disabled(disabled, field.as_ref());
 
     let input_type = if *show_password.read() {
         "text"
@@ -253,10 +259,11 @@ pub fn FormPasswordInput(
             }
             button {
                 r#type: "button",
-                tabindex: "-1",
+                disabled: is_disabled,
                 aria_label: if *show_password.read() { "Hide password" } else { "Show password" },
-                class: "absolute right-2.5 p-1 text-muted-foreground hover:text-foreground transition rounded",
+                class: "absolute right-2.5 p-1 text-muted-foreground hover:text-foreground transition rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50",
                 onclick: move |_| {
+                    if is_disabled { return; }
                     let cur = *show_password.read();
                     show_password.set(!cur);
                 },
@@ -525,8 +532,7 @@ pub fn FormTextarea(
 
     let field_name = field.as_ref().map(|f| f.name.clone());
     let field_id = field.as_ref().map(|f| f.id.clone());
-    let is_submitting = field.as_ref().map(|f| f.is_submitting()).unwrap_or(false);
-    let is_disabled = disabled || is_submitting;
+    let is_disabled = control_disabled(disabled, field.as_ref());
     let is_invalid = field.as_ref().map(|f| f.is_invalid()).unwrap_or(false);
 
     let name_attr = name.or(field_name);
@@ -628,8 +634,7 @@ pub fn FormSelect(
 
     let field_name = field.as_ref().map(|f| f.name.clone());
     let field_id = field.as_ref().map(|f| f.id.clone());
-    let is_submitting = field.as_ref().map(|f| f.is_submitting()).unwrap_or(false);
-    let is_disabled = disabled || is_submitting;
+    let is_disabled = control_disabled(disabled, field.as_ref());
     let is_invalid = field.as_ref().map(|f| f.is_invalid()).unwrap_or(false);
 
     let name_attr = name.or(field_name);
@@ -677,7 +682,6 @@ pub fn FormSelect(
                 if let Some(ref ph) = placeholder {
                     option {
                         value: "",
-                        disabled: true,
                         selected: value.is_empty(),
                         "{ph}"
                     }
@@ -714,6 +718,9 @@ pub fn FormSelect(
 pub fn FormCheckbox(
     /// Checked state.
     checked: bool,
+    /// Submitted HTML value when checked. Defaults to the native "on" value.
+    #[props(default)]
+    value: Option<String>,
     /// Callback on change.
     #[props(default)]
     on_change: Option<EventHandler<bool>>,
@@ -743,8 +750,7 @@ pub fn FormCheckbox(
 
     let field_name = field.as_ref().map(|f| f.name.clone());
     let field_id = field.as_ref().map(|f| f.id.clone());
-    let is_submitting = field.as_ref().map(|f| f.is_submitting()).unwrap_or(false);
-    let is_disabled = disabled || is_submitting;
+    let is_disabled = control_disabled(disabled, field.as_ref());
     let is_invalid = field.as_ref().map(|f| f.is_invalid()).unwrap_or(false);
 
     let name_attr = name.or(field_name);
@@ -772,6 +778,7 @@ pub fn FormCheckbox(
                 id: checkbox_id.as_deref(),
                 r#type: "checkbox",
                 name: name_attr,
+                value: value,
                 checked: checked,
                 disabled: is_disabled,
                 required: required,
@@ -779,12 +786,12 @@ pub fn FormCheckbox(
                 aria_describedby: message_id.clone(),
                 aria_errormessage: message_id,
                 class: "mt-0.5 h-4 w-4 rounded border {border_color} text-primary focus:ring-1 focus:ring-offset-0 disabled:opacity-50 transition cursor-pointer",
-                onchange: move |_| {
+                onchange: move |ev| {
                     if let Some(ref f) = field {
                         f.mark_dirty();
                     }
                     if let Some(ref cb) = on_change {
-                        cb.call(!checked);
+                        cb.call(ev.checked());
                     }
                 }
             }
@@ -811,6 +818,9 @@ pub fn FormCheckbox(
 pub fn FormSwitch(
     /// Checked (active) state.
     checked: bool,
+    /// Submitted HTML value when checked. Defaults to the native "on" value.
+    #[props(default)]
+    value: Option<String>,
     /// Callback on toggle.
     #[props(default)]
     on_change: Option<EventHandler<bool>>,
@@ -829,6 +839,9 @@ pub fn FormSwitch(
     /// Disabled state.
     #[props(default = false)]
     disabled: bool,
+    /// Required attribute.
+    #[props(default = false)]
+    required: bool,
     /// Extra CSS classes.
     #[props(default)]
     class: Option<String>,
@@ -837,52 +850,51 @@ pub fn FormSwitch(
 
     let field_name = field.as_ref().map(|f| f.name.clone());
     let field_id = field.as_ref().map(|f| f.id.clone());
-    let is_submitting = field.as_ref().map(|f| f.is_submitting()).unwrap_or(false);
-    let is_disabled = disabled || is_submitting;
+    let is_disabled = control_disabled(disabled, field.as_ref());
 
+    let is_invalid = field.as_ref().is_some_and(|f| f.is_invalid());
     let name_attr = name.or(field_name);
-    let switch_id = id.or(field_id).or_else(|| name_attr.clone());
-
-    let track_bg = if checked { "bg-primary" } else { "bg-muted" };
-    let thumb_translate = if checked {
-        "translate-x-4"
-    } else {
-        "translate-x-0"
-    };
+    let switch_id = id.or(field_id.clone()).or_else(|| name_attr.clone());
+    let aria_desc = field_id.or_else(|| switch_id.clone()).map(|id| {
+        if is_invalid { format!("{id}-message") } else { format!("{id}-description") }
+    });
     let custom_class = class.unwrap_or_default();
 
     rsx! {
-        div {
-            class: "flex items-start gap-3 {custom_class}",
-            button {
-                id: switch_id.as_deref(),
-                r#type: "button",
+        label {
+            class: "inline-flex items-center gap-2.5 cursor-pointer select-none {custom_class}",
+            input {
+                id: switch_id,
+                r#type: "checkbox",
                 role: "switch",
-                "aria-checked": if checked { "true" } else { "false" },
+                name: name_attr,
+                value: value,
+                checked: checked,
+                required: required,
                 disabled: is_disabled,
-                class: "relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent {track_bg} transition-colors duration-200 ease-in-out focus:outline-none focus:ring-1 focus:ring-primary/30 disabled:cursor-not-allowed disabled:opacity-50",
-                onclick: move |_| {
+                "aria-invalid": if is_invalid { "true" } else { "false" },
+                aria_describedby: aria_desc,
+                class: "peer sr-only",
+                onchange: move |ev| {
                     if let Some(ref f) = field {
                         f.mark_dirty();
                     }
-                    if let Some(ref cb) = on_change {
-                        cb.call(!checked);
+                    if let Some(cb) = on_change {
+                        cb.call(ev.checked());
                     }
-                },
-                span {
-                    class: "pointer-events-none inline-block h-4 w-4 transform rounded-full bg-background shadow-lg ring-0 transition duration-200 ease-in-out {thumb_translate}"
                 }
             }
-            if label.is_some() || description.is_some() {
-                label {
-                    r#for: switch_id.as_deref(),
-                    class: "text-xs font-medium text-foreground cursor-pointer select-none leading-relaxed",
-                    if let Some(ref l) = label {
-                        span { "{l}" }
-                    }
-                    if let Some(ref d) = description {
-                        p { class: "text-muted-foreground text-xs font-normal mt-0.5", "{d}" }
-                    }
+            span {
+                "aria-hidden": "true",
+                class: "relative inline-flex h-6 w-11 shrink-0 items-center rounded-full bg-muted border-2 border-transparent transition-colors peer-checked:bg-primary peer-focus-visible:ring-2 peer-focus-visible:ring-primary peer-disabled:opacity-50 peer-disabled:cursor-not-allowed after:content-[''] after:h-4 after:w-4 after:rounded-full after:bg-background after:shadow-sm after:transition-transform peer-checked:after:translate-x-5",
+            }
+            span {
+                class: "flex flex-col",
+                if let Some(ref l) = label {
+                    span { class: "text-xs font-medium text-foreground", "{l}" }
+                }
+                if let Some(ref desc) = description {
+                    span { class: "text-muted-foreground text-xs", "{desc}" }
                 }
             }
         }
@@ -904,12 +916,21 @@ pub fn FormRadioGroup(
     /// Field name. Defaults to enclosing `FormField` name if omitted.
     #[props(default)]
     name: Option<String>,
+    /// Group HTML ID prefix. Defaults to the enclosing field ID.
+    #[props(default)]
+    id: Option<String>,
+    /// Accessible group name (otherwise uses the enclosing FormLabel or group name).
+    #[props(default)]
+    aria_label: Option<String>,
     /// Layout orientation (horizontal if true, vertical if false). Defaults to false.
     #[props(default = false)]
     horizontal: bool,
     /// Disabled state.
     #[props(default = false)]
     disabled: bool,
+    /// Required attribute.
+    #[props(default = false)]
+    required: bool,
     /// Extra CSS classes.
     #[props(default)]
     class: Option<String>,
@@ -917,12 +938,23 @@ pub fn FormRadioGroup(
     let field = try_use_context::<FieldContext>();
 
     let field_name = field.as_ref().map(|f| f.name.clone());
-    let is_submitting = field.as_ref().map(|f| f.is_submitting()).unwrap_or(false);
-    let is_disabled = disabled || is_submitting;
+    let is_disabled = control_disabled(disabled, field.as_ref());
 
     let name_attr = name
         .or(field_name)
         .unwrap_or_else(|| "radio_group".to_string());
+
+    let field_id = field.as_ref().map(|f| f.id.clone());
+    let group_id = id.or_else(|| field_id.clone()).unwrap_or_else(|| name_attr.clone());
+    let group_labelledby = if aria_label.is_none() {
+        field_id.as_ref().map(|id| format!("{id}-label"))
+    } else {
+        None
+    };
+    let aria_label = aria_label.or_else(|| field_id.is_none().then(|| name_attr.clone()));
+    let is_invalid = field.as_ref().is_some_and(|f| f.is_invalid());
+    let desc_id = field_id.unwrap_or_else(|| group_id.clone());
+    let aria_desc = if is_invalid { format!("{desc_id}-message") } else { format!("{desc_id}-description") };
 
     let layout_class = if horizontal {
         "flex flex-wrap gap-4"
@@ -934,13 +966,18 @@ pub fn FormRadioGroup(
     rsx! {
         div {
             role: "radiogroup",
+            aria_label: aria_label,
+            aria_labelledby: group_labelledby,
+            "aria-required": if required { "true" } else { "false" },
+            "aria-invalid": if is_invalid { "true" } else { "false" },
+            aria_describedby: aria_desc,
             class: "{layout_class} {custom_class}",
-            for opt in options {
+            for (index, opt) in options.into_iter().enumerate() {
                 {
                     let opt_val = opt.value.clone();
                     let is_checked = opt_val == value;
                     let opt_disabled = is_disabled || opt.disabled;
-                    let item_id = format!("{name_attr}-{opt_val}");
+                    let item_id = if index == 0 { group_id.clone() } else { format!("{group_id}-option-{index}") };
                     let field_opt = field.clone();
                     let on_change_opt = on_change;
                     let name_attr_item = name_attr.clone();
@@ -955,6 +992,8 @@ pub fn FormRadioGroup(
                                 value: "{opt_val}",
                                 checked: is_checked,
                                 disabled: opt_disabled,
+                                required: required,
+                                "aria-invalid": if is_invalid { "true" } else { "false" },
                                 class: "h-3.5 w-3.5 border-border text-primary focus:ring-primary/20 disabled:opacity-50 cursor-pointer",
                                 onchange: move |_| {
                                     if let Some(ref f) = field_opt {
@@ -1012,8 +1051,7 @@ pub fn FormFileInput(
 
     let field_name = field.as_ref().map(|f| f.name.clone());
     let field_id = field.as_ref().map(|f| f.id.clone());
-    let is_submitting = field.as_ref().map(|f| f.is_submitting()).unwrap_or(false);
-    let is_disabled = disabled || is_submitting;
+    let is_disabled = control_disabled(disabled, field.as_ref());
     let is_invalid = field.as_ref().map(|f| f.is_invalid()).unwrap_or(false);
 
     let name_attr = name.or(field_name);
@@ -1092,8 +1130,7 @@ pub fn FormColorInput(
 
     let field_name = field.as_ref().map(|f| f.name.clone());
     let field_id = field.as_ref().map(|f| f.id.clone());
-    let is_submitting = field.as_ref().map(|f| f.is_submitting()).unwrap_or(false);
-    let is_disabled = disabled || is_submitting;
+    let is_disabled = control_disabled(disabled, field.as_ref());
 
     let name_attr = name.or(field_name);
     let input_id = id.or(field_id).or_else(|| name_attr.clone());
@@ -1168,8 +1205,7 @@ pub fn FormRangeInput(
 
     let field_name = field.as_ref().map(|f| f.name.clone());
     let field_id = field.as_ref().map(|f| f.id.clone());
-    let is_submitting = field.as_ref().map(|f| f.is_submitting()).unwrap_or(false);
-    let is_disabled = disabled || is_submitting;
+    let is_disabled = control_disabled(disabled, field.as_ref());
 
     let name_attr = name.or(field_name);
     let input_id = id.or(field_id).or_else(|| name_attr.clone());
@@ -1240,8 +1276,7 @@ pub fn FormOtpInput(
 
     let field_name = field.as_ref().map(|f| f.name.clone());
     let field_id = field.as_ref().map(|f| f.id.clone());
-    let is_submitting = field.as_ref().map(|f| f.is_submitting()).unwrap_or(false);
-    let is_disabled = disabled || is_submitting;
+    let is_disabled = control_disabled(disabled, field.as_ref());
     let is_invalid = field.as_ref().map(|f| f.is_invalid()).unwrap_or(false);
 
     let name_attr = name.or(field_name);

@@ -40,6 +40,7 @@ fn DynamicMultiOption(
         FormCheckbox {
             id: Some(id),
             name: Some(name),
+            value: Some(option.value),
             label: Some(option.label),
             checked: checked,
             disabled: disabled || option.disabled,
@@ -63,7 +64,9 @@ fn DynamicFieldItem(
     mut values: Signal<HashMap<String, String>>,
     selections: Signal<HashMap<String, Vec<String>>>,
 ) -> Element {
+    let mut field = field;
     let name = field.name.clone();
+    if field.label.is_none() { field.label = Some(name.clone()); }
     let cur_val = values.read().get(&name).cloned().unwrap_or_default();
     let cur_bool = cur_val == "true" || cur_val == "1";
     let required = field.constraints.required;
@@ -191,6 +194,7 @@ fn DynamicFieldItem(
                     label: field.label.clone(),
                     description: field.description.clone(),
                     disabled: disabled,
+                    required: required,
                 }
             }
         }
@@ -204,6 +208,8 @@ fn DynamicFieldItem(
                         values.write().insert(name_change.clone(), v);
                     },
                     disabled: disabled,
+                    required: required,
+                    aria_label: field.label.clone().or_else(|| Some(name.clone())),
                 }
             }
         }

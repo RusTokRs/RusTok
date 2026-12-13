@@ -107,6 +107,7 @@ pub fn FormLabel(
 ) -> Element {
     let field = try_use_context::<FieldContext>();
     let for_attr = html_for.or_else(|| field.as_ref().map(|f| f.id.to_string()));
+    let label_id = field.as_ref().map(|f| format!("{}-label", f.id));
 
     let is_invalid = field.as_ref().map(|f| f.is_invalid()).unwrap_or(false);
     let base = "text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70";
@@ -118,6 +119,7 @@ pub fn FormLabel(
 
     rsx! {
         label {
+            id: label_id,
             r#for: for_attr,
             "data-slot": "form-label",
             class: "{label_class}",

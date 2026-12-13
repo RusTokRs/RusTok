@@ -111,6 +111,7 @@ pub fn FormLabel(
 ) -> impl IntoView {
     let field = use_context::<FieldContext>();
     let for_attr = html_for.or_else(|| field.as_ref().map(|f| f.id.clone()));
+    let label_id = field.as_ref().map(|f| format!("{}-label", f.id));
 
     let label_class = move || {
         let base = "text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70";
@@ -132,7 +133,7 @@ pub fn FormLabel(
     };
 
     view! {
-        <label for=for_attr data-slot="form-label" class=label_class>
+        <label id=label_id for=for_attr data-slot="form-label" class=label_class>
             {children()}
             {required.then(|| view! {
                 <span class="ml-1 text-destructive font-bold" aria-hidden="true">"*"</span>

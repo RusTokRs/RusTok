@@ -38,7 +38,7 @@ fn DynamicFieldItem(
     let is_boolean = matches!(field.kind, FieldKind::Checkbox | FieldKind::Switch);
     let is_multi = field.is_multiple_select();
     let required = field.constraints.required;
-    let label = field.label.clone();
+    let label = field.label.clone().or_else(|| Some(name.clone()));
     let description = if field.supports_dynamic_form() {
         field.description.clone()
     } else {
@@ -70,7 +70,9 @@ fn DynamicFieldControl(
     values: RwSignal<HashMap<String, String>>,
     selections: RwSignal<HashMap<String, Vec<String>>>,
 ) -> impl IntoView {
+    let mut field = field;
     let name = field.name.clone();
+    if field.label.is_none() { field.label = Some(name.clone()); }
     let name_for_val = name.clone();
     let value_sig =
         Signal::derive(move || values.with(|m| m.get(&name_for_val).cloned().unwrap_or_default()));
@@ -177,7 +179,7 @@ fn DynamicFieldControl(
                         let disabled = Signal::derive(move || option_disabled || disabled_sig.get());
                         let id = format!("{}-option-{}", group_name, index);
                         view! {
-                            <FormCheckbox id=id name=group_name.clone() label=option.label
+                            <FormCheckbox id=id name=group_name.clone() value=option.value label=option.label
                                 checked=checked on_change=on_change disabled=disabled />
                         }
                     }).collect_view()}
@@ -321,6 +323,7 @@ fn DynamicFieldControl(
             <FormRadioGroup
                 value=value_sig
                 options=field.options.clone()
+                aria_label=field.label.clone().unwrap_or_else(|| name.clone())
                 on_change=on_change_cb
                 disabled=disabled_sig
                 required=required

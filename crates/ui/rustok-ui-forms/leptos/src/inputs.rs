@@ -123,7 +123,7 @@ pub fn FormInput(
             .unwrap_or(false)
     });
 
-    let id_for_desc = input_id.clone();
+    let id_for_desc = field.as_ref().map(|f| f.id.clone()).or_else(|| input_id.clone());
     let aria_describedby_signal = move || {
         if let Some(ref explicit) = aria_describedby {
             return Some(explicit.clone());
@@ -137,7 +137,7 @@ pub fn FormInput(
         })
     };
 
-    let id_for_err = input_id.clone();
+    let id_for_err = field.as_ref().map(|f| f.id.clone()).or_else(|| input_id.clone());
     let aria_errormessage_signal = move || {
         if is_invalid.get() {
             id_for_err.as_ref().map(|n| format!("{n}-message"))
@@ -286,7 +286,7 @@ pub fn FormPasswordInput(
             .unwrap_or(false)
     });
 
-    let id_for_desc = input_id.clone();
+    let id_for_desc = field.as_ref().map(|f| f.id.clone()).or_else(|| input_id.clone());
     let aria_describedby_signal = move || {
         id_for_desc.as_ref().map(|n| {
             if is_invalid.get() {
@@ -321,7 +321,9 @@ pub fn FormPasswordInput(
     };
 
     let toggle_visibility = move |_| {
-        show_password.update(|v| *v = !*v);
+        if !is_disabled.get() {
+            show_password.update(|v| *v = !*v);
+        }
     };
 
     let input_class = move || {
@@ -359,10 +361,10 @@ pub fn FormPasswordInput(
             />
             <button
                 type="button"
-                tabindex="-1"
+                disabled=move || is_disabled.get()
                 on:click=toggle_visibility
                 aria-label=move || if show_password.get() { "Hide password" } else { "Show password" }
-                class="absolute right-2.5 p-1 text-muted-foreground hover:text-foreground transition rounded outline-none"
+                class="absolute right-2.5 p-1 text-muted-foreground hover:text-foreground transition rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50"
             >
                 {move || if show_password.get() {
                     view! {
@@ -666,7 +668,7 @@ pub fn FormTextarea(
             .unwrap_or(false)
     });
 
-    let id_for_desc = textarea_id.clone();
+    let id_for_desc = field.as_ref().map(|f| f.id.clone()).or_else(|| textarea_id.clone());
     let aria_describedby_signal = move || {
         if let Some(ref explicit) = aria_describedby {
             return Some(explicit.clone());
@@ -680,7 +682,7 @@ pub fn FormTextarea(
         })
     };
 
-    let id_for_err = textarea_id.clone();
+    let id_for_err = field.as_ref().map(|f| f.id.clone()).or_else(|| textarea_id.clone());
     let aria_errormessage_signal = move || {
         if is_invalid.get() {
             id_for_err.as_ref().map(|n| format!("{n}-message"))
@@ -809,7 +811,7 @@ pub fn FormSelect(
             .unwrap_or(false)
     });
 
-    let id_for_desc = select_id.clone();
+    let id_for_desc = field.as_ref().map(|f| f.id.clone()).or_else(|| select_id.clone());
     let aria_describedby_signal = move || {
         if let Some(ref explicit) = aria_describedby {
             return Some(explicit.clone());
@@ -904,6 +906,9 @@ pub fn FormCheckbox(
     /// Checked signal.
     #[prop(into)]
     checked: Signal<bool>,
+    /// Submitted HTML value when checked. Defaults to the native "on" value.
+    #[prop(optional, into)]
+    value: Option<String>,
     /// Callback on toggle.
     #[prop(optional, into)]
     on_change: Option<Callback<bool>>,
@@ -1001,6 +1006,7 @@ pub fn FormCheckbox(
                 id=input_id
                 type="checkbox"
                 name=name_attr
+                value=value
                 checked=move || checked.get()
                 prop:checked=move || checked.get()
                 on:change=on_change_handler
@@ -1027,13 +1033,16 @@ pub fn FormSwitch(
     /// Checked signal.
     #[prop(into)]
     checked: Signal<bool>,
+    /// Submitted HTML value when checked. Defaults to the native "on" value.
+    #[prop(optional, into)]
+    value: Option<String>,
     /// Callback on toggle.
     #[prop(optional, into)]
     on_change: Option<Callback<bool>>,
     /// Field name. Defaults to the enclosing `FormField` name if omitted.
     #[prop(optional, into)]
     name: Option<String>,
-    /// Switch button ID. Defaults to enclosing `FormField` ID if omitted.
+    /// Switch input ID. Defaults to enclosing `FormField` ID if omitted.
     #[prop(optional, into)]
     id: Option<String>,
     /// Label text rendered next to the switch.
@@ -1072,7 +1081,7 @@ pub fn FormSwitch(
             .unwrap_or(false)
     });
 
-    let id_for_desc = switch_id.clone();
+    let id_for_desc = field.as_ref().map(|f| f.id.clone()).or_else(|| switch_id.clone());
     let aria_describedby_signal = move || {
         id_for_desc.as_ref().map(|n| {
             if is_invalid.get() {
@@ -1083,62 +1092,44 @@ pub fn FormSwitch(
         })
     };
 
-    let field_for_dirty = field;
-    let on_toggle = move |_| {
+    let on_toggle = move |ev: Event| {
         if !is_disabled.get() {
-            let next = !checked.get();
-            if let Some(ref f) = field_for_dirty {
+            if let Some(ref f) = field {
                 f.mark_dirty();
             }
             if let Some(cb) = on_change {
-                cb.run(next);
+                cb.run(event_target_checked(&ev));
             }
         }
     };
 
-    let on_label_toggle = on_toggle.clone();
-
     view! {
-        <div class=format!("inline-flex items-start gap-2.5 {class}")>
-            <button
+        <label class=format!("inline-flex items-center gap-2.5 cursor-pointer select-none {class}")>
+            <input
                 id=switch_id
-                type="button"
+                type="checkbox"
                 role="switch"
                 name=name_attr
-                aria-checked=move || if checked.get() { "true" } else { "false" }
-                aria-required=if required { "true" } else { "false" }
+                value=value
+                checked=move || checked.get()
+                prop:checked=move || checked.get()
+                required=required
+                disabled=move || is_disabled.get()
                 aria-invalid=move || if is_invalid.get() { "true" } else { "false" }
                 aria-describedby=aria_describedby_signal
-                disabled=move || is_disabled.get()
-                on:click=on_toggle
-                class=move || {
-                    let base = "relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:cursor-not-allowed disabled:opacity-50";
-                    let state_color = if checked.get() {
-                        "bg-primary"
-                    } else if is_invalid.get() {
-                        "bg-destructive/30"
-                    } else {
-                        "bg-muted"
-                    };
-                    format!("{base} {state_color}")
-                }
-            >
-                <span
-                    class=move || {
-                        let base = "pointer-events-none inline-block h-3.5 w-3.5 transform rounded-full bg-background shadow-sm ring-0 transition duration-200 ease-in-out";
-                        if checked.get() {
-                            format!("{base} translate-x-4")
-                        } else {
-                            format!("{base} translate-x-0.5")
-                        }
-                    }
-                />
-            </button>
-            <div class="flex flex-col cursor-pointer select-none" on:click=on_label_toggle>
+                on:change=on_toggle
+                class="peer sr-only"
+            />
+            <span aria-hidden="true"
+                class="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full bg-muted border-2 border-transparent transition-colors peer-checked:bg-primary peer-focus-visible:ring-2 peer-focus-visible:ring-primary peer-disabled:opacity-50 peer-disabled:cursor-not-allowed after:content-[''] after:h-4 after:w-4 after:rounded-full after:bg-background after:shadow-sm after:transition-transform peer-checked:after:translate-x-5"
+                class:ring-1=move || is_invalid.get()
+                class:ring-destructive=move || is_invalid.get()
+            />
+            <span class="flex flex-col">
                 {label.map(|lbl| view! { <span class="text-xs font-medium text-foreground leading-none">{lbl}</span> })}
                 {description.map(|desc| view! { <span class="text-muted-foreground text-[11px] mt-0.5">{desc}</span> })}
-            </div>
-        </div>
+            </span>
+        </label>
     }
 }
 
@@ -1158,6 +1149,12 @@ pub fn FormRadioGroup(
     /// Radio group name. Defaults to the enclosing `FormField` name if omitted.
     #[prop(optional, into)]
     name: Option<String>,
+    /// Group HTML ID prefix. Defaults to the enclosing field ID.
+    #[prop(optional, into)]
+    id: Option<String>,
+    /// Accessible group name (otherwise uses the enclosing FormLabel or group name).
+    #[prop(optional, into)]
+    aria_label: Option<String>,
     /// Layout orientation: horizontal or vertical. Defaults to vertical.
     #[prop(optional)]
     horizontal: bool,
@@ -1187,7 +1184,15 @@ pub fn FormRadioGroup(
             .unwrap_or(false)
     });
 
-    let group_name_for_desc = group_name.clone();
+    let field_id = field.as_ref().map(|f| f.id.clone());
+    let group_id = id.or_else(|| field_id.clone()).unwrap_or_else(|| group_name.clone());
+    let group_labelledby = if aria_label.is_none() {
+        field_id.as_ref().map(|id| format!("{id}-label"))
+    } else {
+        None
+    };
+    let aria_label = aria_label.or_else(|| field_id.is_none().then(|| group_name.clone()));
+    let group_name_for_desc = field_id.unwrap_or_else(|| group_id.clone());
     let aria_describedby_signal = move || {
         if is_invalid.get() {
             Some(format!("{group_name_for_desc}-message"))
@@ -1207,14 +1212,17 @@ pub fn FormRadioGroup(
     view! {
         <div
             role="radiogroup"
+            aria-label=aria_label
+            aria-labelledby=group_labelledby
+            aria-required=if required { "true" } else { "false" }
             aria-invalid=move || if is_invalid.get() { "true" } else { "false" }
             aria-describedby=aria_describedby_signal
             class=format!("{layout_class} {class}")
         >
-            {options.into_iter().map(|opt| {
+            {options.into_iter().enumerate().map(|(index, opt)| {
                 let opt_val = opt.value.clone();
                 let opt_val_for_click = opt.value.clone();
-                let opt_id = format!("{}-{}", group_name, opt.value);
+                let opt_id = if index == 0 { group_id.clone() } else { format!("{group_id}-option-{index}") };
                 let is_checked = {
                     let opt_v = opt_val.clone();
                     let val = value;
@@ -1248,6 +1256,7 @@ pub fn FormRadioGroup(
                             checked=move || is_checked.get()
                             prop:checked=move || is_checked.get()
                             on:change=on_click
+                            aria-invalid=move || if is_invalid.get() { "true" } else { "false" }
                             required=required
                             disabled=move || is_disabled.get() || opt_disabled
                             class="w-4 h-4 border-border text-primary focus:ring-primary/20 accent-primary cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
@@ -1611,7 +1620,7 @@ pub fn FormFileInput(
             .unwrap_or(false)
     });
 
-    let id_for_desc = input_id.clone();
+    let id_for_desc = field.as_ref().map(|f| f.id.clone()).or_else(|| input_id.clone());
     let aria_describedby = move || {
         id_for_desc.as_ref().map(|n| {
             if is_invalid.get() {
@@ -1792,6 +1801,8 @@ mod tests {
         assert!(html.contains("type=\"password\""));
         assert!(html.contains("id=\"password\""));
         assert!(html.contains("aria-label=\"Show password\""));
+        assert!(!html.contains("tabindex=\"-1\""));
+        assert!(!html.contains("secret"));
     }
 
     #[test]
@@ -1890,8 +1901,26 @@ mod tests {
         assert!(html.contains("I agree to terms"));
 
         assert!(html.contains("role=\"switch\""));
-        assert!(html.contains("aria-checked=\"true\""));
+        assert!(html.contains("name=\"notifications\""));
+        assert!(!html.contains("type=\"button\""));
         assert!(html.contains("Enable notifications"));
+    }
+
+    #[test]
+    fn native_document_boolean_controls_submit_explicit_values() {
+        use crate::{DocumentForm, DocumentFormMethod};
+        let owner = Owner::new();
+        let html = owner.with(|| view! {
+            <DocumentForm method=DocumentFormMethod::Get action="/search">
+                <FormCheckbox name="tags" value="rust" checked=Signal::derive(|| true) label="Rust" />
+                <FormSwitch name="enabled" value="true" checked=Signal::derive(|| true) required=true label="Enabled" />
+            </DocumentForm>
+        }.to_html());
+        assert!(html.contains("value=\"rust\""));
+        assert!(html.contains("value=\"true\""));
+        assert!(html.contains("role=\"switch\""));
+        assert!(html.contains("required"));
+        assert_eq!(html.matches("type=\"checkbox\"").count(), 2);
     }
 
     #[test]
@@ -1920,7 +1949,7 @@ mod tests {
 
         assert!(html.contains("role=\"radiogroup\""));
         assert!(html.contains("name=\"theme\""));
-        assert!(html.contains("id=\"theme-dark\""));
+        assert!(html.contains("id=\"theme-option-1\""));
         assert!(html.contains("value=\"dark\" checked"));
         assert!(html.contains("Dark"));
     }

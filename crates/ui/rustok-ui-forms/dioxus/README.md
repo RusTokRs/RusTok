@@ -156,3 +156,15 @@ Dioxus `initial_values` and `initial_selections` are copied on mount, not contro
 Standalone `FormFileInput` forwards its native `FormEvent` via `on_change`; callers can use
 `event.files()` and must route uploads through the owning media/transport flow. This does not yet
 enable file fields in `DynamicForm`.
+
+## Native control semantics
+
+Checkboxes and switches use native checkbox inputs. The optional `value` prop supplies
+the checked submission value (HTML defaults to `on`); unchecked controls are omitted
+from native form data. Dynamic multi-select options use their actual option values.
+Switches support native required validation, and radio groups support native keyboard
+navigation and required validation. Supply a field-specific ID for repeated forms and
+an accessible group label (via `FormLabel` or `aria_label`); radio option IDs use the
+field ID and indexed suffixes. A password visibility button is keyboard reachable and
+disabled during submission, but changing visibility requires an interactive renderer.
+Browser-level keyboard and accessibility verification remains necessary.
