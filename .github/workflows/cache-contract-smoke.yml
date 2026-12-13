@@ -1,0 +1,85 @@
+name: Cache contract smoke
+
+on:
+  push:
+    branches: [ci/cache-contract-smoke-764aa7c]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  SQLX_OFFLINE: true
+
+jobs:
+  cache-contract:
+    name: Cache ports, Core and live Redis
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      RUSTOK_CACHE_REAL_REDIS_URL: redis://127.0.0.1:6379/
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Test the public port and local Core backend
+        run: |
+          cargo test --locked -p rustok-cache-ports
+          cargo test --locked -p rustok-core --test cache_atomic_backend_guard --test cache_resilience_contract
+      - name: Test the same block without cache and with memory cache
+        run: cargo test --locked -p rustok-cache --no-default-features --test optional_block_cache
+      - name: Test the block and atomic writes against real Redis
+        run: |
+          cargo test --locked -p rustok-cache --features redis-cache --test optional_block_cache --test atomic_cas -- --include-ignored --test-threads=1
+      - name: Compile a consumer outside the workspace
+        run: |
+          set -euo pipefail
+          probe="$(mktemp -d)"
+          trap 'rm -rf -- "$probe"' EXIT
+          mkdir -p "$probe/src"
+          cp Cargo.lock "$probe/Cargo.lock"
+          cat > "$probe/Cargo.toml" <<MANIFEST
+          [package]
+          name = "cache-port-consumer-smoke"
+          version = "0.0.0"
+          edition = "2024"
+          publish = false
+          [workspace]
+          [dependencies]
+          rustok-cache-ports = { path = "$GITHUB_WORKSPACE/crates/modules/rustok-cache/ports" }
+          MANIFEST
+          cat > "$probe/src/lib.rs" <<'RUST'
+          use rustok_cache_ports::{CacheBackend, CacheResult, CacheStats};
+
+          pub async fn read(cache: &dyn CacheBackend, key: &str) -> CacheResult<Option<Vec<u8>>> {
+              cache.get(key).await
+          }
+
+          pub fn stats(cache: &dyn CacheBackend) -> CacheStats {
+              cache.stats()
+          }
+          RUST
+          cargo check --offline --manifest-path "$probe/Cargo.toml"
+          graph="$(cargo tree --locked --offline --manifest-path "$probe/Cargo.toml" --edges normal --prefix none)"
+          printf '%s\n' "$graph"
+          if grep -Eq '^(rustok-core|rustok-cache|redis|sea-orm) v' <<< "$graph"; then
+            echo "The public port unexpectedly depends on its host or a storage implementation."
+            exit 1
+          fi
