@@ -8,7 +8,7 @@ pub struct Migration;
 
 // Shared by PostgreSQL and SQLite. COALESCE in each trigger makes NULL
 // comparisons deny, rather than accidentally admitting an invalid update.
-const TRANSITION: &str = r#"
+pub(super) const TRANSITION: &str = r#"
     (OLD.status IN ('pending', 'retryable_refusal')
         AND NEW.status = 'admitted'
         AND NEW.attempt = OLD.attempt + 1

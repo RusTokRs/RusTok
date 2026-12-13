@@ -1145,3 +1145,17 @@ The restart regression additionally seeds a due explicit refusal and an
 abandoned admitted attempt. The recovery pass increments only the due refusal's
 ordinal and quarantines the abandoned attempt without invoking SMTP. Candidate
 readiness and startup tolerate absent runtime extensions (unbound hosts).
+
+## Operator reconciliation (source only)
+
+An additive migration and Auth owner service record the operator UUID,
+external evidence UUID, decision and reconciliation time on the exact
+quarantined intent without replacing the original attempt or quarantine time.
+The initial supported policy is terminal-only: confirmed SMTP acceptance or
+proven nonacceptance after expiry and sender quiescence. No manual resend;
+new recovery requires a fresh ordinary authorized request. Evidence UUIDs
+reference externally maintained restricted evidence, not raw mail content.
+Identical repeat returns the retained receipt; stale/conflicting commands are
+refused. PostgreSQL/SQLite guards reject ordinary status reset, forged partial
+evidence and later evidence mutation. Retention must use the later of
+settlement and reconciliation timestamps. Source regressions unrun.

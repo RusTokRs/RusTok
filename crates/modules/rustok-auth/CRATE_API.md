@@ -180,3 +180,15 @@ The listener ACKs confirmed pending retry/in-flight observations and settled
 results; it must be installed together with the supervised owner recovery
 pass. Recovery does not depend on Outbox/Iggy failure counters or journal
 retention. Missing/unconfirmed state remains a delivery failure.
+
+### Offline recovery email reconciliation
+
+`reconcile_recovery_email_attempt` accepts one exact tenant/intent/ordinal,
+operator and external evidence UUIDs, and a typed SMTP decision. It terminalizes
+only quarantined work. No-acceptance closure requires expiry and an operator
+attestation that the prior sender is quiesced and evidence proves no SMTP
+acceptance. This is not a resend capability. Exact repeats return the retained
+receipt; different evidence or stale scope is refused. The original quarantine
+time and attempt are retained, and database guards make the evidence immutable.
+The caller is a trusted deployment operator adapter; UUIDs are attribution,
+not authentication. No raw provider transcript, recipient or token is accepted.

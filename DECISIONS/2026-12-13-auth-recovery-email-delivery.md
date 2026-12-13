@@ -210,3 +210,20 @@ source-authored; binding, real PostgreSQL query-plan/throughput and crash
 verification, canonical digest, retention and operator reconciliation remain
 cutover gates. The earlier relay-only retry assumption is superseded by this
 narrow refinement; existing production request paths are unchanged.
+
+### Terminal operator reconciliation refinement (2026-12-13)
+
+The initial operator contract deliberately permits terminal closure only,
+not manual resend. SMTP has no dependable remote attempt fence. A deployment-
+authorized operator must correlate restricted external evidence to the exact
+intent and ordinal, attest confirmed SMTP acceptance or confirmed nonacceptance
+and prior sender quiescence, and supply operator/evidence UUIDs. Nonacceptance
+closure additionally requires original expiry. An unresolved outcome remains
+quarantined. The evidence and original quarantine timestamp are retained on
+the owner row; exact replay returns the same receipt, no new dispatch is
+permitted. An ordinary fresh recovery request is required for a new intent.
+Operator UUID is attribution, not authentication; the deployment operator
+boundary must provide access control and preserve the referenced evidence.
+No raw SMTP response, recipient, URL or credential is stored. Retention must
+use the later reconciliation/settlement timestamp. Source implementation
+and regression authored; CLI composition and runtime verification pending.
