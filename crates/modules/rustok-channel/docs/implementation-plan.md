@@ -121,7 +121,14 @@ evidence before it can be called verified:
   to non-primary, and editing retains the stored flag. The card uses confirmed
   create/delete responses to keep its draft default current until the catalog
   reloads. Explicit primary promotion still uses the existing owner transaction.
-  Core regression authored; browser and Rust verification are pending.
+  The admin sends the observed target state and primary identity in both
+  transports. Under the lifecycle fence, stale edits and promotions fail
+  with a reloadable conflict before any write or generation advance. A
+  non-primary edit is not blocked by an unrelated primary change. Legacy
+  requests without the optional precondition retain their existing semantics.
+  Delete commands are unchanged; state comparisons do not detect identical
+  ABA. SQLite/PostgreSQL and wire regression sources authored; execution
+  and mounted browser verification are pending.
 - **A target conflict is classified from state, not from the driver message.**
   `classify_target_conflict` decides between a real duplicate
   (`uq_channel_targets_tenant_host` → `TargetAlreadyExists`) and a lost primary

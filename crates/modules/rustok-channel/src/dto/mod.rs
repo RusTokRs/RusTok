@@ -108,6 +108,40 @@ pub struct UpdateChannelTargetInput {
     pub settings: Option<Value>,
 }
 
+/// Exact target state observed by an editor before submitting a write.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TargetEditState {
+    pub id: Uuid,
+    pub target_type: String,
+    pub value: String,
+    pub is_primary: bool,
+    pub settings: Value,
+}
+
+/// A creation observes no edited target; an update must observe that target.
+/// Promotion additionally checks the observed primary identity (including none).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TargetWriteExpectation {
+    pub target: Option<TargetEditState>,
+    pub primary_id: Option<Uuid>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CreateChannelTargetRequest {
+    #[serde(flatten)]
+    pub input: CreateChannelTargetInput,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected: Option<TargetWriteExpectation>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UpdateChannelTargetRequest {
+    #[serde(flatten)]
+    pub input: UpdateChannelTargetInput,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected: Option<TargetWriteExpectation>,
+}
+
 /// Observed binding identity and state, compared under the owner write fence.
 /// Missing is create-only; Existing cannot recreate a deleted association.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

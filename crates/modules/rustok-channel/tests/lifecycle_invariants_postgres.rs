@@ -409,6 +409,37 @@ async fn verify_primary_target_write_order(db: &DatabaseConnection) -> TestResul
     assert!(detail.targets.iter().any(|target| target.id == previous.id
         && target.value == "renamed.example.test"
         && !target.is_primary));
+
+    // A stale editor of a non-primary target cannot replace the new primary.
+    use rustok_channel::{TargetEditState, TargetWriteExpectation, read_resolution_invalidation_generation};
+    let old = detail.targets.iter().find(|target| target.id == previous.id).unwrap();
+    let expected = TargetWriteExpectation {
+        target: Some(TargetEditState {
+            id: old.id,
+            target_type: old.target_type.clone(),
+            value: old.value.clone(),
+            is_primary: old.is_primary,
+            settings: old.settings.clone(),
+        }),
+        primary_id: Some(previous.id),
+    };
+    let generation = read_resolution_invalidation_generation(db).await?;
+    assert!(matches!(
+        service.update_target_checked(channel_id, old.id, UpdateChannelTargetInput {
+            target_type: old.target_type.clone(),
+            value: old.value.clone(),
+            is_primary: true,
+            settings: None,
+        }, Some(expected)).await,
+        Err(error) if error.is_stale_target_edit()
+    ));
+    assert!(matches!(
+        service.add_target_checked(channel_id, web_target("stale.example.test", true), Some(TargetWriteExpectation {
+            target: None, primary_id: Some(previous.id),
+        })).await,
+        Err(error) if error.is_stale_target_edit()
+    ));
+    assert_eq!(read_resolution_invalidation_generation(db).await?, generation);
     Ok(())
 }
 

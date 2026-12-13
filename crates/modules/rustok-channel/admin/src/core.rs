@@ -318,6 +318,31 @@ pub(crate) fn binding_form_key(
         .then(|| key.to_owned())
 }
 
+pub(crate) fn target_write_expectation(
+    editing: Option<&str>,
+    targets: &[crate::model::ChannelTargetRecord],
+) -> Option<crate::model::TargetWriteExpectation> {
+    use crate::model::{TargetEditState, TargetWriteExpectation};
+    let primary_id = match targets.iter().find(|row| row.is_primary) {
+        Some(row) => Some(uuid::Uuid::parse_str(&row.id).ok()?),
+        None => None,
+    };
+    let target = match editing {
+        Some(id) => {
+            let row = targets.iter().find(|row| row.id == id)?;
+            Some(TargetEditState {
+                id: uuid::Uuid::parse_str(&row.id).ok()?,
+                target_type: row.target_type.clone(),
+                value: row.value.clone(),
+                is_primary: row.is_primary,
+                settings: row.settings.clone(),
+            })
+        }
+        None => None,
+    };
+    Some(TargetWriteExpectation { target, primary_id })
+}
+
 /// Suggest a primary target only for the first attachment. Adding another
 /// surface must not implicitly replace the existing primary.
 pub(crate) fn new_target_defaults_to_primary(target_count: usize) -> bool {

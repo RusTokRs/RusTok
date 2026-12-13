@@ -274,6 +274,7 @@ pub(super) fn ChannelCard(
     let channel_id = channel.channel.id.clone();
     let channel_slug = channel.channel.slug.clone();
     let channel_targets = channel.targets.clone();
+    let target_snapshot = StoredValue::new(channel_targets.clone());
     let channel_module_bindings = channel.module_bindings.clone();
     let channel_oauth_bindings = channel.oauth_apps.clone();
     let module_binding_snapshot = StoredValue::new(channel_module_bindings.clone());
@@ -621,6 +622,23 @@ pub(super) fn ChannelCard(
     let create_target_locale = ui_locale.clone();
     let create_target = move |ev: SubmitEvent| {
         ev.prevent_default();
+        if busy.get_untracked() {
+            return;
+        }
+        let editing_target_id_value = editing_target_id.get_untracked();
+        let Some(expected) = crate::core::target_write_expectation(
+            editing_target_id_value.as_deref(),
+            &target_snapshot.get_value(),
+        ) else {
+            return;
+        };
+        let payload = CreateChannelTargetPayload {
+            target_type: target_type.get_untracked(),
+            value: target_value.get_untracked(),
+            is_primary: target_primary.get_untracked(),
+            settings: None,
+            expected: Some(expected),
+        };
         busy.set(true);
         set_feedback.set(None);
         set_error.set(None);
@@ -630,15 +648,8 @@ pub(super) fn ChannelCard(
             let tenant = tenant_for_target.clone();
             let channel_id = channel_id_for_target.clone();
             let channel_slug = channel_slug_for_target.clone();
-            let editing_target_id_value = editing_target_id.get_untracked();
             let ui_locale = create_target_locale.clone();
             async move {
-                let payload = CreateChannelTargetPayload {
-                    target_type: target_type.get_untracked(),
-                    value: target_value.get_untracked(),
-                    is_primary: target_primary.get_untracked(),
-                    settings: None,
-                };
                 let result = match editing_target_id_value.as_deref() {
                     Some(target_id) => {
                         transport::update_target(token, tenant, &channel_id, target_id, &payload)

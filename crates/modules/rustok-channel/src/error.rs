@@ -62,6 +62,17 @@ impl ChannelError {
         matches!(self, Self::Conflict(message) if message == Self::STALE_RULE_ORDER)
     }
 
+    const STALE_TARGET_EDIT: &str =
+        "The target or primary selection changed. Reload the channel before saving.";
+
+    pub fn stale_target_edit() -> Self {
+        Self::Conflict(Self::STALE_TARGET_EDIT.into())
+    }
+
+    pub fn is_stale_target_edit(&self) -> bool {
+        matches!(self, Self::Conflict(message) if message == Self::STALE_TARGET_EDIT)
+    }
+
     const STALE_BINDING_EDIT: &str =
         "The binding changed. Reload the channel before saving.";
 

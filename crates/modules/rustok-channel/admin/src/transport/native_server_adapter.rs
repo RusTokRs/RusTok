@@ -17,6 +17,22 @@ use crate::model::{
 };
 
 #[cfg(feature = "ssr")]
+fn map_target_expectation(
+    expected: crate::model::TargetWriteExpectation,
+) -> rustok_channel::TargetWriteExpectation {
+    rustok_channel::TargetWriteExpectation {
+        target: expected.target.map(|row| rustok_channel::TargetEditState {
+            id: row.id,
+            target_type: row.target_type,
+            value: row.value,
+            is_primary: row.is_primary,
+            settings: row.settings,
+        }),
+        primary_id: expected.primary_id,
+    }
+}
+
+#[cfg(feature = "ssr")]
 fn map_binding_expectation<T, U>(
     expected: crate::model::BindingExpectation<T>,
     map: impl FnOnce(T) -> U,
@@ -1014,7 +1030,7 @@ pub(super) async fn channel_create_target_native(
         let channel_uuid = parse_uuid(&channel_id, "channel_id")?;
         ensure_channel_belongs_to_tenant(&service, tenant.id, channel_uuid).await?;
         let target = service
-            .add_target(
+            .add_target_checked(
                 channel_uuid,
                 CreateChannelTargetInput {
                     target_type: payload.target_type,
@@ -1022,6 +1038,7 @@ pub(super) async fn channel_create_target_native(
                     is_primary: payload.is_primary,
                     settings: payload.settings,
                 },
+                payload.expected.map(map_target_expectation),
             )
             .await
             .map_err(map_owner_error)?;
@@ -1066,7 +1083,7 @@ pub(super) async fn channel_update_target_native(
         let target_uuid = parse_uuid(&target_id, "target_id")?;
         ensure_channel_belongs_to_tenant(&service, tenant.id, channel_uuid).await?;
         let target = service
-            .update_target(
+            .update_target_checked(
                 channel_uuid,
                 target_uuid,
                 UpdateChannelTargetInput {
@@ -1075,6 +1092,7 @@ pub(super) async fn channel_update_target_native(
                     is_primary: payload.is_primary,
                     settings: payload.settings,
                 },
+                payload.expected.map(map_target_expectation),
             )
             .await
             .map_err(map_owner_error)?;
