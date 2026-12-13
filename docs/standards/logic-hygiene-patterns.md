@@ -796,6 +796,15 @@ without evidence of a failure is recorded separately below.
 
 - **Detection:** Run `rg -n 'normalize_channel_visibility|channel_visibility_valid' crates/modules/rustok-product/src`
   and compare the active trigger and public query predicate against the Product decoder.
+- **Consumer parity:** Commerce direct and staged checkout must use Product's
+  published strict visibility helper for Product projections. Inventory's
+  compatibility parser can discard malformed elements or treat a malformed
+  container as absent; applying it to Product would admit a row rejected by
+  the catalog and Index. Reuse the Product predicate without adding a query,
+  dependency or duplicate parser. Keep Inventory and shipping policy separate.
+  Detect with `rg -n 'is_metadata_visible_for_public_channel' crates/modules/rustok-commerce/src/services/checkout_catalog.rs`.
+  Source regression covers malformed and mixed lists, duplicate identities,
+  bounds, and legitimate unrestricted/restricted cases; execution pending.
 
 ### P-MIGRATION-OMITTED-LOCAL-SOURCE — migration source coverage
 

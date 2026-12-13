@@ -237,6 +237,47 @@ fn channel_visibility_and_availability_response_correlation_refuse_mismatches() 
 }
 
 #[test]
+fn checkout_uses_product_owner_visibility_without_lossy_metadata_fallback() {
+    let (cart, mut product) = fixture();
+    let line = &cart.line_items[0];
+    for metadata in [
+        json!(null),
+        json!({"channel_visibility": null}),
+        json!({"channel_visibility": {}}),
+        json!({"channel_visibility": {"allowed_channel_slugs": ["web", null]}}),
+        json!({"channel_visibility": {"allowed_channel_slugs": ["web", "WEB"]}}),
+        json!({"channel_visibility": {"allowed_channel_slugs": ["web", "web"]}}),
+        json!({"channel_visibility": {"allowed_channel_slugs": ["web", "x".repeat(101)]}}),
+        json!({"channel_visibility": {"allowed_channel_slugs": ["web", "bad\0slug"]}}),
+        json!({"channel_visibility": {"allowed_channel_slugs": vec!["web"; 1025]}}),
+    ] {
+        product.metadata = metadata;
+        for channel in [None, Some("web"), Some("mobile")] {
+            assert!(
+                validate_variant_line(cart.tenant_id, line, &product, channel).is_err(),
+                "invalid Product metadata admitted: {:?}, {channel:?}",
+                product.metadata
+            );
+        }
+    }
+
+    for metadata in [
+        json!({}),
+        json!({"channel_visibility": {"allowed_channel_slugs": []}}),
+    ] {
+        product.metadata = metadata;
+        for channel in [None, Some("web"), Some("mobile")] {
+            validate_variant_line(cart.tenant_id, line, &product, channel).unwrap();
+        }
+    }
+    product.metadata = json!({"channel_visibility": {"allowed_channel_slugs": ["web", "mobile"]}});
+    validate_variant_line(cart.tenant_id, line, &product, Some("web")).unwrap();
+    validate_variant_line(cart.tenant_id, line, &product, Some("mobile")).unwrap();
+    assert!(validate_variant_line(cart.tenant_id, line, &product, None).is_err());
+    assert!(validate_variant_line(cart.tenant_id, line, &product, Some("other")).is_err());
+}
+
+#[test]
 fn guest_delegation_never_fabricates_a_nil_user_actor() {
     let guest = checkout_actor(Uuid::nil());
     assert_eq!(guest.kind, rustok_api::PortActorKind::Service);
