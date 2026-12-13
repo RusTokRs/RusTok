@@ -156,6 +156,7 @@ search-playground-attributeMin = Минимум
 search-playground-attributeValues = Значения атрибута (CSV)
 search-playground-categoryIds = ID категорий (CSV)
 search-playground-channelId = ID канала
+search-playground-documentHint = В этом режиме используются настройки тенанта по умолчанию. Расширенные фильтры доступны в интерактивной админке.
 search-playground-empty = Запустите превью-запрос, чтобы посмотреть FTS-результаты, фасеты и эффективный вывод движка.
 search-playground-entityTypes = Типы сущностей (CSV)
 search-playground-filterPreset = Пресет фильтра

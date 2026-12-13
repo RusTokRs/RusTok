@@ -31,6 +31,17 @@ Leptos admin UI package for the `rustok-search` module.
 - Uses build-profile-selected native Leptos `#[server]` functions for bootstrap, preview, diagnostics, dictionaries, analytics, settings, and rebuild flows. The native adapter reads its DB and optional `TransactionalEventBus` through `rustok_api::HostRuntimeContext`, without a host-framework runtime dependency.
 - Keeps the existing GraphQL transport as a parallel fallback path; native server functions do not replace `/api/graphql`.
 
+## Playground delivery
+
+Standalone scriptless SSR renders a native GET form at the mounted playground
+route and executes nonblank `q` through GraphQL with tenant defaults. Advanced
+filter controls require the interactive host and are not presented as working
+in a scriptless document. Interactive route entry runs a query-only preview;
+manual submit preserves full filter overrides and supersedes older requests.
+The result, error and busy state are bound to the verified Auth generation.
+Compilation, mounted/browser verification and local regression execution remain
+pending. Full scriptless advanced filter delivery remains open.
+
 ## Documentation
 
 - [CRATE_API.md](CRATE_API.md) — Public API contract, FFA view-models, and capability bindings.

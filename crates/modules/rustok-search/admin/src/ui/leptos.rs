@@ -3,7 +3,9 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos::web_sys;
 use leptos_router::components::A;
-use leptos_ui_routing::{use_route_query_value, use_route_query_writer};
+use leptos_ui_routing::{mounted_href, use_route_query_value, use_route_query_writer};
+use rustok_auth_ui::model::ClientAuthScope;
+use rustok_ui_transport::UiTransportPath;
 use rustok_grid::{ColumnFilters, GridPagination, RowSelection};
 use rustok_grid_leptos::DataGrid;
 use rustok_ui_core::{AdminQueryKey, UiRouteContext};
@@ -111,6 +113,41 @@ pub fn SearchAdmin(
     let token = rustok_auth_ui::ui::leptos::hooks::use_token();
     let tenant = rustok_auth_ui::ui::leptos::hooks::use_tenant();
 
+    let transport_path = use_context::<UiTransportPath>()
+        .unwrap_or_else(transport::selected_transport_path);
+    let scriptless = cfg!(feature = "ssr") && transport_path == UiTransportPath::Graphql;
+    let header = view! {
+            <header class="flex flex-col gap-4 rounded-2xl border border-border bg-card p-6 shadow-sm lg:flex-row lg:items-start lg:justify-between">
+                <div class="space-y-2">
+                    <span class="inline-flex items-center rounded-full border border-border px-3 py-1 text-xs font-medium text-muted-foreground">{badge_label}</span>
+                    <h1 class="text-2xl font-semibold text-card-foreground">{title_label}</h1>
+                    <p class="max-w-3xl text-sm text-muted-foreground">
+                        {subtitle_label}
+                    </p>
+                </div>
+                <div class="flex flex-wrap gap-2">
+                    <A href=core::module_overview_href(route_segment.as_str()) attr:class=core::tab_class(!on_playground && !on_diagnostics && !on_dictionaries)>{overview_label.clone()}</A>
+                    <A href=core::module_section_href(route_segment.as_str(), "playground") attr:class=core::tab_class(on_playground)>{playground_label.clone()}</A>
+                    <A href=core::module_section_href(route_segment.as_str(), "analytics") attr:class=core::tab_class(on_diagnostics)>{analytics_label.clone()}</A>
+                    <A href=core::module_section_href(route_segment.as_str(), "dictionaries") attr:class=core::tab_class(on_dictionaries)>{dictionaries_label.clone()}</A>
+                </div>
+            </header>
+    };
+
+    if scriptless && on_playground {
+        return view! {
+            <div class="space-y-6">
+                {header}
+                <DocumentPlayground
+                    query=initial_query
+                    ui_locale=ui_locale
+                    action=mounted_href(&core::module_section_href(&route_segment, "playground"))
+                />
+            </div>
+        }.into_any();
+    }
+
+    let auth = rustok_auth_ui::ui::leptos::hooks::use_auth();
     let (query, set_query) = signal(initial_query);
     let (channel_id, set_channel_id) = signal(String::new());
     let (entity_types, set_entity_types) = signal(String::new());
@@ -125,14 +162,25 @@ pub fn SearchAdmin(
     let (sort_desc, set_sort_desc) = signal(false);
     let (ranking_profile, set_ranking_profile) = signal(String::new());
     let (preset_key, set_preset_key) = signal(String::new());
-    let (preview, set_preview) = signal(Option::<SearchPreviewPayload>::None);
-    let (preview_error, set_preview_error) = signal(Option::<String>::None);
+    let (raw_preview, set_preview) = signal(Option::<SearchPreviewPayload>::None);
+    let (raw_preview_error, set_preview_error) = signal(Option::<String>::None);
+    let preview_scope = RwSignal::new(None::<ClientAuthScope>);
+    let preview_request_generation = RwSignal::new(0_u64);
+    let last_route = RwSignal::new(None::<(ClientAuthScope, Option<String>)>);
+    let read_auth = auth.clone();
+    let current_scope = Signal::derive(move || {
+        let scope = read_auth.client_scope();
+        scope.is_ready() && preview_scope.get() == Some(scope)
+    });
+    let preview = Signal::derive(move || current_scope.get().then(|| raw_preview.get()).flatten());
+    let preview_error = Signal::derive(move || current_scope.get().then(|| raw_preview_error.get()).flatten());
     let (refresh_nonce, set_refresh_nonce) = signal(0_u64);
     let (rebuild_busy, set_rebuild_busy) = signal(false);
     let (rebuild_feedback, set_rebuild_feedback) = signal(Option::<String>::None);
     let (rebuild_target_type, set_rebuild_target_type) = signal("search".to_string());
     let (rebuild_target_id, set_rebuild_target_id) = signal(String::new());
-    let (busy, set_busy) = signal(false);
+    let (raw_busy, set_busy) = signal(false);
+    let busy = Signal::derive(move || current_scope.get() && raw_busy.get());
     let (settings_active_engine, set_settings_active_engine) = signal("postgres".to_string());
     let (settings_fallback_engine, set_settings_fallback_engine) = signal("postgres".to_string());
     let (settings_config, set_settings_config) = signal("{}".to_string());
@@ -179,10 +227,6 @@ pub fn SearchAdmin(
         },
     );
 
-    Effect::new(move |_| {
-        set_query.set(route_query_value.get().unwrap_or_default());
-    });
-
     let settings_bootstrap = bootstrap;
     Effect::new(move |_| {
         if let Some(Ok(bootstrap)) = settings_bootstrap.get() {
@@ -221,8 +265,16 @@ pub fn SearchAdmin(
         }
     });
 
-    let run_preview = Callback::new(move |ev: SubmitEvent| {
-        ev.prevent_default();
+    let submit_auth = auth.clone();
+    let run_preview = Callback::new(move |_: ()| {
+        let scope = submit_auth.client_scope_untracked();
+        if !scope.is_ready() {
+            return;
+        }
+        let request = preview_request_generation.get_untracked().wrapping_add(1);
+        preview_request_generation.set(request);
+        preview_scope.set(Some(scope));
+        set_preview.set(None);
         set_preview_error.set(None);
         set_busy.set(true);
         let query_value = query.get_untracked();
@@ -255,23 +307,23 @@ pub fn SearchAdmin(
             preset_key: &preset_key_value,
             locale: initial_locale.clone(),
         });
+        let core::SearchPreviewRequest {
+            query, locale, ranking_profile, preset_key, filters, route_query_update,
+        } = preview_request;
+        let token_value = token.get_untracked();
+        let tenant_value = tenant.get_untracked();
+        last_route.set(Some((scope, core::optional_text(&query))));
+        preview_query_writer.replace_query_update(AdminQueryKey::Query.as_str(), route_query_update);
         spawn_local({
-            let token_value = token.get_untracked();
-            let tenant_value = tenant.get_untracked();
             let preview_error_label = preview_error_label.clone();
-            let preview_query_writer = preview_query_writer.clone();
+            let response_auth = submit_auth.clone();
+            let request_signal = preview_request_generation;
             async move {
-                let core::SearchPreviewRequest {
-                    query,
-                    locale,
-                    ranking_profile,
-                    preset_key,
-                    filters,
-                    route_query_update,
-                } = preview_request;
-                preview_query_writer
-                    .replace_query_update(AdminQueryKey::Query.as_str(), route_query_update);
-                match transport::fetch_search_preview(
+                if request_signal.try_get_untracked() != Some(request) {
+                    return;
+                }
+                let response = transport::fetch_search_preview(
+                    transport_path,
                     token_value,
                     tenant_value,
                     query,
@@ -280,17 +332,61 @@ pub fn SearchAdmin(
                     preset_key,
                     filters,
                 )
-                .await
-                {
-                    Ok(result) => set_preview.set(Some(result)),
-                    Err(err) => set_preview_error.set(Some(core::error_with_context(
-                        preview_error_label.as_str(),
-                        &err.to_string(),
-                    ))),
+                .await;
+                if request_signal.try_get_untracked() != Some(request) {
+                    return;
                 }
-                set_busy.set(false);
+                if !core::preview_response_is_current(
+                    request_signal.try_get_untracked(), request,
+                    response_auth.client_scope_untracked(), scope,
+                ) {
+                    return;
+                }
+                match response {
+                    Ok(result) => drop(set_preview.try_set(Some(result))),
+                    Err(err) => drop(set_preview_error.try_set(Some(core::error_with_context(
+                        preview_error_label.as_str(), &err.to_string(),
+                    )))),
+                }
+                drop(set_busy.try_set(false));
             }
         });
+    });
+
+    // External route changes represent a new, query-only preview. A URL written
+    // by the current submit must not launch a second request or reset its filters.
+    Effect::new(move |_| {
+        if !on_playground {
+            return;
+        }
+        let scope = auth.client_scope();
+        let route_query = route_query_value.get().and_then(|value| core::optional_text(&value));
+        if last_route.get_untracked() == Some((scope, route_query.clone())) {
+            return;
+        }
+        last_route.set(Some((scope, route_query.clone())));
+        preview_request_generation.update(|generation| *generation = generation.wrapping_add(1));
+        preview_scope.set(None);
+        set_preview.set(None);
+        set_preview_error.set(None);
+        set_busy.set(false);
+        set_query.set(route_query.clone().unwrap_or_default());
+        set_channel_id.set(String::new());
+        set_entity_types.set(String::new());
+        set_source_modules.set(String::new());
+        set_statuses.set(String::new());
+        set_category_ids.set(String::new());
+        set_attribute_code.set(String::new());
+        set_attribute_values.set(String::new());
+        set_attribute_min.set(String::new());
+        set_attribute_max.set(String::new());
+        set_sort_attribute_code.set(String::new());
+        set_sort_desc.set(false);
+        set_ranking_profile.set(String::new());
+        set_preset_key.set(String::new());
+        if scope.is_ready() && route_query.is_some() {
+            run_preview.run(());
+        }
     });
 
     let queue_rebuild = Callback::new(move |_| {
@@ -332,21 +428,7 @@ pub fn SearchAdmin(
 
     view! {
         <div class="space-y-6">
-            <header class="flex flex-col gap-4 rounded-2xl border border-border bg-card p-6 shadow-sm lg:flex-row lg:items-start lg:justify-between">
-                <div class="space-y-2">
-                    <span class="inline-flex items-center rounded-full border border-border px-3 py-1 text-xs font-medium text-muted-foreground">{badge_label}</span>
-                    <h1 class="text-2xl font-semibold text-card-foreground">{title_label}</h1>
-                    <p class="max-w-3xl text-sm text-muted-foreground">
-                        {subtitle_label}
-                    </p>
-                </div>
-                <div class="flex flex-wrap gap-2">
-                    <A href=core::module_overview_href(route_segment.as_str()) attr:class=core::tab_class(!on_playground && !on_diagnostics && !on_dictionaries)>{overview_label.clone()}</A>
-                    <A href=core::module_section_href(route_segment.as_str(), "playground") attr:class=core::tab_class(on_playground)>{playground_label.clone()}</A>
-                    <A href=core::module_section_href(route_segment.as_str(), "analytics") attr:class=core::tab_class(on_diagnostics)>{analytics_label.clone()}</A>
-                    <A href=core::module_section_href(route_segment.as_str(), "dictionaries") attr:class=core::tab_class(on_dictionaries)>{dictionaries_label.clone()}</A>
-                </div>
-            </header>
+            {header}
 
             <Suspense fallback=move || view! { <div class="h-32 animate-pulse rounded-2xl bg-muted"></div> }>
                 {let view_bootstrap = bootstrap;
@@ -605,7 +687,7 @@ pub fn SearchAdmin(
                 }}
             </Suspense>
         </div>
-    }
+    }.into_any()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -840,10 +922,10 @@ fn playground_view(
     preset_key: ReadSignal<String>,
     set_preset_key: WriteSignal<String>,
     filter_presets: Resource<Result<Vec<SearchFilterPresetPayload>, transport::TransportError>>,
-    preview: ReadSignal<Option<SearchPreviewPayload>>,
-    preview_error: ReadSignal<Option<String>>,
-    busy: ReadSignal<bool>,
-    run_preview: Callback<SubmitEvent>,
+    preview: Signal<Option<SearchPreviewPayload>>,
+    preview_error: Signal<Option<String>>,
+    busy: Signal<bool>,
+    run_preview: Callback<()>,
 ) -> impl IntoView {
     let locale = ui_locale.clone();
     let locale_ref = locale.as_deref();
@@ -919,29 +1001,9 @@ fn playground_view(
     );
     let auto_label_for_presets = auto_label.clone();
     let auto_label_for_ranking = auto_label.clone();
-    let preview_labels = StoredValue::new(core::SearchPreviewLabels {
-        title: t(locale_ref, "search.preview.title", "Preview Results"),
-        summary_template: t(
-            locale_ref,
-            "search.preview.summary",
-            "{total} results in {took_ms} ms via {engine} ({ranking_profile})",
-        ),
-        preset_template: t(locale_ref, "search.preview.preset", "preset = {preset}"),
-        none_label: t(locale_ref, "search.common.none", "none"),
-        no_snippet: t(
-            locale_ref,
-            "search.preview.noSnippet",
-            "No snippet returned.",
-        ),
-        no_target_url: t(
-            locale_ref,
-            "search.preview.noTargetUrl",
-            "No target URL is available for this result yet.",
-        ),
-        open_result: t(locale_ref, "search.preview.openResult", "Open result"),
-    });
+    let preview_labels = StoredValue::new(search_preview_labels(locale_ref));
     view! { <section class="grid gap-6 xl:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
-        <form class="space-y-4 rounded-2xl border border-border bg-card p-6 shadow-sm" on:submit=move |ev| run_preview.run(ev)>
+        <form class="space-y-4 rounded-2xl border border-border bg-card p-6 shadow-sm" on:submit=move |ev: SubmitEvent| { ev.prevent_default(); run_preview.run(()); }>
             <div class="space-y-1"><h2 class="text-lg font-semibold text-card-foreground">{title_label}</h2><p class="text-sm text-muted-foreground">{subtitle_label}</p></div>
             <label class="block space-y-2"><span class="text-sm font-medium text-card-foreground">{query_label}</span><input type="text" class="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm" prop:value=query on:input=move |ev| set_query.set(event_target_value(&ev)) /></label>
             <label class="block space-y-2"><span class="text-sm font-medium text-card-foreground">{channel_id_label}</span><input type="text" class="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm" prop:value=channel_id on:input=move |ev| set_channel_id.set(event_target_value(&ev)) /></label>
@@ -1000,6 +1062,82 @@ fn playground_view(
             </Show>
         </div>
     </section> }
+}
+
+fn search_preview_labels(locale_ref: Option<&str>) -> core::SearchPreviewLabels {
+    core::SearchPreviewLabels {
+        title: t(locale_ref, "search.preview.title", "Preview Results"),
+        summary_template: t(
+            locale_ref,
+            "search.preview.summary",
+            "{total} results in {took_ms} ms via {engine} ({ranking_profile})",
+        ),
+        preset_template: t(locale_ref, "search.preview.preset", "preset = {preset}"),
+        none_label: t(locale_ref, "search.common.none", "none"),
+        no_snippet: t(
+            locale_ref,
+            "search.preview.noSnippet",
+            "No snippet returned.",
+        ),
+        no_target_url: t(
+            locale_ref,
+            "search.preview.noTargetUrl",
+            "No target URL is available for this result yet.",
+        ),
+        open_result: t(locale_ref, "search.preview.openResult", "Open result"),
+    }
+}
+
+#[component]
+fn DocumentPlayground(
+    query: String,
+    ui_locale: Option<String>,
+    action: String,
+) -> impl IntoView {
+    let token = rustok_auth_ui::ui::leptos::hooks::use_token().get_untracked();
+    let tenant = rustok_auth_ui::ui::leptos::hooks::use_tenant().get_untracked();
+    let route_query = core::optional_text(&query);
+    let labels = StoredValue::new(search_preview_labels(ui_locale.as_deref()));
+    let error = t(ui_locale.as_deref(), "search.error.preview", "Failed to run search preview");
+    let empty = t(ui_locale.as_deref(), "search.playground.empty", "Run a preview query to inspect FTS results.");
+    let title = t(ui_locale.as_deref(), "search.playground.title", "Search Preview");
+    let query_label = t(ui_locale.as_deref(), "search.playground.query", "Query");
+    let submit = t(ui_locale.as_deref(), "search.action.runPreview", "Run FTS Preview");
+    let document_hint = t(ui_locale.as_deref(), "search.playground.documentHint",
+        "This document uses tenant defaults. Advanced filters require the interactive admin.");
+    let result = Resource::new_blocking(
+        move || (route_query.clone(), token.clone(), tenant.clone(), ui_locale.clone()),
+        move |(query, token, tenant, locale)| async move {
+            let Some(query) = query else { return None; };
+            Some(transport::fetch_search_preview(
+                UiTransportPath::Graphql, token, tenant, query, locale,
+                None, None, Default::default(),
+            ).await.map_err(|_| {
+                tracing::warn!("Search document preview failed");
+            }))
+        },
+    );
+    view! {
+        <section class="space-y-6">
+            <form method="get" action=action class="space-y-4 rounded-2xl border border-border bg-card p-6">
+                <h2 class="text-lg font-semibold">{title}</h2>
+                <p class="text-sm text-muted-foreground">{document_hint}</p>
+                <label class="block space-y-2">
+                    <span class="text-sm font-medium">{query_label}</span>
+                    <input type="search" name=AdminQueryKey::Query.as_str() value=query required
+                        class="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm" />
+                </label>
+                <button type="submit" class="rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground">{submit}</button>
+            </form>
+            <Suspense fallback=|| view! { <div aria-busy="true" class="h-20 animate-pulse rounded-lg bg-muted"></div> }>
+                {move || result.get().map(|result| match result {
+                    Some(Ok(payload)) => preview_panel(payload, labels.get_value()).into_any(),
+                    Some(Err(())) => view! { <p role="alert" class="text-sm text-destructive">{error.clone()}</p> }.into_any(),
+                    None => view! { <p class="text-sm text-muted-foreground">{empty.clone()}</p> }.into_any(),
+                })}
+            </Suspense>
+        </section>
+    }
 }
 
 #[component]

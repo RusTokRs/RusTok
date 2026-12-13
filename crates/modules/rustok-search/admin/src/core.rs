@@ -129,6 +129,31 @@ pub struct SearchPreviewRequest {
     pub route_query_update: RouteQueryUpdate,
 }
 
+pub(crate) fn preview_response_is_current(
+    current_request: Option<u64>,
+    submitted_request: u64,
+    current_scope: rustok_auth_ui::model::ClientAuthScope,
+    submitted_scope: rustok_auth_ui::model::ClientAuthScope,
+) -> bool {
+    current_request == Some(submitted_request)
+        && current_scope.is_ready()
+        && current_scope == submitted_scope
+}
+
+#[cfg(test)]
+#[test]
+fn preview_completion_requires_live_request_and_auth_generation() {
+    use rustok_auth_ui::model::ClientAuthScope;
+    let scope = ClientAuthScope::new(true);
+    assert!(preview_response_is_current(Some(2), 2, scope, scope));
+    assert!(!preview_response_is_current(None, 2, scope, scope));
+    assert!(!preview_response_is_current(Some(3), 2, scope, scope));
+    let mut changed = scope;
+    changed.generation += 1;
+    assert!(!preview_response_is_current(Some(2), 2, changed, scope));
+    assert!(!preview_response_is_current(Some(2), 2, ClientAuthScope::new(false), scope));
+}
+
 pub fn route_query_update(query: &str) -> RouteQueryUpdate {
     route_query_update_for_text(query)
 }

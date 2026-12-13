@@ -609,6 +609,7 @@ export function SearchAdminPage({
       selectedPresetKey: string
     ) => {
       const request = ++previewRequest.current;
+      setPreview(null);
       if (!expectedSessionId || !tenantSlug) {
         setPreviewBusy(false);
         setPreviewError('Sign in to preview search results.');

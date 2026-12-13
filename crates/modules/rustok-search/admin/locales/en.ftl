@@ -156,6 +156,7 @@ search-playground-attributeMin = Minimum
 search-playground-attributeValues = Attribute values (CSV)
 search-playground-categoryIds = Category IDs (CSV)
 search-playground-channelId = Channel ID
+search-playground-documentHint = This document uses tenant defaults. Advanced filters require the interactive admin.
 search-playground-empty = Run a preview query to inspect FTS results, facets, and effective engine output.
 search-playground-entityTypes = Entity types (CSV)
 search-playground-filterPreset = Filter preset
