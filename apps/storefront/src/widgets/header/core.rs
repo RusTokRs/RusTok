@@ -23,29 +23,12 @@ impl SearchScope {
         }
     }
 
-    pub fn label(&self, is_ru: bool) -> &'static str {
-        match (self, is_ru) {
-            (Self::Catalog, true) => "Магазин",
-            (Self::Catalog, false) => "Store",
-            (Self::Forum, true) => "Форум",
-            (Self::Forum, false) => "Forum",
-            (Self::Blog, true) => "Блог",
-            (Self::Blog, false) => "Blog",
-            (Self::All, true) => "Везде",
-            (Self::All, false) => "All",
-        }
-    }
-
-    pub fn placeholder(&self, is_ru: bool) -> &'static str {
-        match (self, is_ru) {
-            (Self::Catalog, true) => "Поиск товаров...",
-            (Self::Catalog, false) => "Search products...",
-            (Self::Forum, true) => "Поиск по форуму...",
-            (Self::Forum, false) => "Search forum...",
-            (Self::Blog, true) => "Поиск статей...",
-            (Self::Blog, false) => "Search blog...",
-            (Self::All, true) => "Поиск по сайту...",
-            (Self::All, false) => "Search everything...",
+    pub fn label_key(&self) -> &'static str {
+        match self {
+            Self::Catalog => "header.search.catalog",
+            Self::Forum => "header.search.forum",
+            Self::Blog => "header.search.blog",
+            Self::All => "header.search.all",
         }
     }
 }
@@ -54,30 +37,28 @@ pub(super) fn resolve_default_scope(route_segment: Option<&str>) -> SearchScope 
     match route_segment.map(str::trim).filter(|s| !s.is_empty()) {
         Some("forum") => SearchScope::Forum,
         Some("blog") => SearchScope::Blog,
-        Some("search") => SearchScope::All,
         Some("products") | Some("catalog") | None => SearchScope::Catalog,
         _ => SearchScope::All,
     }
 }
 
-#[cfg(any(target_arch = "wasm32", test))]
-pub(super) fn build_search_target_url(locale: &str, query: &str, scope: SearchScope) -> String {
-    let normalized_locale = rustok_ui_core::normalize_ui_text(locale)
-        .map(|s| s.to_lowercase())
+pub(super) fn available_search_scopes(
+    enabled: &std::collections::HashSet<String>,
+) -> Vec<SearchScope> {
+    SearchScope::ALL_SCOPES
+        .into_iter()
+        .filter(|scope| scope.source_module().is_none_or(|slug| enabled.contains(slug)))
+        .collect()
+}
+
+pub(super) fn build_header_links(locale: &str) -> (String, String) {
+    let locale = rustok_ui_i18n::normalize_locale_tag(locale)
         .unwrap_or_else(|| "en".to_string());
-    let trimmed_query = query.trim();
-    if trimmed_query.is_empty() {
-        return format!("/{}/search", normalized_locale);
-    }
-    let encoded_query = serde_urlencoded::to_string([("q", trimmed_query)])
-        .unwrap_or_else(|_| format!("q={trimmed_query}"));
-    match scope.source_module() {
-        Some(module) => format!(
-            "/{}/search?{}&source_modules={}",
-            normalized_locale, encoded_query, module
-        ),
-        None => format!("/{}/search?{}", normalized_locale, encoded_query),
-    }
+    let context = rustok_ui_core::UiRouteContext {
+        locale: Some(locale.clone()),
+        ..Default::default()
+    };
+    (format!("/{locale}"), context.module_route_base("search"))
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -113,16 +94,14 @@ pub(super) fn build_language_links<'a>(
 }
 
 pub(super) fn storefront_root_for_locale(locale: &str) -> String {
-    let normalized =
-        rustok_ui_i18n::normalize_locale_tag(locale).unwrap_or_else(|| "en".to_string());
-    format!("/{normalized}")
+    build_header_links(locale).0
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        SearchScope, build_language_links, build_search_target_url, resolve_default_scope,
-        storefront_root_for_locale,
+        SearchScope, available_search_scopes, build_header_links, build_language_links,
+        resolve_default_scope, storefront_root_for_locale,
     };
 
     #[test]
@@ -162,26 +141,20 @@ mod tests {
     }
 
     #[test]
-    fn build_search_target_url_respects_scopes() {
+    fn header_search_uses_mounted_route_and_canonical_locale() {
+        assert_eq!(build_header_links("fr_CA").1, "/fr-CA/modules/search");
+        assert_eq!(build_header_links("ru").1, "/ru/modules/search");
+        assert_eq!(build_header_links("../").1, "/en/modules/search");
+    }
+
+    #[test]
+    fn search_scopes_exclude_disabled_modules() {
+        use std::collections::HashSet;
+        assert_eq!(available_search_scopes(&HashSet::new()), [SearchScope::All]);
+        let enabled = HashSet::from(["forum".to_string(), "blog".to_string()]);
         assert_eq!(
-            build_search_target_url("ru", "jacket", SearchScope::Catalog),
-            "/ru/search?q=jacket&source_modules=product"
-        );
-        assert_eq!(
-            build_search_target_url("ru", "rust async", SearchScope::Forum),
-            "/ru/search?q=rust+async&source_modules=forum"
-        );
-        assert_eq!(
-            build_search_target_url("en", "release notes", SearchScope::Blog),
-            "/en/search?q=release+notes&source_modules=blog"
-        );
-        assert_eq!(
-            build_search_target_url("en", "anything", SearchScope::All),
-            "/en/search?q=anything"
-        );
-        assert_eq!(
-            build_search_target_url("ru", "   ", SearchScope::Catalog),
-            "/ru/search"
+            available_search_scopes(&enabled),
+            [SearchScope::Forum, SearchScope::Blog, SearchScope::All]
         );
     }
 }

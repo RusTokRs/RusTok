@@ -26,6 +26,9 @@ FFA classification: `apps/storefront` is an `FFA-compatible composition host`, n
 The first host-level FFA slice has already been applied to the storefront header: route/link policy lives in
 `src/widgets/header/core.rs` without Leptos dependencies, while `header/mod.rs` remains the Leptos
 render adapter. This split is enforced by the fast verifier `npm run verify:frontend:host-ffa-contract`.
+Header search uses the registered localized `/modules/search` route and a native GET form, including
+without a full-page WASM runtime. Only tenant-enabled source scopes are offered; the default falls
+back to all sources when its module is unavailable. Search still enforces its own audience policy.
 
 Host-shell copy is resolved from Fluent catalogs by `rustok-ui-i18n` using the
 effective locale already supplied by the runtime. The storefront host has no framework-owned i18n

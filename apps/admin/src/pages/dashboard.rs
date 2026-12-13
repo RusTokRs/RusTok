@@ -69,31 +69,33 @@ pub fn Dashboard() -> impl IntoView {
                 }
             >
                 {move || {
-                    let (users_value, users_hint, users_trend_up) = dashboard_stats
-                        .get()
-                        .and_then(|res| res.ok())
-                        .and_then(|res| res.dashboard_stats)
-                        .map(|stats| {
-                            (
-                                stats.total_users.to_string(),
-                                format!("{:+.1}%", stats.users_change),
-                                stats.users_change >= 0.0,
-                            )
-                        })
-                        .unwrap_or_else(|| {
-                            ("-".to_string(), "0.0%".to_string(), true)
-                        });
+                    let stats_card = match dashboard_stats.get() {
+                        Some(Ok(crate::features::dashboard::model::DashboardStatsResponse { dashboard_stats: Some(stats) })) => {
+                            view! {
+                                <StatsCard
+                                    title=i18n.translate("app.dashboard.stats.users")
+                                    value=stats.total_users.to_string()
+                                    icon=view! { <span class="size-5 text-center text-base leading-5">"•"</span> }.into_any()
+                                    trend=format!("{:+.1}%", stats.users_change)
+                                    trend_label=i18n.translate("app.dashboard.stats.vsLastMonth")
+                                    trend_up=stats.users_change >= 0.0
+                                />
+                            }.into_any()
+                        }
+                        Some(_) => view! {
+                            <div role="alert" class="rounded-lg border border-destructive/30 p-4">
+                                <p>{i18n.translate("app.dashboard.stats.unavailable")}</p>
+                                <button type="button" class="mt-2 underline" on:click=move |_| dashboard_stats.refetch()>
+                                    {i18n.translate("app.dashboard.retry")}
+                                </button>
+                            </div>
+                        }.into_any(),
+                        None => ().into_any(),
+                    };
 
                     view! {
                         <div class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-                            <StatsCard
-                                title=i18n.translate("app.dashboard.stats.users")
-                                value=users_value
-                                icon=view! { <span class="size-5 text-center text-base leading-5">"•"</span> }.into_any()
-                                trend=users_hint
-                                trend_label=i18n.translate("app.dashboard.stats.vsLastMonth")
-                                trend_up=users_trend_up
-                            />
+                            {stats_card}
                             {move || module_metrics.get().into_iter().map(|module| (module.render)()).collect_view()}
                         </div>
                     }
@@ -119,11 +121,18 @@ pub fn Dashboard() -> impl IntoView {
                         }
                     >
                         {move || {
-                            let activities = recent_activity
-                                .get()
-                                .and_then(|res| res.ok())
-                                .map(|res| res.recent_activity)
-                                .unwrap_or_default();
+                            let activities = match recent_activity.get() {
+                                Some(Ok(response)) => response.recent_activity,
+                                Some(Err(_)) => return view! {
+                                    <div role="alert" class="rounded-lg border border-destructive/30 p-4">
+                                        <p>{i18n.translate("app.dashboard.activity.unavailable")}</p>
+                                        <button type="button" class="mt-2 underline" on:click=move |_| recent_activity.refetch()>
+                                            {i18n.translate("app.dashboard.retry")}
+                                        </button>
+                                    </div>
+                                }.into_any(),
+                                None => return ().into_any(),
+                            };
 
                             if activities.is_empty() {
                                 view! {

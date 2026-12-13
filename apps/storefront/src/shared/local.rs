@@ -25,7 +25,7 @@ pub struct LocaleStrings {
     pub footer_tagline: String,
 }
 
-fn message(locale: &str, key: &str) -> String {
+pub(crate) fn message(locale: &str, key: &str) -> String {
     MESSAGES.t(Some(locale), key, key)
 }
 

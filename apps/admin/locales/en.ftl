@@ -437,3 +437,6 @@ app-auth-reload = Reload this page
 app-auth-sign_out_unconfirmed = Sign-out was not confirmed. The session may still be active. Wait a moment, then try signing out again.
 app-auth-sign_out_not_retryable = Sign-out was not confirmed and cannot be retried from this page. Do not rely on this session being closed.
 app-auth-retry_sign_out = Try signing out again
+app-dashboard-stats-unavailable = User statistics are unavailable.
+app-dashboard-activity-unavailable = Recent activity could not be loaded.
+app-dashboard-retry = Try again
