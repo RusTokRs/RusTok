@@ -1519,10 +1519,10 @@ impl ChannelService {
         let (txn, _) = self.begin_channel_child_write(channel_id).await?;
         let target = Self::load_target_for_write(&txn, channel_id, target_id).await?;
 
-        if let Some(expected) = expected {
-            if expected != target_edit_state(&target) {
-                return Err(ChannelError::stale_target_edit());
-            }
+        if let Some(expected) = expected
+            && expected != target_edit_state(&target)
+        {
+            return Err(ChannelError::stale_target_edit());
         }
         let response = to_channel_target_response(target);
         let deleted = channel_target::Entity::delete_many()
@@ -1644,14 +1644,15 @@ impl ChannelService {
                 )),
             )?;
         }
-        if let Some(existing) = existing {
-            if existing.is_enabled == input.is_enabled
-                && settings.as_ref().is_none_or(|value| value == &existing.settings)
-            {
-                let response = to_channel_module_binding_response(existing);
-                txn.commit().await?;
-                return Ok(response);
-            }
+        if let Some(existing) = existing
+            && existing.is_enabled == input.is_enabled
+            && settings
+                .as_ref()
+                .is_none_or(|value| value == &existing.settings)
+        {
+            let response = to_channel_module_binding_response(existing);
+            txn.commit().await?;
+            return Ok(response);
         }
         let now = chrono::Utc::now().into();
         // On an existing binding omission is not a replacement. Let the
@@ -1793,12 +1794,12 @@ impl ChannelService {
         if let Some(expected) = expected {
             require_binding_expectation(expected, existing.as_ref().map(|row| (row.id, row.role.clone())))?;
         }
-        if let Some(existing) = existing {
-            if existing.role == input.role {
-                let response = to_channel_oauth_app_response(existing);
-                txn.commit().await?;
-                return Ok(response);
-            }
+        if let Some(existing) = existing
+            && existing.role == input.role
+        {
+            let response = to_channel_oauth_app_response(existing);
+            txn.commit().await?;
+            return Ok(response);
         }
 
         // Same upsert reasoning as `bind_module`: `idx_channel_oauth_apps_unique`
