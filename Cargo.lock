@@ -16459,6 +16459,7 @@ dependencies = [
  "flex",
  "flex-ports",
  "hex",
+ "percent-encoding",
  "regex",
  "rust_decimal",
  "rustok-api",

@@ -120,7 +120,11 @@ characters before writing.
 - Public Product handle lookup tries the requested locale, then the configured fallback
   locale, then other locales in lexicographic locale order (stable Product/translation
   IDs break ties). Tenant, publication and channel visibility checks still apply before
-  selecting a candidate. A tags-only edit with no submitted translations chooses the
+  selecting a candidate. SEO canonical and alternate routes encode handles as query values;
+  legacy /products/{handle} routes decode UTF-8 path segments exactly once without treating
+  a literal plus as a space. Saved handles and historical slug generation are unchanged.
+  Invalid predecessor rows in the Product Translation journal fail closed instead of silently
+  appending a replacement change. Focused regressions are authored, not executed. A tags-only edit with no submitted translations chooses the
   lexicographically first stored Product locale; supplied translation order retains
   precedence. This avoids unspecified database row order on both backends.
 - Product create, update, and attached-value metadata writes normalize authored channel slugs
