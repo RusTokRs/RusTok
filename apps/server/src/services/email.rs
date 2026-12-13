@@ -27,6 +27,8 @@ use crate::services::server_runtime_context::ServerRuntimeContext;
 const AUTH_EMAIL_ADMISSION_TIMEOUT: Duration = Duration::from_secs(5);
 
 mod recovery_delivery;
+mod recovery_worker;
+pub(crate) use recovery_worker::{RecoveryEmailWorkerHandle, spawn_recovery_email_worker};
 
 /// Candidate host binding. Deliberately not inserted into runtime extensions
 /// until the durable retry, retention and contract admission gates are closed.

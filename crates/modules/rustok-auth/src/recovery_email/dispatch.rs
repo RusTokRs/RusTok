@@ -17,7 +17,7 @@ const RETRY_DELAYS_SECS: [i64; 4] = [30, 60, 120, 240];
 // The existing Email SMTP exchange ceiling is 30 seconds. A longer age
 // permits normal preparation and settlement. This is NOT a takeover lease:
 // an old attempt might still execute; only quarantine, never reclaim it.
-const ABANDONED_AFTER_SECS: i64 = 60;
+pub(super) const ABANDONED_AFTER_SECS: i64 = 60;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RecoveryEmailStatus {

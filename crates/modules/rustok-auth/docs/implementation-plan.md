@@ -1123,3 +1123,20 @@ Last-mile admission is now invoked inside the shared Email port path after
 message preparation and before SMTP polling, within the original monotonic
 budget. The attempt age and exclusive expiry are rechecked; no remote atomicity
 is claimed. Callback deadline/refusal and SMTP uncertainty remain distinct.
+
+### Events retry ownership refinement (2026-12-13)
+
+The earlier relay-only retry activation blocker is addressed in source by an
+owner recovery pass over the existing intent table (no new queue, republish
+or transport changes). Acknowledged Events delivery remains the initial
+wakeup. Confirmed owner retry/in-flight observations and settlements now ACK;
+owner recovery revisits due retryable, abandoned and aged pending rows. The
+same CAS and bounded send path serves both. Host startup conditionally starts
+the recovery worker alongside the listener binding; readiness and shutdown
+track the worker. The default production binding remains absent. The fallback
+scan is bounded to one candidate per one-second tick with a rotating keyset;
+30-second pending grace is a deployment design choice, not a credential TTL.
+PostgreSQL query-plan, concurrency, throughput and crash evidence remain
+pending; no additional index without evidence. Source regressions cover
+transport ACK not burning the owner retry budget and recovering an aged
+pending intent without republishing; compilation and tests remain unrun.

@@ -255,3 +255,9 @@ preparation via the existing Email service's shared port implementation.
 Callback timeout is a proven before-send refusal; SMTP timeout is unknown.
 The same monotonic budget bounds both. The callback does not hold a domain
 transaction across SMTP and is not a remote provider fence.
+
+The Auth owner recovery pass now owns due retry wakeups from the same intent
+row, independent of Outbox/Iggy failure budgets. The transport ACK confirms
+owner handoff/settlement, not SMTP success. No additional Email queue or
+transport retry configuration is introduced. Candidate listener and recovery
+worker must be selected together after the remaining activation gates.

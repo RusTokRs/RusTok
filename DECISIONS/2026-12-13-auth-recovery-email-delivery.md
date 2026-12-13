@@ -108,9 +108,20 @@ scope; envelope identity is the intent UUID. Actor and causation are absent for 
 anonymous password reset. Admission uses the existing
 transactional Events publisher; the event requires acknowledged local module
 consumption. A duplicate envelope is a wakeup for the same intent, never a
-new attempt. Publish once at admission; retries use owner state and the
-existing relay's delivery/recovery mechanism, not a second broker. No projection or transport receipt grants
-credential issuance or SMTP retry authority. The consumer resolves current
+new attempt. Publish once at admission. Events delivers the initial wakeup,
+but owner retry timing cannot be represented by the standard Outbox failure
+budget or by holding an Iggy cursor open. The Auth consumer therefore
+acknowledges after a confirmed owner claim observation or settlement even
+when the intent has a future retry or an in-flight attempt. An explicitly
+bound, supervised owner recovery pass reads the **same** intent table,
+selecting due retryable work, abandoned attempts, and pending intents not
+processed by Events within 30 seconds (or at expiry). It uses the same owner
+claim/settlement and delivery adapter, not a second queue, broker, event
+republish or transport retry ledger. Selection is only a hint; owner CAS
+and corroborated time remain authoritative. The binding requires both the
+listener and the recovery pass; neither is selected by default. No
+projection or transport receipt grants credential issuance or SMTP retry
+authority. The consumer resolves current
 eligibility through Auth; never read the transport journal as business state.
 
 ## Failure semantics
@@ -186,3 +197,17 @@ Auth recovery becomes restart-safe only after the durable consumer cutover.
 Operators must be able to reconcile uncertain SMTP outcomes. Existing
 credential verification rules remain authoritative; no provider exactly-once
 guarantee is claimed.
+
+### Retry ownership refinement (2026-12-13)
+
+The standard Outbox failure budget can expire before owner backoff and an
+unacknowledged Iggy cursor can block unrelated deliveries. The owner recovery
+pass above resolves this without changing either transport or their ordinary
+retry/DLQ policy. It is justified by the named Auth recovery effect and uses
+no derived storage or additional index. The bounded keyset scan advances on
+failure, restarts after end, and uses the retained owner row as the only
+recovery authority. Candidate startup/shutdown/readiness composition is
+source-authored; binding, real PostgreSQL query-plan/throughput and crash
+verification, canonical digest, retention and operator reconciliation remain
+cutover gates. The earlier relay-only retry assumption is superseded by this
+narrow refinement; existing production request paths are unchanged.

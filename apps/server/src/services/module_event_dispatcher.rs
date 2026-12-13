@@ -251,6 +251,7 @@ pub fn spawn_module_event_dispatcher(
 /// itself was registered. Each child starter has an independent reservation
 /// and shutdown publication fence, so retrying these starts is idempotent.
 fn start_optional_module_recovery_workers(ctx: &ServerRuntimeContext) -> Result<()> {
+    spawn_auth_recovery_email_worker_if_bound(ctx)?;
     #[cfg(feature = "mod-product")]
     spawn_product_media_release_worker_if_enabled(ctx)?;
     #[cfg(feature = "mod-commerce")]
@@ -348,12 +349,6 @@ fn enrich_runtime_extensions_after_event_start(
 
 /// All dispatcher-owned recovery constructors are synchronous. Serialize the
 /// liveness check, reservation and publication with shutdown's handle take.
-#[cfg(any(
-    feature = "mod-product",
-    feature = "mod-commerce",
-    feature = "commerce-marketplace-financial",
-    feature = "mod-payment",
-))]
 fn start_recovery_worker<T, R>(
     ctx: &ServerRuntimeContext,
     worker_name: &'static str,
@@ -397,6 +392,23 @@ where
     }
     // Absent optional dependencies release the reservation for a later retry.
     Ok(())
+}
+
+fn spawn_auth_recovery_email_worker_if_bound(ctx: &ServerRuntimeContext) -> Result<()> {
+    use crate::services::email::{RecoveryEmailWorkerHandle, spawn_recovery_email_worker};
+    use rustok_auth::recovery_email::RecoveryEmailListenerBinding;
+    struct RecoveryEmailWorkerReservation;
+    let extensions = ctx.module_runtime_extensions();
+    let Some(binding) = extensions.get::<RecoveryEmailListenerBinding>().cloned() else {
+        return Ok(());
+    };
+    start_recovery_worker(
+        ctx,
+        "Auth recovery email owner recovery",
+        RecoveryEmailWorkerReservation,
+        RecoveryEmailWorkerHandle::is_finished,
+        |stop| Some(spawn_recovery_email_worker(ctx.db_clone(), binding, stop)),
+    )
 }
 
 #[cfg(feature = "mod-commerce")]

@@ -173,3 +173,10 @@ is trusted in-process, not a public port DTO. `RecoveryEmailAttempt::is_current`
 corroborates time and observes the retained tenant/user/ordinal fence. No
 transaction spans SMTP. Missing or waiting work refuses acknowledgement;
 settled unknown outcomes acknowledge only after quarantine commits.
+
+`RecoveryEmailListener::recover_one` is the bounded owner recovery entrypoint.
+Its `RecoveryEmailRecoveryCursor` is only an in-memory keyset scan position.
+The listener ACKs confirmed pending retry/in-flight observations and settled
+results; it must be installed together with the supervised owner recovery
+pass. Recovery does not depend on Outbox/Iggy failure counters or journal
+retention. Missing/unconfirmed state remains a delivery failure.
