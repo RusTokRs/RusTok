@@ -35,8 +35,8 @@ no tenant, recipient, or user identity field.
 inbox authority. One group action intentionally applies at most 64 eligible owner rows.
 When more rows remain, the UI reports that the caller should repeat the action after the
 authoritative refresh. `NotificationsView` automatically reloads the grouped bootstrap when
-the reactive token or tenant changes. Its resource source combines the manual refresh nonce
-with `current_notification_storefront_transport_context`, and one resolved context is reused
+the reactive token or tenant changes. The auth generation owns a fresh workspace resource; the manual refresh nonce
+reloads it within that generation, and one resolved context is reused
 for exact unread count plus the first bounded summary page.
 
 The unread count, grouped summaries, exact-group item pages, fresh open authorization,
@@ -105,6 +105,20 @@ Public entry points include `NotificationsView`, `NotificationNavigation`,
 `NotificationUnreadBadge`, the reactive current transport-context resolver, compatibility
 read/open functions, explicit-context selected read/open/group-state functions, raw native
 functions, and the serializable storefront request/page models exported from the crate root.
+
+## Auth scope isolation
+
+The Leptos inbox and header navigation mount only for a verified authenticated
+Auth UI generation. A generation change retires the mounted projection and
+its feedback, cursors, pending controls and unread count. Each workspace uses
+one captured transport context; queued operations and late responses are
+checked against the mounted generation before dispatch and before updating
+state or opening a route. The two-step bootstrap checks the scope between
+reads. All five private native server functions use Auth UI's
+`AuthorizedBrowserClient`; GraphQL retains the explicit captured token and
+tenant. This is a client projection fence, not cancellation of an already
+sent request or replacement for server authorization. Mounted browser,
+hydration and dual-profile compilation verification remain pending.
 
 ## Documentation
 - [CRATE_API.md](CRATE_API.md)
