@@ -305,3 +305,235 @@ cover the broker-only false positive and SQLite selection refusal. This is
 local preflight, not cross-host deployment attestation or write-once runtime
 evidence. The default production composition remains unchanged pending the ADR
 gates; no new configuration flag or implicit activation is introduced.
+
+## Deployment cutover rehearsal and acceptance (source only)
+
+`rustok.email.durable_auth_recovery_enabled` defaults to false; the strict
+`RUSTOK_EMAIL_DURABLE_AUTH_RECOVERY_ENABLED` environment override is supported.
+Non-registry host composition selects the candidate binding from this same
+immutable setting, requires the Auth module and existing PostgreSQL,
+transactional Events and Auth retention prerequisites. API/SSR profiles admit
+intents but never run local recovery workers; Full/Worker profiles own the
+listener and recovery pass. Registry-only ignores the flag. No tenant setting
+or hot reload can change this choice. Initial SMTP verification is still an
+operator gate, not a startup claim; an intentionally disabled sender cancels
+rather than fabricating acceptance.
+
+Before production selection, run the canonical Events digest generator, review
+its output, compile the affected crates and execute the scoped Auth/Email/server
+regressions on the exact revision. On isolated PostgreSQL with real controlled
+SMTP, rehearse both Full and split API+Worker using the same database, Events
+writer authority, Auth keyring/signing leases, SMTP configuration and switch.
+Verify request acceptance with the worker stopped, restart delivery, duplicate
+wakeup, explicit temporary/permanent refusal, unknown acceptance after process
+loss, revision/expiry cancellation, disabled provider, operator reconciliation,
+retention and sanitized logs. Confirm the owner/event pair commits atomically;
+inspect only opaque identifiers and status metadata, never tokens or message
+bodies. Record exact revision, profiles, migration/contract versions and observed
+results. Repeat on each Events profile intended for deployment.
+
+Stop or drain all legacy Auth request producers and their detached email tasks
+before enabling the switch on the coordinated fleet; start the compatible
+worker before reopening request producers. Never mix legacy and durable request
+producers against one deployment. A local startup check is not proof of remote
+worker configuration. If activation fails, keep request producers quiesced;
+retain the durable worker and unresolved intents for owner recovery/operator
+settlement. Do not roll back migrations, erase evidence or replay ambiguous
+SMTP effects. Do not disable the switch on live producers as an automatic
+fallback. Delete the legacy paths only after the acceptance record is reviewed.
+
+The switch is not enabled in checked-in deployment examples. Source tests for
+defaults, override and host selection are authored but unrun. No runtime,
+PostgreSQL, SMTP or fleet verification is claimed.
+
+### Shared Events runtime acceptance candidates (source only)
+
+The recovery suite is backend-neutral. All initial wakeups use the injected
+transactional Events writer and the host-selected Events runtime, including
+its acknowledged dispatcher and ordinary delivery-worker lifecycle. Email
+and Auth never query transport rows, choose broker cursors, or implement
+transport-specific fixtures. The Events owner remains responsible for
+backend acknowledgement, journal and cursor acceptance evidence. A future
+backend must satisfy the same Events contract and run these same scenarios,
+not acquire another Auth/Email consumer or test suite.
+
+Generate the canonical Events digest first. For default Events configuration,
+set the disposable PostgreSQL admin URL (`RUSTOK_MIGRATION_SMOKE_ADMIN_URL`);
+each invocation creates, migrates and drops a fresh database.
+
+To run the **same commands** with another admitted Events profile, prepare a
+fresh dedicated PostgreSQL database named `rustok_recovery_email*` with the
+canonical migrations and that profile's normal Events infrastructure and
+startup prerequisites. Set `RUSTOK_EVENTS_ACCEPTANCE_DATABASE_URL` to that
+database and `RUSTOK_EVENTS_ACCEPTANCE_SETTINGS_PATH` to a dedicated JSON
+file containing the existing `rustok.events` settings object (not the full
+server config). The fixture selects the Worker runtime, includes the
+connector capability, refuses a mismatched admitted profile or a nonempty
+recovery-intent table, and uses the standard Events startup/shutdown. It does
+not initialize, migrate, or delete an explicitly supplied database or create
+a broker-specific fixture. Provision a fresh database and isolated Events
+route for every invocation. Do not point these variables at shared or
+production infrastructure. See the [Events contract](../../../../docs/architecture/event-flow-contract.md)
+and [operator guide](../../../../apps/server/docs/event-transport.md) for profile
+setup and prerequisites.
+
+```sh
+cargo test --locked -p rustok-server --lib recovery_postgres_acceptance_atomic_restart_and_duplicate -- --ignored --test-threads=1
+cargo test --locked -p rustok-server --lib recovery_postgres_acceptance_real_smtp -- --ignored --test-threads=1
+```
+
+The first test checks publication refusal rollback, independent PostgreSQL
+claim races and actual committed Events wakeup identity. The second submits
+both purposes through the existing TLS SMTP sender and verifies stable
+attempt counts after duplicate wakeups. The tests observe the acknowledged
+handler completion; they do not independently attest the transport's
+persistent acknowledgement or cursor state.
+
+SMTP tests require dedicated sink-only TLS SMTP
+`RUSTOK_RECOVERY_TEST_SMTP_HOST`, `RUSTOK_RECOVERY_TEST_SMTP_PORT`,
+`RUSTOK_RECOVERY_TEST_SMTP_FROM`, `RUSTOK_RECOVERY_TEST_SMTP_RECIPIENT` and,
+when required, `RUSTOK_RECOVERY_TEST_SMTP_USERNAME` and
+`RUSTOK_RECOVERY_TEST_SMTP_PASSWORD`. Use only controlled test relay
+credentials and a dedicated mailbox. Verify exactly one accepted message per
+intent in the sink without retaining tokens as evidence. SMTP acceptance is
+not inbox delivery.
+
+### Fault injection through the same Events runtime
+
+Configure the relay response after complete DATA; the fault variable only
+selects the expected outcome, not relay configuration.
+
+```sh
+RUSTOK_RECOVERY_TEST_SMTP_FAULT=temporary_refusal cargo test --locked -p rustok-server --lib recovery_postgres_acceptance_smtp_faults_through_events -- --ignored --test-threads=1
+RUSTOK_RECOVERY_TEST_SMTP_FAULT=permanent_refusal cargo test --locked -p rustok-server --lib recovery_postgres_acceptance_smtp_faults_through_events -- --ignored --test-threads=1
+RUSTOK_RECOVERY_TEST_SMTP_FAULT=lost_ack cargo test --locked -p rustok-server --lib recovery_postgres_acceptance_smtp_faults_through_events -- --ignored --test-threads=1
+```
+
+Temporary: return 451 on both submissions; expect owner retry after the real
+30-second backoff through the supervised Auth owner worker, without republishing. Permanent: return 550; one terminal
+attempt. Lost ACK: accept DATA into the controlled sink then close without
+the final reply; one quarantined attempt, no automatic resend.
+
+For normal final 250 run:
+
+```sh
+cargo test --locked -p rustok-server --lib recovery_postgres_acceptance_process_loss_after_smtp -- --ignored --test-threads=1
+```
+
+The producer commits an intent before starting the delivery workers. A separate
+process opens the same selected Events runtime and exits immediately after the
+real SMTP adapter confirms acceptance and before owner settlement. The parent
+observes the committed admitted fence, starts the real Auth owner worker
+without Events delivery workers, waits for quarantine at the abandoned-attempt
+horizon, and observes the original event through the reopened Events runtime. Child-only environment variables are set by the parent; do not set
+them manually. The child checks the dedicated database and expected tenant,
+intent and first attempt before any SMTP call; an unrelated dispatch cannot
+satisfy the acceptance exit status. Child output is suppressed. Inspect only opaque Message-ID
+metadata and submission counts: two for temporary refusal, one per other case.
+
+The owner recovery worker also has a standalone acceptance scenario using
+the same Events fixture, with delivery workers deliberately stopped:
+
+```sh
+cargo test --locked -p rustok-server --lib recovery_postgres_acceptance_owner_worker_without_event_delivery -- --ignored --test-threads=1
+```
+
+It checks aged pending recovery using the disabled sender and immediate
+cancellation of fresh pending work after tenant deactivation, without an
+SMTP attempt. The SMTP exchange budget is additionally bounded by the
+Auth attempt's exclusive abandoned-attempt horizon as well as original
+expiry; the final owner fence observation follows credential and Events
+admission, then the exact signed JWT and original expiry are revalidated
+against the live key gate without another asynchronous admission step.
+This is not a distributed SMTP fence or a takeover lease. Source regression
+is authored, not executed.
+
+### Auth host composition acceptance
+
+Use the same Events fixture and accepting TLS SMTP settings (final 250):
+
+```sh
+cargo test --locked -p rustok-server --lib recovery_postgres_acceptance_full_host_composition -- --ignored --test-threads=1
+cargo test --locked -p rustok-server --lib recovery_postgres_acceptance_split_api_worker_composition -- --ignored --test-threads=1
+```
+
+Both exercise actual durable switch election, Auth module listener registration,
+the public password-reset and post-registration verification entry points,
+and the production owner and Events delivery workers. The split case uses
+independent API and Worker contexts/pools, commits both intents while module
+delivery is stopped, verifies the API has no local dispatcher/recovery worker
+or legacy tasks, shuts down the API, and then starts the worker. For each
+invocation verify two accepted messages in the controlled sink. These are
+in-process composition tests, not a multi-process fleet or complete server
+router/readiness rehearsal. Full and split use the same Events settings.
+
+A configured non-registry host refuses missing recovery bindings during
+composition and never falls through to the legacy sender before the durable
+marker is published. A binding on an unconfigured or registry-only host is
+also refused: extensions cannot override the deployment selection. The
+prerequisite requires the admitted Events runtime and a durable transactional
+writer, not a standalone transport. An incomplete startup suppresses the
+request-side effect rather than admitting work into an unconfirmed runtime.
+
+```sh
+cargo test --locked -p rustok-server --lib recovery_postgres_acceptance_refuses_unadmitted_events_runtime -- --ignored --test-threads=1
+```
+
+### Revision, expiry, operator evidence and retention
+
+```sh
+cargo test --locked -p rustok-server --lib recovery_postgres_acceptance_revision_and_expiry -- --ignored --test-threads=1
+cargo test --locked -p rustok-server --lib recovery_postgres_acceptance_reconciliation_and_retention -- --ignored --test-threads=1
+```
+
+The first scenario uses the selected Events runtime, a counting delivery
+adapter and the database-owned revision trigger after password change.
+It separately tests an expired intent with a current revision. Historical
+fixtures construct already elapsed deadlines inside the disposable database;
+they do not alter live clocks, immutable identity or disable SQL guards.
+Initial wakeups still use the transactional Events writer. No SMTP attempt
+is permitted for either invalidation.
+
+The second scenario exercises the Auth owner service and production retention
+sweep on migrated PostgreSQL, without broker or SMTP dependencies. It checks
+concurrent identical operator evidence, conflicting evidence, wrong scope
+and ordinal, nonacceptance before expiry, positive acceptance evidence,
+parent/direct-delete guards, old terminal pruning, recent reconciliation
+retention, unresolved/admitted evidence preservation and late wakeup refusal
+after deletion. Historical rows obey normal transition guards. This does
+not authenticate an operator or attest external SMTP evidence; the existing
+`auth recovery-email-reconcile` CLI remains the deployment operator boundary.
+
+### Cutover evidence checklist
+
+Record a single exact repository revision and deployment manifest. Do not
+enable the switch until every applicable gate below has actual evidence:
+
+- Regenerate the canonical Events digest with
+  `cargo run --locked -p rustok-events --example event_contract_digests -- --write`.
+  Review and commit the generated diff, then run
+  `cargo test --locked -p rustok-events` and
+  `node scripts/verify/verify-event-contract-digest-admission.mjs`.
+  See the [Events admission contract](../../../libs/rustok-events/docs/event-contract-digest-admission.md).
+  Never compute or enter digest values manually.
+- Compile and test the affected Auth, Email, Events and server crates on the
+  exact candidate; run the named PostgreSQL scenarios individually with fresh
+  isolated fixtures. Record the SMTP sink counts and Events-owned persistent
+  acknowledgement/cursor evidence for each profile intended for deployment.
+- Rehearse the actual multi-process host fleet with the same admitted Events
+  route, database, keyring/signing authority and compatible SMTP configuration.
+  Verify worker readiness, restart recovery, retention, operator access and
+  the absence of legacy recovery effects; do not equate in-process composition
+  with fleet acceptance.
+- Apply the canonical migrations and complete the separate legacy settings
+  scrub/credential-rotation obligations. Quiesce legacy producers, drain their
+  tasks, start compatible durable workers, then reopen coordinated producers.
+- On failure stop new producers, keep durable recovery and evidence available,
+  and reconcile ambiguous attempts. Never automatically switch live producers
+  back to legacy or roll back the populated ledger.
+
+These are source-authored acceptance candidates, not executed evidence.
+External relay and Events infrastructure setup, actual sink counts, Events-owned
+transport acknowledgement evidence, full multi-process fleet rehearsal,
+canonical digest generation, compilation and execution remain cutover gates.
+The production switch remains off by default.

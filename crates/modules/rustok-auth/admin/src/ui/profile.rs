@@ -242,16 +242,19 @@ fn EmailChangeForm(
     let (password, set_password) = signal(String::new());
     let (confirmation, set_confirmation) = signal(String::new());
     let busy = RwSignal::new(false);
+    let reconciliation_required = RwSignal::new(false);
     let error = RwSignal::new(None::<String>);
     let notice = RwSignal::new(None::<String>);
     let disabled = Signal::derive({
         let auth = auth.clone();
-        move || busy.get() || !auth.is_authenticated()
+        move || busy.get() || reconciliation_required.get() || !auth.is_authenticated()
     });
 
     let request_auth = auth.clone();
     let on_request = Callback::new(move |_| {
-        if busy.try_get_untracked() != Some(false) {
+        if busy.try_get_untracked() != Some(false)
+            || reconciliation_required.try_get_untracked() != Some(false)
+        {
             return;
         }
         notice.set(None);
@@ -266,6 +269,8 @@ fn EmailChangeForm(
         };
         busy.set(true);
         error.set(None);
+        set_password.set(String::new());
+        set_confirmation.set(String::new());
         let auth = request_auth.clone();
         spawn_local(async move {
             if busy.try_get_untracked().is_none() {
@@ -282,7 +287,6 @@ fn EmailChangeForm(
             }
             match result {
                 Ok(()) => {
-                    set_password.set(String::new());
                     notice.set(Some(t_local(
                         "profile.emailChangeRequested",
                         "Delivery of the confirmation token was requested. Check the new mailbox.",
@@ -297,7 +301,9 @@ fn EmailChangeForm(
     });
 
     let on_confirm = Callback::new(move |_| {
-        if busy.try_get_untracked() != Some(false) {
+        if busy.try_get_untracked() != Some(false)
+            || reconciliation_required.try_get_untracked() != Some(false)
+        {
             return;
         }
         notice.set(None);
@@ -310,6 +316,9 @@ fn EmailChangeForm(
         };
         busy.set(true);
         error.set(None);
+        set_confirmation.set(String::new());
+        set_password.set(String::new());
+        set_new_email.set(String::new());
         let auth = auth.clone();
         spawn_local(async move {
             if busy.try_get_untracked().is_none() {
@@ -325,9 +334,6 @@ fn EmailChangeForm(
             }
             match result {
                 Ok(confirmed_email) => {
-                    set_confirmation.set(String::new());
-                    set_password.set(String::new());
-                    set_new_email.set(String::new());
                     let reconciled = auth.reconcile_account_email(active, &actor, &confirmed_email).await;
                     if busy.try_get_untracked().is_none() || auth.client_scope_untracked() != active {
                         return;
@@ -338,16 +344,28 @@ fn EmailChangeForm(
                             "Email address updated. Other active sessions were signed out.",
                         )));
                     } else {
+                        reconciliation_required.set(true);
                         error.set(Some(t_local(
                             "profile.emailChangeProfileUnconfirmed",
                             "Email address updated, but this profile could not be refreshed. Reload the page; do not reuse the token.",
                         )));
                     }
                 }
-                Err(_) => error.set(Some(t_local(
-                    "profile.emailChangeUnconfirmed",
-                    "Could not confirm the email change. Check the current email before trying again.",
-                ))),
+                Err(_) => {
+                    let refreshed = auth.refresh_account_email(active, &actor).await;
+                    if busy.try_get_untracked().is_none() || auth.client_scope_untracked() != active {
+                        return;
+                    }
+                    if !refreshed {
+                        reconciliation_required.set(true);
+                    }
+                    let (key, fallback) = if refreshed {
+                        ("profile.emailChangeUnconfirmed", "Email change not confirmed. The current address was refreshed. Review it before requesting a new token.")
+                    } else {
+                        ("profile.emailChangeRecoveryRequired", "Email change not confirmed and the current address could not be refreshed. Reload this page before requesting a new token.")
+                    };
+                    error.set(Some(t_local(key, fallback)));
+                }
             }
             busy.set(false);
         });

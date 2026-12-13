@@ -48,16 +48,35 @@ pub mod shared;
 pub mod widgets;
 
 #[cfg(all(feature = "blog-comment-island", target_arch = "wasm32"))]
+thread_local! {
+    static BLOG_UNMOUNT: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = std::cell::RefCell::new(None);
+    static BLOG_RETIRED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(all(feature = "blog-comment-island", not(feature = "product-buyer-island"), target_arch = "wasm32"))]
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn start_blog_comment_client() -> Result<(), wasm_bindgen::JsValue> {
+    start_blog_comment_with_auth(None)
+}
+
+#[cfg(all(feature = "blog-comment-island", target_arch = "wasm32"))]
+fn start_blog_comment_with_auth(
+    shared: Option<(String, rustok_auth_ui::ui::leptos::AuthContext)>,
+) -> Result<(), wasm_bindgen::JsValue> {
     use leptos::prelude::*;
     use wasm_bindgen::JsCast;
 
+    if BLOG_RETIRED.with(std::cell::Cell::get) {
+        return Err(wasm_bindgen::JsValue::from_str("Blog discussion requires a fresh document"));
+    }
+    if BLOG_UNMOUNT.with(|slot| slot.borrow().is_some()) {
+        return Ok(());
+    }
     let Some(document) = web_sys::window().and_then(|window| window.document()) else {
         return Ok(());
     };
     let roots = document.query_selector_all("[data-blog-comment-island='true']")?;
-    if roots.length() == 0 {
+    if roots.length() == 0 && shared.is_none() {
         return Ok(());
     }
     if roots.length() != 1 {
@@ -68,7 +87,11 @@ pub fn start_blog_comment_client() -> Result<(), wasm_bindgen::JsValue> {
         .and_then(|node| node.dyn_into::<web_sys::HtmlElement>().ok())
         .ok_or_else(|| wasm_bindgen::JsValue::from_str("Blog discussion mount point is invalid"))?;
     if root.has_attribute("data-blog-comment-client-mounted") {
-        return Ok(());
+        return if shared.is_some() {
+            Err(wasm_bindgen::JsValue::from_str("Blog discussion already marked mounted"))
+        } else {
+            Ok(())
+        };
     }
     let hosts = document.query_selector_all("[data-rustok-storefront-tenant]")?;
     if hosts.length() != 1 {
@@ -88,6 +111,9 @@ pub fn start_blog_comment_client() -> Result<(), wasm_bindgen::JsValue> {
                 && !tenant.chars().any(char::is_control)
         })
         .ok_or_else(|| wasm_bindgen::JsValue::from_str("Blog discussion tenant is invalid"))?;
+    if shared.as_ref().is_some_and(|(expected, _)| expected != &tenant) {
+        return Err(wasm_bindgen::JsValue::from_str("Blog tenant differs from the shared Auth owner"));
+    }
     let serialized = root
         .get_attribute("data-discussion")
         .ok_or_else(|| wasm_bindgen::JsValue::from_str("Blog discussion payload is missing"))?;
@@ -96,28 +122,119 @@ pub fn start_blog_comment_client() -> Result<(), wasm_bindgen::JsValue> {
     console_error_panic_hook::set_once();
     root.set_attribute("data-blog-comment-client-mounted", "true")?;
     root.set_inner_html("");
-    mount_to(root, move || {
+    let handle = mount_to(root, move || {
+        if let Some((_, auth)) = shared {
+            provide_context(auth);
+        }
         view! {
             <rustok_auth_ui::ui::leptos::AuthProvider tenant_slug=tenant>
                 <rustok_blog_storefront::BlogDiscussion props />
             </rustok_auth_ui::ui::leptos::AuthProvider>
         }
-    })
-    .forget();
+    });
+    if BLOG_RETIRED.with(std::cell::Cell::get) {
+        drop(handle);
+        return Err(wasm_bindgen::JsValue::from_str("Blog discussion was retired during mount"));
+    }
+    BLOG_UNMOUNT.with(|slot| *slot.borrow_mut() = Some(Box::new(move || drop(handle))));
     Ok(())
 }
 
-#[cfg(all(feature = "product-buyer-island", target_arch = "wasm32"))]
+#[cfg(all(feature = "blog-comment-island", target_arch = "wasm32"))]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn stop_blog_comment_client() {
+    BLOG_RETIRED.with(|retired| retired.set(true));
+    if let Some(unmount) = BLOG_UNMOUNT.with(|slot| slot.borrow_mut().take()) {
+        unmount();
+    }
+}
+
+#[cfg(all(feature = "product-buyer-island", not(feature = "blog-comment-island"), target_arch = "wasm32"))]
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn start_product_buyer_client() -> Result<(), wasm_bindgen::JsValue> {
     console_error_panic_hook::set_once();
-    cart_buyer_client::start()
+    cart_buyer_client::start(None)
 }
 
 #[cfg(all(feature = "product-buyer-island", target_arch = "wasm32"))]
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn stop_product_buyer_client() {
     cart_buyer_client::stop();
+}
+
+#[cfg(all(feature = "blog-comment-island", feature = "product-buyer-island", target_arch = "wasm32"))]
+thread_local! {
+    static SHARED_AUTH_OWNER: std::cell::RefCell<Option<leptos::prelude::Owner>> = const { std::cell::RefCell::new(None) };
+    static SHARED_RETIRED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static SHARED_MOUNTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(all(feature = "blog-comment-island", feature = "product-buyer-island", target_arch = "wasm32"))]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn start_combined_island_client() -> Result<(), wasm_bindgen::JsValue> {
+    use leptos::prelude::*;
+    use wasm_bindgen::{JsCast, JsValue};
+    if SHARED_RETIRED.with(std::cell::Cell::get) {
+        return Err(JsValue::from_str("Combined storefront requires a fresh document"));
+    }
+    if SHARED_AUTH_OWNER.with(|slot| slot.borrow().is_some()) {
+        return Ok(());
+    }
+    if BLOG_UNMOUNT.with(|slot| slot.borrow().is_some()) || cart_buyer_client::is_started() {
+        return Err(JsValue::from_str("Independent storefront island already mounted"));
+    }
+    let document = web_sys::window().and_then(|window| window.document())
+        .ok_or_else(|| JsValue::from_str("Storefront document unavailable"))?;
+    let hosts = document.query_selector_all("[data-rustok-storefront-tenant]")?;
+    if hosts.length() != 1 {
+        return Err(JsValue::from_str("Storefront tenant host is ambiguous"));
+    }
+    let host = hosts.item(0).and_then(|node| node.dyn_into::<web_sys::Element>().ok())
+        .ok_or_else(|| JsValue::from_str("Storefront tenant host is invalid"))?;
+    let tenant = host.get_attribute("data-rustok-storefront-tenant")
+        .filter(|value| !value.is_empty() && value.trim() == value
+            && value.len() <= 255 && !value.chars().any(char::is_control))
+        .ok_or_else(|| JsValue::from_str("Storefront tenant unavailable"))?;
+    for selector in ["[data-blog-comment-island='true']", "[data-rustok-cart-host='true']"] {
+        let nodes = document.query_selector_all(selector)?;
+        if nodes.length() != 1 || !nodes.item(0).is_some_and(|node| host.contains(Some(&node))) {
+            return Err(JsValue::from_str("Combined storefront mount is missing or ambiguous"));
+        }
+    }
+    console_error_panic_hook::set_once();
+    let owner = Owner::new();
+    let auth = owner.with(|| rustok_auth_ui::ui::leptos::provide_auth_context(Some(tenant.clone())));
+    SHARED_AUTH_OWNER.with(|slot| *slot.borrow_mut() = Some(owner));
+    SHARED_MOUNTING.with(|mounting| mounting.set(true));
+    let result = cart_buyer_client::start(Some((tenant.clone(), auth.clone())))
+        .and_then(|()| {
+            if SHARED_RETIRED.with(std::cell::Cell::get) {
+                return Err(JsValue::from_str("Combined storefront retired during mount"));
+            }
+            start_blog_comment_with_auth(Some((tenant, auth)))
+        });
+    SHARED_MOUNTING.with(|mounting| mounting.set(false));
+    if result.is_err() || SHARED_RETIRED.with(std::cell::Cell::get) {
+        stop_combined_island_client();
+        return result.and(Err(JsValue::from_str("Combined storefront retired during mount")));
+    }
+    Ok(())
+}
+
+#[cfg(all(feature = "blog-comment-island", feature = "product-buyer-island", target_arch = "wasm32"))]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn stop_combined_island_client() {
+    SHARED_RETIRED.with(|retired| retired.set(true));
+    // Navigation listeners can run synchronously during component construction.
+    // Let the mount return its handles before disposing the shared signals.
+    if SHARED_MOUNTING.with(std::cell::Cell::get) {
+        return;
+    }
+    stop_blog_comment_client();
+    cart_buyer_client::stop();
+    if let Some(owner) = SHARED_AUTH_OWNER.with(|slot| slot.borrow_mut().take()) {
+        owner.cleanup();
+    }
 }
 
 #[cfg(all(feature = "ssr", feature = "product-buyer-assets"))]
@@ -188,9 +305,13 @@ fn render_document(
     extra_head: &str,
     app_html: String,
     csp_nonce: Option<&CspNonce>,
+    enabled_modules: &[String],
 ) -> String {
-    #[cfg(feature = "blog-comment-assets")]
-    let comment_bootstrap = if app_html.contains(r#"data-blog-comment-island="true""#) {
+    let (needs_blog, needs_buyer) =
+        enabled_module_events::required_islands(enabled_modules, &app_html);
+    let combined = cfg!(all(feature = "blog-comment-assets", feature = "product-buyer-assets"))
+        && needs_blog && needs_buyer;
+    let comment_bootstrap = if cfg!(feature = "blog-comment-assets") && needs_blog && !combined {
         csp_nonce.map(|nonce| {
             format!(
                 r#"<script nonce="{}" type="module" src="/assets/blog-comment-bootstrap.js"></script>"#,
@@ -201,21 +322,14 @@ fn render_document(
     } else {
         String::new()
     };
-    #[cfg(not(feature = "blog-comment-assets"))]
-    let comment_bootstrap = {
-        let _ = csp_nonce;
-        String::new()
-    };
-    #[cfg(feature = "product-buyer-assets")]
-    let buyer_bootstrap = if app_html.contains(r#"data-rustok-cart-host="true""#)
-        || app_html.contains(r#"data-product-buyer-island="true""#)
-    {
-        csp_nonce.map(|nonce| format!(r#"<script nonce="{}" type="module" src="/assets/product-buyer-bootstrap.js"></script>"#, nonce.as_str())).unwrap_or_default()
+    let buyer_bootstrap = if cfg!(feature = "product-buyer-assets") && needs_buyer {
+        csp_nonce.map(|nonce| {
+            let marker = if combined { r#" data-rustok-combined-islands="true""# } else { "" };
+            format!(r#"<script nonce="{}" type="module" src="/assets/product-buyer-bootstrap.js"{marker}></script>"#, nonce.as_str())
+        }).unwrap_or_default()
     } else {
         String::new()
     };
-    #[cfg(not(feature = "product-buyer-assets"))]
-    let buyer_bootstrap = String::new();
     format!(
         r#"<!DOCTYPE html>
 <html lang="{locale}">
@@ -257,7 +371,7 @@ fn render_policy_error_document(locale: &str, csp_nonce: Option<&CspNonce>) -> S
         }
         .to_html()
     });
-    render_document(locale, "RusToK Storefront", "", app_html, csp_nonce)
+    render_document(locale, "RusToK Storefront", "", app_html, csp_nonce, &[])
 }
 
 #[cfg(feature = "ssr")]
@@ -344,6 +458,7 @@ async fn render_shell_with_modules(
         &modules_meta,
         app_html,
         csp_nonce,
+        &enabled_modules,
     )
 }
 
@@ -463,7 +578,14 @@ async fn render_module_page_with_modules(
         head.push('\n');
     }
     head.push_str(&modules_meta);
-    render_document(locale, title.as_str(), head.as_str(), app_html, csp_nonce)
+    render_document(
+        locale,
+        title.as_str(),
+        head.as_str(),
+        app_html,
+        csp_nonce,
+        &enabled_modules,
+    )
 }
 
 #[cfg(feature = "ssr")]
@@ -714,7 +836,7 @@ fn module_route_not_found(locale: &str, csp_nonce: Option<&CspNonce>) -> Respons
     let body = owner.with(|| {
         view! { <crate::app::StorefrontRouteNotFound locale=locale.to_string() /> }.to_html()
     });
-    let html = render_document(locale, "RusToK Storefront", "", body, csp_nonce);
+    let html = render_document(locale, "RusToK Storefront", "", body, csp_nonce, &[]);
     let mut response = storefront_html_response(html);
     *response.status_mut() = StatusCode::NOT_FOUND;
     response
@@ -1457,9 +1579,41 @@ mod tests {
             "",
             String::new(),
             None,
+            &[],
         );
         assert!(html.contains("lang=\"en&quot; onload=&quot;injected\""));
         assert!(!html.contains("onload=\"injected\""));
+    }
+
+    #[test]
+    fn document_bootstraps_respect_tenant_policy_build_features_and_nonce() {
+        let nonce = CspNonce::generate();
+        let markers = r#"<span data-rustok-cart-host="true"></span><section data-blog-comment-island="true"></section>"#;
+        let blog_only = super::render_document(
+            "en", "Title", "", markers.into(), Some(&nonce), &["blog".into()],
+        );
+        assert!(!blog_only.contains("/assets/product-buyer-bootstrap.js"));
+        assert_eq!(
+            blog_only.contains("/assets/blog-comment-bootstrap.js"),
+            cfg!(feature = "blog-comment-assets")
+        );
+        let both = vec!["blog".into(), "cart".into(), "commerce".into()];
+        let html = super::render_document("en", "Title", "", markers.into(), Some(&nonce), &both);
+        assert_eq!(
+            html.contains("/assets/product-buyer-bootstrap.js"),
+            cfg!(feature = "product-buyer-assets")
+        );
+        assert_eq!(
+            html.contains("/assets/blog-comment-bootstrap.js"),
+            cfg!(feature = "blog-comment-assets") && !cfg!(feature = "product-buyer-assets")
+        );
+        assert_eq!(
+            html.contains(r#"data-rustok-combined-islands="true""#),
+            cfg!(all(feature = "blog-comment-assets", feature = "product-buyer-assets"))
+        );
+        let no_nonce = super::render_document("en", "Title", "", markers.into(), None, &both);
+        assert!(!no_nonce.contains("/assets/product-buyer-bootstrap.js"));
+        assert!(!no_nonce.contains("/assets/blog-comment-bootstrap.js"));
     }
 
     #[test]

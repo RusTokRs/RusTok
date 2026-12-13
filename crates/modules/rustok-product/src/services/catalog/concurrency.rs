@@ -92,12 +92,17 @@ pub(crate) fn validate_patch_text_length(
     max_characters: usize,
     field: &'static str,
 ) -> CommerceResult<()> {
-    if let rustok_api::Patch::Set(value) = patch
-        && value.chars().count() > max_characters
-    {
-        return Err(CommerceError::Validation(format!(
-            "{field} must be max {max_characters} characters"
-        )));
+    if let rustok_api::Patch::Set(value) = patch {
+        if value.contains('\0') {
+            return Err(CommerceError::Validation(format!(
+                "{field} must not contain NUL"
+            )));
+        }
+        if value.chars().count() > max_characters {
+            return Err(CommerceError::Validation(format!(
+                "{field} must be max {max_characters} characters"
+            )));
+        }
     }
     Ok(())
 }
@@ -381,5 +386,6 @@ mod tests {
         assert!(validate_patch_text_length(&Patch::Clear, 3, "Vendor").is_ok());
         assert!(validate_patch_text_length(&Patch::Set("abc".to_owned()), 3, "Vendor").is_ok());
         assert!(validate_patch_text_length(&Patch::Set("abcd".to_owned()), 3, "Vendor").is_err());
+        assert!(validate_patch_text_length(&Patch::Set("a\0b".to_owned()), 3, "Vendor").is_err());
     }
 }

@@ -21,11 +21,42 @@ pub struct VirtualCategoryRuleV1 {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(from = "VirtualCategoryAttributeRuleWire")]
 pub struct VirtualCategoryAttributeRule {
     pub code: String,
     #[serde(flatten)]
     pub condition: VirtualCategoryAttributeCondition,
+}
+
+// Deserialize the flat tagged wire shape explicitly: Serde does not support
+// deny_unknown_fields on a struct with flattened fields.
+#[derive(Deserialize)]
+#[serde(tag = "operator", rename_all = "snake_case", deny_unknown_fields)]
+enum VirtualCategoryAttributeRuleWire {
+    Eq {
+        code: String,
+        value: String,
+    },
+    Range {
+        code: String,
+        min: Option<Decimal>,
+        max: Option<Decimal>,
+    },
+}
+
+impl From<VirtualCategoryAttributeRuleWire> for VirtualCategoryAttributeRule {
+    fn from(wire: VirtualCategoryAttributeRuleWire) -> Self {
+        match wire {
+            VirtualCategoryAttributeRuleWire::Eq { code, value } => Self {
+                code,
+                condition: VirtualCategoryAttributeCondition::Eq { value },
+            },
+            VirtualCategoryAttributeRuleWire::Range { code, min, max } => Self {
+                code,
+                condition: VirtualCategoryAttributeCondition::Range { min, max },
+            },
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -80,10 +111,10 @@ pub fn parse_virtual_category_rule_v1(value: &Value) -> CommerceResult<VirtualCa
     }
     let mut attribute_codes = HashSet::new();
     for attribute in &rule.attributes {
-        let code = attribute.code.trim();
-        if code.is_empty() || code.len() > 128 {
+        let code = attribute.code.as_str();
+        if code.is_empty() || code.len() > 128 || code != code.trim() || code.contains('\0') {
             return Err(CommerceError::Validation(
-                "virtual category attribute code must contain 1..128 characters".into(),
+                "virtual category attribute code must contain 1..128 characters without surrounding whitespace or NUL".into(),
             ));
         }
         if !attribute_codes.insert(code) {
@@ -93,9 +124,11 @@ pub fn parse_virtual_category_rule_v1(value: &Value) -> CommerceResult<VirtualCa
             )));
         }
         match &attribute.condition {
-            VirtualCategoryAttributeCondition::Eq { value } if value.trim().is_empty() => {
+            VirtualCategoryAttributeCondition::Eq { value }
+                if value.trim().is_empty() || value.contains('\0') =>
+            {
                 return Err(CommerceError::Validation(format!(
-                    "virtual category attribute {} equality value must not be empty",
+                    "virtual category attribute {} equality value must not be empty or contain NUL",
                     attribute.code
                 )));
             }
@@ -623,6 +656,37 @@ fn merge_json_object(base: &mut Value, local: &Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn virtual_category_attribute_rules_preserve_the_strict_flat_wire_format() {
+        let input = serde_json::json!({
+            "version": 1,
+            "attributes": [
+                {"code": "color", "operator": "eq", "value": "red"},
+                {"code": "weight", "operator": "range", "min": "1.5"}
+            ]
+        });
+        let rule = parse_virtual_category_rule_v1(&input).expect("valid virtual category");
+        let encoded = serde_json::to_value(&rule).expect("rule serialization");
+        assert_eq!(encoded["attributes"][0], input["attributes"][0]);
+        assert_eq!(encoded["attributes"][1]["operator"], "range");
+        assert_eq!(parse_virtual_category_rule_v1(&encoded).unwrap(), rule);
+
+        for attribute in [
+            serde_json::json!({"code": "color", "operator": "eq", "value": "red", "min": "1"}),
+            serde_json::json!({"code": "weight", "operator": "range", "min": "1", "value": "2"}),
+            serde_json::json!({"code": " color ", "operator": "eq", "value": "red"}),
+            serde_json::json!({"code": "color", "operator": "eq", "value": "red\0blue"}),
+        ] {
+            assert!(
+                parse_virtual_category_rule_v1(&serde_json::json!({
+                    "version": 1,
+                    "attributes": [attribute],
+                }))
+                .is_err()
+            );
+        }
+    }
 
     fn binding(attribute_id: Uuid, position: i32) -> AttributeBinding {
         AttributeBinding {

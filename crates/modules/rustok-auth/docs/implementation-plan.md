@@ -18,8 +18,33 @@ does not create a package-local locale fallback.
 User administration receipt hardening is source-wired: Leptos creation
 requires reconciliation on uncertain outcomes, both Leptos update adapters
 check requested status, and Next Admin deactivation checks the returned
-identity and status. Typed definitive-rejection parity for Leptos creation,
-mounted failure-injection evidence and scoped compilation remain pending.
+identity and status. Leptos creation now distinguishes definitive owner
+rejection from unconfirmed outcomes on Native and direct GraphQL paths.
+GraphQL creation emits explicit rejection evidence only for non-internal
+owner failures; internal or missing receipts stay uncertain. Mounted
+failure-injection evidence and scoped compilation remain pending.
+Leptos and Next Admin user details retire previous snapshots after mutations,
+reconcile uncertain results by reading rather than replaying writes, and
+preserve explicit name clearing. Legacy Leptos delete remains a deactivation
+lifecycle operation; the operator label no longer promises physical erasure.
+
+Email confirmation recovery is source-wired in both admin clients: submitted
+email-change credentials are retired, missing receipts trigger same-actor
+mailbox observation, and failed observations require a fresh profile read.
+Public verification can accept a newly entered token after an acknowledged
+resend; registration verification remains revision-bound and idempotent,
+while email-change proofs remain consumable once. Mounted lost-response,
+scope-transition and browser verification remain pending.
+
+Storefront Auth integration: Next Forum now adapts the same host browser
+observation as Cart, with no separate cookie subscription for forum drafts.
+Host admission refuses missing request tenant and orphaned or foreign bearer
+scope; stale host continuations are fenced across tenant changes and unmount.
+Public forum reads remain anonymous on refused credentials. Local draft
+identity additionally requires the route tenant ID to match the token claim.
+This is source-wired browser observation, not a new storefront sign-in or
+refresh/logout protocol; mounted parity and remaining module consumers are
+still open.
 
 The Leptos Auth profile exposes account name, the separate email-change flow
 and the host's admin language selector. Avatar and notification locale edits
@@ -1193,3 +1218,12 @@ the locked owner claim repeats eligibility before cancelling. No SMTP is
 performed for those rows. Added SQLite source regressions exercising actual
 storage guards, old and recent reconciliation, unresolved evidence, early
 terminal deletion and successful physical deletion only after retention.
+
+## Recovery email deployment selection (source only)
+
+The host deployment switch `rustok.email.durable_auth_recovery_enabled`
+(default false) elects the Auth listener binding and durable request route
+for non-registry hosts. Full/Worker own recovery; API/SSR admit only.
+The [Email cutover rehearsal and acceptance](../../rustok-email/docs/implementation-plan.md#deployment-cutover-rehearsal-and-acceptance-source-only)
+records coordinated deployment, evidence and failure-handling requirements.
+The existing ADR production gate is unchanged; runtime evidence remains pending.

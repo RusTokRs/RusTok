@@ -22,10 +22,24 @@ const requireNormalizedText = (source, value, label) => {
 const forbidText = (source, value, label) => {
   if (source.includes(value)) failures.push(`${label}: forbidden ${value}`);
 };
+const requireOrdered = (source, markers, label) => {
+  let cursor = 0;
+  const normalized = normalizeWhitespace(source);
+  for (const marker of markers) {
+    const text = normalizeWhitespace(marker);
+    const index = normalized.indexOf(text, cursor);
+    if (index < 0) {
+      failures.push(`${label}: missing or out of order ${marker}`);
+      return;
+    }
+    cursor = index + text.length;
+  }
+};
 
 const files = {
   harness: "apps/server/tests/rbac_two_process_redis_restart.rs",
   invalidation: "apps/server/src/services/rbac_cache_invalidation.rs",
+  cacheTransport: "crates/modules/rustok-cache/src/service.rs",
   mutation: "apps/server/src/services/rbac_committed_mutations.rs",
   evidence:
     "crates/modules/rustok-rbac/contracts/evidence/rbac-two-process-redis-restart-source.json",
@@ -109,11 +123,36 @@ for (const forbidden of [
 for (const marker of [
   'pub const RBAC_PERMISSION_INVALIDATION_CHANNEL: &str = "rbac.permissions.generation.v1"',
   "const RBAC_PERMISSION_RECONCILE_INTERVAL: Duration = Duration::from_secs(30)",
-  "consume_subscription_with_ready",
-  "ready_listener.recover_generation_and_clear().await",
   "invalidate_all_user_permissions_cache().await",
   "subscribe_local_channel",
 ]) requireText(sources.invalidation, marker, `${files.invalidation}: production recovery path`);
+
+// Guard the fallible delivery barrier, not just the transport method name.
+// The reconnecting worker must not trust buffered messages on recovery failure.
+const redisWorker = sources.invalidation
+  .split("async fn run_redis_invalidation_worker(")[1]?.split("\n}")[0] ?? "";
+requireOrdered(redisWorker, [
+  ".consume_subscription_with_recovery(",
+  "if let Err(error) = ready_listener.recover_generation_and_clear().await",
+  'return Err("RBAC post-subscribe recovery failed".into());',
+  "handler_listener.handle_message(message).await",
+], `${files.invalidation}: post-subscribe recovery before RBAC delivery`);
+
+const recoveryTransport = sources.cacheTransport
+  .split("pub async fn consume_subscription_with_recovery<")[1]?.split("\n    }")[0] ?? "";
+requireOrdered(recoveryTransport, [
+  "open_redis_invalidation_subscription(client, channel).await?",
+  "recover().await?",
+  "pubsub.on_message()",
+  "handler(message).await",
+], `${files.cacheTransport}: subscription/recovery/delivery barrier`);
+
+const openSubscription = sources.cacheTransport
+  .split("async fn open_redis_invalidation_subscription(")[1]?.split("\n}")[0] ?? "";
+requireOrdered(openSubscription, [
+  'redis_with_timeout("Redis invalidation subscribe", pubsub.subscribe(channel)).await?',
+  "Ok(pubsub)",
+], `${files.cacheTransport}: acknowledged Redis subscription`);
 
 for (const marker of [
   "pub async fn replace_user_role_committed",

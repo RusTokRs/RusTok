@@ -82,6 +82,37 @@ export function installStorefrontNavigationGuard(win) {
   return guard;
 }
 
+// Select exactly one WASM instance. Both roots in combined mode share Rust AuthContext.
+export async function mountStorefrontBuyer(win, combined, load = (path) => import(path)) {
+  const navigation = installStorefrontNavigationGuard(win);
+  let client;
+  let retired = false;
+  const retire = () => {
+    if (retired) return;
+    retired = true;
+    win.removeEventListener("rustok:storefront:navigation", retire);
+    if (client) {
+      if (combined) client.stop_combined_island_client();
+      else client.stop_product_buyer_client();
+    }
+  };
+  win.addEventListener("rustok:storefront:navigation", retire);
+  try {
+    if (combined) await load("/richtext/frame/leptos-adapter.mjs");
+    const directory = combined ? "combined-islands" : "product-buyer";
+    const module = await load(`/assets/${directory}/rustok_storefront.js`);
+    await module.default(`/assets/${directory}/rustok_storefront_bg.wasm`);
+    if (retired || !navigation.current()) throw new Error("Storefront changed while the client was loading");
+    client = module;
+    if (combined) client.start_combined_island_client();
+    else client.start_product_buyer_client();
+    if (!navigation.current()) throw new Error("Storefront retired during mount");
+  } catch (error) {
+    retire();
+    throw error;
+  }
+}
+
 // One same-origin Cart owner also supplies the Product buyer. Credentials stay in AuthProvider.
 if (typeof document !== "undefined") {
   const product = document.querySelector("[data-product-buyer-island='true']");
@@ -91,17 +122,18 @@ if (typeof document !== "undefined") {
   async function start() {
     if (!host || window[key]) return;
     window[key] = true;
-    const navigation = installStorefrontNavigationGuard(window);
-    const client = await import("/assets/product-buyer/rustok_storefront.js");
-    await client.default("/assets/product-buyer/rustok_storefront_bg.wasm");
-    if (!navigation.current()) throw new Error("Storefront changed while the client was loading");
-    client.start_product_buyer_client();
+    const combined = document.querySelector("script[data-rustok-combined-islands='true']") !== null;
+    await mountStorefrontBuyer(window, combined);
   }
 
   start().catch(() => {
     window[key] = false;
     console.error("Cart and Product client could not start; purchases remain disabled.");
     if (host) host.setAttribute("data-rustok-cart-client-error", "true");
+    const blog = document.querySelector("[data-blog-comment-island='true']");
+    if (blog && document.querySelector("script[data-rustok-combined-islands='true']")) {
+      blog.setAttribute("data-blog-comment-client-error", "true");
+    }
     if (product) {
       product.setAttribute("data-product-buyer-client-error", "true");
       const notice = document.createElement("p");

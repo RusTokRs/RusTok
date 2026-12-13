@@ -11,13 +11,16 @@ use super::{PriceResponse, VariantAxisValueInput, VariantAxisValueResponse};
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema, Validate)]
 pub struct CreateVariantInput {
     #[validate(length(max = 100, message = "SKU must be max 100 characters"))]
+    #[validate(custom(function = "super::validate_no_nul"))]
     pub sku: Option<String>,
     #[validate(length(max = 100, message = "Barcode must be max 100 characters"))]
+    #[validate(custom(function = "super::validate_no_nul"))]
     pub barcode: Option<String>,
     #[validate(length(
         max = 100,
         message = "Shipping profile slug must be max 100 characters"
     ))]
+    #[validate(custom(function = "super::validate_no_nul"))]
     pub shipping_profile_slug: Option<String>,
     #[serde(default)]
     // Keep this literal aligned with MAX_VARIANT_AXES in dto/variant_axis.rs.
@@ -42,6 +45,7 @@ pub struct CreateVariantInput {
     pub inventory_policy: String,
     pub weight: Option<Decimal>,
     #[validate(length(max = 16, message = "Weight unit must be max 16 characters"))]
+    #[validate(custom(function = "super::validate_no_nul"))]
     pub weight_unit: Option<String>,
 }
 
@@ -59,6 +63,7 @@ pub struct PriceInput {
     pub currency_code: String,
     pub channel_id: Option<Uuid>,
     #[validate(length(min = 1, max = 100, message = "Channel slug must be 1-100 characters"))]
+    #[validate(custom(function = "super::validate_no_nul"))]
     pub channel_slug: Option<String>,
     pub amount: Decimal,
     pub compare_at_amount: Option<Decimal>,
@@ -194,6 +199,16 @@ mod patch_tests {
                 option_id: Uuid::from_u128(index as u128 + 10_000),
             })
             .collect()
+    }
+
+    #[test]
+    fn variant_creation_text_rejects_embedded_nul() {
+        for field in ["sku", "barcode", "shipping_profile_slug", "weight_unit"] {
+            let mut input = serde_json::json!({"prices": []});
+            input[field] = serde_json::json!("a\0b");
+            let variant: CreateVariantInput = serde_json::from_value(input).unwrap();
+            assert!(variant.validate().is_err(), "{field}");
+        }
     }
 
     #[test]

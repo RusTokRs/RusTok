@@ -36,6 +36,11 @@ Leptos storefront UI package for the `rustok-cart` module.
 - Stays compatible with locale-prefixed module routes via `UiRouteContext::module_route_base()`.
 - Coexists with the `rustok-commerce` storefront/transport layer while checkout and shipping orchestration remain aggregate concerns.
 
+A retained Auth session without a usable bearer (including access expiry or
+required email verification) refuses Cart restoration and mutation. It is not
+a confirmed guest session and must not select the guest checkpoint.
+The source regression remains unrun.
+
 ## Documentation
 
 - See [CRATE_API.md](CRATE_API.md) for full contract specification.

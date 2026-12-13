@@ -90,6 +90,11 @@ where
             }
             match result {
                 Ok(()) => {
+                    // A new request reopens manual entry, never the retired token.
+                    if completed.get_untracked().is_some() {
+                        set_token.set(String::new());
+                        set_completed.set(None);
+                    }
                     set_form_state.set(FormState::idle());
                     set_success_message.set(Some(t_local(
                         "verifyEmail.resendSuccess",

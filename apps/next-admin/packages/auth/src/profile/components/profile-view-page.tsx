@@ -168,19 +168,18 @@ function ScopedProfile({ scope }: { scope: DashboardSessionScope }) {
       return;
     }
     await submit('request-email', async () => {
+      const input = { newEmail: newEmail.trim(), currentPassword: emailChangePassword };
+      setEmailChangePassword('');
+      setEmailChangeToken('');
       const { requestEmailChange } = await request<
         object,
         { requestEmailChange: { success: boolean } }
       >(REQUEST_EMAIL_CHANGE_MUTATION, {
-        input: {
-          newEmail: newEmail.trim(),
-          currentPassword: emailChangePassword
-        }
+        input
       });
       if (!mounted.current) return;
       if (requestEmailChange?.success !== true)
         throw new Error('Unconfirmed email change request');
-      setEmailChangePassword('');
       toast.success(t('emailChangeRequested'));
     });
   };
@@ -192,41 +191,48 @@ function ScopedProfile({ scope }: { scope: DashboardSessionScope }) {
       return;
     }
     await submit('confirm-email', async () => {
-      const { confirmEmailChange } = await request<
-        object,
-        { confirmEmailChange: { success: boolean; email: string } }
-      >(CONFIRM_EMAIL_CHANGE_MUTATION, {
-        input: { token: emailChangeToken.trim() }
-      });
-      if (!mounted.current) return;
-      const email = confirmEmailChange?.email;
-      if (
-        confirmEmailChange?.success !== true ||
-        typeof email !== 'string' ||
-        !email.trim()
-      ) {
-        throw new Error('Unconfirmed email change');
-      }
+      const proof = emailChangeToken.trim();
       setEmailChangeToken('');
       setEmailChangePassword('');
       setNewEmail('');
-
-      // Auth preserves the session that proved this change. Check the owner
-      // projection on that same session instead of fabricating a profile or
-      // signing out after the one-time token has already been consumed.
+      let confirmedEmail: string | null = null;
+      try {
+        const { confirmEmailChange } = await request<
+          object,
+          { confirmEmailChange: { success: boolean; email: string } }
+        >(CONFIRM_EMAIL_CHANGE_MUTATION, { input: { token: proof } });
+        if (!mounted.current) return;
+        const email = confirmEmailChange?.email;
+        if (confirmEmailChange?.success === true &&
+            typeof email === 'string' && email.trim()) {
+          confirmedEmail = email;
+        }
+      } catch {
+        if (!mounted.current) return;
+      }
+      // Even without a receipt, the operation may have changed the mailbox
+      // and retired sessions. Re-read the same actor rather than replay it.
+      setSessionListRevision((revision) => revision + 1);
       try {
         const { me } = await request<undefined, { me: DashboardProfile | null }>(
           DASHBOARD_PROFILE_QUERY
         );
         if (!mounted.current) return;
-        if (me?.email === email && accept(me)) {
-          toast.success(t('emailChangeConfirmed'));
+        if (me && accept(me)) {
+          if (confirmedEmail !== null && me.email === confirmedEmail) {
+            toast.success(t('emailChangeConfirmed'));
+          } else {
+            toast.warning(t('emailChangeUnconfirmed'));
+          }
           return;
         }
       } catch {
         if (!mounted.current) return;
       }
-      toast.warning(t('emailChangeProfileUnconfirmed'));
+      retry();
+      toast.warning(t(confirmedEmail !== null
+        ? 'emailChangeProfileUnconfirmed'
+        : 'emailChangeRecoveryRequired'));
     });
   };
 

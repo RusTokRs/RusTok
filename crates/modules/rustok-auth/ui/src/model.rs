@@ -9,6 +9,12 @@ mod scope;
 
 pub use scope::ClientAuthScope;
 
+/// A verified projection may retain credentials for recovery without admitting
+/// them to protected requests. Use the shared access-token safety window.
+pub(crate) fn access_session_is_usable(session: &AuthSession, user: &AuthUser, now: i64) -> bool {
+    !user.email_verification_required && !session.is_expired(now)
+}
+
 /// Presentation state for a protected document. Only `Admitted` mounts the
 /// protected outlet. `Unconfirmed` does not mean that the user was signed out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

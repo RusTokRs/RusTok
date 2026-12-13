@@ -433,9 +433,8 @@ pub fn prepare_update_user_input(
     status: String,
     role_target: Option<crate::model::UserRoleTarget>,
 ) -> Option<UpdateUserInput> {
-    let name = (name.trim() != original.name.trim())
-        .then(|| optional_trimmed(name))
-        .flatten();
+    // Empty string explicitly clears the name; None omits the field.
+    let name = (name.trim() != original.name.trim()).then(|| name.trim().to_string());
     let status = (!status.eq_ignore_ascii_case(&original.status))
         .then(|| optional_trimmed(status))
         .flatten();
@@ -1294,6 +1293,9 @@ mod tests {
             prepare_update_user_input(&original, "Alice".into(), "ACTIVE".into(), None),
             None
         );
+        let cleared = prepare_update_user_input(&original, "  ".into(), "ACTIVE".into(), None)
+            .expect("explicit name clearing");
+        assert_eq!(serde_json::to_value(cleared).unwrap(), serde_json::json!({"name": ""}));
         let role_id = uuid::Uuid::new_v4();
         let target = crate::model::UserRoleTarget {
             id: role_id,

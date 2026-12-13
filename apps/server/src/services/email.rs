@@ -738,16 +738,34 @@ fn recovery_email_deadline_live(
     verified_at <= observed_at && observed_at < expires_at
 }
 
+// Revalidate the exact signed credential after the final asynchronous gate.
+fn recovery_email_key_is_current(
+    credential: &RecoveryEmailCredential,
+    expires_at: DateTime<Utc>,
+) -> bool {
+    match credential {
+        RecoveryEmailCredential::PasswordReset { config, token, .. } => {
+            crate::auth::decode_password_reset_token(config, token)
+                .is_ok_and(|claims| claims.expires_at == expires_at)
+        }
+        RecoveryEmailCredential::Verification { config, token, .. } => {
+            crate::auth::decode_email_verification_token(config, token)
+                .is_ok_and(|claims| claims.expires_at == expires_at)
+        }
+        RecoveryEmailCredential::EmailChange { .. } => true,
+    }
+}
+
 async fn recovery_email_admitted(
     db: &sea_orm::DatabaseConnection,
-    credential: RecoveryEmailCredential,
+    credential: &RecoveryEmailCredential,
 ) -> bool {
     // Fail fast on a local fault. The authoritative durable observation
     // belongs after the potentially blocking account/challenge reads.
     if rustok_auth::application_clock::check_local().is_err() {
         return false;
     }
-    let window = match &credential {
+    let window = match credential {
         RecoveryEmailCredential::PasswordReset {
             config,
             token,
@@ -846,17 +864,7 @@ async fn recovery_email_admitted(
     }
     // The clock admission itself can wait. Revalidate the live JWT key
     // gate after that last async step and retain the original deadline.
-    let still_valid = match &credential {
-        RecoveryEmailCredential::PasswordReset { config, token, .. } => {
-            crate::auth::decode_password_reset_token(config, token)
-                .is_ok_and(|claims| claims.expires_at == expires_at)
-        }
-        RecoveryEmailCredential::Verification { config, token, .. } => {
-            crate::auth::decode_email_verification_token(config, token)
-                .is_ok_and(|claims| claims.expires_at == expires_at)
-        }
-        RecoveryEmailCredential::EmailChange { .. } => true,
-    };
+    let still_valid = recovery_email_key_is_current(credential, expires_at);
     let observed_at = Utc::now();
     still_valid
         && rustok_auth::application_clock::check_local().is_ok()
@@ -915,7 +923,7 @@ where
                 // credentials and task registrations alive indefinitely.
                 if !admit_auth_email_with_budget(
                     AUTH_EMAIL_ADMISSION_TIMEOUT,
-                    recovery_email_admitted(&db, credential),
+                    recovery_email_admitted(&db, &credential),
                 ).await {
                     return None;
                 }
@@ -1095,10 +1103,13 @@ async fn admit_selected_recovery_email(
         RecoveryEmailListenerBinding, RecoveryEmailRequest, admit_recovery_email_intent,
     };
     if !ctx.shared_contains::<DurableRecoveryEmailAdmission>() {
-        // A provisional binding is not a completed composition decision.
-        // Do not send through legacy while that decision is in progress.
-        return ctx.shared_get::<Arc<rustok_core::ModuleRuntimeExtensions>>()
-            .is_some_and(|extensions| extensions.get::<RecoveryEmailListenerBinding>().is_some());
+        // The immutable deployment choice is already authoritative even if
+        // composition has not published its marker/binding yet. Never start a
+        // legacy effect on a configured durable host during a failed startup.
+        return (ctx.settings().email.durable_auth_recovery_enabled
+            && !ctx.settings().runtime.is_registry_only())
+            || ctx.shared_get::<Arc<rustok_core::ModuleRuntimeExtensions>>()
+                .is_some_and(|extensions| extensions.get::<RecoveryEmailListenerBinding>().is_some());
     }
     if ctx.shared_get::<crate::services::stop_handle::StopHandle>()
         .is_some_and(|stop| stop.is_stopping())
@@ -1377,6 +1388,19 @@ mod tests {
             sea_orm::DbBackend::Sqlite, "SELECT COUNT(*) AS total FROM auth_recovery_email_intents",
         )).await.unwrap().unwrap();
         assert_eq!(row.try_get::<i64>("", "total").unwrap(), 2);
+
+        // Even a working writer must not admit work or launch a legacy
+        // sender before the configured durable composition is confirmed.
+        let mut settings = crate::common::settings::RustokSettings::default();
+        settings.email.durable_auth_recovery_enabled = true;
+        let configuring = crate::services::event_bus::outbox_test_context(db.clone(), settings);
+        request_recovery_email_runtime(
+            &configuring, &config, tenant.id, &user.email, "en", RecoveryEmailPurpose::PasswordReset,
+        ).await.unwrap();
+        spawn_email_verification(&configuring, &config, &user, "en").await;
+        assert!(!configuring.shared_contains::<Arc<AuthEmailTaskRegistry>>());
+        assert_eq!(count("auth_recovery_email_intents").await, 2);
+        assert_eq!(count("sys_events").await, 2);
     }
 
     #[tokio::test]
@@ -1760,6 +1784,20 @@ mod tests {
             token: verify.clone(),
             recipient: user.email.clone(),
         };
+        let reset_expiry = crate::auth::decode_password_reset_token(&config, &reset)
+            .unwrap().expires_at;
+        let verify_expiry = crate::auth::decode_email_verification_token(&config, &verify)
+            .unwrap().expires_at;
+        assert!(recovery_email_key_is_current(&reset_credential(&user.email), reset_expiry));
+        assert!(recovery_email_key_is_current(&verify_credential(), verify_expiry));
+        assert!(!recovery_email_key_is_current(
+            &reset_credential(&user.email), reset_expiry + chrono::Duration::seconds(1),
+        ));
+        assert!(!recovery_email_key_is_current(
+            &RecoveryEmailCredential::Verification {
+                config: config.clone(), token: reset.clone(), recipient: user.email.clone(),
+            }, reset_expiry,
+        ));
         let ctx = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
         let dispatch = |credential, expected| {
             let ctx = ctx.clone();

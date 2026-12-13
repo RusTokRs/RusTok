@@ -59,8 +59,16 @@ PEM, deployment paths or host credentials.
   Account creation freezes the submitted form on an unconfirmed response;
   closing it refreshes the directory when authorized. Native and GraphQL
   user-update receipts must also match an explicitly requested status.
-  The Leptos creation adapter currently loses typed rejection evidence, so
-  all dispatched errors require reconciliation rather than in-dialog replay.
+  Native creation preserves typed owner rejection in its result; direct CSR
+  creation uses shared GraphQL error metadata. Only recognized GraphQL owner
+  codes with explicit rejected outcome allow another submission. Missing receipts,
+  network, decode, preflight transport and internal failures remain
+  unconfirmed. No error-message parsing or automatic mutation retry is used.
+  User details retire the previous read revision after every submitted update
+  or account-deactivation outcome; errors close the stale editor and require
+  a fresh read. Name clearing uses an explicit empty string, and receipts
+  verify requested name as well as identity, role and status. The legacy
+  delete action is labelled deactivation, not physical erasure.
   Mounted browser and Rust compilation evidence remain pending.
 - User creation and user details reject malformed role-choice responses on both
   transports. An authoritative empty list is not a failed read; an unavailable
@@ -219,6 +227,13 @@ PEM, deployment paths or host credentials.
 ## Known limitations / pending implementation
 
 The Auth profile saves the account name and uses a separate confirmed email-change flow.
+Submitted email-change passwords and proofs are cleared before dispatch. On
+a missing receipt, both admin clients re-read the current actor's mailbox
+without inferring confirmation or retrying the write. Leptos blocks further
+email changes when that read fails; Next Admin retires the profile projection
+and reloads it. Public registration verification retains its revision-bound
+idempotent server contract; a successful resend request reopens empty manual
+token entry after a terminal unsuccessful attempt.
 The admin interface language remains a host preference. Public avatar and preferred
 locale belong to [Profiles](../../rustok-profiles/docs/README.md), not Auth identity.
 This screen does not edit those public fields or offer a time-zone setting,

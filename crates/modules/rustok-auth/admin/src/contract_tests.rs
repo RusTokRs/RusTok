@@ -63,12 +63,13 @@ fn user_update_requires_a_receipt_for_the_target_user_role_and_status() {
         id: Uuid::from_u128(2),
         slug: "support".into(),
     };
-    assert!(confirm_user_update(&user_id, Some(&role), Some("active"), Some(receipt.clone())).is_some());
-    assert!(confirm_user_update(&user_id, Some(&role), None, None).is_none());
+    assert!(confirm_user_update(&user_id, Some(&role), Some("active"), Some(""), Some(receipt.clone())).is_some());
+    assert!(confirm_user_update(&user_id, Some(&role), None, None, None).is_none());
     assert!(
         confirm_user_update(
             &Uuid::from_u128(3).to_string(),
             Some(&role),
+            None,
             None,
             Some(receipt.clone()),
         )
@@ -78,9 +79,13 @@ fn user_update_requires_a_receipt_for_the_target_user_role_and_status() {
         slug: "editor".into(),
         ..role
     };
-    assert!(confirm_user_update(&user_id, None, Some("INACTIVE"), Some(receipt.clone())).is_none());
-    assert!(confirm_user_update(&user_id, None, None, Some(receipt.clone())).is_some());
-    assert!(confirm_user_update(&user_id, Some(&other_role), None, Some(receipt)).is_none());
+    assert!(confirm_user_update(&user_id, None, Some("INACTIVE"), None, Some(receipt.clone())).is_none());
+    assert!(confirm_user_update(&user_id, None, None, None, Some(receipt.clone())).is_some());
+    assert!(confirm_user_update(&user_id, None, None, Some("Alice"), Some(receipt.clone())).is_none());
+    let named = GraphqlUser { name: Some("Alice".into()), ..receipt.clone() };
+    assert!(confirm_user_update(&user_id, None, None, Some(" Alice "), Some(named.clone())).is_some());
+    assert!(confirm_user_update(&user_id, None, None, Some(""), Some(named)).is_none());
+    assert!(confirm_user_update(&user_id, Some(&other_role), None, None, Some(receipt)).is_none());
 }
 
 #[test]
@@ -147,4 +152,38 @@ fn auth_admin_operator_fields_use_shared_controls() {
         assert!(!source.contains("<Input\n"));
     }
     assert!(!include_str!("ui/components.rs").contains("pub fn Input("));
+}
+
+#[test]
+fn creation_retry_requires_explicit_recognized_owner_rejection() {
+    use crate::model::UserCreationFailure::{InvalidInput, Rejected, Unconfirmed};
+    use crate::transport::classify_user_creation_graphql_failure;
+    use rustok_graphql::{GraphqlErrorExtensions, GraphqlHttpError, GraphqlOperationError};
+
+    for (code, outcome, expected) in [
+        ("BAD_USER_INPUT", Some("rejected"), InvalidInput),
+        ("CUSTOM_FIELD_VALIDATION_FAILED", Some("rejected"), InvalidInput),
+        ("CONFLICT", Some("rejected"), InvalidInput),
+        ("PERMISSION_DENIED", Some("rejected"), Rejected),
+        ("NOT_FOUND", Some("rejected"), Rejected),
+        ("UNAUTHENTICATED", Some("rejected"), Rejected),
+        ("BAD_USER_INPUT", None, Unconfirmed),
+        ("BAD_USER_INPUT", Some("unknown"), Unconfirmed),
+        ("INTERNAL_ERROR", Some("rejected"), Unconfirmed),
+        ("UNKNOWN_CODE", Some("rejected"), Unconfirmed),
+    ] {
+        let error = GraphqlOperationError {
+            error: GraphqlHttpError::Graphql("owner response".into()),
+            extensions: Some(GraphqlErrorExtensions {
+                code: Some(code.into()),
+                retryable: None,
+                outcome: outcome.map(str::to_owned),
+            }),
+        };
+        assert_eq!(classify_user_creation_graphql_failure(&error), expected);
+    }
+    let network = GraphqlOperationError::from(GraphqlHttpError::Network);
+    assert_eq!(classify_user_creation_graphql_failure(&network), Unconfirmed);
+    let absent = GraphqlOperationError::from(GraphqlHttpError::Graphql("BAD_USER_INPUT".into()));
+    assert_eq!(classify_user_creation_graphql_failure(&absent), Unconfirmed);
 }

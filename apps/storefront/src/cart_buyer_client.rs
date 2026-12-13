@@ -185,7 +185,14 @@ fn mark_product_error(root: &web_sys::HtmlElement) {
     drop(root.append_child(&notice));
 }
 
-pub(crate) fn start() -> Result<(), JsValue> {
+#[cfg(feature = "blog-comment-island")]
+pub(crate) fn is_started() -> bool {
+    UNMOUNT.with(|mount| mount.borrow().is_some())
+}
+
+pub(crate) fn start(
+    shared: Option<(String, rustok_auth_ui::ui::leptos::AuthContext)>,
+) -> Result<(), JsValue> {
     if UNMOUNT.with(|mount| mount.borrow().is_some()) {
         return Ok(());
     }
@@ -200,6 +207,16 @@ pub(crate) fn start() -> Result<(), JsValue> {
         .ok_or_else(|| error("Storefront Cart host is unavailable"))?;
     let header = unique_element(&document, "[data-rustok-cart-island='true']")?;
     let product = unique_element(&document, "[data-product-buyer-island='true']")?;
+    if shared.is_some() {
+        let shell = unique_element(&document, "[data-rustok-storefront-tenant]")?
+            .ok_or_else(|| error("Storefront tenant host unavailable"))?;
+        if !shell.contains(Some(host.unchecked_ref::<web_sys::Node>()))
+            || header.as_ref().is_some_and(|node| !shell.contains(Some(node.unchecked_ref::<web_sys::Node>())))
+            || product.as_ref().is_some_and(|node| !shell.contains(Some(node.unchecked_ref::<web_sys::Node>())))
+        {
+            return Err(error("Buyer mount is outside the shared tenant host"));
+        }
+    }
     let tenant = host
         .get_attribute("data-tenant")
         .filter(|value| {
@@ -209,6 +226,9 @@ pub(crate) fn start() -> Result<(), JsValue> {
                 && !value.chars().any(char::is_control)
         })
         .ok_or_else(|| error("Storefront tenant is unavailable"))?;
+    if shared.as_ref().is_some_and(|(expected, _)| expected != &tenant) {
+        return Err(error("Cart tenant differs from the shared Auth owner"));
+    }
     let locale = host
         .get_attribute("data-locale")
         .filter(|value| !value.is_empty());
@@ -224,6 +244,9 @@ pub(crate) fn start() -> Result<(), JsValue> {
     root.set_inner_html("");
 
     let handle = mount_to(root, move || {
+        if let Some((_, auth)) = shared {
+            provide_context(auth);
+        }
         let expected = StoredValue::new(projection.clone());
         let expected_tenant = StoredValue::new(tenant.clone());
         let expected_locale = StoredValue::new(locale.clone());
@@ -307,14 +330,18 @@ pub(crate) fn start() -> Result<(), JsValue> {
             </rustok_auth_ui::ui::leptos::AuthProvider>
         }
     });
+    if STOPPED.with(Cell::get) {
+        drop(handle);
+        return Err(error("Storefront buyer retired during mount"));
+    }
     UNMOUNT.with(|mount| *mount.borrow_mut() = Some(Box::new(move || drop(handle))));
     Ok(())
 }
 
 /// A client-side host replacing the whole shell must dispose the old owner before remounting.
 pub(crate) fn stop() {
+    STOPPED.with(|stopped| stopped.set(true));
     if let Some(unmount) = UNMOUNT.with(|mount| mount.borrow_mut().take()) {
-        STOPPED.with(|stopped| stopped.set(true));
         unmount();
     }
 }

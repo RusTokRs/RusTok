@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { installStorefrontNavigationGuard } from "../public/assets/product-buyer-bootstrap.js";
+import { installStorefrontNavigationGuard, mountStorefrontBuyer } from "../public/assets/product-buyer-bootstrap.js";
 
 function browser() {
   const win = new EventTarget();
@@ -19,6 +19,51 @@ function browser() {
   };
   return win;
 }
+
+test("combined composition loads one WASM and retires both roots through one export", async () => {
+  const win = browser();
+  const loads = [];
+  const calls = [];
+  await mountStorefrontBuyer(win, true, async (path) => {
+    loads.push(path);
+    return {
+      default: async (wasm) => calls.push(wasm),
+      start_combined_island_client: () => calls.push("start"),
+      stop_combined_island_client: () => calls.push("stop"),
+    };
+  });
+  assert.deepEqual(loads, ["/richtext/frame/leptos-adapter.mjs", "/assets/combined-islands/rustok_storefront.js"]);
+  assert.deepEqual(calls, ["/assets/combined-islands/rustok_storefront_bg.wasm", "start"]);
+  win.dispatchEvent(new Event("pagehide"));
+  assert.deepEqual(calls, ["/assets/combined-islands/rustok_storefront_bg.wasm", "start", "stop"]);
+});
+
+test("single buyer loads neither Blog adapter nor combined artifact", async () => {
+  const win = browser();
+  const loads = [];
+  await mountStorefrontBuyer(win, false, async (path) => {
+    loads.push(path);
+    return {
+      default: async (wasm) => loads.push(wasm),
+      start_product_buyer_client: () => loads.push("start"),
+      stop_product_buyer_client: () => loads.push("stop"),
+    };
+  });
+  assert.deepEqual(loads, ["/assets/product-buyer/rustok_storefront.js", "/assets/product-buyer/rustok_storefront_bg.wasm", "start"]);
+});
+
+test("navigation during WASM initialization never calls an uninitialized stop export", async () => {
+  const win = browser();
+  let started = 0;
+  let stopped = 0;
+  await assert.rejects(mountStorefrontBuyer(win, true, async () => ({
+    default: async () => win.dispatchEvent(new Event("pagehide")),
+    start_combined_island_client: () => started++,
+    stop_combined_island_client: () => stopped++,
+  })));
+  assert.equal(started, 0);
+  assert.equal(stopped, 0);
+});
 
 test("owner replacements preserve the route, fragment and existing history state", () => {
   const win = browser();
