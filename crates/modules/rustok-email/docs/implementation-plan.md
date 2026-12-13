@@ -274,3 +274,13 @@ listener publication. Readiness retains the obligation when extensions or
 the handle disappear; late recovery-only binding and binding without the Auth
 module are rejected. Host-profile and sticky-readiness regression source is
 unrun. This does not activate the production writer or consumer.
+
+Password reset and public verification resend now share the host request lookup,
+corroborated original clock and generic preparation-error boundary. Resend no
+longer signs in the REST controller; registration and administrative verification
+reuse the same bounded preparation helper with an awaited post-commit clock
+observation. Inactive tenants also pass through the lookup timing mask. These
+callers still select the existing sender until the durable cutover gates pass;
+post-commit registration mail is not yet a durable effect. Regression source is
+unrun. The next change replaces the shared request/send boundary with Auth-owned
+intent admission, without changing transport DTOs or the email-change flow.

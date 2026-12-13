@@ -5,14 +5,12 @@ use sea_orm::{
 };
 
 use crate::auth::{
-    AuthConfig, decode_password_reset_token, encode_password_reset_token_bounded, hash_password_async,
-    mask_auth_lookup_timing, password_reset_credential_matches, validate_password_policy,
+    AuthConfig, decode_password_reset_token, hash_password_async,
+    password_reset_credential_matches, validate_password_policy,
 };
-use crate::models::{tenants, users};
-use crate::services::email::{
-    PASSWORD_RESET_TOKEN_TTL_SECS, email_service_from_ctx, password_reset_url,
-    spawn_password_reset_email,
-};
+use crate::models::users;
+#[cfg(test)]
+use crate::models::tenants;
 
 use super::auth_lifecycle::{AuthLifecycleError, AuthLifecycleService};
 use super::server_runtime_context::ServerRuntimeContext;
@@ -28,49 +26,15 @@ impl AuthLifecycleService {
         email: &str,
         locale: &str,
     ) -> Result<(), AuthLifecycleError> {
-        let requested_at = rustok_auth::application_clock::admit_now(ctx.db()).await?;
-        let tenant_slug = tenants::Entity::find_by_id(tenant_id)
-            .filter(tenants::Column::IsActive.eq(true))
-            .one(ctx.db())
-            .await
-            .map_err(AuthLifecycleError::from)?
-            .map(|tenant| tenant.slug);
-        let Some(tenant_slug) = tenant_slug else {
-            return Ok(());
-        };
-        let user = users::Entity::find_by_email(ctx.db(), tenant_id, email.trim())
-            .await
-            .map_err(AuthLifecycleError::from)?;
-        mask_auth_lookup_timing()
-            .await
-            .map_err(AuthLifecycleError::from)?;
-
-        let Some(user) = user.filter(users::Model::is_active) else {
-            return Ok(());
-        };
-        let prepared = (|| {
-            let deadline = requested_at
-                .checked_add_signed(chrono::Duration::seconds(PASSWORD_RESET_TOKEN_TTL_SECS as i64))
-                .ok_or(crate::error::Error::InternalServerError)?;
-            let token = encode_password_reset_token_bounded(
-                config, &user, PASSWORD_RESET_TOKEN_TTL_SECS, Some(deadline),
-            )?;
-            let service = email_service_from_ctx(ctx, locale)?;
-            let url = password_reset_url(ctx, &token, &tenant_slug)?;
-            Ok::<_, crate::error::Error>((service, url, token))
-        })();
-        match prepared {
-            Ok((service, url, token)) => {
-                let _task =
-                    spawn_password_reset_email(ctx, service, user.email, url, config, token);
-            }
-            Err(_) => {
-                tracing::warn!(
-                    "Password reset email could not be prepared; keeping the public response generic"
-                );
-            }
-        }
-        Ok(())
+        crate::services::email::request_recovery_email_runtime(
+            ctx,
+            config,
+            tenant_id,
+            email,
+            locale,
+            rustok_auth::recovery_email::RecoveryEmailPurpose::PasswordReset,
+        )
+        .await
     }
 
     /// Confirm a password reset token that is bound to the credential state

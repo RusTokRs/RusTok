@@ -11,6 +11,23 @@ use super::auth_lifecycle::{AuthLifecycleError, AuthLifecycleService};
 use super::server_runtime_context::ServerRuntimeContext;
 
 impl AuthLifecycleService {
+    /// Shared recovery request; retain the generic public response.
+    pub async fn request_email_verification_runtime(
+        ctx: &ServerRuntimeContext,
+        config: &AuthConfig,
+        tenant_id: uuid::Uuid,
+        email: &str,
+        locale: &str,
+    ) -> Result<(), AuthLifecycleError> {
+        if !ctx.settings().features.email_verification {
+            return Ok(());
+        }
+        crate::services::email::request_recovery_email_runtime(
+            ctx, config, tenant_id, email, locale,
+            rustok_auth::recovery_email::RecoveryEmailPurpose::EmailVerification,
+        ).await
+    }
+
     /// Confirm an email-verification token and mark the address verified.
     ///
     /// The token is purpose-bound (separate JWT claim set) and bound to
