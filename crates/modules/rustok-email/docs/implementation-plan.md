@@ -104,13 +104,13 @@ admission now has a five-second budget and fails closed before the sender is
 invoked; SMTP has its separate exchange ceiling. These limits do not make an
 accepted request restart-safe.
 
-The proposed [Auth recovery email delivery ADR](../../../../DECISIONS/2026-12-13-auth-recovery-email-delivery.md)
+The accepted [Auth recovery email delivery ADR](../../../../DECISIONS/2026-12-13-auth-recovery-email-delivery.md)
 records the owner and dispatch boundaries. Bounded purpose-specific JWT issuance
 is implemented in source: the original password-reset request clock caps its
 signed expiry, and both reset and verification signing APIs support an absolute
 deadline. No durable consumer or new persistence/event contract is active yet.
 
-The proposed next slice must follow the accepted
+The next slice must follow the accepted
 [durable side-effect recovery](../../../../DECISIONS/2026-11-12-durable-side-effect-recovery.md)
 and [owner-local operations](../../../../DECISIONS/2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md)
 decisions. No separate generic Email queue or direct Outbox/Iggy implementation

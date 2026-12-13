@@ -590,3 +590,14 @@ scope includes session history, invitation audit links, pending mailbox
 changes and OAuth credentials/translations; it does not change soft account
 deletion or OAuth revocation. SQLite retains its serialized writer. Runtime
 checks and tenant-wide/other-owner cascades remain open.
+
+### Durable recovery email intent (storage foundation)
+
+The [accepted Auth recovery delivery ADR](../../../DECISIONS/2026-12-13-auth-recovery-email-delivery.md)
+selects Auth-owned `auth_recovery_email_intents` and an opaque typed event through
+existing Events runtime. The additive migration enforces tenant-composite subject
+scope, immutable original expiry and bounded state shape; it stores no token or
+recipient. No writer or consumer is selected yet. Parent deletion/retention,
+transactional event publication, schema-digest release and SMTP reconciliation
+must be implemented and verified before cutover. The current host sender remains
+best-effort. Migration and test source are unrun.

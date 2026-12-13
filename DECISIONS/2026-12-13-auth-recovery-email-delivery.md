@@ -1,7 +1,7 @@
 # Durable Auth recovery email delivery
 
 - Date: 2026-12-13
-- Decision status: Proposed
+- Decision status: Accepted
 - Implementation status: In progress
 - Owners: Auth, Email, Events; server host composition
 - Extends: [Durable side-effect recovery](2026-11-12-durable-side-effect-recovery.md), [Owner-local operations](2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md), [Account recovery revision](2026-11-26-auth-recovery-revision.md)
@@ -21,8 +21,8 @@ would silently extend the original authorization.
 Begin with password reset and mailbox verification. Auth owns the admitted
 intent, original exclusive expiry, account recovery revision and outcome.
 A named consumer uses the existing host-selected Events runtime and Email
-delivery port. This proposal is not authority to enable a new event consumer
-until the storage, security and recovery contract is accepted and verified.
+delivery port. Acceptance defines the target contract, not authority to select a new
+consumer before storage, security and recovery verification.
 The bounded purpose-specific signing primitive is independently useful on the
 existing request path and is implemented first.
 
@@ -66,10 +66,32 @@ dispatch fence is committed before SMTP; fresh tenant/account/purpose,
 revision, clock and signing eligibility must be checked at dispatch.
 Use conditional transitions with a distinct attempt fence and reject stale
 settlement. A proven pre-dispatch failure or explicit temporary refusal can
-be retried within the original expiry and a bounded policy, proposed maximum
+be retried within the original expiry and a bounded policy, maximum
 five attempts with 30/60/120/240-second delays. No transaction spans SMTP.
 Retention and operator recovery must retain the evidence for uncertain
 attempts; do not delete or reset them merely because a lease expired.
+
+The Auth migration owns `auth_recovery_email_intents`: immutable identity,
+subject, purpose, revision, locale and original exclusive NumericDate expiry
+(all temporal columns are integer Unix seconds), with at most five attempts.
+The attempt ordinal is the monotonic settlement fence; every owner CAS is
+scoped by tenant, intent, expected state and expected ordinal. Pending starts
+at zero. A new attempt increments the ordinal exactly once before dispatch.
+A settled attempt records its latest start/outcome time; an explicit retryable
+refusal records the next eligible time (strictly before expiry). The storage
+shape alone does not authorize dispatch or retry. The owner must prove
+current eligibility under the tenant/user admission locks and preserve the
+original deadline on every attempt. Expired pending/retryable work cancels;
+an abandoned admitted attempt requires reconciliation, even after expiry.
+
+The composite subject FK deliberately restricts hard deletion while intent
+rows remain. Before enabling any writer, integrate Auth user/tenant hard-delete
+admission and retention: cancel undispatched work, remove only policy-eligible
+settled rows and retain unresolved dispatch evidence until reconciled. Never
+use cascade deletion to erase an uncertain attempt. Reconciliation must record
+operator evidence before a new attempt can be authorized. The additive storage
+migration rejects destructive rollback while any intent exists. Operator and
+retention paths are not implemented yet.
 
 ## Context dimensions
 
@@ -80,8 +102,14 @@ deadline uses the Auth-approved clock; currency and timezone are not inputs.
 
 ## Events and projections
 
-The proposed typed event carries only an opaque intent identifier and
-nonsecret routing context. No projection or transport receipt grants
+The additive sealed version-1 event `auth.recovery_email.requested` carries
+only `intent_id` (a non-nil UUID). Tenant scope is the canonical envelope
+scope; envelope identity is the intent UUID. Do not place the subject in the
+actor field for an anonymous reset request. Admission uses the existing
+transactional Events publisher; the event requires acknowledged local module
+consumption. A duplicate envelope is a wakeup for the same intent, never a
+new attempt. Publish once at admission; retries use owner state and the
+existing relay's delivery/recovery mechanism, not a second broker. No projection or transport receipt grants
 credential issuance or SMTP retry authority. The consumer resolves current
 eligibility through Auth; never read the transport journal as business state.
 
@@ -97,7 +125,7 @@ refusal settles terminally.
 ## Migration and cutover
 
 First implement absolute-expiry signing without changing JWT claims. Next
-accept and implement the Auth storage/event contract and consumer; verify
+implement the accepted Auth storage/event contract and consumer; verify
 PostgreSQL and the real SMTP boundary before selecting the durable path.
 Retain the existing best-effort sender until that admission, then remove the
 parallel sender for the migrated purposes. No backfill of already lost
@@ -119,6 +147,16 @@ restart on both sides of the fence, temporary and permanent refusal, disabled
 transport, lost acknowledgement, sanitized diagnostics and unchanged public
 response semantics. Bounded-signing source regressions are authored; full
 compilation and runtime evidence are pending.
+
+## Implementation checkpoint (2026-12-13)
+
+The additive Auth storage migration and SQLite constraint regression are
+source-authored. No intent writer, event registry entry, event publication,
+consumer, operator settlement or retention integration is active. The event
+schema digest must be regenerated by the canonical Rust generator, not
+hand-edited or bypassed. Compilation, migration execution and runtime evidence
+are pending. Existing request paths remain unchanged until the cutover gates
+are met.
 
 ## Consequences
 

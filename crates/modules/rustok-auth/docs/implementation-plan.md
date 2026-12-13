@@ -1063,5 +1063,10 @@ admission, and keep signed tokens, opaque challenges and recipient data out of
 transport events. The opaque email-change challenge is stored as a digest;
 it must not be reconstructed or replaced by a replay worker. See the
 [Email implementation plan](../../rustok-email/docs/implementation-plan.md#auth-durable-delivery-staged-cutover-requirements)
-for the proposed staged requirements. No new event or credential storage
-contract is implemented by this note.
+for the staged requirements. The accepted ADR now defines the opaque event
+and Auth storage contract; the additive migration establishes the ledger
+shape, but no writer, event publication, consumer or reconciliation path is
+active. Complete subject hard-delete/retention integration before selecting
+admission, regenerate the Events digest with the canonical generator, and
+verify the PostgreSQL transaction and real SMTP boundary. The existing
+sender is unchanged; source migration and SQLite regression are unrun.
