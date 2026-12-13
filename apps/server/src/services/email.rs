@@ -33,11 +33,11 @@ pub(crate) use recovery_worker::{RecoveryEmailWorkerHandle, spawn_recovery_email
 /// Candidate host binding. Deliberately not inserted into runtime extensions
 /// until the durable retry, retention and contract admission gates are closed.
 pub(crate) fn recovery_email_listener_binding(
-    ctx: ServerRuntimeContext,
+    ctx: &ServerRuntimeContext,
     config: crate::auth::AuthConfig,
 ) -> rustok_auth::recovery_email::RecoveryEmailListenerBinding {
     rustok_auth::recovery_email::RecoveryEmailListenerBinding(Arc::new(
-        recovery_delivery::ServerRecoveryEmailDelivery::new(ctx, config),
+        recovery_delivery::ServerRecoveryEmailDelivery::attached(ctx, config),
     ))
 }
 

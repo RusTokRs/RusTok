@@ -89,12 +89,12 @@ pub fn Form(
         if state.get_untracked().is_submitting {
             return;
         }
-        if let Some(cb) = on_reset {
-            cb.run(());
-        }
         state.update(|s| s.reset());
         if let Some(tracker) = dirty_tracker {
             tracker.update(|t| t.reset());
+        }
+        if let Some(cb) = on_reset {
+            cb.run(());
         }
     };
 

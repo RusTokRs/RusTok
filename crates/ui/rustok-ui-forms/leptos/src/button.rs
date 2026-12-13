@@ -161,7 +161,7 @@ pub fn ResetButton(
     /// Whether the button occupies 100% of the container width.
     #[prop(optional)]
     full_width: bool,
-    /// Callback executed on reset.
+    /// Optional button-local reset action. Without it, dispatch the native form reset event.
     #[prop(optional, into)]
     on_reset: Option<Callback<()>>,
     /// Additional disabled condition.
@@ -201,10 +201,11 @@ pub fn ResetButton(
         }
     };
 
+    let button_type = if on_reset.is_some() { "button" } else { "reset" };
     let on_click = move |_| {
-        if !is_disabled() {
-            if let Some(cb) = on_reset {
-                cb.run(());
+        if let Some(cb) = on_reset {
+            if is_disabled() {
+                return;
             }
             if let Some(ctx) = form_ctx {
                 if let Some(rw) = ctx.rw_state {
@@ -214,12 +215,13 @@ pub fn ResetButton(
                     tracker.update(|t| t.reset());
                 }
             }
+            cb.run(());
         }
     };
 
     view! {
         <button
-            type="button"
+            type=button_type
             disabled=is_disabled
             on:click=on_click
             class=base_class
@@ -282,7 +284,21 @@ mod tests {
     }
 
     #[test]
-    fn test_reset_button_renders_type_button() {
+    fn document_form_has_native_reset_and_explicit_button_action_stays_local() {
+        use crate::{DocumentForm, DocumentFormMethod};
+        let owner = Owner::new();
+        let html = owner.with(|| view! {
+            <DocumentForm method=DocumentFormMethod::Get action="/search">
+                <ResetButton>"Reset"</ResetButton>
+                <ResetButton on_reset=Callback::new(|()| ())>"Custom"</ResetButton>
+            </DocumentForm>
+        }.to_html());
+        assert!(html.contains("type=\"reset\""));
+        assert!(html.contains("type=\"button\""));
+    }
+
+    #[test]
+    fn test_reset_button_dispatches_native_reset_by_default() {
         let owner = Owner::new();
         let html = owner.with(|| {
             let state = FormState::idle();
@@ -298,7 +314,7 @@ mod tests {
             .to_html()
         });
 
-        assert!(html.contains("type=\"button\""));
+        assert!(html.contains("type=\"reset\""));
         assert!(html.contains("Cancel"));
         assert!(html.contains("bg-destructive"));
         assert!(html.contains("w-full"));

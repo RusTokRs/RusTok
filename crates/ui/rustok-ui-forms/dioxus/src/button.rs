@@ -137,7 +137,7 @@ pub fn ResetButton(
     /// Whether the button occupies 100% of the container width.
     #[props(default = false)]
     full_width: bool,
-    /// Callback executed on reset.
+    /// Optional button-local reset action. Without it, dispatch the native form reset event.
     #[props(default)]
     on_reset: Option<EventHandler<()>>,
     /// Additional disabled condition.
@@ -162,15 +162,16 @@ pub fn ResetButton(
         .trim()
         .to_string();
 
+    let button_type = if on_reset.is_some() { "button" } else { "reset" };
     rsx! {
         button {
-            r#type: "button",
+            r#type: button_type,
             disabled: is_disabled,
             class: "{btn_class}",
             onclick: move |_| {
-                if !is_disabled {
-                    if let Some(cb) = on_reset {
-                        cb.call(());
+                if let Some(cb) = on_reset {
+                    if disabled || form_ctx.is_some_and(|ctx| ctx.is_submitting()) {
+                        return;
                     }
                     if let Some(mut ctx) = form_ctx {
                         ctx.state.write().reset();
@@ -178,6 +179,7 @@ pub fn ResetButton(
                             tracker.write().reset();
                         }
                     }
+                    cb.call(());
                 }
             },
             {children}

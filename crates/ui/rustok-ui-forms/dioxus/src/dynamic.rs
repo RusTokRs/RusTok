@@ -351,35 +351,26 @@ pub fn DynamicForm(
     #[props(default)]
     class: Option<String>,
 ) -> Element {
-    let default_map = {
-        let mut map = HashMap::new();
-        for f in &schema.fields {
-            if f.is_multiple_select() {
-                continue;
-            }
-            if let Some(ref def) = f.default_value {
-                map.insert(f.name.clone(), def.clone());
-            } else if matches!(f.kind, FieldKind::Checkbox | FieldKind::Switch) {
-                map.insert(f.name.clone(), "false".to_string());
-            } else {
-                map.insert(f.name.clone(), String::new());
-            }
-        }
-        map
-    };
-
-    let initial_values = {
-        let mut map = default_map.clone();
-        if let Some(passed) = initial_values {
-            for (k, v) in passed {
-                map.insert(k, v);
-            }
-        }
-        map
-    };
-    let mut local_values = use_signal(move || initial_values);
-    let mut local_selections = use_signal(move || initial_selections.unwrap_or_default());
+    let initial_schema = schema.clone();
+    let initial = use_signal(move || {
+        initial_schema.initial_dynamic_payload(DynamicFormPayload {
+            values: initial_values.unwrap_or_default(),
+            selections: initial_selections.unwrap_or_default(),
+        })
+    });
+    let mut local_values = use_signal(|| initial.read().values.clone());
+    let mut local_selections = use_signal(|| initial.read().selections.clone());
     let mut actual_state = state;
+
+    use_effect(move || {
+        if let Some(mut tracker) = dirty_tracker {
+            let next = initial.read().dirty_fields(&local_values.read(), &local_selections.read());
+            let changed = *tracker.read() != next;
+            if changed {
+                tracker.set(next);
+            }
+        }
+    });
 
     let handle_submit = {
         let schema = schema.clone();
@@ -390,7 +381,6 @@ pub fn DynamicForm(
             };
             let errors = schema.validate_dynamic_form(&current);
             if errors.is_empty() {
-                actual_state.write().clear_errors();
                 actual_state.write().set_submitting();
                 on_submit.call(current);
             } else {
@@ -399,15 +389,12 @@ pub fn DynamicForm(
         }
     };
 
-    let handle_reset = {
-        let initial_for_reset = default_map.clone();
-        move |_| {
-            local_values.set(initial_for_reset.clone());
-            local_selections.set(HashMap::new());
-            actual_state.write().reset();
-            if let Some(ref cb) = on_reset {
-                cb.call(());
-            }
+    let handle_reset = move |_| {
+        let snapshot = initial.read().clone();
+        local_values.set(snapshot.values);
+        local_selections.set(snapshot.selections);
+        if let Some(cb) = on_reset {
+            cb.call(());
         }
     };
 
@@ -418,6 +405,7 @@ pub fn DynamicForm(
             state: actual_state,
             dirty_tracker: dirty_tracker,
             on_submit: handle_submit,
+            on_reset: handle_reset,
             auto_submitting: false,
             class: "{form_class}",
 
@@ -453,7 +441,6 @@ pub fn DynamicForm(
                 }
                 if show_reset {
                     ResetButton {
-                        on_reset: handle_reset,
                         "{reset_label}"
                     }
                 }

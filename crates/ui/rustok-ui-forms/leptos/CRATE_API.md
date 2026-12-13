@@ -34,7 +34,7 @@
 - `FormRadioGroup`: Accessible radio group control.
 - `FormFileInput`: Browser-safe file input control.
 - `SubmitButton`: Lifecycle-aware submit button with spinner and double-submit guard.
-- `ResetButton`: Reset button clearing errors and dirty states.
+- `ResetButton`: Dispatches native reset to `Form.on_reset` by default; a supplied button-local callback opts into a separate button action. Interactive reset clears errors and dirty state before the callback and cannot unlock an in-flight submission.
 
 ### Public Types & Contexts
 - `FormContext`: Reactive context managing form lifecycle signals, dirty state, and field errors.
@@ -46,7 +46,10 @@
 - **Hydration and SSR Parity**: Emits valid, compliant SSR HTML matching client hydration output without divergence.
 - **Framework Parity**: Maintained with 1:1 structural and component parity against `rustok-forms-dioxus`.
 - **WAI-ARIA Accessibility**: Automated and complete `for`/`id` linking, `aria-invalid`, `aria-describedby`, and `aria-errormessage` bindings.
-- **Double-Submit Prevention**: Submission triggers are disabled whenever the underlying `FormState` reports `is_submitting`.
+- **Dynamic Dirty Tracking**: The supplied tracker is reconciled reactively against the mount-time payload; restoring values removes dirty marks. The baseline is not automatically changed by success.
+- **Async Ownership**: Request correlation belongs to the owner; presentation state is not a request token.
+- **Double-Submit Prevention**: Submission triggers and editable controls are disabled whenever the underlying `FormState` reports `is_submitting`; explicit disabled conditions cannot override this guard.
+- **Document Values**: Initial hidden, textarea, color and range values render into HTML independently of hydration. Password and file values are excluded from initial value serialization.
 - **Boundary Isolation**: Depends purely on `rustok-ui-forms` core models and `leptos`; never accesses backend storage or private tables directly.
 
 ## Dependencies & Boundaries
