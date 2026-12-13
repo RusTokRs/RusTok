@@ -647,7 +647,8 @@ pub struct UpdateProductImageDraft {
     pub locale: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProductDraft {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub variant_axes: Vec<VariantAxisDraft>,

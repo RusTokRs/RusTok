@@ -136,6 +136,12 @@ assertContains(
   'attribute_values: if attribute_patches.is_empty()',
   `${editorPath}: typed values must be part of the same catalog save`
 );
+assertContains(editor, 'document_write::prepare(&saved, draft)', `${editorPath}: document Save must persist the immutable draft before owner IO`);
+assertContains(editor, 'send(pending, true)', `${editorPath}: explicit replay must use the saved document`);
+const documentTransport = readRepo('crates/modules/rustok-product/admin/src/transport/document_write.rs');
+for (const marker of ['write_journal::store(&ready, &pending)?', 'let key = pending.intent.to_string()', 'product_lifecycle_graphql::create_product(', 'product_lifecycle_graphql::update_product(']) {
+  assertContains(documentTransport, marker, `document recovery transport: missing ${marker}`);
+}
 const documentSave = editor.slice(
   editor.indexOf('let save_product ='),
   editor.indexOf('let save_variant =')

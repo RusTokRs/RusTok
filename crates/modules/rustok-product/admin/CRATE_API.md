@@ -142,3 +142,16 @@ Native JSON endpoints `/api/fn/product/admin/attribute-lifecycle` and
 non-native builds use the same GraphQL command/result, never a post-failure fallback. See
 [ADR §10c](../../../../DECISIONS/2026-09-18-unified-variant-axis-architecture.md#10c-attribute-and-option-definition-lifecycle).
 Source tests are unrun; formatting is not Rust/macro/SQL/mounted-client certification.
+
+## Mounted Product document recovery
+
+The internal `core/document_write.rs` specializes the existing `WriteJournal`
+with a tenant/actor/new-or-Product scope. It freezes the complete `ProductDraft`,
+locale and edit revision, validates the confirmed Product identity, and preserves
+terminal creation identity before navigation. `transport/document_write.rs` uses
+the canonical explicit-key Product lifecycle GraphQL gateway; the editor alone
+settles after authenticating the original attempt. Pending replay is separate
+from new-write admission and remains available when Product GET fails. The
+`document_recovery` marker detects missing storage; grid status/delete recovery
+and cross-tab coordination remain outside this source cutover. No backend API,
+new migration or runtime evidence is introduced.

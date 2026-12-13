@@ -93,3 +93,26 @@ fn product_write_siblings_share_busy_fence_and_verify_media_before_new_variant_r
         assert!(source.contains("auth_scope.try_get_untracked() != Some(stamp)"));
     }
 }
+
+#[test]
+fn mounted_document_save_and_retry_share_immutable_owner_gateway() {
+    let editor = include_str!("../ui/product_editor.rs");
+    let transport = include_str!("../transport/document_write.rs");
+    assert!(editor.contains("document_write::prepare(&saved, draft)"));
+    assert!(editor.contains("send_document(pending, false)"));
+    assert!(editor.contains("send(pending, true)"));
+    assert!(!editor.contains("catalog_transport::create_product("));
+    assert!(!editor.contains("catalog_transport::update_product("));
+    let dispatch = editor.split_once("let send_document =").unwrap().1;
+    let fence = dispatch.find("auth_scope.try_get_untracked() != Some(stamp)").unwrap();
+    let settled = dispatch.find("write_journal::store(&pending, &settled)").unwrap();
+    assert!(fence < settled);
+    assert!(editor.find("on:click=retry_document").unwrap() < editor.find("// Recovery is deliberately outside the locked document fieldset.").unwrap());
+    assert!(editor.contains("document_locked.get_untracked()"));
+    assert!(editor.contains("on:click=fresh_document"));
+    let send = transport.split_once("pub(crate) async fn send(").unwrap().1;
+    assert!(send.contains("let key = pending.intent.to_string()"));
+    assert!(send.contains("product_lifecycle_graphql::create_product("));
+    assert!(send.contains("product_lifecycle_graphql::update_product("));
+    assert!(!send.contains("write_journal::store("));
+}

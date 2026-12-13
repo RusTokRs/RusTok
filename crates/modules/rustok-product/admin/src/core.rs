@@ -1,5 +1,6 @@
 pub(crate) mod attribute_lifecycle;
 pub(crate) mod combinations;
+pub(crate) mod document_write;
 pub(crate) mod initial_catalog;
 pub(crate) mod media_write;
 pub(crate) mod route;

@@ -26,6 +26,7 @@ mod variant_create_native;
 pub(crate) mod write_journal;
 
 pub(crate) mod media_write;
+pub(crate) mod document_write;
 
 use crate::model::{
     BindCategoryAttributeDraft, BindSchemaAttributeDraft, CatalogCategoryDraft,

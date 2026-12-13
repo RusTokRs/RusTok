@@ -358,3 +358,6 @@ product-media-pending = An image operation is unresolved. Retry the saved reques
 product-media-retry = Retry saved image operation
 
 product-media-projectionUnavailable = Product images are unavailable. Saved Media operations can still be retried.
+
+product-document-recoveryUnavailable = Product recovery is unavailable. Reload without clearing browser storage.
+product-document-pending = The Product write is unresolved. Retry the saved request before editing.

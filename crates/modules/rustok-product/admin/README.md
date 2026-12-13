@@ -140,8 +140,9 @@ The Product owner performs Inventory/Pricing cleanup in the same transaction and
 retirement while stock, reservations or historical Inventory references remain. Projection refresh
 only merges acknowledged variants/axes; it does not rebase dirty document controls, and it moves
 the separate SKU editor to a surviving variant only when its exact target was retired. Persisted-axis
-writes are blocked while the category is dirty. Leptos retains the lifecycle retry key in process
-memory; durable browser recovery across process loss or multi-instance routing remains outstanding.
+writes are blocked while the category is dirty. The mounted Product document and the
+specialized editor sections now use per-tab durable browser journals; standalone grid
+status/deletion helpers still retain retry identity only in memory.
 
 `core/variant_axes.rs`, `ui/variant_axes.rs` and the selected native/GraphQL adapters now own
 existing-axis preview/full-tuple correction/CAS in source. Localized recovery controls persist
@@ -172,9 +173,10 @@ journals. Stale bootstrap/owner responses cannot change a new authenticated reco
 See [standalone semantics and unexecuted gates](../docs/variant-axis-reconfiguration.md#standalone-sku-creation-and-recovery).
 
 This continuation has no Rust compilation or mounted execution evidence and no tests were run.
-Axes, standalone SKU creation, existing-row Variant update/delete and dictionary definition
-lifecycle have durable Leptos browser recovery in source; other retained-key CRUD helpers remain
-memory-only. Product create and remaining CRUD still use
+Axes, standalone SKU creation, existing-row Variant update/delete, dictionary definition
+lifecycle, Media and the mounted Product document have durable Leptos browser recovery
+in source; standalone grid status/delete and reference CRUD helpers remain memory-only.
+Product create/update and remaining CRUD still use
 `transport/product_lifecycle_graphql.rs`; this is not a general native CRUD cutover. Unsubmitted
 local drafts/filters are not durable pending commands. Localization of other initial/schema
 controls, storefront work and runtime verification remain in the
@@ -307,3 +309,25 @@ fence without blocking explicit pending recovery. Product GET failures and
 readback failures still require operator retry or reload. Cross-tab, grid-level
 bulk mutations and other independent module surfaces are not serialized by the
 editor-local fence. Compilation and runtime checks remain unexecuted.
+
+### Durable Product document save (source only)
+
+The routed editor persists a bounded immutable `ProductDraft` using the shared
+browser journal before owner IO. The scope is tenant, actor and the exact edit
+Product UUID (or the new-document slot), with the submitted locale frozen in the
+request. The `document_recovery` URL marker and storage readback fail closed on
+missing or changed evidence. Create, update and status changes submitted as part
+of the document save use the existing Product GraphQL receipt gateway with the
+persisted key and original optimistic revision. A rejected, non-retryable owner
+receipt closes the attempt; all other unconfirmed outcomes preserve it. Explicit
+retry is available independently of Product GET and sibling journals' readiness,
+shares their busy fence and never reconstructs the body from live controls.
+The original auth generation and exact pending record are checked before terminal
+storage settlement. Recovery of an edit refreshes the document projection; a
+confirmed create retains the returned Product UUID before navigation, and the
+new route offers Open created Product or an explicit fresh intent rather than
+creating a duplicate. The journal is per-tab; no cross-tab or cross-client
+serialization, unsubmitted draft persistence or grid lifecycle recovery is claimed.
+The older process-local grid and reference helpers remain for those paths.
+Source regressions are authored; compilation, tests and browser/receipt execution
+remain unverified.
