@@ -489,7 +489,20 @@ notifications, and tags its atomic verified memory pair with the completed
 epoch. Native authenticated calls refuse stale/absent credentials and recheck
 before dispatch. Refresh rejects tenant/subject/lineage replacement. Source
 regressions cover changed, missing or unavailable epochs and identity
-substitution. Routine refresh conservatively invalidates foreign projections.
+substitution. Previously verified Leptos peers now reconcile successful same-chain
+refresh under the existing lock: the opaque epoch continuity nonce is not an identity
+or credential, pending and blocked epochs refuse recovery, and a usable bearer is
+revalidated without cookie rotation. Expired access uses the exact expected session
+lineage. Explicit logout/account changes and failed transitions break continuity;
+read-only observations preserve the email-verification restriction. Epoch-parser
+source regressions are authored, not executed. Explicit logout now distinguishes
+pending, uncertain and confirmed outcomes, retaining the previous chain only for
+presentation; a same-target retry may settle that chain. Peers offer sign-in only
+for matching tenant/chain and exact confirmed epoch, without verified guest access.
+In-document completion events follow local publication; a failed local publication
+fences its finished epoch if still current. Logout phase/admission source regressions
+are authored, unrun. Unbound simultaneous cold restoration, late noncooperating
+cookie delivery and mounted two-tab CSR/hydrate verification remain open.
 Expected-lineage admission is source-wired for raw/cookie REST refresh/logout
 and GraphQL HTTP refresh. The strict optional non-nil canonical UUID header is
 checked before rotation/recovery/reuse revocation. Expected logout proves the

@@ -134,9 +134,10 @@ generation. This does not serialize unrelated scripts, other clients,
 SSR navigation or arbitrary delayed delivery after a document is destroyed.
 The shared Leptos provider now holds that same origin lock across its full
 transition in both CSR and hydrate. A non-secret start/end epoch fences
-queued intents and verified memory projections. Foreign epoch notifications
-clear the provider; stale refresh/logout/current-user intents are refused
-instead of adopting the new identity. Low-level transport calls share the
+queued intents and verified memory projections. Foreign epoch notifications invalidate the usable provider projection; stale
+refresh/logout/current-user intents are refused instead of adopting the new
+identity. A settled same-chain refresh permits a new owner-revalidated observation
+of the peer's previously verified identity, not replay of the stale intent. Low-level transport calls share the
 network fence but do not carry a provider's intent. See the [client
 boundary ADR](./2026-11-13-auth-owned-client-ffa-boundary.md). Server-side
 expected-lineage admission is implemented below; late noncooperating delivery remains open.

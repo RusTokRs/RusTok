@@ -1790,11 +1790,14 @@ On auth degradation:
 
 The shared Auth UI provider holds one browser lock through the full CSR/hydrate
 transition and publishes one epoch-tagged user/session pair. Foreign browser
-epoch changes invalidate projections, refuse stale cookie intents and suppress
-native credential fallback. This is a client consistency fence, not backend
+epoch changes invalidate usable projections, refuse stale cookie intents and
+suppress native credential fallback. Successful same-lineage peer refresh can
+reconcile the retained verified identity under the existing lock. This is a client consistency fence, not backend
 authorization or an expected-lineage server precondition. See [Auth UI](../ui/README.md)
 and the [implementation plan](./implementation-plan.md). Mounted browser
-verification, noncooperating response ordering and seamless peer refresh remain open.
+verification, noncooperating response ordering and unbound simultaneous cold
+restoration remain open. A matching confirmed peer logout offers sign-in without
+verified guest admission; completion notifications follow local publication.
 
 ### Expected session lineage (source only)
 

@@ -76,8 +76,10 @@ The existing non-secret storage epoch changes at transition start and finish
 under that lock; a queued intent must observe the same epoch at admission.
 The document lease still fences dropped or disposed providers. Neither lock
 cancels already-sent requests nor constrains unrelated scripts or SSR navigation.
-A provider refuses refresh/logout/revalidation when its observed epoch differs;
-explicit sign-in or a document reload can establish a new identity. Failed
+A provider refuses stale refresh/logout/revalidation intents when its observed
+epoch differs. A new, internally scheduled reconciliation is permitted only for
+a previously verified pair and a successful same-chain epoch; explicit sign-in
+or a document reload can establish a new identity. Failed
 sign-in in a stale document does not adopt the current epoch. The Auth backend
 retains session rotation and revocation transaction ownership.
 
@@ -93,8 +95,22 @@ by this client lifecycle boundary.
 Non-secret browser notifications let cooperating consumers invalidate projections.
 Auth providers subscribe to the existing custom event, storage, focus and pageshow
 notifications and compare the actual storage epoch, not the event's stale payload.
-Foreign transitions clear provider projections without automatically adopting
-another identity. Shared browser storage publishes an atomic verified user/session
+Foreign transitions clear usable provider projections without automatically adopting
+another identity. The existing epoch encodes a random continuity nonce and a
+pending/ready/blocked phase, with distinct logout-pending/logout-blocked/signed-out
+phases; no identity or credential is persisted. Only verified lineage-bound
+refresh completion authorizes reconciliation of the previous projection. A previously verified peer can
+reconcile its own retained identity under the origin lock after a ready notification:
+revalidate the still-usable bearer with the owner or use the expected-lineage
+refresh path when expired, then recheck tenant, subject, session lineage and exact
+epoch before publication. Pending or blocked epochs never authorize recovery.
+Account changes and logout break refresh continuity. Explicit logout retains the
+previous chain solely to correlate a presentation hint, including same-target retry.
+A confirmed logout hint may offer sign-in for the matching tenant/chain, but never
+establishes a verified guest scope or adopts a foreign epoch. In-document completion
+notifications follow local publication; failed publication fences the epoch if
+still current. Cross-document reconciliation remains origin-lock protected. Reconciliation does not replay stale
+UI intents or publish another cookie transition for a usable bearer. Shared browser storage publishes an atomic verified user/session
 pair tagged by the exact completed epoch; readers reject mismatched or unavailable
 epochs even before a notification arrives. The authenticated native client
 requires that pair and rechecks the epoch before dispatch. These notifications
@@ -108,9 +124,10 @@ Malformed, foreign, duplicate, rejected or uncertain credentials fail closed;
 logout/refresh uncertainty remains retryable and is not silently confirmed.
 The direct-cookie endpoint's absence/rejection ambiguity remains explicit.
 Direct browser Fetch refuses redirects; hydrate server-function redirect behavior,
-late noncooperating cookie delivery, server-side expected-lineage admission is source-wired; mounted multi-root/tab and native request verification remain open. Ordinary
-refresh invalidates foreign projections conservatively; seamless same-identity
-cross-tab restoration is not claimed.
+late noncooperating cookie delivery, server-side expected-lineage admission is source-wired; mounted multi-root/tab and native request verification remain open. Same-identity peer refresh reconciliation is source-wired for previously verified
+providers. Confirmed foreign logout presentation is source-wired without guest
+admission. Simultaneous cold restoration without an observed identity and mounted
+browser convergence remain unverified/open.
 
 ## Migration and cutover
 

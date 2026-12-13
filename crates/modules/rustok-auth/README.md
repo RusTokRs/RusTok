@@ -275,7 +275,8 @@ The [existing downstream task record](../rustok-inventory/docs/implementation-pl
 recovery/cutover gates. No public transport/UI or new operator capability is exposed here.
 
 The shared Leptos CSR/hydrate provider now source-wires origin-wide transition
-admission, foreign epoch invalidation and atomic verified memory publication.
+admission, foreign epoch invalidation, same-lineage peer refresh reconciliation
+for previously verified tabs and atomic verified memory publication.
 See [Auth UI](ui/README.md); server-side expected-lineage admission is
 source-wired for raw/cookie REST and GraphQL HTTP refresh, with mounted browser
 and cross-replica verification pending.

@@ -2643,6 +2643,72 @@ fn media_image_input(media_id: Uuid) -> rustok_product::dto::AddProductImageInpu
 }
 
 #[tokio::test]
+async fn invalid_image_insertion_slot_never_retains_media() {
+    use rustok_product::ProductCatalogCommandPort;
+    use sea_orm::PaginatorTrait;
+    use std::sync::Arc;
+
+    let (db, service) = setup().await;
+    let media = Arc::new(support::product_media::TestMediaReferencePort::default());
+    let service = service.with_media_reference_port(media.clone());
+    let tenant = Uuid::new_v4();
+    let actor = Uuid::new_v4();
+    let product = service
+        .create_product(tenant, actor, create_test_product_input())
+        .await
+        .unwrap();
+
+    let mut input = media_image_input(Uuid::new_v4());
+    input.position = Some(1);
+    let context = catalog_receipt_context(tenant, actor, "invalid-empty-image-slot");
+    let error = ProductCatalogCommandPort::add_product_image(
+        &service,
+        context.clone(),
+        product.id,
+        input.clone(),
+    )
+    .await
+    .unwrap_err();
+    assert!(!error.retryable);
+    assert!(ProductCatalogCommandPort::add_product_image(
+        &service, context, product.id, input,
+    )
+    .await
+    .is_err());
+    assert!(media.calls.lock().unwrap().is_empty());
+    assert_eq!(media.hold_count(), 0);
+    assert_eq!(entities::product_image::Entity::find().count(&db).await.unwrap(), 0);
+
+    let mut input = media_image_input(Uuid::new_v4());
+    input.position = Some(0);
+    let first = service
+        .add_product_image(tenant, actor, product.id, input)
+        .await
+        .unwrap();
+    assert_eq!(first.position, 0);
+
+    let mut input = media_image_input(Uuid::new_v4());
+    input.position = Some(2);
+    assert!(service
+        .add_product_image(tenant, actor, product.id, input)
+        .await
+        .is_err());
+    assert_eq!(media.hold_count(), 1);
+    assert_eq!(media.calls.lock().unwrap().len(), 1);
+
+    let mut input = media_image_input(Uuid::new_v4());
+    input.position = Some(1);
+    let second = service
+        .add_product_image(tenant, actor, product.id, input)
+        .await
+        .unwrap();
+    assert_eq!(second.position, 1);
+    assert_eq!(media.hold_count(), 2);
+    assert_eq!(entities::product_image::Entity::find().count(&db).await.unwrap(), 2);
+    assert_eq!(entities::product_media_release::Entity::find().count(&db).await.unwrap(), 0);
+}
+
+#[tokio::test]
 async fn image_retention_receipt_replay_does_not_touch_unavailable_media() {
     use rustok_product::ProductCatalogCommandPort;
     use std::sync::{Arc, atomic::Ordering};

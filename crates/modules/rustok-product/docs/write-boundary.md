@@ -122,6 +122,16 @@ ProductVariant counter, or publish `VariantUpdated`; Inventory publishes its own
 `InventoryUpdated` event in the shared transaction. A mixed catalog/quantity patch
 executes both owner mutations atomically and requires both predecessor snapshots.
 
+## Translation change capture at the catalog write boundary
+
+Product lifecycle events, including unpublish and archive, capture the post-command
+Variant Translation revisions and lifecycle under the same transaction. Product creation
+captures localized Variant EAV resources for all new SKUs, and standalone Variant creation
+captures its own initial localized EAV resources. Subsequent updates and deletes use the
+existing journal, semantic deduplication and tombstone paths. No new event types, receipt
+formats or journal tables are introduced. Routing regressions are authored, not executed;
+historical missed journal entries are not backfilled by this source change.
+
 ## Value and Translation lock order
 
 Typed Product value patch/clear resolves category-dependent state only after locking Product.
