@@ -234,6 +234,7 @@ call a native adapter directly.
   owner-issued check set, including an optional owner-supplied explanation; it
   neither parses raw governance-event JSON nor substitutes an empty placeholder
   when validation evidence exists.
+- Marketplace filter changes and background module refreshes share one catalog publisher. Only the latest request for the current ready Auth generation, tenant and applied filters may publish results or clear its loading state. Periodic polling does not supersede an in-flight catalog read, but explicit reconciliation after a lifecycle operation does. Orchestration responses recheck their request and auth scope after every await; failed composition-revision reads invalidate the revision rather than retaining an old write precondition. Periodic polling does not supersede an in-flight orchestration read.
 - The Marketplace tab renders owner-projected freshness for each configured
   federated registry. Its native and GraphQL transports require
   `modules.manage` and expose only logical registry ID, typed status, last

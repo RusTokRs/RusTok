@@ -5253,3 +5253,11 @@ conflict decisions precede any primary-clearing DML. Detect with
 `rg -n 'require_primary_target|TargetWriteExpectation' crates/modules/rustok-channel`.
 Category: concurrent writes; dimensions: target selection, stale state and invalidation.
 Regression sources authored, unrun.
+
+### P-HOST-MODULE-REFRESH-PUBLICATION — Fence each operator refresh publication
+
+- **Category:** UI lifecycle. **Dimensions:** concurrency, state transitions and scope integrity.
+- **Failure:** the Leptos module workspace fenced only its installed-list response; slower registry, composition, build and marketplace reads could overwrite newer snapshots. Manual and polling catalog requests also wrote the same state independently.
+- **Correction:** bind each publication to the active request sequence and ready Auth generation, verify after every await, and use one catalog publisher for the current applied filters. Refuse disposed or stale readers; a failed composition read cannot supply a write revision.
+- **Detection:** `rg -n 'refresh_orchestration_state|refresh_marketplace_catalog|accepts_module_refresh_response' apps/admin/src/features/modules/components/modules_list.rs`.
+- **Evidence:** [Leptos workspace and regression](../../apps/admin/src/features/modules/components/modules_list.rs), [Next workspace](../../apps/next-admin/src/features/modules/components/modules-list.tsx), [Next regression](../../apps/next-admin/src/features/modules/components/module-refresh.test.mjs). Regression sources authored, not executed.

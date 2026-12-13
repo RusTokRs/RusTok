@@ -55,6 +55,7 @@ Local documentation for `apps/next-admin`.
 - global admin search uses `rustok-search` as a host-level capability;
 - shared SEO operator/headless contract must also go through the backend surface:
   registry-backed target descriptors are read from GraphQL `seoTargets`, not from host-local slug mapping;
+- The module workspace uses one catalog publisher for filters, reconciliation and polling. Only the latest request in the same mounted API scope can publish; periodic polling does not overlap an active orchestration refresh or catalog read, and explicit reconciliation supersedes older reads.
 - the host module operator page reads `marketplaceRegistryFreshness` through
   `src/shared/api/modules.ts` and renders the same minimized operator evidence
   as Leptos; it does not read aggregate readiness or registry endpoints;

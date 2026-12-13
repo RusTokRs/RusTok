@@ -12,7 +12,6 @@ import {
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useTranslations } from '@rustok/next-fluent/client';
 import {
-  startTransition,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -21,6 +20,7 @@ import {
   useState
 } from 'react';
 import { toast } from 'sonner';
+import { isModuleRefreshCurrent } from './module-refresh';
 
 import { Badge } from '@/shared/ui/shadcn/badge';
 import { Button } from '@/shared/ui/shadcn/button';
@@ -281,6 +281,10 @@ export function ModulesList({
   const [retentionError, setRetentionError] = useState<string | null>(null);
   const settingsRequest = useRef(0);
   const orchestrationRequest = useRef(0);
+  const orchestrationPending = useRef(false);
+  const buildRefreshRequest = useRef(0);
+  const catalogRequest = useRef(0);
+  const catalogPending = useRef(false);
   const [settingsDialog, setSettingsDialog] = useState<{
     open: boolean;
     slug: string;
@@ -301,6 +305,7 @@ export function ModulesList({
   const [catalogFilterDraft, setCatalogFilterDraft] = useState(DEFAULT_FILTERS);
   const [appliedCatalogFilters, setAppliedCatalogFilters] =
     useState(DEFAULT_FILTERS);
+  const appliedCatalogFiltersRef = useRef(DEFAULT_FILTERS);
   const [catalogRefreshing, setCatalogRefreshing] = useState(false);
   const [knownCategories, setKnownCategories] = useState(
     Array.from(
@@ -340,6 +345,10 @@ export function ModulesList({
     activeScope.current = apiOpts;
     return () => {
       activeScope.current = null;
+      buildRefreshRequest.current += 1;
+      catalogRequest.current += 1;
+      orchestrationPending.current = false;
+      catalogPending.current = false;
     };
   }, [apiOpts]);
   useEffect(() => {
@@ -578,72 +587,22 @@ export function ModulesList({
     };
   }, [opIdFromUrl, apiOpts, transitionRefresh]);
 
-  const refreshMarketplaceCatalog = async (
-    nextFilters: CatalogFilters,
-    silent = false
-  ) => {
-    if (!silent) {
-      setCatalogRefreshing(true);
-    }
+  const refreshMarketplaceCatalog = useCallback(
+    async (nextFilters: CatalogFilters, silent = false) => {
+      if (
+        activeScope.current !== apiOpts ||
+        appliedCatalogFiltersRef.current !== nextFilters
+      ) return;
+      const request = ++catalogRequest.current;
+      catalogPending.current = true;
+      if (!silent) setCatalogRefreshing(true);
+      const isCurrent = () =>
+        isModuleRefreshCurrent(apiOpts, activeScope.current, request, catalogRequest.current) &&
+        appliedCatalogFiltersRef.current === nextFilters;
 
-    try {
-      const normalized = normalizeCatalogFilters(nextFilters);
-      const modules = await listMarketplaceModules(
-        normalized.search,
-        normalized.category,
-        normalized.source,
-        normalized.trustLevel,
-        normalized.onlyCompatible,
-        normalized.installedOnly,
-        apiOpts
-      );
-      setMarketplaceCatalog(modules);
       try {
-        setRegistryFreshness(await listMarketplaceRegistryFreshness(apiOpts));
-      } catch {
-        // Read-only module users can refresh the public catalog without
-        // receiving operator-only registry observations.
-      }
-      setKnownCategories((prev) =>
-        Array.from(
-          new Set([
-            ...prev,
-            ...modules
-              .map((module) => module.category)
-              .filter((category) => category.length > 0)
-          ])
-        ).sort((left, right) => left.localeCompare(right))
-      );
-      setKnownSources((prev) =>
-        Array.from(
-          new Set([
-            ...prev,
-            ...modules.map((module) => module.source).filter(Boolean)
-          ])
-        ).sort((left, right) => left.localeCompare(right))
-      );
-    } finally {
-      if (!silent) {
-        setCatalogRefreshing(false);
-      }
-    }
-  };
-
-  const refreshOrchestrationState = async (filters = appliedCatalogFilters) => {
-    const request = ++orchestrationRequest.current;
-    try {
-      const normalized = normalizeCatalogFilters(filters);
-      const [
-        nextActiveBuild,
-        nextBuildHistory,
-        nextInstalledModules,
-        nextMarketplaceCatalog,
-        nextRegistryFreshness
-      ] = await Promise.all([
-        getActiveBuild(apiOpts),
-        getBuildHistory(10, 0, apiOpts),
-        listInstalledModules(apiOpts),
-        listMarketplaceModules(
+        const normalized = normalizeCatalogFilters(nextFilters);
+        const modules = await listMarketplaceModules(
           normalized.search,
           normalized.category,
           normalized.source,
@@ -651,91 +610,107 @@ export function ModulesList({
           normalized.onlyCompatible,
           normalized.installedOnly,
           apiOpts
-        ),
-        listMarketplaceRegistryFreshness(apiOpts).catch(() => null)
-      ]);
-      if (request !== orchestrationRequest.current) return;
-      setActiveBuild(nextActiveBuild);
-      setBuildHistory(nextBuildHistory);
-      setInstalledModules(nextInstalledModules);
-      setMarketplaceCatalog(nextMarketplaceCatalog);
-      if (nextRegistryFreshness) {
-        setRegistryFreshness(nextRegistryFreshness);
+        );
+        if (!isCurrent()) return;
+        setMarketplaceCatalog(modules);
+        setKnownCategories((prev) =>
+          Array.from(
+            new Set([
+              ...prev,
+              ...modules
+                .map((module) => module.category)
+                .filter((category) => category.length > 0)
+            ])
+          ).sort((left, right) => left.localeCompare(right))
+        );
+        setKnownSources((prev) =>
+          Array.from(
+            new Set([
+              ...prev,
+              ...modules.map((module) => module.source).filter(Boolean)
+            ])
+          ).sort((left, right) => left.localeCompare(right))
+        );
+        try {
+          const freshness = await listMarketplaceRegistryFreshness(apiOpts);
+          if (isCurrent()) setRegistryFreshness(freshness);
+        } catch {
+          // Read-only module users may lack registry-observation permission.
+        }
+      } catch (error) {
+        if (isCurrent() && !silent) throw error;
+      } finally {
+        if (isCurrent()) {
+          catalogPending.current = false;
+          setCatalogRefreshing(false);
+        }
       }
-      setKnownCategories((prev) =>
-        Array.from(
-          new Set([
-            ...prev,
-            ...nextMarketplaceCatalog
-              .map((module) => module.category)
-              .filter((category) => category.length > 0)
-          ])
-        ).sort((left, right) => left.localeCompare(right))
-      );
-      setKnownSources((prev) =>
-        Array.from(
-          new Set([
-            ...prev,
-            ...nextMarketplaceCatalog
-              .map((module) => module.source)
-              .filter(Boolean)
-          ])
-        ).sort((left, right) => left.localeCompare(right))
-      );
+    },
+    [apiOpts]
+  );
+
+  const refreshOrchestrationState = async () => {
+    if (activeScope.current !== apiOpts) return;
+    const request = ++orchestrationRequest.current;
+    const buildRequest = ++buildRefreshRequest.current;
+    orchestrationPending.current = true;
+    const catalogRefresh = refreshMarketplaceCatalog(appliedCatalogFiltersRef.current, true);
+    const isCurrent = () =>
+      isModuleRefreshCurrent(apiOpts, activeScope.current, request, orchestrationRequest.current);
+    try {
+      const [nextActiveBuild, nextBuildHistory, nextInstalledModules] =
+        await Promise.all([
+          getActiveBuild(apiOpts),
+          getBuildHistory(10, 0, apiOpts),
+          listInstalledModules(apiOpts)
+        ]);
+      if (!isCurrent()) return;
+      setInstalledModules(nextInstalledModules);
+      if (buildRequest === buildRefreshRequest.current) {
+        setActiveBuild(nextActiveBuild);
+        setBuildHistory(nextBuildHistory);
+      }
     } catch (error) {
-      if (request === orchestrationRequest.current) {
+      if (isCurrent()) {
         toast.error(
-          error instanceof Error
-            ? error.message
-            : 'Failed to refresh module state'
+          error instanceof Error ? error.message : 'Failed to refresh module state'
         );
       }
+    } finally {
+      await catalogRefresh;
+      if (isCurrent()) orchestrationPending.current = false;
     }
   };
 
   useEffect(() => {
-    if (!isBuildActive(activeBuild)) {
-      return undefined;
-    }
+    if (!isBuildActive(activeBuild)) return undefined;
 
     let cancelled = false;
-
+    let pending = false;
     const refreshLiveState = async () => {
+      if (cancelled || pending || orchestrationPending.current || activeScope.current !== apiOpts) {
+        return;
+      }
+      pending = true;
+      const request = ++buildRefreshRequest.current;
+      if (!catalogPending.current) {
+        void refreshMarketplaceCatalog(appliedCatalogFiltersRef.current, true);
+      }
       try {
-        const normalized = normalizeCatalogFilters(appliedCatalogFilters);
-        const [
-          nextActiveBuild,
-          nextBuildHistory,
-          nextMarketplaceCatalog,
-          nextRegistryFreshness
-        ] = await Promise.all([
+        const [nextActiveBuild, nextBuildHistory] = await Promise.all([
           getActiveBuild(apiOpts),
-          getBuildHistory(10, 0, apiOpts),
-          listMarketplaceModules(
-            normalized.search,
-            normalized.category,
-            normalized.source,
-            normalized.trustLevel,
-            normalized.onlyCompatible,
-            normalized.installedOnly,
-            apiOpts
-          ),
-          listMarketplaceRegistryFreshness(apiOpts).catch(() => null)
+          getBuildHistory(10, 0, apiOpts)
         ]);
-        if (cancelled) {
-          return;
-        }
-
-        startTransition(() => {
-          setActiveBuild(nextActiveBuild);
-          setBuildHistory(nextBuildHistory);
-          setMarketplaceCatalog(nextMarketplaceCatalog);
-          if (nextRegistryFreshness) {
-            setRegistryFreshness(nextRegistryFreshness);
-          }
-        });
+        if (
+          cancelled ||
+          !isModuleRefreshCurrent(apiOpts, activeScope.current, request, buildRefreshRequest.current)
+        ) return;
+        setActiveBuild(nextActiveBuild);
+        setBuildHistory(nextBuildHistory);
       } catch {
         // Keep the current snapshot until the next polling cycle succeeds.
+      } finally {
+        pending = false;
       }
     };
 
@@ -748,7 +723,7 @@ export function ModulesList({
       cancelled = true;
       window.clearInterval(intervalId);
     };
-  }, [activeBuild?.id, activeBuild?.status, apiOpts, appliedCatalogFilters]);
+  }, [activeBuild?.id, activeBuild?.status, apiOpts, refreshMarketplaceCatalog]);
 
   const handleToggle = async (slug: string, enabled: boolean) => {
     if (
@@ -896,20 +871,24 @@ export function ModulesList({
   };
 
   const handleUpgrade = async (slug: string, version: string) => {
+    if (activeScope.current !== apiOpts) return;
     setPlatformLoading(slug);
     try {
       const build = await upgradeModule(slug, version, apiOpts);
+      if (activeScope.current !== apiOpts) return;
       setActiveBuild(build);
       setBuildHistory((prev) => upsertBuildJob(prev, build));
       toast.success(`Upgrade queued for ${slug}`);
       await refreshOrchestrationState();
-      router.refresh();
+      if (activeScope.current === apiOpts) router.refresh();
     } catch (err) {
-      toast.error(
-        err instanceof Error ? err.message : 'Failed to queue upgrade'
-      );
+      if (activeScope.current === apiOpts) {
+        toast.error(
+          err instanceof Error ? err.message : 'Failed to queue upgrade'
+        );
+      }
     } finally {
-      setPlatformLoading(null);
+      if (activeScope.current === apiOpts) setPlatformLoading(null);
     }
   };
 
@@ -931,6 +910,7 @@ export function ModulesList({
 
   const handleApplyFilters = async () => {
     try {
+      appliedCatalogFiltersRef.current = catalogFilterDraft;
       setAppliedCatalogFilters(catalogFilterDraft);
       await refreshMarketplaceCatalog(catalogFilterDraft);
     } catch (err) {
@@ -942,6 +922,7 @@ export function ModulesList({
 
   const handleResetFilters = async () => {
     setCatalogFilterDraft(DEFAULT_FILTERS);
+    appliedCatalogFiltersRef.current = DEFAULT_FILTERS;
     setAppliedCatalogFilters(DEFAULT_FILTERS);
     try {
       await refreshMarketplaceCatalog(DEFAULT_FILTERS);

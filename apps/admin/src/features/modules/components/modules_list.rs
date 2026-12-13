@@ -258,6 +258,14 @@ fn should_reset_settings_draft(
     !dirty || !matches!((previous, next), (Some(old), Some(new)) if old.0 == new.0)
 }
 
+fn accepts_module_refresh_response(
+    requested_sequence: u64,
+    current_sequence: Option<u64>,
+    scope_current: bool,
+) -> bool {
+    scope_current && current_sequence == Some(requested_sequence)
+}
+
 fn accepts_module_detail_response(
     requested_slug: &str,
     selected_slug: Option<&str>,
@@ -267,10 +275,11 @@ fn accepts_module_detail_response(
     expected_scope_generation: u64,
     current_scope_generation: u64,
 ) -> bool {
-    scope_ready
-        && expected_scope_generation == current_scope_generation
-        && requested_sequence == current_sequence
-        && selected_slug == Some(requested_slug)
+    accepts_module_refresh_response(
+        requested_sequence,
+        Some(current_sequence),
+        scope_ready && expected_scope_generation == current_scope_generation,
+    ) && selected_slug == Some(requested_slug)
 }
 
 fn settings_expected_revision(
@@ -589,6 +598,16 @@ pub fn ModulesList(
     let auth_for_save = auth.clone();
     let auth_for_reload = auth.clone();
     let auth_for_detail = auth.clone();
+    let auth_for_refresh = auth.clone();
+    let refresh_scope = Signal::derive(move || auth_for_refresh.client_scope());
+    let refresh_scope_current = move |token_value: &Option<String>, tenant_value: &Option<String>| {
+        refresh_scope.try_get_untracked().is_some_and(|scope| {
+            scope.is_ready() && scope.generation == initial_scope_generation
+        }) && token_value.as_deref().is_some_and(|value| !value.is_empty())
+            && tenant_value.as_deref().is_some_and(|value| !value.is_empty())
+            && token.try_get_untracked().as_ref() == Some(token_value)
+            && tenant.try_get_untracked().as_ref() == Some(tenant_value)
+    };
     let navigate = use_navigate();
     let query = use_query_map();
     let enabled_modules = StoredValue::new(use_enabled_modules_context());
@@ -696,21 +715,51 @@ pub fn ModulesList(
         });
     };
 
+    let (catalog_request, set_catalog_request) = signal(0_u64);
+    let catalog_pending = RwSignal::new(false);
     let refresh_marketplace_catalog = move |token_value: Option<String>,
                                             tenant_value: Option<String>,
                                             filters: CatalogFilters,
                                             silent: bool| {
+        if !refresh_scope_current(&token_value, &tenant_value)
+            || applied_catalog_filters.try_get_untracked().as_ref() != Some(&filters)
+        {
+            return;
+        }
+        let Some(request) = catalog_request
+            .try_get_untracked()
+            .and_then(|sequence| sequence.checked_add(1))
+        else {
+            set_form_state.set(FormState::with_form_error(
+                "Catalog refresh limit reached. Reload the page.".to_string(),
+            ));
+            return;
+        };
+        set_catalog_request.set(request);
+        catalog_pending.set(true);
         if !silent {
             set_catalog_refreshing.set(true);
         }
         spawn_local(async move {
-            let filters = normalize_catalog_filters(&filters);
+            let response_is_current = || {
+                accepts_module_refresh_response(
+                    request,
+                    catalog_request.try_get_untracked(),
+                    refresh_scope_current(&token_value, &tenant_value),
+                ) && applied_catalog_filters.try_get_untracked().as_ref() == Some(&filters)
+            };
+            if !response_is_current() {
+                return;
+            }
             let result = transport::fetch_marketplace_modules(
                 token_value.clone(),
                 tenant_value.clone(),
-                filters,
+                normalize_catalog_filters(&filters),
             )
             .await;
+            if !response_is_current() {
+                return;
+            }
             if let Ok(marketplace) = result {
                 set_known_categories.update(|categories| {
                     for category in marketplace
@@ -752,115 +801,117 @@ pub fn ModulesList(
                     sources.dedup();
                 });
                 set_marketplace_catalog.set(marketplace);
+            } else if !silent || catalog_refreshing.try_get_untracked() == Some(true) {
+                set_form_state.set(FormState::with_form_error(
+                    "Failed to refresh Marketplace catalog.".to_string(),
+                ));
             }
-            if let Ok(freshness) =
-                transport::fetch_marketplace_registry_freshness(token_value, tenant_value).await
-            {
+            let freshness = transport::fetch_marketplace_registry_freshness(
+                token_value.clone(),
+                tenant_value.clone(),
+            )
+            .await;
+            if !response_is_current() {
+                return;
+            }
+            if let Ok(freshness) = freshness {
                 set_registry_freshness.set(freshness);
             }
-            if !silent {
-                set_catalog_refreshing.set(false);
-            }
+            catalog_pending.set(false);
+            set_catalog_refreshing.set(false);
         });
     };
     let (orchestration_request, set_orchestration_request) = signal(0_u64);
-    // `EnabledModulesContext` is `Clone`, not `Copy`: it carries memos and a signal rather than
-    // plain cells. The refresh below is called from several handlers, so it clones the handle
-    // instead of taking the captured one, which would make this closure `FnOnce`.
+    let orchestration_pending = RwSignal::new(false);
+    // The catalog has one publisher, shared by polling and explicit filter changes.
     let refresh_orchestration_state =
         move |token_value: Option<String>,
               tenant_value: Option<String>,
-              filters: CatalogFilters| {
-            let request = orchestration_request.get_untracked().wrapping_add(1);
+              filters: CatalogFilters,
+              refresh_catalog: bool| {
+            if !refresh_scope_current(&token_value, &tenant_value) {
+                return;
+            }
+            let Some(request) = orchestration_request
+                .try_get_untracked()
+                .and_then(|sequence| sequence.checked_add(1))
+            else {
+                set_form_state.set(FormState::with_form_error(
+                    "Module refresh limit reached. Reload the page.".to_string(),
+                ));
+                return;
+            };
             set_orchestration_request.set(request);
+            orchestration_pending.set(true);
+            if refresh_catalog {
+                refresh_marketplace_catalog(token_value.clone(), tenant_value.clone(), filters, true);
+            }
             let enabled_modules_for_refresh = enabled_modules.get_value();
             spawn_local(async move {
+                let response_is_current = || {
+                    accepts_module_refresh_response(
+                        request,
+                        orchestration_request.try_get_untracked(),
+                        refresh_scope_current(&token_value, &tenant_value),
+                    )
+                };
+                if !response_is_current() {
+                    return;
+                }
                 enabled_modules_for_refresh.refresh();
-                if let Ok(modules) =
-                    transport::fetch_modules(token_value.clone(), tenant_value.clone()).await
-                {
+                let modules =
+                    transport::fetch_modules(token_value.clone(), tenant_value.clone()).await;
+                if !response_is_current() {
+                    return;
+                }
+                if let Ok(modules) = modules {
                     set_module_list.set(modules);
                 }
                 let installed_result =
                     transport::fetch_installed_modules(token_value.clone(), tenant_value.clone())
                         .await;
-                if orchestration_request.get_untracked() == request
-                    && token.get_untracked() == token_value
-                    && tenant.get_untracked() == tenant_value
-                {
-                    match installed_result {
-                        Ok(modules) => set_installed_module_list.set(modules),
-                        Err(error) => set_form_state.set(FormState::with_form_error(format!(
-                            "Failed to refresh installed modules: {error}"
-                        ))),
-                    }
+                if !response_is_current() {
+                    return;
                 }
-                if let Ok(snapshot) = transport::fetch_module_composition_snapshot(
+                match installed_result {
+                    Ok(modules) => set_installed_module_list.set(modules),
+                    Err(error) => set_form_state.set(FormState::with_form_error(format!(
+                        "Failed to refresh installed modules: {error}"
+                    ))),
+                }
+                let snapshot = transport::fetch_module_composition_snapshot(
                     token_value.clone(),
                     tenant_value.clone(),
                 )
-                .await
-                {
-                    set_composition_revision.set(Some(snapshot.revision));
+                .await;
+                if !response_is_current() {
+                    return;
                 }
-                if let Ok(build) =
-                    transport::fetch_active_build(token_value.clone(), tenant_value.clone()).await
-                {
+                match snapshot {
+                    Ok(snapshot) => set_composition_revision.set(Some(snapshot.revision)),
+                    Err(_) => set_composition_revision.set(None),
+                }
+                let build =
+                    transport::fetch_active_build(token_value.clone(), tenant_value.clone()).await;
+                if !response_is_current() {
+                    return;
+                }
+                if let Ok(build) = build {
                     set_active_build_state.set(build);
                 }
-                if let Ok(history) =
+                let history =
                     transport::fetch_build_history(token_value.clone(), tenant_value.clone(), 10, 0)
-                        .await
-                {
+                        .await;
+                if !response_is_current() {
+                    return;
+                }
+                if let Ok(history) = history {
                     set_build_history_state.set(history);
                 }
-                let filters = normalize_catalog_filters(&filters);
-                if let Ok(marketplace) =
-                    transport::fetch_marketplace_modules(token_value, tenant_value, filters).await
-                {
-                    set_known_categories.update(|categories| {
-                        for category in marketplace
-                            .iter()
-                            .map(|module| module.category.clone())
-                            .filter(|category| !category.is_empty())
-                        {
-                            if !categories.contains(&category) {
-                                categories.push(category);
-                            }
-                        }
-                        categories.sort();
-                        categories.dedup();
-                    });
-                    set_known_tags.update(|tags| {
-                        for tag in marketplace
-                            .iter()
-                            .flat_map(|module| module.tags.iter().cloned())
-                            .filter(|tag| !tag.is_empty())
-                        {
-                            if !tags.contains(&tag) {
-                                tags.push(tag);
-                            }
-                        }
-                        tags.sort();
-                        tags.dedup();
-                    });
-                    set_known_sources.update(|sources| {
-                        for source in marketplace
-                            .iter()
-                            .map(|module| module.source.clone())
-                            .filter(|source| !source.is_empty())
-                        {
-                            if !sources.contains(&source) {
-                                sources.push(source);
-                            }
-                        }
-                        sources.sort();
-                        sources.dedup();
-                    });
-                    set_marketplace_catalog.set(marketplace);
-                }
+                orchestration_pending.set(false);
             });
         };
+
     let refresh_module_recovery_plans =
         move |token_value: Option<String>, tenant_value: Option<String>| {
             set_recovery_refreshing.set(true);
@@ -882,12 +933,16 @@ pub fn ModulesList(
 
     #[cfg(target_arch = "wasm32")]
     let refresh_live_state = move || {
+        if orchestration_pending.try_get_untracked() != Some(false) {
+            return;
+        }
         let token_value = token.get();
         let tenant_value = tenant.get();
         refresh_orchestration_state(
             token_value.clone(),
             tenant_value.clone(),
             applied_catalog_filters.get(),
+            catalog_pending.try_get_untracked() == Some(false),
         );
         refresh_module_recovery_plans(token_value, tenant_value);
     };
@@ -925,6 +980,7 @@ pub fn ModulesList(
                     token_value,
                     tenant_value,
                     applied_catalog_filters.get_untracked(),
+                    true,
                 );
             }
         };
@@ -1054,6 +1110,7 @@ pub fn ModulesList(
                                     Some(token_for_message.clone()),
                                     Some(tenant_for_message.clone()),
                                     applied_catalog_filters.get_untracked(),
+                                    true,
                                 );
                                 return;
                             }
@@ -1163,6 +1220,7 @@ pub fn ModulesList(
                         token_val,
                         tenant_val,
                         applied_catalog_filters.get(),
+                        true,
                     );
                     let status = if result.enabled {
                         i18n.translate("modules.toast.enabled")
@@ -1308,6 +1366,7 @@ pub fn ModulesList(
                         token_val.clone(),
                         tenant_val.clone(),
                         applied_catalog_filters.get(),
+                        true,
                     );
                     set_success_message.set(Some(format!(
                         "Compensation applied for {}",
@@ -1360,6 +1419,7 @@ pub fn ModulesList(
                             refresh_token,
                             refresh_tenant,
                             applied_catalog_filters.get(),
+                            true,
                         );
                     }
                     Err(err) => set_form_state.set(FormState::with_form_error(format!("{}", err))),
@@ -1404,6 +1464,7 @@ pub fn ModulesList(
                         refresh_token,
                         refresh_tenant,
                         applied_catalog_filters.get(),
+                        true,
                     );
                 }
                 Err(err) => set_form_state.set(FormState::with_form_error(format!("{}", err))),
@@ -1518,6 +1579,7 @@ pub fn ModulesList(
                         refresh_token,
                         refresh_tenant,
                         applied_catalog_filters.get(),
+                        true,
                     );
                 }
                 Err(err) => set_form_state.set(FormState::with_form_error(format!("{}", err))),
@@ -2634,6 +2696,14 @@ pub fn ModulesList(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refresh_publication_requires_current_request_and_ready_auth_scope() {
+        assert!(accepts_module_refresh_response(7, Some(7), true));
+        assert!(!accepts_module_refresh_response(7, Some(8), true));
+        assert!(!accepts_module_refresh_response(7, None, true));
+        assert!(!accepts_module_refresh_response(7, Some(7), false));
+    }
 
     fn numeric_field(key: &str, value_type: &str) -> ModuleSettingField {
         ModuleSettingField {
