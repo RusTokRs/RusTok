@@ -221,7 +221,11 @@ a stored UUID must match the current Channel UUID, and a stored slug must match
 its canonical slug. A retired UUID with a reused slug cannot shadow neutral
 or current-channel prices. Historical single-alias rows still match their
 supplied alias; slug-only history cannot be attributed to a retired UUID
-without explicit repair. Scoped rows are never neutral fallbacks.
+without explicit repair. Scoped rows are never neutral fallbacks. Active price-list
+discovery validates applicable persisted scopes and rules using the same owner
+validation as quote resolution; a blank stored slug cannot be advertised as a
+neutral list, and malformed applicable records return an invariant error rather
+than an actionable list option.
 Focused regression sources are authored, not executed.
 
 Price-list creation and explicit scope changes resolve the supplied Channel

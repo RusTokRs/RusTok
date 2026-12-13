@@ -263,6 +263,64 @@ async fn pricing_read_port_executes_price_list_projection_against_persistence() 
     assert_eq!(projection.title, "Storefront sale");
 }
 
+#[tokio::test]
+async fn active_price_list_projection_rejects_malformed_channel_scope() {
+    let (db, service, tenant_id, _) = setup_pricing_port_service().await;
+    let list_id = Uuid::new_v4();
+    let now = chrono::Utc::now();
+    let stored = price_list::ActiveModel {
+        id: Set(list_id),
+        tenant_id: Set(tenant_id),
+        r#type: Set("sale".into()),
+        status: Set("active".into()),
+        channel_id: Set(None),
+        channel_slug: Set(Some("  ".into())),
+        rule_kind: Set(None),
+        adjustment_percent: Set(None),
+        starts_at: Set(None),
+        ends_at: Set(None),
+        created_at: Set(now.into()),
+        updated_at: Set(now.into()),
+    }
+    .insert(&db)
+    .await
+    .unwrap();
+
+    let request = || rustok_pricing::ActivePriceListProjectionRequest {
+        channel_id: None,
+        channel_slug: None,
+        fallback_locale: None,
+    };
+    let error = service
+        .list_active_price_list_projections(read_context(tenant_id, "invalid-list-scope"), request())
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind, PortErrorKind::InvariantViolation);
+
+    // Correcting the scope does not legitimize an unsupported persisted rule.
+    let mut repair: price_list::ActiveModel = stored.into();
+    repair.channel_slug = Set(None);
+    repair.rule_kind = Set(Some("future_rule".into()));
+    repair.adjustment_percent = Set(Some(Decimal::new(10, 0)));
+    let stored = repair.update(&db).await.unwrap();
+    let error = service
+        .list_active_price_list_projections(read_context(tenant_id, "invalid-list-rule"), request())
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind, PortErrorKind::InvariantViolation);
+
+    let mut repair: price_list::ActiveModel = stored.into();
+    repair.rule_kind = Set(None);
+    repair.adjustment_percent = Set(None);
+    repair.update(&db).await.unwrap();
+    let lists = service
+        .list_active_price_list_projections(read_context(tenant_id, "repaired-list"), request())
+        .await
+        .unwrap();
+    assert_eq!(lists.len(), 1);
+    assert_eq!(lists[0].price_list_id, list_id);
+}
+
 fn quote_request(variant_ids: Vec<Uuid>) -> ResolveProductPricesRequest {
     ResolveProductPricesRequest {
         product_id: None,

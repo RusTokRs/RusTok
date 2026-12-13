@@ -397,7 +397,7 @@ impl PricingService {
                 .push(translation);
         }
 
-        Ok(price_lists
+        price_lists
             .into_iter()
             .filter(|price_list| price_list.status.eq_ignore_ascii_case("active"))
             .filter(|price_list| {
@@ -421,10 +421,17 @@ impl PricingService {
                 )
             })
             .map(|price_list| {
+                // A malformed stored scope (for example an empty slug) can
+                // look unscoped after normalization. Never advertise a list
+                // that the canonical quote path would reject.
+                super::scope::validate_active_price_list_at(&price_list, now)
+                    .map_err(ResolutionError::into_commerce)?;
+                resolution::stored_rule(&price_list)
+                    .map_err(ResolutionError::into_commerce)?;
                 let translations = translations_by_list
                     .remove(&price_list.id)
                     .unwrap_or_default();
-                ActivePriceListOption {
+                Ok(ActivePriceListOption {
                     id: price_list.id,
                     name: Self::resolve_price_list_name(
                         &translations,
@@ -436,9 +443,9 @@ impl PricingService {
                     channel_slug: price_list.channel_slug,
                     rule_kind: price_list.rule_kind,
                     adjustment_percent: price_list.adjustment_percent,
-                }
+                })
             })
-            .collect())
+            .collect()
     }
 
     pub(crate) fn resolve_price_list_name(
