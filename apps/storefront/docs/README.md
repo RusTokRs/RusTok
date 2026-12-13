@@ -49,6 +49,10 @@ route facade and perform only HTTP composition in the host.
 
 ## Runtime contract
 
+GraphQL endpoint selection is shared with module UI adapters via
+[`rustok-graphql`](../../../crates/ui/rustok-graphql/README.md); the host does
+not implement a separate environment or URL normalization policy.
+
 - GraphQL transport is not removed and remains a mandatory external contract.
 - Native Leptos `#[server]` functions are used as the preferred internal data-layer path in the SSR/hydrate runtime in parallel with GraphQL.
 - CSR/WASM for Leptos storefront packages is a compatibility/debug profile. If a package must run standalone, it must have a GraphQL/REST fallback and not require `/api/fn/*`.

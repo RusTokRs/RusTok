@@ -26,27 +26,7 @@ struct ServerGraphqlRequest {
 }
 
 pub fn get_graphql_url() -> String {
-    if let Some(url) = option_env!("RUSTOK_GRAPHQL_URL") {
-        return url.to_string();
-    }
-
-    if let Some(base) = option_env!("RUSTOK_API_URL") {
-        return format!("{}/api/graphql", base.trim_end_matches('/'));
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    {
-        let origin = web_sys::window()
-            .and_then(|w| w.location().origin().ok())
-            .unwrap_or_else(|| "http://localhost:5150".to_string());
-        format!("{}/api/graphql", origin)
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let base =
-            std::env::var("RUSTOK_API_URL").unwrap_or_else(|_| "http://localhost:5150".to_string());
-        format!("{}/api/graphql", base)
-    }
+    rustok_graphql::default_graphql_url()
 }
 
 pub fn api_base_url() -> String {

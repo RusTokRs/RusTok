@@ -172,6 +172,10 @@ call a native adapter directly.
 
 ## Runtime contract
 
+GraphQL endpoint selection is shared with module UI adapters via
+[`rustok-graphql`](../../../crates/ui/rustok-graphql/README.md); the host does
+not implement a separate environment or URL normalization policy.
+
 - `apps/admin` supports three distinct runtime profiles that must not be mixed:
   `csr` for standalone Trunk/WASM, `hydrate` for the client half of SSR, and `ssr` for the server-side
   half/monolith.
