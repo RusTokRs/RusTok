@@ -268,3 +268,9 @@ its own runtime cannot create a reference cycle. Exact Email port validation
 and rendering failures are terminal proven nonacceptance rather than ambiguous
 SMTP outcomes; unknown provider failures remain quarantined. Regression source
 is authored and unrun. This hardening does not select production admission.
+
+The candidate dispatcher now records Auth recovery worker election before
+listener publication. Readiness retains the obligation when extensions or
+the handle disappear; late recovery-only binding and binding without the Auth
+module are rejected. Host-profile and sticky-readiness regression source is
+unrun. This does not activate the production writer or consumer.
