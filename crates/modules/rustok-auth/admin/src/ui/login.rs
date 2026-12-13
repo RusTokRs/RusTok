@@ -4,7 +4,7 @@ use leptos_router::hooks::use_navigate;
 use rustok_auth_ui::ui::leptos::hooks::use_auth;
 use rustok_ui_core::UiRouteContext;
 use rustok_ui_forms::FormState;
-use rustok_ui_leptos::{Button, Input};
+use rustok_forms_leptos::{FormContext, FormField, FormInput, FormLabel, SubmitButton};
 
 use crate::core::{
     AuthFormInputError, CredentialFormFailure, credential_form_failure, prepare_login_request,
@@ -39,7 +39,9 @@ where
     let (tenant, set_tenant) = signal(String::from("demo"));
     let (email, set_email) = signal(String::new());
     let (password, set_password) = signal(String::new());
-    let (form_state, set_form_state) = signal(FormState::idle());
+    let form_state = RwSignal::new(FormState::idle());
+    let set_form_state = form_state;
+    provide_context(FormContext::from_rw(form_state));
 
     let on_submit = Callback::new(move |_| {
         if form_state
@@ -118,7 +120,7 @@ where
     let action: Option<&str> = None;
 
     view! {
-        <section class="relative h-screen flex-col items-center justify-center bg-background md:grid lg:max-w-none lg:grid-cols-2 lg:px-0">
+        <section class="relative min-h-screen flex-col items-center justify-center bg-background md:grid lg:max-w-none lg:grid-cols-2 lg:px-0">
             <aside class="relative hidden h-full flex-col overflow-hidden bg-zinc-900 p-10 text-white lg:flex">
                 <div class="relative z-20 flex items-center text-lg font-medium">
                     <svg
@@ -144,7 +146,7 @@ where
                 </div>
             </aside>
 
-            <div class="flex h-full items-center justify-center p-4 lg:p-8">
+            <div class="flex min-w-0 min-h-screen items-center justify-center p-4 lg:p-8">
                 <div class="flex w-full max-w-md flex-col items-center justify-center space-y-6">
                     <div class="flex flex-col space-y-2 text-center">
                         <h1 class="text-2xl font-semibold tracking-tight">
@@ -165,32 +167,26 @@ where
                         on_submit.run(());
                     }>
                         <Show when=move || form_state.get().form_error.is_some()>
-                            <div role="alert" class="rounded-md bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive">
+                            <div role="alert" class="rounded-md bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive [overflow-wrap:anywhere]">
                                 {move || form_state.get().form_error.unwrap_or_default()}
                             </div>
                         </Show>
                         <fieldset disabled=move || form_state.get().is_submitting class="space-y-4">
-                            <label for="signin-tenant">{move || t_local("auth.tenantLabel", "Tenant Slug")}</label>
-                            <Input id="signin-tenant" name="tenant" required=true render_value=true
-                                value=tenant
-                                set_value=set_tenant
-                                placeholder="demo"
-                            />
-                            <label for="signin-email">{move || t_local("auth.emailLabel", "Email")}</label>
-                            <Input id="signin-email" name="email" required=true r#type="email"
-                                value=email
-                                set_value=set_email
-                                placeholder="admin@rustok.io"
-                            />
-                            <label for="signin-password">{move || t_local("auth.passwordLabel", "Password")}</label>
-                            <Input id="signin-password" name="password" required=true r#type="password"
-                                value=password
-                                set_value=set_password
-                                placeholder="********"
-                            />
-                            <Button r#type="submit" disabled=move || form_state.get().is_submitting class="w-full">
+                            <FormField name="tenant" id="signin-tenant">
+                                <FormLabel>{move || t_local("auth.tenantLabel", "Tenant Slug")}</FormLabel>
+                                <FormInput value=tenant on_input=move |value: String| set_tenant.set(value) required=true placeholder="demo" autocomplete="organization" />
+                            </FormField>
+                            <FormField name="email" id="signin-email">
+                                <FormLabel>{move || t_local("auth.emailLabel", "Email")}</FormLabel>
+                                <FormInput value=email on_input=move |value: String| set_email.set(value) required=true input_type="email" placeholder="admin@rustok.io" autocomplete="username" omit_initial_value=true />
+                            </FormField>
+                            <FormField name="password" id="signin-password">
+                                <FormLabel>{move || t_local("auth.passwordLabel", "Password")}</FormLabel>
+                                <FormInput value=password on_input=move |value: String| set_password.set(value) required=true input_type="password" placeholder="********" autocomplete="current-password" />
+                            </FormField>
+                            <SubmitButton full_width=true>
                                 {move || t_local("auth.submit", "Continue")}
-                            </Button>
+                            </SubmitButton>
                         </fieldset>
                     </form>
 

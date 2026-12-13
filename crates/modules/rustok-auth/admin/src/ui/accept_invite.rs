@@ -3,7 +3,7 @@ use leptos::task::spawn_local;
 use leptos_router::hooks::use_query_map;
 use rustok_ui_core::UiRouteContext;
 use rustok_ui_forms::FormState;
-use rustok_ui_leptos::{Button, Input, Label};
+use rustok_forms_leptos::{Form, FormField, FormInput, FormLabel, SubmitButton};
 
 use crate::core::{
     ConfirmationFailure, PasswordConfirmationInputError, confirmation_failure,
@@ -33,12 +33,12 @@ where
     let (name, set_name) = signal(String::new());
     let (password, set_password) = signal(String::new());
     let (confirm_password, set_confirm_password) = signal(String::new());
-    let (form_state, set_form_state) = signal(FormState::idle());
+    let form_state = RwSignal::new(FormState::idle());
+    let set_form_state = form_state;
     let (completed, set_completed) = signal(None::<ConfirmationCompletion>);
     let (verification_href, set_verification_href) = signal(None::<String>);
 
-    let on_submit = move |event: leptos::ev::SubmitEvent| {
-        event.prevent_default();
+    let on_submit = Callback::new(move |()| {
         if completed
             .try_get_untracked()
             .is_none_or(|value| value.is_some())
@@ -129,15 +129,15 @@ where
             set_name.set(String::new());
             clear_finished_confirmation_link(&original_token);
         });
-    };
+    });
 
     view! {
         <section class="grid min-h-screen grid-cols-1 lg:grid-cols-[1.2fr_1fr]">
-            <aside class="flex flex-col justify-center gap-6 bg-primary p-12 text-primary-foreground lg:p-16">
+            <aside class="flex flex-col justify-center gap-6 bg-primary p-6 text-primary-foreground sm:p-12 lg:p-16">
                 <span class="inline-flex w-fit items-center rounded-full bg-primary-foreground/10 px-3 py-1 text-xs font-semibold text-primary-foreground/80">
                     {t_local("acceptInvite.badge", "Invitation")}
                 </span>
-                <h1 class="text-4xl font-semibold">
+                <h1 class="text-3xl font-semibold sm:text-4xl">
                     {t_local("acceptInvite.heroTitle", "Join your workspace")}
                 </h1>
                 <p class="text-lg text-primary-foreground/80">
@@ -147,8 +147,8 @@ where
                     )}
                 </p>
             </aside>
-            <div class="flex flex-col justify-center gap-7 bg-background p-12 lg:p-20">
-                <div class="flex flex-col gap-5 rounded-xl border border-border bg-card p-8 shadow-md">
+            <div class="flex flex-col justify-center gap-7 min-w-0 bg-background p-4 sm:p-12 lg:p-20">
+                <div class="flex flex-col min-w-0 gap-5 rounded-xl border border-border bg-card p-4 shadow-md sm:p-8">
                     <div>
                         <h2 class="text-2xl font-semibold text-card-foreground">
                             {t_local("acceptInvite.title", "Accept invitation")}
@@ -166,7 +166,7 @@ where
                     </div>
 
                     <Show when=move || form_state.get().form_error.is_some()>
-                        <div role="alert" class="rounded-md bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive">
+                        <div role="alert" class="rounded-md bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive [overflow-wrap:anywhere]">
                             {move || form_state.get().form_error.unwrap_or_default()}
                         </div>
                     </Show>
@@ -184,7 +184,7 @@ where
                         })}
                     </Show>
                     <Show when=move || completed.get().is_none() && token.get().trim().is_empty()>
-                        <p role="alert" class="rounded-md bg-destructive/10 px-4 py-2 text-sm text-destructive">
+                        <p role="alert" class="rounded-md bg-destructive/10 px-4 py-2 text-sm text-destructive [overflow-wrap:anywhere]">
                             {t_local(
                                 "acceptInvite.missingToken",
                                 "This invitation link is incomplete. Ask your administrator for a new link.",
@@ -192,33 +192,25 @@ where
                         </p>
                     </Show>
                     <Show when=move || completed.get().is_none() && !token.get().trim().is_empty()>
-                        <form method="post" on:submit=on_submit>
-                            <fieldset disabled=move || form_state.get().is_submitting class="grid gap-4">
-                                <div class="grid gap-2">
-                                    <Label r#for="invite-workspace">{t_local("acceptInvite.tenantLabel", "Workspace")}</Label>
-                                    <Input id="invite-workspace" value=tenant set_value=set_tenant placeholder="workspace-slug" required=true render_value=true />
-                                </div>
-                                <div class="grid gap-2">
-                                    <Label r#for="invite-name">{t_local("acceptInvite.nameLabel", "Full name (optional)")}</Label>
-                                    <Input id="invite-name" value=name set_value=set_name placeholder="Jane Doe" />
-                                </div>
-                                <div class="grid gap-2">
-                                    <Label r#for="invite-password">{t_local("acceptInvite.passwordLabel", "Password")}</Label>
-                                    <Input id="invite-password" value=password set_value=set_password r#type="password" required=true />
-                                </div>
-                                <div class="grid gap-2">
-                                    <Label r#for="invite-confirmation">{t_local("acceptInvite.confirmLabel", "Confirm password")}</Label>
-                                    <Input id="invite-confirmation" value=confirm_password set_value=set_confirm_password r#type="password" required=true />
-                                </div>
-                                <Button r#type="submit" disabled=move || form_state.get().is_submitting>
-                                    {move || if form_state.get().is_submitting {
-                                        t_local("acceptInvite.submitting", "Activating...")
-                                    } else {
-                                        t_local("acceptInvite.submit", "Activate account")
-                                    }}
-                                </Button>
-                            </fieldset>
-                        </form>
+                        <Form state=form_state auto_submitting=false method="post" on_submit=on_submit class="grid gap-4">
+                            <FormField name="tenant" id="invite-workspace">
+                                <FormLabel>{t_local("acceptInvite.tenantLabel", "Workspace")}</FormLabel>
+                                <FormInput value=tenant on_input=move |value: String| set_tenant.set(value) required=true placeholder="workspace-slug" autocomplete="organization" />
+                            </FormField>
+                            <FormField name="name" id="invite-name">
+                                <FormLabel>{t_local("acceptInvite.nameLabel", "Full name (optional)")}</FormLabel>
+                                <FormInput value=name on_input=move |value: String| set_name.set(value) placeholder="Jane Doe" autocomplete="name" />
+                            </FormField>
+                            <FormField name="password" id="invite-password">
+                                <FormLabel>{t_local("acceptInvite.passwordLabel", "Password")}</FormLabel>
+                                <FormInput value=password on_input=move |value: String| set_password.set(value) required=true input_type="password" autocomplete="new-password" />
+                            </FormField>
+                            <FormField name="confirm_password" id="invite-confirmation">
+                                <FormLabel>{t_local("acceptInvite.confirmLabel", "Confirm password")}</FormLabel>
+                                <FormInput value=confirm_password on_input=move |value: String| set_confirm_password.set(value) required=true input_type="password" autocomplete="new-password" />
+                            </FormField>
+                            <SubmitButton full_width=true submitting_text=t_local("acceptInvite.submitting", "Activating...")>{t_local("acceptInvite.submit", "Activate account")}</SubmitButton>
+                        </Form>
                     </Show>
                     <a class="text-primary underline underline-offset-4" href="/login" rel="external noreferrer">
                         {t_local("acceptInvite.goLogin", "Go to sign in")}

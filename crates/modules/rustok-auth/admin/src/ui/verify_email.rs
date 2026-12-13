@@ -4,10 +4,11 @@ use leptos_router::hooks::{use_navigate, use_query_map};
 use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant};
 use rustok_ui_core::UiRouteContext;
 use rustok_ui_forms::FormState;
+use rustok_forms_leptos::{Form, FormField, FormInput, FormLabel, SubmitButton};
 
 use crate::core::{ConfirmationFailure, confirmation_failure};
 use crate::i18n::t;
-use crate::ui::components::{Button, Input};
+use crate::ui::components::Button;
 
 use super::public_confirmation::{ConfirmationCompletion, clear_finished_confirmation_link};
 
@@ -46,7 +47,8 @@ where
     let (email, set_email) = signal(initial_email);
     let original_token = StoredValue::new(initial_token.clone());
     let (token, set_token) = signal(initial_token);
-    let (form_state, set_form_state) = signal(FormState::idle());
+    let form_state = RwSignal::new(FormState::idle());
+    let set_form_state = form_state;
     let (success_message, set_success_message) = signal(Option::<String>::None);
     let (completed, set_completed) = signal(None::<ConfirmationCompletion>);
 
@@ -224,11 +226,11 @@ where
 
     view! {
         <section class="grid min-h-screen grid-cols-1 lg:grid-cols-[1.2fr_1fr]">
-            <aside class="flex flex-col justify-center gap-6 bg-primary p-12 text-primary-foreground lg:p-16">
+            <aside class="flex flex-col justify-center gap-6 bg-primary p-6 text-primary-foreground sm:p-12 lg:p-16">
                 <span class="inline-flex w-fit items-center rounded-full bg-primary-foreground/10 px-3 py-1 text-xs font-semibold text-primary-foreground/80">
                     {t_local("verifyEmail.badge", "Email verification")}
                 </span>
-                <h1 class="text-4xl font-semibold">
+                <h1 class="text-3xl font-semibold sm:text-4xl">
                     {t_local("verifyEmail.heroTitle", "Confirm your email address")}
                 </h1>
                 <p class="text-lg text-primary-foreground/80">
@@ -238,8 +240,8 @@ where
                     )}
                 </p>
             </aside>
-            <div class="flex flex-col justify-center gap-7 bg-background p-12 lg:p-20">
-                <div class="flex flex-col gap-5 rounded-xl border border-border bg-card p-8 shadow-md">
+            <div class="flex flex-col justify-center gap-7 min-w-0 bg-background p-4 sm:p-12 lg:p-20">
+                <div class="flex flex-col min-w-0 gap-5 rounded-xl border border-border bg-card p-4 shadow-md sm:p-8">
                     <div>
                         <h2 class="text-2xl font-semibold text-card-foreground">
                             {t_local("verifyEmail.title", "Verify your email")}
@@ -256,7 +258,7 @@ where
                         {language_toggle()}
                     </div>
                     <Show when=move || form_state.get().form_error.is_some()>
-                        <div role="alert" class="rounded-md bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive">
+                        <div role="alert" class="rounded-md bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive [overflow-wrap:anywhere]">
                             {move || form_state.get().form_error.unwrap_or_default()}
                         </div>
                     </Show>
@@ -266,55 +268,26 @@ where
                         </div>
                     </Show>
                     <Show when=move || !confirmed.get()>
-                        <fieldset disabled=move || form_state.get().is_submitting class="grid gap-4">
-                            <Input
-                                value=tenant
-                                set_value=set_tenant
-                                placeholder="demo"
-                                label=t_local("verifyEmail.tenantLabel", "Tenant Slug")
-                            />
-                            <Input
-                                value=email
-                                set_value=set_email
-                                placeholder="admin@rustok.io"
-                                type_="email"
-                                label=t_local("verifyEmail.emailLabel", "Email")
-                            />
-                            <Button
-                                on_click=on_resend
-                                disabled=Signal::derive(move || form_state.get().is_submitting || confirmed.get())
-                                class="w-full"
-                            >
-                                {move || if form_state.get().is_submitting {
-                                    t_local("verifyEmail.resendSubmitting", "Sending...")
-                                } else {
-                                    t_local("verifyEmail.resendSubmit", "Resend verification email")
-                                }}
-                            </Button>
-                        </fieldset>
+                        <FormField name="tenant" id="verify-tenant">
+                            <FormLabel>{t_local("verifyEmail.tenantLabel", "Tenant Slug")}</FormLabel>
+                            <FormInput value=tenant on_input=move |value: String| set_tenant.set(value) required=true placeholder="demo" autocomplete="organization" disabled=Signal::derive(move || form_state.get().is_submitting) />
+                        </FormField>
+                        <Form state=form_state auto_submitting=false method="post" on_submit=on_resend class="grid gap-4">
+                            <FormField name="email" id="verify-email">
+                                <FormLabel>{t_local("verifyEmail.emailLabel", "Email")}</FormLabel>
+                                <FormInput value=email on_input=move |value: String| set_email.set(value) required=true input_type="email" placeholder="admin@rustok.io" autocomplete="email" omit_initial_value=true />
+                            </FormField>
+                            <SubmitButton full_width=true>{t_local("verifyEmail.resendSubmit", "Resend verification email")}</SubmitButton>
+                        </Form>
                     </Show>
                     <Show when=move || completed.get().is_none()>
-                        <fieldset disabled=move || form_state.get().is_submitting>
-                            <div class="border-t border-border pt-4">
-                                <Input
-                                    value=token
-                                    set_value=set_token
-                                    placeholder="verification-token"
-                                    label=t_local("verifyEmail.tokenLabel", "Verification token")
-                                />
-                                <Button
-                                    on_click=on_confirm
-                                    disabled=Signal::derive(move || form_state.get().is_submitting || confirmed.get())
-                                    class="mt-3 w-full"
-                                >
-                                    {move || if form_state.get().is_submitting {
-                                        t_local("verifyEmail.confirmSubmitting", "Confirming...")
-                                    } else {
-                                        t_local("verifyEmail.confirmSubmit", "Confirm email")
-                                    }}
-                                </Button>
-                            </div>
-                        </fieldset>
+                        <Form state=form_state auto_submitting=false method="post" on_submit=on_confirm class="grid gap-3 border-t border-border pt-4">
+                            <FormField name="token" id="verify-token">
+                                <FormLabel>{t_local("verifyEmail.tokenLabel", "Verification token")}</FormLabel>
+                                <FormInput value=token on_input=move |value: String| set_token.set(value) required=true placeholder="verification-token" autocomplete="off" omit_initial_value=true />
+                            </FormField>
+                            <SubmitButton full_width=true>{t_local("verifyEmail.confirmSubmit", "Confirm email")}</SubmitButton>
+                        </Form>
                     </Show>
                     <Show when=move || {
                         !form_state.get().is_submitting && (confirmed.get()

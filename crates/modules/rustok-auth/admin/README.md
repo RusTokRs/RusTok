@@ -218,3 +218,16 @@ OAuth connections render the owner list through an SSR resource. Each mounted wo
 Closing any OAuth mutation dialog invalidates the previous list and waits for reconciliation before another command can be opened. The server-rendered list is read-only in the scriptless profile; mutations still require the existing hydrated/CSR runtime.
 
 The host access-signing panel resolves authorized signer metadata in an SSR resource without serializing bearer credentials. Without a confirmed host observation the panel remains hidden; tenant authentication does not discover host authority. A preflight belongs to a unique local attempt, observed generation, selected key and current Auth workspace. Activation consumes that exact review, and all outcomes retire every candidate until a native document reload obtains fresh owner status. Scriptless SSR displays the authorized observation and reload link, but leaves key checks and activation disabled. The server independently verifies host read/manage authority and same-origin mutation admission; the tenant client scope is only an intent/publication fence.
+
+## Public authentication form binding
+
+Login uses shared form fields and the shared submit button while retaining its existing
+native POST action and submit interception. Registration, reset, verification/resend,
+and invitation acceptance use `rustok-forms-leptos::Form` with `auto_submitting=false`:
+the existing owner callback validates and sets the pending state itself. Verification
+keeps one workspace value and two independent submit forms sharing one pending gate.
+Interactive forms use POST markup and require hydration; no new native mutation route
+is introduced. Passwords and recovery tokens are not emitted as initial HTML values;
+non-password tokens use `omit_initial_value`. Existing confirmation receipts, terminal
+link cleanup, session fences, request preparation and transport behavior are unchanged.
+Profile, Security and user/OAuth administration remain separate integration work.
