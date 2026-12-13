@@ -14232,6 +14232,7 @@ dependencies = [
  "chrono",
  "js-sys",
  "leptos",
+ "leptos-ui-routing",
  "reqwest 0.13.5",
  "rustok-auth-ui",
  "rustok-graphql",

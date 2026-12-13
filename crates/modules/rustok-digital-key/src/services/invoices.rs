@@ -75,10 +75,13 @@ impl Vault {
             .await?;
         let id = if created.rows_affected() == 1 {
             for line in invoice.lines {
-                tx.execute_raw(statement(&tx,
+                let inserted = tx.execute_raw(statement(&tx,
                     "INSERT INTO digital_key_lines (tenant_id,invoice_id,line_id,pool,quantity) VALUES ($1,$2,$3,$4,$5)",
                     [tenant.into(), id.into(), line.line_id.into(), line.pool.into(), line.quantity.into()],
                 )).await?;
+                if inserted.rows_affected() != 1 {
+                    return Err(DigitalKeyError::Storage);
+                }
             }
             id
         } else {
@@ -132,6 +135,9 @@ impl Vault {
         if let Some(record) = admitted {
             let when: i64 = record.try_get_by("approved_at")?;
             let mut requested = lines(&tx, tenant, id).await?;
+            if requested.is_empty() {
+                return Err(DigitalKeyError::Storage);
+            }
             requested.sort_by(|a, b| a.pool.cmp(&b.pool).then(a.line_id.cmp(&b.line_id)));
             let lock = if tx.get_database_backend() == DbBackend::Postgres {
                 " FOR UPDATE OF u"
@@ -366,6 +372,12 @@ impl Vault {
             invoice_row(&tx, tenant, id).await?
         };
         if invoice
+            .try_get_by::<Option<i64>, _>("rejected_at")?
+            .is_some()
+        {
+            return Err(DigitalKeyError::Conflict);
+        }
+        if invoice
             .try_get_by::<Option<i64>, _>("approved_at")?
             .is_none()
         {
@@ -379,14 +391,26 @@ impl Vault {
                 [tenant.into(), id.into()],
             ))
             .await?;
-        if rows.is_empty() {
+        // Never return a partial order, even after an inconsistent restore.
+        let mut expected = lines(&tx, tenant, id)
+            .await?
+            .into_iter()
+            .map(|line| ((line.line_id, line.pool), line.quantity))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        if expected.is_empty() {
             return Err(DigitalKeyError::Storage);
         }
         let mut keys = Vec::with_capacity(rows.len());
         for row in rows {
+            let identity = (row.try_get_by("line_id")?, row.try_get_by("pool")?);
+            let remaining = expected
+                .get_mut(&identity)
+                .ok_or(DigitalKeyError::Storage)?;
+            *remaining -= 1;
+            let (line_id, pool) = identity;
             keys.push(DisclosedKey {
-                line_id: row.try_get_by("line_id")?,
-                pool: row.try_get_by("pool")?,
+                line_id,
+                pool,
                 product_key: crypto
                     .open(
                         tenant,
@@ -401,11 +425,17 @@ impl Vault {
                     .await?,
             });
         }
-        tx.execute_raw(statement(&tx,
+        if expected.values().any(|remaining| *remaining != 0) {
+            return Err(DigitalKeyError::Storage);
+        }
+        let audit = tx.execute_raw(statement(&tx,
             "INSERT INTO digital_key_disclosures (tenant_id,id,invoice_id,disclosed_by,disclosed_at)
              VALUES ($1,$2,$3,$4,$5)",
             [tenant.into(), Uuid::new_v4().into(), id.into(), actor.into(), Utc::now().timestamp_millis().into()],
         )).await?;
+        if audit.rows_affected() != 1 {
+            return Err(DigitalKeyError::Storage);
+        }
         tx.commit().await?;
         Ok(keys)
     }

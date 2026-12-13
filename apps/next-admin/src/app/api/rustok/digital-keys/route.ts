@@ -39,7 +39,25 @@ async function forward(request: Request) {
   const search = new URL(request.url).searchParams;
   const view = search.get('view');
   let resource: string;
-  if (view === 'template') {
+  if (view === 'workspace') {
+    if (write || search.size !== 1) return failure(400, 'BAD_USER_INPUT');
+    resource = 'workspace';
+  } else if (view === 'order') {
+    const id = search.get('id');
+    const decision = search.get('decision');
+    if (
+      !id ||
+      !UUID.test(id) ||
+      request.body !== null ||
+      (write
+        ? search.size !== 3 || (decision !== 'approve' && decision !== 'reject')
+        : search.size !== 2)
+    )
+      return failure(400, 'BAD_USER_INPUT');
+    resource = write ? `invoices/${id}/${decision}` : `invoices/${id}`;
+    search.delete('id');
+    search.delete('decision');
+  } else if (view === 'template') {
     const format = search.get('format');
     if (
       write ||

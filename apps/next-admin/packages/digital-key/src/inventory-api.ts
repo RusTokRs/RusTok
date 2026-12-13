@@ -41,6 +41,16 @@ export type UnitFilters = {
   issuedFrom: string;
   issuedThrough: string;
 };
+export type Workspace = {
+  can_reveal: boolean;
+  can_receive: boolean;
+  can_decide: boolean;
+  can_post: boolean;
+  can_read_journal: boolean;
+  can_read_fields: boolean;
+  can_create_fields: boolean;
+  can_edit_fields: boolean;
+};
 export type SaleOrder = {
   id: string;
   invoice_number: string;
@@ -54,8 +64,18 @@ export type SaleOrder = {
   delivered_at: number | null;
 };
 
+export type OrderDetails = SaleOrder & {
+  store_id: string;
+  invoice_id: string;
+  lines: { line_id: string; pool: string; quantity: number }[];
+};
+export type Decision = 'approve' | 'reject';
+
 export class InventoryError extends Error {
-  constructor(readonly status: number) {
+  constructor(
+    readonly status: number,
+    readonly insufficient = false
+  ) {
     super('Digital key operation failed');
   }
 }
@@ -79,8 +99,52 @@ async function request<T>(
     signal: options.signal,
     cache: 'no-store'
   });
-  if (!response.ok) throw new InventoryError(response.status);
+  if (!response.ok) {
+    const failure =
+      response.status === 409 ? await response.json().catch(() => null) : null;
+    throw new InventoryError(
+      response.status,
+      failure?.code === 'DIGITAL_KEYS_INSUFFICIENT_STOCK'
+    );
+  }
   return decode(response);
+}
+
+export function loadWorkspace(
+  scope: DashboardSessionScope,
+  signal: AbortSignal
+) {
+  return request<Workspace>(scope, new URLSearchParams({ view: 'workspace' }), {
+    signal
+  });
+}
+
+export async function orderDetails(
+  scope: DashboardSessionScope,
+  id: string,
+  signal: AbortSignal
+) {
+  const order = await request<OrderDetails>(
+    scope,
+    new URLSearchParams({ view: 'order', id }),
+    { signal }
+  );
+  if (order?.id !== id || !Array.isArray(order.lines) || !order.lines.length)
+    throw new InventoryError(503);
+  return order;
+}
+
+export async function decideOrder(
+  scope: DashboardSessionScope,
+  id: string,
+  decision: Decision
+) {
+  const receipt = await request<{ id: string }>(
+    scope,
+    new URLSearchParams({ view: 'order', id, decision }),
+    { method: 'POST' }
+  );
+  if (receipt?.id !== id) throw new InventoryError(503);
 }
 
 export function loadImportTemplate(
@@ -179,6 +243,7 @@ export async function receive(
   for (const field of ['pool', 'source', 'location', 'currency', 'unit_cost']) {
     params.set(field, String(form.get(field) ?? '').trim());
   }
+  params.set('unit_cost', (params.get('unit_cost') ?? '').replace(',', '.'));
   let body: Blob;
   if (mode === 'file') {
     const file = form.get('file');

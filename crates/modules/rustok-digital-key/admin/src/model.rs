@@ -40,6 +40,7 @@ pub struct FieldDefinition {
     pub label: String,
     pub kind: String,
     pub required: bool,
+    pub localized: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -119,4 +120,37 @@ pub struct ReceiptInput {
     pub location: String,
     pub currency: String,
     pub unit_cost: String,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+pub struct Workspace {
+    pub can_reveal: bool,
+    pub can_receive: bool,
+    pub can_decide: bool,
+    pub can_post: bool,
+    pub can_read_journal: bool,
+    pub can_read_fields: bool,
+    pub can_create_fields: bool,
+    pub can_edit_fields: bool,
+}
+
+#[derive(Clone, Deserialize)]
+pub struct OrderDetails {
+    #[serde(flatten)]
+    pub order: SaleOrder,
+    pub store_id: String,
+    pub lines: Vec<OrderLine>,
+}
+
+#[derive(Clone, Deserialize)]
+pub struct OrderLine {
+    pub line_id: String,
+    pub pool: String,
+    pub quantity: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Decision {
+    Approve,
+    Reject,
 }

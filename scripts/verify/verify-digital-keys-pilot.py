@@ -138,7 +138,7 @@ def pilot_selections(env):
                        "apps/server/Cargo.toml", env=env, output=True).strip()
         expected = CORE_FEATURES
         if name == "digital_case":
-            expected = expected | {"mod-accounting", "mod-digital_key", "mod-media", "mod-digiseller_connector"}
+            expected = expected | {"mod-accounting", "mod-digital_key", "mod-flex", "mod-media", "mod-digiseller_connector"}
         require(set(features.split(",")) == expected, f"{name}: unexpected pilot feature set: {features}")
         selections.append((name, features, env))
     return selections
@@ -387,20 +387,20 @@ def registry(base, token, expected):
     http(base, "/admin/", status=404)
 
 
-def toggle_supplier(base, token, enabled):
+def toggle_module(base, token, slug, enabled):
     modules = graphql(
         base, token, "{ moduleRegistry(limit: 100) { moduleSlug lifecycleRevision } }",
     )["moduleRegistry"]
     revision = next(row["lifecycleRevision"] for row in modules
-                    if row["moduleSlug"] == "digiseller_connector")
+                    if row["moduleSlug"] == slug)
     result = graphql(
         base, token,
-        "mutation PilotToggle($enabled: Boolean!, $revision: Int!, $key: UUID!) {"
-        " toggleModule(moduleSlug: \"digiseller_connector\", enabled: $enabled,"
+        "mutation PilotToggle($slug: String!, $enabled: Boolean!, $revision: Int!, $key: UUID!) {"
+        " toggleModule(moduleSlug: $slug, enabled: $enabled,"
         " expectedRevision: $revision, idempotencyKey: $key) { enabled } }",
-        {"enabled": enabled, "revision": revision, "key": str(uuid4())},
+        {"slug": slug, "enabled": enabled, "revision": revision, "key": str(uuid4())},
     )["toggleModule"]
-    require(result["enabled"] == enabled, "connector module change did not take effect")
+    require(result["enabled"] == enabled, f"{slug} module change did not take effect")
 
 
 def create_bridge(base, token):
@@ -424,6 +424,15 @@ def exercise_keys(base, token, bridge, supplier_check=None):
          headers={"Idempotency-Key": "pilot-issue-rule"},
          payload={"document_type": "digital_key", "operation_type": "issue",
                   "debit_account_code": "pilot-expense", "credit_account_code": "pilot-stock"})
+    workspace = "/api/digital-keys/workspace"
+    access = http(base, workspace, token=token)
+    require(all(access.get(key) for key in ("can_read_journal", "can_post", "can_read_fields",
+                                            "can_create_fields", "can_edit_fields")), "missing operator access")
+    toggle_module(base, token, "accounting", False)
+    masked = http(base, workspace, token=token)
+    require(masked["can_receive"] and masked["can_decide"] and
+            not any(masked[key] for key in ("can_read_journal", "can_post", "can_read_fields",
+                                             "can_create_fields", "can_edit_fields")), "Accounting still available")
     batch_id = str(uuid4())
     query = urlencode({"id": batch_id, "format": "csv", "source": "pilot", "pool": POOL,
                        "location": "pilot", "currency": "USD", "unit_cost": "2.50"})
@@ -446,7 +455,16 @@ def exercise_keys(base, token, bridge, supplier_check=None):
     invoice = http(base, f"/api/digital-keys/invoices/{receipt}", token=token)
     require(sum(row["quantity"] for row in invoice["allocations"]) == 1, "expected one issued key")
     path = f"/api/digital-keys/accounting/issue/{receipt}"
+    http(base, path, token=token, raw=b"", status=403)
+    toggle_module(base, token, "accounting", True)
+    require(http(base, workspace, token=token) == access, "Accounting access did not recover")
     journal = http(base, path, token=token, raw=b"")["id"]
+    toggle_module(base, token, "flex", False)
+    limited = http(base, workspace, token=token)
+    require(limited["can_read_journal"] and limited["can_post"] and not limited["can_read_fields"],
+            "Flex toggle affected the wrong controls")
+    toggle_module(base, token, "flex", True)
+    require(http(base, workspace, token=token) == access, "Flex access did not recover")
     require(http(base, path, token=token, raw=b"")["id"] == journal, "posting replay changed journal ID")
     rows = http(base, "/api/accounting/journal?" + urlencode({"document_id": receipt}),
                 token=token)["entries"]
@@ -686,7 +704,7 @@ def pilot(bins, work, db, config, jwt, pg_bin):
         required = {"modules", "auth", "rbac", "tenant", "cache", "channel", "email",
                     "index", "search", "outbox", "events", "iggy_connector", "translation"}
         selected = required if name == "core" else required | {
-            "digital_key", "accounting", "media", "digiseller_connector",
+            "digital_key", "accounting", "flex", "media", "digiseller_connector",
         }
         require(expected == selected, f"{name}: unexpected pilot manifest membership")
         require({slug for slug, spec in modules.items() if spec.get("required")} == required,
@@ -745,9 +763,9 @@ def pilot(bins, work, db, config, jwt, pg_bin):
                 reply = http(base, "/supplier/stock", payload=request)
                 require(reply == {"product_id": "pilot", "count": 1},
                         "native DigiSeller stock did not use the bound Digital Keys pool")
-                toggle_supplier(base, token, False)
+                toggle_module(base, token, "digiseller_connector", False)
                 http(base, "/supplier/stock", payload=request, status=404)
-                toggle_supplier(base, token, True)
+                toggle_module(base, token, "digiseller_connector", True)
                 require(http(base, "/supplier/stock", payload=request) == reply,
                         "native supplier did not recover after re-enabling it")
 
@@ -811,7 +829,7 @@ def main():
             require((bins / name).is_file(), f"missing server binary: {name}")
         with postgres(pg_bin, args.pg_share, work) as db:
             pilot(bins, work, db, work / "config", jwt, pg_bin)
-    print("PASS: Core (13), Digital Case (17), restart, DigiSeller toggle and exactly-one posting")
+    print("PASS: Core (13), Digital Case (18), restart, Accounting, Flex and DigiSeller toggles and exactly-one posting")
 
 
 if __name__ == "__main__":

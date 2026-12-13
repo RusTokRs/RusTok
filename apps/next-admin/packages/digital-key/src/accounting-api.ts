@@ -77,17 +77,27 @@ export async function loadActorName(opts: GqlOpts, id: string, own: boolean) {
 }
 
 export async function listFields(opts: GqlOpts) {
-  const data = await execute<{ fieldDefinitions: Field[] }>(
-    opts,
-    `
-    query DigitalKeyFields {
-      fieldDefinitions(entityType:"accounting.document", pagination:{limit:100}) {
-        fieldKey fieldType label isActive isLocalized isRequired
-      }
-    }`,
-    {}
-  );
-  return data.fieldDefinitions;
+  const fields: Field[] = [];
+  const seen = new Set<string>();
+  for (;;) {
+    const { fieldDefinitions: page } = await execute<{
+      fieldDefinitions: Field[];
+    }>(
+      opts,
+      `query DigitalKeyFields($offset:Int!) {
+        fieldDefinitions(entityType:"accounting.document", pagination:{limit:100, offset:$offset}) {
+          fieldKey fieldType label isActive isLocalized isRequired
+        }
+      }`,
+      { offset: fields.length }
+    );
+    for (const field of page) {
+      if (seen.has(field.fieldKey)) throw new Error('Inconsistent Flex page');
+      seen.add(field.fieldKey);
+      fields.push(field);
+    }
+    if (page.length < 100) return fields;
+  }
 }
 
 export async function loadValues(opts: GqlOpts, id: string, locale: string) {
@@ -109,17 +119,6 @@ export async function loadValues(opts: GqlOpts, id: string, locale: string) {
   };
 }
 
-export async function loadAnnotationEditor(opts: GqlOpts, id: string) {
-  const data = await execute<{
-    accountingDocumentAnnotationEditor: string | null;
-  }>(
-    opts,
-    `query DigitalKeyAnnotationEditor($id: UUID!) { accountingDocumentAnnotationEditor(journalId: $id) }`,
-    { id }
-  );
-  return data.accountingDocumentAnnotationEditor;
-}
-
 export async function createField(
   opts: GqlOpts,
   field: {
@@ -128,6 +127,7 @@ export async function createField(
     kind: string;
     locale: string;
     required: boolean;
+    localized: boolean;
   }
 ) {
   const data = await execute<{ createFieldDefinition: { id: string } }>(
@@ -142,6 +142,7 @@ export async function createField(
         fieldKey: field.key.trim(),
         fieldType: field.kind,
         label: { [field.locale]: field.label.trim() },
+        isLocalized: field.kind === 'text' && field.localized,
         isRequired: field.required
       }
     }
@@ -182,7 +183,7 @@ export async function updateValues(
 export function editable(field: Field) {
   return (
     field.isActive &&
-    !field.isLocalized &&
+    (!field.isLocalized || field.fieldType === 'text') &&
     ['text', 'integer', 'boolean'].includes(field.fieldType)
   );
 }
@@ -195,6 +196,7 @@ export function makePatch(
   for (const field of fields.filter(editable)) {
     if (!Object.hasOwn(edits, field.fieldKey)) continue;
     const value = edits[field.fieldKey];
+    if (value === '' && field.isRequired) return null;
     if (value === '') pairs.push([field.fieldKey, null]);
     else if (field.fieldType === 'text') pairs.push([field.fieldKey, value]);
     else if (

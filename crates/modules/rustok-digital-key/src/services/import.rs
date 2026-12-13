@@ -12,6 +12,7 @@ use crate::{
 };
 
 pub(crate) const MAX_IMPORT_BYTES: usize = 2 * 1024 * 1024;
+const MAX_KEY_BYTES: usize = 1024;
 const MAX_ARCHIVE_BYTES: u128 = 8 * 1024 * 1024;
 
 pub(super) struct Batch {
@@ -74,7 +75,7 @@ fn invalid_cost() -> DigitalKeyError {
 fn push_key(keys: &mut Vec<SecretString>, key: &str) -> Result<(), DigitalKeyError> {
     if keys.len() >= MAX_KEYS
         || key.is_empty()
-        || key.len() > 1024
+        || key.len() > MAX_KEY_BYTES
         || key.trim() != key
         || key.chars().any(char::is_control)
     {
@@ -133,11 +134,12 @@ fn xml(bytes: &[u8]) -> Result<Vec<SecretString>, DigitalKeyError> {
     let mut reader = XmlReader::from_str(content.strip_prefix('\u{feff}').unwrap_or(content));
     reader.config_mut().trim_text(true);
     let mut keys = Vec::new();
+    let mut declared = false;
     let mut root_open = false;
     let mut root_closed = false;
     loop {
         match reader.read_event().map_err(|_| invalid_file())? {
-            Event::Decl(_) if !root_open && !root_closed => {}
+            Event::Decl(_) if !declared && !root_open && !root_closed => declared = true,
             Event::Start(node)
                 if !root_open
                     && !root_closed
@@ -212,8 +214,9 @@ fn xlsx(bytes: &[u8], pool: &str) -> Result<Vec<SecretString>, DigitalKeyError> 
         let (row, column) = cell.pos;
         let value = match cell.value {
             DataRef::Empty => continue,
-            DataRef::String(s) => s,
-            DataRef::SharedString(s) => s.to_string(),
+            DataRef::String(s) if s.len() <= MAX_KEY_BYTES => s,
+            DataRef::SharedString(s) if s.len() <= MAX_KEY_BYTES => s.to_owned(),
+            DataRef::String(_) | DataRef::SharedString(_) => return Err(invalid_file()),
             _ => {
                 return Err(DigitalKeyError::Invalid(
                     "Excel keys and pool cells must be text",

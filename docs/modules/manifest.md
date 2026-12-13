@@ -344,6 +344,7 @@ Additional sections are allowed, but this minimum must be preserved.
 - Wiring for `admin/` and `storefront/` is consistent with `[provides.admin_ui]` and `[provides.storefront_ui]`;
 - If a UI sub-crate is declared in the manifest, its `Cargo.toml` actually exists and the version matches the main module version.
 - `[provides.admin_ui]` requires not only `leptos_crate`, but also non-empty `route_segment`, `nav_label` and `[provides.admin_ui.i18n]` with `default_locale`, `supported_locales`, `leptos_locales_path`.
+- An optional `nav_label_key` selects a module Fluent message for the Leptos root label or a child page via the package’s `translate_ui` export. The static `nav_label` supplies the fallback.
 - `[provides.admin_ui].nav_group` and `nav_order` are optional navigation metadata for the host sidebar. If not specified, `apps/admin` uses standard groups `Content`, `Commerce`, `Runtime`, `Governance`, `Automation`, `Other`.
 - `[provides.admin_ui].nav_permissions_any` optionally declares the effective
   permission keys that admit the Leptos menu entry instead of the default

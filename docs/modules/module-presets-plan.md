@@ -12,7 +12,7 @@ language: markdown
 - Decision: [Module presets and installation defaults](../../DECISIONS/2026-12-08-module-presets.md).
 - Original planning baseline (2026-12-08) was `412b3ef775e7d8968d226ff42b8869f5532c54d6`.
 - **0 / 10 full acceptance stages closed** as of 2026-12-12. The catalog, initial preview, four optional AI bindings and a limited additive build queue exist. Both pilot manifests pass server feature selection. HTTP and CLI apply still lack deployment support.
-- **Pilot and next target.** Follow [Core and Digital Case](#current-pilot-and-digital-case): Core (13) and Digital Case (17). DigiSeller is a tenant-toggleable Digital Case adapter, not a third build.
+- **Pilot and next target.** Follow [Core and Digital Case](#current-pilot-and-digital-case): Core (13) and Digital Case (18). DigiSeller is a tenant-toggleable Digital Case adapter, not a third build.
 - **Reducing modules and connectors.** Start with the [execution order](#83-execution-order). The target is zero separately installed first-party modules whose only job is to connect two owners. See the [AI Order worked example](#ai-order-worked-example) for the first source conversion. See also the [Blog, Product and Media conversions](#remaining-ai-pair-conversions).
 - **Distribution follow-up.** Use the [owner-port migration queue](#89-distribution-owner-port-migration) to move cross-module rules and data access to their owners after the connector conversions.
 - **Optional controls in owner editors.** Use the [UI integration acceptance](#810-optional-integrations-in-owner-editors) for AI actions, SEO fields and the Accounting example.
@@ -23,8 +23,8 @@ This is the separate feature plan for functional module sets, initial compositio
 ## Current pilot and Digital Case
 
 [Digital Case](../../modules.digital-case.toml) includes the thirteen Core
-owners plus Digital Keys, Accounting, Media and the DigiSeller adapter
-(17 registered modules). Shared `rustok-storage` is host infrastructure,
+owners plus Digital Keys, Accounting, Flex, Media and the DigiSeller adapter
+(18 registered modules). Shared `rustok-storage` is host infrastructure,
 not an extra module. Attachments that contain redeemable keys must stay
 private and respect the owner's existing disclosure permissions.
 Selecting Media does not by itself implement attachment workflows.
@@ -58,8 +58,9 @@ disposable PostgreSQL acceptance pilot is separate and runs on Linux.
   feature sets. Only Digital Case includes DigiSeller.
 - **Fresh deployment acceptance:** start each target against a separate
   disposable PostgreSQL database; check registry membership after migration
-  and restart, Core auth and Outbox without a broker, and the DigiSeller
-  toggle on the same Digital Case server. The consolidated local PostgreSQL
+  and restart, Core auth and Outbox without a broker, and the Accounting,
+  Flex and DigiSeller switches on the same Digital Case server. The results
+  below predate the addition of Flex. The consolidated local PostgreSQL
   run passed on `cd54fd3ca3`, using the previously built Core and project
   binaries with identical manifest contents.
   A fresh Linux dev build of both profiles from `ff86482939` also
@@ -238,7 +239,7 @@ membership is independent of enabling an optional module runtime.
 | Rhai and AI/Alloy integration | Absent from both reduced server graphs. The remote Rhai transport stays, and AI selects its Alloy integration only with the server runtime. |
 | AWS Secrets Manager/SSO, Azure Key Vault, GCP Secret Manager | Absent from both reduced server graphs. AI server selects the secret provider SDKs explicitly; the neutral registry and its local/remote resolvers still work without them. This is separate from S3 object storage. |
 | Digital Key tabular formats | CSV and spreadsheet parsing are owned by Digital Key import. The schema contribution alone adds neither. |
-| Media/image codecs | Media enables resize, AVIF, WebP and other image formats. They are exclusive to Digital Case in this comparison, not to Core. Removing Media from that preset would change its current four-module contract. |
+| Media/image codecs | Media enables resize, AVIF, WebP and other image formats. They are exclusive to Digital Case in this comparison, not to Core. Removing Media from that preset would change the selected owners. |
 | Index Leptos | The Index JSON routes now mount through Axum. The headless server graph excludes Leptos, while embedded and standalone Leptos hosts retain it. |
 | Iggy SDK | Events `profile-control` still selects broker worker/publisher and the Outbox bridge although default delivery runs through Outbox. Keep the mandatory connector contract and put broker-specific runtime code behind the explicit broker selection. |
 | Wasmtime/Cranelift | The host's artifact runtime registers an in-process component executor, independently of the preset's native modules. Separating this requires a reviewed execution/admission boundary, not pretending to support WASM without an executor. |
@@ -247,7 +248,7 @@ membership is independent of enabling an optional module runtime.
 On `ff86482939` plus the local Rhai cleanup, the graphs contained 840/924
 package versions (Core/Digital Case) on Linux and 843/927 on Windows. After
 isolating cloud secrets and AI/Alloy, the same counts are 793/877 and 794/878.
-The 84 Digital Case additions on each target are reachable through the four
+Before Flex was selected, the 84 Digital Case additions on each target are reachable through the four
 selected owners. On Windows the feature-graph-only comparison resolves 808
 packages for Core + Digital Key + Accounting, 809 with DigiSeller, and 878
 with Media. Keep Media in Digital Case. An isolated `mod-media` comparison
@@ -1122,7 +1123,7 @@ both checks.
 ### Native selector recheck
 
 The release CLI selects `redis-cache` and `mod-translation` for both pilot
-manifests. Digital Case adds Accounting, Media, Digital Keys and DigiSeller.
+manifests. Digital Case adds Accounting, Flex, Media, Digital Keys and DigiSeller.
 
 ```sh
 for manifest in modules.browser-smoke.toml modules.digital-case.toml
@@ -1180,12 +1181,12 @@ runs. Tenant choices about these integrations are real state.
 | `modules.toml.example` | 67 | 0 | Media off, other three on | 67 |
 | `modules.runtime-local.toml` | 52 | 0 | All four on | 52 |
 | `modules.browser-smoke.toml` | 13 | 0 | None | 13 |
-| `modules.digital-case.toml` | 17 | 0 | None | 17 |
+| `modules.digital-case.toml` | 18 | 0 | None | 18 |
 
 The dedicated Digital Keys build reduced the stock manifest from 71 to 70.
 Retiring the four AI entries reduced it from 70 to 66. All three profiles
-retain their prior defaults, including Media off in the example profile. Digital Case does not include Flex. Run the field
-editing cases in section 8.4 with an explicit additional Flex selection.
+retain their prior defaults, including Media off in the example profile. Digital Case includes Flex
+by default. Disable it independently to verify the journal without fields.
 
 The source comparison uses the [ten preset roots](#2-initial-preset-catalog-owner-source-pending-verification),
 13 required modules, AI when chosen, transitive dependencies and co-requisites.

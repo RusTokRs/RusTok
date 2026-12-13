@@ -34,6 +34,23 @@ automatic diagnostic or requires evidence from the owner.
 - **Evidence:** Blog Leptos and Next moderation lifecycle; regression sources
   authored, not executed.
 
+### P-DOCUMENT-COMPLETE-ALLOCATION — Verify the whole document before an external effect
+
+- **Category and dimensions** — Persistence, state transitions and side-effect completeness.
+- **Failure** — A nonempty set of assigned units was sufficient to disclose
+  an order or compute an issue cost. Removing a unit from a two-unit order
+  left a plausible but incomplete result.
+- **Correction** — Check each line and pool against the requested quantity
+  before releasing the response or admitting the posting. Keep missing lines
+  visible with a left join from the source. For a single invoice snapshot,
+  compare `COUNT(u.id) OVER (PARTITION BY l.line_id)` to `l.quantity`.
+  For a transactional response, check `if expected.values().any(|n| *n != 0)`
+  and abort on any mismatch.
+- **Detection** — `rg -n 'rows.is_empty|COUNT\(\*\)|allocated|remaining' crates/modules/rustok-digital-key/src/services`.
+- **Evidence** — [Invoice delivery](../../crates/modules/rustok-digital-key/src/services/invoices.rs),
+  [posting totals](../../crates/modules/rustok-digital-key/src/services/accounting.rs)
+  and [incomplete stock regression](../../crates/modules/rustok-digital-key/src/tests/vault.rs).
+
 ### P-SQL-LOCKED-BATCH-MATERIALIZATION — Freeze selected candidates
 
 - **Category / dimensions:** persistence, bounded mutations and concurrency.
@@ -1257,16 +1274,18 @@ Find these declarations with `rg -n '\?/hydrate|\?/ssr' apps/admin/Cargo.toml`.
   and Flex visibility checks. [Canonical rule](../UI/module-package-architecture.md#optional-integrations-inside-module-editors)
 
 ```tsx
-{enabledModules.includes('accounting') && (
+{access.can_read_journal === true && (
   <AccountingSection
     scope={graphqlScope}
-    flexEnabled={enabledModules.includes('flex')}
+    access={access}
+    revision={journalRevision}
   />
 )}
 ```
 
-The example shows module visibility. Check operation grants before loading or
-editing protected data. Find SEO mount points with `rg -n 'SeoEntityPanel|ProductSeoCard' crates/modules apps/next-admin/packages` and follow the request and its server admission.
+The [workspace response](../../crates/modules/rustok-digital-key/CRATE_API.md#platform-capability-bindings)
+combines binding, effective module policy and operation grants. Recheck
+them at the target operation. Find SEO mount points with `rg -n 'SeoEntityPanel|ProductSeoCard' crates/modules apps/next-admin/packages` and follow the request and its server admission.
 
 ### P-OPTIONAL-OWNER-PORT-EDGE — Keep optional provider implementations out of consumers
 

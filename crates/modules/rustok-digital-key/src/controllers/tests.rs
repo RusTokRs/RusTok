@@ -146,7 +146,7 @@ async fn bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_cl
         .collect();
     let bridge = TestBridge {
         app: router(HttpState {
-            vault,
+            vault: vault.clone(),
             policy: Some(SharedModuleEffectivePolicyReader(Arc::new(ActivePolicy))),
             stores: Arc::new(stores),
             accounting: None,
@@ -217,6 +217,33 @@ async fn bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_cl
         serde_json::from_slice(&to_bytes(resolved.into_body(), 1024).await.unwrap()).unwrap();
     assert_eq!(resolved["issued"], true);
     let ack_path = format!("/api/digital-keys/invoices/{receipt}/delivered");
+    for (store, pool) in [("1", "EMPTY"), ("2", "POOL")] {
+        let revoked = TestBridge {
+            app: router(HttpState {
+                vault: vault.clone(),
+                policy: Some(SharedModuleEffectivePolicyReader(Arc::new(ActivePolicy))),
+                stores: Arc::new(BTreeMap::from([(
+                    client,
+                    StoreBinding {
+                        store_id: store.into(),
+                        pools: BTreeSet::from([pool.into()]),
+                        sales_channel: None,
+                        issue_on_delivery: true,
+                    },
+                )])),
+                accounting: None,
+            }),
+            ..bridge
+        };
+        assert_eq!(
+            revoked.request(client, &ack_path, "{}").await.status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+    assert_eq!(
+        bridge.request(client, &path, "{}").await.status(),
+        StatusCode::OK
+    );
     assert_eq!(
         bridge
             .request(bridge.client, &ack_path, "{}")

@@ -338,7 +338,7 @@ resource mounts both admin and storefront pairs. Identity-only UI packages
 remain in the `future_ui` profile. The public feed, search and selected-record
 view share the owner's trusted tenant, locale and channel boundary.
 
-An admin child page may declare `nav_label_key` alongside its fallback
+An admin root page or child page may declare `nav_label_key` alongside its fallback
 `nav_label`. The Leptos host resolves the key through the package's public
 `translate_ui(Option<&str>, &str, &str) -> String` accessor using the effective
 locale. The package owns its Fluent catalogs. The generated Next package

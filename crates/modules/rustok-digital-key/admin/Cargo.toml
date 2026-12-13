@@ -17,6 +17,7 @@ ssr = ["leptos/ssr", "rustok-grid-leptos/ssr", "rustok-ui-leptos/ssr"]
 
 [dependencies]
 leptos.workspace = true
+leptos-ui-routing.workspace = true
 rustok-auth-ui = { workspace = true, default-features = false }
 rustok-graphql.workspace = true
 rustok-grid-leptos = { workspace = true, default-features = false }

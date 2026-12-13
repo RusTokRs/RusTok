@@ -3,13 +3,16 @@ use std::sync::OnceLock;
 use serde::{Deserialize, de::DeserializeOwned};
 
 use super::Scope;
-use crate::model::{OrderFilter, ReceiptInput, SaleOrder, UnitFilter, UnitsPage};
+use crate::model::{
+    Decision, OrderDetails, OrderFilter, ReceiptInput, SaleOrder, UnitFilter, UnitsPage, Workspace,
+};
 
 #[derive(Clone, Copy)]
 pub enum ImportError {
     Invalid,
     Denied,
     Conflict,
+    Insufficient,
     TooLarge,
     Unavailable,
 }
@@ -52,7 +55,21 @@ async fn send(request: reqwest::RequestBuilder) -> Result<reqwest::Response, Imp
         200 => Ok(response),
         400 | 404 | 422 => Err(ImportError::Invalid),
         401 | 403 => Err(ImportError::Denied),
-        409 => Err(ImportError::Conflict),
+        409 => {
+            #[derive(Deserialize)]
+            struct Failure {
+                code: String,
+            }
+            if response
+                .json::<Failure>()
+                .await
+                .is_ok_and(|failure| failure.code == "DIGITAL_KEYS_INSUFFICIENT_STOCK")
+            {
+                Err(ImportError::Insufficient)
+            } else {
+                Err(ImportError::Conflict)
+            }
+        }
         413 => Err(ImportError::TooLarge),
         _ => Err(ImportError::Unavailable),
     }
@@ -145,6 +162,37 @@ pub async fn receive(
     )
     .await?;
     if receipt.id != input.id {
+        return Err(ImportError::Unavailable);
+    }
+    Ok(())
+}
+
+pub async fn workspace(scope: &Scope) -> Result<Workspace, ImportError> {
+    execute(request(
+        scope,
+        reqwest::Method::GET,
+        "/api/digital-keys/workspace",
+    )?)
+    .await
+}
+
+pub async fn order_details(scope: &Scope, id: uuid::Uuid) -> Result<OrderDetails, ImportError> {
+    let path = format!("/api/digital-keys/invoices/{id}");
+    let detail: OrderDetails = execute(request(scope, reqwest::Method::GET, &path)?).await?;
+    if detail.order.id != id.to_string() || detail.lines.is_empty() {
+        return Err(ImportError::Unavailable);
+    }
+    Ok(detail)
+}
+
+pub async fn decide(scope: &Scope, id: uuid::Uuid, decision: Decision) -> Result<(), ImportError> {
+    let action = match decision {
+        Decision::Approve => "approve",
+        Decision::Reject => "reject",
+    };
+    let path = format!("/api/digital-keys/invoices/{id}/{action}");
+    let receipt: Receipt = execute(request(scope, reqwest::Method::POST, &path)?).await?;
+    if receipt.id != id {
         return Err(ImportError::Unavailable);
     }
     Ok(())

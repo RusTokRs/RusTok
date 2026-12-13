@@ -14,9 +14,9 @@ API. The inventory provides the source document IDs for journal lookup.
 
 ### Optional DigiSeller connector
 
-The current project will explicitly select the optional
+The Digital Case manifest selects the optional
 [DigiSeller Connector](../../rustok-digiseller-connector/docs/implementation-plan.md)
-after the standalone adapter has been transferred and cutover validated.
+for the current project. The tenant can disable this adapter separately.
 Generic Digital Keys builds leave it out. Digital Keys retains stock,
 assignments and disclosures; the connector owns the seller protocol and
 requires Digital Keys in its composition. Keep both the existing replay
@@ -25,7 +25,10 @@ identity and the current standalone service until the cutover checks pass.
 ## FFA/FBA status
 
 - FFA status: `in_progress`. Leptos and Next.js both expose inventory, manual
-  entry, file imports and the Accounting workspace. Inventory uses the owner
+  entry, file imports, invoice decisions and the Accounting workspace.
+  Both read current operator capabilities and support shared and localized
+  document text. Separate receipt and issue columns linked to the full journal
+  remain in the [preset plan](../../../../docs/modules/module-presets-plan.md#84-digital-keys-and-accounting-in-one-table). Inventory uses the owner
   HTTP API. The Leptos Accounting transport is in single-adapter state,
   GraphQL, native parity plan pending.
 - FBA status: `not_started`. The current profile is embedded. The Magento
@@ -99,9 +102,10 @@ identity and the current standalone service until the cutover checks pass.
 ## Verification
 
 For the two-profile pilot, run one end-to-end scenario from the workspace root.
-It builds only Core and Digital Keys + Accounting, starts a private PostgreSQL
+It builds Core and Digital Case, starts a private PostgreSQL
 cluster on loopback, checks the two registries across restart and exercises
-import, issue and one idempotent journal posting over the host APIs. It does
+import and issue while Accounting is disabled, re-enablement, one idempotent
+journal posting and independent Flex and DigiSeller switches over the host APIs. It does
 not use an existing database, contact Magento or launch the admin UI.
 
 ```sh
@@ -112,13 +116,16 @@ Use Python 3.11+, OpenSSL and a non-root account with PostgreSQL binaries
 matching the test environment. The test creates and removes its own cluster
 and uses only generated credentials and synthetic stock.
 
-- `cargo xtask module lint digital_key`
-- `cargo xtask module validate digital_key`
+- `cargo xtask module lint digital_key --embedded` for the stock manifest
+- `cargo xtask module validate digital_key` with Digital Case as the active `modules.toml`
 - `cargo check -p rustok-digital-key`
 - `cargo test -p rustok-digital-key --lib`
 - `cargo check -p rustok-digital-key-admin --features ssr`
 - `cargo test -p rustok-digital-key-admin --lib`
+- `cargo test -p rustok-distribution --lib --no-default-features --features mod-digital_key,mod-accounting digital_key_accounting_tests`
 - `npm --prefix apps/next-admin run typecheck`
+- `npm --prefix apps/next-admin run test:grid` mounts the Next.js workspace
+  with simulated API responses and the English and Russian catalogs.
 - `npm --prefix apps/next-admin run test:digital-key` checks the authenticated
   Next.js posting gateway and regression coverage for inventory and import routing.
 - `RUSTOK_DIGITAL_KEYS_TEST_DATABASE_URL=<test database> cargo test -p rustok-digital-key --lib postgres_competing -- --ignored`
