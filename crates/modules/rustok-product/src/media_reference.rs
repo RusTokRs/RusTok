@@ -15,6 +15,7 @@ use sea_orm::{
     QuerySelect, QueryTrait, Set,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{future::Future, sync::Arc, time::Duration};
 use uuid::Uuid;
 
@@ -783,6 +784,34 @@ impl CatalogService {
     }
 }
 
+/// The original caller context remains immutable. A recovery generation is
+/// persisted only when a successful release acknowledgement is contradicted
+/// by an exact current hold. Legacy queue rows deserialize as generation zero.
+#[derive(Deserialize, Serialize)]
+struct ProductMediaReleaseContext {
+    #[serde(flatten)]
+    caller: PortContext,
+    #[serde(default)]
+    release_generation: u64,
+}
+
+impl ProductMediaReleaseContext {
+    fn delivery_context(&self, job: &product_media_release::Model) -> PortContext {
+        let mut context = self.caller.clone();
+        if self.release_generation != 0 {
+            let mut digest = Sha256::new();
+            digest.update(context.idempotency_key.as_deref().unwrap_or_default().as_bytes());
+            digest.update(job.tenant_id.as_bytes());
+            digest.update(job.image_id.as_bytes());
+            digest.update(job.media_id.as_bytes());
+            digest.update(self.release_generation.to_be_bytes());
+            context.idempotency_key = Some(format!("product-media-recovery:{}", hex::encode(digest.finalize())));
+        }
+        context.deadline_ms = Some(DEADLINE.as_millis() as u64);
+        context
+    }
+}
+
 /// Trusted owner-worker entry point; this is not a browser-facing operation.
 pub async fn process_product_media_releases(
     db: &sea_orm::DatabaseConnection,
@@ -801,32 +830,53 @@ pub async fn process_product_media_releases(
     let mut report = ProductMediaReleaseReport::default();
     for job in jobs {
         report.examined += 1;
-        let context: Result<PortContext, _> = serde_json::from_value(job.context.clone());
+        let stored: Result<ProductMediaReleaseContext, _> =
+            serde_json::from_value(job.context.clone());
         let live = product_image::Entity::find_by_id(job.image_id)
             .one(db)
             .await?;
-        let result = match context {
-            Ok(mut context)
-                if live.is_none() && tenant(&context, true).ok() == Some(job.tenant_id) =>
+        let mut next_context = None;
+        let result = match stored {
+            Ok(mut stored)
+                if live.is_none()
+                    && !job.image_id.is_nil()
+                    && !job.media_id.is_nil()
+                    && tenant(&stored.caller, true).ok() == Some(job.tenant_id) =>
             {
-                // Delivery is a new bounded attempt of an already committed
-                // obligation, not part of the caller's expired request budget.
-                // Actor, logical key, claims and tracing provenance stay stable.
-                context.deadline_ms = Some(DEADLINE.as_millis() as u64);
+                // A delivery retry uses the same durable generation and key,
+                // with a fresh bounded deadline, not the expired request budget.
+                let context = stored.delivery_context(&job);
                 let release = port
                     .release(context.clone(), job.media_id, job.image_id)
                     .await;
-                // A missing hold proves delivery, even after ambiguous release or
-                // receipt expiry. Conversely an old successful receipt is not proof
-                // of current absence after a concurrent explicit backfill.
                 match port.lookup(context, vec![job.image_id]).await {
                     Ok(holds) if holds.is_empty() => Ok(()),
-                    _ => release.and_then(|_| {
+                    Ok(holds)
+                        if release.is_ok()
+                            && holds.len() == 1
+                            && holds[0].tenant_id == job.tenant_id
+                            && holds[0].image_id == job.image_id
+                            && holds[0].media_id == job.media_id =>
+                    {
+                        // A successful historical receipt is not evidence of
+                        // current absence. A committed removal authorizes a new
+                        // exact release, but only after durable generation advance.
+                        if let Some(generation) = stored.release_generation.checked_add(1) {
+                            stored.release_generation = generation;
+                            next_context = Some(serde_json::to_value(stored).map_err(|_| storage_error())?);
+                        }
                         Err(PortError::unavailable(
                             "product.media_release_unconfirmed",
                             "Media release is not confirmed",
                         ))
+                    }
+                    Ok(_) => release.and_then(|_| {
+                        Err(PortError::invariant_violation(
+                            "product.media_release_mismatch",
+                            "Media release identity could not be confirmed",
+                        ))
                     }),
+                    Err(error) => release.and(Err(error)),
                 }
             }
             _ => Err(PortError::invariant_violation(
@@ -836,20 +886,32 @@ pub async fn process_product_media_releases(
         };
         match result {
             Ok(()) => {
-                product_media_release::Entity::delete_by_id(job.image_id)
+                // A stale absence observation must not discard a newer
+                // recovery generation scheduled by a concurrent replica.
+                let deleted = product_media_release::Entity::delete_many()
+                    .filter(product_media_release::Column::ImageId.eq(job.image_id))
+                    .filter(product_media_release::Column::TenantId.eq(job.tenant_id))
+                    .filter(product_media_release::Column::MediaId.eq(job.media_id))
+                    .filter(product_media_release::Column::Attempts.eq(job.attempts))
+                    .filter(product_media_release::Column::NextAttemptAt.eq(job.next_attempt_at))
                     .exec(db)
                     .await?;
-                report.released += 1;
+                report.released += deleted.rows_affected;
             }
             Err(error) => {
                 tracing::warn!(code = %error.code, image_id = %job.image_id, "Product Media release retained for retry");
                 let attempts = job.attempts.saturating_add(1);
                 // Bounded backoff prevents an unavailable first page starving the queue.
                 let delay = (1_i64 << attempts.clamp(1, 10)).min(900);
-                // Another replica may already have acknowledged/deleted this row,
-                // or scheduled a newer retry while this attempt was in flight.
-                // A stale failure is not an error and must not resurrect/overwrite it.
-                product_media_release::Entity::update_many()
+                let error_code = if next_context.is_some() {
+                    "media_release_recovery_pending"
+                } else {
+                    "media_release_failed"
+                };
+                // Failure metadata and recovery generation advance share one
+                // compare-and-set. Ambiguous release/lookup failures never
+                // rotate the command key, even across worker restarts.
+                let mut update = product_media_release::Entity::update_many()
                     .col_expr(
                         product_media_release::Column::Attempts,
                         sea_orm::sea_query::Expr::value(attempts),
@@ -862,12 +924,20 @@ pub async fn process_product_media_releases(
                     )
                     .col_expr(
                         product_media_release::Column::LastErrorCode,
-                        sea_orm::sea_query::Expr::value("media_release_failed"),
+                        sea_orm::sea_query::Expr::value(error_code),
                     )
                     .filter(product_media_release::Column::ImageId.eq(job.image_id))
+                    .filter(product_media_release::Column::TenantId.eq(job.tenant_id))
+                    .filter(product_media_release::Column::MediaId.eq(job.media_id))
                     .filter(product_media_release::Column::Attempts.eq(job.attempts))
-                    .exec(db)
-                    .await?;
+                    .filter(product_media_release::Column::NextAttemptAt.eq(job.next_attempt_at));
+                if let Some(context) = next_context {
+                    update = update.col_expr(
+                        product_media_release::Column::Context,
+                        sea_orm::sea_query::Expr::value(context),
+                    );
+                }
+                update.exec(db).await?;
                 report.failed += 1;
             }
         }
