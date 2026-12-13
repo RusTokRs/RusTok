@@ -664,7 +664,7 @@ async fn reserve_operation(
             format!(
                 "SELECT operation_kind, request_digest, actor_id, trace_id, correlation_id, promotion_id,
                         result_revision, result_status,
-                        CASE WHEN completed_at IS NULL THEN 0 ELSE 1 END AS completed
+                        (completed_at IS NOT NULL) AS completed
                  FROM module_static_promotion_operations WHERE idempotency_key = {}",
                 backend.placeholder(1),
             ),
@@ -738,7 +738,7 @@ fn replay_receipt(
         .map_err(store_error)?;
     let revision: Option<i64> = row.try_get("", "result_revision").map_err(store_error)?;
     let status: Option<String> = row.try_get("", "result_status").map_err(store_error)?;
-    let completed: i64 = row.try_get("", "completed").map_err(store_error)?;
+    let completed = backend.bool_from_row(row, "completed").map_err(store_error)?;
     let promotion_id = promotion_id.ok_or(ModuleStaticPromotionError::IdempotencyConflict)?;
     let revision = revision
         .and_then(|value| u64::try_from(value).ok())
@@ -749,7 +749,7 @@ fn replay_receipt(
             .as_deref()
             .ok_or(ModuleStaticPromotionError::IdempotencyConflict)?,
     )?;
-    if completed != 1 {
+    if !completed {
         return Err(ModuleStaticPromotionError::IdempotencyConflict);
     }
     Ok(ModuleStaticPromotionReceipt {

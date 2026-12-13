@@ -1776,7 +1776,7 @@ async fn reserve_operation(
             format!(
                 "SELECT request_digest, actor_id, trace_id, correlation_id, distribution_build_id,
                         composition_revision, composition_digest,
-                        CASE WHEN completed_at IS NULL THEN 0 ELSE 1 END AS completed
+                        (completed_at IS NOT NULL) AS completed
                  FROM module_static_distribution_operations WHERE idempotency_key = {}",
                 backend.placeholder(1),
             ),
@@ -1840,8 +1840,8 @@ fn replay_receipt(
         .ok_or(ModuleStaticDistributionError::IdempotencyConflict)?;
     let composition_digest: Option<String> =
         row.try_get("", "composition_digest").map_err(store_error)?;
-    let completed: i64 = row.try_get("", "completed").map_err(store_error)?;
-    if completed != 1 {
+    let completed = backend.bool_from_row(row, "completed").map_err(store_error)?;
+    if !completed {
         return Err(ModuleStaticDistributionError::IdempotencyConflict);
     }
     Ok(ModuleStaticDistributionBuildReceipt {
@@ -2158,11 +2158,9 @@ fn build_attempt_count(
     row: &QueryResult,
     backend: SupportedBackend,
 ) -> Result<u32, ModuleStaticDistributionError> {
-    let count = match backend {
-        SupportedBackend::Postgres => row.try_get::<i32>("", "attempt_count").map(i64::from),
-        SupportedBackend::Sqlite => row.try_get::<i64>("", "attempt_count"),
-    }
-    .map_err(store_error)?;
+    let count = backend
+        .int4_from_row(row, "attempt_count")
+        .map_err(store_error)?;
     u32::try_from(count).map_err(|_| ModuleStaticDistributionError::AttemptOverflow)
 }
 

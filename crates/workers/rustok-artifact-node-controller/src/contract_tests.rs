@@ -46,7 +46,8 @@ fn controller_config_debug_redacts_database_url() {
 
     let config = ArtifactNodeControllerConfig {
         database_url: "postgres://secret_admin:very_secret_pass@10.0.0.1:5432/rustok".to_string(),
-        agent_authenticator: authenticator,
+        agent_authenticator: Some(authenticator),
+        native_agent_authenticator: None,
     };
 
     let debug_repr = format!("{config:?}");

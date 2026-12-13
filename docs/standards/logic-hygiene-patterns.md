@@ -1044,14 +1044,12 @@ decoder on PostgreSQL `INTEGER` (`INT4`). The failure affected build resolution
 and worker claims.
 
 Decode the physical type at the store boundary, then perform the checked
-conversion to the domain counter. Reuse the decoder for the same column.
+conversion to the domain counter. The native and dynamic rollout readers
+share the same decoder for the declared `INTEGER` assignment count and
+ordinal. SQL `BIGINT` revisions and aggregate counts keep the `i64` decoder.
 
 ```rust
-let count = match backend {
-    SupportedBackend::Postgres => row.try_get::<i32>("", "attempt_count").map(i64::from),
-    SupportedBackend::Sqlite => row.try_get::<i64>("", "attempt_count"),
-}
-.map_err(store_error)?;
+let count = backend.int4_from_row(row, "attempt_count").map_err(store_error)?;
 u32::try_from(count).map_err(|_| ModuleStaticDistributionError::AttemptOverflow)
 ```
 
@@ -1060,6 +1058,13 @@ Connector and Social Graph select `CAST(source_partition AS BIGINT) AS
 source_partition` and cast their respective attempt counters the same way.
 The existing `i64` decoder then handles initial claims, replay and readback on
 both PostgreSQL and SQLite. Indexed identity predicates use the original columns.
+
+For operation receipts, completion is a boolean, not a counter. The native
+rollout replay failed before its identity check because a numeric `CASE`
+projected PostgreSQL `INT4` into an `i64` reader. Select
+`(completed_at IS NOT NULL) AS completed` and reuse
+`SupportedBackend::bool_from_row` for both databases. Detect the old receipt
+projection with `rg 'CASE WHEN completed_at IS NULL THEN 0 ELSE 1 END AS completed'`.
 
 Use `rg 'attempt_count (INTEGER|BIGINT)|try_get.*attempt_count' crates/modules/rustok-modules/src`
 to compare the schema and readers. Run the owner path on PostgreSQL to verify

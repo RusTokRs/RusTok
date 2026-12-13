@@ -2949,8 +2949,8 @@ async fn load_reconciliation<C: ConnectionTrait>(
         .iter()
         .map(|row| assignment_from_row(row, backend))
         .collect::<Result<Vec<_>, _>>()?;
-    let target_assignment_count: i64 = row
-        .try_get("", "target_assignment_count")
+    let target_assignment_count = backend
+        .int4_from_row(&row, "target_assignment_count")
         .map_err(store_error)?;
     let target_assignment_count = u16::try_from(target_assignment_count).map_err(|_| {
         ModuleArtifactNodeReconciliationError::Store(
@@ -3348,7 +3348,7 @@ fn assignment_from_row(
     row: &QueryResult,
     backend: SupportedBackend,
 ) -> Result<ModuleArtifactNodeAssignment, ModuleArtifactNodeReconciliationError> {
-    let ordinal: i64 = row.try_get("", "ordinal").map_err(store_error)?;
+    let ordinal = backend.int4_from_row(row, "ordinal").map_err(store_error)?;
     let health_evidence = evidence_from_row(row)?;
     let failure = failure_from_row(row, "artifact node assignment")?;
     let assignment = ModuleArtifactNodeAssignment {
@@ -3623,7 +3623,7 @@ async fn load_operation<C: ConnectionTrait>(
                 "SELECT operation_kind, request_digest, principal_id, reconciliation_id, \
                         reconciliation_revision, reconciliation_state_revision, reconciliation_status, \
                         node_id, installation_id, observation_revision, assignment_phase, \
-                        CASE WHEN completed_at IS NULL THEN 0 ELSE 1 END AS completed \
+                        (completed_at IS NOT NULL) AS completed \
                  FROM module_artifact_node_reconciliation_operations \
                  WHERE idempotency_key = {}",
                 backend.placeholder(1),
@@ -3660,7 +3660,7 @@ async fn load_operation<C: ConnectionTrait>(
             .as_deref()
             .map(parse_phase)
             .transpose()?,
-        completed: row.try_get::<i64>("", "completed").map_err(store_error)? == 1,
+        completed: backend.bool_from_row(&row, "completed").map_err(store_error)?,
     };
     if record.operation_kind != operation_kind
         || record.request_digest != request_digest

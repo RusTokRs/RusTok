@@ -1,6 +1,6 @@
 # Artifact node transport
 
-`rustok-artifact-node-transport` supplies two independently composed current
+`rustok-artifact-node-transport` supplies independently composed
 mTLS gRPC services for the owner reconciliation port. `ArtifactNodeService`
 is the node-agent framing and carries a protocol revision plus JSON-encoded
 Rust-owned assignment, heartbeat receipt, and report contracts.
@@ -19,6 +19,16 @@ item rather than silently accepting it. Upgrade both controller and agents
 and drain old claims before enabling the generation CAS composition. The
 owner validates the same persisted locator on replay, heartbeat and report.
 
+`NativeDistributionAgentService` uses the same bounded envelopes with a
+separate protocol revision (1), allowlist and native rollout DTOs. The
+certificate's node UUID must match the topology node ID. The RPC derives the
+owner lease key from that UUID and the configured agent label; a native report
+must echo the exact node and `assignment.claimed_by_agent` from its work item.
+Renews use the derived principal and never accept a caller-selected agent ID.
+The service cannot select desired work, materialize an executable, switch
+traffic or request recovery. It honors the controller's configured message
+limit up to one MiB.
+
 `ArtifactNodeReconciliationService.ReconcileTopology` is the operator-only
 surface. Its body has an expected durable-state revision, deployment intent revision (wire field `policy_revision`),
 idempotency UUID, and strict JSON `ModuleArtifactNodeTopologySnapshot`; it
@@ -31,7 +41,9 @@ identity and must equal the resolver output. The owner then reloads the full
 admitted installation identity under transaction before it creates any
 assignment.
 
-Both services use `WorkerAdmission` around owner operations. Authentication,
+Claim, report and operator requests use `WorkerAdmission`. Lease heartbeats
+use the listener deadline and per-connection limit without waiting for that
+semaphore. Authentication,
 fingerprint mapping, malformed JSON, owner validation, conflicts, and
 unavailable state map to gRPC statuses without exposing storage errors.
 `ArtifactNodeGrpcService::into_tonic_service` and
@@ -43,7 +55,7 @@ one MiB message ceiling. The former is composed only by
 The transport intentionally does not materialize an assignment or execute a
 sandbox. A node-agent process must separately consume its one work item,
 perform only the allowed materialization and health action, and return its
-owner-fenced observation through the agent service. Neither transport service
+owner-fenced observation through the agent service. No transport service
 is a topology source or an application-server background task.
 
 The request intent and owner-issued assignment readiness revision are distinct.

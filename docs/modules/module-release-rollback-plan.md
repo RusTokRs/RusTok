@@ -1792,16 +1792,18 @@ backend preflight.
   `ModuleStaticDistributionRolloutService`. Installer persistence can bind,
   submit and observe that exact rollout; its submit and observe helpers are not
   wired into the stock CLI or HTTP host.
-- [ ] Wire the outside-candidate controller and native role agent with
+- [x] Wire the outside-candidate controller's opt-in assignment service to
+  the native rollout owner's claim, heartbeat and report port. It has its own
+  mTLS allowlist and exposes no topology, rollout or recovery authoring.
+- [ ] Wire the native role agent with
   exact `(node, failure domain, role, bundle, candidate/predecessor digest)`
   assignments for automatic updates, candidate-only first-install assignments,
   same-agent lease replay after a lost response, expiry-only reassignment,
   immutable materialization, local journal, bounded commands, and no
   build/migration/restore authority. The owner-side assignment model exists in
-  migration 35 and `ModuleStaticDistributionRolloutService`; the shipped
-  artifact-node controller serves the dynamic assignment port, not the native
-  install hand-off. Keep stock apply fail-closed until trusted staging and
-  recovery evidence, native observations, and the installer host are connected.
+  migration 35 and `ModuleStaticDistributionRolloutService`. Keep stock
+  apply fail-closed until trusted staging and recovery evidence, native
+  process observations, and the installer host are connected.
 - [x] Define the separately signed operations-tool release and the owner-side
   maintenance workflow. Add
   `operations_tool_maintenance` as an operation class in the same canonical

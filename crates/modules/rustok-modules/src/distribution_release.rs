@@ -1429,7 +1429,7 @@ async fn reserve_admission_operation(
             format!(
                 "SELECT request_digest, actor_id, distribution_release_id,
                         release_revision,
-                        CASE WHEN completed_at IS NULL THEN 0 ELSE 1 END AS completed
+                        (completed_at IS NOT NULL) AS completed
                  FROM module_static_distribution_admission_operations WHERE idempotency_key = {}",
                 backend.placeholder(1),
             ),
@@ -1459,7 +1459,7 @@ async fn load_admission_operation<C: ConnectionTrait>(
             format!(
                 "SELECT request_digest, actor_id, distribution_release_id,
                         release_revision,
-                        CASE WHEN completed_at IS NULL THEN 0 ELSE 1 END AS completed
+                        (completed_at IS NOT NULL) AS completed
                  FROM module_static_distribution_admission_operations WHERE idempotency_key = {}",
                 backend.placeholder(1),
             ),
@@ -1519,8 +1519,8 @@ fn replay_admission_receipt(
         .ok_or(ModuleStaticDistributionReleaseError::IdempotencyConflict)?;
     let release_revision = optional_revision_from_row(row, "release_revision")?
         .ok_or(ModuleStaticDistributionReleaseError::IdempotencyConflict)?;
-    let completed: i64 = row.try_get("", "completed").map_err(store_error)?;
-    if completed != 1 {
+    let completed = backend.bool_from_row(row, "completed").map_err(store_error)?;
+    if !completed {
         return Err(ModuleStaticDistributionReleaseError::IdempotencyConflict);
     }
     Ok(ModuleStaticDistributionAdmissionReceipt {
@@ -1623,7 +1623,7 @@ async fn query_revocation_operation<C: ConnectionTrait>(
             format!(
                 "SELECT request_digest, actor_id, distribution_release_id,
                         release_state_revision, was_active,
-                        CASE WHEN completed_at IS NULL THEN 0 ELSE 1 END AS completed
+                        (completed_at IS NOT NULL) AS completed
                  FROM module_static_distribution_revocation_operations
                  WHERE idempotency_key = {}",
                 backend.placeholder(1),
@@ -1640,8 +1640,8 @@ async fn query_revocation_operation<C: ConnectionTrait>(
     if stored_digest != request_digest || stored_actor != context.actor_id {
         return Err(ModuleStaticDistributionReleaseError::IdempotencyConflict);
     }
-    let completed: i64 = row.try_get("", "completed").map_err(store_error)?;
-    if completed != 1 {
+    let completed = backend.bool_from_row(&row, "completed").map_err(store_error)?;
+    if !completed {
         return Err(ModuleStaticDistributionReleaseError::IdempotencyConflict);
     }
     Ok(Some(ModuleStaticDistributionRevocationReceipt {

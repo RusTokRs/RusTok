@@ -1,7 +1,7 @@
 use std::{sync::Arc, time::Duration};
 
 use rustok_artifact_node_controller::ArtifactNodeControllerConfig;
-use rustok_artifact_node_transport::ArtifactNodeGrpcService;
+use rustok_artifact_node_transport::{ArtifactNodeGrpcService, NativeDistributionAgentGrpcService};
 use rustok_modules::ModuleControlPlane;
 use rustok_worker_transport::{MutualTlsListenerConfig, WorkerAdmission, shutdown_signal};
 use sea_orm::{ConnectOptions, Database};
@@ -20,16 +20,31 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     database_options.sqlx_logging(false);
     database_options.connect_timeout(DATABASE_CONNECT_TIMEOUT);
     let database = Database::connect(database_options).await?;
-    let owner = Arc::new(ModuleControlPlane::new(database).artifact_node_agent());
+    let modules = ModuleControlPlane::new(database);
     let admission = WorkerAdmission::from_listener(&listener)?;
-    let service = ArtifactNodeGrpcService::new(owner, config.agent_authenticator, admission)
-        .into_tonic_service();
+    let service = config.agent_authenticator.map(|authenticator| {
+        ArtifactNodeGrpcService::new(
+            Arc::new(modules.artifact_node_agent()),
+            authenticator,
+            admission.clone(),
+        )
+        .into_tonic_service()
+    });
+    let native_service = config.native_agent_authenticator.map(|authenticator| {
+        NativeDistributionAgentGrpcService::new(
+            Arc::new(modules.static_distribution_agent()),
+            authenticator,
+            admission,
+        )
+        .into_tonic_service(listener.max_message_size)
+    });
 
     listener
         .server()?
         .concurrency_limit_per_connection(listener.concurrency_limit)
         .timeout(listener.request_timeout)
-        .add_service(service)
+        .add_optional_service(service)
+        .add_optional_service(native_service)
         .serve_with_shutdown(listener.address, shutdown_signal())
         .await?;
     Ok(())

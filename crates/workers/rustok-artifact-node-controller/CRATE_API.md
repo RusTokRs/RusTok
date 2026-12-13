@@ -4,6 +4,8 @@
 
 `rustok-artifact-node-controller` is the dedicated operations daemon hosting the mutual TLS gRPC listener for artifact-node assignment claims, heartbeats, and status reports.
 It bridges the node agents (`rustok-artifact-node-agent`) to the owner-side control plane (`ModuleControlPlane::artifact_node_agent()`).
+The opt-in native RPC uses `ModuleControlPlane::static_distribution_agent()`
+instead; neither port can create a rollout or request recovery.
 
 The controller operates under strict boundary guarantees:
 - It maintains **no sandbox execution capability**, **no CAS storage mutation rights**, **no topology mutation API**, and **no application-server business logic**.
@@ -23,7 +25,8 @@ The controller operates under strict boundary guarantees:
 
 ## Configuration & Environment
 
-The controller binary (`rustok-artifact-node-controller`) requires the following environment variables:
+The controller binary (`rustok-artifact-node-controller`) requires a database,
+mTLS listener settings and at least one agent identity map:
 - `RUSTOK_ARTIFACT_NODE_CONTROLLER_DATABASE_URL`: Connection URL for the owner-side database.
 - `RUSTOK_ARTIFACT_NODE_CONTROLLER_AGENT_IDENTITIES_JSON`: Non-empty JSON array mapping peer certificate fingerprints to node and agent identities:
   ```json
@@ -41,6 +44,8 @@ The controller binary (`rustok-artifact-node-controller`) requires the following
   - `_SERVER_KEY_PEM`: PEM-encoded server private key.
   - `_CLIENT_CA_PEM`: PEM-encoded client CA trust bundle.
   - Optional: `_CONCURRENCY_LIMIT`, `_REQUEST_TIMEOUT_MS`, `_ADMISSION_TIMEOUT_MS`, `_MAX_MESSAGE_SIZE`.
+- Optional `RUSTOK_ARTIFACT_NODE_CONTROLLER_NATIVE_AGENT_IDENTITIES_JSON`:
+  separate map for the native service. Unset disables it; invalid values deny startup.
 
 ## Minimum Contract Set
 

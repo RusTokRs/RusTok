@@ -2,7 +2,9 @@
 
 This independent operations process serves the authenticated gRPC port for
 durable artifact-node assignment claims, lease heartbeats, and observations. It
-composes only `ModuleControlPlane::artifact_node_agent()`: the process cannot
+can compose `ModuleControlPlane::artifact_node_agent()` and
+`ModuleControlPlane::static_distribution_agent()` independently, each with
+its own explicit certificate map. The process cannot
 select topology, create desired reconciliations, inspect artifact policy, read
 CAS bytes, or execute a sandbox.
 

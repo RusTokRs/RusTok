@@ -48,7 +48,8 @@ use crate::{
     SeaOrmModuleArtifactSecurityResolver, SeaOrmModuleArtifactSecurityService,
     SeaOrmModuleBuildService, SeaOrmModuleCompositionService, SeaOrmModuleGovernanceService,
     SeaOrmModulePolicyRevisionConsumer, SeaOrmModulePromotionService,
-    SeaOrmModuleStaticDistributionBootstrapService, SeaOrmModuleStaticDistributionReleaseService,
+    SeaOrmModuleStaticDistributionAgentService, SeaOrmModuleStaticDistributionBootstrapService,
+    SeaOrmModuleStaticDistributionReleaseService,
     SeaOrmModuleStaticDistributionRolloutService, SeaOrmModuleStaticDistributionService,
     SeaOrmModuleStaticDistributionWorkerService, SeaOrmModuleTransitionService,
     StorageArtifactBlobStore, TrustVerifier,
@@ -334,6 +335,15 @@ impl ModuleControlPlane {
             self.db.clone(),
             authorizer,
             topology,
+            self.infrastructure.clone(),
+        )
+    }
+
+    /// Exposes only lease and observation operations to an independently
+    /// authenticated native deployment agent transport.
+    pub fn static_distribution_agent(&self) -> SeaOrmModuleStaticDistributionAgentService {
+        SeaOrmModuleStaticDistributionAgentService::with_infrastructure(
+            self.db.clone(),
             self.infrastructure.clone(),
         )
     }

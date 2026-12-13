@@ -838,6 +838,15 @@ The scoped `rustok-installer-cli` library suite passed 11 tests and the
 `rustok-media` library suite passed 80, including single- and multi-page TIFF
 behavior and the persisted signing deadline.
 
+The installer-to-Modules hand-off now passes the signed-base fixture on a
+fresh PostgreSQL database. The rollout ledger previously failed to read
+completed receipts and assignment ordinals because SQL returned `INT4`
+where the owner decoded `i64`. The fixture verifies exact request, lease and
+report replay, rejection of changed recovery evidence and premature
+activation, and observation of the admitted monolith after activation.
+The fixture drives the owner with a test agent; the stock host and native
+process agent are not connected by this change.
+
 Use **individual module choices** for this sequence. The Blog preset already
 selects Media, which would hide the independent Media transition. Run once
 under the current contract and repeat after each conversion. For each pair

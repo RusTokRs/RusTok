@@ -239,6 +239,11 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   `SeaOrmArtifactDataSnapshotService`, `SeaOrmModulePromotionService`, and
   `SeaOrmModuleStaticDistributionReleaseService` own their respective durable
   state transitions.
+- `ModuleControlPlane::static_distribution_agent()` exposes the
+  `ModuleStaticDistributionAgentPort` projection of the same durable owner:
+  claim, renew and report one exact native role assignment. Trusted transports
+  derive the principal before calling it. The projection cannot author
+  topology, request a rollout, or request recovery.
 - `SeaOrmModuleTransitionService` (via `ModuleControlPlane::transitions()`)
   owns durable transition checkpoints and the governed artifact transition:
   `start_governed_automatic_artifact_transition` accepts a
