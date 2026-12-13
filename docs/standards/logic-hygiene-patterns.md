@@ -5307,6 +5307,16 @@ credentials. Detect with `rg -n 'delete_target_checked|remove_module_binding_che
 Category: concurrent writes; dimensions: identity, stale state, transport compatibility and invalidation.
 Regression sources authored, unrun.
 
+### P-CHANNEL-SELECTOR-PROJECTION-BOUNDS
+
+The selected Channel read validated only blank/NUL input and accepted a
+provider-returned nonempty slug even if it contained NUL or exceeded the owner
+column width. Reuse `normalize_channel_slug` for input and returned identity;
+reject malformed requests before dispatch and malformed provider projections as
+invariant violations. Detect with `rg -n 'validate_slug_selector|normalize_channel_slug' crates/modules/rustok-channel/src/ports.rs`.
+Category: typed read boundary; dimensions: identity, bounds, branch completeness.
+Regression sources authored, unrun.
+
 ### P-HOST-MUTATION-ADMISSION — Serialize workspace command admission and reconciliation
 
 - **Category:** UI lifecycle. **Failure:** per-card loading indicators did not prevent two callbacks sharing form state and owner revisions from dispatching concurrently; an old poll or an old-session receipt could publish after a command.

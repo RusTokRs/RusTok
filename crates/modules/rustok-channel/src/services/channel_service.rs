@@ -3385,7 +3385,7 @@ fn normalize_module_slug(raw: &str) -> ChannelResult<String> {
     Ok(slug)
 }
 
-fn normalize_channel_slug(raw: &str) -> ChannelResult<String> {
+pub(crate) fn normalize_channel_slug(raw: &str) -> ChannelResult<String> {
     let slug = raw.trim().to_ascii_lowercase();
     if slug.is_empty() {
         return Err(ChannelError::Validation(

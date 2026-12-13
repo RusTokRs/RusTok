@@ -118,7 +118,12 @@ unless the read explicitly includes them. Channel storage rejects NUL characters
 in slugs, names, target values, binding roles and JSON settings (including nested
 keys and strings) before DML, preserving PostgreSQL/SQLite parity. HTTP channel
 selectors containing a decoded NUL are rejected as malformed; owner slug
-lookups do not pass invalid selectors to SQL.
+lookups do not pass invalid selectors to SQL. The Channel read port uses the
+owner's slug normalizer for supplied slug selectors and validates returned
+selected identities against the same storage bounds (including NUL and the
+100-character limit). Invalid inputs fail before provider dispatch; malformed
+provider identities fail as invariant violations, never as a global scope.
+Regression sources are present; execution remains pending.
 
 Uncached request resolution, individual channel and policy reads, paginated
 catalog reads and the owner admin catalog all read one committed snapshot.
