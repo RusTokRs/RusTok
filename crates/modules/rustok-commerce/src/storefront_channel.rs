@@ -49,19 +49,9 @@ pub async fn admit_storefront_buyer_request(
             "Storefront request scope was refused",
         ));
     }
-    admit_module_for_buyer_request(db, tenant_id, request, "commerce").await
-}
-
-/// Cart reads and writes require both owners. Catalog/quote callers may still use the
-/// Commerce-only admission above when the tenant does not enable Cart.
-pub async fn admit_storefront_cart_request(
-    db: &DatabaseConnection,
-    tenant_id: Uuid,
-    request: &RequestContext,
-) -> Result<(), PortError> {
-    admit_storefront_buyer_request(db, tenant_id, request).await?;
-    // The middleware normally supplies both from one resolved Channel. Never treat a partial
-    // or mismatched pair as a global request, or price it using an unrelated channel slug.
+    admit_module_for_buyer_request(db, tenant_id, request, "commerce").await?;
+    // All buyer-facing operations, including catalog and quotes, use the same
+    // identity admission. A partial or mismatched page selector is never global.
     match (request.channel_id, request.channel_slug.as_deref()) {
         (None, None) => {}
         (Some(id), Some(slug)) if !id.is_nil() && !slug.is_empty() => {
@@ -74,7 +64,9 @@ pub async fn admit_storefront_cart_request(
                         "Storefront channel availability could not be established",
                     )
                 })?;
-            if !selected.is_some_and(|channel| channel.id == id && channel.slug == slug) {
+            if !selected.is_some_and(|channel| {
+                channel.id == id && channel.slug == slug && channel.is_active
+            }) {
                 return Err(PortError::forbidden(
                     "commerce.cart_channel_mismatch",
                     "Storefront channel scope was refused",
@@ -88,6 +80,17 @@ pub async fn admit_storefront_cart_request(
             ));
         }
     }
+    Ok(())
+}
+
+/// Cart reads and writes require both owners. Catalog/quote callers may still use the
+/// Commerce-only admission above when the tenant does not enable Cart.
+pub async fn admit_storefront_cart_request(
+    db: &DatabaseConnection,
+    tenant_id: Uuid,
+    request: &RequestContext,
+) -> Result<(), PortError> {
+    admit_storefront_buyer_request(db, tenant_id, request).await?;
     admit_module_for_buyer_request(db, tenant_id, request, "cart").await
 }
 
@@ -150,16 +153,29 @@ pub(crate) async fn resolve_cart_channel(
             "Cart identity does not match the checkout scope; inspect the cart before retrying",
         ));
     }
+    resolve_saved_checkout_channel(db, context, cart.channel_id, cart.channel_slug.as_deref())
+        .await
+}
+
+/// Verify a saved checkout selector without borrowing a page/default channel.
+/// The active identity and explicit module denials come from one Channel owner
+/// snapshot. This is admission at read time, not a lock across owner transactions.
+pub(crate) async fn resolve_saved_checkout_channel(
+    db: &DatabaseConnection,
+    context: &PortContext,
+    channel_id: Option<Uuid>,
+    channel_slug: Option<&str>,
+) -> Result<Option<String>, PortError> {
     let mut read_context = context.clone();
-    read_context.channel = cart.channel_slug.clone();
+    read_context.channel = channel_slug.map(str::to_owned);
     let channel_port = rustok_channel::in_process_channel_read_port(db.clone());
     let deadline = std::time::Duration::from_millis(context.deadline_ms.unwrap_or(2000).min(2000));
     let projection = tokio::time::timeout(
         deadline,
         channel_port.read_selected_channel(
             read_context,
-            cart.channel_id,
-            cart.channel_slug.clone(),
+            channel_id,
+            channel_slug.map(str::to_owned),
         ),
     )
     .await
@@ -169,7 +185,18 @@ pub(crate) async fn resolve_cart_channel(
             "Cart channel verification exceeded its deadline",
         )
     })??;
-    Ok(projection.map(|projection| projection.detail.channel.slug))
+    if let Some(projection) = projection {
+        if projection.detail.module_bindings.iter().any(|binding| {
+            !binding.is_enabled && matches!(binding.module_slug.as_str(), "commerce" | "cart")
+        }) {
+            return Err(PortError::forbidden(
+                "commerce.checkout_channel_module_disabled",
+                "Checkout is not available in the saved channel",
+            ));
+        }
+        return Ok(Some(projection.detail.channel.slug));
+    }
+    Ok(None)
 }
 
 #[cfg(test)]
@@ -229,6 +256,13 @@ mod tests {
         );
         request.channel_slug = Some("other".into());
         assert_eq!(
+            super::admit_storefront_buyer_request(&db, tenant, &request)
+                .await
+                .unwrap_err()
+                .code,
+            "commerce.cart_channel_mismatch"
+        );
+        assert_eq!(
             super::admit_storefront_cart_request(&db, tenant, &request)
                 .await
                 .unwrap_err()
@@ -236,6 +270,13 @@ mod tests {
             "commerce.cart_channel_mismatch"
         );
         request.channel_id = None;
+        assert_eq!(
+            super::admit_storefront_buyer_request(&db, tenant, &request)
+                .await
+                .unwrap_err()
+                .code,
+            "commerce.cart_channel_mismatch"
+        );
         assert_eq!(
             super::admit_storefront_cart_request(&db, tenant, &request)
                 .await
@@ -344,6 +385,122 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(error.code, "commerce.checkout_cart_scope_invalid");
+    }
+
+
+    #[tokio::test]
+    async fn saved_checkout_channel_refuses_disabled_retired_and_replaced_identity() {
+        use rustok_channel::entities::{
+            channel, channel_module_binding, channel_oauth_app, channel_target,
+        };
+        use sea_orm::{ConnectionTrait, DatabaseBackend, Schema, Statement};
+        use uuid::Uuid;
+
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let backend = DatabaseBackend::Sqlite;
+        let schema = Schema::new(backend);
+        for table in [
+            schema.create_table_from_entity(channel::Entity),
+            schema.create_table_from_entity(channel_target::Entity),
+            schema.create_table_from_entity(channel_module_binding::Entity),
+            schema.create_table_from_entity(channel_oauth_app::Entity),
+        ] {
+            db.execute_raw(backend.build(&table)).await.unwrap();
+        }
+        db.execute_unprepared(
+            "CREATE TABLE channel_translations (tenant_id TEXT, channel_id TEXT, locale TEXT, name TEXT)",
+        )
+        .await
+        .unwrap();
+
+        let (mut cart, _) = crate::services::checkout_catalog::tests::fixture();
+        let channel = Uuid::new_v4();
+        cart.channel_id = Some(channel);
+        cart.channel_slug = Some("web".into());
+        let context = rustok_api::PortContext::new(
+            cart.tenant_id.to_string(),
+            rustok_api::PortActor::system(),
+            "en",
+            "checkout-channel-test",
+        )
+        .with_channel("different-page")
+        .with_deadline(std::time::Duration::from_secs(2));
+        db.execute_raw(Statement::from_sql_and_values(
+            backend,
+            "INSERT INTO channels (id, tenant_id, slug, is_active, is_default, settings, created_at, updated_at)
+             VALUES (?, ?, 'web', 1, 0, '{}', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+            [channel.into(), cart.tenant_id.into()],
+        ))
+        .await
+        .unwrap();
+        assert_eq!(
+            super::resolve_cart_channel(&db, &context, &cart)
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("web")
+        );
+
+        for module in ["commerce", "cart"] {
+            db.execute_raw(Statement::from_sql_and_values(
+                backend,
+                "INSERT INTO channel_module_bindings (id, channel_id, module_slug, is_enabled, settings, created_at, updated_at)
+                 VALUES (?, ?, ?, 0, '{}', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+                [Uuid::new_v4().into(), channel.into(), module.into()],
+            ))
+            .await
+            .unwrap();
+            assert_eq!(
+                super::resolve_cart_channel(&db, &context, &cart)
+                    .await
+                    .unwrap_err()
+                    .code,
+                "commerce.checkout_channel_module_disabled"
+            );
+            db.execute_unprepared("DELETE FROM channel_module_bindings")
+                .await
+                .unwrap();
+        }
+
+        db.execute_unprepared("UPDATE channels SET is_active = 0")
+            .await
+            .unwrap();
+        assert_eq!(
+            super::resolve_cart_channel(&db, &context, &cart)
+                .await
+                .unwrap_err()
+                .code,
+            "channel.not_found"
+        );
+        db.execute_unprepared("DELETE FROM channels").await.unwrap();
+        assert_eq!(
+            super::resolve_cart_channel(&db, &context, &cart)
+                .await
+                .unwrap_err()
+                .code,
+            "channel.not_found"
+        );
+        db.execute_raw(Statement::from_sql_and_values(
+            backend,
+            "INSERT INTO channels (id, tenant_id, slug, is_active, is_default, settings, created_at, updated_at)
+             VALUES (?, ?, 'web', 1, 0, '{}', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+            [Uuid::new_v4().into(), cart.tenant_id.into()],
+        ))
+        .await
+        .unwrap();
+        assert_eq!(
+            super::resolve_cart_channel(&db, &context, &cart)
+                .await
+                .unwrap_err()
+                .code,
+            "channel.not_found"
+        );
+        assert_eq!(
+            super::resolve_saved_checkout_channel(&db, &context, None, None)
+                .await
+                .unwrap(),
+            None
+        );
     }
 
     #[test]

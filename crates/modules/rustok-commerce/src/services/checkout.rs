@@ -307,6 +307,16 @@ impl CheckoutService {
             checkout_cart_context_metadata(&cart, &context),
         );
         let checkout_result: CheckoutResult<CompleteCheckoutResponse> = async {
+            let channel_context = checkout_product_port_context(
+                tenant_id,
+                actor_id,
+                cart.id,
+                cart.locale_code.as_deref(),
+                None,
+            );
+            crate::storefront_channel::resolve_cart_channel(&self.db, &channel_context, &cart)
+                .await
+                .map_err(|error| checkout_port_error("read_checkout_channel", error))?;
             let mut order = self
                 .order_service
                 .create_order_with_channel(

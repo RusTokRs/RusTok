@@ -49,6 +49,8 @@ pub enum CheckoutOrderCreationError {
         message: String,
         retryable: bool,
     },
+    #[error("checkout channel admission failed with `{code}` (retryable={retryable})")]
+    ChannelBoundary { code: String, retryable: bool },
     #[error("checkout order creation conflict: {0}")]
     Conflict(String),
 }
@@ -61,7 +63,8 @@ impl CheckoutOrderCreationError {
         match self {
             Self::OrderBoundary {
                 code, retryable, ..
-            } => Some((code.as_str(), *retryable)),
+            }
+            | Self::ChannelBoundary { code, retryable } => Some((code.as_str(), *retryable)),
             Self::Adoption(error) => error.bounded_failure(),
             _ => None,
         }
@@ -85,6 +88,7 @@ impl CheckoutOrderCreationError {
 }
 
 pub struct CheckoutOrderCreationExecutor {
+    db: sea_orm::DatabaseConnection,
     order_service: OrderService,
     order_identity_port: Arc<dyn CheckoutOrderIdentityPort>,
     operation_journal: CheckoutOperationJournal,
@@ -99,6 +103,7 @@ impl CheckoutOrderCreationExecutor {
         inventory_port: Arc<dyn InventoryReservationIdentityPort>,
     ) -> Self {
         Self {
+            db: db.clone(),
             order_service: OrderService::new(db.clone(), event_bus.clone()),
             order_identity_port: in_process_checkout_order_identity_port(db.clone()),
             operation_journal: CheckoutOperationJournal::new(db.clone(), event_bus.clone()),
@@ -255,6 +260,28 @@ impl CheckoutOrderCreationExecutor {
                     snapshot_hash: snapshot_hash.to_string(),
                     request_hash: request_hash.clone(),
                 };
+                // Only admission of a new order depends on current Channel state.
+                // Recovery of an already committed order above must remain possible
+                // after a Channel is disabled or deleted.
+                let channel_context = identity_context(
+                    tenant_id,
+                    actor_id,
+                    operation_id,
+                    self.port_deadline,
+                    "channel-admission",
+                    false,
+                );
+                crate::storefront_channel::resolve_saved_checkout_channel(
+                    &self.db,
+                    &channel_context,
+                    channel_id,
+                    channel_slug.as_deref(),
+                )
+                .await
+                .map_err(|error| CheckoutOrderCreationError::ChannelBoundary {
+                    code: error.code,
+                    retryable: error.retryable,
+                })?;
                 let create_result = self
                     .order_service
                     .create_checkout_order_with_channel(
