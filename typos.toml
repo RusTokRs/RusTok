@@ -39,6 +39,16 @@ extend-ignore-re = [
   "\\bCoNtInUe\\b",
   # This deliberately malformed value verifies rejection by the policy parser.
   '"allwed"\.parse::<VariantAxisPolicy>',
+  # Deliberately malformed option used to verify validation.
+  '"release_inpt": "x"',
+  # Opaque session-id fixture, not prose.
+  '\beyJzZXNzaW9uX2lkIjoiMjIyMjIyMjItMjIyMi00MjIyLTgyMjItMjIyMjIyMjIyMjIyIn0\b',
+  # Named fixtures assert localized values without translating them.
+  '"Entreprise"',
+  '"15\. Januar 2025"',
+  '"Responsable de operaciones"',
+  'déjà-pris',
+  'comparez les variantes avant de faire votre choix\.',
   # French text asserted by the localized grid test.
   '"11–20 sur 42"',
 ]
@@ -71,3 +81,43 @@ UPDAT = "UPDAT"
 ede = "ede"
 # Intentional serde_json serializer size-flavor module path.
 ser_flavors = "ser_flavors"
+
+[default.extend-identifiers]
+# Keep the name of postcard's serialization module intact.
+ser_flavors = "ser_flavors"
+
+[type.french-catalog]
+# Retain spellcheck in these catalogs; only the listed French words are exceptions.
+extend-glob = ["fr.ftl"]
+
+[type.french-catalog.extend-words]
+accepte = "accepte"
+accessoires = "accessoires"
+adresse = "adresse"
+annonces = "annonces"
+appareil = "appareil"
+autorisation = "autorisation"
+certains = "certains"
+combinaison = "combinaison"
+commandes = "commandes"
+commentaires = "commentaires"
+complet = "complet"
+composants = "composants"
+contient = "contient"
+cours = "cours"
+espace = "espace"
+essentiels = "essentiels"
+exemple = "exemple"
+gamme = "gamme"
+garantie = "garantie"
+horizontale = "horizontale"
+incomplet = "incomplet"
+informations = "informations"
+invalide = "invalide"
+pris = "pris"
+projet = "projet"
+reste = "reste"
+sur = "sur"
+transporteur = "transporteur"
+variantes = "variantes"
+visibles = "visibles"

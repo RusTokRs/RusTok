@@ -1,4 +1,4 @@
-//! Independently verified terminal settlement of uncertain logical DELETEs.
+//! Independently verified terminal settlement of uncertain logical DELETE operations.
 use crate::backend::SupportedBackend;
 use sea_orm::ConnectionTrait;
 use sea_orm_migration::prelude::*;

@@ -430,10 +430,10 @@ fn normalize_public_base_url(value: Option<&str>) -> object_store::Result<Option
     {
         return Err(invalid());
     }
-    let path = if value.starts_with('/') {
+    let path = if let Some(path) = value.strip_prefix('/') {
         // Remove exactly the root separator; an additional separator is
         // an empty path segment, not a different spelling of the same base.
-        &value[1..]
+        path
     } else {
         let authority_and_path = value
             .strip_prefix("https://")

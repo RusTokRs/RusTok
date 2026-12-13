@@ -47,9 +47,8 @@ async fn exercise_runtime(runtime: &StorageRuntime) -> FenceResult {
             (Ok(_), Err(error)) if conflict(&error) => first,
             (Err(error), Ok(_)) if conflict(&error) => second,
             _ => {
-                return Err(
-                    io::Error::other("conditional create did not admit exactly one writer").into(),
-                );
+                let error = io::Error::other("conditional create did not admit exactly one writer");
+                return Err(error.into());
             }
         };
         let stored = runtime.objects.get(&object).await?.bytes().await?;

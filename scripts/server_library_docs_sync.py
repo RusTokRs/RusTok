@@ -150,28 +150,28 @@ def write_index(snapshot_date: dt.date, records: list[dict[str, str]], download_
     )
 
     mode_note = (
-        "Снапшот включает HTML-копии `docsrs-*.html` (если сеть доступна)."
+        "Includes offline HTML copies (`docsrs-*.html`) where downloading succeeded."
         if download_html
-        else "Снапшот содержит актуальные версии и прямые ссылки на docs.rs без скачивания HTML."
+        else "Direct docs.rs links with local metadata tracking (HTML download disabled by default)."
     )
 
     content = f"""# Upstream snapshots for server core libraries
 
-Этот каталог фиксирует **свежие ссылки на документацию** по ключевым библиотекам сервера.
+This directory records **reference documentation links** for the server's core upstream dependencies.
 
-- Источник версий: `Cargo.lock`
-- Дата snapshot: `{snapshot_date.isoformat()}`
-- Обновление: `make docs-sync-server-libs`
-- Проверка свежести: `make docs-check-server-libs`
-- Режим: `{mode_note}`
+- Version source: `Cargo.lock`
+- Snapshot date: `{snapshot_date.isoformat()}`
+- Synchronization command: `make docs-sync-server-libs`
+- Freshness verification: `make docs-check-server-libs`
+- Mode: {mode_note}
 
-## Текущие версии и ссылки
+## Current Versions and References
 
 | Crate | Version (`Cargo.lock`) | Docs.rs crate page | Rustdoc index | Local metadata |
 |---|---:|---|---|---|
 {rows}
 
-Для попытки скачать HTML-копии docs.rs используйте:
+To download offline HTML copies of docs.rs, run:
 
 ```bash
 python3 scripts/server_library_docs_sync.py sync --download-html

@@ -146,7 +146,7 @@ rustok-media = { path = "../../modules/rustok-media", default-features = false, 
 rustok-profiles = { workspace = true, default-features = false, optional = true, features = ["migrations"] }
 rustok-social-graph = { path = "../../modules/rustok-social-graph", default-features = false, optional = true, features = ["migrations"] }
 rustok-translation = { workspace = true, optional = true }
-rustok-ai = { workspace = true, optional = true, default-features = false, features = ["migrations"] }
+rustok-ai = { workspace = true, optional = true, features = ["migrations"] }
 rustok-outbox = { workspace = true, optional = true }
 rustok-iggy-connector = { workspace = true, optional = true, features = ["migrations"] }
 rustok-iggy = { path = "../../modules/rustok-iggy", optional = true, default-features = false, features = ["migrations"] }

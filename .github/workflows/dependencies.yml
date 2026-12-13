@@ -46,6 +46,7 @@ jobs:
         shell: bash
       - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa
         with:
+          rust-version: "1.100.1"
           command: check
           arguments: --all-features
           manifest-path: ./Cargo.toml
