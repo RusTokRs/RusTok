@@ -610,3 +610,10 @@ wakeups cannot dispatch again; abandoned attempts are quarantined after the
 60-second observation horizon or original expiry, never taken over. Explicit
 refusals use the bounded original-deadline retry schedule. The SMTP consumer,
 last-mile signing gate, operator reconciliation and retention remain pending.
+
+An additive PostgreSQL/SQLite attempt-guard migration rejects direct state
+reset, skipped or premature attempts, noncanonical backoff, deletion of open
+or uncertain evidence, and SQLite replacement of an existing identity.
+SQL protects progression but cannot prove SMTP acceptance. Terminal cleanup
+remains owner-policy work, not a general delete API. The operator transition
+out of reconciliation requires a separate evidence-bearing contract.

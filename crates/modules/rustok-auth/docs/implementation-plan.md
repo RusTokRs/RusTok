@@ -1090,3 +1090,12 @@ scope, duplicate wakeups, retry boundaries, uncertainty and changed account
 state; tests and compilation are unrun. Consumer signing/SMTP classification,
 operator recovery, retention and real multi-connection runtime checks remain
 open. No production cutover.
+
+The additive attempt guard migration protects the same transition graph in
+both databases, including non-null-safe comparisons, exact backoff, rejection
+of identity replacement in SQLite and deletion/truncation of unresolved work.
+The guard deliberately has no transition out of reconciliation_required until
+operator evidence is implemented. Terminal deletion is possible for future
+owner retention, not yet scheduled. SQL cannot independently prove SMTP
+outcomes. The migration rollback refuses a populated ledger. SQLite source
+regression is authored; PostgreSQL/SQLite execution remains unverified.
