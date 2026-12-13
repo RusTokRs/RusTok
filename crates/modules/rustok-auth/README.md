@@ -603,3 +603,10 @@ selected yet. Parent deletion/retention,
 schema-digest release, fenced dispatch and SMTP reconciliation
 must be implemented and verified before cutover. The current host sender remains
 best-effort. Migration and test source are unrun.
+
+The Auth recovery dispatch state service now claims one ordinal under the
+owner transaction and settles only that exact admitted fence. Duplicate
+wakeups cannot dispatch again; abandoned attempts are quarantined after the
+60-second observation horizon or original expiry, never taken over. Explicit
+refusals use the bounded original-deadline retry schedule. The SMTP consumer,
+last-mile signing gate, operator reconciliation and retention remain pending.

@@ -154,3 +154,14 @@ SecretRef DTOs only, never nested inline tokens. The optional mounted resolver u
 `RUSTOK_WORKER_SERVICE_SECRET_MOUNT_ROOT`. Each read budget is 1 ms–30 seconds; token material is
 at most 16 KiB. Configuration validation and context tests are uncompiled/unrun; actual OAuth,
 module-availability, secret rotation/revocation and deployment evidence remain pending.
+
+### Recovery email dispatch (source only)
+
+`claim_recovery_email_attempt` returns an exclusive in-process attempt capability
+only after the owner transaction commits. Duplicate wakeups report missing,
+waiting, in-flight or closed state. The capability has immutable tenant, user,
+intent, revision, locale, purpose, deadline and ordinal; it is not Clone or a
+transport DTO. `settle_recovery_email_attempt` consumes it and checks the exact
+retained fence. Unknown results quarantine; only proven temporary refusals
+schedule a bounded retry. A consumer still must check live account and signing
+authority just before SMTP, and must classify Email outcomes conservatively.

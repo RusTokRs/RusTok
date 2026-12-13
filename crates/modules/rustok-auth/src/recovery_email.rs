@@ -12,6 +12,12 @@ use uuid::Uuid;
 
 use crate::{application_clock, lock_active_auth_tenant};
 
+mod dispatch;
+pub use dispatch::{
+    RecoveryEmailAttempt, RecoveryEmailClaim, RecoveryEmailOutcome, RecoveryEmailStatus,
+    claim_recovery_email_attempt, settle_recovery_email_attempt,
+};
+
 pub const PASSWORD_RESET_TOKEN_TTL_SECS: u64 = 15 * 60;
 pub const EMAIL_VERIFICATION_TOKEN_TTL_SECS: u64 = 24 * 60 * 60;
 
@@ -219,8 +225,8 @@ mod tests {
     // Test-only transactional publisher: simulate refusal after writing the
     // event to the same transaction. Production uses only the host-selected
     // Events runtime, never this fixture.
-    struct TestPublisher {
-        refuse_after_write: bool,
+    pub(super) struct TestPublisher {
+        pub(super) refuse_after_write: bool,
     }
 
     #[async_trait::async_trait]
@@ -261,7 +267,7 @@ mod tests {
         }
     }
 
-    async fn fixture() -> (DatabaseConnection, RecoveryEmailRequest) {
+    pub(super) async fn fixture() -> (DatabaseConnection, RecoveryEmailRequest) {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         for sql in [
             "CREATE TABLE tenants (id UUID PRIMARY KEY, is_active BOOLEAN NOT NULL, updated_at TEXT)",

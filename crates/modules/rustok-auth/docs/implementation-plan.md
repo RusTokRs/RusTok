@@ -1075,3 +1075,18 @@ Admission regression sources exercise rollback after a transactional publisher
 writes then refuses, exact persisted event identity and original deadline,
 foreign tenant, changed revision, expired request and already-verified mailbox.
 The SQLite fixture is not real Outbox/Iggy or PostgreSQL evidence; tests remain unrun.
+
+## Recovery email dispatch state (source only)
+
+Auth owns the scoped claim and settlement CAS with a monotonic attempt ordinal.
+Tenant and current user eligibility are checked before claim, followed by
+retained-row and deadline checks. No transaction spans SMTP; an unconfirmed
+claim commit releases no attempt capability. Pending/retryable work cancels
+on ineligibility or expiry. In-flight duplicates wait; after 60 seconds or
+expiry an admitted attempt is parked for reconciliation, not retried. Accepted
+SMTP evidence may settle even after expiry or deactivation. Late/stale
+settlement cannot overwrite a new/closed fence. Source regressions cover
+scope, duplicate wakeups, retry boundaries, uncertainty and changed account
+state; tests and compilation are unrun. Consumer signing/SMTP classification,
+operator recovery, retention and real multi-connection runtime checks remain
+open. No production cutover.
