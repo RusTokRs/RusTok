@@ -169,10 +169,9 @@ integration. The canonical source of truth here is only manifest wiring.
 - `rustok-region` storefront UI: [README](../../crates/modules/rustok-region/storefront/README.md)
 - `rustok-search` storefront UI: [README](../../crates/modules/rustok-search/storefront/README.md)
 - `rustok-seo` storefront UI: [README](../../crates/modules/rustok-seo/storefront/README.md)
-- Entity-specific SEO UI is not centralized in `rustok-seo-admin`: page/product/blog/forum SEO
-  panels belong to owner modules, while `rustok-seo-admin` remains a cross-cutting infrastructure UI.
-- Reusable owner-side SEO widgets and transport helpers live in the support crate
-  `rustok-seo-panel`, not in host application code.
+- The entity owner hosts its SEO section. `rustok-seo-panel` provides shared
+  Leptos widgets and transport helpers. `rustok-seo-admin` provides shared
+  operator tools. [Current owner editor coverage](../../crates/modules/rustok-seo/docs/implementation-plan.md#owner-editor-cutover)
 
 - `rustok-calls` storefront UI: [README](../../crates/modules/rustok-calls/storefront/README.md)
 - `rustok-calendar` storefront UI: [README](../../crates/modules/rustok-calendar/storefront/README.md)

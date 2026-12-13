@@ -33,6 +33,8 @@ Component-local documents live in `apps/*/docs/`, `crates/{libs,modules,ui,utils
 ## Required Starting Documents
 
 - [Architecture Quick Reference](../ARCHITECTURE.md)
+- [Contract-First Fluid Architecture](./architecture/overview.md#contract-first-fluid-architecture) — platform vision, [accepted decision](../DECISIONS/2026-12-13-contract-first-fluid-architecture.md), [baseline and delivery order](./research/fluid-backend-architecture-unified-plan.md#contract-first-delivery) and [ten acceptance scenarios](./research/fluid-backend-architecture-unified-plan.md#acceptance-scenarios).
+- [Independent module authors](./modules/module-authoring.md#select-an-extension-profile) — supported profiles, [publication rules](./backend/module-backend-architecture.md#publishing-a-contract) and [external verification](./backend/module-backend-verification.md#external-contract-evidence).
 - [ADR Registry](../DECISIONS/README.md)
 - [ADR: Owner-Local Operations and Justified Derived Infrastructure](../DECISIONS/2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md) — owner-local CRUD/reads by default, events only for durable asynchronous cross-owner effects, and evidence-gated projections/indexes.
 - [ADR: RBAC operator role-assignment history](../DECISIONS/2026-12-11-rbac-role-assignment-history.md) — exact history captured with administrative replacements and read through one tenant-scoped owner query.
@@ -111,7 +113,7 @@ RusToK provides a sandboxed, extensible module runtime supporting native Rust cr
 
 - [Architecture Guide](./backend/module-backend-architecture.md) — backend ownership, FBA capability versus whole-module scope, composition, packaging and transaction boundaries
 - [FBA Concept](./research/fluid-backend-architecture.md) — portability target and supported-profile terminology
-- [Unified FBA Plan](./research/fluid-backend-architecture-unified-plan.md) — active embedded-first focus and gated remote roadmap
+- [Unified FBA Plan](./research/fluid-backend-architecture-unified-plan.md) — contract-first delivery, embedded reference operation and gated remote roadmap
 - [Implementation Guide](./backend/module-backend-implementation.md) — crate layout, runtime helpers, transport adapters, ports and forbidden patterns
 - [Verification Guide](./backend/module-backend-verification.md) — fast guardrails, targeted Rust checks and FBA evidence
 
@@ -194,7 +196,7 @@ RusToK provides a sandboxed, extensible module runtime supporting native Rust cr
 - [Page Builder Track](./modules/page-builder-backlog.md)
 - [i18n Architecture](./architecture/i18n.md)
 - **Module UI Package Guides** (read the relevant one when working on `crates/modules/rustok-*/admin` or `crates/modules/rustok-*/storefront`):
-  - [Architecture Guide](./UI/module-package-architecture.md) — FFA, `core/transport/ui` split, dual-path model, Dioxus-readiness
+  - [Architecture Guide](./UI/module-package-architecture.md) — FFA, `core/transport/ui` split, dual-path model, Dioxus-readiness and [optional integrations in owner screens](./UI/module-package-architecture.md#optional-integrations-inside-module-editors)
   - [Implementation Guide](./UI/module-package-implementation.md) — file structure, internal crates, i18n, URL-selection, manifest wiring, forbidden patterns
   - [Verification Guide](./UI/module-package-verification.md) — all verification commands, what each checks, common errors
 
@@ -249,7 +251,8 @@ RusToK provides a sandboxed, extensible module runtime supporting native Rust cr
 - [`rustok-index` documentation](../crates/modules/rustok-index/docs/README.md) — structured catalog reads, optional materialized storage and recovery
 - [ADR: Index PostgreSQL storage model](../DECISIONS/2026-07-24-index-storage-layout.md) — evidence-backed JSONB entity envelope, independent links, source-version rules, and migration/rollback strategy
 - [ADR: Distribution Index owner read contracts](../DECISIONS/2026-11-08-distribution-index-owner-read-contracts.md) — owner-defined PostgreSQL read projections composed by Distribution
-- [ADR for Query Graph inside Index](../DECISIONS/2026-12-03-index-query-graph.md) and [delivery plan](../crates/modules/rustok-index/docs/implementation-plan.md#query-graph-delivery) — Direct catalog reads, shared PostgreSQL joins, bounded federation and selective materialization
+- [ADR for Query Graph inside Index](../DECISIONS/2026-12-03-index-query-graph.md) and [delivery plan](../crates/modules/rustok-index/docs/implementation-plan.md#query-graph-delivery) — one logical plan, Direct catalog reads, live SQL joins, bounded federation and [read, write and recovery metrics](../crates/modules/rustok-index/docs/implementation-plan.md#acceptance-metrics)
+- [Independent Index supplier](../crates/modules/rustok-index/docs/implementation-plan.md#public-index-and-query-graph-contracts) — scope of native source publication and the pending M9.6 consumer test.
 - [Catalog Search migration](../crates/modules/rustok-search/docs/implementation-plan.md#catalog-search-without-retired-index-tables) — remove dependencies on retired Index tables and verify ranked facets on a clean database
 - [Hybrid Installer ADR](../DECISIONS/2026-04-26-hybrid-installer-architecture.md) — installer-core/CLI/web wizard layering, PostgreSQL production policy, explicit separation of build composition, schema composition and tenant enablement
 - [Axum Runtime and Operations CLI Boundary](../DECISIONS/2026-07-02-axum-runtime-and-ops-cli-boundary.md)

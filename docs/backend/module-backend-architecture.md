@@ -154,6 +154,38 @@ typed errors; remote transport adds latency, cancellation and uncertain-outcome 
 Do not promise that a timed-out write had no effect. Retry only under the owner idempotency
 and recovery contract.
 
+### Publishing a contract
+
+Start with a named operation and its audience. Under the
+[contract-first decision](../../DECISIONS/2026-12-13-contract-first-fluid-architecture.md),
+publication makes an operation available to **specified consumers** under
+declared conditions. It grants no authority to anonymous clients or guests.
+An internal interface can remain private. A native integration contract
+need not expose an HTTP route.
+
+| Record with the owner | Required decision |
+| --- | --- |
+| Identity and scope | Owner, operation, consumers, permitted uses, supported profiles, required and optional dependencies and provider cardinality. |
+| Behavior | Typed input, result, error and absence semantics, bounds, order, freshness, consistency, transaction and ownership of durable effects. |
+| Admission | Authentication, delegation, tenant, channel, locale, audience, enabled modules, settings and revocation, including an in-flight call. |
+| Failure | Deadline, cancellation, uncertain outcome, idempotent retry, backpressure, safe degradation and recovery. |
+| Compatibility | Independent consumer versions if applicable, admissible combinations, test vectors, rollout, withdrawal and retained data. |
+
+Document external promises using the existing owner API docs and tests.
+**Experimental** identifies an opt-in trial with explicit limits. **Stable**
+commits to the published behavior for supported consumers. **Deprecated**
+names affected users, the replacement, migration window and withdrawal
+criteria. **Retired** ends admission after those criteria and applicable
+drain, retention and recovery obligations have been addressed. These terms
+describe publication policy, separate from FBA readiness and module state.
+
+Check compatibility independently for package, public operation, event
+schema, transport or guest ABI and persisted data. Version only real external
+boundaries. A compatible package version alone cannot establish unchanged
+visibility, ordering, defaults or retry behavior. Reject incompatible
+dependencies before activation. Keep one canonical internal model under
+[the repository cutover rules](../../AGENTS.md#13-initial-implementation-and-zero-legacy-policy).
+
 ### Contract ownership and packaging
 
 - Shared `PortContext`, `PortError`, `PortCallPolicy` and `PortOperationKind`
@@ -184,6 +216,14 @@ Consumers use the selected owner ports rather than constructing another provider
 failure. Explicit optional degradation is part of the consumer contract. Configuring
 embedded execution is not failover from a selected remote authority.
 
+For an extension point, the owner publishes the permitted contribution,
+selection rule and invariants. Resolve required versions and cardinality
+before activation. Reject incompatible cycles, missing required providers
+and ambiguous choices. Do not choose by load order. The same contract
+tests apply to independent and built-in providers in that trust profile.
+A binding adds no separately installed connector unless the integration
+has a responsibility of its own. See [optional owner bindings](../architecture/overview.md#runtime-composition).
+
 ### Storage and transactions
 
 Process placement and storage placement are separate decisions. Controlled remote
@@ -197,19 +237,25 @@ Flex owns field definitions and policies, and each donor owns values attached to
 its records. Extensions use donor ports for reads and writes. This is the general
 ownership rule for extensions, including those with existing shared storage.
 
+An embedded adapter may compose [owner-published SQL](../../DECISIONS/2026-11-08-distribution-index-owner-read-contracts.md)
+when authorized for that exact operation, database and snapshot. Preserve
+visibility and freshness before filtering, counting and paging. A replay
+projection cannot by itself authorize live serving. Other topologies
+must prove equivalent selection and completeness or refuse the request.
+
 An interface accepting a SeaORM `DatabaseTransaction` is a native co-located
 transaction-participant contract. It cannot cross RPC, even when both processes connect
 to the same database. Before independently extracting its participants, either keep the
 atomic collaboration co-deployed or accept an explicit new consistency/workflow design.
-Outbox, idempotency, recovery and compensation must preserve the agreed business contract;
+Atomic event capture, idempotency, recovery and compensation must preserve the agreed business contract;
 adding a saga is not automatically equivalent to the existing transaction.
 
 ### Events and observability
 
-Use synchronous ports for operations whose caller needs a result now. Keep asynchronous
-workflows, projections and fan-out on canonical events/outbox and define their delivery,
-ordering, replay and recovery rules. Replacing an in-process call with RPC does not change
-which events the owner must publish.
+Use a port when the caller needs the result. For a named durable
+asynchronous effect use [Events](../architecture/event-flow-contract.md)
+and define ordering, replay and recovery. The host selects a delivery
+profile. A change in transport preserves publication and effect guarantees.
 
 Record comparable operation latency and failures in embedded and remote profiles. Correlate
 consumer/provider spans, report readiness for the configured capabilities and expose typed

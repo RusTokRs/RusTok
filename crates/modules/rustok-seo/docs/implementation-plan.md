@@ -66,6 +66,35 @@ worker readiness, source evidence markers and permanent cache workflow command.
 This evidence is source-complete but is not compiled verified until the targeted
 Rust gate passes on the same revision.
 
+## Owner editor cutover
+
+Use the [SEO authoring contract](./README.md#entity-seo-authoring) and the
+[platform availability contract](../../../../docs/UI/module-package-architecture.md#optional-integrations-inside-module-editors).
+The shared `rustok-seo-panel` and registered target providers already exist.
+Their presence establishes the support surface. Each owner editor needs its
+own mount and behavior evidence.
+
+| Editor | Current source evidence | Remaining work |
+| --- | --- | --- |
+| Pages | The [Leptos metadata properties path](../../rustok-pages/admin/src/metadata_properties.rs) reads and writes page-local metadata. [Next Pages](../../../../apps/next-admin/packages/pages/src/pages/pages-page.tsx) hosts page management. No shared explicit-override panel mount was found in either Pages package. | Mount the SEO section in the Pages editor in both clients and apply effective capability availability before mounting. |
+| Product | [Leptos mounts the shared panel](../../rustok-product/admin/src/ui/leptos.rs) without a visible SEO enablement gate at the mount. [Next mounts a product-local card](../../../../apps/next-admin/packages/rustok-product/src/pages/product-editor-page.tsx) without that gate and edits Product translation fields. | Gate both mounts. Use the same SEO-owned explicit overrides in both clients. Reconcile existing Product translation metadata with SEO precedence before replacing any reader or writer. |
+| Blog and Forum | [Leptos Blog](../../rustok-blog/admin/src/ui/components.rs) and [Leptos Forum](../../rustok-forum/admin/src/ui/leptos.rs) mount the shared panel. The [Blog parity matrix](../../../../docs/modules/admin-parity.md#blog-feature-parity-current-implementation) records Next Blog's localized owner fields. | Verify and complete effective gating and the same owner-editor capabilities in both clients. Keep canonical domain copy and fallback readers during cutover. |
+
+1. Trace all current inputs, writes and storefront readers per target kind.
+   Route explicit edits through `seoMeta` and `upsertSeoMeta` or their owner
+   adapters. Preserve the owner base data, stable target IDs, exact locale,
+   and precedence of retained overrides. Where owner-local metadata and SEO
+   overrides already coexist, establish cutover and rollback behavior before
+   removing a writer or reinterpreting saved values.
+2. Verify the SEO section appears for the selected and authorized target in
+   both Leptos and Next.js. For absent or disabled SEO, unsupported targets
+   and denied users, verify the section and its requests disappear, stale
+   writes are denied, and base editing, publishing and rendering still work.
+   Exercise read-only users, locale or tenant switches and preserved values
+   after re-enable. Check SEO-specific public output against the serving policy.
+3. Record executed cases per owner and client before marking the cutover
+   complete. Keep SEO operator coverage separate from editor parity evidence.
+
 ## FFA/FBA status
 
 - FFA status: `in_progress`.

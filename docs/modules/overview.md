@@ -17,6 +17,10 @@ architectural roles and technical packaging.
 Central docs in `docs/modules/` describe the platform map, taxonomy and composition
 rules, but do not replace the local docs of the components themselves.
 
+For a new integration, start with the [operation and its owner](../architecture/overview.md#contract-first-fluid-architecture).
+Check the [authoring profile](./module-authoring.md#select-an-extension-profile)
+before inferring any runtime access from package membership.
+
 ## Base Model
 
 For platform modules, there are only two categories:
@@ -188,15 +192,19 @@ If a module provides UI, that UI must remain module-owned:
 - Host applications mount these UI surfaces through manifest-driven wiring, not
   through hard-coded module-specific branches.
 
+The [optional integration UI contract](../UI/module-package-architecture.md#optional-integrations-inside-module-editors)
+governs capability controls embedded in module editors.
+
 ## Alloy, Flex and Capability Extensions
 
 `alloy` and `flex` are capability-oriented in product meaning, but both are declared
 in `modules.toml` and participate in `ModuleRegistry` as regular optional modules.
 
-`rustok-ai` is an optional deployment extension: it is declared with `runtime = "extension"`
-and is not required in the platform composition. It may publish
-operator/admin UI surfaces and runtime workers, but it is composed as a deployment
-capability rather than as a tenant-toggled optional module.
+AI is Optional in preset selection. The manifest's `runtime = "extension"`
+describes runtime packaging. The current runtime retains Core lifecycle
+protection for provider handles and workers until the rollout cutover. Editor
+operations follow their effective tenant policy and integration settings.
+[Preset and lifecycle decision](../../DECISIONS/2026-12-08-module-presets.md)
 
 `rustok-mcp` remains an infrastructure/support capability and is not declared as a
 platform module in `modules.toml`.

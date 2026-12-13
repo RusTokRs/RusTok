@@ -56,13 +56,12 @@ Current Leptos host-level FFA slices are enforced by the fast gate
   local editor/detail state is only hydrated from them, and the absence of a valid key leads to empty state.
 - SEO admin route now follows the ownership baseline even more strictly: `seo` uses only `tab`
   and does not maintain a package-local entity selection contract on top of the host schema.
-- For cross-cutting capability modules, the same ownership rule applies: capability runtime may provide
-  shared widgets/contracts, but entity-specific editor UI stays with the owner module. For SEO, this means
-  page/product/blog/forum SEO panels live in the corresponding module-owned admin packages, while
-  `rustok-seo-admin` remains only the infrastructure/control-plane surface.
-- In practice, this pattern is already implemented via `rustok-seo-panel`: `pages`, `product`, `blog`
-  and `forum` use a shared SEO panel/tooling layer, and the SEO runtime already holds target kinds
-  `forum_category` and `forum_topic` for owner-side forum integration.
+- The [optional integration contract](./module-package-architecture.md#optional-integrations-inside-module-editors)
+  defines where AI actions, SEO fields and similar controls live and when each
+  client hides them. Entity editors belong to their owners. The shared SEO
+  panel is available for Leptos. The SEO module plan records remaining editor
+  mounts, availability checks and Next parity.
+  [SEO owner work](../../crates/modules/rustok-seo/docs/implementation-plan.md#owner-editor-cutover)
 - `rustok-seo-panel` does not invent its own locale negotiation chain and does not hold an editable
   locale field inside the panel UI: owner-side SEO widgets must take the host-provided effective locale
   and only canonicalize it under the platform i18n contract.

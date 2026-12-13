@@ -8,8 +8,12 @@ detailed contracts.
 
 ## 1. Platform Shape
 
-RusToK is a **modular monolith by default**. Domain ownership is separated by
-contracts even when owners execute in one process.
+RusToK follows [Contract-First Fluid Architecture](docs/architecture/overview.md#contract-first-fluid-architecture).
+Define the operation and its owner before choosing a provider. A **modular
+monolith** is the default. For an extension, check the [supported profile](docs/modules/module-authoring.md#select-an-extension-profile)
+and [evidence](docs/backend/module-backend-verification.md#external-contract-evidence).
+Keep build selection, actual registration, tenant enablement and call
+authorization distinct.
 
 ```text
 ┌──────────────────────────────────────────────────────────────────────┐
@@ -37,8 +41,8 @@ boundary, and verification evidence**. Remote execution is not a universal
 microservice switch and must never silently fall back to another authority.
 
 FBA readiness applies to the declared capability/profile. A remote read adapter does not
-certify whole-module command, event, lifecycle or UI coverage. One owner crate may contain
-both contracts and implementation; a separate contracts package is optional. The
+certify whole-module command, event, lifecycle or UI coverage. New and converted native owners publish real
+contracts in the nested `<owner-package>-ports` package. The
 [FBA contract](docs/backend/module-backend-architecture.md#fba-contracts) defines scope,
 composition-root responsibility, packaging and transaction limits.
 
@@ -74,8 +78,9 @@ with each owner manifest, runtime registration, and owner documentation.
 | Module manifest contract | [`docs/modules/manifest.md`](docs/modules/manifest.md) | `modules.toml` / `rustok-module.toml` semantics |
 | Composition root | [`apps/server`](apps/server) | host wiring, transport, auth/session integration |
 | API/port contracts | [`crates/libs/rustok-api`](crates/libs/rustok-api) | stable cross-boundary request/error/context contracts |
-| Transactional outbox | [`crates/modules/rustok-outbox`](crates/modules/rustok-outbox) | durable write + event publication path |
-| Index engine | [`crates/modules/rustok-index`](crates/modules/rustok-index) | generic relational derived index/read substrate |
+| Events | [Delivery contract](docs/architecture/event-flow-contract.md) | Transactional capture through the selected Outbox or Iggy profile |
+| Index | [Query Graph](crates/modules/rustok-index/docs/implementation-plan.md#target-architecture) | Structured reads and optional materialized execution |
+| Search | [Search owner](crates/modules/rustok-search/docs/README.md#integration) | Audience-aware discovery, ranking and suggestions |
 | Verification entry | [`docs/verification/README.md`](docs/verification/README.md) | change-driven canonical verification routes |
 | Configuration reference | [`docs/operations/configuration-reference.md`](docs/operations/configuration-reference.md) | canonical platform runtime settings, env vars, and profiles |
 | Documentation governance | [`docs/standards/docs-governance-ledger.md`](docs/standards/docs-governance-ledger.md) | living architecture, ADR and documentation audit ledger (DAR) |
@@ -89,7 +94,7 @@ with each owner manifest, runtime registration, and owner documentation.
 2. **Owner boundaries beat process boundaries.** Embedded execution does not
    permit consumers to query another owner's private tables or repositories.
 3. **Write-side correctness is transactional.** Tenant integrity, database
-   invariants, revisions, and required outbox facts are atomic where causally
+   invariants, revisions, and required Events facts are atomic where causally
    coupled.
 4. **Read-side state is derived and rebuildable.** Index/search/projection
    models may denormalize but may not become competing write authorities or

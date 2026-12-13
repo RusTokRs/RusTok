@@ -608,6 +608,12 @@ same services or ports.
 
 ## Ports and FBA Metadata
 
+First identify the [operation, audience and compatibility promise](./module-backend-architecture.md#publishing-a-contract).
+Trace registration through the actual selected provider to a consumer.
+For optional pairs follow the [binding example](../architecture/overview.md#runtime-composition).
+For outside suppliers run the [independent fixture](./module-backend-verification.md#external-contract-evidence)
+before claiming support.
+
 Add a port when another module, host, CLI provider or external boundary needs a stable
 contract. A port must define:
 

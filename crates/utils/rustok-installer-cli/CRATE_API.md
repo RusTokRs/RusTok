@@ -41,6 +41,7 @@
 
 4. **`install preflight`:**
    - Behavior: Evaluates preflight policy checks (e.g. database engine, secret mode, topology) and reports diagnostic issues without modifying state.
+   - Exit status: 0 when policy passes, 1 when the evaluation rejects the plan. Both outcomes retain the redacted report.
 
 5. **`install apply` (with `--dry-run`):**
    - Options: Same as `install plan` plus `--lock-owner`, `--lock-ttl-secs`, `--pg-admin-url`.
@@ -51,7 +52,7 @@
 
 ### Error Taxonomy
 - `CliCoreError::InvalidInput`: Missing required options, invalid integers, unsupported engines/environments, or invalid receipt paths.
-- `CliCoreError::CommandFailed`: Preflight failure, DB connection failure, or seed/migration errors.
+- `CliCoreError::CommandFailed`: Apply preflight failure, DB connection failure, or seed/migration errors.
 - `CliCoreError::UnknownCommand`: Unrecognized namespace/name dispatches.
 
 ---

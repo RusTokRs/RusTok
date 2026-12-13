@@ -20,7 +20,7 @@
 
 - **`rustok-pages`**: Collaborates with the backend CMS service for page CRUD, page revisions, scheduled publication, page templates, and reusable site symbols.
 - **`rustok-media-admin`**: Asset selector integration for page image/media attachments.
-- **`rustok-seo`**: Dedicated page SEO authoring integration hosted through the module boundary.
+- **`rustok-seo`** supplies the [explicit SEO authoring contract](../../rustok-seo/docs/README.md#entity-seo-authoring). Current metadata properties use Pages. The shared editor mount is tracked in the [owner editor cutover](../../rustok-seo/docs/implementation-plan.md#owner-editor-cutover).
 
 ## Public surface
 

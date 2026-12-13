@@ -1,5 +1,15 @@
 # rustok-distribution documentation
 
+## Provider binding
+
+Distribution selects providers, registers approved adapters and preserves
+build identity. The [contract-first target](../../../../docs/architecture/overview.md#two-ways-to-extend-the-platform)
+allows reviewed selection and [generated native composition](../src/generation.rs).
+A supplier joining an existing published slot should need no new handwritten
+branch here. [Current bindings](../src/lib.rs) still include specialized
+integrations. Track their migration in the [owner queue](../../../../docs/modules/module-presets-plan.md#89-distribution-owner-port-migration).
+Preserve owner-published SQL and co-located transaction guarantees.
+
 ## Native Cart dependency composition
 
 `mod-cart` selects Tax, Region and Fulfillment through their respective module features. Tax has an ordinary optional registry identity and no migrations; it is not registered when its feature is absent. The native package/registry graph is distinct from individual physical/digital checkout rules. Source regressions remain unrun.
@@ -25,7 +35,7 @@ deployment state: without the result keyring, the factory resolves to no
 machine provider and manual Translation workflows remain available.
 
 For the filtered catalog list, [Distribution binds Direct](../src/product_index/storefront_query_graph_direct.rs)
-to the selected Product owner. The [M8 comparison plan](../../rustok-index/docs/implementation-plan.md#shared-postgresql-joins)
+to the selected Product owner. The [M9 live join comparison](../../rustok-index/docs/implementation-plan.md#shared-postgresql-joins)
 requires owner-published SQL, one approved PostgreSQL snapshot and isolated
 tests. The existing Product replay, Inventory and Pricing bridges do not
 authorize a second serving path.
@@ -70,8 +80,8 @@ tests, signing, evidence publication, and the bound terminal receipt.
 - `node scripts/verify/verify-api-surface-contract.mjs`
 - `node scripts/verify/verify-ai-translation-boundary.mjs`
 
-The current control-plane work permits only lightweight formatting, diff, and
-metadata checks; the compile commands above remain the target verification gate.
+Run the checks for the selected features. See the [embedded command result](../../../../docs/research/fluid-backend-architecture-unified-plan.md#first-command-through-the-selected-provider)
+for the tested Digital Keys and Accounting profile.
 
 ## Digital Keys document posting
 

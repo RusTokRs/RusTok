@@ -11,6 +11,16 @@ status: verified
 The API style selection policy is described in [routing.md](./routing.md). This document
 captures the top-level API surfaces map of RusToK.
 
+## Public contract and audience
+
+A [published owner port](../backend/module-backend-architecture.md#publishing-a-contract)
+can be restricted to a trusted host. Exporting a symbol does not authorize
+an endpoint. Each adapter must derive the caller's context, apply the
+owner's policy and expose only approved results and typed errors. For
+example, the [storefront Search path](../../crates/modules/rustok-search/docs/README.md#integration)
+checks channel and audience before disclosure. A guest needs a separately
+admitted host operation.
+
 ## Brief Summary
 
 RusToK uses a hybrid transport layer:

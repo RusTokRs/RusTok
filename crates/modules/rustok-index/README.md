@@ -10,7 +10,9 @@ store for reads that justify maintained copies of entities and links.
 Native source contracts live in [`rustok-index-ports`](ports/README.md). The
 Index runtime owns trusted registration, storage, query execution and replay
 orchestration. The package split is not evidence of serving readiness or
-support for a new transport.
+support for a new transport. [M9.6](docs/implementation-plan.md#public-index-and-query-graph-contracts)
+tracks independent supplier publication and authorized consumption as
+separate proofs. Both remain open for the external package.
 
 **Today** the filtered storefront list uses [Direct](src/application/query_graph.rs).
 [Distribution](../rustok-distribution/src/product_index/storefront_query_graph_direct.rs)
@@ -18,8 +20,12 @@ calls the selected Product port once, locally or over gRPC. Product already
 applies channel visibility before count and pagination. Neither storefront
 transport queries the materialized store for this list.
 
-**Next** compare Product and Channel in one PostgreSQL snapshot. Then test
-a harder case where price and stock on the same variant determine the page.
+**Next** measure the cost of reads and Product writes. Prepare each
+materialized query once, then compare Product and Channel in one PostgreSQL
+snapshot. Test price and stock on the same variant before expanding copies.
+Selecting Direct leaves [refresh obligations](docs/implementation-plan.md#materialization-lifecycle)
+in place until their consumers and recovery needs have been verified.
+
 The [delivery plan](docs/implementation-plan.md#query-graph-delivery) specifies
 the baseline, owner contracts, costs and release criteria. Its
 [strategy table](docs/implementation-plan.md#target-architecture) describes
@@ -81,7 +87,7 @@ adapters stay in Distribution and ranked retrieval stays in Search.
 
 ## Rewrite status
 
-- Current milestone: [M8 shared PostgreSQL comparison](docs/implementation-plan.md#shared-postgresql-joins). See [M7](docs/implementation-plan.md#m7---first-vertical-slice) for isolated Direct and Events evidence.
+- Current milestone: [M9 planning, live joins and write cost](docs/implementation-plan.md#query-graph-delivery). See the [isolated M8 results](docs/implementation-plan.md#m8-stand-acceptance) and [acceptance metrics](docs/implementation-plan.md#acceptance-metrics).
 - FFA status: `in_progress`
 - FBA status: `in_progress`
 - M0 code reset: complete

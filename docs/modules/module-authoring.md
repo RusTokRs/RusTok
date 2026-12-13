@@ -12,10 +12,42 @@ This document is the canonical entry point for a developer or AI agent writing a
 
 If you need a short answer to the question "where to start", the order is:
 
-1. Define the module's ownership and runtime role.
-2. Assemble the backend according to the platform contract.
-3. Only then add UI as a module-owned package.
-4. Update local module docs and central docs.
+1. Identify the owner, real consumer, required operation and extension profile.
+2. Specify [the public contract](../backend/module-backend-architecture.md#publishing-a-contract)
+   and expected behavior. Reuse an existing operation where possible.
+3. Bind the implementation, then compose any module-owned UI.
+4. Exercise the supported paths and publish the evidence with the owner docs.
+
+## Select an extension profile
+
+Choose the narrowest profile that supports the operation. The table describes
+the current integration surfaces. It is not a list of permissions granted to
+a new package.
+
+| Contribution | Trusted native build | WebAssembly guest | Independent provider |
+| --- | --- | --- | --- |
+| Commands and queries | Owner ports and explicit bindings through the host or `ModuleRuntimeExtensions` | Only admitted [WIT host calls](../../crates/utils/rustok-module-sdk/docs/README.md). No arbitrary owner calls. | Only operations in the authenticated, configured transport profile. |
+| Permissions and settings | Use owner declarations, policy and existing settings schemas. | Modules validates artifact declarations. RBAC grants and scoped host handles are separate. | Authenticate the peer and validate delegated scope. A service cannot self-grant. |
+| Events | Typed owner facts through the injected transactional writer and registered handlers. | Granted `platform.events` publication uses the existing guest envelope. No automatic handler or new typed family. | Explicit producer or consumer contract and delivery evidence. RPC support alone is insufficient. |
+| Search and Index | Registered owner sources and admitted reads. Follow [Index integration](../../crates/modules/rustok-index/docs/module-source-integration.md). | No current `platform.index` or `platform.search` route. | Named read or replay operations only. No general remote source registry. |
+| Data, objects, cache and jobs | Owner storage and migrations, approved cache operations and bound jobs where provided. | Granted data and object operations only for that scope. No ambient SQL, cache client or general job registration. | Provider-owned resources and declared operations. A worker needs separate lifecycle evidence. |
+| UI and APIs | Selected packages and mounted owner transports. | Admitted artifact descriptors rendered by supported hosts. WIT cannot install Rust or React code. | Independently verify client routes and actions against the selected backend. |
+
+For current guest routes see [host composition](../../apps/server/src/services/artifact_runtime.rs).
+Rhai has its own executor and policy. Check those grants separately. Do not
+infer guest support from a native trait, a successful build or a feature name.
+
+**Example.** A supplier wants to add an offer's dispatch time to a catalog.
+For an embedded supplier, publish just the typed offer field and allowed use,
+then test one authorized operation. Ask who controls the offer, whether
+dispatch time affects selection or display only, and whether the caller can
+see it after withdrawal. A WASM guest cannot publish that Index schema today.
+Record the missing capability with its owner before designing a host route.
+
+For a new provider of an existing slot, document the selection rule,
+cardinality, required versions, behavior on absence and revocation. Exercise
+the same cases as a built-in provider. Record any handwritten platform
+edits as gaps in the [external contract check](../backend/module-backend-verification.md#external-contract-evidence).
 
 ## Before Starting
 
@@ -56,6 +88,7 @@ If a support/capability crate publishes a runtime seam, the canonical connection
 
 For SEO-capable modules, an additional rule applies:
 
+- mount SEO authoring in the entity editor under the [optional integration UI contract](../UI/module-package-architecture.md#optional-integrations-inside-module-editors);
 - provider in `rustok-seo-targets` only returns typed target records and a safe `template_fields` map (`title`, `description`, `route`, `locale`, slug/handle/id fields);
 - templates for `title`, `meta_description`, canonical, robots, Open Graph and Twitter are rendered only by `rustok-seo`;
 - the owner module must not introduce its own SEO-template runtime or pass raw HTML/JSON into the template context.
@@ -223,7 +256,7 @@ Canon:
 
 Foundation ownership is fixed:
 
-- stable cross-boundary contracts stay in `rustok-api`;
+- shared port primitives stay in `rustok-api` and domain operations in owner contracts;
 - executable runtime helpers go to `rustok-runtime`;
 - Axum response/error/extractor helpers go to `rustok-web`;
 - FBA provider/consumer metadata goes to `rustok-fba`;
@@ -235,6 +268,7 @@ Do not expand `rustok-api` or `apps/server` just because a backend helper is nee
 The module backend layout is fixed as well:
 
 - domain/application code goes in `crates/modules/rustok-<module>/src`;
+- published native owner ports and optional gRPC adapters go in the nested `ports/` package;
 - public contract and FBA evidence artifacts go in module-local `contracts/`;
 - local roadmap and FFA/FBA evidence go in module-local `docs/`;
 - operational command adapters go in module-local `cli/` and depend on

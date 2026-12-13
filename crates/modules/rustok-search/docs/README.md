@@ -22,6 +22,14 @@ or host-specific UI wiring.
 
 ## Integration
 
+[`SearchQueryPort` and `SearchSuggestionPort`](../src/ports.rs) expose raw
+operations to trusted host and admin consumers. Public storefronts resolve
+the channel and audience and use `execute_audience_eligible_search` and
+`SearchSuggestionService::storefront_suggestions`. Test withdrawal and
+access to results, counts, facets and suggestions through those entry points.
+Native projection registration does not grant an [isolated package](../../../../docs/modules/module-authoring.md#select-an-extension-profile)
+permission to publish a source or call a raw port.
+
 - remains a separate module from `rustok-index`: `search` is responsible for UX, ranking and engine semantics, not for the shared indexed read-model substrate;
 - uses PostgreSQL as the baseline engine and may be extended by separate connector crates;
 - publishes module-owned migrations `search_settings`, `search_documents`, query analytics, dictionaries and typo-tolerance indexes; the server migrator must include them as part of backend schema wiring, otherwise admin/storefront search bootstrap is not considered operational;

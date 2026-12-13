@@ -2,23 +2,41 @@
 
 ## Current state
 
-- **Serving today** — one Direct call to the selected Product catalog port for
-  the filtered storefront list. Native and GraphQL share the binding. Product
-  serves catalog facets separately. No request runs a second list for comparison.
-- **Evidence so far** — [M7](#m7---first-vertical-slice) passed its isolated Direct
-  and Events checks. The [bounded M8 stand acceptance](#m8-stand-acceptance)
-  passed. Deployment admission and M5/M6 delivery and recovery evidence remain open.
-- **Query Graph qualification** — capture the Product/Channel reference result
-  and build the [first live SQL comparison](#shared-postgresql-joins) on a
-  disposable database. Search can [remove its retired table dependency](#search-independence)
-  in parallel. Direct remains the only admitted strategy for the storefront list.
-- Current milestone: `M9 - consumer-driven extension admission`. The first candidate, [public Pages lookup](#first-candidate-public-pages-lookup),
-  stays with the Pages owner.
+- Current milestone: `M9 - one logical plan, live joins and write cost`.
+- Baseline inspected on 2026-12-13 at `0e96b056d176`. This plan changes
+  priorities. It does not switch traffic, stop a relay or change a schema.
+- **Next change** — instrument one ordinary and one localized materialized
+  query and the Direct control. Capture the existing Product write costs
+  on the same revision before changing either path.
+- **Hold new copies.** Keep existing consumers and recovery obligations.
+  Resume expansion only for an operation that passes the
+  [admission criteria](#selective-materialization).
 
+[Delivery checklist](#query-graph-delivery) · [Shared planning](#one-logical-plan) ·
+[Live SQL](#shared-postgresql-joins) · [Write cost](#product-write-cost) ·
+[External providers](#public-index-and-query-graph-contracts) ·
+[Measurements](#acceptance-metrics) · [Release](#release-evidence-and-withdrawal) ·
+[Checks](#verification) · [Milestone records](#milestone-records)
 
-[Delivery order](#query-graph-delivery) · [Worked example](#one-product-one-matching-variant) ·
-[Release criteria](#release-evidence-and-withdrawal) · [Verification](#verification) ·
-[Milestone records](#milestones) · [Progress log](#progress-log)
+### What exists and what changes
+
+Keep one module identity, `index`. Query Graph decides how to answer a
+structured request. The materialized engine maintains selected copies and
+can execute a plan against them. It is one possible executor. The removed
+product-specific Index v1 tables are outside both paths.
+
+| Boundary | Today | Target and benefit |
+| --- | --- | --- |
+| Catalog read | [Direct](../src/application/query_graph.rs) enforces a deadline around the selected Product call. Both storefront transports use that binding. | Keep Direct as the default. Change the binding only where another proven plan meets a need. Clients still receive one answer. |
+| Materialized read | [PostgreSQL](../src/infrastructure/postgres/query_port.rs) has a separate query port. The catalog comparison is [test-only](../../rustok-distribution/src/product_index/mod.rs). | Share logical decisions. Reuse the existing executor for qualified copies without planning the same root repeatedly. |
+| Product write | The Product transaction records refresh work even when the list uses Direct. | Separate required owner history from optional refresh costs. Remove work only after proving no consumer loses data. |
+| Ranked search | Search receives Events and maintains its own documents. Some PostgreSQL queries still reference retired tables. | Keep the [Search migration](#search-independence) independent. A catalog plan change must leave Search refresh intact. |
+| Extensions | [Pages lookup](#first-candidate-public-pages-lookup) stays with Pages. | No new schema, worker or dependency for a lookup already served by its owner. |
+
+**Two separate decisions.** Selecting Direct for a request does not turn
+off background maintenance. Registering an Index source does not authorize
+a catalog read. One consumer can stop reading a copy while another still
+needs it. Never switch off the writer based on the last request's strategy.
 
 ## Mission
 
@@ -112,20 +130,77 @@ stay with the owner. Clients never choose a database or request a strategy.
 
 ## Query Graph delivery
 
-Read this table in order. The Search work can proceed independently. M7 stays
-the reference while M8 evaluates additional plans. A negative comparison is
-a valid result when the evidence and the decision to keep Direct are recorded.
+Use this checklist to decide what to implement next. M7 provides the
+serving reference. [M8](#m8-stand-acceptance) established bounded comparison
+results. Existing M9 evidence covers Pages only. No new serving plan is
+approved. Check off a step only with its revision, profile, run results and
+decision in the [progress log](#progress-log). Record a justified rejection
+as a decision, never as a successful rollout.
 
-| Order | Deliverable and owner | Dependency | Exit decision |
+| Step | Owner and work | Depends on | Done when |
 | --- | --- | --- | --- |
-| 1 | Index and Product freeze the [reference operation](#reference-operation) and collect the Direct baseline. | Existing M7 binding and fixtures | A reproducible result, failure matrix and agreed budgets for the selected deployment. |
-| 2 | Product, Channel and Distribution run the [shared PostgreSQL join](#shared-postgresql-joins). | Step 1 and two published live projections | Record parity, cost and eligibility. Keep the simpler path if it wins. |
-| 3 | Pricing, Inventory and Product prove [same-variant selection](#one-product-one-matching-variant) with live data. | The shared snapshot technique from step 2, regardless of whether that plan ships | Compare exact results to independent owner calculations and the existing bounded M8 candidate. |
-| 4 | Distribution verifies [independent providers](#independent-providers) on the same business cases. | Fixed selection contract and explicit consistency requirements | Bound every call. Identify requests that need a copy or cannot be served. |
-| 5 | Index and the contributing owners [qualify only necessary copies](#selective-materialization). | A measured need from steps 3–4 or a named existing consumer | Prove coverage, recovery and cost for that scope. Skip unnecessary projections. |
-| Parallel | Search removes [retired catalog SQL](#search-independence). | Product facts and Search ingestion contract | Clean-database verification of product filtering, ordering and ranked facets. |
-| 6 | Server, Distribution, owners and both clients [release or reject each candidate](#release-evidence-and-withdrawal). | Applicable steps above, including Search for a combined catalog and Search release | One serving plan per scope, observable selection and rehearsed withdrawal. |
-| Later | M9–M11 qualify other operations, scaling and operator support. | A named consumer or observed bottleneck | Apply the same criteria to each extension. No blanket enrollment. |
+| M9.1 | Index, Product and Distribution instrument the [reference](#reference-operation) and inventory [write paths](#product-write-cost). | Existing Direct and materialized paths | Comparable baseline reports include ordinary and localized reads, Product writes and actual consumers. |
+| M9.2 | Index reuses [one logical plan](#one-logical-plan) and identifies the [supplier boundary](#public-index-and-query-graph-contracts) before refactoring. | M9.1 | One plan per distinct query, unchanged results, denial and cursor semantics, no Index preparation for Direct. |
+| M9.3 | Product, Channel and Distribution test [live SQL](#shared-postgresql-joins) and [same-variant selection](#one-product-one-matching-variant). | M9.2 | Record a decision for each shape. The simple join may lose to Direct. The more complex comparison remains useful. |
+| M9.4 | Product, Pricing, Channel, Distribution and Events [eliminate unnecessary writes](#materialization-lifecycle). | M9.1 inventory and M9.3 evidence for the affected consumer | Every retained cost has a reason. Any change to capture passes concurrent activation, recovery and withdrawal tests. |
+| M9.5 | Distribution and contributing owners [bound remote work](#independent-providers) and [justify copies](#selective-materialization). | M9.3–4 for the proposed scope | Each shape has a supported plan or an explicit exclusion. A copy has a named consumer, a cost comparison and a recovery proof. |
+| M9.6 | Index, Distribution and an independent native supplier prove [public contracts](#public-index-and-query-graph-contracts). | M9.2 and the applicable execution and recovery checks above | One separate package both contributes a source and uses an authorized operation. Record unsupported profiles explicitly. |
+| M10 | Index and operations run [load and fault trials](#comparison-protocol). | A viable candidate | The selected deployment meets predeclared limits and can recover under load. |
+| M11 | Server, Distribution, operators and clients [release or withdraw](#release-evidence-and-withdrawal). | M10 evidence | One binding per approved scope. Tests demonstrate rollback, cursor restart and denial behavior. |
+| Parallel | Search and Product [retire obsolete SQL](#search-independence). | Public Product facts and existing Events delivery | Ranked results work on clean and rebuilt databases, including real product hits. Independent of catalog strategy selection. |
+
+- [x] Keep Pages lookup owner-local and retain the isolated [M8 results](#m8-stand-acceptance).
+- [ ] M9.1 — capture the read and write baselines and identify all consumers.
+- [ ] M9.2 — prove plan reuse with unchanged query contracts.
+- [ ] M9.3 — compare live SQL with the simplest correct reference.
+- [ ] M9.4 — classify and reduce optional capture costs safely.
+- [ ] M9.5 — decide which distributed reads need copies.
+- [ ] M9.6 — verify an independent native supplier without a platform source edit.
+- [ ] M10 — retain comparable measurements and failure evidence.
+- [ ] M11 — record the serving decision and rehearse withdrawal.
+
+### One logical plan
+
+A single root dispatch and a single preparation of that root are separate
+goals. The storefront already dispatches once. For a successful materialized
+page, source inspection shows three places that reconstruct the root plan.
+Confirm actual calls with a test counter before changing the implementation.
+
+| Current step | What it needs | Planned reuse |
+| --- | --- | --- |
+| [Schema preflight](../src/infrastructure/postgres/query_port.rs) | Root and linked schema references | Derive required contracts from the prepared plan. Verify persisted schemas in the execution snapshot on every request. |
+| [Ordinary compilation](../src/application/postgres_compiler.rs) and [localized compilation](../src/application/postgres_localized_query.rs) | Paths, scope, ordering, projection and pagination | Compile the same approved plan for page and count. Prepare a distinct any-locale predicate once when present. |
+| [Ordinary decoding](../src/application/postgres_query_result.rs) and [localized decoding](../src/application/postgres_localized_query_result.rs) | Expected plan fingerprint, field types, scalar and many-link metadata and cursor order | Validate the compiled contract against independently derived expectations from the original plan before decoding rows. Reject substituted metadata, even on empty results. |
+
+**Implementation order**
+
+1. Exercise ordinary, localized, any-locale and caller-supplied snapshot
+   entry points. Count plan construction separately from SQL statements
+   and root dispatch. Freeze success, empty, invalid, expired, unauthorized,
+   stale-schema, missing-link and decoder-mismatch fixtures.
+2. Trace [path resolution](../src/application/registry.rs), [typed queries](../src/domain/query.rs)
+   and [planning](../src/application/planner.rs). Share validation of identity,
+   field purpose, cardinality, scoped predicates, null ordering, exact count,
+   visibility and limits. Derive these once from owner declarations. Keep
+   SQL aliases, physical mappings, binds and readiness inside the executor.
+   Preserve the existing native [source package](../ports/README.md).
+3. Pass an immutable, request-local preparation through schema collection,
+   compilation, execution and decoding. Keep page and count in the same
+   snapshot. Preserve standalone decoder checks for a caller supplying an
+   unrelated query or compiled page. Never trust a fingerprint supplied by
+   the caller. Do not cache authorization or plans across requests.
+4. Adapt only the typed operations needing multiple strategies. A simple
+   Direct request can delegate to Product without constructing an
+   `IndexQuery`, registering a materialized schema or starting a replay.
+   The shared rules describe the result. Each owner retains its business
+   predicates. Reuse the existing registry and query port. Add no public
+   strategy argument, alternate filter language or cost optimizer.
+5. Replace checks that literally require replanning in the [decoder guard](../../../../scripts/verify/verify-index-query-result-decoder.mjs)
+   and [localized guard](../../../../scripts/verify/verify-index-localized-query-runtime.mjs)
+   in the same change as the refactor. Test wrong metadata, substituted
+   query, changed scope and a stale schema before row access. Retain
+   deterministic SQL, fingerprint, exact Decimal, cursor and reference
+   comparisons. A change to published semantics needs owner review first.
 
 ### Reference operation
 
@@ -148,7 +223,7 @@ a valid result when the evidence and the decision to keep Direct are recorded.
 
 ### Shared PostgreSQL joins
 
-**Next implementation.** Test the smallest join whose inputs are already
+**M9.3.** Test the smallest join whose inputs are already
 understood. [Product already applies channel visibility](../../rustok-product/src/services/catalog/queries.rs)
 before count and page selection. A join is worth deploying only if it preserves
 that behavior and improves a measured constraint. The first experiment also
@@ -161,7 +236,7 @@ tests the shared-snapshot technique needed for more complex selections.
 | 3. Compose the test | Distribution binds only selected embedded projections using the same database and approved schema. Check the actual selected providers and relation resolution. Bind request values as parameters. Reject a mismatched tenant, schema, inactive channel, renamed slug or conflicting ID under the owner's error semantics. | A wrong schema with look-alike tables and a remote-only provider cannot select the join. No private table references in Distribution, Index or server. |
 | 4. Execute once | Open one read-only repeatable-read transaction with the remaining SQL deadline. Establish authorized Product membership using the active Channel, preserve one Product per root and reuse the predicate for exact count and ordered page. Use a semi-join for existence where appropriate. Fetch display fields in bounded batches. | One snapshot for membership, order and count, deterministic ties, independent exact count even on an empty page. The live candidate issues zero reads of materialized Index tables. |
 | 5. Exercise races | Pause between count and page. Commit a publication, channel rename, revocation or category move from another session. Check the current snapshot, the next authorized request, a blocked statement and cancellation. | No partial result or mixed count, no leaked SQL work or pooled transaction settings. Recheck current authority wherever the owner requires immediate revocation. |
-| 6. Decide | Run candidate and Direct separately on identical data. Compare the same result boundaries. Add a named non-skipped test to the [M8 runner](../../../../scripts/verify/run-index-m8-evidence.sh) and assert the selected case actually ran. | Keep the comparison isolated until [release criteria](#release-evidence-and-withdrawal) pass. Document why the join wins, loses or is unsupported. |
+| 6. Decide | Run candidate and Direct separately on identical data. Compare the same result boundaries. Add a named non-skipped test to the [existing evidence runner](../../../../scripts/verify/run-index-m8-evidence.sh) and require a nonzero execution count for each new comparison. Keep the original M8 results separate. | Keep the comparison isolated until [release criteria](#release-evidence-and-withdrawal) pass. Document why the join wins, loses or is unsupported. |
 
 The next comparison adds a real cross-owner selection. It can proceed even if
 the simple Product/Channel join offers no advantage. Keep the test out of
@@ -223,6 +298,72 @@ falls to one. An unavailable price source cannot establish an empty result.
       parity and both storefront clients. Keep the existing list unchanged
       until those changes and their release evidence are complete.
 
+### Product write cost
+
+Start measurement in M9.1. Decide what can change in M9.4. A storefront
+request can issue zero Index reads while a catalog edit still pays for
+refresh history, locks and delivery. Count all three stages separately.
+
+| Stage and owner | Current work to trace | What a proposed optimization must preserve |
+| --- | --- | --- |
+| Product transaction | [Lifecycle events](../../rustok-product/src/services/write_transaction.rs) record the root cause and eligible [locale](../../rustok-product/docs/index-locale-refresh-ledger.md) and [variant](../../rustok-product/docs/index-variant-refresh-ledger.md) targets. A Product attribute-value event has a narrower scope. | Business state, domain event, causation and required refresh facts commit or roll back together. Do not fan out an attribute-only edit to unchanged variants. |
+| Pricing transaction | [Base-price changes](../../rustok-product/src/services/catalog_references.rs) advance the business revision and record one exact variant against the Pricing event. | Retain the edit predecessor, variant identity and event ordering. Do not turn one SKU change into a Product-wide refresh. |
+| Product and Channel revisions | [Graph history](../../rustok-product/docs/index-graph-projection-ledger.md) combines independent Product and relation revisions. The [update trigger](../../rustok-product/src/migrations/m20261109_000040_fix_index_graph_update_trigger.rs) observes the final row revision. | Distinguish source history from copies. Check direct SQL updates and channel-only changes as well as service calls. Product revision alone cannot replace the graph epoch. |
+| Deletes | [Translation](../../rustok-product/src/services/catalog/variant_translation_changes.rs) reads retained variant deletions. [Price link retirement](../../rustok-distribution/src/pricing_index/link_plan.rs) protects against reuse of an ID. | Preserve shared tombstones, deletion order and recreation fences even in a deployment without materialized catalog reads. |
+| Commit ordering | [Both refresh streams](../../rustok-product/src/migrations/m20261116_000043_order_product_index_refresh_ledger_commits.rs) share a tenant transaction lock before allocating their sequence numbers. | Measure contention across different products of one tenant. Never let a later commit hide an earlier row from the relay. |
+| Delivery and application | The [Product relay](../../rustok-product/docs/index-refresh-relay-step.md) has separate locale and variant cursors. The [host consumer](../../../../apps/server/src/services/product_index_refresh_worker.rs) is disabled by default for the Iggy path. | Distinguish owner capture, handoff, broker acknowledgement and durable application. A stopped worker cannot authorize skipping capture. |
+
+**Inventory before removal.** For each tenant scope and provider profile,
+record the artifact, writer and trigger, transaction, downstream readers,
+delivery path, replay and retention obligations, evidence of use, cost and
+decision. Classify it as required owner state, shared recovery history,
+consumer-specific work or unresolved. Preserve unresolved work. Inspect
+deployed bindings, external owners, paused consumers, repairs, rebuilds and
+scheduled tasks. An empty traffic sample is insufficient proof of disuse.
+
+| Trial on disposable data | Change one variable at a time | Expected result |
+| --- | --- | --- |
+| Current capture with delivery paused | Pause only downstream work. Record the active delivery profile and both cursor positions. | Capture cost and pending backlog remain visible. This is the reference for the transaction cost. |
+| Current capture with delivery running | Repeat the same committed commands and drain the same scope. | Separate delivery and destination costs. Confirm receipt identity and eventual convergence. |
+| Reduced capture candidate | Only after the owner approves the eligible scope, repeat with solely the proven redundant work removed. | No writes to the retired target, equal required facts, no missing refresh after reactivation. Compare with the reference under identical delivery settings. |
+| Fault and contention | Run one and eight writers, first within one tenant on different products, then across tenants. Roll back one writer, pause an earlier commit, kill the relay before and after handoff. | No skipped committed identity, duplicate effect, cross-tenant leak or acknowledgement before durable application. |
+
+Use one and several locales, single and multi-SKU products, retained
+deletions and a high-cardinality product from the target profile. Exercise
+create, title edit, attribute edit, one variant edit, one base-price edit,
+publication, withdrawal, channel reassignment, hard delete, recreation and
+an idempotent retry. Record eligible targets per command from the owner
+fixture. Do not infer eligibility from the rows written by the implementation.
+
+### Materialization lifecycle
+
+These are operational decisions for the selected source and consumer.
+They do not introduce new stored states, configuration keys or a second
+delivery system.
+
+| Situation | Action | Evidence required to proceed |
+| --- | --- | --- |
+| Existing consumer, including a paused one | Continue all committed obligations. Preserve revisions, cursors, pending delivery and retention. | The exact source and destination can resume from retained history. |
+| No current reader found | Check all registered and external consumers. Quantify work that could be avoided. | Owner review identifies precisely what is optional and what must remain. No change on uncertain ownership. |
+| First enrollment or return after a capture gap | Establish a consistent owner baseline with a durable change boundary. Cover concurrent changes and deletes through catch-up. | An item created behind the scan cursor appears, a withdrawn item stays absent, a recreated ID uses the newer revision. Exact results wait for complete coverage. |
+| Withdraw a serving scope | Stop selecting that plan on new requests. Keep other readers and writers intact. | Direct resumes only for compatible shapes. Reject incompatible continuations and unsupported shapes. |
+| Retire the last consumer | Coordinate producer cutoff and drain through the agreed final position of **both** streams. Verify broker and destination receipts independently. | No writer can race the cutoff. Prove restart and re-enrollment before stopping optional maintenance. Retention and deletion require separate review. |
+
+- [ ] Measure first. Prefer eliminating redundant scans and repeated work
+      that preserve the exact committed facts. Compare the full cost of
+      keeping a copy with the best correct live plan.
+- [ ] Before changing who records or receives a fact, document the affected
+      consumers, race between enrollment and writes, failure behavior,
+      rollback and data migration in the owning ADR if the contract changes.
+      Never add a global switch to Product based on a storefront plan.
+- [ ] If a safe cutoff or complete baseline cannot be proven, retain capture
+      and record the cost and reason. Never advance a checkpoint past a gap
+      or fabricate historical deliveries from current rows.
+- [ ] Test backfill under concurrent mutation, stale retries, replay after
+      restart and failed activation. Verify Search still consumes its
+      domain events and Translation still sees deletes. Preserve existing
+      production data, receipt IDs and audit history.
+
 ### Independent providers
 
 A remote Product owner that returns the complete page is still Direct.
@@ -264,6 +405,54 @@ for delivery and recovery. Apply the [Inventory contract](../../rustok-distribut
 only to explicitly selected scopes. Existing localized readers and Social Graph
 privacy comparisons retain their own admission and authority rules.
 
+### Public Index and Query Graph contracts
+
+**M9.2 design, M9.6 acceptance.** Apply the
+[platform decision](../../../../DECISIONS/2026-12-13-contract-first-fluid-architecture.md)
+to one **trusted native Rust** supplier. The first question is whether it can
+publish a new field. The second is whether it can request an allowed result.
+Treat these as separate grants. Neither requires giving the supplier access
+to Index tables or exposing arbitrary graph queries to clients.
+
+**Baseline.** [`rustok-index-ports`](../ports/README.md) publishes schemas,
+fields, links, records, mutations and bounded source reads. The
+[example supplier](../tests/native_source_contract.rs) declares an offer's
+`dispatch_minutes`, exercises scan and load, plans a filter and rejects a
+tenant mismatch. The fixture lives in this repository and uses privileged
+host registration. It does not prove external packaging, an executed page,
+transport support or installation from a package catalog.
+
+On 2026-12-13 at `0e96b056d176` the [scoped commands](#verification)
+passed 21 `rustok-index-ports` library tests and one `native_source_contract`
+test. `cargo tree --locked -p rustok-index-ports --no-default-features -e normal,build`
+showed no Index runtime, SeaORM or SQLx dependency. M9.6 remains open.
+
+| Step | Implementation and authority | Required evidence |
+| --- | --- | --- |
+| 1. Specify the consumer | Name a typed offer operation, its audience, exposed fields, permitted filters and ordering, scope, freshness, errors and limits. Separate live read capability from replay. | A caller allowed to supply data cannot read another tenant or request hidden fields. |
+| 2. Publish one contract | Reuse the existing ports package for portable Index contributions. Keep owner-specific commands and results in owner ports. Review which logical query inputs genuinely need publication. | The supplier compiles from pinned public inputs outside this workspace without importing the Index runtime, host, private adapters or Index storage implementation. |
+| 3. Bind through the host | Authenticate and authorize the provider. Validate namespace ownership, supported versions, schema fingerprints, link targets, cardinality, operation scope and conflicts before registration. Bind the existing registries through trusted composition. | Register an unseen offer field and relation. Reject a duplicate owner, incompatible field use, dangling target or unsupported contract before admission. |
+| 4. Execute the operation | Use the same typed entry point and planning rules as a built-in provider. Keep strategy selection, SQL compilation, storage and operator commands internal. For materialized testing use disposable data with explicit delivery and replay. | Compare the actual page, order, count, continuation, denial and typed errors with independent expectations. Test the same contract through an authorized consumer after a change and withdrawal. |
+| 5. Upgrade and withdraw | Verify supported schema changes and explicit rejection of incompatible releases. Stop new reads, fence stale continuations and preserve replay, delete, identity and retention obligations. | Exercise concurrent updates, removal, restart and re-registration. No stale visibility, lost required changes, privilege carryover or implicit data deletion. |
+
+- [ ] Run the [external package procedure](../../../../docs/backend/module-backend-verification.md#external-contract-evidence)
+      and publish the fixture revision, dependency graph, changed files,
+      executed cases and failure results. Require **zero** handwritten
+      supplier-specific platform edits, private storage accesses, result
+      mismatches or unauthorized disclosures. Run **all** mandatory cases.
+- [ ] Document the supported release inputs and the author's registration,
+      query, upgrade and removal steps in the [source guide](module-source-integration.md).
+      Keep this open until the supplier can repeat the run.
+- [ ] Record the native result in [P3 and P8](../../../../docs/research/fluid-backend-architecture-unified-plan.md#order-and-dependencies).
+      A remote service needs an independently admitted operation and transport.
+      A WASM guest has no `platform.index` host call. A guest event, build
+      or registration test cannot qualify either profile.
+
+This fixture is a contract check. It creates no production copy, global
+query endpoint, parallel registry or requirement to install a supplier
+in the stock build. A missing platform capability needs its own owner
+decision before a supplier can depend on it.
+
 ### Search independence
 
 **Parallel release blocker for Search.** The [PostgreSQL engine](../../rustok-search/src/pg_engine.rs)
@@ -283,17 +472,17 @@ new Index projection.
 
 ### Plan selection and failure behavior
 
-The current [Direct executor](../src/application/query_graph.rs) enforces a
-deadline around one owner call. It has no runtime strategy selector. Once a
-second plan qualifies in isolation, implement the selection rules below in
-the following order.
+The [Direct executor](../src/application/query_graph.rs) currently has no
+runtime strategy selector. Introduce the first choice only for a second
+qualified plan. Use deterministic admission for each operation, request
+shape and provider generation. Compare costs off the serving path.
 
-| Boundary | Implementation change | Regression to keep |
+| Boundary | Required behavior | Regression |
 | --- | --- | --- |
-| Index application | Reuse the logical [registry](../src/application/registry.rs) and [query types](../src/domain/query.rs) for declared paths and field uses. Keep PostgreSQL aliases and replay readiness local to the materialized executor. | Direct works with zero registered materialized sources. Unknown or ambiguous paths fail before dispatch. |
-| Distribution | Bind the operation to the selected owner and only the alternatives proved for that deployment. Keep the owner port separate from the routed list. | A remote selection cannot silently acquire an embedded SQL adapter. An operation never calls itself through a provider. |
-| Host | Publish the selected list through the existing [catalog binding](../../../../apps/server/src/services/commerce_provider_runtime.rs). Reuse the [Index query port](../src/application/query_port.rs) only for an admitted materialized branch. | Native and GraphQL exercise the same binding. A missing binding or failed call cannot construct another provider. |
-| Operator | Report the operation, selected plan, bounded rejection reason and cost counters. Exclude raw filter values, credentials, actor IDs and cursor contents. | A rejected candidate explains why it was ineligible. Observability causes no extra root read. |
+| Index | Apply the [shared rules](#one-logical-plan) before comparing eligible strategies. | Unknown or ambiguous paths fail before dispatch. No replica prerequisite for Direct. |
+| Distribution | Bind published capabilities and keep the original owner port separate. | No recursion through the routed operation and no local substitute for a failed remote owner. |
+| Host | Publish one immutable [catalog binding](../../../../apps/server/src/services/commerce_provider_runtime.rs) for both clients. | Native and GraphQL preserve context, order and typed errors. A missing binding is an error. |
+| Operator | Report operation, plan, bounded rejection reason and cost counters. | No second root for telemetry. Exclude raw filters, credentials, IDs and cursors from metric labels. |
 
 **Per request**
 
@@ -317,7 +506,82 @@ the following order.
    Reauthorize each page and require restart on incompatibility. Stable ties
    alone cannot freeze changing data across requests.
 
+### Acceptance metrics
+
+**Baseline and target are different columns.** Values marked “measure” have
+no comparable deployment result yet. The figures below constrain the named
+experiment only. Capture results by operation, deployment and data size.
+
+| Evidence available | What it establishes | What remains to measure |
+| --- | --- | --- |
+| [M7 embedded sample](m7-product-storefront-parity-gate.md#embedded-latency-and-cancellation-profile) | Three products, 100 sequential observations. Product p95 1.723 ms. Extra comparison with enrichment p95 6.316 ms. | Full Direct and live SQL latency on the same representative data. The extra comparison is not a replacement endpoint. |
+| [M8 accepted stand](#m8-stand-acceptance) | 512 indexed products, 128 variants in the category batch, eight clients, 80 cursor journeys and 360 pages. Totals 61 and 77 in the two waves. [Recorded journey p95](#m8---commerce-scale-slice) 453 and 480 ms. | Per-request latency, live join performance, sustained capacity and write overhead. The separate 100,000-row storage benchmark measures a different workload. |
+| [M9 Pages](#first-candidate-public-pages-lookup) | 38 SQLite integration tests for owner behavior. | No new copy justified. Reopen only with a named operation and a measured need. |
+| [Materialized port](../src/infrastructure/postgres/query_port.rs) | Existing limits of 2,000 ms per page statement, 1,000 ms per count statement and 8 MiB of page data. | Check the tighter remaining deadline. These limits are neither targets for HTTP latency nor a combined time allowance. |
+
+#### Correctness and duplicated work
+
+| Indicator | Measurement | Required result |
+| --- | --- | --- |
+| Root dispatches | Count selected root invocations per request, separate from SQL statements and enrichment. | Exactly 1 after dispatch, including empty result, owner denial and timeout. 0 on pre-dispatch rejection. 0 retries through another root. |
+| Root plan builds | Count `SchemaRegistry::plan_query` calls per successful materialized root. Three call sites identified in source. Verify the baseline in M9.1. | 1 per materialized root after reuse, 0 on Direct. One extra preparation only for each distinct required probe. No rebuild for count or decode. |
+| Materialized reads | Trace the request's storage accesses, including readiness checks. | 0 Index storage accesses for Direct and the owner-only SQL comparison. Count background work separately. |
+| Completeness | Compare full typed output, eligible IDs, order, totals, facets when requested, errors and every page against an independent reference. | 0 mismatches, omissions, duplicates or hidden rows on equivalent snapshots. All mandatory cases executed. Inconclusive or skipped evidence blocks approval. |
+| Cross-owner calls | Record unique keys, approved chunk size, RPC calls and returned bytes per owner. | 0 per-row lookups. For one batch stage, at most `ceil(unique keys / chunk size)` initial calls per owner within the operation budget. Record any permitted retries separately. |
+| Delivery correctness | Match source identities at a fixed boundary with committed outcomes, including stale and duplicate handling. | 0 missing required identities after drain, 0 duplicate side effects, 0 premature acknowledgements. Do not require exactly one transport attempt. |
+| Retired work | Count rows, events and jobs for each explicitly retired optional target after the cutoff. | 0 new work for that target and 0 lost facts for every remaining consumer. |
+| Failure isolation | Inject cancellation, blocked SQL, stale cursor, revoked access and provider outage. Inspect pool reuse and recovery. | 0 partial successes, privilege leaks, leaked transaction settings or incompatible cursor acceptances. |
+
+#### Cost and operating limits
+
+Use the same interval, load, data distribution and success criteria on
+both sides. Report raw numerator and denominator with each ratio. A zero
+denominator yields “not applicable”, never a claimed improvement.
+
+| Indicator | Definition and units | Decision it informs |
+| --- | --- | --- |
+| Read latency and capacity | p50, p95, p99 in ms per request, successful requests/s, errors and timeouts / attempts. Include failed-request timing separately. | Can the candidate meet the caller deadline and target throughput without hiding failures? |
+| Planning cost | Time and allocations per preparation, then SQL execution, count, decoding and enrichment time separately. | Does plan reuse reduce work without shifting the cost elsewhere? |
+| Query work | SQL statements, scanned and returned rows, buffer hits and reads, temporary bytes, RPCs, response bytes and peak memory per run. | Does the join avoid fan-out, large sorts and extra round trips? |
+| Write latency | Command and transaction p50/p95/p99 in ms, commits/s, aborted attempts, retries and tenant lock wait p95/p99 in ms. | Does one hot tenant serialize unrelated product edits? Separate the lock wait from total latency. |
+| Capture amplification | Inserted cause, locale, variant, relation and graph rows by type / committed commands. Compare actual and expected distinct targets for each root event. | Which edits scale with all variants or retained deletions? Which writes are avoidable? |
+| Storage and delivery | WAL bytes / committed command on an isolated stand, table plus index growth in bytes, emitted events / commit and consumer retries / delivery. | What does continuous maintenance cost, including the idle-consumer case? |
+| Freshness | p95, p99 and maximum time from owner commit to verified visibility, oldest unprocessed age and outstanding identities per stream. | Is lag within the operation limit? Missing rows count as outstanding. A small lag sample cannot prove completeness. |
+| Recovery | Seconds from restart to verified catch-up, rows/s, replay failures and residual mismatches after reconciliation. | Can the deployment recover before its agreed deadline and re-admit safely? |
+
+For each proposed deployment, the operation owner fills in this record in
+the [progress log](#progress-log) **before** the run, then appends results.
+Record numeric limits in the listed units. An unset applicable limit,
+missing reference or incompatible scope keeps the candidate off traffic.
+
+| Decision field | Before the trial | After the trial |
+| --- | --- | --- |
+| Scope | Owner, revision, operation, profiles, allowed shapes, selected reference and required consistency | Actual versions, environment, run links, sample counts, exclusions and skipped cases |
+| Read budget | Maximum p95/p99 ms, minimum requests/s, error and timeout ceilings, SQL/RPC and memory limits | Reference and candidate values for each load level, plus each limit's pass or fail |
+| Write budget | Maximum p95/p99 ms, lock wait, WAL bytes/command, row growth and acceptable storage footprint | Per-command deltas and observed cost under contention and stalled delivery |
+| Freshness and recovery | Maximum lag, backlog age and catch-up seconds, required coverage | Worst observations, missing identities, replay and reactivation results |
+| Benefit and withdrawal | Primary metric, minimum worthwhile change, allowed regressions, owner and rollback triggers | Retain Direct, qualify another plan for the exact scope, or reject with a reason |
+
+For a lower-is-better metric, report `100 × (reference − candidate) / reference`.
+Reverse the subtraction for throughput. Also show absolute changes. Compare
+daily cost in the same unit, for example database CPU seconds saved on reads
+versus extra write, refresh and amortized rebuild CPU seconds at the observed
+read/write mix. Never add latency percentiles or mix CPU time with WAL bytes.
+A capability unavailable through Direct requires an independent correctness
+reference and absolute budgets. It cannot claim a speedup over Direct.
+
 ### Comparison protocol
+
+Use one row per operation and profile in the run report. Start with the
+following comparisons. Retain the raw results alongside the summary.
+
+| Step | Reference | Candidate | Primary indicator | Decision rule |
+| --- | --- | --- | --- | --- |
+| M9.1–2 | Existing ordinary and localized materialized queries | Prepared plan reused through decoding | Root plan builds and preparation time per request | Require one build, identical output and unchanged rejection behavior. Direct stays at zero builds. |
+| M9.3 | Product Direct with Channel context | Owner-only SQL in the same database | End-to-end p95 and database work per page | Keep Direct unless the join clears the agreed improvement threshold and every limit. |
+| M9.3 | [Independent same-variant reference](#one-product-one-matching-variant) | Live Product, Pricing and Inventory selection | Correct pages, total and sort keys, then latency and capacity | Reject a single wrong SKU match. Compare performance only for implementations with equivalent semantics. |
+| M9.4 | Current capture with a fixed delivery profile | Reduced optional work under the same profile | Rows and WAL bytes per commit, lock wait and command p99 | Preserve every required fact. Require safe recovery and a measured reduction in the selected cost. |
+| M9.5 | Best complete live selection or an independent reference | Bounded remote calls or a maintained copy | Calls, bytes, freshness, catch-up time and daily cost | Keep the simplest plan meeting the need. Decline unsupported shapes if none passes. |
 
 For each trial record the revision, operation, providers, database identity,
 PostgreSQL version, collation, dataset seed, cardinalities, fan-out, skew,
@@ -325,6 +589,20 @@ update load, concurrency, warmups and sample count. Run candidates separately
 against identical immutable fixtures or equivalent owner revisions. Repeat
 with concurrent changes as a separate test. Mark incomparable reads
 **inconclusive** and repeat with a controlled snapshot.
+
+For M9, start with one and eight clients on the same seeded catalog. Then
+repeat at representative sizes and concurrency for the intended deployment.
+Refresh PostgreSQL statistics after loading. Keep hardware, pool sizes and
+the request mix fixed. Separate cold starts from warm runs and alternate
+the order of candidates. Run at least three independent repetitions per
+profile. Set the sample count before testing, retain distributions per run
+and mark percentiles with insufficient samples inconclusive. Never average
+percentiles. Collect execution plans separately from timed requests.
+
+Reuse the host's [read budget and query metrics](../../../libs/rustok-telemetry/src/metrics.rs)
+where applicable. Use test counters for exact per-request assertions and
+stand reports for high-cardinality details. Keep query text, tenant IDs,
+product IDs and cursors out of metric labels.
 
 | Run | Purpose | Pass condition |
 | --- | --- | --- |
@@ -397,6 +675,14 @@ npm run verify:docs
 npm run verify:adrs
 node scripts/verify/verify-index-fba.mjs
 node scripts/verify/verify-index-query-contract.mjs
+node scripts/verify/index-storage-tooling.mjs contract
+node scripts/verify/verify-index-product-locale-refresh-ledger.mjs
+node scripts/verify/verify-index-product-variant-refresh-ledger.mjs
+node scripts/verify/verify-index-product-channel-relation-ledger.mjs
+node scripts/verify/verify-index-product-graph-projection-ledger.mjs
+node scripts/verify/verify-index-product-refresh-canonical-writer.mjs
+node scripts/verify/verify-index-product-refresh-relay-step.mjs
+node scripts/verify/verify-index-product-refresh-host-consumer.mjs
 node scripts/verify/verify-index-product-storefront-parity-gate.mjs
 node scripts/verify/verify-search-ui-boundary.mjs
 ```
@@ -407,7 +693,10 @@ architecture dependency guard when touching owner boundaries.
 ```bash
 cargo check --locked -p rustok-index
 cargo test --locked -p rustok-index --lib
+cargo test --locked -p rustok-index-ports --lib
+cargo test --locked -p rustok-index --test native_source_contract
 cargo test --locked -p rustok-product --lib
+cargo test --locked -p rustok-pricing --lib
 cargo test --locked -p rustok-channel --lib
 cargo test --locked -p rustok-distribution --features mod-product --lib storefront_direct
 cargo test --locked -p rustok-search --lib
@@ -417,13 +706,16 @@ python3 scripts/architecture_dependency_guard.py
 On disposable PostgreSQL, reproduce the [Direct reference profile](m7-product-storefront-parity-gate.md#repeatable-ci-reference-profile)
 and choose the relevant M8 run. Inspect the selected test names and counts,
 failures and skips in `target/verification/index-m8-*/`. The current runner
-covers the existing comparisons. Add the live SQL test in the implementation
-change before using these results to judge a join.
+covers the existing comparisons. `--acceptance` combines the commerce suite,
+cursor load and the 100k-row storage benchmark. Add named tests for plan
+counts, live owner joins and Product write profiles before reporting M9
+results. A passing M8 run alone leaves these checks open.
 
 ```bash
 bash scripts/verify/run-index-m8-evidence.sh
 bash scripts/verify/run-index-m8-evidence.sh --commerce-load
 bash scripts/verify/run-index-m8-evidence.sh --scale
+bash scripts/verify/run-index-m8-evidence.sh --acceptance
 ```
 
 ### Storage, replay and partition checks
@@ -792,12 +1084,12 @@ needed for Direct.
 
 ### M8 after acceptance — preserve combinations and test other strategies
 
-The [bounded stand acceptance](#m8-stand-acceptance) covers these comparisons
-without admitting another serving strategy. The broader checklist below retains
-the conditions for expanding coverage or qualifying a deployed strategy.
-Follow the [live join steps](#shared-postgresql-joins) before expanding stored relations.
+The [bounded stand acceptance](#m8-stand-acceptance) covers specific cases
+below. Each entry describes the full requirement and the evidence already
+available. Use the [delivery checklist](#query-graph-delivery) to schedule
+the remaining cases. None of these results authorizes serving traffic.
 
-- [ ] **Bind predicates to one child.** Extend [FilterExpr](../src/domain/query.rs)
+- **Bind predicates to one child.** Extend [FilterExpr](../src/domain/query.rs)
       with an explicit scoped existential over a declared many link. Preserve independent
       `And` semantics. Carry the child scope through validation, depth/node budgets,
       fingerprints, [reference evaluation](../src/application/reference.rs), SQL,
@@ -819,7 +1111,7 @@ Follow the [live join steps](#shared-postgresql-joins) before expanding stored r
       anywhere on a referenced chain excludes the root before page/count.
       Unreferenced links do not affect the result. Storefront stays Direct;
       the M7 Events gate was verified separately.
-- [ ] **Integrate locale and pagination.** Prove one identity per product across
+- **Integrate locale and pagination.** Prove one identity per product across
       translations and links, requested/fallback display versus any-locale title match,
       wildcard and collation equivalence, exact decimal/null order and stable ties.
       Ordinary aggregate queries now use scoped keyset continuation. PostgreSQL
@@ -846,7 +1138,7 @@ Follow the [live join steps](#shared-postgresql-joins) before expanding stored r
       runs the combined localized query through the composed query-only Product,
       Variant, and SalesChannel runtime before and after source refresh. It proves
       SKU-based scope/order mechanics, not effective price or storefront parity.
-- [ ] **Publish commerce inputs selectively.** Start from Product, Variant and
+- **Publish commerce inputs selectively.** Start from Product, Variant and
       Channel. Add effective display prices, sellable availability, category membership,
       brand or selected Flex attributes only as the operation needs them. Owners
       define region, currency, quantity, stock scope, availability and price validity
@@ -928,7 +1220,7 @@ Follow the [live join steps](#shared-postgresql-joins) before expanding stored r
       eligible SKUs. It refuses the frozen order at the exact exclusive
       price-list expiry, without needing a write. This does not authorize
       serving or publish contextual prices; a new request must re-resolve.
-- [ ] **Qualify SQL join for a shared database.** Use a concrete Product/Channel
+- **Qualify SQL join for a shared database.** Use a concrete Product/Channel
       selection as the first comparison if owner contracts expose all needed predicates.
       Distribution binds owner-published projections and parameter values. Prove a
       common read snapshot, matching database identity, linked admission, count and
@@ -940,7 +1232,7 @@ Follow the [live join steps](#shared-postgresql-joins) before expanding stored r
       in-flight page and total stay consistent; a new snapshot sees both
       changes. Product category/visibility preselection remains a separate
       owner read. Retain the simpler plan if measurements show no benefit.
-- [ ] **Qualify federation on independent stores.** Start with display-only tag
+- **Qualify federation on independent stores.** Start with display-only tag
       hydration for a fixed Product page. Batch by tenant, locale and IDs, deduplicate,
       preserve order and account for missing IDs. Bound chunks, concurrency, bytes,
       retries and the total deadline. Test partial failure and cancellation. Push
@@ -969,7 +1261,7 @@ Follow the [live join steps](#shared-postgresql-joins) before expanding stored r
       [two-database composition](#m8---commerce-scale-slice) covers both.
       Neither proves a distributed snapshot, live commerce transport or a
       serving route.
-- [ ] **Gate marketplace separately.** Require a named buyer operation and audience
+- **Gate marketplace separately.** Require a named buyer operation and audience
       contract. [Listing](../../rustok-marketplace-listing/src/service.rs) owns approval,
       terms and eligibility. Its [administrative API](../../rustok-marketplace-listing/src/graphql.rs)
       cannot establish public visibility. Require bounded bulk eligibility, distinct
@@ -995,10 +1287,13 @@ Follow the [live join steps](#shared-postgresql-joins) before expanding stored r
       subset or an empty page. Staged data does not establish Product buyer
       visibility on its own. Do not derive eligibility from the Product seller field.
 
-      See the [combined load profile](#m8---commerce-scale-slice) for the
-      bounded composition under concurrent readers.
+  See the [combined load profile](#m8---commerce-scale-slice) for the
+  bounded composition under concurrent readers.
 
-### M9 after acceptance — admit extensions by use case
+### Extension criteria
+
+Keep new enrollments on hold until the [M9 decisions](#query-graph-delivery)
+for the relevant operation are recorded. Pages already has a [decision](#first-candidate-public-pages-lookup).
 
 For each candidate record the consuming route, owner, root identity, linked predicates,
 required order, exactness, authority, permissible lag, observed bottleneck and cheapest
@@ -1675,10 +1970,16 @@ schemas only for a named consumer that needs them. The mounted storefront
 remains Direct; a non-Direct strategy would need its own parity, cost and
 recovery evidence under the accepted Query Graph ADR.
 
-### M9 - Content, Flex, and extension schemas
+### M9 - One logical plan, live joins and write cost
 
-Use [consumer-driven admission](#m9-after-acceptance--admit-extensions-by-use-case).
-Do not enroll modules just because they exist.
+Follow [M9.1 through M9.6](#query-graph-delivery) in dependency order.
+Close M9 with measurements for each applicable read and write path and a
+decision on the proposed scope. Keeping Direct and retaining required
+capture are valid outcomes. M10 and M11 require separate deployment evidence.
+
+Keep the [extension criteria](#extension-criteria)
+for Content, Flex and other owners. The Pages decision below closes one
+candidate only.
 
 #### First candidate: public Pages lookup
 
@@ -1740,6 +2041,15 @@ a consumer needs a materialized field.
 - [ ] Promote FBA only after compiled/live evidence.
 
 ## Progress log
+
+- 2026-12-13 — Added M9.6 for a separate native supplier and linked
+  M9.2 to the contract review. External execution, package installation
+  and public consumer compatibility remain open.
+- 2026-12-13 — Revised M9 at `0e96b056d176`. Added separate checks for
+  root dispatch and repeated planning, owner-only SQL comparisons, Product
+  write and lock costs, and safe retirement and resumption of optional work.
+  Preserved M8 stand results and the Pages decision. The [measurement record](#acceptance-metrics)
+  is ready for M9.1. No new benchmark ran or serving decision changed.
 
 - 2026-12-12 — Reordered M8 around a Direct baseline and a shared PostgreSQL
   comparison. Added the variant fixture, cost and withdrawal criteria and

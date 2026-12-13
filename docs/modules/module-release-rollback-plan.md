@@ -1787,19 +1787,23 @@ backend preflight.
   request and one bound receipt; role results are observations of that rollout,
   not independent releases. Remove the executable per-role `rustok-build`
   activation adapter and fail closed until the owner adapter is composed.
-- [x] Connect that installer boundary to the canonical owner admission resolver
-  and one desired/observed topology rollout with per-node, per-role convergence.
-  Implemented in `ModuleStaticDistributionRolloutService`.
-- [x] Implement the outside-candidate controller and role-aware node agent with
+- [x] Implement the canonical owner admission resolver and the desired/observed
+  topology rollout with per-node, per-role convergence in
+  `ModuleStaticDistributionRolloutService`. Installer persistence can bind,
+  submit and observe that exact rollout; its submit and observe helpers are not
+  wired into the stock CLI or HTTP host.
+- [ ] Wire the outside-candidate controller and native role agent with
   exact `(node, failure domain, role, bundle, candidate/predecessor digest)`
   assignments for automatic updates, candidate-only first-install assignments,
   same-agent lease replay after a lost response, expiry-only reassignment,
   immutable materialization, local journal, bounded commands, and no
-  build/migration/restore authority. Implemented in migration 35 and
-  `ModuleStaticDistributionRolloutService`.
-- [x] Define and publish the separately signed operations-tool release, bind
-  its exact package/component digests and external protocol revision into
-  installer/bootstrap and every affected owner preflight. Add
+  build/migration/restore authority. The owner-side assignment model exists in
+  migration 35 and `ModuleStaticDistributionRolloutService`; the shipped
+  artifact-node controller serves the dynamic assignment port, not the native
+  install hand-off. Keep stock apply fail-closed until trusted staging and
+  recovery evidence, native observations, and the installer host are connected.
+- [x] Define the separately signed operations-tool release and the owner-side
+  maintenance workflow. Add
   `operations_tool_maintenance` as an operation class in the same canonical
   `rustok-modules`
   operation ledger, fleet-level exclusion fence,
@@ -1814,6 +1818,9 @@ backend preflight.
   `module_operations_tool_maintenance_operations`, `module_operations_tool_assignments`).
   Fleet-level exclusion uses `ConflictKey::fleet_operations_tool()` in `ConflictFenceSet`.
   Verified by `crates/modules/rustok-modules/tests/operations_tool_tests.rs` (5 passed).
+- [ ] Verify the independently installed operations tools' exact
+  package/component digests and external protocol revision in the trusted
+  installer bootstrap path before accepting staging or recovery evidence.
 - [x] Add the trusted installer-selected `<instance-root>` and canonical
   relative `config`, `operations`, `releases`, `sources`, `storage`, `data`,
   `state`, `work`, `cache`, `logs`, and `run` layout. Implemented in

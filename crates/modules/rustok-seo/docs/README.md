@@ -2,7 +2,34 @@
 
 `rustok-seo` — optional module of the platform for headless SEO runtime and cross-cutting SEO control-plane. The module owns tenant-scoped SEO metadata, template-generated SEO, bulk remediation, redirects, sitemap/robots generation, diagnostics and storefront-facing `SeoPageContext`.
 
-Entity-specific SEO authoring does not live in `rustok-seo-admin`: pages, products, blog and forum embed SEO panels in their own module-owned admin and authoring surfaces via `rustok-seo-panel`.
+Pages, Product, Blog and Forum own the screens for editing an individual
+object's SEO. The shared SEO admin is the control plane. See the entity
+authoring contract and remaining editor cutover below.
+
+## Entity SEO authoring
+
+SEO supplies the reusable editor contract, fields, validation and storage for
+explicit SEO overrides. A record is scoped by tenant, target kind and target ID.
+Localized fields are scoped by locale within that record. The entity owner
+publishes the target by registering its
+`SeoTargetProvider`. It supplies identity, route, locale and safe base content
+for the shared resolver. The SEO section in that owner's editor exposes
+supported fields such as meta title and description, canonical URL, robots,
+Open Graph and structured data. SEO admin owns tenant defaults, templates,
+redirects, sitemaps, diagnostic tools and bulk remediation.
+
+The editor mounts the SEO section only for a supported and available target
+when SEO and the entity owner are enabled for that tenant and the caller has
+the required grants. Read access and update access are separate. When SEO is
+disabled, hide the section and stop its requests. Existing overrides stay
+stored, and users with access can see them again after re-enable. Ordinary
+editing and publishing continue through the entity owner. Base content,
+document titles and accessibility data remain available. Use the same public
+SEO contract from both clients. [Optional integration UI contract](../../../../docs/UI/module-package-architecture.md#optional-integrations-inside-module-editors)
+
+The shared Leptos component exists. Editor coverage, enablement checks and
+use of the same explicit-override contract in Next are tracked separately.
+[Owner editor cutover](./implementation-plan.md#owner-editor-cutover)
 
 ## Translation journal ordering
 
@@ -36,7 +63,7 @@ The purpose of the module is to give the platform a unified typed SEO runtime: o
 - REST control-plane parity endpoints for diagnostics/sitemaps/bulk jobs: `/api/seo/diagnostics`, `/api/seo/sitemaps/status`, `/api/seo/sitemaps/jobs`, `/api/seo/sitemaps/jobs/{job_id}`, `/api/seo/bulk/jobs`, `/api/seo/bulk/jobs/{job_id}`;
 - REST error envelope on control-plane endpoints is unified with GraphQL codes (`errors[].extensions.code`: `BAD_USER_INPUT`, `PERMISSION_DENIED`, `NOT_FOUND`, `INTERNAL_ERROR`) for deterministic client-side mapping;
 - shared capability registry via `rustok-seo-targets`;
-- support crates `rustok-seo-render` and `rustok-seo-panel`;
+- storefront rendering in `rustok-seo/storefront` and reusable authoring in `rustok-seo-panel`;
 - execution wave Phase D: typed SEO events/outbox/index seam, REST parity completion, admin/host integration parity, verification matrix and runbooks.
 
 ## Settings boundary
@@ -131,19 +158,23 @@ Readiness score is derived from the issue set. The summary also returns counts b
 
 ## Integration
 
-- `apps/storefront` consumes `SeoPageContext.route + document` via `rustok-seo-render` for SSR `<title>`, meta description, canonical, robots, hreflang, Open Graph, Twitter, verification tags, pagination links and JSON-LD.
+- `apps/storefront` renders `SeoPageContext.route + document` through `rustok-seo-storefront` for SSR `<title>`, meta description, canonical, robots, hreflang, Open Graph, Twitter, verification tags, pagination links and JSON-LD.
 - `apps/next-frontend` uses a shared runtime SEO adapter over the Next Metadata API: `SeoPageContext` arrives via REST primary + GraphQL selected-path transport, `robots.ts`/`sitemap.ts` read the runtime source, and host-local static metadata remains only as an emergency fallback path.
 - `rustok-pages/admin`, `rustok-product/admin`, `rustok-blog/admin` and `rustok-forum/admin` are the canonical owner surfaces for entity SEO authoring.
 - The host runtime must pass `ModuleRuntimeExtensions` with `SeoTargetRegistry` to all SEO entrypoints; a built-in registry is only acceptable in tests/helpers.
 
 ## Phase D roadmap (productionization)
 
-The current roadmap is captured in `docs/implementation-plan.md`: base batches `D1..D6` are closed, and `D7..D9` are grouped into larger Milestones `A..E`.
+The current roadmap is captured in `docs/implementation-plan.md`. The earlier
+Phase D checkpoints covered the shared runtime, widgets and operator surfaces.
+Current entity-editor parity and visibility gates are tracked in the owner editor cutover.
 
 - `D1` closed: contract freeze, compatibility policy (`v1 additive only`) and rollout flags.
 - `D2-D3`: typed SEO events, outbox emission/idempotency, SEO->index consumer seam — closed.
 - `D4-D5`: GraphQL/REST parity completion and migrations/backfill/replay policy — closed (including index tracking/replay endpoints `/api/seo/index/tracking`, `/api/seo/index/repair-replay`, GraphQL `seoIndexDeliveryStatus` + `runSeoIndexRepairReplay`).
-- `D6` closed: owner-side remediation widgets (`rustok-seo-panel`), shared widget state contract and host-locale wiring in `pages/product/blog/forum` + Next admin operator parity.
+- `D6` delivered the shared remediation widget and host-locale contract. Next
+  operator control-plane coverage and per-entity editor parity are separate
+  scopes. [Current editor evidence and remaining work](./implementation-plan.md#owner-editor-cutover)
 - `A-C` (D7): closed — runtime data plumbing, Next cutover, route ownership guardrails and cross-host fixture parity.
 - `D-E` (D8/D9): open only on live runtime/CI closeout; compile-free baseline expanded to semantic error parity, live evidence capture template, concrete live artifact templates, incident evidence template and owner closeout criteria.
 

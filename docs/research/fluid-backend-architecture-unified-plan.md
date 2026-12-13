@@ -8,45 +8,138 @@ status: verified
 ---
 # Unified Fluid Backend Architecture (FBA) Implementation Plan for RusTok
 
-This document is the **single current FBA implementation plan** for RusTok.
-It replaces scattered planning materials. Section 2.4 defines the active embedded-first execution focus; later extraction stages are gated future work, not an instruction to create remote services now.
+This is the **single current FBA implementation plan**. It sequences the
+[contract-first decision](../../DECISIONS/2026-12-13-contract-first-fluid-architecture.md) and the
+[architecture vision](../architecture/overview.md#contract-first-fluid-architecture).
+The [embedded-first focus](#24-active-embedded-first-foundation-plan-2026-h2)
+still governs deployment. Owner plans and the [readiness board](../modules/registry.md#ffafba-readiness-board-module-owned-ui)
+record delivery. The stages below coordinate work across them.
 
-Related concept document: [Fluid Backend Architecture for RusTok](./fluid-backend-architecture.md).
+## Contract-first delivery
 
-The [Fluid Frontend Architecture (FFA)](./fluid-frontend-architecture.md) and [Fluid Backend Architecture (FBA)](./fluid-backend-architecture.md) bundle gives RusTok module portability between embedded and headless/remote profiles without rewriting core logic.
+**Start with the consumer.** Name one operation, identify the person or
+service using it and record the current result, authority and recovery path.
+Establish the baseline for that boundary before changing dependencies.
+Complete one path through the real host before copying the pattern elsewhere.
+Use the [Distribution queue](../modules/module-presets-plan.md#89-distribution-owner-port-migration)
+for migration order and the [optional UI checks](../modules/module-presets-plan.md#810-optional-integrations-in-owner-editors)
+for affected surfaces. Neither depends on a new remote service or package catalog.
 
+### First command through the selected provider
 
-## 0) Visual Admin Context (UI parity)
+Digital Keys → Accounting is the embedded reference. The
+[consumer](../../crates/modules/rustok-digital-key/src/controllers/mod.rs)
+maps receipt and issue operations to [AccountingDocumentPostingPort](../../crates/modules/rustok-accounting/ports/src/lib.rs).
+[Distribution](../../crates/modules/rustok-distribution/src/lib.rs) binds the provider.
+[Accounting](../../crates/modules/rustok-accounting/src/services/journal.rs) applies the tenant rule
+and commits the journal and replay identity. This is one Accounting transaction.
+It makes no claim of atomicity with an earlier Digital Keys stock operation.
 
-Below are illustrations of two admin runtime variants that must preserve the same
-business semantics and navigation contract under FFA+FBA.
+On 2026-12-13 at `0e96b056d176` the following
+[embedded regressions](../../crates/modules/rustok-distribution/src/digital_key_accounting_tests.rs)
+passed (2 executed, 0 failed). They cover provider selection, authorization,
+missing rules, both stock operations and repeat delivery returning the original
+journal ID and initiator. The combined grid, external packages, PostgreSQL
+deployment and RPC require their own evidence.
 
-### Leptos variant (SSR-first)
+```bash
+cargo test --locked -p rustok-distribution --lib --no-default-features --features mod-digital_key,mod-accounting digital_key_accounting_tests
+```
 
-![Leptos Admin Dashboard](https://github.com/user-attachments/assets/leptos-admin-dashboard)
+The next open queue entry at this baseline is Product and Groups → Taxonomy.
+Trace both explicit and registered providers. Separate reads from calls using
+a caller's transaction. Test rollback, duplicate tag creation, locale fallback
+and scoped category selection before replacing a binding.
 
-*Description:* dark SSR-first admin dashboard with blocks `Total users / Content nodes / Orders / Revenue snapshot`,
-`Recent activity` block and `Enabled modules` widget. This is the reference for the Leptos-host profile
-(`apps/admin`) and module-owned UI route contract.
+### Order and dependencies
 
-### Next variant (headless/runtime parity)
+P0–P9 coordinate different owners. Stages A–C below describe the engineering
+work within each selected boundary. D–G are conditional extraction pilots.
+Apply security, data migration, compatibility, failure and recovery checks at
+every step. Existing bounded work can provide evidence for several rows.
 
-![Next Admin Dashboard](https://github.com/user-attachments/assets/next-admin-dashboard)
+| Step | Prerequisite and owner | Deliverable and exit condition |
+| --- | --- | --- |
+| P0 · Baseline (A) | Named owner and consumer | Complete the [evidence matrix](#baseline-matrix) for the chosen scope. Classify every dependency and record who owns each open change. |
+| P1 · Contracts (B) | P0, API, Core, FBA, Runtime and affected owners | Separate portable types from native execution only where required. Client builds exclude owner runtimes and drivers. Inspect actual feature graphs and test authority and error mapping. |
+| P2 · Reference operation (B/C) | P1, consumer, owner and Distribution | Reproduce the Accounting pilot above. For transport comparison use a currently supported [Product profile](../../crates/modules/rustok-product/docs/implementation-plan.md#fba-deployment-scope-review-2026-11-06). Record supported operations separately. |
+| P3 · Extensible capabilities (B/C) | P0–P2 for each required contribution | Prove typed registration, authorization, withdrawal and compatibility. Work through the matrix below, including contract design for [Index M9.6](../../crates/modules/rustok-index/docs/implementation-plan.md#public-index-and-query-graph-contracts). Record unavailable capabilities explicitly. |
+| P4 · Domain isolation | P0 inventory and accepted replacement contract | Use the [owner-port queue](../modules/module-presets-plan.md#89-distribution-owner-port-migration). Preserve shared transactions and SQL snapshot guarantees. Remove replaced calls and duplicate policy in each converted slice. |
+| P5 · Composition | P3 and P4 for the selected operation | Retain reviewed bindings and deterministic generation. Prove required, optional, disabled, missing, incompatible and ambiguous providers. Compare hand-edited files for a new provider. |
+| P6 · External lifecycle | P5 and an admitted package profile | [Modules](../modules/module-control-plane-consolidation-plan.md), build and verification workers, SDK and Sandbox prove installation, update, revocation, drain, data retention and restore for the profile. |
+| P7 · Client integration | P5 and the relevant P6 surface | [FFA and client owners](../UI/module-package-architecture.md) prove mounted routes, actions, denial and locale parity for supported hosts. Display selected and observed topology separately. |
+| P8 · Independent package | Required P3–P7 cases for one named profile | Build from a separate repository using released or pinned public inputs. Use [the external procedure](../backend/module-backend-verification.md#external-contract-evidence) to close M9.6 for Index or the corresponding owner case. No inherited claims across profiles. |
+| P9 · Package catalog | P8, Modules and operators | Verify immutable publisher and release lineage, dependency resolution, selective download, update, trust withdrawal, recovery and bounded catalog costs. Retain only selected dependencies in the runtime. |
 
-*Description:* Next-host variant with the same semantic set: metric dashboard, activity,
-operator actions and modular navigation. This is the reference for `apps/next-admin`, which must
-maintain parity with the Leptos variant in data, roles and scenarios.
+### Baseline matrix
 
-> Note: visual style may differ, but the FFA+FBA contract requires stability
-> of domain scenarios, access rights, route/query semantics and backend orchestration behavior.
+**Partial baseline, 2026-12-13, `0e96b056d176`.** The command
+`python3 scripts/architecture_dependency_guard.py --fba-inventory` reported
+59 local owners, 65 direct runtime-package edges and 27 consumers. Review
+each edge under the actual build features. Counts alone cannot establish
+runtime calls, private SQL, RPC behavior or a defect. New runtime checks
+here cover the two Accounting cases and [native Index tests](../../crates/modules/rustok-index/docs/implementation-plan.md#public-index-and-query-graph-contracts).
+Other entries below describe source inspection and pending checks.
 
----
+| Requirement and owner | Existing evidence | Gap and next observable check |
+| --- | --- | --- |
+| Shared context, types and hosting | [API features](../../crates/libs/rustok-api/Cargo.toml), [native runtime](../../crates/libs/rustok-api/src/runtime.rs), [Core](../../crates/libs/rustok-core/src/module.rs), [FBA descriptors](../../crates/libs/rustok-fba/src/lib.rs), [Runtime](../../crates/libs/rustok-runtime/README.md) | Check the default and runtime graphs separately. Trace native `tenant_modules` locking and the settings writer before moving executable SQL. Verify an operation racing a tenant disable still obeys its transaction fence. |
+| Public owner ports and composition | [Accounting](#first-command-through-the-selected-provider), [Distribution generation](../../crates/modules/rustok-distribution/src/generation.rs), [provider bindings](../../crates/modules/rustok-distribution/src/lib.rs) | Compare generated selection with actual registration and invocation. Review AI, Taxonomy, Product, Channel, Inventory, Pricing, Marketplace, localized Index and static write admission in the existing queue. Retain build identity and explicit providers. |
+| Auth, Tenant, RBAC and Modules | [Built-ins](../../crates/libs/rustok-api/src/permissions.rs), [artifact admission](../../crates/libs/rustok-api/src/artifact_permissions.rs), [RBAC catalog](../../crates/modules/rustok-rbac/src/artifact_permission_catalog.rs) | Distinguish registered resources from effective grants. Test namespace collision, default denial, cross-tenant access, policy epoch change, revoke during use and rollback without resurrecting permissions. |
+| Events, Outbox and Iggy | [Typed contracts](../../crates/libs/rustok-events/src/contract.rs), [delivery profiles](../../crates/modules/rustok-events-module/src/profile.rs), [guest publication](../../crates/modules/rustok-modules/src/capability_events.rs) | A guest event uses the existing envelope. Independently registering a typed family needs an owner design preserving schema digests, wire IDs, validation, retry, poison handling and replay. Verify both supported delivery profiles and separate publication from completion. |
+| Search | [Source registration](../../crates/libs/rustok-core/src/search_projection.rs), [trusted ports](../../crates/modules/rustok-search/src/ports.rs), [Search plan](../../crates/modules/rustok-search/docs/implementation-plan.md) | Native registration includes database-aware wiring. Define the portable subset only for a real consumer. Test audience, channel, withdrawal and publication freshness through the public path. Raw admin ports cannot serve it. |
+| Index | [Native source contract](../../crates/modules/rustok-index/ports/README.md), [fixture](../../crates/modules/rustok-index/tests/native_source_contract.rs) | Prove a separate supplier can both publish and consume an admitted operation without private dependencies. Test a shared SQL snapshot separately from independent stores. |
+| Cache and Storage | [Cache backend](../../crates/modules/rustok-cache/ports/src/lib.rs), [object storage](../../crates/utils/rustok-storage/README.md) | Test generation changes during a load, backend loss and unsupported CAS. Verify owner key isolation and restore. No privileged storage client in a guest. |
+| Package trust and execution | [Modules](../../crates/modules/rustok-modules/src/trust.rs), [verification worker](../../crates/workers/rustok-verification-worker/src/lib.rs), [WIT](../../crates/utils/rustok-module-sdk/wit/module-runtime.wit), [host routes](../../apps/server/src/services/artifact_runtime.rs) | Trace the exact artifact digest from verification to serving. Reject tampering, unsupported imports, stale grants and resource overruns. Verify revoked work cannot restart under the wrong tenant. |
+| Identity and recovery | [Migrations](../../crates/utils/rustok-migrations/README.md), [data restore](../../DECISIONS/2026-07-22-artifact-data-snapshot-restore.md), [physical identity](../../DECISIONS/2026-12-08-module-physical-object-identity.md) | Exercise ordered migration and safe refusal. Restore a compatible owner namespace and revision, reject a same-slug replacement and prove object, policy and event continuity. |
+| Settings, localization, jobs and clients | [Settings](../architecture/settings.md), [i18n](../architecture/i18n.md), [artifact contributions](../../crates/modules/rustok-modules/src/artifact.rs), [host and package rules](../UI/module-package-architecture.md) | Identify which profiles support each contribution. Prove job registration, lease loss and drain where claimed. Trace an API action through its mounted UI, localize UI and domain content separately, remove the action after revocation. |
+
+### Baseline verification gaps
+
+The following checks also failed on the unmodified `0e96b056d176` snapshot.
+They identify discrepancies to resolve before claiming conformance in the
+affected scope. A textual check failure alone does not establish incorrect
+runtime behavior.
+
+| Check | Observation | Owner action before acceptance |
+| --- | --- | --- |
+| `npm run verify:manifest` | [Host inventory](../../xtask/src/root_commands.rs) omits [the Marketplace build](../../modules.marketplace.toml). [Admin](../../apps/admin/Cargo.toml) includes `rustok-marketplace-listing-admin` and its [owner manifest](../../crates/modules/rustok-marketplace-listing/rustok-module.toml) declares it. | Reconcile the validation inventory with shipped profiles. Verify omitted and selected builds separately without making Marketplace a default. |
+| [Blog FBA](../../scripts/verify/verify-blog-fba.mjs) | Comments lists `set_thread_status`. The Blog consumer lists a smaller operation set. | Establish what Blog actually calls, check the published subset and require evidence for every claimed operation. Do not grant an unused operation just to match lists. |
+| [API surface](../../scripts/verify/verify-api-surface-contract.mjs) | The [shipping mapper](../../crates/modules/rustok-commerce/src/controllers/admin/shipping.rs) carries retryability in several branches. The check expects one occurrence. | Exercise each owner error through the HTTP mapper and reconcile the check with the observable retry policy. |
+| [Frontend host FFA](../../scripts/verify/verify-frontend-host-ffa-contract.mjs) | The enabled-module sidebar expression and storefront `build_header_links` markers are absent. | Verify actual navigation, enablement, locale links and changes after revocation on the mounted clients. Reconcile the checks with the proven paths. |
+
+### Acceptance scenarios
+
+These checks are open until a linked result covers the exact scope. One
+profile may satisfy several checks. Unsupported required cases block that claim.
+
+| Scenario | Evidence required |
+| --- | --- |
+| 1. Previously unknown package | Use the [external fixture procedure](../backend/module-backend-verification.md#external-contract-evidence). Zero manual edits to universal source code and zero undeclared grants. |
+| 2. New provider for an existing slot | Resolve one compatible implementation according to declared cardinality. Refuse ambiguity, a cycle and an incompatible dependency before serving. |
+| 3. Events delivery | Run equivalent owner mutations under Outbox and Iggy. No publisher source changes, lost committed facts or duplicate effects after crash and redelivery. A future backend must pass the same cases. |
+| 4. Cache backend | Compare supported operations after a controlled change. Reject unsupported distributed guarantees, stale writes and leaked leases. |
+| 5. Independent provider | Compare a declared embedded and remote operation through its real consumer. Include timeout after commit, replay, cancellation and loss of provider. Zero hidden local substitutions. |
+| 6. Independent UI | Check a supported admin or storefront client for route, action, locale, denial and error parity. Verify a headless client independently of backend placement. |
+| 7. Upgrade | Compare previous and candidate contracts, migrations and retained records. Reject incompatible consumers before activation and verify rollback or explicit refusal. |
+| 8. Live withdrawal | Revoke a grant and disable one owner during a call, job and subscription. Verify new calls fail or omit optional data, in-flight work follows policy and pending obligations drain safely. |
+| 9. Recovery | Restore a consistent owner, object, configuration, artifact and event boundary. Measure data loss and recovery time against agreed limits. Reconcile derived state before serving it. |
+| 10. Catalog scale | Increase published package count with fixed installed closure. Measure artifact downloads, binary bytes, registry entries, startup memory and query latency. Require bounded pagination and zero growth of the loaded provider set. |
+
+Before a trial, name the operation, exact selected builds, data size, trust
+boundary, expected semantics, recovery and resource budgets. Record actual
+sample counts, errors, p95/p99, calls, bytes and peak memory where relevant,
+and compare embedded overhead against the existing direct call. Include
+failed, skipped and unsupported cases and a rollback owner. Do not invent
+thresholds after observing results.
 
 ## 1) Purpose and Boundaries
 
 ## 1.1 Purpose
 
-Move individual module boundaries into a remote execution profile (e.g., gRPC/async worker) **without rewriting domain/application logic**.
+Make each real owner boundary usable through its published contract in
+the modular monolith. Qualify independent execution only for named profiles
+with an operational need.
 
 ## 1.2 FBA Architectural Invariant
 
@@ -68,14 +161,14 @@ published contracts in its nested `ports/` package and implementation in the roo
 
 - "Each crate = a microservice".
 - Duplicating business logic across transport handlers.
-- Direct access to foreign tables after port formalization.
+- Consumer access to another owner's private tables, including in a shared database.
 - Premature migration to service-owned DB before ports/events/observability are mature.
 
 ---
 
 ## 2) Stage Structure and Execution Gates
 
-1. **Stage A — Module Audit and Readiness**
+1. **Stage A — Scope and evidence**
 2. **Stage B — Basic FBA Contracts (Before Transport)**
 3. **Stage C — Event Discipline and Contract Testing**
 4. **Stage D — Pilot 1 (async/read-boundary)**
@@ -135,16 +228,18 @@ implementation and do not establish that the proposed isolated services exist. `
 Media loopback transport conformance is accepted; an actual process split still
 requires isolated-runtime evidence.
 
-`rustok-search` owns the `SearchEngine` connector abstraction. PostgreSQL,
-Meilisearch, Typesense, and Algolia connectors are internal adapters selected
-by the search service; storefront/admin consumers call only
-`SearchQueryPort` and `SearchSuggestionPort`.
+[Search](../../crates/modules/rustok-search/src/ports.rs) owns engine selection.
+`SearchQueryPort` and `SearchSuggestionPort` are trusted raw interfaces.
+A storefront must use `execute_audience_eligible_search` and
+`SearchSuggestionService::storefront_suggestions` with the resolved channel
+and audience. Qualify those paths separately from administrative queries.
+Use native source registration and publication checks as examples. A
+portable independent Search provider still needs its own contract and tests.
 
-The former Index v1 document-ingestion/read-model boundary was removed
-completely. The replacement `rustok-index` is a generic cross-module relational
-Index Engine whose query/rebuild contracts remain `in_progress`; Search integration
-and any remote ingestion split are deferred until the replacement contracts have
-compiled and live replay, lag, rebuild, and recovery evidence.
+Search refresh remains on Events. The [Index delivery plan](../../crates/modules/rustok-index/docs/implementation-plan.md#query-graph-delivery)
+owns structured planning, the Direct serving baseline and evidence for
+materialized reads. Removing [obsolete Search SQL](../../crates/modules/rustok-search/docs/implementation-plan.md#catalog-search-without-retired-index-tables)
+does not depend on extraction or on a new Index projection.
 
 The extraction order is:
 
@@ -162,11 +257,11 @@ is promoted to a remote deployment class by this plan.
 
 ### Extraction execution status
 
-Product has a standalone host for catalog projections and SKU identity. Commands stay
-embedded and additional read capabilities remain open. Media has metadata/control and
-public-image descriptor adapters plus a narrow Profiles consumer selector, but no
-standalone `rustok-media-service` package or whole-module runtime selector. The
-[owner plans](../modules/registry.md) record actual coverage and open evidence.
+Product offers separately selected catalog read and command profiles.
+See the [Product owner plan](../../crates/modules/rustok-product/docs/implementation-plan.md)
+for operations, consumer coverage and storage constraints. Media has bounded
+metadata/control and image descriptor adapters. The [owner plans](../modules/registry.md)
+record actual coverage and open evidence.
 The July 16 Media/Search ADR remains a proposal, not an accepted completion record.
 
 The deployment default remains the modular monolith. Media now has its bounded
@@ -176,10 +271,11 @@ evidence.
 
 Resume only after the platform baseline has explicit evidence for the affected
 scope: reproducible targeted compilation/tests, a resolved `Cargo.lock`
-baseline, owner API contracts with typed error behavior, and no known
-cross-module database/service access on the paths being changed.
+baseline, owner API contracts with typed error behavior, and no unapproved access
+to another owner's data or implementation on the paths being changed.
 
-When the freeze is lifted, implement and verify the following order:
+For a pilot admitted by the [re-entry gate](#completion-and-re-entry-gate),
+use the following order.
 
 1. Re-audit `rustok-fba` and `rustok-runtime`; add a shared transport or
    conformance primitive only after two real module consumers demonstrate the
@@ -190,20 +286,17 @@ When the freeze is lifted, implement and verify the following order:
 3. Implement the internal Search connector writer and owner ingestion/control
    contract for schema synchronization, document upsert/delete, rebuild, and
    health. Connectors remain private to `rustok-search`.
-4. Remove Search query-time SQL access to the removed Index v1 projection
-   tables. Populate the needed category and facet fields in Search-owned
-   projections during ingestion. Do not depend on removed Index v1 ports;
-   reconnect only through replacement Index Engine contracts after the first
-   vertical slice.
+4. Check the [independent Search migration](../../crates/modules/rustok-search/docs/implementation-plan.md#catalog-search-without-retired-index-tables)
+   before qualifying a service. Preserve owner-published category and facet
+   facts through Search ingestion. No replacement Index dependency is required.
 5. Media loopback gRPC conformance is complete. Add isolated database/storage
    evidence for Media, then add the isolated Search query-service profile.
-6. Promote no readiness status without compiled and live evidence for tenant,
-   authorization, retry/restart, health/metrics, degraded behavior, and
-   rollback/recovery.
+6. Require compiled and live evidence for deployment, including authorization,
+   retry, restart, observability and recovery.
 
-Yes, there is a single standard. For each new FBA increment the same
-artifact structure is mandatory; absence of any item below is considered a gap and does not allow
-status above `in_progress`:
+For each provider or consumer increment record the applicable evidence below.
+The [readiness rules](../backend/module-backend-verification.md#fba-evidence)
+determine what a status can establish.
 
 1. **Local source of truth:** `crates/modules/<module>/docs/implementation-plan.md` contains
    `## FFA/FBA status`, current role (`provider`, `consumer`, `orchestrator`, `support`)
@@ -218,8 +311,9 @@ status above `in_progress`:
    crates. Host composition uses published contracts without taking domain ownership.
 5. **Verification location:** alongside machine-readable metadata there is an anti-drift/fallback gate
    (`scripts/verify/*` or module-local verifier), and the local plan lists command/evidence.
-6. **Evidence packet:** for Wave/pilot rollout there are actual or explicitly marked
-   synthetic before/after snapshots, smoke outcomes, metrics/traces and keep/rollback decision.
+6. **Evidence packet:** retain executed before/after results, smoke outcomes,
+   metrics, traces and the rollout or withdrawal decision. Label synthetic
+   fixtures separately. They cannot establish deployed behavior.
 7. **Docs sync:** if FBA status, provider/consumer metadata, ports/events, routing,
    tenancy, UI contract or observability changes, local docs, central board
    and this unified plan are updated simultaneously if the standard itself changes.
@@ -345,7 +439,7 @@ requires independent compile and operation evidence. Add source for implemented 
 1. Run `python scripts/architecture_dependency_guard.py --fba-inventory` to locate
    direct runtime-package edges. Inventory real consumers, foreign SQL and native
    shared transactions in each owner plan. A dependency edge is a review candidate.
-   Separate neutral shared facilities, such as the outbox producer contract, from
+   Separate neutral shared facilities, such as the transactional Events writer, from
    independently deployed owner runtimes.
 2. Publish narrow owner ports and move consumers to explicit host bindings. Preserve
    deployed wire identities and eliminate duplicate authoritative data. Use the same
@@ -458,33 +552,38 @@ following are true:
    profile can be compared; and
 5. the work is explicitly scheduled as a platform priority.
 
-Until then, `boundary_ready` means a well-defined and evidenced embedded
-boundary. It does not mean that the module should be deployed as a separate
-service.
+The [current evidence policy](../backend/module-backend-verification.md#fba-evidence)
+permits static `boundary_ready` evidence. Re-entry requires executed
+embedded cases in addition to any status recorded in the registry.
 
 ---
 
-## 3) Stage A — Audit and Readiness Matrix
+## 3) Stage A — Scope and evidence
 
-## 3.1 Mandatory Artifacts
+### 3.1 Required record
 
-- `Module Inventory Table` (for each target module):
-  - slug, owner, owned storage, public use-cases;
-  - incoming/outgoing events;
-  - dependencies (Cargo + modules graph);
-  - role: orchestrator/facade, write-model owner, read-model provider, support service.
-- `Coupling Debt Register`:
-  - direct calls to neighboring domains;
-  - direct SQL to foreign tables;
-  - missing idempotency/deadline;
-  - event gaps (no outbox/versioning/replay policy).
-- `Readiness Matrix`: High / Medium / Low.
+Extend the [baseline matrix](#baseline-matrix) with links to the existing
+owner records. For each operation record the following details.
 
-## 3.2 Stage A Exit Criteria
+| Record | Content |
+| --- | --- |
+| Boundary | Requirement, owner, consumers, published contract, private implementation, incoming and outgoing dependencies, version and profile. |
+| Trace | Source path and revision, feature graph, actual binding, invocation, writes, migrations, event and job effects, UI and operator surfaces. |
+| Risks | Foreign runtime dependencies, private data access, manual domain branches, shared transactions, security, consistency, recovery and unsupported external contributions. |
+| Proof | Embedded, remote and third-party evidence separately, with executed commands, results, skips and evidence links. |
+| Change | Specific gap, required change, prerequisite, responsible owner, acceptance test and withdrawal plan. |
 
-- All modules in the target scope have a filled inventory row.
-- For each Medium/Low module a remediation backlog is recorded.
-- For each remote candidate there is an ADR draft with risks and rollback approach.
+Classify each finding as **verified for this scope**, **implemented but
+unverified**, **partial**, **documented only**, **inconsistent** or
+**not applicable** with a reason. These are review findings. Preserve
+existing FBA/FFA status values. Do not start a separate audit ledger.
+
+### 3.2 Stage A exit
+
+Every requirement in scope has a traceable record, a disposition and a
+measurable acceptance condition. Missing proof stays open. Identify each
+manual platform edit an independent author would need. Defer broad moves
+until ownership, dependency order and preserved guarantees are explicit.
 
 ---
 
@@ -492,19 +591,12 @@ service.
 
 ## 4.1 Unified `PortContext`
 
-The initial shared implementation lives in `rustok-api::ports` and intentionally remains transport-agnostic: it is a contract primitive for ports/adapters, not a domain service.
-
-Mandatory fields:
-
-- tenant;
-- actor/service identity;
-- claims/role;
-- channel + locale;
-- correlation/causation + trace context;
-- idempotency key (write);
-- deadline/timeout/cancellation.
-
-Rule: passed as an explicit parameter of each port.
+Use [PortContext and PortCallPolicy](../../crates/libs/rustok-api/src/ports.rs)
+at the trusted boundary. Record which dimensions the operation requires.
+Validate tenant, authenticated actor or service, authorization and effective
+locale. Check channel, correlation, causation, trace, deadline and write
+idempotency where applicable. Preserve optionality in the actual type.
+Prove cancellation and deadline enforcement in the adapter and provider.
 
 ## 4.2 Unified Error Model
 
@@ -512,17 +604,16 @@ A single set of domain errors (validation/not_found/conflict/forbidden/unavailab
 
 ## 4.3 Port Layer
 
-Minimum target set of ports:
-
-- `ProductPort`, `PricingPort`, `InventoryPort`, `CartPort`,
-- `OrderPort`, `PaymentPort`, `FulfillmentPort`, `TaxPort`.
-
-Requirement: in-process impl first, then remote adapters.
+Name actual operations and callers, starting with the owner package. Reuse
+its typed interface and exercise embedded behavior first. Publish a missing
+operation only for a real consumer. Adapt the transport once qualified.
 
 ## 4.4 Data Ownership Policy
 
-- A module reads/writes only its own storage.
-- Cross-module data access — only via port/snapshot DTO/read model.
+The data owner controls storage. Use an owner port, an explicitly published
+read projection or a justified derived model. Preserve the [Index shared
+snapshot contract](../../DECISIONS/2026-11-08-distribution-index-owner-read-contracts.md)
+where applicable. Never infer distributed consistency from a common type.
 
 ## 4.5 Stage B Exit Criteria
 
@@ -532,19 +623,22 @@ Requirement: in-process impl first, then remote adapters.
 
 ---
 
-## 5) Stage C — Events, Outbox and Contract Testing
+## 5) Stage C — Events and Contract Testing
 
 ## 5.1 Event Vocabulary
 
-For critical domains define a versioned vocabulary (e.g.: `ProductPublished`, `PriceChanged`, `InventoryReserved`, `OrderPlaced`, `PaymentAuthorized`).
+Name the committed owner fact and its asynchronous consumer. Preserve
+identity, tenant, aggregate, schema, causation, compatibility and
+idempotency. Omit events for local work without a delivery obligation.
 
-Each event must have: tenant, aggregate id, schema version, correlation/causation, idempotency semantics.
+## 5.2 Delivery
 
-## 5.2 Outbox Discipline
-
-- Write domain state + outbox in one transaction.
-- Publish via worker/dispatcher.
-- Consumers are idempotent + replay-safe + tolerant to out-of-order.
+Use the injected [Events writer](../architecture/event-flow-contract.md)
+in the owner transaction. Exercise the selected profile and its recovery.
+New `outbox` publications use `sys_events`. New `iggy` publications use the
+PostgreSQL transactional journal without an Outbox source row.
+`outbox_iggy` is retained for transition and drain. Verify consumer effects
+separately from publication and never fall back silently.
 
 ## 5.3 Contract Tests
 
@@ -560,7 +654,7 @@ attestation and source-only checks do not certify the current revision.
 
 ## 5.4 Stage C Exit Criteria
 
-- Outbox is enabled for all write owners in the pilot scope.
+- Each required effect has atomic capture and verified delivery under the claimed profile.
 - Contract tests exist for all ports in the pilot scope.
 - There are replay/idempotency/out-of-order scenarios in tests.
 
@@ -651,7 +745,7 @@ dependencies and transaction boundaries:
 
 1. Stable transport-agnostic port + contract tests (in-process/remote).
 2. Full `PortContext` on all commands/queries.
-3. Outbox + versioned events + replay/idempotency policy.
+3. Required Events contracts, atomic capture, delivery, replay and idempotency, or a documented absence of asynchronous effects.
 4. No foreign-table access outside owner boundary.
 5. Write methods have idempotency key and deadline semantics.
 6. Health/readiness/metrics/tracing parity between profiles.
@@ -659,17 +753,12 @@ dependencies and transaction boundaries:
 
 ---
 
-## 11) Illustrative Rollout Template
+## 11) Rollout
 
-These are relative planning periods, not calendar commitments or authorization to end
-the embedded-first focus. A named owner plan and ADR must schedule each remote increment.
-
-- **Period 1:** Stages A+B.
-- **Period 2:** Stage C + Pilot 1.
-- **Period 3:** Pilot 2.
-- **Period 4:** Pilot 3 + decisions on selective storage evolution.
-
-If the selected stage Exit Criteria are not met, its dependent step does not start.
+Use the [delivery order](#order-and-dependencies). Schedule a remote
+increment only under the [re-entry gate](#completion-and-re-entry-gate).
+A failed prerequisite blocks the dependent scope. Record the decision
+and withdrawal procedure in the owning plan.
 
 ---
 

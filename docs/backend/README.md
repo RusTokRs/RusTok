@@ -12,13 +12,16 @@ Read these documents before writing or refactoring module backend code:
 - [Backend Module Verification](./module-backend-verification.md) - fast guardrails and
   targeted verification commands.
 
-The short rule is: module domain logic belongs to the module, host wiring belongs to
-`apps/server`, stable cross-boundary contracts belong to foundation crates, and new backend
-work must use the explicit Axum runtime contracts.
+Start with [the operation and its audience](./module-backend-architecture.md#publishing-a-contract).
+The owner publishes domain contracts and owns implementation. Foundation
+crates supply shared primitives. The host wires selected implementations.
+[External contract evidence](./module-backend-verification.md#external-contract-evidence)
+is scoped to the tested profile.
 
 The physical shape is also fixed:
 
 - module domain/application code lives in `crates/modules/rustok-<module>/src`;
+- published owner ports and optional gRPC adapters live in the nested `ports/` package;
 - module evidence and generated/public contract artifacts live in `contracts/`;
 - module-local plans and readiness evidence live in `docs/`;
 - optional UI adapters live in `admin/` and `storefront/`;
@@ -26,7 +29,7 @@ The physical shape is also fixed:
 - `apps/server` mounts routes and composes runtime state, but does not own module business
   rules or CLI providers.
 
-Use the foundation crates by boundary: `rustok-api` for stable contracts,
+Use the foundation crates by boundary: `rustok-api` for shared port primitives,
 `rustok-runtime` for executable runtime helpers, `rustok-web` for Axum boundary mapping,
 `rustok-fba` for backend provider/consumer metadata and `rustok-cli-core` for command
 provider contracts.

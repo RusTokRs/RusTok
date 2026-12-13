@@ -2,11 +2,11 @@
 
 # <img src="assets/rustok-logo-512x512.png" width="72" align="center" /> RusTok
 
-**High-Performance Event-Driven Platform Built in Rust & Tokio**
+**Contract-First Fluid Architecture · Rust & Tokio**
 
-**Project status:** RusTok is under active development and provides a production-grade architectural foundation for building any data-driven applications, enterprise backends, and AI-native systems.
-
-*AI-Native · Modular Monolith → Microservices · Enterprise-Grade · Rust & Tokio · One Binary*
+RusToK is under active development. Start with the [architecture overview](docs/architecture/overview.md),
+[delivery plan](docs/research/fluid-backend-architecture-unified-plan.md#contract-first-delivery)
+and [module author guide](docs/modules/module-authoring.md#select-an-extension-profile).
 
 [![CI](https://github.com/RustokCMS/RusToK/actions/workflows/ci.yml/badge.svg)](https://github.com/RustokCMS/RusToK/actions/workflows/ci.yml)
 [![License: BUSL-1.1](https://img.shields.io/badge/License-BUSL--1.1-blue.svg)](LICENSE)
@@ -43,9 +43,10 @@
 
 ## Executive Overview
 
-**RusTok** is a next-generation, high-performance platform designed to eliminate the dilemma between rigid monoliths and overly complex microservice architectures. Built from the ground up on **Rust** and **Tokio**, RusTok combines compile-time type safety with a fluid, topology-agnostic runtime model.
-
-RusTok runs as an **in-process modular monolith by default**. Its owner boundaries let deployments move selected capabilities to remote providers or event-driven workers as their adapters, composition, and operational evidence become available.
+RusToK runs as a **modular monolith by default**. Modules own their data and
+publish the operations other modules may use. A deployment can select an
+independent provider for a supported operation. The contract preserves
+the business rules and defines how callers handle failure.
 
 ![RusTok Platform Overview](assets/rustok-platform-overview.png)
 
@@ -131,42 +132,40 @@ For domain-specific verticals, RusTok provides pre-packaged module ecosystems:
 ## Technical Pillars & Core Architecture
 
 ### 1. Fluid Backend Architecture (FBA)
-Fluid Backend Architecture decouples domain service logic from transport boundaries:
 
-- **Embedded Modular Monolith (Default)**: RusTok executes as a single binary by default. Module service calls execute in-process without network hops or remote serialization. FBA portability and remote readiness apply to explicitly implemented capability profiles; see the [backend contract](docs/backend/module-backend-architecture.md#fba-contracts).
-- **Targeted Remote Service Profiles**: A remote profile covers the operations its provider, host and consumers actually support and verify. Product currently has a gRPC profile for catalog projections and SKU identity. Product commands stay local. A configured remote authority never silently falls back to the local provider.
+Use direct Rust calls for embedded operations. Select a remote adapter
+only for a [verified capability](docs/backend/module-backend-architecture.md#scope-of-a-deployment-claim).
+A failed remote call cannot silently switch to a local authority.
+[Digital Keys and Accounting](docs/research/fluid-backend-architecture-unified-plan.md#first-command-through-the-selected-provider)
+show how one module requests an operation and another owns the transaction.
 
 ### 2. Fluid Frontend Architecture (FFA)
-FFA provides a framework-agnostic UI architecture that eliminates frontend fragmentation and protects application code from UI framework lock-in:
-- **Framework-Agnostic UI Contracts (`rustok-ui-core`, `rustok-ui-i18n`)**: State machines, view-models, input validation, and i18n catalogs are written in pure Rust without UI framework dependencies (zero `leptos::*` or `dioxus::*` imports in core logic).
-- **Seamless UI Framework Swap (Leptos ↔ Dioxus Migration Track)**: Enables swapping or upgrading the frontend rendering engine (e.g. migrating from Leptos to Dioxus or adding native desktop/mobile hosts via [dioxus-ffa-ui-migration-plan.md](docs/research/dioxus-ffa-ui-migration-plan.md)) without rewriting a single line of domain UI state, view-models, or validation logic. Only thin view-adapters (`ui/leptos.rs` → `ui/dioxus.rs`) are swapped.
-- **Integrated Leptos SSR Path (Default)**: Module UI packages compile directly into Leptos hosts using native `#[server]` functions for zero-overhead server rendering.
-- **Headless & Companion Path**: Exposes identical domain capabilities via parallel **GraphQL**, **REST**, and **gRPC** interfaces for Next.js, Flutter Mobile apps, or custom clients.
 
-### 3. High-Performance Relational Index Engine (`rustok-index`)
-RusTok solves this with **`rustok-index`** ([crates/modules/rustok-index](crates/modules/rustok-index/README.md)) — eliminating the need for heavy JVM search clusters (Elasticsearch/Algolia) or fragile EAV table schemas (Magento):
-- **Schema-Agnostic PostgreSQL Persistence**: Envelopes entity state into benchmarked `JSONB` structures (`index_entities`) paired with an independent relational link graph (`index_links`).
-- **Derived Expression Indexes**: Automatically derives typed PostgreSQL partial B-Tree expression indexes for scalar properties and GIN indexes for array containment.
-- **Zero N+1 Queries**: Executes cross-module filtering, aggregate ordering, and checksummed keyset pagination (`CursorCodec`) in a single `REPEATABLE READ` snapshot query.
+Rust UI packages share state, models and transport facades across supported
+Leptos profiles. Next.js implements the same user scenarios independently
+through GraphQL or REST. [Parity](docs/UI/module-package-architecture.md)
+covers routes, behavior and permissions. Backend placement is a separate choice.
+
+### 3. Index and Search
+
+[Query Graph inside Index](crates/modules/rustok-index/README.md) serves the
+filtered catalog through Product Direct. PostgreSQL stores selected copies
+for operations that justify maintenance. [Search](crates/modules/rustok-search/docs/README.md)
+owns ranked results, audience checks, suggestions and its own event-driven refresh.
 
 ### 4. Events delivery profiles
-Domain modules publish through Events in the same transaction as the business
-change. The deployment selects the delivery route.
 
-- **Outbox** writes `sys_events` on SQLite or PostgreSQL and delivers to local
-  handlers. It runs independently of Iggy.
-- **Iggy** uses the PostgreSQL event journal and acknowledged consumers in the
-  accepted design. Iggy Connector selects an optional bundled broker or an
-  external connection.
-
-The current server offers Outbox and Outbox → Iggy while the standalone Iggy
-cutover is in progress. See the [event flow contract](docs/architecture/event-flow-contract.md).
+The deployment selects [Events delivery](docs/architecture/event-flow-contract.md).
+`outbox` writes `sys_events` and delivers to local handlers. `iggy` uses
+the transactional PostgreSQL journal and acknowledged broker delivery.
+`outbox_iggy` remains readable to drain previously accepted work.
 
 ### 5. Compile-Time Manifest Composition (`modules.toml`)
-RusTok builds platform binaries declaratively:
-- **Build Composition**: `modules.toml` defines which module crates are compiled into the binary. Unused modules are omitted at compile time, eliminating dead code and reducing attack surface.
-- **Per-Tenant Enablement**: A single compiled binary can host multiple tenants, with modules enabled or disabled per tenant at runtime.
-- **Built-in Isolation & i18n**: Multi-tenancy (`tenant_id`) is baked into composite primary keys. Locale handling uses ICU4X/CLDR normalization and Translation Memory (TM).
+
+A preset expresses intent. Check the selected build, active bindings,
+tenant enablement, effective settings and current permission to use
+the operation. [Trusted packages, sandbox guests and remote providers](docs/modules/module-authoring.md#select-an-extension-profile)
+have different integration paths.
 
 ### 6. Signed Module Build Pipeline & Content-Addressable Storage (`rustok-build`)
 - **CAS Artifact Materialization**: Module builds (`rustok-build-source`) use Content-Addressable Storage (CAS) for reproducible, immutable archive materialization.
@@ -193,13 +192,14 @@ RusTok builds platform binaries declaratively:
 
 ## Deployment Topologies
 
-RusTok supports multiple deployment topographies out of the box using the same binary base:
+These examples combine independent placement choices. Verify each
+operation and client for the selected build before deployment.
 
 | Topology Profile | Admin UI | Storefront UI | Transport Layer | Best For |
 |---|---|---|---|---|
 | **Monolith (Default)** | Leptos SSR (integrated) | Leptos SSR (integrated) | In-process `#[server]` calls | Single-node deployment, maximum simplicity & speed |
 | **Embedded Admin + External Storefront** | Leptos SSR (integrated) | Next.js / Mobile / Headless | In-process for Admin; GraphQL/REST for Storefront | Fast backoffice, independent storefront scaling |
-| **All Separate / Headless** | Next.js / Custom | Next.js / Flutter Mobile | GraphQL / REST / gRPC | Large teams, decoupled release cycles |
+| **All Separate / Headless** | Next.js / Custom | Next.js / Flutter Mobile | GraphQL / REST | Large teams, decoupled release cycles |
 | **Hybrid FBA** | Leptos / Next.js | Leptos / Next.js | gRPC for heavy modules, Iggy for background streams | Enterprise scale, selective microservice extraction |
 
 ![RusTok Deployment Profiles](assets/deployment-profiles-overview.svg)

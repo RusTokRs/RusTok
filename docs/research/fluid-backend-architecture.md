@@ -9,6 +9,11 @@ status: verified
 
 # Fluid Backend Architecture for RusTok
 
+The [platform vision](../architecture/overview.md#contract-first-fluid-architecture)
+connects owner contracts, independent suppliers and client surfaces.
+The [profile matrix](../modules/module-authoring.md#select-an-extension-profile)
+distinguishes trusted native composition, service providers and sandboxed code.
+
 Fluid Backend Architecture (FBA) is RusTok's model for portable, owner-defined backend
 boundaries. Its target is to reuse the same domain/application implementation in a modular
 monolith and in an explicitly supported remote deployment. The modular monolith is the
@@ -54,7 +59,7 @@ it must identify unsupported operations and must not be advertised as whole-modu
 | Embedded | Owner implementation executes inside a selected host process. | Explicit contracts still protect module ownership. |
 | Remote | A declared capability is invoked through a network adapter. | Name operations, provider host, authority, storage and evidence. |
 | Hybrid | Selected owners or capabilities are local and others remote. | Preserve one authority per operation/data boundary; define shared-storage effects. |
-| Async companion | Owner facts reach a worker through the canonical event/outbox path. | Define delivery, idempotency, replay, ordering and recovery. |
+| Async companion | Owner facts reach a worker through Events. | Define delivery, idempotency, replay, ordering and recovery. |
 
 `server-grpc` is conceptual shorthand for a gRPC backend profile, not a universal
 implemented binary or switch. Existing Product and Media adapters publish their own
@@ -103,13 +108,13 @@ owner storage must not be described as an independently maintained replica.
 Native interfaces accepting `DatabaseTransaction` describe co-located atomic collaboration.
 Sharing a database URL does not make a transaction handle transferable across RPC.
 Independent extraction requires an explicit decision to keep atomic participants co-deployed
-or change the consistency/workflow contract. Outbox, receipts, compensation and reconciliation
+or change the consistency/workflow contract. Atomic capture, receipts, compensation and reconciliation
 must be designed for that decision; merely injecting a port or adding a saga is insufficient.
 
 ### Events and observability
 
 Use request/response ports for work requiring an immediate result. Keep asynchronous
-workflows, projections and fan-out on the canonical event/outbox path. Define how a remote
+effects for named consumers on the [Events path](../architecture/event-flow-contract.md). Define how a remote
 profile preserves event delivery and how operators observe request failures, latency,
 readiness and degraded behavior across the consumer and provider.
 
@@ -151,10 +156,9 @@ negotiate capabilities, route calls or create remote services at runtime.
 
 ## Current bounded examples
 
-- Product's `RUSTOK_PRODUCT_CATALOG_PROVIDER=grpc` selects the catalog projection and
-  SKU identity ports. Commands stay local under default composition. Additional
-  storefront, admin and schema reads remain open for that profile. See the
-  [Product coverage inventory](../../crates/modules/rustok-product/docs/implementation-plan.md#fba-deployment-scope-review-2026-11-06).
+- Product selects catalog reads and commands independently. See the
+  [Product coverage inventory](../../crates/modules/rustok-product/docs/implementation-plan.md#fba-deployment-scope-review-2026-11-06)
+  for actual operations. A catalog setting cannot move writes implicitly.
 - `RUSTOK_PROFILE_MEDIA_PROVIDER=grpc` selects Profiles' public-image descriptor
   capability. Image bytes still use the Media-owned HTTP/storage delivery path.
 - Whole-module isolated Media/Search services are a

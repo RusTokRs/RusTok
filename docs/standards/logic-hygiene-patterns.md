@@ -1228,6 +1228,31 @@ hydrate = ["example-admin?/hydrate"]
 
 Find these declarations with `rg -n '\?/hydrate|\?/ssr' apps/admin/Cargo.toml`.
 
+### P-OPTIONAL-EDITOR-AVAILABILITY — Guard optional editor controls
+
+- **Category:** Module integration. **Logic dimensions:** Admission and side-effect completeness.
+- **Failure mode:** Product's two editor implementations mount SEO controls
+  without checking whether SEO is enabled for the tenant. The Leptos panel
+  can request SEO data while unavailable. The Next card still offers edits
+  through Product's separate metadata fields.
+- **Owner contract:** Mount optional controls only after resolving effective
+  availability and the applicable grant. Hide and stop requests on loss of
+  availability. Keep the base editor and saved owner values intact. Reject
+  stale calls on the server. Digital Keys already separates the Accounting
+  and Flex visibility checks. [Canonical rule](../UI/module-package-architecture.md#optional-integrations-inside-module-editors)
+
+```tsx
+{enabledModules.includes('accounting') && (
+  <AccountingSection
+    scope={graphqlScope}
+    flexEnabled={enabledModules.includes('flex')}
+  />
+)}
+```
+
+The example shows module visibility. Check operation grants before loading or
+editing protected data. Find SEO mount points with `rg -n 'SeoEntityPanel|ProductSeoCard' crates/modules apps/next-admin/packages` and follow the request and its server admission.
+
 ### P-OPTIONAL-OWNER-PORT-EDGE — Keep optional provider implementations out of consumers
 
 - **Category:** Build composition. **Logic dimensions:** Preconditions and branch completeness.

@@ -9,12 +9,80 @@ language: markdown
 ---
 # Platform Architecture Overview
 
-RusToK evolves as a modular monolith with an explicit composition root in
-`apps/server`, platform modules, host applications and a separate layer of
-shared/support/capability crates.
+## Contract-First Fluid Architecture
 
-This document provides a top-level architecture map. Detailed rules for
-module contract, registry and local docs are in `docs/modules/*`.
+A module author should be able to answer three questions before writing
+integration code. Which owner can perform this operation? What does that
+owner promise? Which installation can actually provide it?
+
+RusToK starts with a typed contract and a native call in a modular monolith.
+A deployment can move supported operations to a separate process without
+moving business rules into each caller. The same principle lets a supplier
+extend a published capability without maintaining a fork of the platform.
+
+This is the [architectural direction](../../DECISIONS/2026-12-13-contract-first-fluid-architecture.md).
+The [unified plan](../research/fluid-backend-architecture-unified-plan.md#contract-first-delivery)
+records gaps and sequence. Use the [owner registry](../modules/registry.md)
+and linked owner contracts to decide what can run today. This article
+does not define a new package format, service API or permission grant.
+
+### Four decisions for each operation
+
+| Question | Example from Accounting |
+| --- | --- |
+| Who owns the outcome? | Accounting applies posting rules and commits the journal. Digital Keys owns the stock operation. |
+| What may the consumer ask for? | The [document posting port](../../crates/modules/rustok-accounting/ports/README.md) accepts a scoped request and returns the committed journal ID. |
+| How does it work? | [Accounting](../../crates/modules/rustok-accounting/src/services/journal.rs) claims the operation, applies the rule and writes the journal within its transaction. Replay returns the original result. |
+| Where does it run? | [Distribution](../../crates/modules/rustok-distribution/src/lib.rs) binds the selected embedded provider. A remote command would need its own identity, failure and recovery evidence. |
+
+This distinction protects the ordinary path. Reading one owner's data needs
+no network hop, event, new projection or lookup in a global service registry.
+A second provider must satisfy the same policy, idempotency and result rules.
+[This example](../modules/module-presets-plan.md#89-distribution-owner-port-migration)
+also shows the limit of the evidence. Posting a document and disclosing a
+combined inventory and journal view are separate operations.
+
+### Two ways to extend the platform
+
+A new module can publish operations of its own. A supplier can also implement
+a point offered by an existing owner, such as a payment provider slot.
+The owner defines which decisions may vary and which invariants always hold.
+The [Commerce family](../../DECISIONS/2026-03-25-commerce-family-root-submodules-and-provider-slots.md)
+has a root, domain submodules and provider submodules. Lower layers must
+remain usable without depending on the umbrella. Family membership grants
+no access to another owner's storage.
+
+For a supported extension, the test is whether a previously unknown supplier
+can join through the published contract. Its package, declarations, settings
+and generated build output may change. Hand-editing a universal component
+to recognize that supplier exposes a missing extension point. Adding a new
+privileged host operation is a separate design and admission decision.
+
+### How owners interact
+
+| Need | Use | Guarantee to keep |
+| --- | --- | --- |
+| Work inside a module | Its service or query | One authority and the required local transaction. |
+| Immediate result from another owner | Its typed port, bound once by the host | The same business result and policy in every supported profile. Recover uncertain commands by identity. |
+| Durable asynchronous effect | The selected [Events writer](./event-flow-contract.md) | Commit the fact with the mutation. Track delivery and completed effects separately. |
+| Structured selection across owners | [Query Graph inside Index](../../crates/modules/rustok-index/docs/implementation-plan.md#target-architecture) | Select one admitted root. Only maintain copies when justified. |
+| Ranked discovery | [Search](../../crates/modules/rustok-search/docs/README.md) | Verify publication, channel and audience before revealing results, counts or suggestions. |
+| Repeated computation | [Cache](../../crates/modules/rustok-cache/README.md) | The source owner defines freshness. Local fallback cannot replace authoritative invalidation, leases or atomic comparisons. |
+| Physical objects | [Storage](../../crates/utils/rustok-storage/README.md) | Reuse `object_store` for trusted callers. Owners keep metadata, authorization, keys and retention responsibilities. |
+
+### Which extensions can run today?
+
+| Profile | Entry and trust boundary | Current limit |
+| --- | --- | --- |
+| Trusted native Rust | Reviewed build, selected modules, typed ports and [runtime extensions](../../DECISIONS/2026-04-20-module-runtime-extensions-for-capabilities.md). A rebuild may be required. | A native package has host-process privileges. Some bindings still need handwritten adapters. A Rust trait alone provides no external installation path. |
+| Remote provider | Configured owner client and authenticated service for specified operations, such as Product catalog reads. | Separate process and separate storage are independent choices. A read profile proves nothing about writes, events or migrations. |
+| WebAssembly guest | [SDK and WIT](../../crates/utils/rustok-module-sdk/docs/README.md) with validated host calls and explicit grants. | No direct native port registration. A sandboxed component can run in-process. |
+| Rhai | A supported [sandbox executor](../../crates/workers/rustok-sandbox/README.md) under policy, including worker execution where configured. | A worker failure cannot authorize unrestricted execution. A Rust package or WIT interface cannot be assumed available to a script. |
+| Artifact UI | The host interprets admitted [declarative contributions](../../crates/modules/rustok-modules/src/artifact.rs). | Verify individual surfaces and actions. A descriptor cannot install arbitrary native UI code. |
+
+See the [author's capability matrix](../modules/module-authoring.md#select-an-extension-profile)
+for the actual operations and missing proofs. A background worker running
+owner tasks is a separate placement choice. It conveys no additional grants.
 
 ## Main Layers
 
@@ -31,8 +99,8 @@ take ownership of module domain logic.
 
 ### 2. Platform Modules
 
-A platform module is defined through `modules.toml` and belongs to only one of
-two runtime categories:
+For tenant-managed native modules, the selected `modules.toml` and
+runtime registry distinguish two lifecycle categories
 
 - `Core`
 - `Optional`
@@ -59,50 +127,46 @@ Shared crates provide foundation contracts and reusable infrastructure:
 They may be critical for runtime, but they do not become platform
 modules on their own without a slug in `modules.toml`.
 
-### 4. Capability Crates
+### 4. Capabilities and composition
 
-Capability crates provide separate runtime capabilities and integration layers:
-
-- `rustok-mcp`
-- `rustok-ai`
-- `alloy`
-- `flex`
-- `rustok-telemetry`
-- `rustok-iggy`
-- `rustok-iggy-connector`
-
-They participate in composition, but are not considered tenant-toggled `Core/Optional`
-modules.
+The [selected manifest](../../modules.toml) determines native membership.
+The [Distribution registry](../../crates/modules/rustok-distribution/src/lib.rs)
+and [host validation](../../apps/server/src/modules/manifest/mod.rs)
+establish which implementations the running host can bind.
+The [generated module map](../modules/overview.md#platform-modules) lists
+current classifications and the [preset plan](../modules/module-presets-plan.md)
+tracks changes. A capability can be implemented by a module, a library or a
+selected adapter. Its name alone confers no lifecycle or execution rights.
 
 ## Runtime Composition
 
-The top-level runtime contract is assembled as follows:
+| Check | Question | Example of a refusal |
+| --- | --- | --- |
+| Selection | What did the operator request through a preset or explicit choice? | An unavailable version cannot satisfy a required dependency. |
+| Build and registration | Are the selected implementations in the running build and actually bound? | An old process cannot invoke a reader added only to a new manifest. |
+| Deployment | Is the required release, provider and dependency set ready? | Pending node reconciliation blocks admission where required. |
+| Tenant policy | Are the necessary owners currently enabled and is the integration allowed? | Both owners exist but this tenant disables enrichment. |
+| Invocation | Is the principal authorized now for this operation and scope? | A revoked or narrower grant cannot read a tenant-wide batch. |
 
-1. `modules.toml` defines platform composition and dependency graph.
-2. `apps/server/src/modules/mod.rs` builds the runtime registry.
-3. `apps/server/src/modules/manifest.rs` validates the manifest/runtime contract.
-4. `apps/server` and other hosts mount surfaces through manifest-driven wiring.
-5. Shared/capability crates are connected as support layers, not as a separate
-   module taxonomy.
+For [AI and Order](../../DECISIONS/2026-12-12-ai-order-status-binding.md),
+either owner can run alone. Live status requires both owners, their reader,
+current enablement, an affirmative effective setting and current tenant-wide
+Order read authority. Inheritance needs an explicit reviewed default. No
+grant follows from that default. AI advisory tasks can run without status
+data. This optional binding needs no separately installed connector.
 
-## Sources of Truth
-
-### Runtime
-
-- `modules.toml`
-- `apps/server/src/modules/mod.rs`
-- `apps/server/src/modules/manifest.rs`
-- `crates/libs/rustok-core/src/module.rs`
-
-### Documentation
-
-- Root `README.md` in English captures the public contract of the component
-- `docs/README.md` in English captures the live runtime/app/module contract
-- `docs/implementation-plan.md` in English captures the live development plan
-- Central docs in `docs/` link the platform map and must not duplicate
-  local docs line by line
+A published catalog entry, a verified artifact, an installed release and an
+active binding are distinct. Only selected packages and their dependencies
+should determine runtime size. The external package catalog is separate
+from the commerce marketplace for offers. See [Modules](./modules.md)
+for lifecycle and the [manifest guide](../modules/manifest.md) for build inputs.
 
 ## UI and Transport Policy
+
+The [Rust UI package model](../UI/module-package-architecture.md#independent-packages-and-deployment)
+shares state, models and transport within Rust. Next.js implements its own
+React surfaces through GraphQL or REST. Verify capabilities, routes and
+access restrictions across clients independently of backend placement.
 
 - Module-owned UI stays with the module itself
 - Leptos surfaces are published through `admin/` and `storefront/` sub-crates
@@ -111,71 +175,52 @@ The top-level runtime contract is assembled as follows:
 - Host applications only mount surfaces and routes
 - Locale is selected by the host/runtime layer and passed to UI packages as effective locale
 
-## Event Flow and Read Model
+## Keeping a correct result across deployments
 
-The basic write/read scheme of the platform:
+For shared PostgreSQL reads, owners can publish parameterized SQL.
+Distribution can compose the approved inputs in one snapshot. Product and
+Channel, for example, must establish eligible, current rows before selection,
+ordering, exact counts and pagination. The [existing owner contracts](../../DECISIONS/2026-11-08-distribution-index-owner-read-contracts.md)
+cover specific replay and visibility checks. The [live catalog join](../../crates/modules/rustok-index/docs/implementation-plan.md#shared-postgresql-joins)
+is a comparison to run. The mounted list still uses Product Direct.
 
-1. Request arrives at the host/runtime layer.
-2. Tenant/auth/RBAC policy is applied before calling domain logic.
-3. The module performs a write-side operation.
-4. Cross-module events use the deployment-selected Events publisher in the owner transaction.
-5. Read-side and indexing are updated through an event-driven flow.
-6. UI and APIs read consistent read models and transport surfaces.
+Two independent databases cannot share that snapshot by issuing two RPCs.
+Prove compatible revisions and complete bounded inputs, qualify a maintained
+copy with explicit lag and recovery limits, or refuse the operation.
+For writes, retain co-located atomic participants until a reviewed workflow
+can preserve the required outcome.
 
-`rustok-outbox` is a required core module for the current server profiles.
-The standalone Iggy design assigns event delivery to the Iggy runtime. The
-Outbox runtime remains necessary for its own profile and for draining work
-already accepted on the Outbox route.
+[Events](./event-flow-contract.md) accepts `outbox` and `iggy` for new
+settings. Outbox writes `sys_events`. Iggy captures new events through
+the PostgreSQL transactional journal without a new `sys_events` row.
+`outbox_iggy` is readable for transition and drain. No profile implies
+that a consumer has already applied an effect. Search refresh uses Events
+independently of the catalog query strategy.
 
-## Core Architectural Guarantees
+## Operating and changing a boundary
 
-RusToK enforces strict system-wide invariants across all layers:
-
-### 1. Zero-Trust Security and `PortContext` Boundary
-
-- Every cross-module domain call passes a transport-agnostic `PortContext` carrying `tenant_id`, `actor` (`System`, `User`, `Agent`, `Anonymous`), OpenTelemetry tracing identifiers (`correlation_id`, `causation_id`, `traceparent`), `idempotency_key`, and strict deadline propagation (`deadline_ms`).
-- Caller-supplied `X-User-ID` headers are explicitly rejected at transport boundaries; identity is constructed exclusively by authenticated middleware after token and tenant validation.
-
-### 2. AI Agent Safety and Permission Intersection (`Subject ∩ Agent`)
-
-- AI-initiated workflows run under an `AgentPrincipal` identity.
-- Effective runtime permissions for any AI agent operation are strictly calculated as the intersection:
-  $$\text{Effective Permissions} = \text{Subject Permissions} \cap \text{Agent Principal Permissions}$$
-- This guarantees zero privilege escalation: an AI agent can never execute an operation that the initiating user is not explicitly authorized to perform.
-
-### 3. Event Delivery, Replay, and Idempotent Read Models
-
-- Owners publish durable domain events through the host-selected Events writer
-  in the transaction that changes owner state.
-- The Outbox profile records events in `sys_events` and delivers to local
-  handlers. The Iggy profile records events in PostgreSQL logical WAL and
-  delivers through a bundled or external broker. The legacy `outbox_iggy`
-  route drains previously accepted work. See the [event flow contract](./event-flow-contract.md).
-- Read projections (`rustok-index`) enforce checksummed keyset pagination (`CursorCodec`) and deterministic idempotency across process restarts.
-
-### 4. Dual Database Isolation (PostgreSQL + Turso / libSQL)
-
-- Centralized enterprise workloads rely on PostgreSQL composite primary keys and row-level tenant filtering.
-- Serverless and edge workloads leverage Turso (libSQL) per-tenant physical database isolation with zero-cost scale-to-zero, in-process embedded replicas (< 1ms read latency), and 5ms instant database branching for dry-run testing.
-
-### 5. Sandboxed Runtime and CAS Build Control Plane
-
-- Dynamic business logic in Alloy executes inside `rustok-sandbox` (Rhai/WASM) under strict execution time, CPU tick, and memory allocation quotas.
-- Module build lifecycle (`rustok-build`) uses Content-Addressable Storage (CAS) archive materialization and signed artifact verification for secure, reproducible module distribution.
-
-### 6. Live Runtime Guardrails and Backpressure Control
-
-- Live runtime health endpoints (`GET /health/runtime`) aggregate real-time signals: rate-limiter saturation, event bus backpressure depth, Iggy relay fallback status, and remote executor lease states.
+- Authenticate the principal and peer. Derive tenant scope at the trusted
+  boundary. Preserve delegation, channel, locale, deadlines and trace context.
+  Agent operations remain limited to the intersection of the subject's and
+  agent's permissions. A declaration or serialized claim grants nothing.
+- Apply [settings](./settings.md) at their declared scope. Distinguish
+  changes effective immediately from restart or redeployment. Pass scoped
+  secret access and support rotation without exposing credentials to guests.
+- Budget time, CPU, memory, storage, network and concurrent work. Preserve
+  backpressure. Separate requested topology from observed bindings and
+  report denial, incompatible versions, stale data, transport failure and
+  uncertain outcomes without logging secrets or private payloads.
+- Plan [schema evolution](./database.md#migration-release-boundary),
+  export, restore and deletion with the owner. A code rollback cannot undo
+  data changes. Test restoration of owner state, objects, permissions,
+  effective configuration and event positions under compatible identities.
 
 ## Readiness Criteria for Architecture Changes
 
-A change is considered complete if:
-
-1. The runtime contract is reflected in code and manifest wiring;
-2. Local docs of affected components are updated;
-3. Central docs in `docs/modules/*`, `docs/architecture/*` and `docs/index.md`
-   are synchronized;
-4. If necessary, the decision is captured in an ADR.
+Use the [verification guide](../backend/module-backend-verification.md#external-contract-evidence)
+for evidence and [the unified plan](../research/fluid-backend-architecture-unified-plan.md#acceptance-scenarios)
+for the platform scenarios. A status applies only to the documented scope.
+`boundary_ready` can be static. Record actual executions separately.
 
 ## Related Documents
 

@@ -28,4 +28,5 @@
 - `cargo test -p rustok-seo services::events::tests::historical_replay_deduplicates_repeat_runs` *(added)*
 - `cargo test -p rustok-seo services::events::tests::historical_replay_retries_failed_delivery_without_duplicate_rows` *(added)*
 - `cargo test -p rustok-seo services::events::tests::index_delivery_flow_has_transport_parity_for_memory_and_streaming_levels` *(added)*
-- `cargo test -p rustok-seo-render --lib` *(extended with snapshot parity tests)*
+- Renderer snapshot parity tests were recorded under `rustok-seo-render`.
+  Their current package command is `cargo test -p rustok-seo-storefront --lib`.

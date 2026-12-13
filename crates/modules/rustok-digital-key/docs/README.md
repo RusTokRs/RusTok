@@ -245,6 +245,11 @@ to open and edit a selected document's configurable fields.
 
 The Accounting section loads on first open. Inventory queries and receiving
 are available through Digital Keys independently of that section.
+With Accounting disabled for the tenant, both clients hide the Accounting
+journal and posting controls. With Flex disabled, they hide only the
+annotation controls. These availability changes preserve saved journal data
+and annotations for authorized use after re-enable. Stock receipt and issue
+remain Digital Keys operations. [Optional integration UI contract](../../../../docs/UI/module-package-architecture.md#optional-integrations-inside-module-editors)
 
 The inventory trace and accounting author details resolve user display names
 through the tenant's Auth directory. The current user can resolve their own

@@ -15,21 +15,30 @@ for runtime and documentation contract lives.
 
 ## Base Model
 
-In RusToK, platform modules are divided into only two runtime categories:
+For tenant-managed native modules, `Core` and `Optional` describe
+lifecycle. A `runtime = "extension"` entry is deployment-scoped.
+The selected `modules.toml` defines native composition. A third-party
+artifact has its own identity, admission and lifecycle.
 
-- `Core`
-- `Optional`
+## Extension and delivery boundaries
 
-The source of truth for platform module composition and dependencies is `modules.toml`.
+Use [published operations](../backend/module-backend-architecture.md#publishing-a-contract)
+for real cross-owner work. For a replaceable provider, declare what is
+replaceable, version compatibility and who selects it. A package can
+supply a provider without inheriting the owner's authority. Keep settings
+and policy with their owners. Use the existing [control plane](../../crates/modules/rustok-modules/docs/README.md)
+and [authoring profiles](../modules/module-authoring.md#select-an-extension-profile).
 
-This means:
+| Boundary | Evidence before use |
+| --- | --- |
+| Publication and trust | Verify publisher, immutable artifact digest, dependency closure and build inputs. Review native build scripts and code under the trusted build policy. [Verification workers](../../DECISIONS/2026-07-13-module-trust-verification-transport.md) provide evidence to Modules. |
+| Release and placement | Install and select a compatible implementation. Verify the exact release and [observed deployment](../../DECISIONS/2026-11-27-artifact-deployment-readiness-authority.md). Report pending rollout or incompatibility. |
+| Tenant and invocation | Check current enablement, feature settings, caller authority and [execution grant](../../DECISIONS/2026-11-27-artifact-execution-capability-lease.md). Revocation must prevent unauthorized new work. |
+| Upgrade or removal | Validate [migration safety](../../DECISIONS/2026-11-05-migration-safety-assessment.md), fence stale executions, drain obligations and retain data. Check dependants before disabling a provider. |
+| Transfer and recovery | Use [data ownership and snapshot identity](../../DECISIONS/2026-07-22-artifact-data-snapshot-restore.md) and [physical object identity](../../DECISIONS/2026-12-08-module-physical-object-identity.md). A matching slug, package version or installation ID alone cannot authorize reattachment. |
 
-- A platform module is defined not by the crate name, but by the presence of a slug in
-  `modules.toml`;
-- Runtime taxonomy is defined through `Core` and `Optional`, not through arbitrary
-  local categories;
-- Support/shared/capability crates may participate in composition, but do not
-  automatically become tenant-toggled modules because of it.
+These are acceptance requirements. Check implementation progress per
+owner and profile. A backup alone cannot establish safe restoration.
 
 ## Sources of Truth
 
@@ -37,7 +46,7 @@ This means:
 
 - Composition root: `modules.toml`
 - Runtime registration: `apps/server/src/modules/mod.rs`
-- Manifest/runtime validation: `apps/server/src/modules/manifest.rs`
+- Manifest/runtime validation: `apps/server/src/modules/manifest/mod.rs`
 - Base module contracts: `crates/libs/rustok-core/src/module.rs`
 - Module artifact control plane: `crates/modules/rustok-modules`
 - Neutral sandbox execution foundation: `crates/workers/rustok-sandbox`
@@ -91,19 +100,11 @@ They may have their own `README.md` and local docs, but are not required to have
 
 ### Capability Crates
 
-Capability crates add separate runtime capabilities, but are not considered
-tenant-toggled platform modules:
-
-- `rustok-mcp`
-- `rustok-ai`
-- `alloy`
-- `flex`
-- `rustok-iggy`
-- `rustok-iggy-connector`
-- `rustok-telemetry`
-
-Their role is described as a support/capability layer, not as a `Core`/`Optional`
-module category.
+Capability is an architectural role. Check the [current module map](../modules/overview.md#platform-modules)
+for lifecycle classification. For example, the stock manifest selects
+Alloy and Flex as optional modules, Iggy Connector as Core and AI through
+deployment-scoped extension composition. The [preset plan](../modules/module-presets-plan.md)
+tracks the intended AI transition.
 
 ### Host Applications
 
@@ -135,8 +136,8 @@ The key foundation split is stable: `rustok-api` owns API contracts,
 
 Backend module file ownership follows the same split:
 
-- `crates/modules/rustok-<module>/src` owns domain/application code, services, ports, events,
-  migrations and owner-owned GraphQL/REST entrypoints;
+- `crates/modules/rustok-<module>/src` owns implementation, services, migrations and GraphQL/REST entrypoints.
+- The nested `ports/` package publishes owner contracts and optional gRPC adapters.
 - `crates/modules/rustok-<module>/contracts` owns published OpenAPI/GraphQL/FBA evidence artifacts;
 - `crates/modules/rustok-<module>/docs` owns local implementation plan and readiness evidence;
 - `crates/modules/rustok-<module>/cli` owns optional external command adapters and uses
@@ -174,18 +175,12 @@ If a module provides UI, that UI remains module-owned:
 The mere presence of an `admin/` or `storefront/` folder is not considered proof of
 integration. The canonical source of truth here is `rustok-module.toml`.
 
-## Outbox and Capability Layers
+## Events and capability layers
 
-Several components are important to read correctly:
-
-- `rustok-outbox` is a `Core` platform module, not just a support crate
-- `rustok-core` and `rustok-events` are shared contract crates, not tenant-toggled modules
-- `rustok-installer` is a support crate for installer-core contracts, not a
-  tenant-toggled module and not a module lifecycle registry entry
-- `alloy`, `rustok-ai`, `rustok-mcp`, `flex` are capability layers, not `Core/Optional`
-  modules
-
-This distinction is important for registry, lifecycle, RBAC ownership and documentation flow.
+[Events](./event-flow-contract.md) owns deployment-wide delivery selection.
+`rustok-events` publishes typed event contracts. The current build still
+includes Outbox and Iggy Connector. Only the admitted delivery path handles
+new publications. A configured connector alone does not activate Iggy.
 
 ## Install/Uninstall and Tenant Lifecycle
 

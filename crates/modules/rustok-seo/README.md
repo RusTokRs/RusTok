@@ -55,7 +55,7 @@
 - GraphQL: `rustok_seo::graphql::{SeoQuery, SeoMutation}`
 - HTTP routes: `rustok_seo::controllers::routes`
 - cross-cutting admin UI: `crates/modules/rustok-seo/admin`
-- Rust renderer support: `crates/modules/rustok-seo/render`
+- Rust storefront rendering: `crates/modules/rustok-seo/storefront`
 
 ## Interactions
 
@@ -67,11 +67,11 @@
   owner-boundary migration target
 - is mounted by `apps/server`, consumed by `apps/storefront`, and shared with `apps/next-frontend`
 - reuses host-provided `RequestContext.channel_slug` on REST/GraphQL/Leptos SSR paths so restricted forum topics only resolve SEO in the matching public channel
-- pairs with `rustok-seo-render` for Rust-host SSR head rendering without moving SEO resolution out of the module
+- uses `rustok-seo-storefront` to render the resolved metadata in Rust-host SSR
 - consumes `rustok-seo-targets` as the extensibility seam for owner-module target registration
-- is expected to integrate with owner-module admin surfaces in `rustok-pages`, `rustok-product`,
-  `rustok-blog`, and `rustok-forum`; `rustok-seo/admin` is reserved for cross-cutting SEO
-  infrastructure rather than long-term ownership of entity editors
+- publishes the entity SEO contract for Pages, Product, Blog and Forum. Their
+  editors host per-object fields while `rustok-seo/admin` provides shared SEO
+  operations. [Authoring contract](./docs/README.md#entity-seo-authoring) and [editor cutover](./docs/implementation-plan.md#owner-editor-cutover).
 
 ## Settings boundary
 

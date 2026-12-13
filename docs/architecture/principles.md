@@ -9,19 +9,18 @@ language: markdown
 ---
 # Architecture Principles
 
-> Status: guidance on the current state
+The [architecture overview](./overview.md#contract-first-fluid-architecture)
+explains the contract-first direction and the limits of current support.
 
-This is a short set of rules that hold the RusToK architecture together.
+## 1. RusToK is a Modular Monolith by Default
 
-## 1. RusToK is a Modular Monolith
-
-RusToK is built as a modular monolith, not as a set of independent services.
-
-Consequences:
-
-- The composition root is in `apps/server`
-- Platform modules live in a single runtime
-- Boundaries between modules are defined by contracts, not by processes
+Define public operations before choosing implementations. Use direct calls
+within an owner and typed contracts between owners. The default host
+composes embedded providers. A verified profile may run independently.
+Keep the contract, business behavior and authority intact when placement
+changes. Publish explicit extension points for supported provider roles.
+Use identical admission rules for built-in and independent contributors
+within that scope.
 
 ## 2. Tenant Lifecycle Classification Is `Core` or `Optional`
 
@@ -108,16 +107,11 @@ atomicity of write + event persistence is needed.
 
 ## 8. Read-side is Separated from Write-side
 
-RusToK maintains separation:
-
-- Write-side for domain changes
-- Read-side for projections, indexes and fast query paths
-
-This allows:
-
-- Not dragging heavy join-paths into storefront/read flows
-- Building downstream consumers independently
-- Evolving indexing and projections separately from write-side models
+Read owner state directly when that answers the operation. Query Graph
+in Index can select an approved strategy for a structured read. Search
+owns ranked discovery. Cache and materialized copies require a real benefit
+and explicit invalidation or repair. Neither becomes a new write authority.
+Use [Events](./event-flow-contract.md) for required asynchronous effects.
 
 ## 9. UI Remains Module-owned
 
@@ -148,8 +142,9 @@ contract, not by naming convention.
 
 ## 11. Documentation Must Reflect Code
 
-If code and docs diverge, the current code takes priority, and the documentation must
-be updated synchronously.
+Use code and wiring for current behavior. Use accepted decisions for target
+architecture. Document remaining gaps and verification without promoting
+untested claims.
 
 This especially applies to:
 

@@ -30,7 +30,8 @@ use rustok_modules::{
     ModuleStaticDistributionAssignmentHeartbeatCommand, ModuleStaticDistributionAssignmentReport,
     ModuleStaticDistributionRecoveryRequest, ModuleStaticDistributionRelease,
     ModuleStaticDistributionRolloutAuthorizer, ModuleStaticDistributionRolloutError,
-    ModuleStaticDistributionRolloutStatus, ModuleStaticDistributionTopologyResolveError,
+    ModuleStaticDistributionRolloutReceipt, ModuleStaticDistributionRolloutStatus,
+    ModuleStaticDistributionTopologyResolveError,
     ModuleStaticDistributionTopologyResolver, ModuleStaticDistributionTopologySnapshot,
     module_static_distribution_topology_digest,
 };
@@ -221,7 +222,19 @@ async fn postgres_signed_base_distribution_survives_install_schema() -> Result<(
         let mismatch = submit_install_distribution_rollout(&owner, &different_preparation, retry)
             .await
             .expect_err("the recorded operation must reject changed recovery evidence");
-        assert!(mismatch.to_string().contains("idempotency"));
+        assert!(
+            mismatch.to_string().contains("idempotency"),
+            "changed evidence must fail as an idempotency conflict, got: {mismatch}"
+        );
+        let in_flight_replay =
+            submit_install_distribution_rollout(&owner, &install_request, command.clone()).await?;
+        assert_eq!(
+            in_flight_replay,
+            ModuleStaticDistributionRolloutReceipt {
+                created: false,
+                ..submitted.clone()
+            }
+        );
         for (phase, status) in [
             (
                 ModuleReconciliationPhase::Prepared,
