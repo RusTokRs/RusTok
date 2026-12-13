@@ -148,16 +148,12 @@ fn persist_reference(path: &str, cart_id: Option<String>) -> bool {
     else {
         return false;
     };
-    if current_path != path
-        || rustok_ui_core::decode_single_value_ui_query(search.strip_prefix('?').unwrap_or(&search))
-            .is_err()
-    {
+    if current_path != path {
         return false;
     }
-    let target = rustok_ui_core::apply_ui_query_pairs(
-        &format!("{current_path}{search}"),
-        &[("cart_id", cart_id)],
-    );
+    let Some(target) = crate::cart_buyer_route::reference_target(path, &search, cart_id) else {
+        return false;
+    };
     navigation_call("replace", Some(&format!("{target}{hash}")))
 }
 

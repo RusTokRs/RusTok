@@ -74,6 +74,9 @@ session or an unbound module-list meta tag. See [app docs](./docs/README.md).
   and reload itself does not prove cancellation of an earlier transmitted request. Product selection
   writes preserve current host-owned query values and return the effective URL; a changed product
   handle or ambiguous query is refused rather than merged with a stale Product snapshot.
+  Both Product and Cart URL writes revalidate the encoded result against the same
+  256-pair and 16 KiB query limits as SSR and CSR. An oversized result is refused
+  before history changes, preserving the current URL.
 - Home and module SSR pass the request nonce to trusted module styles/scripts, including a Pages
   landing rendered in a home slot; nonce-bearing HTML responses are `private, no-store`. Canonical
   Pages compositions with a nonce cannot return a cached ETag/304. The new host response and

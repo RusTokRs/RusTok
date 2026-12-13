@@ -1,5 +1,23 @@
 //! Host-side composition of Product selection with the current Cart route reference.
 
+use rustok_ui_core::{
+    apply_ui_query_pairs, decode_single_value_ui_query, encode_ui_query_pairs,
+};
+
+/// Both the source and the resulting URL must satisfy the host query contract.
+pub(crate) fn reference_target(
+    path: &str,
+    current_search: &str,
+    cart_id: Option<String>,
+) -> Option<String> {
+    let query = current_search.strip_prefix('?').unwrap_or(current_search);
+    decode_single_value_ui_query(query).ok()?;
+    let target = apply_ui_query_pairs(&format!("{path}?{query}"), &[("cart_id", cart_id)]);
+    let (_, query) = target.split_once('?').unwrap_or((&target, ""));
+    decode_single_value_ui_query(query).ok()?;
+    Some(target)
+}
+
 /// Selection edits own Product query fields, not Cart's `cart_id` or other host selectors.
 /// Preserve the latter from the current URL even if Cart is disabled or the Product snapshot
 /// predates it. Route values are not credentials. Ambiguous routes must never be rewritten.
@@ -8,11 +26,11 @@ pub(crate) fn selection_target(path: &str, href: &str, current_search: &str) -> 
     if target_path != path || href.contains('#') {
         return None;
     }
-    let current = rustok_ui_core::decode_single_value_ui_query(
+    let current = decode_single_value_ui_query(
         current_search.strip_prefix('?').unwrap_or(current_search),
     )
     .ok()?;
-    let mut target = rustok_ui_core::decode_single_value_ui_query(query).ok()?;
+    let mut target = decode_single_value_ui_query(query).ok()?;
     // The hydrated Product snapshot must not overwrite a newer route's identity.
     // Handle-only bookmarks can acquire the resolved UUID on the first edit.
     let selected_id = target.get("product_id").cloned();
@@ -67,15 +85,62 @@ pub(crate) fn selection_target(path: &str, href: &str, current_search: &str) -> 
         .iter()
         .map(|(key, value)| (key.as_str(), value.as_str()))
         .collect::<Vec<_>>();
-    Some(format!(
-        "{path}?{}",
-        rustok_ui_core::encode_ui_query_pairs(&pairs)
-    ))
+    let query = encode_ui_query_pairs(&pairs);
+    // Individually admitted inputs can exceed the host limits once merged or re-encoded.
+    decode_single_value_ui_query(&query).ok()?;
+    Some(format!("{path}?{query}"))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::selection_target;
+    use super::{reference_target, selection_target};
+
+    #[test]
+    fn merged_query_must_remain_admissible_for_both_writers() {
+        let path = "/en/products";
+        let full = (0..256)
+            .map(|i| format!("host{i}=x"))
+            .collect::<Vec<_>>()
+            .join("&");
+        let search = format!("?{full}");
+        assert!(super::decode_single_value_ui_query(&full).is_ok());
+        assert_eq!(selection_target(path, "/en/products?quantity=2", &search), None);
+        assert_eq!(reference_target(path, &search, Some("cart".into())), None);
+        assert!(reference_target(path, &search, None).is_some());
+
+        // Exact byte limit: adding either selector would create an inadmissible URL.
+        let query = format!("q={}", "x".repeat(16 * 1024 - 2));
+        assert!(super::decode_single_value_ui_query(&query).is_ok());
+        assert_eq!(selection_target(path, "/en/products?quantity=2", &query), None);
+        assert_eq!(reference_target(path, &query, Some("cart".into())), None);
+
+        // Even without adding fields, encoding literal Unicode can expand the query.
+        let unicode = format!("q={}", "é".repeat(3000));
+        assert!(super::decode_single_value_ui_query(&unicode).is_ok());
+        assert_eq!(selection_target(path, path, &unicode), None);
+        assert_eq!(reference_target(path, &unicode, None), None);
+    }
+
+    #[test]
+    fn cart_reference_preserves_host_values_and_can_remove_a_selector_at_capacity() {
+        let path = "/en/products";
+        assert_eq!(
+            reference_target(path, "?quantity=&cart_id=old&campaign=live", Some("new".into())),
+            Some("/en/products?quantity=&cart_id=new&campaign=live".into())
+        );
+        assert_eq!(reference_target(path, "?cart_id=old", None), Some(path.into()));
+        assert_eq!(reference_target(path, "?cart_id=a&cart_id=b", None), None);
+        let full = (0..255)
+            .map(|i| format!("host{i}=x"))
+            .collect::<Vec<_>>()
+            .join("&");
+        let search = format!("?{full}&cart_id=old");
+        assert_eq!(reference_target(path, &search, None), Some(format!("{path}?{full}")));
+        assert_eq!(
+            reference_target(path, &search, Some("new".into())),
+            Some(format!("{path}?{full}&cart_id=new"))
+        );
+    }
 
     #[test]
     fn selection_preserves_the_current_cart_reference_not_a_stale_snapshot() {

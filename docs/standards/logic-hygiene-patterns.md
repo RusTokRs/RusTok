@@ -5232,3 +5232,11 @@ unconditional upsert remains explicit compatibility behavior. Detect with
 `rg -n 'bind_(module|oauth_app)_checked|BindingExpectation' crates/modules/rustok-channel apps/server/src/controllers/channel.rs`.
 Category: concurrent writes; dimensions: identity, stale state and invalidation.
 Regression sources authored, unrun.
+
+### P-HOST-QUERY-OUTPUT-ADMISSION — Revalidate composed URL selectors before writing history
+
+- **Category:** UI routing. **Dimensions:** bounds and side-effect ordering.
+- **Failure:** the Leptos storefront Product and Cart history writers admitted their inputs but could merge or re-encode them into a query exceeding the SSR/CSR host limits. Reloading the resulting URL then failed admission.
+- **Correction:** reuse the canonical decoder on the final encoded query before calling the history adapter: `decode_single_value_ui_query(&query).ok()?;`. Refuse the write rather than dropping unrelated host selectors or truncating values.
+- **Detection:** `rg -n 'selection_target|reference_target|decode_single_value_ui_query' apps/storefront/src/cart_buyer_route.rs apps/storefront/src/cart_buyer_client.rs`.
+- **Evidence:** [host route composition and regressions](../../apps/storefront/src/cart_buyer_route.rs), [browser history caller](../../apps/storefront/src/cart_buyer_client.rs). Regression source authored, not executed.
