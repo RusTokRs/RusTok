@@ -14,7 +14,7 @@
       "isolated_database_storage_evidence"
     ]
   },
-  "contract_version": "media.asset_read.v1",
+  "contract_id": "media.asset_read",
   "ports": [
     {
       "name": "MediaAssetReadPort",
@@ -46,7 +46,7 @@
     {
       "name": "MediaAssetWritePort",
       "owner": "media",
-      "contract_version": "media.asset_write.v1",
+      "contract_id": "media.asset_write",
       "operations": [
         "prepare_upload",
         "complete_upload",

@@ -107,7 +107,7 @@ own mount and behavior evidence.
 - The storefront package is a single-adapter owner fragment providing canonical
   `SeoPageContext` rendering contracts; full native/GraphQL storefront transport parity gap
   remains tracked while storefront SSR consumes the canonical context directly.
-- The intended `MediaAssetReadPort` / `media.asset_read.v1` consumer contract
+- The intended `MediaAssetReadPort` / `media.asset_read` consumer contract
   is implemented through `SeoMediaAssetReadProvider` and the host-composed
   `MediaAssetReadPort` from `rustok-media-ports`, not the Media runtime.
   If no provider is injected, even a record with a Media asset UUID retains

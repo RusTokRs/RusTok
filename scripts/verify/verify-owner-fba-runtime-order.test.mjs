@@ -70,7 +70,7 @@ try {
   fs.rmSync(wrongMediaImplementation, { recursive: true, force: true });
 }
 
-for (const module of ['region', 'outbox']) {
+for (const module of ['region', 'media', 'outbox']) {
   const root = fixture();
   try {
     const registryPath = path.join(root, `crates/modules/rustok-${module}/contracts/${module}-fba-registry.json`);

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { commentsThreadContractId } from './lib/comments-fba-contract.mjs';
+import { mediaReadContractId } from './lib/media-fba-contract.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -9,6 +10,7 @@ const currentContractIds = {
   rbac: 'rbac.permission_decision',
   workflow: 'workflow.read_projection',
   region: 'region.read_projection',
+  media: mediaReadContractId,
   outbox: 'outbox.relay_control',
 };
 const defaultRoot = process.env.OWNER_FBA_ROOT || process.cwd();
@@ -85,14 +87,10 @@ export function verifyOwnerFbaRuntimeOrder({ root = defaultRoot, modules = owner
     if (!['in_progress', 'boundary_ready'].includes(registry.status)) fail(`${module} must remain boundary_ready before live execution`);
     if (smoke.status !== 'executable_no_compile') fail(`${module} smoke status drift`);
     if (smoke.generated_from !== registryPath) fail(`${module} smoke identity drift`);
-    if (Object.hasOwn(currentContractIds, module)) {
-      const currentId = currentContractIds[module];
-      if ([registry, smoke].some((entry) =>
-        entry.contract_id !== currentId || Object.hasOwn(entry, 'contract_version'))) {
-        fail(`${module} smoke must use only the current contract identity`);
-      }
-    } else if (smoke.contract_version !== registry.contract_version) {
-      fail(`${module} smoke identity drift`);
+    const contractId = currentContractIds[module];
+    if (!Object.hasOwn(currentContractIds, module) || [registry, smoke].some((entry) =>
+      entry.contract_id !== contractId || Object.hasOwn(entry, 'contract_version'))) {
+      fail(`${module} smoke must use only the current contract identity`);
     }
     if (smoke.runner !== 'scripts/verify/verify-owner-fba-runtime-order.mjs') fail(`${module} smoke runner drift`);
     if (registry.evidence?.runtime_order_smoke !== smokePath) fail(`${module} registry smoke path drift`);

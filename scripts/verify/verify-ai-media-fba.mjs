@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { matchesMediaDependency, mediaFbaRegistryPath, mediaReadContractId } from './lib/media-fba-contract.mjs';
 
 function read(path) { return fs.readFileSync(path, 'utf8'); }
 function json(path) { return JSON.parse(read(path)); }
@@ -13,7 +14,7 @@ function sameSet(actual, expected, label) {
 const registryPath = 'crates/modules/rustok-ai-media/contracts/ai-media-fba-registry.json';
 const evidencePath = 'crates/modules/rustok-ai-media/contracts/evidence/ai-media-consumer-static-matrix.json';
 const fallbackSmokePath = 'crates/modules/rustok-ai-media/contracts/evidence/ai-media-runtime-fallback-smoke.json';
-const providerPath = 'crates/modules/rustok-media/contracts/media-fba-registry.json';
+const providerPath = mediaFbaRegistryPath;
 const registry = json(registryPath);
 const evidence = json(evidencePath);
 const fallbackSmoke = json(fallbackSmokePath);
@@ -23,14 +24,11 @@ if (registry.schema_version !== 1) fail('registry schema_version drift');
 if (registry.module !== 'ai-media' || registry.crate !== 'rustok-ai-media' || registry.role !== 'consumer_support_adapter' || !['in_progress', 'boundary_ready'].includes(registry.status)) fail('registry identity/status drift');
 if (registry.consumer_profile !== 'ai_asset_descriptor') fail('consumer profile drift');
 const dependency = registry.provider_dependencies?.[0];
-if (!dependency) fail('missing media provider dependency');
-if (dependency.module !== 'media' || dependency.registry !== providerPath) fail('provider dependency identity drift');
-if (dependency.contract_version !== provider.contract_version || dependency.port !== 'MediaAssetReadPort') fail('provider contract/port drift');
+if (!matchesMediaDependency(provider, dependency, mediaReadContractId)) fail('provider contract/port/operation drift');
 const mediaConsumer = provider.consumers?.find(c => c.module === 'ai-media');
 if (!mediaConsumer) fail('media provider registry lacks ai-media consumer profile');
 sameSet(dependency.fallback_profiles, mediaConsumer.fallback_profiles, 'consumer/provider fallback profiles');
 sameSet(dependency.degraded_modes, mediaConsumer.degraded_modes, 'consumer/provider degraded modes');
-for (const operation of dependency.operations) if (!(provider.ports?.[0]?.operations ?? []).includes(operation)) fail(`consumer operation ${operation} is absent from media provider`);
 
 const source = read(registry.support_adapter.source);
 hasAll(source, [

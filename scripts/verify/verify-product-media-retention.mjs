@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Architectural regression checks, NOT runtime/transaction proof.
 import { readFileSync } from 'node:fs';
+import { matchesMediaDependency, mediaFbaRegistryPath, mediaReadContractId, mediaWriteContractId } from './lib/media-fba-contract.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 export const files = {
@@ -8,6 +9,7 @@ export const files = {
   services: 'apps/server/src/services/mod.rs',
   consumer:
     'crates/modules/rustok-product/contracts/product-media-consumer-registry.json',
+  provider: mediaFbaRegistryPath,
   manifest: 'crates/modules/rustok-product/rustok-module.toml',
   reference: 'crates/modules/rustok-product/src/media_reference.rs',
   commands: 'crates/modules/rustok-product/src/services/catalog/commands.rs',
@@ -251,21 +253,23 @@ export function verify(s) {
     /Box::new\(m20261018_000037_create_product_media_releases::Migration\)/,
     'migration must be registered'
   );
-  has(
-    'dispatcher',
-    /runs_background_workers\(\)/,
-    'worker must respect the process role'
-  );
-  has(
-    'dispatcher',
-    /ServerRuntimeStartReservation::try_claim\(ctx,\s*ProductMediaReleaseWorkerReservation\)/,
-    'worker must atomically reserve a singleton per process'
-  );
-  has(
-    'dispatcher',
-    /StopHandle::ensure\(ctx\)[\s\S]*?stop\.subscribe\(\)/,
-    'worker must use application shutdown'
-  );
+  const workerStart = /^fn spawn_product_media_release_worker_if_enabled\([\s\S]*?^}/m.exec(s.dispatcher)?.[0] ?? '';
+  const recoveryStart = /^fn start_recovery_worker<T, R>\([\s\S]*?^}/m.exec(s.dispatcher)?.[0] ?? '';
+  if (!/start_recovery_worker\(\s*ctx,\s*"Product Media release worker",\s*ProductMediaReleaseWorkerReservation,\s*ProductMediaReleaseWorkerHandle::is_finished,\s*\|stop_rx\| Some\(spawn_product_media_release_worker\(ctx.clone\(\), stop_rx\)\),/m.test(workerStart)) {
+    errors.push('worker must use its own supervised startup reservation');
+  }
+  ordered(recoveryStart, 'runs_background_workers()', 'ServerRuntimeStartReservation::try_claim(ctx, marker)',
+    'worker must respect the process role');
+  const startupClaim = 'let Some(reservation) = ServerRuntimeStartReservation::try_claim(ctx, marker)';
+  const startupSpawn = 'spawn(stop.subscribe())';
+  ordered(recoveryStart, startupClaim, startupSpawn,
+    'worker must atomically reserve a singleton per process before spawn');
+  ordered(recoveryStart, 'StopHandle::ensure(ctx)', startupSpawn,
+    'worker must use application shutdown');
+  ordered(recoveryStart, startupSpawn, 'ctx.shared_insert(handle);',
+    'worker must publish the supervised handle after spawn');
+  ordered(recoveryStart, 'ctx.shared_insert(handle);', 'reservation.commit();',
+    'worker must commit the singleton reservation after publication');
   has(
     'worker',
     /MissedTickBehavior::Delay/,
@@ -336,16 +340,20 @@ export function verify(s) {
     /runtime.media_maintenance_port = Some\(Arc::new\(catalog.clone\(\)\)\)/,
     'local queue inspection must not require a live Media capability'
   );
-  has(
-    'consumer',
-    /"media.asset_read.v1"/,
-    'consumer registry must declare exact owner read contract'
-  );
-  has(
-    'consumer',
-    /"media.asset_write.v1"/,
-    'consumer registry must declare exact owner write contract'
-  );
+  try {
+    const provider = JSON.parse(s.provider);
+    const dependencies = JSON.parse(s.consumer).provider_dependencies;
+    const contractIds = [mediaReadContractId, mediaWriteContractId];
+    if (dependencies?.length !== contractIds.length ||
+        !contractIds.every((id) => dependencies.some((dependency) => matchesMediaDependency(provider, dependency, id)))) {
+      errors.push('consumer registry must declare the current owner read and write contracts');
+    }
+  } catch {
+    errors.push('Media provider and consumer registries must be valid JSON');
+  }
+  if (!s.manifest.includes(`provider_contracts = ["${mediaReadContractId}", "${mediaWriteContractId}"]`)) {
+    errors.push('consumer manifest must declare the current owner read and write contracts');
+  }
   has(
     'consumer',
     /source_implemented_runtime_pending/,

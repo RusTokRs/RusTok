@@ -134,7 +134,7 @@
     ],
     "required_top_level_fields": [
       "captured_at",
-      "provider_contract_version",
+      "provider_contract_id",
       "consumer_profile",
       "operation",
       "profile",
