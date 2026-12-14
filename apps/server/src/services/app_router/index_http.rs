@@ -1,7 +1,7 @@
 //! Native Index routes share the wire contract and owner operations with the Leptos adapter.
 use axum::{Json, Router, extract::State, http::StatusCode, routing::post};
 use rustok_api::{AuthContext, HostRuntimeContext, TenantContext};
-use rustok_index::admin_http::{self, AdminError};
+use rustok_index::admin_http::{self, AdminError, IndexAdminActor, IndexAdminTenant};
 use rustok_index_ports::admin_http::{
     BOOTSTRAP_PATH, CANCEL_JOB_PATH, CancelActionResult, CancelJobInput, IndexAdminBootstrap,
     RETRY_JOB_PATH, ReplayActionResult, RetryActionResult, RetryJobInput, TRIGGER_REPLAY_PATH,
@@ -37,12 +37,30 @@ fn wire_error(error: AdminError) -> (StatusCode, String) {
     )
 }
 
+fn request_scope(auth: AuthContext, tenant: TenantContext) -> (IndexAdminActor, IndexAdminTenant) {
+    (
+        IndexAdminActor {
+            user_id: auth.user_id,
+            tenant_id: auth.tenant_id,
+            permissions: auth.permissions,
+        },
+        IndexAdminTenant {
+            id: tenant.id,
+            slug: tenant.slug,
+            name: tenant.name,
+            default_locale: tenant.default_locale,
+            is_active: tenant.is_active,
+        },
+    )
+}
+
 async fn bootstrap(
     State(host): State<HostRuntimeContext>,
     auth: AuthContext,
     tenant: TenantContext,
     Json(_): Json<EmptyInput>,
 ) -> IndexReply<IndexAdminBootstrap> {
+    let (auth, tenant) = request_scope(auth, tenant);
     admin_http::fetch_bootstrap(&host, &auth, tenant)
         .await
         .map(Json)
@@ -55,6 +73,7 @@ async fn trigger_replay(
     tenant: TenantContext,
     Json(RequestBody { input }): Json<RequestBody<TriggerReplayInput>>,
 ) -> IndexReply<ReplayActionResult> {
+    let (auth, tenant) = request_scope(auth, tenant);
     admin_http::trigger_replay(&host, &auth, tenant, input)
         .await
         .map(Json)
@@ -67,6 +86,7 @@ async fn cancel_job(
     tenant: TenantContext,
     Json(RequestBody { input }): Json<RequestBody<CancelJobInput>>,
 ) -> IndexReply<CancelActionResult> {
+    let (auth, tenant) = request_scope(auth, tenant);
     admin_http::cancel_job(&host, &auth, tenant, input)
         .await
         .map(Json)
@@ -79,6 +99,7 @@ async fn retry_job(
     tenant: TenantContext,
     Json(RequestBody { input }): Json<RequestBody<RetryJobInput>>,
 ) -> IndexReply<RetryActionResult> {
+    let (auth, tenant) = request_scope(auth, tenant);
     admin_http::retry_job(&host, &auth, tenant, input)
         .await
         .map(Json)

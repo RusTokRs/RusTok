@@ -241,6 +241,19 @@ policy or owner clock:
   covers the durable ledger, Outbox relay and repeated Index application;
 - complete Storefront Product/ProductVariant/SalesChannel query parity and cutover evidence.
 
+## M9.1 Product write-cost pilot
+
+The build mode of [the disposable PostgreSQL runner](../../../../scripts/ci/run-m7-direct-postgres.sh)
+also executes the Distribution freshness test and archives `product-write-pilot.json`
+separately from the Direct read profile. It measures one Product vendor edit with one writer:
+full Product command wall time, committed locale and variant ledger rows, and per-locale
+relay-to-outbox publication and first durable Index application wall times. It verifies two
+live locale updates and one retained locale tombstone, no variant rows, deduplication, and
+an idle relay after restart. The prebuilt Direct-only runner mode omits this extra test.
+
+This is not a throughput or percentile estimate. It does not measure Pricing, SKU edits,
+contention, WAL, broker ACKs, or production write cost.
+
 ## Maintainer verification
 
 Commands for a disposable PostgreSQL test stand:

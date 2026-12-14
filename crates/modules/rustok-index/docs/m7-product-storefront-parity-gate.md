@@ -162,9 +162,21 @@ The in-fixture [baseline probe](../../../../scripts/ci/probe-m7-direct-baseline.
 asserts that the mounted native and GraphQL first page returns the exact ordered
 cards, including fallback text, a real media reference and the expected null
 price for this no-Pricing topology. It writes the checked catalog and a separate
-facet result to `bounded-first-page.json`, with one HTTP duration and response
-body size per caller. These are loopback HTTP samples, not owner SQL or gRPC
-measurements, and they do not qualify a priced catalog or an alternative plan.
+facet result to `bounded-first-page.json`. In the same file,
+`loopback_http_profiles` contains three independent repetitions for each
+combination of caller (native or GraphQL), requested locale (`en` or `de`
+with owner fallback to `en`) and client concurrency (one or eight).
+Each repetition uses one warmup request per configured client, then 40
+measured requests. Every response must match the exact fixture. The report
+retains each request duration and response body size, elapsed wall time,
+throughput and per-repetition nearest-rank p50/p95. It does not report p99
+from 40 samples or average the percentiles across runs.
+
+These samples use the small unpriced fixture and the standalone Product
+topology. They characterize the mounted HTTP calls, not owner SQL, gRPC
+bytes, embedded Product latency, materialized queries, write costs or
+representative deployment capacity. They are one input to M9.1, not
+completion evidence for that step.
 
 ### Selected Direct profile — isolated run passed
 
@@ -735,6 +747,24 @@ cargo test --locked -p rustok-distribution --no-default-features --features mod-
 
 Product-owned EAV resolution supplies neutral typed term expressions; missing option identities remain
 bind-free `Never`. Current Product Index remains one 15-field schema on routing key `4`.
+
+## M9.1 materialized query-port baseline
+
+The build-mode [disposable PostgreSQL runner](../../../../scripts/ci/run-m7-direct-postgres.sh)
+records `materialized-read-baseline.json` after the named
+[ordinary and localized Index test](../src/infrastructure/postgres/postgres_reference_equivalence_tests/read_baseline.rs)
+returns successfully. It seeds 64 roots with tied timestamps, an English row per
+root and French titles on every third root. The test checks the first 12 IDs in
+tie-break order, the exact count, continuation presence and each returned title
+against the deterministic seed before accepting any observation. Ordinary
+requests read English; localized requests prefer French and fall back to English.
+
+The packet contains warm observations for 1 and 8 clients, 3 repetitions per
+path and concurrency, one warmup per client and 40 measured calls per
+repetition. Both paths use the same four-connection pool limit. The artifact
+keeps all observations and per-repetition p50/p95 in microseconds, without p99.
+These are internal Index query-port timings, not mounted Product HTTP, owner SQL,
+a full catalog-card comparison, or a deployment capacity baseline.
 
 ## Remaining fail-closed parity/evidence gates
 

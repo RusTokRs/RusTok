@@ -335,6 +335,28 @@ publication, withdrawal, channel reassignment, hard delete, recreation and
 an idempotent retry. Record eligible targets per command from the owner
 fixture. Do not infer eligibility from the rows written by the implementation.
 
+### M9.1 consumer inventory: repository evidence
+
+The entries below describe registered wiring and checked-in call sites, not
+traffic or enrollment in a deployed tenant. A registered source, an opted-in
+reader, and an operator recovery obligation are distinct.
+
+| Path | What the repository establishes | Consequence for Product write work |
+| --- | --- | --- |
+| Mounted Commerce catalog | The [host](../../../../apps/server/src/services/commerce_provider_runtime.rs) wraps its selected embedded or external Product runtime with the [Direct list adapter](../../rustok-distribution/src/product_index/storefront_query_graph_direct.rs). The materialized catalog comparison is [test-only](../../rustok-distribution/src/product_index/mod.rs). | The mounted list is not a reason to keep a Product Index copy. This does not establish that its refresh delivery can be retired. |
+| Product and Channel Index recovery | Distribution registers [Product and Variant sources and admissions](../../rustok-distribution/src/product_index/mod.rs); [owner graph epochs](../../rustok-product/docs/index-graph-projection-ledger.md) pair Product or retained deletion revisions with Channel relation epochs. [Operator replay and reconciliation](operations.md#replay-and-reconciliation) are separate from storefront reads. | Preserve exact epochs, tombstones, and enough history for replay and repair. Treat readiness and source registration as capability, not proof of a serving scope. |
+| Product delivery | The [standalone relay](../../rustok-product/src/bin/index_refresh.rs) drains locale and variant ledgers separately. The [host Iggy consumer](../../../../apps/server/src/services/product_index_refresh_worker.rs) is default-off; when enabled it applies refreshes before committing the acknowledged position. | Locale/variant refresh rows and the causal record support delivery and recovery when enrolled, including paused delivery. Do not infer nonuse from the default or from idle cursors. Check both streams and the destination before retirement. |
+| Other readers of retained owner facts | [Variant Translation change capture](../../rustok-product/src/services/catalog/variant_translation_changes.rs) reads Product Variant tombstones. [Distribution's base-price link retirement](../../rustok-distribution/src/pricing_index/link_plan.rs) checks retained Product Variant deletion alongside the retired Pricing revision. | These are shared deletion and identity fences, not just storefront-copy maintenance. An exact price edit must still target its SKU, not every variant. |
+| Social Graph and Notifications | The [Notifications composition](../../../../apps/server/src/services/mod.rs) can opt into the [Social Graph privacy shadow](../../rustok-social-graph/src/index_privacy_shadow.rs). It compares against materialized Index but returns the owner decision. | A real optional Index reader in the repository, but it consumes Social Graph records, not Product refresh rows. |
+| Localized public records and Search | The [Distribution bridge](../../rustok-distribution/src/localized_record_index/mod.rs) registers only when an owner supplies a binding. Its [remote public reader](../../rustok-distribution/src/localized_record_index/public_reader.rs) gates materialized candidates against the owner. The separate [localized Search source](../../rustok-distribution/src/localized_record_index/search.rs) scans and reloads the owner directly. Checked-in registration and storefront use are in the scaffold templates, not evidence of deployment. | Preserve owner locale, revision, and deletion obligations for enrolled providers. Do not count the separate Search projection as reading Product's materialized rows. |
+| Inventory | The selected [Inventory bridge](../../rustok-distribution/docs/inventory-index.md#ownership-and-selection) has its own history and refresh listener. Its channel-scoped copy is a non-serving primitive. | Inventory delivery and its linked-target freshness must be tracked separately; this does not establish a consumer of Product refresh rows. |
+
+Before M9.4, verify selected bindings and external consumers by tenant and
+provider, worker and replay enrollments, both Product cursor positions, and
+destination receipt or recovery obligations. Keep capture unchanged if any
+scope is unverified. This source inventory is not a measurement or proof of
+safe removal.
+
 ### Materialization lifecycle
 
 These are operational decisions for the selected source and consumer.
