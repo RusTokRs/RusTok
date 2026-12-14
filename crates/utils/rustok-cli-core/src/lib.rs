@@ -12,6 +12,9 @@ pub struct CommandDescriptor {
     pub name: String,
     pub summary: String,
     pub supports_dry_run: bool,
+    /// The provider owns any target setup and must not inherit the CLI host runtime.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub uses_explicit_target: bool,
 }
 
 impl CommandDescriptor {
@@ -25,11 +28,17 @@ impl CommandDescriptor {
             name: name.into(),
             summary: summary.into(),
             supports_dry_run: false,
+            uses_explicit_target: false,
         }
     }
 
     pub fn with_dry_run(mut self) -> Self {
         self.supports_dry_run = true;
+        self
+    }
+
+    pub fn with_explicit_target(mut self) -> Self {
+        self.uses_explicit_target = true;
         self
     }
 

@@ -39,8 +39,15 @@
   - `has_completed_session() -> Result<bool, DbErr>`
   - `list_receipts(session_id: Uuid) -> Result<Vec<InstallStepReceiptItem>, DbErr>`
 - `SeaOrmInstallerPorts`: Default SeaORM implementation of database, schema, and durable installer-state ports. `event_delivery_available` projects the owning migrator's compiled schema support. The plan-specific schema port verifies the actual Events writer and requested migration layout; Iggy needs a pre-admitted PostgreSQL target.
+- `InstallerDeployment` wraps a trusted host's `InstallDeploymentPort<DatabaseConnection>`
+  and `InstallerOperationsTools`. It checks the signed operations release,
+  the owner protocol and the exact provisioned package/controller/reconciler/agent
+  bytes before delegating either pre-mutation preparation or rollout.
+  A configured binding does not itself prove staging, recovery, or live process
+  identity. The default continues to advertise deployment unavailable.
 - `SeaOrmInstallerApplyPorts<'a>`: Standalone installer executor adapter independent of HTTP host state.
   - `new(registry: &'a ModuleRegistry) -> Self`
+  - `with_deployment(deployment: InstallerDeployment) -> Self`
 - `SeaOrmInstallerBootstrapPorts<'a>`: Reusable seed and bootstrap adapter composing tenant, user, RBAC, and module lifecycle writers.
   - `new(db: DatabaseConnection, registry: &'a ModuleRegistry, defaults: Vec<String>) -> Self`
   - `apply_seed_profile(plan: &InstallPlan, actor: &str) -> Result<InstallSeedOutcome, InstallExecutionError>`

@@ -6,6 +6,11 @@ Public surface and contract invariants are documented in [CRATE_API.md](CRATE_AP
 operator commands. It owns terminal-adapter mapping only and delegates plan,
 preflight and seed semantics to `rustok-installer`.
 
+Preflight and apply use the `InstallerDeployment` supplied by trusted
+composition. Fresh-bootstrap hosts can pass it to
+`InstallerCommandProvider::with_deployment` without opening a database. The
+provider owns preparation and rollout through the shared installer port.
+
 ## Commands
 
 Every `install plan`, `install preflight`, and `install apply` invocation

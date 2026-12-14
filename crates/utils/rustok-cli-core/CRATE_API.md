@@ -17,6 +17,9 @@ Key responsibilities:
    - Holds command routing identity: `namespace` and `name`.
    - Declares human-readable `summary`.
    - `supports_dry_run`: Explicit capability flag indicating whether the command safely supports simulation without mutating system state.
+   - `uses_explicit_target`: Provider opt-in for commands whose target comes from their
+     own request. The CLI must not open an ambient database or bind an ambient
+     instance for these commands.
    - Fully serializable and deserializable for machine-readable JSON inventory exports.
 2. **`CommandRequest`**:
    - Represents the normalized command invocation payload.

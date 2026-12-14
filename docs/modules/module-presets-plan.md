@@ -86,8 +86,8 @@ The binary pilot starts already built executables; it does not exercise
 installation from an admitted role bundle.
 
 1. Bind the reviewed manifest and the exact admitted bundle identity during
-   preflight. Keep the server's [deployment port](../../apps/server/src/installer_deployment.rs)
-   unavailable until the existing Modules rollout owner and external
+   preflight. Keep the shared [deployment adapter](../../crates/utils/rustok-installer-persistence/src/distribution_observation.rs)
+   unavailable on stock entrypoints until the existing Modules rollout owner and external
    deployment controller are wired. Apply must not invoke Cargo or publish
    a replacement bundle.
 2. Pre-stage the admitted monolith role and preserve recovery evidence.
@@ -98,6 +98,13 @@ installation from an admitted role bundle.
    start with an honest recovery-required result. Exercise the same
    contract through CLI and HTTP. Then install Digital Case and verify
    its DigiSeller toggle, without treating DigiSeller as a second release.
+
+For the combined acceptance run, also exercise preflight and apply with the
+deployment port absent, disabled and configured. Check rejection before job or
+target mutations, then verify that the configured provider receives the exact
+preparation request and that a failed preparation never reaches schema, seed
+or deployment. Once the real controller is connected, collect the complete
+role observation and installation receipts for each pilot.
 
 Other presets, such as Website/CMS and Commerce, remain catalog selections.
 Expand their end-to-end matrix only after the same installation path works
@@ -966,13 +973,14 @@ cargo test -p rustok-server --no-default-features --test platform_composition_bu
   Recheck under owner admission against the exact source, composition, surfaces,
   seed intent and signed bundle. Reject stale, tampered or incompatible choices
   before writes. Test concurrent confirmations and receipt replay.
-- **MP-05. Connect rollout.** The [server adapter](../../apps/server/src/installer_deployment.rs)
-  and [standalone adapter](../../crates/utils/rustok-installer-persistence/src/seaorm_ports.rs)
-  both report deployment unavailable. HTTP apply returns 503 before job creation
-  and [CLI apply](../../crates/utils/rustok-installer-cli/src/lib.rs) rejects
-  execution outside dry-run, including monolith installs. Keep these guards
-  until the deployment controller can apply one admitted role bundle, observe
-  convergence and recover the previous release on failure.
+- **MP-05. Connect rollout.** CLI and HTTP preflight and apply now consume
+  one [host-composed deployment port](../../crates/utils/rustok-installer-persistence/src/distribution_observation.rs).
+  HTTP retains that binding when handing work to the durable job, and the CLI
+  adapter forwards both preparation and rollout. Stock entrypoints still report
+  deployment unavailable. Connect the independently provisioned controller
+  to authenticate tools, verify staging and recovery evidence, submit and
+  observe the admitted Modules rollout, and recover the previous release
+  on failure. Keep the admission guard while any of that wiring is missing.
   A blocked CLI preflight now keeps its redacted report and exits with code 1,
   so shell automation cannot mistake a blocked rollout for admission. A plan
   or dry-run report is still not evidence of installation.

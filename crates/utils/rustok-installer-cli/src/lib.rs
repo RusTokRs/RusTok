@@ -11,26 +11,40 @@ use rustok_events_module::runtime_publisher;
 use rustok_installer::{
     AdminBootstrap, DEFAULT_INSTALL_LOCK_TTL_SECS, DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_CODE,
     DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_MESSAGE, DatabaseConfig, DatabaseEngine,
-    InstallApplyOptions, InstallEnvironment, InstallEventDelivery, InstallPlan, InstallProfile, InstallTopology,
-    InstallTopologyMode, MAX_INSTALL_LOCK_TTL_SECS, ModuleSelection, SecretMode, SecretRef,
+    InstallApplyOptions, InstallDeploymentPort, InstallEnvironment, InstallEventDelivery,
+    InstallPlan, InstallProfile, InstallTopology, InstallTopologyMode, MAX_INSTALL_LOCK_TTL_SECS,
+    ModuleSelection, SecretMode, SecretRef,
     SecretValue, SeedExecutionRequest, SeedProfile, SeedTenantRequest, SeedUserRequest,
     TenantBootstrap, bind_instance_placement, build_install_lock_owner, execute_install_apply,
     execute_seed_profile, is_valid_install_lock_ttl_secs, load_base_distribution_receipt,
     redact_install_plan,
 };
 use rustok_installer_persistence::{
-    InstallerPersistenceService, SeaOrmInstallerApplyPorts, SeaOrmInstallerBootstrapPorts, SeaOrmInstallerPorts,
+    InstallerDeployment, InstallerPersistenceService, SeaOrmInstallerApplyPorts,
+    SeaOrmInstallerBootstrapPorts, SeaOrmInstallerPorts,
 };
 use rustok_runtime::{RuntimeComposition, db_clone};
 use uuid::Uuid;
 
 pub struct InstallerCommandProvider {
     runtime: RuntimeComposition,
+    deployment: InstallerDeployment,
 }
 
 impl InstallerCommandProvider {
     pub fn new(runtime: RuntimeComposition) -> Self {
-        Self { runtime }
+        let deployment = runtime
+            .host()
+            .and_then(|host| host.shared_get::<InstallerDeployment>())
+            .unwrap_or_default();
+        Self { runtime, deployment }
+    }
+
+    /// Binds trusted local deployment tools during fresh bootstrap, before a
+    /// runtime database exists. Command input cannot select this provider.
+    pub fn with_deployment(mut self, deployment: InstallerDeployment) -> Self {
+        self.deployment = deployment;
+        self
     }
 
     pub fn runtime(&self) -> &RuntimeComposition {
@@ -65,17 +79,20 @@ impl CommandProvider for InstallerCommandProvider {
                 "install",
                 "plan",
                 "Validate and render a redacted installer plan without database access",
-            ),
+            )
+            .with_explicit_target(),
             CommandDescriptor::new(
                 "install",
                 "preflight",
                 "Validate installer policy without database access or mutation",
-            ),
+            )
+            .with_explicit_target(),
             CommandDescriptor::new(
                 "install",
                 "apply",
                 "Apply the typed installer plan through the shared executor",
             )
+            .with_explicit_target()
             .with_dry_run(),
             CommandDescriptor::new(
                 "install",
@@ -88,7 +105,9 @@ impl CommandProvider for InstallerCommandProvider {
     async fn execute(&self, request: CommandRequest) -> CliCoreResult<CommandOutcome> {
         match (request.namespace.as_str(), request.name.as_str()) {
             ("install", "plan") => return install_plan_command(&request.args),
-            ("install", "preflight") => return install_preflight_command(&request.args),
+            ("install", "preflight") => {
+                return install_preflight_command(&request.args, &self.deployment);
+            }
             ("install", "apply") => {
                 return self
                     .install_apply_command(&request.args, request.dry_run)
@@ -253,7 +272,7 @@ impl InstallerCommandProvider {
         args: &serde_json::Value,
         dry_run: bool,
     ) -> CliCoreResult<CommandOutcome> {
-        let deployment_available = SeaOrmInstallerApplyPorts::distribution_deployment_available();
+        let deployment_available = self.deployment.supports_distribution_deployment();
         if !dry_run && !deployment_available {
             return Err(failed(format!(
                 "{DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_CODE}: {DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_MESSAGE}"
@@ -281,7 +300,8 @@ impl InstallerCommandProvider {
         }
 
         let registry = rustok_distribution::build_registry();
-        let ports = SeaOrmInstallerApplyPorts::new(&registry);
+        let ports = SeaOrmInstallerApplyPorts::new(&registry)
+            .with_deployment(self.deployment.clone());
         let output = execute_install_apply(&ports, plan, parse_apply_options(args)?)
             .await
             .map_err(failed)?;
@@ -406,11 +426,14 @@ fn install_plan_command(args: &serde_json::Value) -> CliCoreResult<CommandOutcom
         .with_data(serde_json::json!({ "redacted_plan": redact_install_plan(&plan) })))
 }
 
-fn install_preflight_command(args: &serde_json::Value) -> CliCoreResult<CommandOutcome> {
+fn install_preflight_command(
+    args: &serde_json::Value,
+    deployment: &InstallerDeployment,
+) -> CliCoreResult<CommandOutcome> {
     let plan = parse_install_plan(args)?;
     let report = rustok_installer::evaluate_preflight_with_host_capabilities(
         &plan,
-        SeaOrmInstallerApplyPorts::distribution_deployment_available(),
+        deployment.supports_distribution_deployment(),
         SeaOrmInstallerPorts::event_delivery_available(plan.topology.event_delivery),
     );
     let passed = report.passed();

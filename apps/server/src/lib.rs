@@ -22,7 +22,6 @@ pub mod guards;
 pub mod host;
 pub mod host_authority;
 pub mod initializers;
-pub mod installer_deployment;
 pub mod installer_execution;
 pub mod middleware;
 pub mod models;

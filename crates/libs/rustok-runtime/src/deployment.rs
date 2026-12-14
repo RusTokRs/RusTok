@@ -109,7 +109,7 @@ pub fn materialize_role(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             let staged = layout.deployment_cache_entry(&request.artifact_digest)?;
             crate::layout::reject_managed_links(layout.root(), &staged)?;
-            verify_regular_digest(&staged, &request.artifact_digest)?;
+            verify_native_artifact_digest(&staged, &request.artifact_digest)?;
             create_materialization(&role_path, &staged, &receipt)?
         }
         Err(error) => return Err(io_error(&role_path, error)),
@@ -195,7 +195,7 @@ fn complete_pending_materialization(
     }
     if artifact.exists() {
         ensure_pending_artifact_only(pending)?;
-        verify_regular_digest(&artifact, &receipt.artifact_digest)?;
+        verify_native_artifact_digest(&artifact, &receipt.artifact_digest)?;
     } else {
         ensure_empty_directory(pending)?;
         copy_and_verify(staged, &artifact, &receipt.artifact_digest)?;
@@ -231,7 +231,7 @@ fn verify_existing_materialization(
             target.display().to_string(),
         ));
     }
-    verify_regular_digest(&target.join(ARTIFACT_FILE), &expected.artifact_digest)?;
+    verify_native_artifact_digest(&target.join(ARTIFACT_FILE), &expected.artifact_digest)?;
     Ok(RoleMaterializationReceipt {
         resumed: true,
         ..expected.clone()
@@ -342,7 +342,9 @@ fn copy_and_verify(
     Ok(())
 }
 
-fn verify_regular_digest(
+/// Rehash an already provisioned regular file under trusted host filesystem
+/// permissions. This does not authorize execution or prove a live process identity.
+pub fn verify_native_artifact_digest(
     path: &Path,
     expected_digest: &str,
 ) -> Result<(), RoleMaterializationError> {

@@ -59,6 +59,10 @@
 
 ## 4. Usage Patterns & Invariants
 
+- **Bootstrap Isolation:** Plan, preflight, and apply declare explicit targets:
+  stock CLI dispatch must not initialize the ambient runtime for them. Apply
+  admits and opens only the plan's target through installer ports; status
+  continues to read from the selected runtime database.
 - **Dry-Run Non-Mutation:** All commands supporting dry-run must return early without touching database connections or executing filesystem mutations.
 - **Secret Redaction:** Commands displaying plan outputs must invoke `redact_install_plan` to guarantee plaintext passwords and connection URLs never appear in terminal output.
 - **Supply Authority Integrity:** Distributed install invocations strictly verify Ed25519 signatures and composition hash equivalence of admitted static distribution receipts.

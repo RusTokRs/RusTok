@@ -10,7 +10,8 @@ mod persistence;
 mod seaorm_ports;
 
 pub use distribution_observation::{
-    bind_install_rollout_command, observe_install_distribution_deployment,
+    InstallerDeployment, InstallerOperationsTools, bind_install_rollout_command,
+    observe_install_distribution_deployment,
     submit_install_distribution_rollout,
 };
 pub use entities::install_http_job::Model as InstallHttpJobModel;

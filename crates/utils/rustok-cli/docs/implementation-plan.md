@@ -5,8 +5,10 @@
 `rustok-cli` is the terminal-facing runner outside the production HTTP server.
 It aggregates selected providers from `rustok-cli-registry`, normalizes command
 arguments into `CommandRequest`, rejects duplicate namespace/name registrations,
-and dispatches commands asynchronously. `run_with_environment` already creates
-`RuntimeComposition` from settings and an optional database environment.
+and dispatches commands asynchronously. `run_with_environment` creates
+`RuntimeComposition` from the environment for commands that use the ambient
+runtime. Explicit-target command descriptors keep installer bootstrap
+independent of ambient database and instance settings.
 
 The generated registry now contains real owner-local providers, including the
 complete standalone `rustok-modules-cli` authoring command set: `module init`,
