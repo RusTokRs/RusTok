@@ -7,9 +7,9 @@ Status: **source-ready / unvalidated**
 This contract tracks the currently identified Pricing public-message and payload-diagnostic
 gaps across the complete canonical boundary:
 
-- owner `crates/modules/rustok-pricing/src/ports.rs`;
-- canonical read `crates/modules/rustok-pricing/src/read_context.rs`;
-- canonical write `crates/modules/rustok-pricing/src/write_context.rs`.
+- owner `src/ports/{read,write,diagnostics}.rs` and public presentation in `src/error.rs`;
+- canonical read `src/integrations/read_context.rs`;
+- canonical write `src/integrations/write_context.rs`.
 
 The original payload-cleanup snapshot covered six reads and four writes. The current
 canonical contract has eight reads (including exact batch quotes and bounded inspection
@@ -119,8 +119,9 @@ The Pricing-owned `PricingPublicError` descriptor contains static message/code, 
 and a fresh UUID reference. Product native pricing renders this descriptor; Commerce GraphQL
 pricing/cart-promotion mutations use its port presentation and return the same reference
 in extensions. Neither boundary exposes or logs raw error/message/code/context values.
-Port presentation retains owner retryability and forces Unavailable/Timeout to retryable;
-it never downgrades an owner-declared retryable refusal. The query facade retains its
+Port presentation retains the owner retry bit exactly. An Unavailable or Timeout response
+can be explicitly non-retryable; presentation must not turn it into a retry loop.
+The query facade retains its
 query-specific static copy and optional-not-found behavior; remaining failures now preserve
 owner retryability instead of silently forcing it false for domain kinds.
 
@@ -142,6 +143,11 @@ Cargo check, CI, or mounted runtime execution were performed for this continuati
 Historical JSON evidence above is not promoted to current execution evidence.
 
 Current guard: `node scripts/verify/verify-pricing-public-error.mjs`
-(`npm run verify:pricing:public-error`), together with the existing owner/read/write and
-Commerce pricing mutation/query diagnostic source guards. Compilation and runtime evidence,
-maintainer review, and integration remain open.
+(`npm run verify:pricing:public-error`); its mutation tests run with
+`npm run test:verify:pricing:public-error`. It follows the split owner source
+and checks each canonical read/write entry rather than counting logger calls
+across a file. Foundation validation, invalid price and nested Core validation
+or invalid-ID messages use static owner copy at the port itself; the original
+payload does not have to reach presentation to be sanitized. The code, kind
+and retry bit remain unchanged. This guard does not certify mounted runtime
+behavior or the broader Commerce Pricing query diagnostics.

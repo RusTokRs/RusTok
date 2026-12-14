@@ -53,6 +53,30 @@ fn canonical_port_uses_nested_owner_policy_without_payload_or_retry_loss() {
 }
 
 #[test]
+fn canonical_port_does_not_forward_validation_payloads() {
+    use rustok_core::Error as CoreError;
+    const PRIVATE: &str = "private-validation-payload";
+    let context = PortContext::new(
+        Uuid::new_v4().to_string(),
+        PortActor::system(),
+        "en",
+        "validation-redaction",
+    );
+    for error in [
+        CommerceError::InvalidPrice(PRIVATE.into()),
+        CommerceError::Validation(PRIVATE.into()),
+        CommerceError::Core(CoreError::InvalidIdFormat(PRIVATE.into())),
+        CommerceError::Core(CoreError::Validation(PRIVATE.into())),
+    ] {
+        let port = pricing_error_to_port_error(&context, "scenario", error);
+        assert_eq!(port.kind, PortErrorKind::Validation);
+        assert_eq!(port.code, "pricing.validation");
+        assert_eq!(port.message, "pricing request is invalid");
+        assert!(!port.retryable);
+    }
+}
+
+#[test]
 fn validate_non_nil_uuid_accepts_valid_and_rejects_nil() {
     let valid = Uuid::new_v4();
     assert!(validate_non_nil_uuid(valid, "test_field").is_ok());
