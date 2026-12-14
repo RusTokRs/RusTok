@@ -1921,8 +1921,10 @@ compares the exact old and candidate TOML with an offline tenant snapshot.
 It rejects a different owner set, changed defaults, a dependency on a
 retired pair, or contradictory or unknown stored intent. It reports inherited
 defaults separately from tenant-level choices and records the source, target,
-snapshot digests and expected revisions. No database writes, rollout
-admission, or rollback are implemented by the preview.
+snapshot digests and expected revisions. Read-only `--verify` recomputes
+the full report against refreshed input files and fails on drift or edited
+decisions. This does not run under the live lifecycle fence. No database
+writes, rollout admission, or rollback are implemented by the preview.
 
 #### Required steps for an installed pair
 

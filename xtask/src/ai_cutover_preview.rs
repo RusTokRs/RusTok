@@ -82,16 +82,38 @@ struct Decision {
 }
 
 pub(crate) fn run(args: &[String]) -> Result<()> {
-    let [source, target, snapshot] = args else {
-        anyhow::bail!(
-            "usage: cargo xtask ai-cutover-preview <source.toml> <target.toml> <tenant-snapshot.json>"
-        );
+    let (source, target, snapshot, reviewed) = match args {
+        [source, target, snapshot] => (source, target, snapshot, None),
+        [source, target, snapshot, flag, reviewed] if flag == "--verify" => {
+            (source, target, snapshot, Some(reviewed))
+        }
+        _ => anyhow::bail!(
+            "usage: cargo xtask ai-cutover-preview <source.toml> <target.toml> <tenant-snapshot.json> [--verify <reviewed.json>]"
+        ),
     };
     let read =
         |path: &str| std::fs::read_to_string(path).with_context(|| format!("read input {path}"));
     let (source, target, snapshot) = (read(source)?, read(target)?, read(snapshot)?);
     let preview = plan(&source, &target, &snapshot)?;
-    println!("{}", serde_json::to_string_pretty(&preview)?);
+    if let Some(reviewed) = reviewed {
+        verify_review(&preview, &read(reviewed)?)?;
+        println!("Reviewed AI cutover preview matches the supplied inputs; nothing applied.");
+    } else {
+        print!("{}", render_review(&preview)?);
+    }
+    Ok(())
+}
+
+fn render_review(preview: &Preview) -> Result<String> {
+    Ok(format!("{}\n", serde_json::to_string_pretty(preview)?))
+}
+
+/// A changed decision must not pass verification with its original input digests.
+fn verify_review(preview: &Preview, reviewed: &str) -> Result<()> {
+    ensure!(
+        render_review(preview)? == reviewed,
+        "reviewed AI cutover preview is stale or modified; regenerate it and review again"
+    );
     Ok(())
 }
 
@@ -457,6 +479,32 @@ integration_defaults = { "ai.media_images" = false, "ai.blog_drafts" = true }
         }
         let different_source = format!("{SOURCE}\n# Different reviewed bytes");
         assert!(plan(&different_source, TARGET, &evidence).is_err());
+    }
+
+    #[test]
+    fn verifies_only_the_exact_review_and_inputs() {
+        let evidence = fixture(SOURCE).to_string();
+        let reviewed = render_review(&plan(SOURCE, TARGET, &evidence).unwrap()).unwrap();
+        let recomputed = plan(SOURCE, TARGET, &evidence).unwrap();
+        verify_review(&recomputed, &reviewed).unwrap();
+
+        // Change a decision without changing the input digests or report layout.
+        let altered = reviewed.replacen(r#""intent": "disabled""#, r#""intent": "enabled""#, 1);
+        assert_ne!(altered, reviewed);
+        assert!(verify_review(&recomputed, &altered).is_err());
+        assert!(verify_review(&recomputed, reviewed.trim_end()).is_err());
+
+        let new_source = format!("{SOURCE}\n# source changed");
+        let new_target = format!("{TARGET}\n# target changed");
+        let mut newer_snapshot = fixture(SOURCE);
+        newer_snapshot["tenants"][0]["ai_revision"] = json!(5);
+        for refreshed in [
+            plan(&new_source, TARGET, &fixture(&new_source).to_string()).unwrap(),
+            plan(SOURCE, &new_target, &evidence).unwrap(),
+            plan(SOURCE, TARGET, &newer_snapshot.to_string()).unwrap(),
+        ] {
+            assert!(verify_review(&refreshed, &reviewed).is_err());
+        }
     }
 
     #[test]

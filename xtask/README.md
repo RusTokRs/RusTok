@@ -529,6 +529,22 @@ or in conflict with existing AI settings. A successful report pins the
 three input digests and captured revisions for review. It cannot prove the
 export is complete or still current, and there is no apply command.
 
+Before using the review, check it against fresh offline exports and the
+candidate files under review:
+
+```sh
+cargo xtask ai-cutover-preview old.toml new.toml snapshot.json > reviewed.json
+# Review the report. Export a fresh snapshot from the same installation.
+cargo xtask ai-cutover-preview old.toml new.toml fresh-snapshot.json --verify reviewed.json
+```
+
+Use the same export format and ordering for the fresh snapshot. Verification
+recomputes the complete report and requires a byte-for-byte match against
+the saved review. A changed manifest, tenant revision, export, or edited
+decision requires new review. Keep the original report unformatted. A match
+only confirms the supplied files; it does not authenticate an approval or
+lock a running installation. Both modes are read-only.
+
 ## Module Coverage
 
 `xtask` does not auto-discover platform modules from `crates/`. The source of truth is the `[modules]` table in `modules.toml`.
