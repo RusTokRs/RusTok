@@ -56,7 +56,7 @@ test("storefront availability rejects missing scope, partial errors, invalid res
   let result;
   const calls = [];
   const { api, source } = await load("../../shared/api/modules.ts", {
-    "@/shared/lib/graphql": {
+    "@/shared/lib/graphql.server": {
       storefrontGraphql: async (args) => {
         calls.push(args);
         return result;
@@ -193,8 +193,9 @@ test("home composition shows a retryable policy error when its own read fails", 
     },
     "@/shared/seo/metadata": {},
     "@/shared/seo/runtime": {},
+    "@/shared/seo/request-site.server": {},
     "@/shared/security/nonce": {},
-    "@/shared/lib/graphql": {},
+    "@/shared/lib/graphql.server": {},
     "@/shared/ui/base/button": {},
     "@/app/providers/module-policy-error": { ModulePolicyError: errorView },
   });
@@ -238,12 +239,12 @@ test("home routes use the assigned publication only when Pages is effective", as
         fetchEnabledModules: async () => effective ? ["pages"] : [],
       },
       "@/shared/seo/metadata": {
-        buildSeoMetadata: (options) => options,
         buildSeoStructuredDataScripts: () => [],
       },
+      "@/shared/seo/request-site.server": { buildRequestSeoMetadata: async (options) => options },
       "@/shared/seo/runtime": { resolveSeoPageContextForRoute: async () => ({ context: rootSeo }) },
       "@/shared/security/nonce": { getRequestCspNonce: async () => "request-nonce" },
-      "@/shared/lib/graphql": {},
+      "@/shared/lib/graphql.server": {},
       "@/shared/ui/base/button": {},
       "@/app/providers/module-policy-error": {},
     });

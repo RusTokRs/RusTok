@@ -12,9 +12,9 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { PublishedCategoryLayout } from "@rustok/pages-frontend";
 import { forLocale, getTranslations } from "@rustok/next-fluent/server";
-import { storefrontGraphql } from "@/shared/lib/graphql";
+import { storefrontGraphql } from "@/shared/lib/graphql.server";
 import { getStorefrontTenantSlug } from "@/shared/api/modules";
-import { buildSeoMetadata } from "@/shared/seo/metadata";
+import { buildRequestSeoMetadata } from "@/shared/seo/request-site.server";
 import { resolveSeoPageContextForRoute } from "@/shared/seo/runtime";
 import {
   buildCatalogFacetCodes,
@@ -46,7 +46,7 @@ export async function generateMetadata({
     route: path,
   });
 
-  return buildSeoMetadata({
+  return buildRequestSeoMetadata({
     locale,
     title: `${catalogText("title")} | RusToK`,
     description: catalogText("subtitle"),

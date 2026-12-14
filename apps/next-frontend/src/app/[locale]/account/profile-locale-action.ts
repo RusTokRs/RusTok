@@ -18,7 +18,7 @@ import {
 } from '@rustok/profiles-frontend';
 import { getStorefrontTenantSlug } from '@/shared/api/modules';
 import { ADMIN_TOKEN_KEY } from '@/shared/lib/auth';
-import { storefrontGraphql } from '@/shared/lib/graphql';
+import { storefrontGraphql } from '@/shared/lib/graphql.server';
 
 export async function saveAccountProfileLocale(
   expected: Pick<ProfileLocaleSettings, 'userId' | 'tenantId'>,

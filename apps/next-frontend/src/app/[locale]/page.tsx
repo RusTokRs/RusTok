@@ -1,3 +1,4 @@
+import { buildRequestSeoMetadata } from "@/shared/seo/request-site.server";
 import type { Metadata } from "next";
 import { cache, type ReactNode } from "react";
 import { fetchPublishedHomePage, PageBuilderContent } from "@rustok/pages-frontend";
@@ -12,13 +13,12 @@ import {
   getStorefrontTenantId,
 } from "@/shared/api/modules";
 import {
-  buildSeoMetadata,
   buildSeoStructuredDataScripts,
   type SeoStructuredDataScript,
 } from "@/shared/seo/metadata";
 import { resolveSeoPageContextForRoute } from "@/shared/seo/runtime";
 import { getRequestCspNonce } from "@/shared/security/nonce";
-import { storefrontGraphql } from "@/shared/lib/graphql";
+import { storefrontGraphql } from "@/shared/lib/graphql.server";
 import { Button } from "@/shared/ui/base/button";
 import { ModulePolicyError } from "@/app/providers/module-policy-error";
 
@@ -89,7 +89,7 @@ export async function generateMetadata({
       }
     : rootSeo;
 
-  return buildSeoMetadata({
+  return buildRequestSeoMetadata({
     locale,
     title,
     description,

@@ -2,7 +2,7 @@ import { cache } from "react";
 import { notFound, redirect } from "next/navigation";
 import { locales } from "@/i18n-config";
 import { fetchEnabledModules, getStorefrontTenantSlug } from "@/shared/api/modules";
-import { storefrontGraphql } from "@/shared/lib/graphql";
+import { storefrontGraphql } from "@/shared/lib/graphql.server";
 import { cleanStorefrontHref, STOREFRONT_LANGUAGE_QUERY } from "@/shared/locale/public-path";
 import { readStorefrontLocaleMode } from "@/shared/locale/read-storefront-mode";
 import { isShopSegment } from "@/features/shop/routes";

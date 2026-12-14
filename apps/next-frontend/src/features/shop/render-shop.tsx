@@ -15,7 +15,7 @@ import { forLocale } from "@rustok/next-fluent/server";
 import { PublishedSectionHome } from "@rustok/pages-frontend";
 import { ShopLanding } from "@rustok/product-frontend";
 import { getStorefrontTenantSlug } from "@/shared/api/modules";
-import { buildSeoMetadata } from "@/shared/seo/metadata";
+import { buildRequestSeoMetadata } from "@/shared/seo/request-site.server";
 import { resolveSeoPageContextForRoute } from "@/shared/seo/runtime";
 import { readStorefrontLocaleMode } from "@/shared/locale/read-storefront-mode";
 import { cleanStorefrontHref, storefrontLanguageHref } from "@/shared/locale/public-path";
@@ -28,7 +28,7 @@ export async function buildShopMetadata(locale: string, segment: string): Promis
     forLocale(locale, "Catalog"),
     resolveSeoPageContextForRoute({ locale, route: "/" + DEFAULT_SHOP_SEGMENT }),
   ]);
-  const metadata = buildSeoMetadata({
+  const metadata = await buildRequestSeoMetadata({
     locale,
     path: "/" + route.canonical,
     title: t("shopTitle"),

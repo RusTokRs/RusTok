@@ -9,9 +9,9 @@
  */
 
 import type { Metadata } from "next";
-import { storefrontGraphql } from "@/shared/lib/graphql";
+import { storefrontGraphql } from "@/shared/lib/graphql.server";
 import { getStorefrontTenantSlug } from "@/shared/api/modules";
-import { buildSeoMetadata } from "@/shared/seo/metadata";
+import { buildRequestSeoMetadata } from "@/shared/seo/request-site.server";
 import { resolveSeoPageContextForRoute } from "@/shared/seo/runtime";
 import {
   PricingRequestError,
@@ -40,7 +40,7 @@ export async function generateMetadata({
     route: path,
   });
 
-  return buildSeoMetadata({
+  return buildRequestSeoMetadata({
     locale,
     title: isRu
       ? "Каталог цен и скидок | RusToK"

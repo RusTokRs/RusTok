@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { forLocale } from "@rustok/next-fluent/server";
 import { storefrontLanguageHref } from "@/shared/locale/public-path";
 import { readStorefrontLocaleMode } from "@/shared/locale/read-storefront-mode";
-import { buildSeoMetadata } from "@/shared/seo/metadata";
+import { buildRequestSeoMetadata } from "@/shared/seo/request-site.server";
 import { resolveSeoPageContextForRoute } from "@/shared/seo/runtime";
 import { blogIndexMetadata, renderBlogIndex } from "./blog-index";
 import { renderForumIndex } from "./forum-index";
@@ -23,7 +23,7 @@ export async function sectionIndexMetadata(locale: string, requested: string, le
   if (match.section === "blog") return blogIndexMetadata(locale, match.canonical, match.routes);
   const seo = await resolveSeoPageContextForRoute({ locale, route: "/modules/forum" });
   const isRu = locale === "ru";
-  const metadata = buildSeoMetadata({
+  const metadata = await buildRequestSeoMetadata({
     locale,
     path: "/" + match.canonical,
     title: isRu ? "Форум | RusToK" : "Community Forum | RusToK",

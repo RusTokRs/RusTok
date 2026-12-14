@@ -6,7 +6,7 @@
 
 import type { StorefrontProductListPrice } from "@rustok/product-frontend";
 import { fetchEnabledModules } from "@/shared/api/modules";
-import { storefrontGraphql } from "@/shared/lib/graphql";
+import { storefrontGraphql } from "@/shared/lib/graphql.server";
 
 const RECOMMENDATIONS_QUERY = `
   query StorefrontProductRecommendations($productId: UUID!, $locale: String, $currencyCode: String) {

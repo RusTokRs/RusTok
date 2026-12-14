@@ -11,13 +11,13 @@
 import { getSectionIndexHref } from "@/features/section-home/routes";
 import type { Metadata } from "next";
 import { notFound, permanentRedirect } from "next/navigation";
-import { storefrontGraphql } from "@/shared/lib/graphql";
+import { storefrontGraphql } from "@/shared/lib/graphql.server";
 import {
   getStorefrontTenantId,
   getStorefrontTenantSlug,
 } from "@/shared/api/modules";
-import { buildSeoMetadata } from "@/shared/seo/metadata";
-import { getSiteUrl } from "@/shared/seo/site";
+import { buildRequestSeoMetadata } from "@/shared/seo/request-site.server";
+import { getRequestSiteUrl } from "@/shared/seo/request-site.server";
 import { resolveSeoPageContextForRoute } from "@/shared/seo/runtime";
 import { getRequestCspNonce } from "@/shared/security/nonce";
 import {
@@ -69,7 +69,7 @@ export async function generateMetadata({
       : "Read this article on RusToK Blog.";
   const description = post?.seoDescription || post?.excerpt || defaultDescription;
 
-  return buildSeoMetadata({
+  return buildRequestSeoMetadata({
     locale,
     title: `${title} | RusToK Blog`,
     description,
@@ -171,7 +171,7 @@ export default async function BlogPostPage({
       tenantId={tenantId}
       commentsPage={commentsPage}
       relatedPosts={relatedPosts}
-      siteUrl={getSiteUrl()}
+      siteUrl={await getRequestSiteUrl()}
       nonce={await getRequestCspNonce()}
     />
   );

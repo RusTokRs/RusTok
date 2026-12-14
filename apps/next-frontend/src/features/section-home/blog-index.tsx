@@ -11,12 +11,12 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { PublishedSectionHome } from "@rustok/pages-frontend";
-import { storefrontGraphql } from "@/shared/lib/graphql";
+import { storefrontGraphql } from "@/shared/lib/graphql.server";
 import {
   getStorefrontTenantId,
   getStorefrontTenantSlug,
 } from "@/shared/api/modules";
-import { buildSeoMetadata } from "@/shared/seo/metadata";
+import { buildRequestSeoMetadata } from "@/shared/seo/request-site.server";
 import { resolveSeoPageContextForRoute } from "@/shared/seo/runtime";
 import {
   fetchPublishedPosts,
@@ -38,7 +38,7 @@ export async function blogIndexMetadata(locale: string, segment: string, routes:
     route: path,
   });
 
-  const metadata = buildSeoMetadata({
+  const metadata = await buildRequestSeoMetadata({
     locale,
     title: isRu ? "Блог и новости | RusToK" : "Blog & Articles | RusToK",
     description: isRu

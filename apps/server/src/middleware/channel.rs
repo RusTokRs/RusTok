@@ -13,7 +13,7 @@ use std::{
 };
 use uuid::Uuid;
 
-use crate::common::{RustokSettings, extract_effective_host, peer_ip_from_extensions};
+use crate::common::{RustokSettings, extract_effective_host, forwarded_headers_trusted, peer_ip_from_extensions};
 use crate::context::{
     ChannelContext, ChannelContextExtension, ChannelResolutionSource, TenantContextExt,
 };
@@ -48,6 +48,7 @@ pub(crate) fn artifact_channel_request() -> Option<ArtifactChannelRequest> {
     ARTIFACT_CHANNEL_REQUEST.try_with(Clone::clone).ok()
 }
 
+const REQUIRED_WEB_HOST_HEADER: &str = "x-rustok-required-web-host";
 const CHANNEL_ID_HEADER: &str = "X-Channel-ID";
 const CHANNEL_SLUG_HEADER: &str = "X-Channel-Slug";
 const CHANNEL_CACHE_TTL: Duration = Duration::from_secs(60);
@@ -223,7 +224,13 @@ pub async fn resolve(
         path_group = crate::middleware::http_stack::trace_path_family(req.uri().path()),
         "channel::resolve entry"
     );
+    let required_web_host = required_web_host(
+        req.headers(), peer_ip_from_extensions(req.extensions()), ctx.settings(),
+    )?;
     let Some(tenant) = req.extensions().tenant_context().cloned() else {
+        if required_web_host.is_some() {
+            return Err(axum::http::StatusCode::MISDIRECTED_REQUEST);
+        }
         tracing::debug!(
             path_group = crate::middleware::http_stack::trace_path_family(req.uri().path()),
             "channel::resolve bypassed: no tenant_context on request"
@@ -234,6 +241,11 @@ pub async fn resolve(
     let (mut parts, body) = req.into_parts();
     let facts = resolve_request_facts(&ctx, tenant.id, &parts).await?;
     let context = resolve_channel_context_for_facts(&ctx, facts.clone()).await?;
+    if let Some(host) = required_web_host.as_deref() {
+        if !matches_required_web_target(host, context.as_ref()) {
+            return Err(axum::http::StatusCode::MISDIRECTED_REQUEST);
+        }
+    }
     let selected_channel_id = context.as_ref().map(|context| context.id);
     if let Some(context) = context {
         parts.extensions.insert(ChannelContextExtension(context));
@@ -253,6 +265,42 @@ pub async fn resolve(
             next.run(req),
         )
         .await)
+}
+
+/// A proxy may require an exact Web host match, never grant authority.
+fn required_web_host(
+    headers: &HeaderMap,
+    peer_ip: Option<std::net::IpAddr>,
+    settings: &RustokSettings,
+) -> Result<Option<String>, axum::http::StatusCode> {
+    use axum::http::StatusCode;
+
+    let markers = headers.get_all(REQUIRED_WEB_HOST_HEADER);
+    let mut markers = markers.iter();
+    let Some(marker) = markers.next() else { return Ok(None) };
+    let trust = &settings.runtime.request_trust;
+    if markers.next().is_some() || !headers.contains_key("x-forwarded-host")
+        || !forwarded_headers_trusted(peer_ip, trust)
+    {
+        return Err(StatusCode::MISDIRECTED_REQUEST);
+    }
+    let marker = marker.to_str().map_err(|_| StatusCode::MISDIRECTED_REQUEST)?;
+    let host = extract_effective_host(headers, peer_ip, trust)
+        .and_then(|value| ChannelTargetType::WebDomain.normalize_value(&value))
+        .filter(|host| host.as_str() == marker)
+        .ok_or(StatusCode::MISDIRECTED_REQUEST)?;
+    Ok(Some(host))
+}
+
+fn matches_required_web_target(host: &str, context: Option<&ChannelContext>) -> bool {
+    context.is_some_and(|context| {
+        context.is_active
+            && context.resolution_source == ChannelResolutionSource::Host
+            && context.target_type.as_deref() == Some("web_domain")
+            && context.target_value.as_deref()
+                .and_then(|value| ChannelTargetType::WebDomain.normalize_value(value))
+                .is_some_and(|target| target == host)
+    })
 }
 
 async fn resolve_request_facts(

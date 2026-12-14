@@ -6,7 +6,7 @@ use super::{
     channel_slug_from_header, channel_slug_from_query, resolve_channel_context_for_facts,
     resolved_detail_source_and_trace,
 };
-use crate::common::RustokSettings;
+use crate::common::{ForwardedHeadersMode, RustokSettings};
 use crate::context::{ChannelContext, ChannelResolutionSource};
 use crate::services::server_runtime_context::ServerRuntimeContext;
 use axum::http::{Extensions, HeaderMap, header::HOST};
@@ -227,6 +227,38 @@ fn sample_context(extra_bytes: usize) -> ChannelContext {
         resolution_source: ChannelResolutionSource::Default,
         resolution_trace: Vec::new(),
     }
+}
+
+#[test]
+fn required_web_host_uses_only_the_trusted_forwarded_authority() {
+    use axum::http::{HeaderValue, StatusCode};
+    use std::net::IpAddr;
+
+    let mut settings = RustokSettings::default();
+    settings.runtime.request_trust.forwarded_headers_mode = ForwardedHeadersMode::TrustedOnly;
+    settings.runtime.request_trust.trusted_proxy_cidrs = vec!["10.20.30.4/32".to_owned()];
+    let peer = Some(IpAddr::from([10, 20, 30, 4]));
+    let mut headers = HeaderMap::new();
+    headers.insert(HOST, HeaderValue::from_static("backend.example.test"));
+    assert_eq!(super::required_web_host(&headers, peer, &settings), Ok(None));
+    headers.insert(super::REQUIRED_WEB_HOST_HEADER, HeaderValue::from_static("shop.example.test"));
+    headers.insert("x-forwarded-host", HeaderValue::from_static("shop.example.test"));
+    assert_eq!(super::required_web_host(&headers, peer, &settings).unwrap().as_deref(), Some("shop.example.test"));
+    assert_eq!(super::required_web_host(&headers, None, &settings), Err(StatusCode::MISDIRECTED_REQUEST));
+    headers.insert("x-forwarded-host", HeaderValue::from_static("other.example.test"));
+    assert_eq!(super::required_web_host(&headers, peer, &settings), Err(StatusCode::MISDIRECTED_REQUEST));
+}
+
+#[test]
+fn required_web_target_never_accepts_channel_fallback() {
+    let mut context = sample_context(0);
+    let host = "shop.example.test";
+    assert!(!super::matches_required_web_target(host, Some(&context)));
+    context.resolution_source = ChannelResolutionSource::Host;
+    assert!(super::matches_required_web_target(host, Some(&context)));
+    assert!(!super::matches_required_web_target("other.example.test", Some(&context)));
+    context.target_type = Some("mobile_app".to_owned());
+    assert!(!super::matches_required_web_target(host, Some(&context)));
 }
 
 #[test]

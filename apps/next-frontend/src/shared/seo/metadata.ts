@@ -128,7 +128,8 @@ export type SeoStructuredDataScript = {
   json: string;
 };
 
-type BuildSeoMetadataOptions = {
+export type BuildSeoMetadataOptions = {
+  siteUrl?: string;
   locale?: string;
   title?: string;
   description?: string;
@@ -145,8 +146,8 @@ function isAbsoluteUrl(pathOrUrl: string): boolean {
   );
 }
 
-function toAbsoluteUrl(pathOrUrl: string): string {
-  return new URL(pathOrUrl, getSiteUrl()).toString();
+function toAbsoluteUrl(pathOrUrl: string, siteUrl: string): string {
+  return new URL(pathOrUrl, siteUrl).toString();
 }
 
 function toRoutePath(pathOrUrl: string): string {
@@ -186,19 +187,20 @@ function normalizeRobots(robots?: SeoRobots | null): Metadata["robots"] {
 function buildAlternates(
   locale: string,
   canonicalUrl: string,
+  siteUrl: string,
   alternates?: SeoAlternateLink[] | null,
 ): Metadata["alternates"] {
   const canonicalPath = toRoutePath(canonicalUrl);
   const fallbackLanguages = Object.fromEntries(
     locales.map((item: string) => [
       item,
-      toAbsoluteUrl(localizedPath(item, canonicalPath)),
+      toAbsoluteUrl(localizedPath(item, canonicalPath), siteUrl),
     ]),
   );
 
   if (!alternates || alternates.length === 0) {
     return {
-      canonical: toAbsoluteUrl(localizedPath(locale, canonicalPath)),
+      canonical: toAbsoluteUrl(localizedPath(locale, canonicalPath), siteUrl),
       languages: fallbackLanguages,
     };
   }
@@ -206,16 +208,16 @@ function buildAlternates(
   const languages = Object.fromEntries(
     alternates
       .filter((item) => item.locale !== "x-default")
-      .map((item) => [item.locale, toAbsoluteUrl(item.href)]),
+      .map((item) => [item.locale, toAbsoluteUrl(item.href, siteUrl)]),
   );
   const xDefault = alternates.find((item) => item.locale === "x-default");
 
   return {
-    canonical: toAbsoluteUrl(canonicalUrl),
+    canonical: toAbsoluteUrl(canonicalUrl, siteUrl),
     languages: {
       ...fallbackLanguages,
       ...languages,
-      ...(xDefault ? { "x-default": toAbsoluteUrl(xDefault.href) } : {}),
+      ...(xDefault ? { "x-default": toAbsoluteUrl(xDefault.href, siteUrl) } : {}),
     },
   };
 }
@@ -223,6 +225,7 @@ function buildAlternates(
 function buildOpenGraph(
   locale: string,
   canonicalUrl: string,
+  siteUrl: string,
   openGraph?: SeoOpenGraph | null,
   fallbackTitle?: string,
   fallbackDescription?: string,
@@ -236,10 +239,10 @@ function buildOpenGraph(
     title: openGraph?.title || fallbackTitle,
     description: openGraph?.description || fallbackDescription,
     siteName: openGraph?.siteName || undefined,
-    url: toAbsoluteUrl(openGraph?.url || canonicalUrl),
+    url: toAbsoluteUrl(openGraph?.url || canonicalUrl, siteUrl),
     locale: openGraph?.locale || locale,
     images: openGraph?.images?.map((item) => ({
-      url: toAbsoluteUrl(item.url),
+      url: toAbsoluteUrl(item.url, siteUrl),
       alt: item.alt ?? undefined,
       width: item.width ?? undefined,
       height: item.height ?? undefined,
@@ -249,6 +252,7 @@ function buildOpenGraph(
 }
 
 function buildTwitter(
+  siteUrl: string,
   twitter?: SeoTwitterCard | null,
   fallbackTitle?: string,
   fallbackDescription?: string,
@@ -263,7 +267,7 @@ function buildTwitter(
     description: twitter?.description || fallbackDescription,
     site: twitter?.site || undefined,
     creator: twitter?.creator || undefined,
-    images: twitter?.images?.map((item) => toAbsoluteUrl(item.url)),
+    images: twitter?.images?.map((item) => toAbsoluteUrl(item.url, siteUrl)),
   };
 }
 
@@ -343,6 +347,7 @@ export function buildSeoStructuredDataScripts(
 }
 
 export function buildSeoMetadata({
+  siteUrl = getSiteUrl(),
   locale = defaultLocale,
   title = "RusToK Storefront",
   description = "Next.js storefront for RusToK",
@@ -357,12 +362,13 @@ export function buildSeoMetadata({
   const documentDescription = context?.document.description || description;
 
   return {
-    metadataBase: new URL(getSiteUrl()),
+    metadataBase: new URL(siteUrl),
     title: documentTitle,
     description: documentDescription,
     alternates: buildAlternates(
       effectiveLocale,
       canonicalUrl,
+      siteUrl,
       context?.route.alternates,
     ),
     robots: noindex
@@ -371,11 +377,13 @@ export function buildSeoMetadata({
     openGraph: buildOpenGraph(
       effectiveLocale,
       canonicalUrl,
+      siteUrl,
       context?.document.openGraph,
       documentTitle,
       documentDescription,
     ),
     twitter: buildTwitter(
+      siteUrl,
       context?.document.twitter,
       documentTitle,
       documentDescription,

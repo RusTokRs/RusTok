@@ -59,18 +59,36 @@ All implementations must maintain a unified backend, routing, locale, and module
   for Next.js and the native Pages storefront adapter for Leptos. Hosts only
   mount the module-owned index behind an exact matching alias; index changes
   do not move posts, feeds, topics, or categories. No alias is registered for a
-  mobile delivery target or a disabled section. Next.js server-side GraphQL
-  calls use the configured API origin. To distinguish multiple storefront
-  domains, that upstream request must already resolve to the matching Web
-  target on the backend; a shared API origin with no matching host binding
-  does not distinguish storefront domains by itself.
-
+  mobile delivery target or a disabled section.
 - The storefront uses a backend preflight for canonical route resolution before rendering a page.
 - Effective locale is selected by the runtime/host layer once and then passed through to the UI surface. A malformed explicit locale path selector is a missing route, not a request to render Home or a module in the fallback locale; valid locale preferences remain subject to tenant site-locale admission.
 - Manifest-entry adapters use `UiRouteContext.locale` and module-owned locale bundles from `[provides.storefront_ui.i18n]`; hardcoded copy is acceptable only as the last fallback for a missing key.
 - Query-based locale fallback is allowed only as a backward-compatible path; module-owned UI must not introduce its own fallback chain.
 - Route/query parity between `apps/storefront`, `apps/next-frontend` and `rustok_frontend_mobile` must be maintained at the level of
   key semantics and host contract, even if specific helper implementations differ.
+
+### Next.js on multiple Web domains
+
+An installation may use one Next.js process and backend for multiple Web
+targets in the same tenant. Set `RUSTOK_STOREFRONT_WEB_HOSTS` to a comma-separated
+list of exact public DNS names (no scheme, port or wildcard),
+`NEXT_PUBLIC_TENANT_SLUG` to the installation's tenant, and `RUSTOK_API_URL` to
+the fixed backend origin. Keep an active Channels Web Domain target for every
+listed domain. The ingress must preserve the public `Host` to Next.js, and the
+backend's existing request-trust configuration must trust only the actual
+Next.js or last-hop reverse-proxy addresses (`forwarded_headers_mode: trusted_only`
+and narrow `trusted_proxy_cidrs`). The ingress is not a second owner of channel
+settings; the list only admits requests to the Next deployment.
+
+Next forwards the admitted host on server-side and browser GraphQL calls,
+the public locale policy, and SEO page-context lookups. Relative storefront
+metadata links are based on the admitted domain's public HTTPS origin. It does not relay
+browser-provided tenant, channel or forwarding selectors through its GraphQL
+bridge. The backend rejects an untrusted or unmatched required Web host with
+HTTP 421 instead of silently using a primary/default channel. Leave
+`RUSTOK_STOREFRONT_WEB_HOSTS` unset to keep the existing single-site deployment
+behavior. Native Leptos already uses the same backend host discovery rule and
+does not need the Next.js deployment settings.
 
 ### Optional short storefront URLs
 

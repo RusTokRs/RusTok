@@ -1,3 +1,4 @@
+import { storefrontGraphql } from "@/shared/lib/graphql.server";
 import { getSectionIndexHref } from "@/features/section-home/routes";
 import type { Metadata } from 'next';
 import { notFound, redirect } from 'next/navigation';
@@ -37,7 +38,7 @@ async function resolveTopicId(
       locale,
       shortId,
       slug,
-    });
+    }, storefrontGraphql);
 
     if (decision?.disposition === 'REDIRECT' && decision.canonical?.path) {
       return { topicId: decision.canonical.topicId, shouldRedirectTo: decision.canonical.path };
@@ -84,7 +85,7 @@ export async function generateMetadata({ params }: TopicPageProps): Promise<Meta
     tenantSlug: tenantSlug ?? undefined,
     topicId,
     locale,
-  });
+  }, storefrontGraphql);
 
   if (!topic) {
     return {
@@ -149,14 +150,14 @@ export default async function ForumTopicPage({ params, searchParams }: TopicPage
       token,
       topicId,
       locale,
-    }),
+    }, storefrontGraphql),
     fetchStorefrontReplies({
       tenantId: tenantId ?? undefined,
       tenantSlug: tenantSlug ?? undefined,
       token,
       topicId,
       locale,
-    }),
+    }, storefrontGraphql),
   ]);
 
   if (!topic) {

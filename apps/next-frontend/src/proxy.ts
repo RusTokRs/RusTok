@@ -18,6 +18,11 @@ import {
   STOREFRONT_LOCALE_MODE_HEADER,
 } from "./shared/locale/public-path";
 import { readHiddenLocalePolicy } from "./shared/locale/request-policy";
+import {
+  GRAPHQL_WEB_BRIDGE_PATH,
+  resolveStorefrontWebBinding,
+  type StorefrontWebBinding,
+} from "./shared/storefront/web-binding";
 import { defaultLocale, locales } from "./i18n-config";
 import {
   CSP_NONCE_HEADER,
@@ -57,8 +62,8 @@ function i18nRequest(request: NextRequest, headers: Headers): I18nRequest {
   };
 }
 
-async function shopperResponse(request: NextRequest, headers: Headers): Promise<NextResponse | null> {
-  const policy = await readHiddenLocalePolicy();
+async function shopperResponse(request: NextRequest, headers: Headers, web: StorefrontWebBinding | null): Promise<NextResponse | null> {
+  const policy = await readHiddenLocalePolicy(web);
   if (!policy) return null;
   const { pathname, searchParams } = request.nextUrl;
   if (!pathname.startsWith("/") || pathname.startsWith("//") || pathname.includes("\\")) return null;
@@ -134,6 +139,27 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
   // This request-only capability is issued by the proxy, never by a caller.
   requestHeaders.delete(STOREFRONT_LOCALE_MODE_HEADER);
   const path = request.nextUrl.pathname;
+  let web: StorefrontWebBinding | null;
+  try {
+    web = resolveStorefrontWebBinding(request.headers.get("host"));
+  } catch {
+    return new NextResponse(null, { status: 421, headers: { "Cache-Control": "private, no-store" } });
+  }
+  if (path === "/api" || path.startsWith("/api/")) {
+    // The backend may explicitly trust Next's peer IP. Never relay browser
+    // forwarding claims through an external rewrite on any API route.
+    for (const header of [
+      "forwarded", "x-forwarded-host", "x-forwarded-for", "x-forwarded-proto",
+      "x-forwarded-port", "x-real-ip", "x-rustok-required-web-host",
+    ]) requestHeaders.delete(header);
+    if (path !== "/api/graphql" || !web || request.method !== "POST") {
+      return NextResponse.next({ request: { headers: requestHeaders } });
+    }
+    const target = request.nextUrl.clone();
+    target.pathname = GRAPHQL_WEB_BRIDGE_PATH;
+    target.search = "";
+    return NextResponse.rewrite(target, { request: { headers: requestHeaders } });
+  }
   if (shouldBypassCspForNonDocumentResource(path, request.headers)) {
     return NextResponse.next({ request: { headers: requestHeaders } });
   }
@@ -151,7 +177,7 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
   const isRootResource =
     ["/robots.txt", "/sitemap.xml", "/favicon.ico"].includes(path) ||
     path === "/richtext" || path.startsWith("/richtext/");
-  const shopper = isRootResource ? null : await shopperResponse(request, requestHeaders);
+  const shopper = isRootResource ? null : await shopperResponse(request, requestHeaders, web);
   const response = isRootResource
     ? NextResponse.next({ request: { headers: requestHeaders } })
     : shopper ?? await i18n(i18nRequest(request, requestHeaders));
@@ -169,5 +195,5 @@ export const config = {
   // Do not exclude every dotted pathname: dynamic slugs and HTML 404s still
   // need the document policy. Resource fetches are bypassed above by request
   // destination/Accept instead of by guessing from the pathname alone.
-  matcher: ["/", "/((?!api(?:/|$)|_next(?:/|$)|_vercel(?:/|$)).*)"],
+  matcher: ["/", "/api/:path*", "/((?!api(?:/|$)|_next(?:/|$)|_vercel(?:/|$)).*)"],
 };

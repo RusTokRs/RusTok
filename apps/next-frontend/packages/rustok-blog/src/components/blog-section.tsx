@@ -1,7 +1,7 @@
 import { RichTextHtml } from '@rustok/richtext/view';
 import { getTranslations } from '@rustok/next-fluent/server';
 
-import { storefrontGraphql } from '@/shared/lib/graphql';
+import { storefrontGraphql } from '@/shared/lib/graphql.server';
 import { fetchPublishedPost, fetchPublishedPosts } from "../api/posts";
 import { BlogCommentsSection } from './blog-comments-section';
 import { blogCommentsMessageKey } from "../utils/comments-availability";

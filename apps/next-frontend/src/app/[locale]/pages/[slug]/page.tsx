@@ -15,7 +15,7 @@ import {
   getStorefrontTenantId,
   getStorefrontTenantSlug,
 } from "@/shared/api/modules";
-import { buildSeoMetadata } from "@/shared/seo/metadata";
+import { buildRequestSeoMetadata } from "@/shared/seo/request-site.server";
 import { resolveSeoPageContextForRoute } from "@/shared/seo/runtime";
 import { getRequestCspNonce } from "@/shared/security/nonce";
 import { fetchPublishedPage, PageBuilderContent } from "@rustok/pages-frontend";
@@ -47,7 +47,7 @@ export async function generateMetadata({
   const pageDescription =
     page?.translation?.metaDescription || `Published page ${slug}`;
 
-  return buildSeoMetadata({
+  return buildRequestSeoMetadata({
     locale,
     title: pageTitle,
     description: pageDescription,

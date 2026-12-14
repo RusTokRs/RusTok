@@ -13,7 +13,7 @@ import Link from "@/shared/locale/shopper-navigation";
 import { ChevronRight } from "lucide-react";
 import { forLocale } from "@rustok/next-fluent/server";
 import { parsePricingUuid } from "@rustok/pricing-frontend/core";
-import { storefrontGraphql } from "@/shared/lib/graphql";
+import { storefrontGraphql } from "@/shared/lib/graphql.server";
 import { localizedPath } from "@/shared/seo/site";
 import { fetchCatalogSearchOptions } from "../api/products";
 import type { StorefrontProductDetail } from "../api/types";

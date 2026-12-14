@@ -1,4 +1,4 @@
-import { storefrontGraphql } from "@/shared/lib/graphql";
+import { storefrontGraphql } from "@/shared/lib/graphql.server";
 
 const ENABLED_MODULES_QUERY = `
   query EnabledModules {
