@@ -14,12 +14,12 @@
 - Own the form submission schema (`form_submissions`), intake validation, rate limits, and spam classification.
 - Support Page Builder and storefront forms pointing to canonical action URLs.
 - Expose typed triage transitions (`new -> read|handled|spam`).
-- Delegate optional email sending to `rustok-email` after persisting the submission.
+- Delegate optional email sending through `rustok-email-ports` after persisting a non-spam submission.
 
 ## Integration
 
 - Integration with `rustok-page-builder` via standard `actionUrl` contract.
-- Integration with `rustok-email` for transactional notification dispatches.
+- Uses a host-supplied `EmailDeliveryPort` with an operator-configured recipient; no direct SMTP dependency.
 - Transport facade exposing REST endpoints in Axum and GraphQL schemas.
 
 ## Verification

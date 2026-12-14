@@ -19,7 +19,7 @@ axum = { workspace = true, optional = true }
 chrono = { workspace = true, optional = true }
 rustok-api = { workspace = true, features = ["server"], optional = true }
 rustok-core = { workspace = true, optional = true }
-rustok-email = { workspace = true, optional = true }
+rustok-email-ports = { workspace = true, optional = true }
 rustok-web = { workspace = true, optional = true }
 sea-orm = { workspace = true, optional = true }
 sea-orm-migration = { workspace = true, optional = true }
@@ -53,7 +53,7 @@ server = [
     "dep:axum",
     "dep:chrono",
     "dep:rustok-api",
-    "dep:rustok-email",
+    "dep:rustok-email-ports",
     "dep:rustok-web",
     "dep:sea-orm",
     "dep:serde",

@@ -1,11 +1,19 @@
-use std::error::Error;
+use std::{
+    error::Error,
+    sync::{Arc, Mutex},
+};
 
-use rustok_api::Permission;
+use rustok_api::{Permission, PortActor, PortContext, PortError};
 use rustok_core::{MigrationSource, SecurityContext, UserRole};
+use rustok_email_ports::{
+    EmailDeliveryPort, EmailDeliveryReceipt, EmailDeliveryRequest, EmailProviderMode,
+    require_email_delivery_policy,
+};
 use rustok_forms::dto::{FormSubmissionState, ListFormSubmissionsFilter};
-use rustok_forms::{FormsModule, FormsService};
+use rustok_forms::{FormSubmission, FormsModule, FormsNotification, FormsService};
 use sea_orm::{
-    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
+    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, EntityTrait,
+    Statement,
 };
 use sea_orm_migration::SchemaManager;
 use serde_json::{Map, Value, json};
@@ -97,6 +105,138 @@ async fn accepted_submission_persists_payload_without_event_storage() -> TestRes
     assert_eq!(stored[0].payload["email"], json!("lead@example.com"));
     assert_eq!(stored[0].locale, "en");
     assert!(!SchemaManager::new(&db).has_table("sys_events").await?);
+    Ok(())
+}
+
+struct RecordingDelivery {
+    db: DatabaseConnection,
+    fail: bool,
+    calls: Mutex<Vec<(PortContext, EmailDeliveryRequest)>>,
+}
+
+#[async_trait::async_trait]
+impl EmailDeliveryPort for RecordingDelivery {
+    async fn send_transactional_email(
+        &self,
+        context: PortContext,
+        request: EmailDeliveryRequest,
+    ) -> Result<EmailDeliveryReceipt, PortError> {
+        require_email_delivery_policy(&context)?;
+        let id = Uuid::parse_str(&context.correlation_id).expect("submission correlation ID");
+        let stored = FormSubmission::find_by_id(id)
+            .one(&self.db)
+            .await
+            .expect("read from owner storage")
+            .expect("submission must exist before notification");
+        assert_eq!(stored.tenant_id.to_string(), context.tenant_id);
+        assert_eq!(stored.locale, request.locale);
+        assert_eq!(stored.payload, request.vars["payload"]);
+        self.calls.lock().unwrap().push((context, request));
+        if self.fail {
+            return Err(PortError::unavailable(
+                "fixture.not_delivered",
+                "no delivery",
+            ));
+        }
+        Ok(EmailDeliveryReceipt {
+            accepted: true,
+            provider_mode: EmailProviderMode::DisabledNoop,
+        })
+    }
+}
+
+fn with_notification(
+    db: &DatabaseConnection,
+    fail: bool,
+) -> (FormsService, Arc<RecordingDelivery>) {
+    let sender = Arc::new(RecordingDelivery {
+        db: db.clone(),
+        fail,
+        calls: Mutex::new(Vec::new()),
+    });
+    let service = FormsService::new(
+        db.clone(),
+        Some(FormsNotification {
+            sender: sender.clone(),
+            to: "operator@example.test".into(),
+            template_id: "forms/contact".into(),
+        }),
+    );
+    (service, sender)
+}
+
+#[tokio::test]
+async fn public_email_port_receives_the_persisted_submission_and_write_context() -> TestResult<()> {
+    let db = setup_db().await?;
+    let tenant_id = Uuid::new_v4();
+    let page_id = Uuid::new_v4();
+    let (service, sender) = with_notification(&db, false);
+    let saved = service
+        .submit(
+            tenant_id,
+            "contact",
+            Some(page_id),
+            Some(" EN "),
+            test_fields(),
+            "identity",
+            None,
+        )
+        .await?;
+    assert!(saved.accepted);
+
+    let calls = sender.calls.lock().unwrap();
+    let [(context, request)] = calls.as_slice() else {
+        panic!("expected one delivery");
+    };
+    assert_eq!(context.tenant_id, tenant_id.to_string());
+    assert_eq!(context.actor, PortActor::service("forms"));
+    assert_eq!(context.locale, "en");
+    assert_eq!(context.correlation_id, saved.id.to_string());
+    assert_eq!(
+        context.idempotency_key.as_deref(),
+        Some(format!("forms:submission:{}", saved.id).as_str())
+    );
+    assert_eq!(context.deadline_ms, Some(3_000));
+    assert_eq!(request.to, "operator@example.test");
+    assert_eq!(request.template_id, "forms/contact");
+    assert_eq!(request.vars["submission_id"], json!(saved.id.to_string()));
+    assert_eq!(request.vars["page_id"], json!(page_id.to_string()));
+    assert_eq!(request.vars["form_id"], json!("contact"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn spam_does_not_notify_and_delivery_failure_does_not_discard_or_retry_intake()
+-> TestResult<()> {
+    let db = setup_db().await?;
+    let tenant_id = Uuid::new_v4();
+    let (service, sender) = with_notification(&db, true);
+    let mut spam = test_fields();
+    spam.insert("website".into(), json!("discard"));
+    let captured = service
+        .submit(tenant_id, "contact", None, None, spam, "identity", None)
+        .await?;
+    assert!(captured.accepted);
+    assert!(sender.calls.lock().unwrap().is_empty());
+
+    let saved = service
+        .submit(
+            tenant_id,
+            "contact",
+            None,
+            None,
+            test_fields(),
+            "identity",
+            None,
+        )
+        .await?;
+    assert!(saved.accepted);
+    assert_eq!(sender.calls.lock().unwrap().len(), 1);
+    let stored = FormSubmission::find_by_id(saved.id)
+        .one(&db)
+        .await?
+        .unwrap();
+    assert_eq!(stored.state, FormSubmissionState::New.as_str());
     Ok(())
 }
 

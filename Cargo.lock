@@ -14594,7 +14594,7 @@ dependencies = [
  "rustok-api",
  "rustok-channel",
  "rustok-core",
- "rustok-email",
+ "rustok-email-ports",
  "rustok-test-utils",
  "rustok-web",
  "sea-orm",
