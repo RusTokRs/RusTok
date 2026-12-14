@@ -12,6 +12,7 @@ function enhance(root) {
     const viewport = dialog.querySelector("[data-lightbox-viewport]");
     const zoomButton = dialog.querySelector("[data-lightbox-zoom]");
     const status = dialog.querySelector("[data-lightbox-position]");
+    const counter = dialog.querySelector("[data-lightbox-counter]");
     const close = dialog.querySelector("[data-lightbox-close]");
     const original = dialog.querySelector("[data-lightbox-original]");
     const originalShell = original?.parentElement;
@@ -55,6 +56,7 @@ function enhance(root) {
         image.alt = photo.alt;
         image.setAttribute("src", src);
         status.textContent = frame.dataset.productGalleryPosition ?? "";
+        if (counter) counter.textContent = frame.dataset.productGalleryCounter ?? "";
         const href = frame.querySelector("[data-product-gallery-open]")?.getAttribute("href");
         if (original && originalShell) {
             if (href) original.setAttribute("href", href);
@@ -171,7 +173,8 @@ function enhance(root) {
     for (const link of root.querySelectorAll("[data-product-gallery-open]")) {
         const label = root.dataset.productGalleryLabel;
         if (label) {
-            link.setAttribute("aria-label", label);
+            const alt = link.querySelector("img")?.alt.trim();
+            link.setAttribute("aria-label", alt ? `${label}: ${alt}` : label);
             link.title = label;
         }
         link.setAttribute("aria-haspopup", "dialog");

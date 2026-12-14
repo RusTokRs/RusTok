@@ -223,8 +223,11 @@ See the [shared storefront continuation](../../../../docs/modules/page-builder-b
 The Product page shows links to the description and specifications when both
 are present. These links and the full content work without hydration. Empty
 descriptions and specification rows are not rendered. The SKU gallery
-selection uses only the same deliverable photos shown by the gallery. In the
-full-screen photo dialog, the shared zoom control switches between fit and 2×.
+selection uses only the same deliverable photos shown by the gallery.
+The [Martfury React Product Default](https://martfury.nouhtml5.com/product/15)
+reference informs the direct photo opening and dark full-screen layout, with a
+counter and compact controls at the top. Product owns the photos and preserves
+multi-photo viewing. The shared zoom control switches between fit and 2×.
 The enlarged image scrolls inside the dialog; navigating to a different photo
 or reopening starts in fit mode. In fit mode, one horizontal touch swipe
 switches photos. At 2×, touch scrolls the image instead. The native

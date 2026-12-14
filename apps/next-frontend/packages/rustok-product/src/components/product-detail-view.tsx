@@ -12,7 +12,7 @@
 
 import { useCallback, useId, useMemo, useRef, useState } from "react";
 import Link from "@/shared/locale/shopper-navigation";
-import { ArrowLeft, ChevronLeft, ChevronRight, ExternalLink, Maximize2, Package, X } from "lucide-react";
+import { ArrowLeft, ChevronLeft, ChevronRight, ExternalLink, Package, X, ZoomIn } from "lucide-react";
 import { Button } from "@/shared/ui/base/button";
 import { useTranslations } from "@rustok/next-fluent/client";
 import "./product-gallery.css";
@@ -118,49 +118,51 @@ function ProductGallery({
   const imageAlt = (image: StorefrontProductImage, index: number) =>
     image.altText?.trim() || (index === 0 ? title : t("galleryImage", { number: index + 1 }));
 
+  const mainPhoto = (
+    // The Product owner resolves each image URL and localized alt text.
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={active.url}
+      alt={imageAlt(active, activeIndex)}
+      loading="eager"
+      fetchPriority={activeIndex === 0 ? "high" : "auto"}
+      className="h-full w-full object-contain"
+    />
+  );
+  const lightboxTool = "size-11 shrink-0 rounded-none bg-transparent text-white hover:bg-white/20 hover:text-white focus-visible:ring-white";
+  const lightboxArrow = "pointer-events-auto size-11 shrink-0 rounded-full bg-black/45 text-white hover:bg-black/70 hover:text-white focus-visible:ring-white";
+
   return (
     <section aria-label={t("galleryTitle")} className={images.length > 1 ? "grid min-w-0 gap-3 sm:grid-cols-[4.25rem_minmax(0,1fr)]" : "min-w-0"}>
       <div className="relative min-w-0 sm:col-start-2">
-        <div className={`flex ${frame}`}>
-          {/* The Product owner resolves each image URL and localized alt text. */}
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={active.url}
-            alt={imageAlt(active, activeIndex)}
-            loading="eager"
-            fetchPriority={activeIndex === 0 ? "high" : "auto"}
-            className="h-full w-full object-contain"
-          />
-        </div>
-        {isOriginalImageLink(active.url) && (
-          <Button asChild variant="outline" size="icon" className="absolute end-2 top-2">
-            <a
-              ref={triggerRef}
-              href={active.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label={t("galleryEnlarge")}
-              aria-haspopup="dialog"
-              onClick={(event) => {
-                if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-                const dialog = dialogRef.current;
-                if (!dialog || typeof dialog.showModal !== "function") return;
-                try {
-                  dialog.showModal();
-                } catch {
-                  // Modified clicks and browsers without modal support retain the original link.
-                  return;
-                }
-                event.preventDefault();
-                setZoomedPhoto(null);
-                setLightboxImageId(active.id);
-                closeRef.current?.focus();
-              }}
-            >
-              <Maximize2 aria-hidden="true" />
-            </a>
-          </Button>
-        )}
+        {isOriginalImageLink(active.url) ? (
+          <a
+            ref={triggerRef}
+            href={active.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={`${t("galleryEnlarge")}: ${imageAlt(active, activeIndex)}`}
+            aria-haspopup="dialog"
+            className={`flex cursor-zoom-in focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${frame}`}
+            onClick={(event) => {
+              if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+              const dialog = dialogRef.current;
+              if (!dialog || typeof dialog.showModal !== "function") return;
+              try {
+                dialog.showModal();
+              } catch {
+                // Modified clicks and browsers without modal support retain the original link.
+                return;
+              }
+              event.preventDefault();
+              setZoomedPhoto(null);
+              setLightboxImageId(active.id);
+              closeRef.current?.focus();
+            }}
+          >
+            {mainPhoto}
+          </a>
+        ) : <div className={`flex ${frame}`}>{mainPhoto}</div>}
         {images.length > 1 && (
           <div className="mt-2 flex items-center justify-center gap-3">
             <Button type="button" variant="outline" size="icon" aria-label={t("galleryPrevious")} onClick={() => move(-1)}>
@@ -213,7 +215,7 @@ function ProductGallery({
         ref={dialogRef}
         data-product-photo-dialog=""
         aria-labelledby={group + "-lightbox-title"}
-        className="fixed inset-0 m-0 h-dvh max-h-none w-dvw max-w-none overflow-hidden overscroll-none border-0 bg-background p-0 text-foreground backdrop:bg-black/80"
+        className="fixed inset-0 m-0 h-dvh max-h-none w-dvw max-w-none overflow-hidden overscroll-none border-0 bg-black p-0 text-white backdrop:bg-black"
         onPointerDownCapture={(event) => {
           const start = swipeStart.current;
           if (event.pointerType === "touch" && start && event.pointerId !== start.pointerId) {
@@ -236,23 +238,55 @@ function ProductGallery({
         }}
       >
         <div className="flex h-full min-h-0 flex-col overscroll-contain">
-          <header className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-3">
-            <h2 id={group + "-lightbox-title"} className="min-w-0 truncate font-semibold">
+          <header className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 bg-black px-2">
+            <h2 id={group + "-lightbox-title"} className="sr-only">
               {t("galleryTitle")}: {title}
             </h2>
-            <Button
-              ref={closeRef}
-              type="button"
-              variant="outline"
-              size="icon"
-              aria-label={t("galleryClose")}
-              onClick={() => dialogRef.current?.close()}
-            >
-              <X aria-hidden="true" />
-            </Button>
+            <span dir="ltr" aria-hidden="true" className="px-2 py-1 text-sm tabular-nums text-white/80">
+              {lightboxImage ? `${lightboxIndex + 1} / ${images.length}` : ""}
+            </span>
+            <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+              {lightboxImage ? t("galleryPosition", { number: lightboxIndex + 1, total: images.length }) : ""}
+            </span>
+            <div className="ms-auto flex flex-wrap items-center justify-end">
+              {lightboxImage && (
+                <>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className={`${lightboxTool} aria-pressed:bg-white/25`}
+                    aria-label={t("galleryZoom")}
+                    aria-pressed={isZoomed}
+                    aria-controls={group + "-photo-viewport"}
+                    onClick={() => setZoomedPhoto(isZoomed ? null : { id: lightboxImage.id, url: lightboxImage.url })}
+                  >
+                    <ZoomIn aria-hidden="true" />
+                  </Button>
+                  {isOriginalImageLink(lightboxImage.url) && (
+                    <Button asChild variant="ghost" size="icon" className={lightboxTool}>
+                      <a href={lightboxImage.url} target="_blank" rel="noopener noreferrer" aria-label={t("galleryOpenImage")}>
+                        <ExternalLink aria-hidden="true" />
+                      </a>
+                    </Button>
+                  )}
+                </>
+              )}
+              <Button
+                ref={closeRef}
+                type="button"
+                variant="ghost"
+                size="icon"
+                className={lightboxTool}
+                aria-label={t("galleryClose")}
+                onClick={() => dialogRef.current?.close()}
+              >
+                <X aria-hidden="true" />
+              </Button>
+            </div>
           </header>
           {lightboxImage && (
-            <>
+            <div className="relative min-h-0 flex-1">
               <div
                 key={JSON.stringify([lightboxImage.id, lightboxImage.url, isZoomed])}
                 id={group + "-photo-viewport"}
@@ -284,8 +318,8 @@ function ProductGallery({
                 tabIndex={isZoomed ? 0 : undefined}
                 role={isZoomed ? "region" : undefined}
                 aria-label={isZoomed ? t("galleryZoomViewport") : undefined}
-                className={`min-h-0 flex-1 overscroll-contain ${isZoomed
-                  ? "overflow-auto focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
+                className={`h-full w-full min-h-0 overscroll-contain ${isZoomed
+                  ? "overflow-auto focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-white"
                   : canSwipe ? "overflow-hidden [touch-action:pan-y_pinch-zoom]" : "overflow-hidden"}`}
               >
                 <div className={isZoomed ? "h-[200%] w-[200%] p-6 sm:p-10" : "h-full w-full p-3 sm:p-5"}>
@@ -297,38 +331,17 @@ function ProductGallery({
                   />
                 </div>
               </div>
-              <footer className="flex shrink-0 flex-wrap items-center justify-center gap-2 border-t border-border px-3 py-3">
-                {images.length > 1 && (
-                  <Button type="button" variant="outline" size="icon" aria-label={t("galleryPrevious")} onClick={() => moveLightbox(-1)}>
+              {images.length > 1 && (
+                <div className="pointer-events-none absolute inset-x-0 top-1/2 flex -translate-y-1/2 items-center justify-between px-2 sm:px-4">
+                  <Button type="button" variant="ghost" size="icon" className={lightboxArrow} aria-label={t("galleryPrevious")} onClick={() => moveLightbox(-1)}>
                     <ChevronLeft aria-hidden="true" className="rtl:rotate-180" />
                   </Button>
-                )}
-                <span aria-live="polite" aria-atomic="true" className="px-2 text-sm tabular-nums text-muted-foreground">
-                  {t("galleryPosition", { number: lightboxIndex + 1, total: images.length })}
-                </span>
-                {images.length > 1 && (
-                  <Button type="button" variant="outline" size="icon" aria-label={t("galleryNext")} onClick={() => moveLightbox(1)}>
+                  <Button type="button" variant="ghost" size="icon" className={lightboxArrow} aria-label={t("galleryNext")} onClick={() => moveLightbox(1)}>
                     <ChevronRight aria-hidden="true" className="rtl:rotate-180" />
                   </Button>
-                )}
-                <Button
-                  type="button"
-                  variant={isZoomed ? "secondary" : "outline"}
-                  aria-pressed={isZoomed}
-                  aria-controls={group + "-photo-viewport"}
-                  onClick={() => setZoomedPhoto(isZoomed ? null : { id: lightboxImage.id, url: lightboxImage.url })}
-                >
-                  {t("galleryZoom")}
-                </Button>
-                {isOriginalImageLink(lightboxImage.url) && (
-                  <Button asChild variant="outline" size="icon">
-                    <a href={lightboxImage.url} target="_blank" rel="noopener noreferrer" aria-label={t("galleryOpenImage")}>
-                      <ExternalLink aria-hidden="true" />
-                    </a>
-                  </Button>
-                )}
-              </footer>
-            </>
+                </div>
+              )}
+            </div>
           )}
         </div>
       </dialog>

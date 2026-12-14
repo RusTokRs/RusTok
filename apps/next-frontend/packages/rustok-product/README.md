@@ -66,8 +66,10 @@ Next.js storefront client package for the `rustok-product` module (`crates/modul
   decoration are unchanged.
 - SEO-ready metadata and a responsive media gallery. Featured Product media starts selected;
   equal positions retain the owner's attachment order. Thumbnail radios and previous/next
-  controls navigate the same gallery. A shared button opens a native, viewport-sized
-  modal with independent image navigation, Escape dismissal, and an original-resolution
+  controls navigate the same gallery. The [Martfury React Product Default](https://martfury.nouhtml5.com/product/15)
+  reference informs the photo opening affordance and dark full-screen viewer: click
+  the large photo, with the counter and compact controls at the top. Product still
+  owns the photos and retains its multi-photo sequence, Escape dismissal, and original
   link. The photo switches between fit and 2×; the enlarged image scrolls within the
   modal, and photo navigation returns to fit. In fit mode, a single-finger horizontal
   swipe on the photo moves to the adjacent image; swipes never change the image
