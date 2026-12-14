@@ -79,6 +79,7 @@ Catalog-searchSubmit = Искать в каталоге
 Catalog-allCategories = Все категории
 Catalog-categoryNavigation = Навигация по категориям
 Catalog-childCategories = Подкатегории
+Catalog-siblingCategories = Другие категории раздела
 Catalog-sortBy = Сортировка
 Catalog-sortNewest = По публикации: сначала новые
 Catalog-sortOldest = По публикации: сначала старые

@@ -28,8 +28,11 @@ export async function CatalogCategoryHeader({
   decoration?: ReactNode;
 }) {
   const t = await forLocale(locale, "Catalog");
-  const { current, ancestors, children } = catalogCategoryNavigation(categoryOptions ?? [], categoryId)
-    ?? { current: null, ancestors: [], children: [] };
+  const { current, ancestors, children, siblings } = catalogCategoryNavigation(categoryOptions ?? [], categoryId)
+    ?? { current: null, ancestors: [], children: [], siblings: [] };
+
+  const related = children.length ? children : siblings;
+  const relatedTitleId = children.length ? "catalog-child-categories" : "catalog-sibling-categories";
 
   function href(id?: string) {
     // Category browsing starts a fresh result set. Currency is storefront context;
@@ -67,13 +70,13 @@ export async function CatalogCategoryHeader({
           {current?.label ?? t("title")}
         </h1>
         {!current && <p className="max-w-2xl text-sm text-muted-foreground">{t("subtitle")}</p>}
-        {children.length > 0 && (
-          <nav aria-labelledby="catalog-child-categories" className="space-y-2 pt-2">
-            <h2 id="catalog-child-categories" className="text-sm font-semibold text-foreground">
-              {t("childCategories")}
+        {related.length > 0 && (
+          <nav aria-labelledby={relatedTitleId} className="space-y-2 pt-2">
+            <h2 id={relatedTitleId} className="text-sm font-semibold text-foreground">
+              {t(children.length ? "childCategories" : "siblingCategories")}
             </h2>
             <ul className="grid min-w-0 list-none gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              {children.map((child) => (
+              {related.map((child) => (
                 <li key={child.id} className="min-w-0">
                   <Button asChild variant="outline" className="h-auto min-h-11 w-full justify-start whitespace-normal break-words text-start">
                     <Link href={href(child.id)} prefetch={false}>{child.label}</Link>

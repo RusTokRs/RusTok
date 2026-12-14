@@ -371,14 +371,19 @@ fn CatalogCategoryHeader(
     navigation: CatalogCategoryNavigation,
     #[prop(optional_no_strip)] decoration: Option<AnyView>,
 ) -> impl IntoView {
-    let child_links = (!navigation.children.is_empty()).then(|| view! {
-        <nav aria-label=navigation.child_label.clone() class="space-y-2">
-            <p class="text-sm font-medium text-foreground">{navigation.child_label}</p>
+    let (section_label, links) = if navigation.children.is_empty() {
+        (navigation.sibling_label, navigation.siblings)
+    } else {
+        (navigation.child_label, navigation.children)
+    };
+    let category_links = (!links.is_empty()).then(|| view! {
+        <nav aria-label=section_label.clone() class="space-y-2">
+            <p class="text-sm font-medium text-foreground">{section_label}</p>
             <ul class="flex flex-wrap gap-2">
-                {navigation.children.into_iter().map(|child| view! {
+                {links.into_iter().map(|link| view! {
                     <li>
-                        <a href=child.href class=button_classes(ButtonVariant::Outline, Size::Sm, Some("h-auto whitespace-normal text-start"))>
-                            {child.label}
+                        <a href=link.href class=button_classes(ButtonVariant::Outline, Size::Sm, Some("h-auto whitespace-normal text-start"))>
+                            {link.label}
                         </a>
                     </li>
                 }).collect_view()}
@@ -389,7 +394,7 @@ fn CatalogCategoryHeader(
         <div class="space-y-3">
             <ProductBreadcrumbs label=navigation.breadcrumb_label crumbs=navigation.breadcrumbs />
             <h2 class="text-3xl font-semibold text-card-foreground">{navigation.title}</h2>
-            {child_links}
+            {category_links}
             {decoration}
         </div>
     }

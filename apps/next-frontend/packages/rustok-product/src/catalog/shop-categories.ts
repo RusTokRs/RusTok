@@ -13,6 +13,7 @@ import type { ProductCatalogCategoryOption } from "../api/types";
 
 const ROOT_LIMIT = 8;
 const CHILD_LIMIT = 3;
+const SIBLING_LIMIT = 8;
 
 export interface ShopCategoryLink {
   id: string;
@@ -86,11 +87,23 @@ export function catalogCategoryNavigation(options: ProductCatalogCategoryOption[
   if (!row) return null;
   const { ancestors, visited } = walkCategoryAncestors(rows, id);
   const children: { id: string; label: string }[] = [];
-  if (!ancestors) return { current: { id, label: row.label }, ancestors: [], children };
+  const siblings: { id: string; label: string }[] = [];
+  if (!ancestors) return { current: { id, label: row.label }, ancestors: [], children, siblings };
   for (const [childId, child] of rows) {
     if (child?.parent === id && !visited.has(childId)) children.push({ id: childId, label: child.label });
   }
-  return { current: { id, label: row.label }, ancestors, children };
+  // A declared child still makes this a branch even if that child's own row
+  // is unusable. Do not infer leaf navigation from failed child validation.
+  const hasDeclaredChildren = options.some((option) => categoryId(option?.parentId) === id);
+  if (row.parent && !hasDeclaredChildren) {
+    for (const [siblingId, sibling] of rows) {
+      if (siblingId !== id && sibling?.parent === row.parent) {
+        siblings.push({ id: siblingId, label: sibling.label });
+        if (siblings.length === SIBLING_LIMIT) break;
+      }
+    }
+  }
+  return { current: { id, label: row.label }, ancestors, children, siblings };
 }
 
 /** Resolve an exact canonical category from the complete admitted directory. */

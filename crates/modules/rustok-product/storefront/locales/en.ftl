@@ -4,6 +4,7 @@ product-common-sellerUnassigned = seller id: unassigned
 product-error-load = Failed to load storefront product data
 product-list-allCategories = All categories
 product-list-subcategories = Subcategories
+product-list-sibling-categories = Other categories in this section
 product-list-attributeFiltersHelp = Use filterable attribute codes as code=value, separated by semicolons.
 product-list-attributeFiltersLabel = Attribute filters
 product-list-attributeFiltersPlaceholder = color=red;weight=12.5

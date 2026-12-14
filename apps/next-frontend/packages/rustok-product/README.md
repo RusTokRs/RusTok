@@ -58,11 +58,12 @@ Next.js storefront client package for the `rustok-product` module (`crates/modul
 - The localized Shop overview has its own `/shop` entry, admitted by Commerce and Product.
   Its heading and link to the live /products catalog remain present with or without Pages decoration.
 - A verified category heading has breadcrumbs from all categories through its confirmed
-  ancestors to the current category, plus separate links to immediate subcategories.
-  The hierarchy comes from owner IDs, never the display path. If the ancestor chain is
-  incomplete, ambiguous, or cyclic, breadcrumbs keep only all categories and the verified
-  current category, and subcategory links are hidden. Links keep the valid display currency but reset
-  the results controls. The recursive Product query and Page Builder decoration are unchanged.
+  ancestors to the current category, plus links to immediate subcategories. A leaf with a
+  verified parent can instead link to up to eight other categories under that same parent,
+  in directory order. The hierarchy comes from owner IDs, not display paths. If the ancestor
+  chain is invalid, keep only all categories and the verified current category. These links
+  retain valid display currency and reset result controls. The Product query and Page Builder
+  decoration are unchanged.
 - SEO-ready metadata and a responsive media gallery. Featured Product media starts selected;
   equal positions retain the owner's attachment order. Thumbnail radios and previous/next
   controls navigate the same gallery. A shared button opens a native, viewport-sized modal with independent image navigation, Escape dismissal, and an original-resolution link. The same original link remains the fallback when a modal cannot open.

@@ -433,6 +433,8 @@ pub(crate) struct CatalogCategoryNavigation {
     pub breadcrumbs: Vec<UiBreadcrumb>,
     pub child_label: String,
     pub children: Vec<UiBreadcrumb>,
+    pub sibling_label: String,
+    pub siblings: Vec<UiBreadcrumb>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -617,6 +619,7 @@ pub(crate) fn build_catalog_category_navigation(
     }];
     let ancestors = verified_category_ancestors(category_id, category, &indexed);
     let safe_hierarchy = ancestors.is_some();
+    let immediate_parent = ancestors.as_ref().and_then(|chain| chain.last()).map(|(id, _)| *id);
     if let Some(ancestors) = ancestors {
         breadcrumbs.extend(ancestors.into_iter().map(|(id, label)| UiBreadcrumb {
             label: label.to_owned(),
@@ -629,16 +632,22 @@ pub(crate) fn build_catalog_category_navigation(
         href: None,
         is_current: true,
     });
+    let links_under = |parent_id| options.iter().filter_map(move |option| {
+        let id = parse_id(&option.value)?;
+        (id != category_id && option.parent_id.as_deref().and_then(parse_id) == Some(parent_id))
+            .then_some(())?;
+        link(id, verified(id)?)
+    });
     let children = if safe_hierarchy {
-        options.iter().filter_map(|option| {
-            let id = parse_id(&option.value)?;
-            (id != category_id && option.parent_id.as_deref().and_then(parse_id) == Some(category_id))
-                .then_some(())?;
-            link(id, verified(id)?)
-        }).collect()
+        links_under(category_id).collect()
     } else {
         Vec::new()
     };
+    let siblings = immediate_parent.filter(|_| {
+        // A child declaration makes leaf status unsafe even if that child
+        // has an invalid identity, blank label, or duplicate directory row.
+        !options.iter().any(|option| option.parent_id.as_deref().and_then(parse_id) == Some(category_id))
+    }).map_or_else(Vec::new, |parent_id| links_under(parent_id).take(8).collect());
 
     Some(CatalogCategoryNavigation {
         title,
@@ -646,6 +655,8 @@ pub(crate) fn build_catalog_category_navigation(
         breadcrumbs,
         child_label: t(locale, "product-list-subcategories", "Subcategories"),
         children,
+        sibling_label: t(locale, "product-list-sibling-categories", "Other categories in this section"),
+        siblings,
     })
 }
 
@@ -1535,6 +1546,60 @@ mod tests {
             assert!(nav.children.is_empty());
             assert!(shop_arrivals_category_link(base, &id(4), &options).is_none());
         }
+    }
+
+    #[test]
+    fn category_leaf_links_only_verified_same_parent_in_directory_order() {
+        let id = |value| uuid::Uuid::from_u128(value).to_string();
+        let row = |own, parent, name: &str| ProductCatalogCategoryOption {
+            image_url: None,
+            value: id(own),
+            parent_id: parent,
+            name: name.into(),
+            label: name.into(),
+        };
+        let root = row(1, None, "Root");
+        let current = row(2, Some(id(1)), "Current");
+        let mut rows = vec![
+            row(3, Some(id(1)), "First"),
+            current.clone(),
+            row(4, Some(id(1)), "Duplicate"),
+            row(4, Some(id(1)), "Duplicate again"),
+            row(5, Some(id(1)), ""),
+            row(6, None, "Other root"),
+            row(19, None, "Root leaf"),
+            row(7, Some(id(6)), "Other section"),
+            root,
+            row(8, Some(id(1)), "Second"),
+        ];
+        rows.extend((9..=16).map(|n| row(n, Some(id(1)), "Later")));
+        let base = "/modules/products";
+        let nav = build_catalog_category_navigation(base, &id(2), Some("EUR"), None, &rows).unwrap();
+        assert!(nav.children.is_empty());
+        assert_eq!(nav.siblings.len(), 8);
+        assert_eq!(nav.siblings[0].label, "First");
+        assert_eq!(nav.siblings[0].href, Some(format!("{base}?category_id={}&currency=EUR", id(3))));
+        assert_eq!(nav.siblings[1].label, "Second");
+        assert_eq!(nav.siblings[7].href, Some(format!("{base}?category_id={}&currency=EUR", id(14))));
+        assert!(build_catalog_category_navigation(base, &id(19), None, None, &rows).unwrap().siblings.is_empty());
+
+        rows.push(ProductCatalogCategoryOption {
+            value: "invalid".into(),
+            ..row(17, Some(id(2)), "Uncertain child")
+        });
+        let nav = build_catalog_category_navigation(base, &id(2), None, None, &rows).unwrap();
+        assert!(nav.children.is_empty());
+        assert!(nav.siblings.is_empty());
+
+        rows.push(row(18, Some(id(2)), "Child"));
+        let nav = build_catalog_category_navigation(base, &id(2), None, None, &rows).unwrap();
+        assert_eq!(nav.children.len(), 1);
+        assert_eq!(nav.children[0].label, "Child");
+        assert!(nav.siblings.is_empty());
+
+        let invalid_hierarchy = [current, row(3, Some(id(1)), "Sibling without parent")];
+        let nav = build_catalog_category_navigation(base, &id(2), None, None, &invalid_hierarchy).unwrap();
+        assert!(nav.siblings.is_empty());
     }
 
     #[test]

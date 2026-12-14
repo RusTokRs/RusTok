@@ -4,6 +4,7 @@ product-common-sellerUnassigned = seller id: не назначен
 product-error-load = Не удалось загрузить storefront-данные каталога
 product-list-allCategories = Все категории
 product-list-subcategories = Подкатегории
+product-list-sibling-categories = Другие категории раздела
 product-list-attributeFiltersHelp = Укажите коды атрибутов в формате код=значение, разделённые точкой с запятой.
 product-list-attributeFiltersLabel = Фильтры по атрибутам
 product-list-attributeFiltersPlaceholder = color=red;weight=12.5

@@ -282,6 +282,8 @@ export type AppMessageKey =
   | 'Catalog.shopRetry'
   | 'Catalog-shopTitle'
   | 'Catalog.shopTitle'
+  | 'Catalog-siblingCategories'
+  | 'Catalog.siblingCategories'
   | 'Catalog-sortBy'
   | 'Catalog.sortBy'
   | 'Catalog-sortCreated'
@@ -1348,6 +1350,8 @@ export interface AppMessageArgs {
   'Catalog.shopRetry'?: Record<string, never>;
   'Catalog-shopTitle'?: Record<string, never>;
   'Catalog.shopTitle'?: Record<string, never>;
+  'Catalog-siblingCategories'?: Record<string, never>;
+  'Catalog.siblingCategories'?: Record<string, never>;
   'Catalog-sortBy'?: Record<string, never>;
   'Catalog.sortBy'?: Record<string, never>;
   'Catalog-sortCreated'?: Record<string, never>;
@@ -2415,6 +2419,8 @@ export interface AppMessages {
   'Catalog.shopRetry': Record<string, never>;
   'Catalog-shopTitle': Record<string, never>;
   'Catalog.shopTitle': Record<string, never>;
+  'Catalog-siblingCategories': Record<string, never>;
+  'Catalog.siblingCategories': Record<string, never>;
   'Catalog-sortBy': Record<string, never>;
   'Catalog.sortBy': Record<string, never>;
   'Catalog-sortCreated': Record<string, never>;
