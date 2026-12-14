@@ -356,8 +356,8 @@ export function OrdersHistoryView({
           {filteredOrders.map((order) => {
             const badge = getStatusBadge(order.status);
             const BadgeIcon = badge.icon;
-            const currencyCode = order.currencyCode || (isRu ? "RUB" : "USD");
-            const total = parseFloat(order.totalAmount || "0");
+            const currencyCode = order.currencyCode;
+            const total = order.totalAmount;
 
             return (
               <div
@@ -433,8 +433,8 @@ export function OrdersHistoryView({
                             </span>
                           </div>
                           <span className="font-medium text-foreground">
-                            {parseFloat(item.totalPrice || "0").toFixed(2)}{" "}
-                            {item.currencyCode || currencyCode}
+                            {item.totalPrice}{" "}
+                            {item.currencyCode}
                           </span>
                         </div>
                       ))}
@@ -452,10 +452,10 @@ export function OrdersHistoryView({
                     <div className="lg:col-span-4 border-t lg:border-t-0 lg:border-l border-border pt-4 lg:pt-0 lg:pl-6 space-y-2 text-right">
                       <div>
                         <span className="text-xs text-muted-foreground block">
-                          {isRu ? "Итого к оплате" : "Total Amount"}
+                          {isRu ? "Сумма заказа" : "Order total"}
                         </span>
                         <span className="text-lg font-extrabold text-primary">
-                          {total.toFixed(2)} {currencyCode}
+                          {total} {currencyCode}
                         </span>
                       </div>
 

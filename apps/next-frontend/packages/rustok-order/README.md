@@ -40,3 +40,8 @@ export default function AccountOrdersPage({ locale, authToken }) {
 checkout. The composition caller supplies the observed Payment status and
 available navigation links; the receipt never claims that mail was delivered
 or that order creation captured payment.
+
+Order tracking presents milestones only when Order supplies their timestamps.
+Tracking numbers and carriers come from the owner; unrecorded delivery
+information is not estimated or synthesized. Displayed amounts remain the
+owner's exact decimal strings.

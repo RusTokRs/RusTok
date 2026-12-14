@@ -32,11 +32,11 @@ pub struct OrderCheckoutResultViewModel {
 pub fn calculate_order_step(status: &str) -> u8 {
     match status.trim().to_uppercase().as_str() {
         "PENDING" => 1,
-        "CONFIRMED" | "PAID" => 2,
-        "PROCESSING" => 3,
+        "CONFIRMED" => 2,
+        "PAID" => 3,
         "SHIPPED" => 4,
         "DELIVERED" => 5,
-        _ => 1,
+        _ => 0,
     }
 }
 
@@ -60,25 +60,13 @@ pub fn build_order_tracking_steps(status: &str, is_ru: bool) -> Vec<OrderTrackin
         ),
         (
             2,
-            if is_ru {
-                "Оплачен"
-            } else {
-                "Payment Confirmed"
-            },
-            if is_ru {
-                "Оплата подтверждена"
-            } else {
-                "Payment processed"
-            },
+            if is_ru { "Подтверждён" } else { "Confirmed" },
+            if is_ru { "Заказ подтверждён" } else { "Order confirmed" },
         ),
         (
             3,
-            if is_ru { "Сборка" } else { "Processing" },
-            if is_ru {
-                "Комплектуется на складе"
-            } else {
-                "Packing items"
-            },
+            if is_ru { "Оплачен" } else { "Paid" },
+            if is_ru { "Оплата зафиксирована" } else { "Payment recorded" },
         ),
         (
             4,
@@ -114,6 +102,27 @@ pub fn build_order_tracking_steps(status: &str, is_ru: bool) -> Vec<OrderTrackin
             active: !is_cancelled && current_step == num,
         })
         .collect()
+}
+
+/// Display only milestones with an explicit owner timestamp.
+pub fn observed_order_events(
+    order: &crate::model::StorefrontOrder,
+    is_ru: bool,
+) -> Vec<(&'static str, String)> {
+    [
+        (if is_ru { "Заказ создан" } else { "Order created" }, Some(order.created_at.as_str())),
+        (if is_ru { "Заказ подтверждён" } else { "Order confirmed" }, order.confirmed_at.as_deref()),
+        (if is_ru { "Оплата зафиксирована" } else { "Payment recorded" }, order.paid_at.as_deref()),
+        (if is_ru { "Отправка зафиксирована" } else { "Shipment recorded" }, order.shipped_at.as_deref()),
+        (if is_ru { "Доставка зафиксирована" } else { "Delivery recorded" }, order.delivered_at.as_deref()),
+        (if is_ru { "Заказ отменён" } else { "Order cancelled" }, order.cancelled_at.as_deref()),
+    ]
+    .into_iter()
+    .filter_map(|(title, timestamp)| {
+        let timestamp = timestamp?.trim();
+        (!timestamp.is_empty()).then(|| (title, timestamp.to_string()))
+    })
+    .collect()
 }
 
 pub fn build_order_checkout_result_view_model_with_locale(
@@ -237,8 +246,9 @@ mod tests {
         let steps = build_order_tracking_steps("PAID", false);
         assert_eq!(steps.len(), 5);
         assert!(steps[0].completed);
-        assert!(steps[1].active);
-        assert!(!steps[2].active);
+        assert!(steps[1].completed);
+        assert!(steps[2].active);
+        assert!(!steps[3].active);
     }
 
     #[test]

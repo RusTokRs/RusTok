@@ -50,3 +50,8 @@ switch/browser verification.
 `OrderCheckoutReceipt` presents the Order owner's confirmed ID, status and
 total. The order lookup link needs an enabled Order module and an authenticated
 session. Delivery estimates are not displayed without owner data.
+
+Order tracking presents milestones only when Order supplies their timestamps.
+Tracking numbers and carriers come from the owner; unrecorded delivery
+information is not estimated or synthesized. Displayed amounts remain the
+owner's exact decimal strings.
