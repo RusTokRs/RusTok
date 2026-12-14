@@ -57,3 +57,8 @@ order-checkout-street = Street address and apartment
 order-checkout-postal = Postal code
 order-checkout-notes = Order notes
 order-checkout-retry = Retry the same submission
+
+order-details-contact = Buyer contact
+order-details-delivery = Delivery
+order-details-carrier = Carrier
+order-details-note = Order note

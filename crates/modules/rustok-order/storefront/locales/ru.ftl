@@ -57,3 +57,8 @@ order-checkout-street = Улица, дом, квартира
 order-checkout-postal = Почтовый индекс
 order-checkout-notes = Комментарий к заказу
 order-checkout-retry = Повторить ту же отправку
+
+order-details-contact = Контакты покупателя
+order-details-delivery = Доставка
+order-details-carrier = Перевозчик
+order-details-note = Комментарий к заказу

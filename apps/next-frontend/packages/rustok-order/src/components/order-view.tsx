@@ -21,10 +21,11 @@ import {
   MapPin,
   Package,
   Printer,
-  Truck,
+  UserRound,
   XCircle,
 } from "lucide-react";
-import type { Order, OrderMetadataParsed } from "../api/types";
+import { readOrderMetadata } from "../api/order-metadata";
+import type { Order } from "../api/types";
 
 export interface OrderViewProps {
   order: Order | null;
@@ -40,15 +41,7 @@ export function OrderView({
   const isRu = locale.toLowerCase().startsWith("ru");
   const [copiedTracking, setCopiedTracking] = useState(false);
 
-  // Parse order metadata if available
-  const parsedMetadata: OrderMetadataParsed | null = useMemo(() => {
-    if (!order?.metadata) return null;
-    try {
-      return JSON.parse(order.metadata);
-    } catch {
-      return null;
-    }
-  }, [order?.metadata]);
+  const parsedMetadata = useMemo(() => readOrderMetadata(order?.metadata), [order?.metadata]);
 
   const status = order?.status.trim().toUpperCase();
   const isCancelled = status === "CANCELLED";
@@ -81,22 +74,14 @@ export function OrderView({
   const hasPositiveAmount = (amount?: string) =>
     !!amount && /^\d+(?:\.\d+)?$/.test(amount) && /[1-9]/.test(amount);
 
-  const customerName =
-    parsedMetadata?.customer?.fullName ||
-    (isRu ? "Покупатель" : "Customer");
-  const customerEmail = parsedMetadata?.customer?.email || "";
-  const customerPhone = parsedMetadata?.customer?.phone || "";
-
-  const shippingCity = parsedMetadata?.shippingAddress?.city || "";
-  const shippingStreet = parsedMetadata?.shippingAddress?.streetAddress || "";
-  const shippingCountry =
-    parsedMetadata?.shippingAddress?.countryCode || "";
-  const shippingPostal = parsedMetadata?.shippingAddress?.postalCode || "";
+  const { fullName, email, phone } = parsedMetadata?.customer ?? {};
+  const { streetAddress, city, postalCode, countryCode } = parsedMetadata?.shippingAddress ?? {};
+  const destination = [streetAddress, city, postalCode, countryCode].filter(Boolean).join(", ");
+  const notes = parsedMetadata?.notes;
+  const hasContact = Boolean(fullName || email || phone);
 
   const paymentMethodLabel = useMemo(() => {
-    const raw =
-      order?.paymentMethod ||
-      parsedMetadata?.paymentMethod;
+    const raw = order?.paymentMethod?.trim() || parsedMetadata?.paymentMethod;
     switch (raw?.toLowerCase()) {
       case "cod":
         return isRu ? "Оплата при получении (COD)" : "Cash on Delivery";
@@ -207,22 +192,9 @@ export function OrderView({
 
       {/* Main Grid: Status Tracker & Content */}
       <div className="space-y-8">
-        {(events.length > 0 || trackingNumber) && (
+        {events.length > 0 && (
           <section className="rounded-3xl border border-border bg-card p-5 shadow-xs sm:p-8">
-            <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-base font-bold text-foreground">{isRu ? "События заказа" : "Order events"}</h2>
-              {trackingNumber && (
-                <div className="flex min-w-0 items-center gap-2 text-xs">
-                  <span className="break-all font-mono font-semibold text-foreground">{trackingNumber}</span>
-                  <button type="button" onClick={() => void handleCopyTracking(trackingNumber)}
-                    className="shrink-0 rounded p-2 text-muted-foreground hover:text-foreground"
-                    aria-label={isRu ? "Скопировать трек-номер" : "Copy tracking number"}>
-                    <Copy aria-hidden="true" className="size-4" />
-                  </button>
-                  {copiedTracking && <span role="status">{isRu ? "Скопировано" : "Copied"}</span>}
-                </div>
-              )}
-            </div>
+            <h2 className="mb-5 text-base font-bold text-foreground">{isRu ? "События заказа" : "Order events"}</h2>
             <ol className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {events.map((event) => (
                 <li key={event.key} className="rounded-xl border border-border p-3">
@@ -292,64 +264,56 @@ export function OrderView({
               </div>
             </div>
 
-            {/* Delivery & Shipping Info Card */}
-            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
-              <div className="rounded-3xl border border-border bg-card p-6 shadow-xs">
-                <div className="flex items-center gap-2 text-primary pb-3 border-b border-border/60">
-                  <MapPin className="h-4 w-4" />
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-foreground">
-                    {isRu ? "Адрес доставки" : "Delivery Address"}
-                  </h3>
-                </div>
-
-                <div className="mt-4 space-y-1 text-sm text-foreground">
-                  <span className="font-semibold block">{customerName}</span>
-                  {customerPhone && (
-                    <span className="text-xs text-muted-foreground block">
-                      {customerPhone}
-                    </span>
-                  )}
-                  {customerEmail && (
-                    <span className="text-xs text-muted-foreground block">
-                      {customerEmail}
-                    </span>
-                  )}
-                  <p className="mt-2 text-xs text-muted-foreground leading-relaxed">
-                    {shippingCity}
-                    {shippingStreet ? `, ${shippingStreet}` : ""}
-                    {shippingPostal ? `, ${shippingPostal}` : ""}
-                    {shippingCountry ? ` (${shippingCountry})` : ""}
-                  </p>
-                </div>
-              </div>
-
-              {/* Shipping Method & Carrier */}
-              <div className="rounded-3xl border border-border bg-card p-6 shadow-xs">
-                <div className="flex items-center gap-2 text-primary pb-3 border-b border-border/60">
-                  <Truck className="h-4 w-4" />
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-foreground">
-                    {isRu ? "Служба доставки" : "Fulfillment & Courier"}
-                  </h3>
-                </div>
-
-                <div className="mt-4 space-y-2 text-sm">
-                  {carrier && (
-                    <div>
-                      <span className="text-xs text-muted-foreground block">{isRu ? "Перевозчик" : "Carrier"}</span>
-                      <span className="font-semibold text-foreground">{carrier}</span>
+            {(hasContact || destination || notes || carrier || trackingNumber) && (
+              <div className="grid gap-4 sm:grid-cols-2">
+                {hasContact && (
+                  <section className="rounded-3xl border border-border bg-card p-6 shadow-xs">
+                    <h3 className="flex items-center gap-2 border-b border-border/60 pb-3 text-sm font-bold">
+                      <UserRound aria-hidden="true" className="size-4 text-primary" />
+                      {isRu ? "Контакты покупателя" : "Buyer contact"}
+                    </h3>
+                    <div className="mt-4 space-y-1 break-words text-sm">
+                      {fullName && <p className="font-semibold">{fullName}</p>}
+                      {email && <p>{email}</p>}
+                      {phone && <p>{phone}</p>}
                     </div>
-                  )}
-                  {trackingNumber ? (
-                    <div>
-                      <span className="text-xs text-muted-foreground block">{isRu ? "Трек-номер отправления" : "Tracking number"}</span>
-                      <span className="break-all font-mono text-xs font-bold text-primary">{trackingNumber}</span>
+                  </section>
+                )}
+
+                {(destination || carrier || trackingNumber) && (
+                  <section className="rounded-3xl border border-border bg-card p-6 shadow-xs">
+                    <h3 className="flex items-center gap-2 border-b border-border/60 pb-3 text-sm font-bold">
+                      <MapPin aria-hidden="true" className="size-4 text-primary" />
+                      {isRu ? "Доставка" : "Delivery"}
+                    </h3>
+                    <div className="mt-4 space-y-2 break-words text-sm">
+                      {destination && <p>{destination}</p>}
+                      {carrier && (
+                        <p>{isRu ? "Перевозчик: " : "Carrier: "}<span className="font-semibold">{carrier}</span></p>
+                      )}
+                      {trackingNumber && (
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <span className="break-all font-mono font-semibold">{trackingNumber}</span>
+                          <button type="button" onClick={() => void handleCopyTracking(trackingNumber)}
+                            className="shrink-0 rounded p-2 text-muted-foreground hover:text-foreground"
+                            aria-label={isRu ? "Скопировать трек-номер" : "Copy tracking number"}>
+                            <Copy aria-hidden="true" className="size-4" />
+                          </button>
+                          {copiedTracking && <span role="status">{isRu ? "Скопировано" : "Copied"}</span>}
+                        </div>
+                      )}
                     </div>
-                  ) : (
-                    <p className="text-xs text-muted-foreground">{isRu ? "Трек-номер не предоставлен." : "No tracking number provided."}</p>
-                  )}
-                </div>
+                  </section>
+                )}
+
+                {notes && (
+                  <section className="rounded-3xl border border-border bg-card p-6 shadow-xs sm:col-span-2">
+                    <h3 className="text-sm font-bold">{isRu ? "Комментарий к заказу" : "Order note"}</h3>
+                    <p className="mt-2 whitespace-pre-wrap break-words text-sm text-muted-foreground">{notes}</p>
+                  </section>
+                )}
               </div>
-            </div>
+            )}
           </div>
 
           {/* Right Column: Payment & Price Summary (4 cols) */}
