@@ -34,7 +34,7 @@ tokio.workspace = true
 
 [features]
 default = []
-graphql = ["dep:async-graphql", "rustok-api/server"]
+graphql = ["dep:async-graphql", "rustok-api/server", "rustok-rbac-ports/embedded"]
 
 [lints]
 workspace = true

@@ -560,6 +560,15 @@ async fn grant_role_permissions_in_tx(
 
 #[Object]
 impl RbacMutation {
+    /// Change one exact native module grant, once per tenant request identifier.
+    async fn set_native_role_permission(
+        &self,
+        ctx: &Context<'_>,
+        input: super::native_grants::SetNativeRolePermissionInput,
+    ) -> Result<super::native_grants::NativeRolePermissionPayload> {
+        super::native_grants::set_native_role_permission(ctx, input).await
+    }
+
     /// Create a new custom role with assigned permissions.
     /// Requires `settings:manage` or `users:manage`.
     async fn create_role(

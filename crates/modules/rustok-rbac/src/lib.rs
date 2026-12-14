@@ -44,6 +44,7 @@ mod m20261210_000002_refresh_rbac_parent_cascade_function;
 mod m20261211_000001_create_role_assignment_history;
 mod m20261212_000003_seed_digital_key_secret_grant;
 mod m20261214_900001_create_rbac_native_role_permissions;
+mod m20261214_900002_create_rbac_native_grant_operations;
 mod membership_revision;
 pub mod module;
 pub mod ports;

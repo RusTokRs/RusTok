@@ -1,5 +1,6 @@
 mod control_plane;
 mod mutation;
+mod native_grants;
 mod query;
 mod runtime;
 mod types;

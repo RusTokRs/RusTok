@@ -3283,3 +3283,285 @@ async fn stale_role_metadata_rejects_the_entire_edit_without_changing_grants() {
         winning_metadata
     );
 }
+
+struct NativeGrantFixtureModule;
+
+impl rustok_core::MigrationSource for NativeGrantFixtureModule {
+    fn migrations(&self) -> Vec<Box<dyn sea_orm_migration::MigrationTrait>> {
+        Vec::new()
+    }
+}
+
+impl rustok_core::RusToKModule for NativeGrantFixtureModule {
+    fn slug(&self) -> &'static str {
+        "partner_reports"
+    }
+    fn name(&self) -> &'static str {
+        "Partner Reports"
+    }
+    fn description(&self) -> &'static str {
+        "Native grant fixture"
+    }
+    fn version(&self) -> &'static str {
+        "0.1.0"
+    }
+    fn register_runtime_extensions(
+        &self,
+        extensions: &mut rustok_core::ModuleRuntimeExtensions,
+    ) -> rustok_core::Result<()> {
+        rustok_rbac_ports::embedded::NativePermissionDeclarations::register(
+            extensions,
+            &["approve"],
+        )
+    }
+}
+
+#[derive(Default)]
+struct NativeGrantTestWriter(std::sync::Mutex<Vec<u64>>);
+
+#[async_trait::async_trait]
+impl rustok_rbac::graphql::RbacGraphqlRoleWriter for NativeGrantTestWriter {
+    async fn role_permissions_committed(
+        &self,
+        _tenant_id: &Uuid,
+        _role_id: &Uuid,
+        generation: u64,
+    ) -> Result<(), RbacGraphqlRoleWriteError> {
+        self.0.lock().unwrap().push(generation);
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn native_role_permission_writer_checks_host_authority_and_replays_exactly() {
+    use rustok_core::MigrationSource;
+    use sea_orm::{DbBackend, Statement, TransactionTrait};
+    use std::{
+        collections::{BTreeMap, BTreeSet},
+        sync::Arc,
+    };
+    let db = setup_test_db().await;
+    let tenant = Uuid::new_v4();
+    let actor = Uuid::new_v4();
+    let role = Uuid::new_v4();
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "INSERT INTO tenants (id, name, slug) VALUES (?, 'Tenant', 'tenant')",
+        [tenant.into()],
+    ))
+    .await
+    .unwrap();
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "INSERT INTO roles (id, tenant_id, name, slug) VALUES (?, ?, 'Editor', 'editor')",
+        [role.into(), tenant.into()],
+    ))
+    .await
+    .unwrap();
+    let tx = db.begin().await.unwrap();
+    rustok_rbac::RbacModule
+        .migrations()
+        .into_iter()
+        .find(|migration| {
+            migration.name() == "m20261214_900002_create_rbac_native_grant_operations"
+        })
+        .unwrap()
+        .up(&sea_orm_migration::SchemaManager::new(&tx))
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let writer = Arc::new(NativeGrantTestWriter::default());
+    let extensions = Arc::new(
+        rustok_core::ModuleRegistry::new()
+            .register(NativeGrantFixtureModule)
+            .build_runtime_extensions()
+            .unwrap(),
+    );
+    let schema = |kind, admitted: Vec<Permission>, live: Vec<Permission>, enabled, deny_commit| {
+        let auth = AuthContext {
+            user_id: actor,
+            session_id: Uuid::new_v4(),
+            tenant_id: tenant,
+            permissions: admitted,
+            client_id: None,
+            scopes: Vec::new(),
+            grant_type: "direct".to_string(),
+        };
+        let enabled_modules = if enabled {
+            BTreeSet::from(["partner_reports".to_string()])
+        } else {
+            BTreeSet::new()
+        };
+        let availability =
+            rustok_rbac::PermissionAvailability::new(BTreeMap::new(), enabled_modules);
+        Schema::build(RbacQuery, RbacMutation, EmptySubscription)
+            .data(db.clone())
+            .data(auth)
+            .data(AuthPrincipalContext::new(kind))
+            .data(TenantContext {
+                id: tenant,
+                name: "Tenant".into(),
+                slug: "tenant".into(),
+                domain: None,
+                settings: serde_json::json!({}),
+                default_locale: "en".into(),
+                is_active: true,
+            })
+            .data(extensions.clone())
+            .data(test_authority(live, Some(availability), deny_commit))
+            .data(rustok_rbac::graphql::RbacGraphqlRoleWriterHandle(
+                writer.clone(),
+            ))
+            .finish()
+    };
+    let mutation = |request: Uuid, role_id: Uuid, key: &str, granted: bool| {
+        format!(
+            r#"mutation {{
+            setNativeRolePermission(input: {{requestId: "{request}", roleId: "{role_id}", permissionKey: "{key}", granted: {granted}}}) {{
+                changed replayed
+            }}
+        }}"#
+        )
+    };
+    let key = "native:partner_reports:approve";
+    let manage = vec![Permission::MODULES_MANAGE];
+    let ordinary = vec![Permission::USERS_MANAGE];
+    let direct = AuthPrincipalKind::DirectUser;
+    let baseline = rustok_rbac::read_permission_invalidation_generation(&db)
+        .await
+        .unwrap();
+
+    for (kind, admitted, live, enabled, deny_commit) in [
+        (
+            AuthPrincipalKind::DelegatedUser,
+            manage.clone(),
+            manage.clone(),
+            true,
+            false,
+        ),
+        (direct, ordinary.clone(), manage.clone(), true, false),
+        (direct, manage.clone(), ordinary, true, false),
+        (direct, manage.clone(), manage.clone(), false, false),
+        (direct, manage.clone(), manage.clone(), true, true),
+    ] {
+        let denied = schema(kind, admitted, live, enabled, deny_commit)
+            .execute(mutation(Uuid::new_v4(), role, key, true))
+            .await;
+        assert_eq!(denied.errors.len(), 1);
+    }
+    let admin = schema(direct, manage.clone(), manage.clone(), true, false);
+    for (target, denied_key) in [
+        (role, "native:partner_reports:unknown"),
+        (Uuid::new_v4(), key),
+    ] {
+        assert!(
+            !admin
+                .execute(mutation(Uuid::new_v4(), target, denied_key, true))
+                .await
+                .errors
+                .is_empty()
+        );
+    }
+    for table in [
+        "rbac_native_role_permissions",
+        "rbac_native_role_permission_operations",
+    ] {
+        assert!(
+            db.query_one_raw(Statement::from_string(
+                DbBackend::Sqlite,
+                format!("SELECT 1 FROM {table}")
+            ))
+            .await
+            .unwrap()
+            .is_none()
+        );
+    }
+    assert_eq!(
+        rustok_rbac::read_permission_invalidation_generation(&db)
+            .await
+            .unwrap(),
+        baseline
+    );
+    db.execute_unprepared(
+        "CREATE TRIGGER ignore_native_receipt BEFORE INSERT ON rbac_native_role_permission_operations
+         FOR EACH ROW BEGIN SELECT RAISE(IGNORE); END",
+    ).await.unwrap();
+    let suppressed = admin
+        .execute(mutation(Uuid::new_v4(), role, key, true))
+        .await;
+    assert_eq!(suppressed.errors.len(), 1);
+    assert!(
+        db.query_one_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT 1 FROM rbac_native_role_permissions"
+        ))
+        .await
+        .unwrap()
+        .is_none()
+    );
+    assert_eq!(
+        rustok_rbac::read_permission_invalidation_generation(&db)
+            .await
+            .unwrap(),
+        baseline
+    );
+    db.execute_unprepared("DROP TRIGGER ignore_native_receipt")
+        .await
+        .unwrap();
+
+    let grant = Uuid::new_v4();
+    let created = admin.execute(mutation(grant, role, key, true)).await;
+    assert!(created.errors.is_empty(), "{:?}", created.errors);
+    assert_eq!(
+        created.data.into_json().unwrap()["setNativeRolePermission"],
+        serde_json::json!({"changed": true, "replayed": false})
+    );
+    let noop = admin
+        .execute(mutation(Uuid::new_v4(), role, key, true))
+        .await;
+    assert!(noop.errors.is_empty(), "{:?}", noop.errors);
+    assert_eq!(
+        noop.data.into_json().unwrap()["setNativeRolePermission"],
+        serde_json::json!({"changed": false, "replayed": false})
+    );
+
+    let disabled = schema(direct, manage.clone(), manage, false, false);
+    let removed = disabled
+        .execute(mutation(Uuid::new_v4(), role, key, false))
+        .await;
+    assert!(removed.errors.is_empty(), "{:?}", removed.errors);
+    assert_eq!(
+        removed.data.into_json().unwrap()["setNativeRolePermission"],
+        serde_json::json!({"changed": true, "replayed": false})
+    );
+    let replay = admin.execute(mutation(grant, role, key, true)).await;
+    assert!(replay.errors.is_empty(), "{:?}", replay.errors);
+    assert_eq!(
+        replay.data.into_json().unwrap()["setNativeRolePermission"],
+        serde_json::json!({"changed": true, "replayed": true})
+    );
+    assert!(
+        !admin
+            .execute(mutation(grant, role, key, false))
+            .await
+            .errors
+            .is_empty()
+    );
+    assert!(
+        db.query_one_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT 1 FROM rbac_native_role_permissions"
+        ))
+        .await
+        .unwrap()
+        .is_none()
+    );
+    assert_eq!(*writer.0.lock().unwrap(), [baseline + 1, baseline + 2]);
+    assert_eq!(
+        rustok_rbac::read_permission_invalidation_generation(&db)
+            .await
+            .unwrap(),
+        baseline + 2
+    );
+}

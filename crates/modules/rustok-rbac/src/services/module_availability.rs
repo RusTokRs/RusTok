@@ -85,6 +85,11 @@ impl PermissionAvailability {
         }
     }
 
+    /// Unlike static permission fallbacks, an undeclared module is not enabled.
+    pub fn is_module_enabled(&self, slug: &str) -> bool {
+        !self.fail_closed && self.enabled_modules.contains(slug)
+    }
+
     pub fn module_slug_for(&self, permission: &str) -> Option<&str> {
         let exact = self.ownership.get(permission).map(String::as_str);
         let Some((resource, action)) = permission.rsplit_once(':') else {

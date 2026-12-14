@@ -457,8 +457,15 @@ OAuth issuance that finished before releasing the target user lock.
 
 Native declarations are collected by the native registry and do not confer a
 grant. The RBAC-owned `rbac_native_role_permissions` relation reserves a separate,
-tenant/role-bound place for future exact grants. No runtime native grant writer
-or authorization route is enabled by this migration.
+tenant/role-bound relation for exact grants. The existing RBAC control plane
+exposes `setNativeRolePermission` for direct tenant administrators with
+`modules:manage` in both admitted and locked live authority. The mutation
+requires an enabled declaring module for a grant and permits explicit revocation
+even when a declaration is dormant. Its tenant-scoped request UUID may be
+replayed only against the exact original actor, role, key, and action. The
+stored operation and its one durable generation advance are committed in
+the same transaction as the change; no-op operations keep a receipt but do
+not advance the generation. V1 does not consume these native keys.
 
 The existing module-administration gate now covers roles with artifact or
 native grants, both when listing eligible roles and while holding the role or
