@@ -174,7 +174,7 @@ export default async function ProductDetailPage({
             productId={product.id}
             locale={locale}
             tenantSlug={tenantSlug}
-            currencyCode={buyerRoute?.pricing.currencyCode}
+            routeCurrency={query.currency}
           />
         </Suspense>
       </div>

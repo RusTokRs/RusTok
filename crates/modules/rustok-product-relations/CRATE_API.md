@@ -125,3 +125,11 @@ or unscoped fallback. Commerce GraphQL exposes the projection as
 `storefrontRelatedProducts(productId:, locale:)` without weakening the private
 administration query. Native SSR and GraphQL resolve an optional public image
 through the existing Product and Media presentation contract.
+
+The grouped recommendations query accepts optional `currencyCode`. When Pricing
+is enabled for the effective tenant and current channel, an explicit currency
+can add a `priceFrom` observation at quantity one. Only a complete set of the
+Product owner's sellable variants qualifies for a minimum, and the amount and
+compare-at values come from the same Pricing result. There is no fallback to
+legacy Product prices or another currency. Unknown prices leave otherwise
+visible cards in place.

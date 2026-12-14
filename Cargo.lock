@@ -16644,6 +16644,7 @@ dependencies = [
  "rustok-events",
  "rustok-outbox",
  "rustok-outbox-storage",
+ "rustok-pricing",
  "rustok-product",
  "sea-orm",
  "sea-orm-migration",

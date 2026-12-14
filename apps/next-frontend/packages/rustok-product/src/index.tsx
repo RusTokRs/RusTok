@@ -22,6 +22,7 @@ export type {
   StorefrontProductAttributeValue,
   StorefrontProductDetail,
   StorefrontProductListItem,
+  StorefrontProductListPrice,
   StorefrontProductListResponse,
   StorefrontProductPrice,
   StorefrontProductPricing,

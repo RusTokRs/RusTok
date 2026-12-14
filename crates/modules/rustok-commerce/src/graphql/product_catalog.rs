@@ -371,6 +371,7 @@ struct GqlStorefrontRelatedProduct {
     title: String,
     handle: String,
     image: Option<super::GqlProductListImage>,
+    price_from: Option<super::GqlProductListPrice>,
 }
 
 #[derive(Default, SimpleObject)]
@@ -386,6 +387,7 @@ impl From<rustok_product_relations::storefront::RelatedProduct> for GqlStorefron
             title: product.title,
             handle: product.handle,
             image: product.image.map(Into::into),
+            price_from: product.price_from.map(Into::into),
         }
     }
 }
@@ -395,6 +397,7 @@ async fn load_storefront_recommendations(
     product_id: Uuid,
     locale: Option<String>,
     include_accessories: bool,
+    currency_code: Option<String>,
 ) -> Result<GqlStorefrontProductRecommendations> {
     use rustok_api::graphql::require_modules_enabled;
 
@@ -431,12 +434,49 @@ async fn load_storefront_recommendations(
             product_catalog_correlation_id(request),
         ).with_deadline(deadline.saturating_duration_since(tokio::time::Instant::now()));
         context.channel = request.and_then(crate::storefront_channel::public_channel_slug_from_request);
-        use rustok_product_relations::storefront::{read_product_recommendations, read_related_products};
+        use rustok_product_relations::storefront::{
+            attach_effective_recommendation_prices, read_product_recommendations, read_related_products,
+        };
         let err = |error| product_catalog_port_error(&context, error, "storefront_product_recommendations");
         if include_accessories {
-            let results = read_product_recommendations(
+            let mut results = read_product_recommendations(
                 db.clone(), catalog.read_port(), context.clone(), product_id, tenant.default_locale.clone(),
             ).await.map_err(err)?;
+            if let (Some(currency), Some(request)) = (currency_code, request)
+                && let Some(channel_id) = request.channel_id.filter(|id| !id.is_nil())
+                && context.channel.is_some()
+                && (!results.related.is_empty() || !results.accessories.is_empty())
+            {
+                let price_deadline = deadline
+                    .checked_sub(std::time::Duration::from_millis(30))
+                    .unwrap_or_else(tokio::time::Instant::now)
+                    .min(tokio::time::Instant::now() + std::time::Duration::from_millis(550));
+                if price_deadline > tokio::time::Instant::now() {
+                    let pricing_result = tokio::time::timeout_at(price_deadline, async {
+                        if require_module_enabled(ctx, "pricing").await.is_err()
+                            || !crate::storefront_channel::is_module_enabled_for_request_channel(
+                                db, request, "pricing",
+                            ).await.unwrap_or(false)
+                        {
+                            return;
+                        }
+                        let pricing = rustok_pricing::in_process_pricing_read_port(
+                            db.clone(), events.clone(), catalog.clone(),
+                        );
+                        let price_context = context.clone().with_deadline(
+                            price_deadline.saturating_duration_since(tokio::time::Instant::now()),
+                        );
+                        if let Err(error) = attach_effective_recommendation_prices(
+                            &mut results, pricing.as_ref(), price_context, currency, channel_id,
+                        ).await {
+                            tracing::debug!(kind = ?error.kind, "Optional recommendation prices unavailable");
+                        }
+                    }).await;
+                    if pricing_result.is_err() {
+                        tracing::debug!("Optional recommendation price read exceeded its budget");
+                    }
+                }
+            }
             Ok(GqlStorefrontProductRecommendations {
                 related: results.related.into_iter().map(Into::into).collect(),
                 accessories: results.accessories.into_iter().map(Into::into).collect(),
@@ -877,7 +917,7 @@ impl ProductCatalogQuery {
         product_id: Uuid,
         locale: Option<String>,
     ) -> Result<Vec<GqlStorefrontRelatedProduct>> {
-        load_storefront_recommendations(ctx, product_id, locale, false)
+        load_storefront_recommendations(ctx, product_id, locale, false, None)
             .await.map(|result| result.related)
     }
 
@@ -887,8 +927,9 @@ impl ProductCatalogQuery {
         ctx: &Context<'_>,
         product_id: Uuid,
         locale: Option<String>,
+        currency_code: Option<String>,
     ) -> Result<GqlStorefrontProductRecommendations> {
-        load_storefront_recommendations(ctx, product_id, locale, true).await
+        load_storefront_recommendations(ctx, product_id, locale, true, currency_code).await
     }
 
     async fn product_relations(

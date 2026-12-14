@@ -73,6 +73,7 @@ pub async fn fetch_products(
             };
             let native_handle = handle.clone();
             let native_locale = request.locale.clone();
+            let native_currency = request.currency_code.clone();
             execute_selected_transport(
                 "product",
                 selected_transport_path(),
@@ -81,10 +82,11 @@ pub async fn fetch_products(
                         product_id,
                         native_handle,
                         native_locale,
+                        native_currency,
                     )
                 },
                 move || async move {
-                    graphql_adapter::fetch_product_detail(product_id, handle, request.locale)
+                    graphql_adapter::fetch_product_detail(product_id, handle, request.locale, request.currency_code)
                         .await
                         .map_err(|error| preview_context.map_error(error))
                 },

@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 const STOREFRONT_PRODUCTS_QUERY: &str = "query StorefrontProductCatalog($locale: String, $filter: StorefrontProductCatalogFilter) { storefrontProductCatalog(locale: $locale, filter: $filter) { total page perPage hasNext items { id status title handle sellerId vendor productType tags primaryImage { mediaId url altText position } priceFrom { currencyCode amount compareAtAmount onSale } createdAt publishedAt } } }";
 const STOREFRONT_PRODUCT_QUERY: &str = "query StorefrontCommerceProduct($locale: String, $id: UUID, $handle: String) { storefrontProduct(locale: $locale, id: $id, handle: $handle) { id status sellerId vendor productType tags publishedAt images { id mediaId url altText position } translations { locale title handle description } variantAxes { id attributeId name position allowedValues { optionId value position } } variants { id imageId title sku inventoryQuantity inventoryPolicy combinationIdentity axisValues { attributeId optionId } inStock prices { currencyCode amount compareAtAmount onSale } } attributes { code label valueType isLocalized values { text } } } }";
-const STOREFRONT_RECOMMENDATIONS_QUERY: &str = "query StorefrontProductRecommendations($productId: UUID!, $locale: String) { storefrontProductRecommendations(productId: $productId, locale: $locale) { related { ...RecommendationCard } accessories { ...RecommendationCard } } } fragment RecommendationCard on GqlStorefrontRelatedProduct { id title handle image { mediaId url altText position } }";
+const STOREFRONT_RECOMMENDATIONS_QUERY: &str = "query StorefrontProductRecommendations($productId: UUID!, $locale: String, $currencyCode: String) { storefrontProductRecommendations(productId: $productId, locale: $locale, currencyCode: $currencyCode) { related { ...RecommendationCard } accessories { ...RecommendationCard } } } fragment RecommendationCard on GqlStorefrontRelatedProduct { id title handle image { mediaId url altText position } priceFrom { currencyCode amount compareAtAmount onSale } }";
 const STOREFRONT_PRICING_PRODUCT_QUERY: &str = "query StorefrontProductPricing($locale: String, $id: UUID!, $currencyCode: String, $regionId: UUID, $priceListId: UUID, $channelId: UUID, $channelSlug: String, $quantity: Int) { storefrontPricingProduct(locale: $locale, id: $id, currencyCode: $currencyCode, regionId: $regionId, priceListId: $priceListId, channelId: $channelId, channelSlug: $channelSlug, quantity: $quantity) { resolutionContext { currencyCode regionId priceListId channelId channelSlug quantity } resolvedAt id variants { id title sku effectivePrice { source { priceId kind ruleKind adjustmentPercent } currencyCode amount compareAtAmount discountPercent onSale priceListId channelId channelSlug } } } }";
 const STOREFRONT_CATALOG_SEARCH_OPTIONS_QUERY: &str = "query StorefrontCatalogSearchOptions($locale: String!) { storefrontCatalogSearchOptions(locale: $locale) { categoryOptions { value label } attributeOptions { value label } } }";
 const STOREFRONT_CATALOG_FACETS_QUERY: &str = "query StorefrontCatalogFacets($locale: String, $filter: StorefrontProductCatalogFilter, $facetCodes: [String!]!) { storefrontProductCatalogFacets(locale: $locale, filter: $filter, facetCodes: $facetCodes) { code label valueType isLocalized isEnumerable isTruncated totalProducts values { value label count } } }";
@@ -49,6 +49,8 @@ struct StorefrontRecommendationsVariables {
     #[serde(rename = "productId")]
     product_id: uuid::Uuid,
     locale: Option<String>,
+    #[serde(rename = "currencyCode", skip_serializing_if = "Option::is_none")]
+    currency_code: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -230,6 +232,7 @@ pub(super) async fn fetch_product_detail(
     id: Option<uuid::Uuid>,
     handle: Option<String>,
     locale: Option<String>,
+    currency_code: Option<String>,
 ) -> Result<Option<ProductDetail>, ApiError> {
     let response: StorefrontProductResponse = request(
         STOREFRONT_PRODUCT_QUERY,
@@ -243,9 +246,14 @@ pub(super) async fn fetch_product_detail(
     {
         let related: Result<StorefrontRecommendationsResponse, ApiError> = request(
             STOREFRONT_RECOMMENDATIONS_QUERY,
-            StorefrontRecommendationsVariables { product_id, locale },
+            StorefrontRecommendationsVariables { product_id, locale, currency_code: currency_code.clone() },
         ).await;
-        if let Ok(related) = related {
+        if let Ok(mut related) = related {
+            for card in related.products.related.iter_mut().chain(&mut related.products.accessories) {
+                card.price_from = card.price_from.take().filter(|price| {
+                    currency_code.as_deref() == Some(price.currency_code.as_str())
+                });
+            }
             product.related_products = related.products.related;
             product.accessories = related.products.accessories;
         }

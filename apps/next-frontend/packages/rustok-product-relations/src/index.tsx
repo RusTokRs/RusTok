@@ -5,13 +5,13 @@
  */
 
 import { forLocale } from "@rustok/next-fluent/server";
-import { ProductCard } from "@rustok/product-frontend";
+import { ProductCard, type StorefrontProductListPrice } from "@rustok/product-frontend";
 import { fetchEnabledModules } from "@/shared/api/modules";
 import { storefrontGraphql } from "@/shared/lib/graphql";
 
 const RECOMMENDATIONS_QUERY = `
-  query StorefrontProductRecommendations($productId: UUID!, $locale: String) {
-    storefrontProductRecommendations(productId: $productId, locale: $locale) {
+  query StorefrontProductRecommendations($productId: UUID!, $locale: String, $currencyCode: String) {
+    storefrontProductRecommendations(productId: $productId, locale: $locale, currencyCode: $currencyCode) {
       related { ...RecommendationCard }
       accessories { ...RecommendationCard }
     }
@@ -21,6 +21,7 @@ const RECOMMENDATIONS_QUERY = `
     title
     handle
     image { mediaId url altText position }
+    priceFrom { currencyCode amount compareAtAmount onSale }
   }
 `;
 
@@ -34,6 +35,7 @@ type RelatedProduct = {
     altText?: string | null;
     position: number;
   } | null;
+  priceFrom: StorefrontProductListPrice | null;
 };
 
 type Recommendations = { related: RelatedProduct[]; accessories: RelatedProduct[] };
@@ -50,29 +52,43 @@ function RecommendationRail({ id, title, items, locale, currencyCode }: {
     <section aria-labelledby={id} className="space-y-4 border-t border-border pt-6">
       <h2 id={id} className="text-xl font-semibold text-foreground">{title}</h2>
       <ul className="grid list-none grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4">
-        {items.map(({ id, title, handle, image }) => (
-          <li key={id} className="min-w-0">
-            <ProductCard
-              product={{ id, title, handle, primaryImage: image }}
-              locale={locale}
-              currencyCode={currencyCode ?? undefined}
-              showPrice={false}
-            />
-          </li>
-        ))}
+        {items.map(({ id, title, handle, image, priceFrom }) => {
+          // This projection owns an effective quote, not a fallback to buyer
+          // pricing or an advertised list amount in another currency.
+          const price =
+            currencyCode && priceFrom?.currencyCode === currencyCode &&
+            typeof priceFrom.amount === "string" && priceFrom.amount.trim()
+              ? priceFrom
+              : null;
+          return (
+            <li key={id} className="min-w-0">
+              <ProductCard
+                product={{ id, title, handle, primaryImage: image, priceFrom: price }}
+                locale={locale}
+                currencyCode={currencyCode ?? undefined}
+                showPrice={price !== null}
+              />
+            </li>
+          );
+        })}
       </ul>
     </section>
   );
 }
 
 export async function RelatedProductsSection({
-  productId, locale, tenantSlug, currencyCode,
+  productId, locale, tenantSlug, routeCurrency,
 }: {
   productId: string;
   locale: string;
   tenantSlug: string | null;
-  currencyCode?: string | null;
+  routeCurrency?: string | string[];
 }) {
+  // Only a single, explicitly supplied route currency opts in to quotes.
+  const normalized = typeof routeCurrency === "string"
+    ? routeCurrency.trim().toUpperCase()
+    : "";
+  const currencyCode = /^[A-Z]{3}$/.test(normalized) ? normalized : undefined;
   let recommendations: Recommendations | undefined;
   try {
     const enabled = await fetchEnabledModules(tenantSlug);
@@ -81,7 +97,7 @@ export async function RelatedProductsSection({
     }
     const result = await storefrontGraphql<{ storefrontProductRecommendations?: Recommendations }>({
       query: RECOMMENDATIONS_QUERY,
-      variables: { productId, locale },
+      variables: { productId, locale, currencyCode },
       tenant: tenantSlug ?? undefined,
     });
     if (result.errors?.length) return null;

@@ -2,13 +2,17 @@
 //! Relations owns candidate selection and order. Product alone decides what
 //! the storefront may see for the current tenant, channel and locale.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
 use rustok_api::{PortContext, PortError};
+use rustok_pricing::{
+    MAX_PRICE_RESOLUTION_VARIANTS, PriceResolutionContext, PricingReadPort,
+    ResolveProductPricesRequest, ResolvedProductPricesSnapshot,
+};
 use rustok_product::{
-    ProductCatalogReadPort, ProductStatus, StorefrontProductListImage,
+    ProductCatalogReadPort, ProductStatus, StorefrontProductListImage, StorefrontProductListPrice,
     StorefrontProductProjectionRequest, StorefrontProductProjectionSubject,
     dto::ProductResponse,
 };
@@ -31,6 +35,9 @@ pub struct RelatedProduct {
     pub title: String,
     pub handle: String,
     pub image: Option<StorefrontProductListImage>,
+    pub price_from: Option<StorefrontProductListPrice>,
+    // Verified, sellable SKU identities; not exposed in public card payloads.
+    eligible_variants: Vec<Uuid>,
 }
 
 #[derive(Debug, Default)]
@@ -63,7 +70,14 @@ fn to_card(product: ProductResponse) -> Option<RelatedProduct> {
             alt_text: image.alt_text,
             position: image.position,
         });
-    Some(RelatedProduct { id: product.id, title: translation.title, handle: translation.handle, image })
+    let eligible_variants = product.variants.into_iter()
+        .filter(|variant| variant.product_id == product.id && variant.in_stock)
+        .map(|variant| variant.id)
+        .collect();
+    Some(RelatedProduct {
+        id: product.id, title: translation.title, handle: translation.handle,
+        image, price_from: None, eligible_variants,
+    })
 }
 
 async fn read_published(
@@ -205,6 +219,116 @@ async fn read_recommendations(
     }).await.map_err(|_| timeout_error())?
 }
 
+/// Price a bounded set of complete, already admitted cards at one unit, using
+/// Pricing's normal effective resolver. This is an observation, never a quote
+/// promise or a fallback to compatibility/base rows.
+pub async fn attach_effective_recommendation_prices(
+    recommendations: &mut ProductRecommendations,
+    pricing: &dyn PricingReadPort,
+    context: PortContext,
+    currency_code: String,
+    channel_id: Uuid,
+) -> Result<(), PortError> {
+    for card in recommendations.related.iter_mut().chain(&mut recommendations.accessories) {
+        card.price_from = None;
+    }
+    let Some(channel_slug) = context.channel.as_deref().filter(|slug| !slug.trim().is_empty()) else {
+        return Ok(());
+    };
+    if channel_id.is_nil() {
+        return Ok(());
+    }
+    let request_scope = PriceResolutionContext {
+        currency_code,
+        channel_id: Some(channel_id),
+        channel_slug: Some(channel_slug.to_owned()),
+        region_id: None,
+        price_list_id: None,
+        quantity: Some(1),
+    }.normalized().map_err(|_| PortError::validation(
+        "product_relations.recommendation_price_scope_invalid", "Invalid recommendation price scope",
+    ))?;
+
+    let elapsed_budget = Duration::from_millis(context.deadline_ms.unwrap_or_default());
+    // Leave time for the optional recommendation projection to return, even on a pricing timeout.
+    let budget = elapsed_budget.saturating_sub(Duration::from_millis(40)).min(Duration::from_millis(500));
+    if budget.is_zero() {
+        return Ok(());
+    }
+
+    let mut seen_products = HashSet::new();
+    let mut expected = BTreeMap::new();
+    for card in recommendations.accessories.iter().chain(&recommendations.related) {
+        if !seen_products.insert(card.id) || card.eligible_variants.is_empty() {
+            continue;
+        }
+        // Never present a minimum for a partial set of a Product's sellable SKUs.
+        if expected.len() + card.eligible_variants.len() > MAX_PRICE_RESOLUTION_VARIANTS {
+            continue;
+        }
+        for &sku in &card.eligible_variants {
+            if sku.is_nil() || expected.insert(sku, card.id).is_some() {
+                return Err(inconsistent_recommendation_prices());
+            }
+        }
+    }
+    if expected.is_empty() {
+        return Ok(());
+    }
+    let snapshot = tokio::time::timeout(budget, pricing.resolve_product_prices(
+        context.with_deadline(budget),
+        ResolveProductPricesRequest {
+            product_id: None,
+            variant_ids: expected.keys().copied().collect(),
+            pricing: request_scope.clone(),
+        },
+    )).await.map_err(|_| timeout_error())??;
+    let minima = recommendation_price_minima(snapshot, &request_scope, expected)?;
+    for card in recommendations.related.iter_mut().chain(&mut recommendations.accessories) {
+        card.price_from = minima.get(&card.id).cloned();
+    }
+    Ok(())
+}
+
+fn inconsistent_recommendation_prices() -> PortError {
+    PortError::invariant_violation(
+        "product_relations.recommendation_price_mismatch", "Recommendation prices were not confirmed",
+    )
+}
+
+fn recommendation_price_minima(
+    snapshot: ResolvedProductPricesSnapshot,
+    request_scope: &PriceResolutionContext,
+    mut expected: BTreeMap<Uuid, Uuid>,
+) -> Result<HashMap<Uuid, StorefrontProductListPrice>, PortError> {
+    if snapshot.context != *request_scope || snapshot.items.len() != expected.len() {
+        return Err(inconsistent_recommendation_prices());
+    }
+    let mut best = HashMap::<Uuid, (Uuid, StorefrontProductListPrice)>::new();
+    for item in snapshot.items {
+        if expected.remove(&item.variant_id) != Some(item.product_id) {
+            return Err(inconsistent_recommendation_prices());
+        }
+        let Some(price) = item.price else { continue; };
+        if price.currency_code != request_scope.currency_code || price.amount.is_sign_negative() {
+            return Err(inconsistent_recommendation_prices());
+        }
+        let compare_at_amount = price.compare_at_amount
+            .filter(|amount| price.on_sale && *amount > price.amount);
+        let entry = StorefrontProductListPrice {
+            currency_code: price.currency_code,
+            amount: price.amount,
+            compare_at_amount,
+            on_sale: compare_at_amount.is_some(),
+        };
+        let rank = (entry.amount, item.variant_id);
+        if best.get(&item.product_id).is_none_or(|(sku, current)| rank < (current.amount, *sku)) {
+            best.insert(item.product_id, (item.variant_id, entry));
+        }
+    }
+    Ok(best.into_iter().map(|(id, (_, price))| (id, price)).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -268,6 +392,72 @@ mod tests {
         let accessories = ordered_cards(&[third, second], &cards);
         assert_eq!(related.iter().map(|card| card.id).collect::<Vec<_>>(), vec![first, second]);
         assert_eq!(accessories.iter().map(|card| card.id).collect::<Vec<_>>(), vec![third, second]);
+    }
+
+    #[test]
+    fn price_from_uses_the_cheapest_verified_quote_and_its_own_compare_at() {
+        use rustok_pricing::{PriceResolutionSource, ProductPriceResolutionSnapshot, ResolvedPrice};
+
+        let product = Uuid::from_u128(1);
+        let first_sku = Uuid::from_u128(2);
+        let second_sku = Uuid::from_u128(3);
+        let unpriced_product = Uuid::from_u128(4);
+        let unpriced_sku = Uuid::from_u128(5);
+        let scope = PriceResolutionContext {
+            currency_code: "EUR".into(),
+            channel_id: Some(Uuid::from_u128(6)),
+            channel_slug: Some("storefront".into()),
+            quantity: Some(1),
+            region_id: None,
+            price_list_id: None,
+        };
+        let effective = |variant_id, amount: &str, compare: &str| ProductPriceResolutionSnapshot {
+            product_id: product,
+            variant_id,
+            price: Some(ResolvedPrice {
+                source: PriceResolutionSource::PriceListOverride {
+                    price_id: Uuid::from_u128(7),
+                    price_list_id: Uuid::from_u128(8),
+                },
+                currency_code: "EUR".into(),
+                amount: amount.parse().unwrap(),
+                compare_at_amount: Some(compare.parse().unwrap()),
+                discount_percent: None,
+                on_sale: true,
+                region_id: None,
+                min_quantity: None,
+                max_quantity: None,
+                price_list_id: Some(Uuid::from_u128(8)),
+                channel_id: scope.channel_id,
+                channel_slug: scope.channel_slug.clone(),
+            }),
+        };
+        let expected = BTreeMap::from([
+            (first_sku, product), (second_sku, product), (unpriced_sku, unpriced_product),
+        ]);
+        let snapshot = ResolvedProductPricesSnapshot {
+            context: scope.clone(),
+            resolved_at: chrono::Utc::now(),
+            items: vec![
+                effective(first_sku, "8.99", "20.00"),
+                effective(second_sku, "5.99", "6.99"),
+                ProductPriceResolutionSnapshot {
+                    product_id: unpriced_product, variant_id: unpriced_sku, price: None,
+                },
+            ],
+        };
+        let minima = recommendation_price_minima(snapshot.clone(), &scope, expected.clone()).unwrap();
+        assert_eq!(minima.len(), 1);
+        let price = &minima[&product];
+        assert_eq!(price.amount.to_string(), "5.99");
+        assert_eq!(price.compare_at_amount.unwrap().to_string(), "6.99");
+
+        let mut mismatched = snapshot.clone();
+        mismatched.items[0].price.as_mut().unwrap().currency_code = "USD".into();
+        assert!(recommendation_price_minima(mismatched, &scope, expected.clone()).is_err());
+        let mut partial = snapshot;
+        partial.items.pop();
+        assert!(recommendation_price_minima(partial, &scope, expected).is_err());
     }
 
 }
