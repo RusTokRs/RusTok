@@ -23,6 +23,7 @@ mod ui;
 mod contract_tests;
 
 pub use css_scope::{LANDING_SCOPE_SELECTOR, scope_landing_css};
+pub use rustok_page_builder::shop_catalog_slot::may_contain_shop_catalog_slot;
 pub use localized_route::{
     LocalizedPageBuilderStorefront, StorefrontLocalizedRouteOutput,
     render_storefront_localized_request, render_storefront_localized_slug,
@@ -265,6 +266,8 @@ pub fn StaticLandingStorefront(
     #[prop(optional)] content_locale: Option<String>,
     #[prop(optional)] page_id: Option<String>,
     #[prop(optional)] class: Option<String>,
+    /// Trusted, already-rendered content staged for the published Shop slot.
+    #[prop(optional_no_strip)] shop_catalog: Option<(AnyView, String)>,
 ) -> impl IntoView {
     let class = class.unwrap_or_else(|| "rustok-page-builder-storefront".to_string());
     let page_id = page_id.unwrap_or_default();
@@ -273,15 +276,21 @@ pub fn StaticLandingStorefront(
     let style_nonce = storefront_csp_nonce();
     let runtime_nonce = style_nonce.clone();
     let bridge_nonce = style_nonce.clone();
+    let shop_catalog = if bridge_nonce.is_some() { shop_catalog } else { None };
+    let published_shop = shop_catalog.is_some().then_some("true");
     view! {
         <section
             class=class
             data-rustok-page-builder-storefront="true"
             data-page-id=page_id
             data-page-builder-body="artifact"
+            data-rustok-published-shop=published_shop
         >
             <style data-fly-project-styles="true" nonce=style_nonce>{scoped_css}</style>
             <div data-fly-page-body="true" lang=content_locale inner_html=html></div>
+            {shop_catalog.map(|(catalog, locale)| view! {
+                <div data-rustok-shop-catalog-source="v1" lang=locale hidden>{catalog}</div>
+            })}
             <LandingBridgeFeedback />
             {has_actions.then(|| view! {
                 <script data-fly-actions="true" nonce=runtime_nonce inner_html=fly_browser::FLY_ACTIONS_JS></script>

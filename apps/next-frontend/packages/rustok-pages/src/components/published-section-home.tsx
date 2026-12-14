@@ -20,6 +20,12 @@ const sectionModules: Record<StorefrontSection, readonly string[]> = {
   FORUM: ["forum"],
 };
 
+// Match the canonical compiler token as a cheap prefilter only. The
+// portal verifies the actual empty div inside this exact artifact's DOM.
+function mayContainShopCatalog(html: string): boolean {
+  return html.includes('data-rustok-shop-catalog="v1"');
+}
+
 /** Optional Pages-owned publication for an admitted module's base overview. */
 export async function PublishedSectionHome({
   section,
@@ -27,12 +33,15 @@ export async function PublishedSectionHome({
   tenantSlug,
   fallback = null,
   unavailable = null,
+  shopCatalog = null,
 }: {
   section: StorefrontSection;
   locale: string;
   tenantSlug: string | null;
   fallback?: ReactNode;
   unavailable?: ReactNode;
+  /** Live Product content, interpreted only by a published SHOP assignment. */
+  shopCatalog?: ReactNode;
 }) {
   if (!tenantSlug) return unavailable;
   try {
@@ -44,10 +53,14 @@ export async function PublishedSectionHome({
     const nonce = await getRequestCspNonce();
     return (
       <PageBuilderContent
+        key={section === "SHOP" ? landing.artifactHash : undefined}
         html={landing.html}
         css={landing.css}
         contentLocale={landing.locale}
         nonce={nonce}
+        shopCatalog={section === "SHOP" && shopCatalog && mayContainShopCatalog(landing.html)
+          ? { content: shopCatalog, locale }
+          : null}
       />
     );
   } catch {

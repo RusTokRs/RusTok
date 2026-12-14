@@ -57,6 +57,7 @@ export async function renderShop(locale: string, segment: string) {
   if (!route) notFound();
   const publicHref = localeMode === "shopper" ? cleanStorefrontHref(route.href, locale) : route.href;
   if (segment !== route.canonical) redirect(publicHref);
+  const catalog = <ShopCatalog locale={locale} tenantSlug={tenantSlug} retryHref={publicHref} />;
 
   return (
     <main className="rustok-page-wrapper min-h-screen bg-background">
@@ -75,7 +76,8 @@ export async function renderShop(locale: string, segment: string) {
               section="SHOP"
               locale={locale}
               tenantSlug={tenantSlug}
-              fallback={<ShopCatalog locale={locale} tenantSlug={tenantSlug} retryHref={publicHref} />}
+              fallback={catalog}
+              shopCatalog={catalog}
               unavailable={<ShopOverviewUnavailable locale={locale} retryHref={publicHref} />}
             />
           </Suspense>

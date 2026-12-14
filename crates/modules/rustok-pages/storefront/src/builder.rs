@@ -13,6 +13,7 @@ const PUBLISHED_LANDING_CLASS: &str = "rustok-pages-storefront__builder-body";
 pub fn PublishedLandingBody(
     landing: PublishedLanding,
     #[prop(optional)] class: Option<String>,
+    #[prop(optional_no_strip)] shop_catalog: Option<(AnyView, String)>,
 ) -> impl IntoView {
     let class = class.unwrap_or_else(|| PUBLISHED_LANDING_CLASS.to_string());
     view! {
@@ -21,6 +22,7 @@ pub fn PublishedLandingBody(
             css=landing.css
             content_locale=landing.locale
             class=class
+            shop_catalog
         />
     }
 }
@@ -52,6 +54,8 @@ pub fn PublishedStorefrontSectionHome(
     section: rustok_pages::StorefrontSection,
     #[prop(optional_no_strip)] fallback: Option<ChildrenFn>,
 ) -> impl IntoView {
+    let can_mount_shop_catalog = section == rustok_pages::StorefrontSection::Shop
+        && use_context::<rustok_ui_core::UiCspNonce>().is_some();
     view! {
         <Suspense fallback=|| ()>
             {move || {
@@ -59,7 +63,15 @@ pub fn PublishedStorefrontSectionHome(
                 let fallback = fallback.clone();
                 Suspend::new(async move {
                     match crate::transport::read_published_storefront_section_home(&locale, section).await {
-                        Ok(Some(landing)) => view! { <PublishedLandingBody landing=landing /> }.into_any(),
+                        Ok(Some(landing)) => {
+                            // This cheap prefilter only decides whether to read the Product
+                            // preview. The existing browser bridge verifies the actual element.
+                            let shop_catalog = (can_mount_shop_catalog
+                                && rustok_page_builder_storefront::may_contain_shop_catalog_slot(&landing.html))
+                                .then(|| fallback.as_ref().map(|render| (render(), locale.clone())))
+                                .flatten();
+                            view! { <PublishedLandingBody landing shop_catalog /> }.into_any()
+                        }
                         Ok(None) => fallback.as_ref().map_or_else(|| ().into_any(), |render| render()),
                         Err(()) if fallback.is_some() => view! {
                             <div class="space-y-2">

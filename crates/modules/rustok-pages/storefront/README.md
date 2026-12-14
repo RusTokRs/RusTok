@@ -53,3 +53,10 @@
 
 - Native requests read the selected page and directory membership from Pages on each request. Published artifact bytes use the owner-managed versioned cache.
 - The selected-page card is a module view, not a route: embedded on its own, it shows the empty state for a page without a published landing. The route of such a page does not exist on either storefront: `resolve_storefront_page_route` answers `not_found` for it, for the canonical route and for its aliases, as the Next.js storefront route answers 404. The decision reads the landing binding on every page view.
+
+
+A published Shop assignment can opt into one Product preview with an empty
+`div[data-rustok-shop-catalog="v1"]`. A published landing without that marker
+does not fetch the preview. With the marker, the existing CSP bridge places the
+same admitted host-side Product preview inside the landing, while the outer
+Commerce catalog link remains available without JavaScript.

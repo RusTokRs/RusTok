@@ -35,6 +35,31 @@
     return seen;
   }
 
+  function placeShopCatalog(script) {
+    // The inline SSR script belongs to this particular published Shop surface;
+    // never discover a source inside an authored landing or from another page.
+    if (!script || !script.nonce || !script.matches("script[data-fly-storefront-bridge='true']")) return;
+    var host = script.parentElement;
+    if (!host?.matches("[data-rustok-page-builder-storefront='true'][data-page-builder-body='artifact'][data-rustok-published-shop='true']")) return;
+    var modules = enabledModules();
+    if (!modules.has("pages") || !modules.has("commerce") || !modules.has("product")) return;
+    var bodies = host.querySelectorAll(":scope > [data-fly-page-body='true']");
+    var sources = host.querySelectorAll(":scope > div[data-rustok-shop-catalog-source='v1'][hidden]");
+    if (bodies.length !== 1 || sources.length !== 1) return;
+    var body = bodies[0];
+    var source = sources[0];
+    var slots = body.querySelectorAll("div[data-rustok-shop-catalog='v1']");
+    for (var i = 0; i < slots.length; i++) {
+      var slot = slots[i];
+      if (landingRoot(slot) !== body || slot.closest("[data-rustok-page-builder-storefront]") !== host) continue;
+      if (slot.children.length || slot.textContent.trim()) continue;
+      // Move a host-rendered node; no HTML, routes or catalog data are parsed from the marker.
+      slot.appendChild(source);
+      source.hidden = false;
+      return;
+    }
+  }
+
   function cartAvailable(modules) {
     // The Leptos host's Cart UI is composed only when both owners are enabled.
     return modules.has("cart") && modules.has("commerce");
@@ -84,6 +109,7 @@
       counters[i].setAttribute("data-fly-cart-count-status", state.count === null ? "unknown" : "confirmed");
     }
   }
+  placeShopCatalog(document.currentScript);
   syncCounters();
   syncCommerceActions();
   if (state.installed) return;

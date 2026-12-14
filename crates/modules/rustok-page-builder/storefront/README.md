@@ -112,3 +112,11 @@ published read by ID, so translated handles do not affect this link. Product
 still checks tenant, channel, publication and whether the variant belongs to
 the product. The action does not accept URLs, pricing or quantities, does not
 need Cart, and is hidden and ignored when Product is disabled.
+
+
+For the published Shop home only, Pages may pass a trusted Product preview to
+`StaticLandingStorefront`. The renderer stages it hidden outside the authored
+landing body. The existing nonce-bearing bridge moves that node into the first
+empty `div[data-rustok-shop-catalog="v1"]` in that same body; it does not
+interpret marker HTML as host data. Another landing, an editor, a missing
+marker, or a disabled owner cannot supply this composition.
