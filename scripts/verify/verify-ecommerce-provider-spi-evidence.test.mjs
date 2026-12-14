@@ -47,7 +47,7 @@ const createFixtureRoot = ({
   };
 
   const registry = {
-    contract_version: 'payment.checkout.v1+provider_spi.v1',
+    contract_id: 'payment.checkout',
     provider_spi: {
       status: 'manual_baseline_locked',
       default_provider_id: 'manual',
@@ -77,7 +77,7 @@ const createFixtureRoot = ({
     status: 'static_matrix_locked',
     generated_from: 'crates/modules/rustok-payment/contracts/payment-fba-registry.json',
     runner: 'scripts/verify/verify-ecommerce-provider-spi-evidence.mjs',
-    contract_version: registry.contract_version,
+    contract_id: registry.contract_id,
     provider_spi_status: registry.provider_spi.status,
     default_provider_id: registry.provider_spi.default_provider_id,
     operation_cases: registry.provider_spi.operations.map((operation) => ({
@@ -349,6 +349,20 @@ test('verifyEcommerceProviderSpiEvidence accepts matching payment hash-audit evi
   assert.doesNotThrow(() => {
     verifyEcommerceProviderSpiEvidence({ root: createFixtureRoot(), modules: [moduleSlug] });
   });
+});
+
+test('Payment provider SPI evidence rejects retired and duplicate contract identities', () => {
+  for (const change of [
+    (entry) => { entry.contract_id += '.v1+provider_spi.v1'; },
+    (entry) => { entry.contract_version = `${entry.contract_id}.v1`; },
+  ]) {
+    const root = createFixtureRoot({ mutateEvidence: change });
+    try {
+      expectVerifierError(root, 'payment provider SPI contract identity drift');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
 });
 
 test('verifyEcommerceProviderSpiEvidence rejects live adapter evidence invocation drift', () => {
