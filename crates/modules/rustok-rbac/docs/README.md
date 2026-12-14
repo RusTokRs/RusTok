@@ -470,7 +470,9 @@ host exposes `NativePermissionDecisionHandle` for native callers. It takes the
 user and tenant from the live direct request, checks registered module ownership
 and current tenant enablement, then resolves the exact persisted role grant under
 the credential, composition and actor role fences. It does not carry permission
-claims and it is not a write-transaction capability.
+claims and it is not a write-transaction capability. The decision only locks
+existing composition and rolls back its transaction, so a first read cannot
+publish an initial lifecycle cursor and invalidate its own request snapshot.
 
 The existing module-administration gate now covers roles with artifact or
 native grants, both when listing eligible roles and while holding the role or

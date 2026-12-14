@@ -11,7 +11,7 @@ use sea_orm::{DatabaseConnection, DbBackend, IsolationLevel, TransactionTrait};
 
 use super::{
     auth_admin_mutation_provider::ServerAuthAdminMutationProvider,
-    rbac_module_availability::{lock_invite_module_policy, prepare_invite_module_policy},
+    rbac_module_availability::lock_invite_module_policy,
     rbac_request_scope::{current_direct_user_identity, ensure_scope_authority},
 };
 
@@ -67,9 +67,6 @@ impl NativePermissionDecisionPort for ServerNativePermissionDecision {
         ensure_scope_authority(Some(&self.db), &tenant, &actor)
             .await
             .map_err(unavailable)?;
-        prepare_invite_module_policy(&self.db, Some(&self.registry))
-            .await
-            .map_err(unavailable)?;
         let tx = if self.db.get_database_backend() == DbBackend::Postgres {
             self.db
                 .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
@@ -110,18 +107,14 @@ impl NativePermissionDecisionPort for ServerNativePermissionDecision {
             Ok(allowed)
         }
         .await;
-        match decision {
-            Ok(allowed) => {
-                tx.commit().await.map_err(unavailable)?;
-                if current_direct_user_identity() != Some((tenant, actor)) {
-                    return Err(denied_scope());
-                }
-                Ok(allowed)
-            }
-            Err(error) => {
-                tx.rollback().await.map_err(unavailable)?;
-                Err(error)
-            }
+        // The policy fence can insert the tenant's initial lifecycle cursor.
+        // This is a read: publishing that row would invalidate the admitted
+        // request snapshot even though no policy or grant changed.
+        tx.rollback().await.map_err(unavailable)?;
+        let allowed = decision?;
+        if current_direct_user_identity() != Some((tenant, actor)) {
+            return Err(denied_scope());
         }
+        Ok(allowed)
     }
 }
