@@ -122,6 +122,11 @@ async fn mounted_storefront_lists_use_the_selected_product_process() -> TestResu
         taxonomy_available,
     )
     .await;
+    let observe_planning =
+        browser_probe.is_some() && std::env::var_os("RUSTOK_INDEX_PLAN_EVIDENCE").is_some();
+    if observe_planning {
+        println!("M91_DIRECT_PLAN_BEGIN");
+    }
     let browser_result = if let Some(probe) = browser_probe {
         let mut child = tokio::process::Command::new(probe)
             .env("RUSTOK_STOREFRONT_PROBE_API", &endpoint)
@@ -133,6 +138,9 @@ async fn mounted_storefront_lists_use_the_selected_product_process() -> TestResu
     } else {
         None
     };
+    if observe_planning {
+        println!("M91_DIRECT_PLAN_END");
+    }
     drop(client);
     stop.notify_one();
     tokio::time::timeout(Duration::from_secs(5), server)
@@ -190,6 +198,39 @@ async fn mounted_storefront_lists_use_the_selected_product_process() -> TestResu
     println!("PRODUCT_MOUNTED_STOREFRONT_LIST_FILTERS_OK");
     facets_result?;
     println!("PRODUCT_MOUNTED_STOREFRONT_FACETS_OK");
+    if observe_planning {
+        // One rejected, storage-free plan proves the actual trace target is visible
+        // in this same executable. Keep it outside the measured Direct window.
+        use rustok_index::{
+            EntityName, IndexQuery, IndexQueryScope, ModuleName, Pagination, SchemaRef,
+            SchemaRegistry, SchemaVersion,
+        };
+        println!("M91_DIRECT_PLAN_CONTROL_BEGIN");
+        assert!(
+            SchemaRegistry::new()
+                .plan_query(&IndexQuery {
+                    scope: IndexQueryScope {
+                        tenant_id,
+                        locale: None
+                    },
+                    schema: SchemaRef {
+                        module: ModuleName::new("rustok-product")?,
+                        entity: EntityName::new("product")?,
+                        version: SchemaVersion::INITIAL,
+                    },
+                    fields: vec![],
+                    filter: None,
+                    order_by: vec![],
+                    pagination: Pagination::Offset {
+                        limit: 1,
+                        offset: 0
+                    },
+                    include_exact_count: false,
+                })
+                .is_err()
+        );
+        println!("M91_DIRECT_PLAN_CONTROL_END");
+    }
     println!("PRODUCT_REMOTE_STOREFRONT_HTTP_OK");
     Ok(())
 }

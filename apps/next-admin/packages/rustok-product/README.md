@@ -101,3 +101,50 @@ overlaid on server route props so local state is recognized before the RSC
 refresh. An older route response does not discard a newer edit, while a newer
 committed route supersedes earlier writes. Source regression coverage is
 authored; no runtime test or build has been run.
+
+### Media gallery owner refresh (2026-12-13; source only)
+
+The gallery renders the current Product owner snapshot rather than retaining the
+initial images in React state across router refresh. The Media picker reloads
+when reopened, reports failures, clears a confirmed selection, and rejects nil
+asset IDs. Upload remains in Media; source regression is unrun.
+
+## Durable catalog lifecycle batches (source only)
+
+The mounted catalog now supports row and current-page selected-row publication,
+draft, archive and deletion. A destructive action requires explicit confirmation.
+A maximum of 256 distinct canonical Product UUIDs, one original locale and one
+idempotency UUID per item are frozen in a bounded localStorage batch before the
+first owner command. The stable `catalog_recovery` URL marker survives batch
+rotation; a distinct attempt UUID changes only when the previous batch is
+terminal. Missing or changed storage with an existing marker fails closed.
+Each confirmed or definitively rejected item is readback-persisted before the next
+item; unknown outcomes stop the suffix. Explicit resume sends the first pending
+item with its original key, and confirmed/rejected items are not resent. The
+recovery panel and terminal counts remain available without a successful list
+read or the original selection. Status updates retain the existing grid semantics
+(no optimistic revision), and the batch is not a server-side atomic transaction.
+
+For Next Product document, Media, Axes, Variant and catalog journal writes,
+`productWriteLockName` supplies one same-origin Web Lock per tenant/actor, not
+one lock per URL intent. New editor commands read other pending editor intents and
+the catalog target list under that lock; new catalog commands read matching
+editor journals. Explicit replay is not blocked by a sibling pending record.
+No lock or inaccessible storage means no owner command. Existing per-intent
+editor storage and terminal evidence are preserved, and stale document paths or
+markers cannot settle the browser journal. The catalog compares the active
+session authority and original storage predecessor before acknowledging each
+item. Other tabs observe catalog progress through storage events.
+
+Confirmed Product journal writes now publish a small, strict BroadcastChannel message
+(shared with Leptos) containing only tenant, actor, Product and per-tab sender UUIDs.
+An already-open peer editor fences new writes and asks the owner to reload; request
+bodies and credentials are never broadcast. The notification is advisory, not a
+lock or durable presence record. Product document updates still rely on the owner's
+expected-revision compare-and-swap when a notification is unavailable or missed.
+Only updated clients on the same origin participate; other origins/devices, other
+actors, unjournaled owner operations (e.g. optional relations/bundles/pricing) and
+already-open old builds are not coordinated. Current-page selection deliberately
+resets on route/filter changes; it does not imply a cross-page select-all. Tests
+are authored but unrun: no typecheck, build, browser execution or owner receipt
+certification is claimed.

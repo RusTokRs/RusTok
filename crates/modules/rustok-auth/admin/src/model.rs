@@ -199,6 +199,14 @@ pub fn matches_user_identity(requested: &str, returned: &str) -> bool {
         .is_some_and(|id| uuid::Uuid::parse_str(returned).ok() == Some(id))
 }
 
+/// Evidence for one creation attempt: only definitive rejection permits retry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UserCreationFailure {
+    InvalidInput,
+    Rejected,
+    Unconfirmed,
+}
+
 pub fn confirm_user_creation(
     expected_email: &str,
     expected_role: Option<&UserRoleTarget>,
@@ -221,11 +229,22 @@ pub fn confirm_user_creation(
 pub fn confirm_user_update(
     requested_id: &str,
     expected_role: Option<&UserRoleTarget>,
+    expected_status: Option<&str>,
+    expected_name: Option<&str>,
     response: Option<GraphqlUser>,
 ) -> Option<GraphqlUser> {
     response.filter(|user| {
         matches_user_identity(requested_id, &user.id)
             && expected_role.is_none_or(|role| user.role.eq_ignore_ascii_case(&role.slug))
+            && expected_status.is_none_or(|status| user.status.eq_ignore_ascii_case(status))
+            && expected_name.is_none_or(|name| {
+                let normalized = name.trim();
+                if normalized.is_empty() {
+                    user.name.is_none()
+                } else {
+                    user.name.as_deref() == Some(normalized)
+                }
+            })
     })
 }
 

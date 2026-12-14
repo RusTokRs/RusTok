@@ -121,8 +121,16 @@ fn browser_storage() -> Result<web_sys::Storage, AuthError> {
 
 #[cfg(target_arch = "wasm32")]
 fn read_tenant() -> Option<String> {
-    let encoded = browser_storage().ok()?.get_item(ADMIN_TENANT_KEY).ok()??;
-    serde_json::from_str(&encoded).ok()
+    read_tenant_checked().ok().flatten()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn read_tenant_checked() -> Result<Option<String>, AuthError> {
+    browser_storage()?
+        .get_item(ADMIN_TENANT_KEY)
+        .map_err(|_| AuthError::Network)?
+        .map(|encoded| serde_json::from_str(&encoded).map_err(|_| AuthError::Unauthorized))
+        .transpose()
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -228,16 +236,18 @@ pub(crate) fn clear_session() {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn clear_session() {}
 
-#[cfg(target_arch = "wasm32")]
-pub fn get_token() -> Option<String> {
-    memory::load_session().map(|session| session.token)
+/// Select a usable bearer from the same verified identity pair. The raw
+/// session projection remains available for refresh and explicit logout.
+pub(crate) fn request_session() -> Option<AuthSession> {
+    let (session, user) = load_identity();
+    let session = session?;
+    let user = user?;
+    crate::model::access_session_is_usable(&session, &user, crate::transport::now_unix_secs())
+        .then_some(session)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub fn get_token() -> Option<String> {
-    leptos::prelude::use_context::<ServerAuthSnapshot>()
-        .and_then(|snapshot| snapshot.session)
-        .map(|session| session.token)
+    request_session().map(|session| session.token)
 }
 
 /// Check both the persisted public tenant and any in-memory session. This detects a tenant
@@ -259,22 +269,33 @@ pub fn matches_request_tenant(tenant: &str) -> bool {
 /// This is request metadata, not authentication: never replace an existing foreign tenant or
 /// manufacture a session. Guest requests and silent refresh must use the page's resolved tenant.
 pub fn bind_request_tenant(tenant: &str) -> Result<(), AuthError> {
-    if tenant.trim().is_empty() || tenant != tenant.trim() || tenant.len() > 255 {
+    if tenant.trim().is_empty()
+        || tenant != tenant.trim()
+        || tenant.len() > 255
+        || tenant.chars().any(char::is_control)
+    {
         return Err(AuthError::Unauthorized);
     }
-    match get_tenant() {
-        Some(current) if current == tenant => Ok(()),
-        Some(_) => Err(AuthError::Unauthorized),
-        None => {
-            #[cfg(target_arch = "wasm32")]
-            {
-                write_tenant(tenant)
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                Ok(())
-            } // SSR transport uses the validated request; no browser/session override.
+    #[cfg(target_arch = "wasm32")]
+    {
+        // Malformed or unreadable metadata is not proof that the key is absent.
+        match read_tenant_checked()? {
+            Some(current) if current == tenant => {}
+            Some(_) => return Err(AuthError::Unauthorized),
+            None => write_tenant(tenant)?,
         }
+        if !matches_request_tenant(tenant) {
+            return Err(AuthError::Unauthorized);
+        }
+        Ok(())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        // SSR uses the validated request; no browser/session override.
+        if !matches_request_tenant(tenant) {
+            return Err(AuthError::Unauthorized);
+        }
+        Ok(())
     }
 }
 
@@ -295,6 +316,53 @@ pub fn get_tenant() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn bearer_reader_requires_a_usable_complete_snapshot() {
+        let owner = leptos::prelude::Owner::new();
+        owner.with(|| {
+            let session = AuthSession {
+                token: "token".into(),
+                expires_at: i64::MAX,
+                tenant: "shop".into(),
+            };
+            let mut user = AuthUser {
+                id: "user".into(),
+                email: "user@example.test".into(),
+                name: None,
+                role: "customer".into(),
+                permissions: Vec::new(),
+                email_verification_required: false,
+            };
+            provide_server_auth_snapshot(ServerAuthSnapshot {
+                session: Some(session.clone()),
+                user: None,
+            });
+            assert_eq!(get_token(), None);
+            provide_server_auth_snapshot(ServerAuthSnapshot {
+                session: Some(session.clone()),
+                user: Some(user.clone()),
+            });
+            assert_eq!(get_token().as_deref(), Some("token"));
+            user.email_verification_required = true;
+            provide_server_auth_snapshot(ServerAuthSnapshot {
+                session: Some(session.clone()),
+                user: Some(user.clone()),
+            });
+            assert_eq!(get_token(), None);
+            user.email_verification_required = false;
+            provide_server_auth_snapshot(ServerAuthSnapshot {
+                session: Some(AuthSession {
+                    expires_at: 0,
+                    ..session
+                }),
+                user: Some(user),
+            });
+            assert_eq!(get_token(), None);
+            assert!(load_session().is_ok());
+        });
+    }
 
     #[test]
     fn server_snapshot_is_plain_request_scoped_data() {
@@ -333,6 +401,7 @@ mod tests {
             assert!(bind_request_tenant("other-shop").is_err());
             assert_eq!(get_tenant().as_deref(), Some("shop"));
             assert!(bind_request_tenant(" ").is_err());
+            assert!(bind_request_tenant("sh\nop").is_err());
         });
     }
 }

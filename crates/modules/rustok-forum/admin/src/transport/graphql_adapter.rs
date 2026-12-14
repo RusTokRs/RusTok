@@ -10,6 +10,7 @@ use crate::model::{
     CategoryDetail, CategoryDraft, HistoricalQuote, ReplyDraft, ReplyListItem, SavedQuoteReference,
     TopicDetail, TopicDraft, TopicListItem,
 };
+use super::topic_candidates::{ForumCursorPageCollector, FORUM_ADMIN_CURSOR_PAGE_SIZE};
 
 pub type ApiError = String;
 
@@ -26,7 +27,7 @@ const ARCHIVE_CATEGORY_SUBTREE_MUTATION: &str = "mutation ForumAdminArchiveCateg
 const RESTORE_CATEGORY_SUBTREE_MUTATION: &str = "mutation ForumAdminRestoreCategorySubtree($categoryId: UUID!) { restoreForumCategorySubtree(categoryId: $categoryId) { root_id archived } }";
 const DELETE_CATEGORY_MUTATION: &str =
     "mutation ForumAdminDeleteCategory($id: UUID!) { deleteForumCategory(id: $id) }";
-const TOPICS_QUERY: &str = "query ForumAdminTopics($categoryId: UUID, $locale: String, $perPage: Int) { forumTopics(categoryId: $categoryId, locale: $locale, perPage: $perPage) { items { id locale effective_locale: effectiveLocale category_id: categoryId author_id: authorId title slug status is_deleted: isDeleted is_pinned: isPinned is_locked: isLocked reply_count: replyCount created_at: createdAt } } }";
+const TOPICS_QUERY: &str = "query ForumAdminTopics($categoryId: UUID, $locale: String, $after: String, $perPage: Int) { forumTopics(categoryId: $categoryId, locale: $locale, after: $after, perPage: $perPage) { nextCursor items { id locale effective_locale: effectiveLocale category_id: categoryId author_id: authorId title slug status is_deleted: isDeleted is_pinned: isPinned is_locked: isLocked reply_count: replyCount created_at: createdAt } } }";
 const TOPIC_QUERY: &str = "query ForumAdminTopic($id: UUID!, $locale: String) { forumTopic(id: $id, locale: $locale) { id quote_revision_id: quoteRevisionId saved_quotes: savedQuotes { target_kind: targetKind target_id: targetId revision_id: revisionId locale } requested_locale: requestedLocale locale effective_locale: effectiveLocale available_locales: availableLocales category_id: categoryId author_id: authorId title slug body { document html } body_plain_text: bodyPlainText status is_deleted: isDeleted tags is_pinned: isPinned is_locked: isLocked reply_count: replyCount created_at: createdAt updated_at: updatedAt } }";
 const CREATE_TOPIC_MUTATION: &str = "mutation ForumAdminCreateTopic($input: CreateForumTopicInput!) { createForumTopic(input: $input) { id quote_revision_id: quoteRevisionId saved_quotes: savedQuotes { target_kind: targetKind target_id: targetId revision_id: revisionId locale } requested_locale: requestedLocale locale effective_locale: effectiveLocale available_locales: availableLocales category_id: categoryId author_id: authorId title slug body { document html } body_plain_text: bodyPlainText status is_deleted: isDeleted tags is_pinned: isPinned is_locked: isLocked reply_count: replyCount created_at: createdAt updated_at: updatedAt } }";
 const UPDATE_TOPIC_MUTATION: &str = "mutation ForumAdminUpdateTopic($id: UUID!, $input: UpdateForumTopicInput!) { updateForumTopic(id: $id, input: $input) { id quote_revision_id: quoteRevisionId saved_quotes: savedQuotes { target_kind: targetKind target_id: targetId revision_id: revisionId locale } requested_locale: requestedLocale locale effective_locale: effectiveLocale available_locales: availableLocales category_id: categoryId author_id: authorId title slug body { document html } body_plain_text: bodyPlainText status is_deleted: isDeleted tags is_pinned: isPinned is_locked: isLocked reply_count: replyCount created_at: createdAt updated_at: updatedAt } }";
@@ -46,7 +47,7 @@ const DELETE_REPLY_MUTATION: &str =
     "mutation ForumAdminDeleteReply($id: UUID!) { deleteForumReply(id: $id) }";
 const APPROVE_REPLY_MUTATION: &str = "mutation ForumAdminApproveReply($replyId: UUID!, $topicId: UUID!) { approveForumReply(replyId: $replyId, topicId: $topicId) }";
 const REJECT_REPLY_MUTATION: &str = "mutation ForumAdminRejectReply($replyId: UUID!, $topicId: UUID!) { rejectForumReply(replyId: $replyId, topicId: $topicId) }";
-const REPLIES_QUERY: &str = "query ForumAdminReplies($topicId: UUID!, $locale: String, $after: String, $perPage: Int) { forumReplies(topicId: $topicId, locale: $locale, after: $after, perPage: $perPage) { items { id locale effective_locale: effectiveLocale topic_id: topicId author_id: authorId content_preview: contentPlainText status is_deleted: isDeleted parent_reply_id: parentReplyId created_at: createdAt } } }";
+const REPLIES_QUERY: &str = "query ForumAdminReplies($topicId: UUID!, $locale: String, $after: String, $perPage: Int) { forumReplies(topicId: $topicId, locale: $locale, after: $after, perPage: $perPage) { nextCursor items { id locale effective_locale: effectiveLocale topic_id: topicId author_id: authorId content_preview: contentPlainText status is_deleted: isDeleted parent_reply_id: parentReplyId created_at: createdAt } } }";
 const CREATE_REPLY_MUTATION: &str = "mutation ForumAdminCreateReply($topicId: UUID!, $input: CreateForumReplyInput!) { createForumReply(topicId: $topicId, input: $input) { id locale effective_locale: effectiveLocale topic_id: topicId author_id: authorId content_preview: contentPlainText status is_deleted: isDeleted parent_reply_id: parentReplyId created_at: createdAt } }";
 
 #[derive(Debug, Deserialize)]
@@ -172,11 +173,15 @@ struct CreateReplyResponse {
 #[derive(Debug, Deserialize)]
 struct TopicConnection {
     items: Vec<TopicListItem>,
+    #[serde(rename = "nextCursor")]
+    next_cursor: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 struct ReplyConnection {
     items: Vec<ReplyListItem>,
+    #[serde(rename = "nextCursor")]
+    next_cursor: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -190,6 +195,7 @@ struct TopicsVariables {
     #[serde(rename = "categoryId")]
     category_id: Option<String>,
     locale: Option<String>,
+    after: Option<String>,
     #[serde(rename = "perPage")]
     per_page: i32,
 }
@@ -549,18 +555,31 @@ pub async fn fetch_topics(
     locale: String,
     category_id: Option<String>,
 ) -> Result<Vec<TopicListItem>, ApiError> {
-    let response: TopicsResponse = request(
-        TOPICS_QUERY,
-        TopicsVariables {
-            category_id: category_id.filter(|value| !value.trim().is_empty()),
-            locale: Some(locale),
-            per_page: 50,
-        },
-        token,
-        tenant_slug,
-    )
-    .await?;
-    Ok(response.forum_topics.items)
+    let mut collector = ForumCursorPageCollector::new("topic");
+    let mut after: Option<String> = None;
+    loop {
+        let response: TopicsResponse = request(
+            TOPICS_QUERY,
+            TopicsVariables {
+                category_id: category_id
+                    .clone()
+                    .filter(|value| !value.trim().is_empty()),
+                locale: Some(locale.clone()),
+                after: after.take(),
+                per_page: FORUM_ADMIN_CURSOR_PAGE_SIZE as i32,
+            },
+            token.clone(),
+            tenant_slug.clone(),
+        )
+        .await?;
+        match collector.push_page(
+            response.forum_topics.items,
+            response.forum_topics.next_cursor,
+        )? {
+            Some(cursor) => after = Some(cursor),
+            None => return Ok(collector.finish()),
+        }
+    }
 }
 
 const HISTORICAL_QUOTE_QUERY: &str = "query ForumAdminHistoricalQuote($targetKind: GqlForumQuoteTargetKind!, $targetId: UUID!, $revisionId: String!, $locale: String!) { forumQuoteContentOwner(targetKind: $targetKind, targetId: $targetId, revisionId: $revisionId, locale: $locale) { target_kind: targetKind target_id: targetId revision_id: revisionId locale title content_plain_text: contentPlainText } }";
@@ -862,19 +881,29 @@ pub async fn fetch_replies(
     topic_id: String,
     locale: String,
 ) -> Result<Vec<ReplyListItem>, ApiError> {
-    let response: RepliesResponse = request(
-        REPLIES_QUERY,
-        RepliesVariables {
-            topic_id,
-            locale: Some(locale),
-            after: None,
-            per_page: 20,
-        },
-        token,
-        tenant_slug,
-    )
-    .await?;
-    Ok(response.forum_replies.items)
+    let mut collector = ForumCursorPageCollector::new("reply");
+    let mut after: Option<String> = None;
+    loop {
+        let response: RepliesResponse = request(
+            REPLIES_QUERY,
+            RepliesVariables {
+                topic_id: topic_id.clone(),
+                locale: Some(locale.clone()),
+                after: after.take(),
+                per_page: FORUM_ADMIN_CURSOR_PAGE_SIZE as i32,
+            },
+            token.clone(),
+            tenant_slug.clone(),
+        )
+        .await?;
+        match collector.push_page(
+            response.forum_replies.items,
+            response.forum_replies.next_cursor,
+        )? {
+            Some(cursor) => after = Some(cursor),
+            None => return Ok(collector.finish()),
+        }
+    }
 }
 
 pub async fn create_reply(
@@ -909,7 +938,7 @@ fn create_category_input(draft: CategoryDraft) -> CreateCategoryInput {
         icon: optional_text(draft.icon),
         color: optional_text(draft.color),
         parent_id: None,
-        position: None,
+        position: Some(draft.position),
         moderated: draft.moderated,
     }
 }
@@ -954,4 +983,33 @@ fn update_topic_input(draft: TopicDraft, tags: Option<Vec<String>>) -> UpdateTop
 
 fn optional_text(value: String) -> Option<String> {
     normalize_ui_text(value.as_str())
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn topic_and_reply_queries_request_cursor_metadata() {
+        assert!(TOPICS_QUERY.contains("after: $after"));
+        assert!(TOPICS_QUERY.contains("nextCursor"));
+        assert!(REPLIES_QUERY.contains("after: $after"));
+        assert!(REPLIES_QUERY.contains("nextCursor"));
+    }
+
+    #[test]
+    fn category_create_preserves_the_initial_owner_position() {
+        let input = create_category_input(CategoryDraft {
+            locale: "en".into(),
+            name: "General".into(),
+            slug: "general".into(),
+            description: String::new(),
+            icon: String::new(),
+            color: String::new(),
+            position: 7,
+            moderated: false,
+        });
+        assert_eq!(input.position, Some(7));
+    }
 }

@@ -38,6 +38,13 @@ function assertNotContains(text, pattern, description) {
   if (found) fail(description);
 }
 
+function sourceSection(source, startMarker, endMarker) {
+  const start = source.indexOf(startMarker);
+  if (start < 0) return "";
+  const end = source.indexOf(endMarker, start + startMarker.length);
+  return source.slice(start, end < 0 ? source.length : end);
+}
+
 const libPath = "crates/modules/rustok-forum/admin/src/lib.rs";
 const corePath = "crates/modules/rustok-forum/admin/src/core.rs";
 const modelPath = "crates/modules/rustok-forum/admin/src/model.rs";
@@ -305,10 +312,16 @@ assertNotContains(transport, "use crate::api", `${transportPath}: transport faca
 
 assertContains(categoryTreeGraphqlAdapter, "forumCategoryTree", `${categoryTreeGraphqlAdapterPath}: GraphQL adapter must query canonical category tree`);
 assertContains(categoryTreeGraphqlAdapter, "MAX_CATEGORY_TREE_DEPTH", `${categoryTreeGraphqlAdapterPath}: GraphQL tree selection must cover owner depth bound`);
+assertContains(categoryTreeGraphqlAdapter, "MAX_CATEGORY_TREE_NODES", `${categoryTreeGraphqlAdapterPath}: GraphQL tree must enforce the owner node bound`);
+assertContains(categoryTreeGraphqlAdapter, "validate_category_tree(&tree)", `${categoryTreeGraphqlAdapterPath}: GraphQL tree must be validated before use`);
+assertContains(categoryTreeGraphqlAdapter, "node.parent_id.as_deref()", `${categoryTreeGraphqlAdapterPath}: tree validation must verify parent edges`);
 assertContains(categoryTreeGraphqlAdapter, "archived_at: archivedAt", `${categoryTreeGraphqlAdapterPath}: GraphQL tree must project lifecycle state`);
 assertContains(graphqlAdapter, "moveForumCategory", `${graphqlAdapterPath}: GraphQL adapter must call moveForumCategory`);
 assertNotContains(graphqlAdapter, "reorderForumCategorySiblings", `${graphqlAdapterPath}: unused sibling reorder operation must stay absent`);
-assertNotContains(graphqlAdapter, "position: Some(draft.position)", "forum admin adapter must not bypass placement owner commands through generic update");
+const createCategoryInput = sourceSection(graphqlAdapter, "fn create_category_input(", "\nfn update_category_input(");
+const updateCategoryInput = sourceSection(graphqlAdapter, "fn update_category_input(", "\nfn ");
+assertContains(createCategoryInput, "position: Some(draft.position)", "initial category position must be part of the atomic create mutation");
+assertNotContains(updateCategoryInput, "position: Some(draft.position)", "forum category metadata update must not replay a stale placement");
 
 assertContains(implementationPlan, "verify-forum-admin-boundary.mjs", `${implementationPlanPath}: local plan must mention the forum fast boundary guardrail`);
 assertContains(implementationPlan, "interactive drag-and-drop", `${implementationPlanPath}: canonical plan must record the DnD owner-command integration`);

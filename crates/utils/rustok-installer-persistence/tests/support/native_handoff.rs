@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     error::Error,
     fs::{self, File},
     io::{self, Read, Write},
@@ -9,7 +10,8 @@ use std::{
 };
 
 use rustok_artifact_node_agent::{
-    NativeReadinessObserver, NativeServingHandoff, NativeServingStatus,
+    NativeReadinessObserver, NativeRolePreparer, NativeServingHandoff, NativeServingObservation,
+    NativeServingStatus,
 };
 use rustok_artifact_node_transport::{
     ARTIFACT_NODE_AGENT_MAX_MESSAGE_SIZE, ModuleArtifactNodeAgentIdentity,
@@ -48,8 +50,11 @@ pub(super) struct Fixture {
 
 impl Fixture {
     pub(super) fn from_env() -> Result<Self, Box<dyn Error>> {
+        Self::from_executable(std::env::current_exe()?)
+    }
+
+    pub(super) fn from_executable(executable: PathBuf) -> Result<Self, Box<dyn Error>> {
         let dir = std::env::var("RUSTOK_NATIVE_AGENT_TEST_TLS_DIR")?;
-        let executable = std::env::current_exe()?;
         let mut digest = Sha256::new();
         let mut binary = File::open(&executable)?;
         let mut buffer = [0; 64 * 1024];
@@ -72,53 +77,7 @@ impl Fixture {
         owner: impl ModuleStaticDistributionAgentPort + 'static,
         rollout_id: Uuid,
     ) -> Result<(Uuid, ModuleStaticDistributionAssignmentReportReceipt), Box<dyn Error>> {
-        let node = Uuid::parse_str(super::FIXTURE_NODE)?;
-        let read = |name: &str| fs::read(self.tls_dir.join(name));
-        let listener = TcpListener::bind("127.0.0.1:0").await?;
-        let address = listener.local_addr()?;
-        let config = MutualTlsListenerConfig::new(
-            address,
-            read("server.crt")?,
-            read("server.key")?,
-            read("ca.crt")?,
-            Duration::from_secs(10),
-            Duration::from_secs(1),
-            4,
-            ARTIFACT_NODE_AGENT_MAX_MESSAGE_SIZE,
-            ARTIFACT_NODE_AGENT_MAX_MESSAGE_SIZE,
-        )?;
-        let fingerprint = String::from_utf8(read("executor.sha256")?)?;
-        let auth = StaticModuleArtifactNodeAgentAuthenticator::new([(
-            PeerCertificateFingerprint::parse(fingerprint.trim())?,
-            ModuleArtifactNodeAgentIdentity::new(node, "installer-fixture")?
-                .with_native_execution(),
-        )])?;
-        let service = NativeDistributionAgentGrpcService::new(
-            Arc::new(owner),
-            auth,
-            WorkerAdmission::from_listener(&config)?,
-        )
-        .into_tonic_service(config.max_message_size);
-        let server = config.server()?.add_service(service);
-        let (shutdown, stopping) = tokio::sync::oneshot::channel::<()>();
-        let mut task = tokio::spawn(server.serve_with_incoming_shutdown(
-            TcpIncoming::from(listener),
-            async {
-                let _ = stopping.await;
-            },
-        ));
-
-        let result = async {
-            let tls = ClientTlsConfig::new()
-                .domain_name("localhost")
-                .ca_certificate(Certificate::from_pem(read("ca.crt")?))
-                .identity(Identity::from_pem(
-                    read("executor.crt")?,
-                    read("executor.key")?,
-                ));
-            let endpoint = Endpoint::from_shared(format!("https://{address}"))?
-                .connect_timeout(Duration::from_secs(5))
-                .timeout(Duration::from_secs(5));
+        self.with_controller(owner, |endpoint, tls, node| async move {
             let mut control = NativeDistributionAgentServiceClient::new(
                 endpoint.clone().tls_config(tls.clone())?.connect().await?,
             );
@@ -208,8 +167,167 @@ impl Fixture {
             );
             child.kill().await?;
             Ok((work.claim_id, receipt))
+        })
+        .await
+    }
+
+    pub(super) async fn verify_wrong_database_rejected(
+        &self,
+        layout: &InstanceLayout,
+        environment: &BTreeMap<String, String>,
+        wrong_database: &str,
+        release_id: Uuid,
+        node_id: Uuid,
+    ) -> Result<(), Box<dyn Error>> {
+        let reserve = TcpListener::bind("127.0.0.1:0").await?;
+        let port = reserve.local_addr()?.port();
+        let mut child = Command::new(&self.executable)
+            .arg("native-managed")
+            .env_clear()
+            .envs(environment)
+            .env("RUSTOK_INSTANCE_ROOT", layout.root())
+            .env("RUSTOK_ARTIFACT_NODE_ID", node_id.to_string())
+            .env("RUSTOK_CORE_INSTALL_RELEASE_ID", release_id.to_string())
+            .env("DATABASE_URL", wrong_database)
+            .env("DATABASE_AUTO_MIGRATE", "false")
+            .env("RUSTOK_BINDING", "127.0.0.1")
+            .env("RUSTOK_PORT", port.to_string())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .stdin(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()?;
+        let control = child
+            .stdin
+            .take()
+            .ok_or("managed Core control pipe missing")?;
+        let output = timeout(Duration::from_secs(20), child.wait_with_output()).await??;
+        drop(control);
+        assert!(!output.status.success());
+        let message = String::from_utf8(output.stderr)?;
+        if !message
+            .contains("connected to a different PostgreSQL database than the signed preparation")
+        {
+            return Err(
+                "negative launch was not rejected by the signed database identity gate".into(),
+            );
         }
-        .await;
+        Ok(())
+    }
+
+    pub(super) async fn verify_managed(
+        &self,
+        owner: impl ModuleStaticDistributionAgentPort + 'static,
+        rollout_id: Uuid,
+        layout: InstanceLayout,
+        environment: &BTreeMap<String, String>,
+        while_owned: impl std::future::Future<Output = Result<(), Box<dyn Error>>>,
+    ) -> Result<NativeServingObservation, Box<dyn Error>> {
+        self.with_controller(owner, |endpoint, tls, node| async move {
+            prepare_instance_layout(&layout)?;
+            let staged = layout.deployment_cache_entry(&self.digest)?;
+            fs::create_dir_all(staged.parent().ok_or("missing staged parent")?)?;
+            fs::copy(&self.executable, staged)?;
+            let mut preparer =
+                NativeRolePreparer::connect(endpoint.clone(), tls.clone(), node, layout.clone())
+                    .await?;
+            let receipt = preparer
+                .prepare_next()
+                .await?
+                .ok_or("owner has no first-install preparation")?;
+            assert_eq!(receipt.rollout_id, rollout_id);
+            assert_eq!(receipt.phase, ModuleReconciliationPhase::Prepared);
+
+            let reserve = TcpListener::bind("127.0.0.1:0").await?;
+            let port = reserve.local_addr()?.port();
+            drop(reserve);
+            let mut observer = NativeReadinessObserver::connect(endpoint, tls, node).await?;
+            let mut serving = observer
+                .start_managed_first_install(rollout_id, &layout, port, environment)
+                .await?;
+            let observed = serving.observation().clone();
+            assert_eq!(observed.status, NativeServingStatus::Ok);
+            let competing = observer
+                .start_managed_first_install(rollout_id, &layout, port, environment)
+                .await;
+            assert!(matches!(competing, Err(message) if message.contains("launch already held")));
+            let NativeServingHandoff::Recorded(healthy) =
+                serving.report_healthy(&mut observer).await?
+            else {
+                return Err("live Core did not durably acknowledge Healthy".into());
+            };
+            assert!(healthy.created);
+            assert_eq!(healthy.phase, ModuleReconciliationPhase::Healthy);
+            assert_eq!(healthy.rollout_id, rollout_id);
+
+            let result = while_owned.await;
+            let socket = tokio::net::TcpStream::connect(("127.0.0.1", port)).await?;
+            drop(socket);
+            serving.drain().await?;
+            assert!(!layout.run().join("native-first-install.lock").exists());
+            let _reaped = TcpListener::bind(("127.0.0.1", port)).await?;
+            result?;
+            Ok(observed)
+        })
+        .await
+    }
+
+    async fn with_controller<'a, T, F, Fut>(
+        &'a self,
+        owner: impl ModuleStaticDistributionAgentPort + 'static,
+        run: F,
+    ) -> Result<T, Box<dyn Error>>
+    where
+        F: FnOnce(Endpoint, ClientTlsConfig, Uuid) -> Fut,
+        Fut: std::future::Future<Output = Result<T, Box<dyn Error>>>,
+    {
+        let node = Uuid::parse_str(super::FIXTURE_NODE)?;
+        let read = |name: &str| fs::read(self.tls_dir.join(name));
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let address = listener.local_addr()?;
+        let config = MutualTlsListenerConfig::new(
+            address,
+            read("server.crt")?,
+            read("server.key")?,
+            read("ca.crt")?,
+            Duration::from_secs(10),
+            Duration::from_secs(1),
+            4,
+            ARTIFACT_NODE_AGENT_MAX_MESSAGE_SIZE,
+            ARTIFACT_NODE_AGENT_MAX_MESSAGE_SIZE,
+        )?;
+        let tls = ClientTlsConfig::new()
+            .domain_name("localhost")
+            .ca_certificate(Certificate::from_pem(read("ca.crt")?))
+            .identity(Identity::from_pem(
+                read("executor.crt")?,
+                read("executor.key")?,
+            ));
+        let endpoint = Endpoint::from_shared(format!("https://{address}"))?
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(5));
+        let fingerprint = String::from_utf8(read("executor.sha256")?)?;
+        let auth = StaticModuleArtifactNodeAgentAuthenticator::new([(
+            PeerCertificateFingerprint::parse(fingerprint.trim())?,
+            ModuleArtifactNodeAgentIdentity::new(node, "installer-fixture")?
+                .with_native_execution(),
+        )])?;
+        let service = NativeDistributionAgentGrpcService::new(
+            Arc::new(owner),
+            auth,
+            WorkerAdmission::from_listener(&config)?,
+        )
+        .into_tonic_service(config.max_message_size);
+        let server = config.server()?.add_service(service);
+        let (shutdown, stopping) = tokio::sync::oneshot::channel::<()>();
+        let mut task = tokio::spawn(server.serve_with_incoming_shutdown(
+            TcpIncoming::from(listener),
+            async {
+                let _ = stopping.await;
+            },
+        ));
+
+        let result = run(endpoint, tls, node).await;
         drop(shutdown);
         match timeout(Duration::from_secs(5), &mut task).await {
             Ok(done) => done??,

@@ -74,7 +74,7 @@ pub use field::{
     FormControl, FormDescription, FormError, FormField, FormHelperText, FormItem, FormLabel,
     FormMessage,
 };
-pub use form::Form;
+pub use form::{DocumentForm, DocumentFormMethod, Form};
 pub use inputs::{
     FormCheckbox, FormColorInput, FormFileInput, FormHiddenInput, FormInput, FormNumberInput,
     FormOtpInput, FormPasswordInput, FormRadioGroup, FormRangeInput, FormSearchInput, FormSelect,

@@ -622,6 +622,12 @@ impl CatalogService {
                 .await?;
             }
             title_snapshot.refresh(&txn, tenant_id, product_id).await?;
+            if snapshot.product.status == entities::product::ProductStatus::Active {
+                ProductCatalogSchemaService::validate_product_publish_requirements_in(
+                    &txn, taxonomy_port.as_ref(), tenant_id, product_id,
+                )
+                .await?;
+            }
             let mut product: entities::product::ActiveModel = snapshot.product.into();
             product.revision = Set(revision);
             product.updated_at = Set(Utc::now().into());

@@ -39,8 +39,11 @@ for (const required of [
   "ProductAdminLifecycleOperation::DeleteProduct",
   "OnceLock<Mutex<HashMap<String, RetryIdentity>>>",
   ".idempotency_key_for(operation, &intent)",
-  "if result.is_ok()",
-  "mark_lifecycle_succeeded(&slot);",
+  "finish_lifecycle_result(&slot, &idempotency_key, result)",
+  "clear_lifecycle_identity_if_current(slot, idempotency_key)",
+  "identity.clear_if_key_matches(idempotency_key)",
+  'extensions.outcome.as_deref() == Some("rejected")',
+  "extensions.retryable == Some(false)",
   "product_lifecycle_graphql::create_product(",
   "product_lifecycle_graphql::update_product(",
   "product_lifecycle_graphql::change_product_status(",
@@ -49,7 +52,7 @@ for (const required of [
   requireText(facade, required, "Product Admin lifecycle retry consumer facade");
 }
 
-requireText(identity, "pub(crate) fn mark_succeeded(&mut self)", "published retry identity contract");
+requireText(identity, "pub(crate) fn clear_if_key_matches(&mut self, idempotency_key: &str)", "published retry identity contract");
 requireText(identity, "pending.operation == operation", "published retry identity operation match");
 requireText(identity, "&pending.intent == intent", "published retry identity exact-intent match");
 

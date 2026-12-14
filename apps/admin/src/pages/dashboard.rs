@@ -107,7 +107,7 @@ pub fn Dashboard() -> impl IntoView {
                                     icon=view! { <span class="size-5 text-center text-base leading-5">"•"</span> }.into_any()
                                     trend=format!("{:+.1}%", stats.users_change)
                                     trend_label=i18n.translate("app.dashboard.stats.vsLastMonth")
-                                    trend_up=stats.users_change >= 0.0
+                                    trend_up={stats.users_change >= 0.0}
                                 />
                             }.into_any()
                         }

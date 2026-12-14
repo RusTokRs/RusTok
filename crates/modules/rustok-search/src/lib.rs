@@ -98,7 +98,7 @@ pub use projection_source::{
     SearchProjectionSource, SearchProjectionSourceFactory, SearchProjectionSourceRegistry,
     register_search_projection_source, search_projection_source_registry_from_extensions,
 };
-pub use projector::SearchProjector;
+pub use projector::{SearchNativeProjectionScopes, SearchProjector};
 pub use ranking::SearchRankingProfile;
 pub use search_settings::SearchSettingsService;
 pub use storefront_category_scope::{

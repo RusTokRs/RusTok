@@ -50,6 +50,21 @@ headless documents are validated by the Forum schema contract test, and response
 fixtures exercise the category mapping. See the
 [owner feed decision](../../../../DECISIONS/2026-10-17-forum-topic-feed-selection.md).
 
+## Mounted Auth isolation
+
+The mounted discussion surface belongs to a single verified Auth generation.
+An unresolved projection mounts neither guest nor authenticated content. A
+confirmed guest retains public reads but not write admission; authenticated
+reads carry the verified bearer and tenant in GraphQL or use the Auth-owned
+native client. Scoped native reads validate the expected audience against
+server-authenticated identity; a guest request cannot borrow a foreign cookie.
+The existing host-facing route and read entry points remain available.
+The mounted composer, pagination, read-state, report and historical-quote
+actions reject stale scopes before dispatch and publication. Changing the
+Auth generation retires the draft and all mounted results. These fences do
+not cancel already dispatched commands. Mounted browser and dual-transport
+verification are still required.
+
 ## Entry Points
 
 - `ForumView` - root storefront view rendered from the host storefront slot registry.

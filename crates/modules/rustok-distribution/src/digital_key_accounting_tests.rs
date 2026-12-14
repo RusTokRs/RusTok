@@ -1,4 +1,10 @@
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 use axum::{
     Router,
@@ -51,7 +57,19 @@ fn document_posting_provider_requires_both_selected_owners() {
     }
 }
 
-struct TenantPolicy(bool);
+struct TenantPolicy {
+    accounting: AtomicBool,
+    flex: AtomicBool,
+}
+
+impl TenantPolicy {
+    fn new(accounting: bool) -> Self {
+        Self {
+            accounting: AtomicBool::new(accounting),
+            flex: AtomicBool::new(true),
+        }
+    }
+}
 
 #[async_trait::async_trait]
 impl ModuleEffectivePolicyReader for TenantPolicy {
@@ -61,24 +79,35 @@ impl ModuleEffectivePolicyReader for TenantPolicy {
     ) -> Result<ModuleEffectivePolicyView, ModuleEffectivePolicyReaderError> {
         Ok(ModuleEffectivePolicyView {
             policy_revision: "test".into(),
-            decisions: [("digital_key", true), ("accounting", self.0)]
-                .into_iter()
-                .map(|(slug, enabled)| ModuleEffectivePolicyDecisionView {
-                    module_slug: slug.into(),
-                    enabled,
-                    selection_source: ModuleEffectivePolicySelectionSource::ManifestDefault,
-                    policy_revision: "test".into(),
-                    denial_reasons: vec![],
-                })
-                .collect(),
+            decisions: [
+                ("digital_key", true),
+                ("accounting", self.accounting.load(Ordering::SeqCst)),
+                ("flex", self.flex.load(Ordering::SeqCst)),
+            ]
+            .into_iter()
+            .map(|(slug, enabled)| ModuleEffectivePolicyDecisionView {
+                module_slug: slug.into(),
+                enabled,
+                selection_source: ModuleEffectivePolicySelectionSource::ManifestDefault,
+                policy_revision: "test".into(),
+                denial_reasons: vec![],
+            })
+            .collect(),
         })
     }
 }
 
 fn posting_router(db: &DatabaseConnection, registry: &ModuleRegistry, accounting: bool) -> Router {
-    let host = HostRuntimeContext::new(db.clone()).with_shared_value(
-        SharedModuleEffectivePolicyReader(Arc::new(TenantPolicy(accounting))),
-    );
+    policy_router(db, registry, Arc::new(TenantPolicy::new(accounting)))
+}
+
+fn policy_router(
+    db: &DatabaseConnection,
+    registry: &ModuleRegistry,
+    policy: Arc<TenantPolicy>,
+) -> Router {
+    let host = HostRuntimeContext::new(db.clone())
+        .with_shared_value(SharedModuleEffectivePolicyReader(policy));
     let host = build_runtime_extensions(registry)
         .unwrap()
         .apply_to_host_runtime(host);
@@ -95,31 +124,42 @@ async fn post_stock(
 ) -> (StatusCode, serde_json::Value) {
     let request = Request::post(format!(
         "/api/digital-keys/accounting/{operation}/{document}"
-    ))
-    .header(AUTHORIZATION, "Bearer test")
-    .extension(TenantContextExtension(TenantContext {
-        id: tenant,
-        name: "Test".into(),
-        slug: "test".into(),
-        domain: None,
-        settings: serde_json::json!({}),
-        default_locale: "en".into(),
-        is_active: true,
-    }))
-    .extension(AuthContextExtension(AuthContext {
-        user_id: operator,
-        session_id: Uuid::new_v4(),
-        tenant_id: tenant,
-        permissions,
-        scopes: vec![],
-        client_id: None,
-        grant_type: "direct".into(),
-    }))
-    .extension(AuthPrincipalContextExtension(AuthPrincipalContext::new(
-        AuthPrincipalKind::DirectUser,
-    )))
-    .body(Body::empty())
-    .unwrap();
+    ));
+    send(app, tenant, operator, permissions, request).await
+}
+
+async fn send(
+    app: &Router,
+    tenant: Uuid,
+    operator: Uuid,
+    permissions: Vec<Permission>,
+    request: axum::http::request::Builder,
+) -> (StatusCode, serde_json::Value) {
+    let request = request
+        .header(AUTHORIZATION, "Bearer test")
+        .extension(TenantContextExtension(TenantContext {
+            id: tenant,
+            name: "Test".into(),
+            slug: "test".into(),
+            domain: None,
+            settings: serde_json::json!({}),
+            default_locale: "en".into(),
+            is_active: true,
+        }))
+        .extension(AuthContextExtension(AuthContext {
+            user_id: operator,
+            session_id: Uuid::new_v4(),
+            tenant_id: tenant,
+            permissions,
+            scopes: vec![],
+            client_id: None,
+            grant_type: "direct".into(),
+        }))
+        .extension(AuthPrincipalContextExtension(AuthPrincipalContext::new(
+            AuthPrincipalKind::DirectUser,
+        )))
+        .body(Body::empty())
+        .unwrap();
     let response = app.clone().oneshot(request).await.unwrap();
     let status = response.status();
     let body = to_bytes(response.into_body(), 4096).await.unwrap();
@@ -136,7 +176,7 @@ async fn insert_fixture<const N: usize>(db: &DatabaseConnection, sql: &str, valu
     .unwrap();
 }
 
-async fn issued_stock_fixture(
+async fn pending_stock_fixture(
     db: &DatabaseConnection,
     tenant: Uuid,
     operator: Uuid,
@@ -149,18 +189,18 @@ async fn issued_stock_fixture(
         [tenant.into(), batch.into(), operator.into()],
     ).await;
     insert_fixture(db,
-        "INSERT INTO digital_key_invoices (tenant_id,id,client_id,invoice_id,invoice_number,order_id,store_id,received_at,approved_at,approved_by)
-         VALUES ($1,$2,$3,'invoice','invoice','order','store',1,1,$4)",
-        [tenant.into(), invoice.into(), Uuid::new_v4().into(), operator.into()],
+        "INSERT INTO digital_key_invoices (tenant_id,id,client_id,invoice_id,invoice_number,order_id,store_id,received_at)
+         VALUES ($1,$2,$3,'invoice','invoice','order','store',1)",
+        [tenant.into(), invoice.into(), Uuid::new_v4().into()],
     ).await;
     insert_fixture(db,
         "INSERT INTO digital_key_lines (tenant_id,invoice_id,line_id,pool,quantity) VALUES ($1,$2,'1','keys',1)",
         [tenant.into(), invoice.into()],
     ).await;
     insert_fixture(db,
-        "INSERT INTO digital_key_units (tenant_id,id,batch_id,pool,fingerprint,key_id,nonce,ciphertext,invoice_id,line_id,issued_at)
-         VALUES ($1,$2,$3,'keys','fixture','fixture','fixture','fixture',$4,'1',1)",
-        [tenant.into(), Uuid::new_v4().into(), batch.into(), invoice.into()],
+        "INSERT INTO digital_key_units (tenant_id,id,batch_id,pool,fingerprint,key_id,nonce,ciphertext)
+         VALUES ($1,$2,$3,'keys','fixture','fixture','fixture','fixture')",
+        [tenant.into(), Uuid::new_v4().into(), batch.into()],
     ).await;
     (batch, invoice)
 }
@@ -188,12 +228,59 @@ async fn posts_receipt_and_issue_through_tenant_rules_once() {
     }
     let operator = Uuid::new_v4();
     let other_operator = Uuid::new_v4();
-    let (batch, invoice) = issued_stock_fixture(&db, tenant, operator).await;
+    let (batch, invoice) = pending_stock_fixture(&db, tenant, operator).await;
     let digital_key_only = ModuleRegistry::new().register(DigitalKeyModule);
     let both = ModuleRegistry::new()
         .register(DigitalKeyModule)
         .register(AccountingModule);
-    let app = posting_router(&db, &both, true);
+    let policy = Arc::new(TenantPolicy::new(true));
+    let app = policy_router(&db, &both, policy.clone());
+    let workspace = |permissions| {
+        send(
+            &app,
+            tenant,
+            operator,
+            permissions,
+            Request::get("/api/digital-keys/workspace"),
+        )
+    };
+    let manager = || {
+        vec![
+            Permission::DIGITAL_KEYS_MANAGE,
+            Permission::DIGITAL_KEY_SECRETS_READ,
+            Permission::ACCOUNTING_MANAGE,
+            Permission::FLEX_SCHEMAS_MANAGE,
+            Permission::FLEX_ENTRIES_MANAGE,
+        ]
+    };
+    let (status, access) = workspace(manager()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(access.as_object().unwrap().values().all(|v| v == true));
+    let (_, reader) = workspace(vec![
+        Permission::DIGITAL_KEYS_READ,
+        Permission::ACCOUNTING_READ,
+        Permission::FLEX_SCHEMAS_LIST,
+        Permission::FLEX_ENTRIES_READ,
+    ])
+    .await;
+    assert_eq!(reader["can_read_journal"], true);
+    assert_eq!(reader["can_read_fields"], true);
+    for key in [
+        "can_edit_fields",
+        "can_create_fields",
+        "can_post",
+        "can_decide",
+        "can_receive",
+        "can_reveal",
+    ] {
+        assert_eq!(reader[key], false);
+    }
+    policy.flex.store(false, Ordering::SeqCst);
+    let (_, no_fields) = workspace(manager()).await;
+    assert_eq!(no_fields["can_read_journal"], true);
+    assert_eq!(no_fields["can_post"], true);
+    assert_eq!(no_fields["can_read_fields"], false);
+    policy.flex.store(true, Ordering::SeqCst);
     let grants = || {
         vec![
             Permission::DIGITAL_KEYS_EXECUTE,
@@ -240,6 +327,45 @@ async fn posts_receipt_and_issue_through_tenant_rules_once() {
             .0,
         StatusCode::UNPROCESSABLE_ENTITY
     );
+
+    policy.accounting.store(false, Ordering::SeqCst);
+    let inventory = || {
+        send(
+            &app,
+            tenant,
+            operator,
+            vec![Permission::DIGITAL_KEYS_READ],
+            Request::get("/api/digital-keys/units?pool=keys"),
+        )
+    };
+    let (status, before) = inventory().await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(before["units"][0]["sale"].is_null());
+    assert_eq!(before["units"][0]["batch_id"], batch.to_string());
+    let (status, _) = send(
+        &app,
+        tenant,
+        operator,
+        vec![Permission::DIGITAL_KEYS_EXECUTE],
+        Request::post(format!("/api/digital-keys/invoices/{invoice}/approve")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, after) = inventory().await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(after["units"][0]["sale"]["receipt_id"], invoice.to_string());
+    assert_eq!(
+        after["units"][0]["sale"]["approved_by"],
+        operator.to_string()
+    );
+    assert_eq!(
+        post_stock(&app, tenant, operator, grants(), "issue", invoice)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    policy.accounting.store(true, Ordering::SeqCst);
+    assert_eq!(inventory().await.1, after);
 
     let journal = AccountingJournalService::new(db);
     let context = |key: &str| {
@@ -300,6 +426,27 @@ async fn posts_receipt_and_issue_through_tenant_rules_once() {
         let (status, receipt) =
             post_stock(&app, tenant, actor, grants(), operation, document).await;
         assert_eq!(status, StatusCode::OK);
+        policy.accounting.store(false, Ordering::SeqCst);
+        let (_, offline) = workspace(manager()).await;
+        for key in [
+            "can_read_journal",
+            "can_read_fields",
+            "can_post",
+            "can_create_fields",
+            "can_edit_fields",
+        ] {
+            assert_eq!(offline[key], false);
+        }
+        assert_eq!(offline["can_receive"], true);
+        assert_eq!(offline["can_decide"], true);
+        assert_eq!(
+            post_stock(&app, tenant, actor, grants(), operation, document)
+                .await
+                .0,
+            StatusCode::FORBIDDEN
+        );
+        policy.accounting.store(true, Ordering::SeqCst);
+        assert_eq!(workspace(manager()).await.1, access);
         let replay = post_stock(&app, tenant, Uuid::new_v4(), grants(), operation, document).await;
         assert_eq!(replay, (StatusCode::OK, receipt.clone()));
         let id = Uuid::parse_str(receipt["id"].as_str().unwrap()).unwrap();

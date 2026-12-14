@@ -4,7 +4,7 @@ use crate::model::{ReplyDraft, ReplyListItem};
 
 #[cfg(feature = "ssr")]
 use super::native_server_support::{
-    forum_settings_providers, parse_uuid, require_forum_module_enabled, require_permission,
+    forum_settings_providers, parse_uuid, require_expected_session, require_forum_module_enabled, require_permission,
     require_tenant_scope, runtime,
 };
 
@@ -12,6 +12,7 @@ use super::native_server_support::{
 pub(super) async fn create_reply_native(
     topic_id: String,
     draft: ReplyDraft,
+    expected_session_id: Option<String>,
 ) -> Result<ReplyListItem, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
@@ -27,6 +28,7 @@ pub(super) async fn create_reply_native(
             .map_err(ServerFnError::new)?;
 
         require_tenant_scope(&auth, &tenant)?;
+        require_expected_session(&auth, expected_session_id.as_deref())?;
         let (host, event_bus) = runtime()?;
         require_forum_module_enabled(&host, tenant.id).await?;
         require_permission(
@@ -96,7 +98,7 @@ pub(super) async fn create_reply_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (topic_id, draft);
+        let _ = (topic_id, draft, expected_session_id);
         Err(ServerFnError::new(
             "forum/reply-create requires the `ssr` feature",
         ))

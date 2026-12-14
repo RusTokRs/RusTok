@@ -26,10 +26,12 @@ server = [
     "dep:anyhow",
     "dep:flex-ports",
     "dep:hex",
+    "dep:percent-encoding",
     "dep:regex",
     "dep:rust_decimal",
     "dep:rustok-channel-ports",
     "dep:rustok-events",
+    "dep:rustok-search-ports",
     "dep:rustok-outbox-storage",
     "dep:rustok-pricing-ports",
     "dep:rustok-product-ports",
@@ -65,6 +67,7 @@ anyhow = { workspace = true, optional = true }
 async-trait = { workspace = true, optional = true }
 chrono = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
+rustok-search-ports = { workspace = true, features = ["embedded"], optional = true }
 rustok-api = { workspace = true, optional = true }
 rustok-events = { workspace = true, optional = true }
 rustok-events-module = { workspace = true, features = ["outbox-publisher", "iggy-publisher"], optional = true }
@@ -84,6 +87,7 @@ tokio = { workspace = true, optional = true }
 tokio-stream = { version = "0.1", features = ["net"], optional = true }
 unicode-normalization = { workspace = true, optional = true }
 url = { workspace = true, optional = true }
+percent-encoding = { workspace = true, optional = true }
 utoipa = { workspace = true, features = ["uuid", "chrono", "decimal"], optional = true }
 uuid = { workspace = true, optional = true }
 validator = { workspace = true, optional = true }
@@ -92,6 +96,7 @@ hex = { workspace = true, optional = true }
 regex = { version = "1.12", optional = true }
 
 [dev-dependencies]
+flex = { workspace = true, features = ["attached"] }
 tokio.workspace = true
 flex-ports = { workspace = true, features = ["grpc-client", "grpc-server"] }
 rustok-outbox.workspace = true

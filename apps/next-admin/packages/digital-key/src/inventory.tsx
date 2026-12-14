@@ -58,7 +58,13 @@ function InventoryTrace({ unit }: { unit: Unit }) {
             <dt>{t('lineId')}</dt>
             <dd>{unit.sale.line_id}</dd>
             <dt>{t('approvedBy')}</dt>
-            <dd className='font-mono'>{unit.sale.approved_by}</dd>
+            <dd>
+              {opened ? (
+                <ActorName id={unit.sale.approved_by} />
+              ) : (
+                unit.sale.approved_by
+              )}
+            </dd>
           </>
         )}
       </dl>
@@ -91,7 +97,17 @@ function errorKey(error: unknown) {
   return 'requestFailed';
 }
 
-export function Inventory({ scope }: { scope: DashboardSessionScope }) {
+export function Inventory({
+  scope,
+  canReceive,
+  revealAllowed,
+  revision
+}: {
+  scope: DashboardSessionScope;
+  canReceive: boolean;
+  revealAllowed: boolean;
+  revision: number;
+}) {
   const t = useTranslations('digital.keys');
   const locale = useLocale();
   const [mode, setMode] = useState<ImportMode | null>(null);
@@ -110,8 +126,9 @@ export function Inventory({ scope }: { scope: DashboardSessionScope }) {
   const busy = useRef(false);
   const importId = useRef<string | null>(null);
   const current = result?.selection === selection ? result : undefined;
-  const canReveal = current?.page?.can_reveal === true;
-  const activeMode = mode === 'manual' && !canReveal ? null : mode;
+  const canReveal = revealAllowed && current?.page?.can_reveal === true;
+  const activeMode =
+    !canReceive || (mode === 'manual' && !canReveal) ? null : mode;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -132,10 +149,11 @@ export function Inventory({ scope }: { scope: DashboardSessionScope }) {
       }
     );
     return () => controller.abort();
-  }, [scope, selection]);
+  }, [scope, selection, revision]);
 
   function showForm(next: ImportMode) {
-    if (busy.current || (next === 'manual' && !canReveal)) return;
+    if (!canReceive || busy.current || (next === 'manual' && !canReveal))
+      return;
     if (mode !== next) importId.current = null;
     setMode(next);
     setFeedback(undefined);
@@ -193,6 +211,16 @@ export function Inventory({ scope }: { scope: DashboardSessionScope }) {
       hour: '2-digit',
       minute: '2-digit'
     });
+    const decimal = new Intl.NumberFormat(locale);
+    const separator =
+      decimal.formatToParts(1.1).find((part) => part.type === 'decimal')
+        ?.value ?? '.';
+    function cost(value: string) {
+      const [whole, fraction] = value.split('.');
+      return (
+        decimal.format(BigInt(whole)) + (fraction ? separator + fraction : '')
+      );
+    }
     const definitions = [
       {
         id: 'keyCode',
@@ -297,10 +325,7 @@ export function Inventory({ scope }: { scope: DashboardSessionScope }) {
         id: 'receivedAt',
         accessorKey: 'received_at',
         header: t('receivedAt'),
-        cell: ({ row: { original: unit } }) =>
-          new Date(unit.received_at).toLocaleDateString(locale, {
-            timeZone: 'UTC'
-          })
+        cell: ({ row: { original: unit } }) => time.format(unit.received_at)
       },
       {
         id: 'issuedAt',
@@ -314,7 +339,7 @@ export function Inventory({ scope }: { scope: DashboardSessionScope }) {
         accessorKey: 'unit_cost',
         header: t('unitCost'),
         cell: ({ row: { original: unit } }) =>
-          `${unit.unit_cost} ${unit.currency}`
+          `${cost(unit.unit_cost)} ${unit.currency}`
       }
     ] satisfies ColumnDef<StockFeatures, Unit>[];
     return definitions.map((column) => ({
@@ -327,25 +352,27 @@ export function Inventory({ scope }: { scope: DashboardSessionScope }) {
   const nextCursor = current?.page?.next_before_id;
   return (
     <section className='space-y-4' aria-label={t('inventory')}>
-      <div className='flex flex-wrap gap-2'>
-        {canReveal && (
+      {canReceive && (
+        <div className='flex flex-wrap gap-2'>
+          {canReveal && (
+            <Button
+              type='button'
+              onClick={() => showForm('manual')}
+              disabled={submitting}
+            >
+              {t('addKeys')}
+            </Button>
+          )}
           <Button
             type='button'
-            onClick={() => showForm('manual')}
+            variant='outline'
+            onClick={() => showForm('file')}
             disabled={submitting}
           >
-            {t('addKeys')}
+            {t('importFile')}
           </Button>
-        )}
-        <Button
-          type='button'
-          variant='outline'
-          onClick={() => showForm('file')}
-          disabled={submitting}
-        >
-          {t('importFile')}
-        </Button>
-      </div>
+        </div>
+      )}
       {activeMode && (
         <Card>
           <CardContent>

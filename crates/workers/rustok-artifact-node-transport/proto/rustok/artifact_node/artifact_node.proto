@@ -18,6 +18,7 @@ service NativeDistributionAgentService {
   rpc ClaimPreparation(ClaimAssignmentRequest) returns (ClaimAssignmentResponse);
   rpc HeartbeatAssignment(HeartbeatAssignmentRequest) returns (HeartbeatAssignmentResponse);
   rpc ReportAssignment(ReportAssignmentRequest) returns (ReportAssignmentResponse);
+  rpc RecordPredecessorDrain(RecordPredecessorDrainRequest) returns (RecordPredecessorDrainResponse);
 }
 
 // This is deliberately a separate service from ArtifactNodeService. Its mTLS
@@ -25,6 +26,34 @@ service NativeDistributionAgentService {
 // independent reconciler process rather than the node-agent controller.
 service ArtifactNodeReconciliationService {
   rpc ReconcileTopology(ReconcileTopologyRequest) returns (ReconcileTopologyResponse);
+}
+
+// Installer bootstrap peers have their own mTLS allowlist. This read-only
+// service does not grant any node, preparation, or rollout command authority.
+service InstallerControllerIdentityService {
+  rpc ProbeIdentity(ProbeInstallerControllerIdentityRequest)
+      returns (ProbeInstallerControllerIdentityResponse);
+}
+
+message ProbeInstallerControllerIdentityRequest {
+  uint32 protocol_revision = 1;
+  string nonce = 2;
+}
+
+message ProbeInstallerControllerIdentityResponse {
+  uint32 protocol_revision = 1;
+  string nonce = 2;
+  string release_id = 3;
+  uint32 operations_protocol_revision = 4;
+  string package_digest = 5;
+  string controller_digest = 6;
+  string reconciler_digest = 7;
+  string agent_digest = 8;
+  string signer_key_digest = 9;
+  string release_version = 10;
+  string issued_at = 11;
+  string expires_at = 12;
+  string release_contract = 13;
 }
 
 message ClaimAssignmentRequest {
@@ -40,6 +69,27 @@ message ClaimAssignmentResponse {
 }
 
 message NoAssignment {}
+
+// Node and actor are derived from the drain supervisor's mTLS certificate.
+message RecordPredecessorDrainRequest {
+  uint32 protocol_revision = 1;
+  string rollout_id = 2;
+  string predecessor_rollout_id = 3;
+  uint64 expected_rollout_state_revision = 4;
+  uint64 candidate_observation_revision = 5;
+  uint64 predecessor_observation_revision = 6;
+  string candidate_artifact_digest = 7;
+  string predecessor_artifact_digest = 8;
+  uint32 predecessor_pid = 9;
+  string idempotency_key = 10;
+  string trace_id = 11;
+  string correlation_id = 12;
+}
+
+message RecordPredecessorDrainResponse {
+  uint32 protocol_revision = 1;
+  bytes receipt_json = 2;
+}
 
 // `actor_id` is intentionally absent: the server derives it from the verified
 // mTLS leaf certificate. `trace_id` and `correlation_id` preserve the

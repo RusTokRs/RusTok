@@ -24,6 +24,8 @@ Module-owned storefront surface for public profiles and follow/unfollow controls
   it as the avatar;
 - missing, restricted, hidden, blocked, and cross-tenant profiles share one unavailable state;
 - native and GraphQL transports are selected explicitly and never fall back to each other;
+- authenticated native profile reads, follow writes, locale writes, and avatar reads/writes carry the expected user and tenant slug from the verified client auth scope; server functions compare both against the current AuthContext and TenantContext before returning private state or mutating an owner;
+- stale or missing native identity/tenant bindings fail closed; browser-side scope checks are supplementary and are not treated as server authorization;
 - the native public profile read stays anonymous; for a ready browser session
   the separate authenticated read and write functions use the shared
   AuthorizedBrowserClient, so own-profile and follow controls see the verified actor;

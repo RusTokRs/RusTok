@@ -17,9 +17,10 @@ workspace = true
 
 [features]
 default = []
-hydrate = ["leptos/hydrate"]
+hydrate = ["leptos/hydrate", "rustok-forms-leptos/hydrate"]
 ssr = [
   "leptos/ssr",
+  "rustok-forms-leptos/ssr",
   "dep:leptos_axum",
   "dep:rustok-search",
   "dep:rustok-api",
@@ -29,6 +30,7 @@ ssr = [
 
 [dependencies]
 rustok-ui-core.workspace = true
+rustok-forms-leptos.workspace = true
 rustok-ui-i18n.workspace = true
 leptos.workspace = true
 leptos_axum = { workspace = true, optional = true }

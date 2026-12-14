@@ -1,5 +1,6 @@
 use leptos::ev::MouseEvent;
 use leptos::prelude::*;
+use rustok_forms_leptos::{DocumentForm, DocumentFormMethod, FormInput};
 use leptos::task::spawn_local;
 use leptos::web_sys;
 use leptos_ui_routing::read_route_query_value;
@@ -181,9 +182,9 @@ pub fn SearchView(
             </div>
 
             <div class="mt-8 space-y-4">
-                <form
+                <DocumentForm
                     class="rounded-2xl border border-border bg-background p-4"
-                    method="get"
+                    method=DocumentFormMethod::Get
                     action=form_action
                 >
                     {retained_pairs.into_iter().map(|(name, value)| view! {
@@ -193,13 +194,13 @@ pub fn SearchView(
                         {query_label.clone()}
                     </label>
                     <div class="mt-3 flex flex-col gap-3 md:flex-row">
-                        <input
+                        <FormInput
                             id="storefront-search-input"
                             name="q"
-                            value=query.clone()
-                            class="min-w-0 flex-1 rounded-xl border border-border bg-card px-4 py-3 text-sm text-foreground"
-                            prop:value=move || search_input.get()
-                            on:input=move |ev| set_search_input.set(event_target_value(&ev))
+                            input_type="search"
+                            value=search_input
+                            on_input=move |value| set_search_input.set(value)
+                            class="min-w-0 flex-1 px-4 py-3 text-sm"
                             placeholder=query_placeholder.clone()
                         />
                         <button
@@ -236,7 +237,7 @@ pub fn SearchView(
                     <p class="mt-3 text-xs text-muted-foreground">
                         {autocomplete_hint}
                     </p>
-                </form>
+                </DocumentForm>
 
                 <Suspense fallback=move || {
                     let loading_suggestions_label = loading_suggestions_label.clone();
@@ -672,7 +673,7 @@ fn CatalogFilterField(
     view! {
         <label class="grid gap-1 text-sm font-medium text-card-foreground">
             <span>{label}</span>
-            <input type="text" name=name value=value class="w-full border border-input bg-background px-3 py-2 text-sm" list=list_attr />
+            <FormInput name=name value=Signal::derive(move || value.clone()) list=list_attr.map(str::to_owned) class="text-sm" />
             {option_nodes}
         </label>
     }

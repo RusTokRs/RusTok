@@ -4,6 +4,9 @@
 //! It owns terminal-adapter mapping only and delegates plan, preflight, and
 //! seed semantics to `rustok-installer`.
 
+use std::{io::Read, path::Path, time::Duration};
+
+use rustok_artifact_node_transport::GrpcInstallerController;
 use rustok_cli_core::{
     CliCoreError, CliCoreResult, CommandDescriptor, CommandOutcome, CommandProvider, CommandRequest,
 };
@@ -11,31 +14,96 @@ use rustok_events_module::runtime_publisher;
 use rustok_installer::{
     AdminBootstrap, DEFAULT_INSTALL_LOCK_TTL_SECS, DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_CODE,
     DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_MESSAGE, DatabaseConfig, DatabaseEngine,
-    InstallApplyOptions, InstallEnvironment, InstallEventDelivery, InstallPlan, InstallProfile, InstallTopology,
-    InstallTopologyMode, MAX_INSTALL_LOCK_TTL_SECS, ModuleSelection, SecretMode, SecretRef,
+    InstallApplyOptions, InstallDeploymentPort, InstallEnvironment, InstallEventDelivery,
+    InstallPlan, InstallProfile, InstallTopology, InstallTopologyMode, MAX_INSTALL_LOCK_TTL_SECS,
+    ModuleSelection, SecretMode, SecretRef,
     SecretValue, SeedExecutionRequest, SeedProfile, SeedTenantRequest, SeedUserRequest,
     TenantBootstrap, bind_instance_placement, build_install_lock_owner, execute_install_apply,
     execute_seed_profile, is_valid_install_lock_ttl_secs, load_base_distribution_receipt,
     redact_install_plan,
 };
 use rustok_installer_persistence::{
-    InstallerPersistenceService, SeaOrmInstallerApplyPorts, SeaOrmInstallerBootstrapPorts, SeaOrmInstallerPorts,
+    CoreInstallPreparation, InstallerDeployment, InstallerOperationsTools, InstallerPersistenceService,
+    PreparedCoreFiles, SeaOrmInstallerApplyPorts,
+    SeaOrmInstallerBootstrapPorts, SeaOrmInstallerPorts,
 };
 use rustok_runtime::{RuntimeComposition, db_clone};
+use rustok_worker_transport::MutualTlsClientConfig;
 use uuid::Uuid;
 
 pub struct InstallerCommandProvider {
     runtime: RuntimeComposition,
+    deployment: InstallerDeployment,
 }
 
 impl InstallerCommandProvider {
     pub fn new(runtime: RuntimeComposition) -> Self {
-        Self { runtime }
+        let deployment = runtime
+            .host()
+            .and_then(|host| host.shared_get::<InstallerDeployment>())
+            .unwrap_or_default();
+        Self { runtime, deployment }
+    }
+
+    /// Binds trusted local deployment tools during fresh bootstrap, before a
+    /// runtime database exists. Command input cannot select this provider.
+    pub fn with_deployment(mut self, deployment: InstallerDeployment) -> Self {
+        self.deployment = deployment;
+        self
+    }
+
+    fn selected_deployment(&self) -> CliCoreResult<InstallerDeployment> {
+        if self.deployment.supports_distribution_deployment() {
+            return Ok(self.deployment.clone());
+        }
+        let Some(path) = std::env::var_os("RUSTOK_INSTALL_PREPARED_CORE_CONFIG") else {
+            return Ok(InstallerDeployment::default());
+        };
+        let config = load_prepared_core_config(Path::new(&path))?;
+        let tls = MutualTlsClientConfig::from_env_prefix("RUSTOK_INSTALL_CONTROLLER").map_err(failed)?;
+        let controller = GrpcInstallerController::new(config.controller_endpoint, &tls).map_err(failed)?;
+        InstallerDeployment::prepared_core(
+            config.preparation, &config.supervisor_public_key, config.files, config.tools, controller,
+            Duration::from_secs(config.rollout_timeout_secs),
+        ).map_err(failed)
     }
 
     pub fn runtime(&self) -> &RuntimeComposition {
         &self.runtime
     }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PreparedCoreConfig {
+    controller_endpoint: String,
+    supervisor_public_key: String,
+    preparation: CoreInstallPreparation,
+    tools: InstallerOperationsTools,
+    files: PreparedCoreFiles,
+    rollout_timeout_secs: u64,
+}
+
+fn load_prepared_core_config(path: &Path) -> CliCoreResult<PreparedCoreConfig> {
+    const MAX_CONFIG_BYTES: u64 = 128 * 1024;
+    let invalid = || failed("RUSTOK_INSTALL_PREPARED_CORE_CONFIG must be a bounded absolute regular JSON file");
+    if !path.is_absolute() {
+        return Err(invalid());
+    }
+    let metadata = std::fs::symlink_metadata(path).map_err(|_| invalid())?;
+    if !metadata.is_file() || metadata.len() > MAX_CONFIG_BYTES {
+        return Err(invalid());
+    }
+    let file = std::fs::File::open(path).map_err(|_| invalid())?;
+    if !file.metadata().map_err(|_| invalid())?.is_file() {
+        return Err(invalid());
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_CONFIG_BYTES + 1).read_to_end(&mut bytes).map_err(|_| invalid())?;
+    if bytes.len() as u64 > MAX_CONFIG_BYTES {
+        return Err(invalid());
+    }
+    serde_json::from_slice(&bytes).map_err(|_| invalid())
 }
 
 impl std::fmt::Debug for InstallerCommandProvider {
@@ -65,17 +133,20 @@ impl CommandProvider for InstallerCommandProvider {
                 "install",
                 "plan",
                 "Validate and render a redacted installer plan without database access",
-            ),
+            )
+            .with_explicit_target(),
             CommandDescriptor::new(
                 "install",
                 "preflight",
                 "Validate installer policy without database access or mutation",
-            ),
+            )
+            .with_explicit_target(),
             CommandDescriptor::new(
                 "install",
                 "apply",
                 "Apply the typed installer plan through the shared executor",
             )
+            .with_explicit_target()
             .with_dry_run(),
             CommandDescriptor::new(
                 "install",
@@ -88,7 +159,9 @@ impl CommandProvider for InstallerCommandProvider {
     async fn execute(&self, request: CommandRequest) -> CliCoreResult<CommandOutcome> {
         match (request.namespace.as_str(), request.name.as_str()) {
             ("install", "plan") => return install_plan_command(&request.args),
-            ("install", "preflight") => return install_preflight_command(&request.args),
+            ("install", "preflight") => {
+                return install_preflight_command(&request.args, &self.selected_deployment()?);
+            }
             ("install", "apply") => {
                 return self
                     .install_apply_command(&request.args, request.dry_run)
@@ -253,7 +326,8 @@ impl InstallerCommandProvider {
         args: &serde_json::Value,
         dry_run: bool,
     ) -> CliCoreResult<CommandOutcome> {
-        let deployment_available = SeaOrmInstallerApplyPorts::distribution_deployment_available();
+        let deployment = self.selected_deployment()?;
+        let deployment_available = deployment.supports_distribution_deployment();
         if !dry_run && !deployment_available {
             return Err(failed(format!(
                 "{DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_CODE}: {DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_MESSAGE}"
@@ -281,7 +355,8 @@ impl InstallerCommandProvider {
         }
 
         let registry = rustok_distribution::build_registry();
-        let ports = SeaOrmInstallerApplyPorts::new(&registry);
+        let ports = SeaOrmInstallerApplyPorts::new(&registry)
+            .with_deployment(deployment);
         let output = execute_install_apply(&ports, plan, parse_apply_options(args)?)
             .await
             .map_err(failed)?;
@@ -406,11 +481,14 @@ fn install_plan_command(args: &serde_json::Value) -> CliCoreResult<CommandOutcom
         .with_data(serde_json::json!({ "redacted_plan": redact_install_plan(&plan) })))
 }
 
-fn install_preflight_command(args: &serde_json::Value) -> CliCoreResult<CommandOutcome> {
+fn install_preflight_command(
+    args: &serde_json::Value,
+    deployment: &InstallerDeployment,
+) -> CliCoreResult<CommandOutcome> {
     let plan = parse_install_plan(args)?;
     let report = rustok_installer::evaluate_preflight_with_host_capabilities(
         &plan,
-        SeaOrmInstallerApplyPorts::distribution_deployment_available(),
+        deployment.supports_distribution_deployment(),
         SeaOrmInstallerPorts::event_delivery_available(plan.topology.event_delivery),
     );
     let passed = report.passed();

@@ -21,8 +21,6 @@ export function EmailSettingsPage() {
   return (
     <EmailSettingsForm
       initialSettings={snapshot.settings}
-      initialSchemaVersion={snapshot.schemaVersion}
-      opts={opts}
     />
   );
 }

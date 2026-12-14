@@ -14,6 +14,7 @@ const paths = {
   facade: "crates/modules/rustok-forum/admin/src/transport.rs",
   native:
     "crates/modules/rustok-forum/admin/src/transport/topic_merge_native_server_adapter.rs",
+  candidates: "crates/modules/rustok-forum/admin/src/transport/topic_candidates.rs",
   graphql:
     "crates/modules/rustok-forum/admin/src/transport/topic_merge_graphql_adapter.rs",
   ui: "crates/modules/rustok-forum/admin/src/ui/topic_merge.rs",
@@ -36,6 +37,7 @@ const packageCargo = read(paths.packageCargo);
 const hostCargo = read(paths.hostCargo);
 const facade = read(paths.facade);
 const native = read(paths.native);
+const candidates = read(paths.candidates);
 const graphql = read(paths.graphql);
 const ui = read(paths.ui);
 const support = read(paths.support);
@@ -57,10 +59,15 @@ assert.equal(
   "rustok_api::is_tenant_module_enabled",
 );
 assert.equal(contract.native_server.module_must_be_enabled, true);
-assert.equal(contract.native_server.candidate_limit, 100);
+assert.equal(contract.native_server.candidate_limit, 5000);
+assert.equal(contract.native_server.candidate_page_size, 100);
 assert.equal(contract.native_server.candidate_permission, "forum_topics:list");
 assert.equal(contract.native_server.merge_permission, "forum_topics:manage");
 assert.equal(contract.native_server.auth_tenant_must_equal_routed_tenant, true);
+assert.equal(contract.native_server.expected_direct_session_lineage_required, true);
+assert.equal(contract.request_dto_policy.expected_session_id, "required_comparison_only");
+assert.deepEqual(contract.request_dto_policy.candidate_request_fields, ["locale", "expected_session_id"]);
+assert.deepEqual(contract.request_dto_policy.merge_request_fields, ["command", "expected_session_id"]);
 assert.equal(contract.request_dto_policy.access_token, false);
 assert.equal(contract.request_dto_policy.tenant_id, false);
 assert.equal(contract.request_dto_policy.actor_id, false);
@@ -106,6 +113,7 @@ includesAll(
     "UiTransportPath::NativeServer",
     "UiTransportPath::Graphql",
     "execute_selected_transport",
+    "token.as_deref().and_then(session_id_from_access_token)",
     "topic_merge_native_server_adapter::fetch_topic_merge_candidates_native",
     "topic_merge_native_server_adapter::merge_topic_native",
     "topic_merge_graphql_adapter::fetch_candidates",
@@ -124,13 +132,14 @@ includesAll(
   [
     '#[server(prefix = "/api/fn", endpoint = "forum/topic-merge-candidates")]',
     '#[server(prefix = "/api/fn", endpoint = "forum/topic-merge")]',
-    "fetch_topic_merge_candidates_native(\n    locale: String,",
-    "merge_topic_native(\n    command: ForumTopicMergeCommand,",
+    "fetch_topic_merge_candidates_native(\n    locale: String,\n    expected_session_id: Option<String>,",
+    "merge_topic_native(\n    command: ForumTopicMergeCommand,\n    expected_session_id: Option<String>,",
     "leptos_axum::extract::<rustok_api::AuthContext>()",
     "leptos_axum::extract::<rustok_api::TenantContext>()",
     // Tenant scope is enforced by the shared native-server guard, which compares the routed tenant
     // with the authenticated one and refuses a mismatch with "Forum admin tenant scope mismatch".
     "require_tenant_scope(&auth, &tenant)?",
+    "require_expected_session(&auth, expected_session_id.as_deref())?",
     "require_forum_module_enabled",
     // Module enablement lives once in the shared native-server guard the adapter calls.
     "require_forum_module_enabled(&host, tenant.id).await?",
@@ -140,7 +149,10 @@ includesAll(
     "runtime()?",
     "TopicService::new",
     "list_with_locale_fallback",
-    "per_page: 100",
+    "ForumCursorPageCollector::new(\"topic\")",
+    "FORUM_ADMIN_CURSOR_PAGE_SIZE as u64",
+    "page.next_cursor",
+    "push_page(candidates, next_cursor)",
     "ForumTopicMergeService::new",
     "merge_topic_resolving_solution",
     ".merge_topic(tenant.id",
@@ -159,6 +171,9 @@ includesAll(
     "pub(super) fn require_tenant_scope(",
     "auth.tenant_id == tenant.id",
     "Forum admin tenant scope mismatch",
+    "pub(super) fn require_expected_session(",
+    "canonical_session_id(expected)",
+    "auth.session_id.to_string() == expected",
     "pub(super) async fn require_forum_module_enabled(",
     'rustok_api::is_tenant_module_enabled(host.db(), tenant_id, "forum")',
   ],
@@ -170,6 +185,16 @@ assert.ok(!native.includes("execute_graphql"));
 assert.ok(!native.includes("GraphqlRequest"));
 
 includesAll(
+  candidates,
+  [
+    "FORUM_ADMIN_CURSOR_PAGE_SIZE: i64 = 100",
+    "FORUM_ADMIN_CURSOR_LOAD_LIMIT: usize = 5_000",
+    "impl ForumCursorItem for ForumTopicMergeCandidate",
+  ],
+  "shared Forum candidate cursor collector",
+);
+
+includesAll(
   graphql,
   [
     "MERGE_CANDIDATES_QUERY",
@@ -177,8 +202,9 @@ includesAll(
     "MERGE_TOPIC_RESOLVING_SOLUTION_MUTATION",
     "mergeForumTopic(",
     "mergeForumTopicResolvingSolution(",
-    // The candidate read is bounded at the transport, in the request DTO rather than a literal query arg.
-    "per_page: 100",
+    "ForumCursorPageCollector::new(\"topic\")",
+    "FORUM_ADMIN_CURSOR_PAGE_SIZE",
+    "next_cursor",
     "execute_graphql",
   ],
   "retained Forum GraphQL parity adapter",

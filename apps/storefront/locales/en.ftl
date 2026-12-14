@@ -8,6 +8,7 @@ nav-home = Home
 nav-catalog = Catalog
 nav-about = About
 nav-contact = Contact
+nav-menu = Menu
 nav-language = Language
 footer-tagline = RusToK — the modular platform for modern commerce.
 module-policy-title = Module availability could not be verified

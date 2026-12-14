@@ -1,21 +1,26 @@
 use leptos::prelude::*;
+use std::cell::RefCell;
+use std::rc::Rc;
 use leptos::task::spawn_local;
 use leptos_router::hooks::use_navigate;
 use leptos_ui_routing::mounted_href;
-use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
+use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
 use rustok_ui_core::UiRouteContext;
 
-use super::leptos::{ProductAttributeValuesSection, ProductVariantsPanel};
+use super::leptos::{ProductAttributeValuesSection, ProductMediaPanel, ProductVariantsPanel};
 use super::variant_axes::ProductVariantAxesSection;
 use super::variant_create::ProductVariantCreateSection;
 use super::variant_mutation::ProductVariantMutationSection;
 use crate::catalog_transport;
+use crate::core::document_write::{DocumentWritePhase, DocumentWriteRecord, DocumentWriteScope};
+use crate::core::write_journal::JournalScope;
+use crate::transport::{document_write, write_journal};
 use crate::core::{
-    ProductAttributeEditorState, ProductKind, build_product_image_view_models, slugify,
+    ProductAttributeEditorState, ProductKind, slugify, translation_for_locale,
     validate_editor_variant_draft, variant_price_editor_fields_for_currency,
 };
 use crate::model::{
-    CatalogCategorySummary, ProductDetail, ProductDraft, ProductEffectiveForm, ProductImageDraft,
+    CatalogCategorySummary, ProductAdminBootstrap, ProductDetail, ProductDraft, ProductEffectiveForm,
     ProductVariant, VariantUpdateDraft,
 };
 
@@ -39,6 +44,8 @@ pub fn ProductEditorPage(
     let base_route = route_context.admin_module_route_base("product");
     let token = use_token();
     let tenant = use_tenant();
+    let auth = use_auth();
+    let auth_scope = Signal::derive(move || auth.client_scope());
 
     let (refresh_nonce, set_refresh_nonce) = signal(0_u64);
     let (is_busy, set_is_busy) = signal(false);
@@ -115,13 +122,136 @@ pub fn ProductEditorPage(
     let (meta_title, set_meta_title) = signal(String::new());
     let (meta_description, set_meta_description) = signal(String::new());
 
-    // Image addition form
-    let (new_image_url, set_new_image_url) = signal(String::new());
-    let (new_image_alt, set_new_image_alt) = signal(String::new());
+    // Recovery scope is authenticated independently of Product GET.
+    let media_bootstrap = RwSignal::new(None::<(u64, Option<String>, Option<String>, ProductAdminBootstrap)>);
+    let media_record = RwSignal::new(None::<crate::core::media_write::MediaWriteRecord>);
+    let media_storage_error = RwSignal::new(false);
+    let media_refresh_required = RwSignal::new(false);
+    let projection_generation = RwSignal::new(0_u64);
+    let panel_bootstrap = Signal::derive(move || {
+        let stamp = auth_scope.get();
+        media_bootstrap.get().and_then(|(generation, tok, ten, bootstrap)| {
+            (stamp.is_ready() && generation == stamp.generation
+                && tok == token.get() && ten == tenant.get()).then_some(bootstrap)
+        })
+    });
+    let document_record = RwSignal::new(None::<DocumentWriteRecord>);
+    let document_storage_error = RwSignal::new(false);
+    let document_target = StoredValue::new(product_id.clone());
+    let document_locale = StoredValue::new(locale.clone());
+    let document_scope = Signal::derive(move || {
+        let bootstrap = panel_bootstrap.get()?;
+        Some(DocumentWriteScope {
+            tenant_id: bootstrap.current_tenant.id,
+            actor_id: bootstrap.me.id,
+            product_id: document_target.get_value(),
+            locale: document_locale.get_value()?,
+        })
+    });
+    let peer_write_conflict = RwSignal::new(false);
+    let peer_write_identity = Rc::new(RefCell::new(None::<(String, String, String)>));
+    let peer_write_channel = Rc::new(RefCell::new(
+        None::<crate::transport::peer_write::ProductPeerWriteChannel>
+    ));
+    let peer_channel_for_effect = Rc::clone(&peer_write_channel);
+    let peer_identity_for_effect = Rc::clone(&peer_write_identity);
+    Effect::new(move |_| {
+        let Some(scope) = document_scope.get() else { return; };
+        let Some(product_id) = scope.product_id.clone() else {
+            peer_channel_for_effect.borrow_mut().take();
+            if peer_identity_for_effect.borrow_mut().take().is_some() {
+                peer_write_conflict.set(false);
+            }
+            return;
+        };
+        let identity = (scope.tenant_id.clone(), scope.actor_id.clone(), product_id.clone());
+        if peer_identity_for_effect.borrow().as_ref() != Some(&identity) {
+            *peer_identity_for_effect.borrow_mut() = Some(identity);
+            peer_write_conflict.set(false);
+        }
+        peer_channel_for_effect.borrow_mut().take();
+        let conflict = peer_write_conflict;
+        *peer_channel_for_effect.borrow_mut() = Some(
+            crate::transport::peer_write::ProductPeerWriteChannel::new(
+                scope.tenant_id, scope.actor_id, product_id,
+                move || conflict.set(true),
+            )
+        );
+    });
+    let peer_channel_for_cleanup = Rc::clone(&peer_write_channel);
+    on_cleanup(move || { peer_channel_for_cleanup.borrow_mut().take(); });
+    Effect::new(move |_| {
+        let Some(scope) = document_scope.get() else { return; };
+        match write_journal::load::<DocumentWritePhase>(&scope) {
+            Ok(live) if document_record.get_untracked().as_ref()
+                .is_none_or(|previous| previous.can_restore(&live)) => {
+                document_record.set(Some(live));
+                document_storage_error.set(false);
+            }
+            _ => document_storage_error.set(true),
+        }
+    });
+    let catalog_conflict = Signal::derive(move || {
+        document_scope.get().is_some_and(|scope| {
+            crate::transport::catalog_write::blocks_product(&scope).unwrap_or(true)
+        })
+    });
+    let document_locked = Signal::derive(move || {
+        catalog_conflict.get() || document_storage_error.get() || document_scope.get().is_none_or(|scope| {
+            document_record.get().is_none_or(|record| {
+                !record.scope.same_identity(&scope) || record.state.blocks_new_write(is_new)
+            })
+        })
+    });
+    let document_recovery_copy = StoredValue::new(crate::i18n::t(
+        locale.as_deref(), "product-document-recoveryUnavailable",
+        "Product recovery is unavailable. Reload without clearing browser storage.",
+    ));
+    let document_pending_copy = StoredValue::new(crate::i18n::t(
+        locale.as_deref(), "product-document-pending",
+        "The Product write is unresolved. Retry the saved request before editing.",
+    ));
+    let media_locked = Signal::derive(move || {
+        !is_new && (media_storage_error.get() || panel_bootstrap.get().is_none_or(|bootstrap| {
+            media_record.get().is_none_or(|record| {
+                record.state.is_pending()
+                    || record.scope.tenant_id != bootstrap.current_tenant.id
+                    || record.scope.actor_id != bootstrap.me.id
+            })
+        }))
+    });
+    let media_lock_copy = StoredValue::new(crate::i18n::t(
+        locale.as_deref(), "product-media-pending", "An image operation is unresolved. Retry the saved request before making another image change.",
+    ));
 
     // Product state in edit mode
     let (loaded_product, set_loaded_product) = signal(Option::<ProductDetail>::None);
     let product_write_blocked = move || {
+        if peer_write_conflict.get_untracked() {
+            set_error_msg.set(Some(if is_ru {
+                "Товар изменён в другой вкладке или клиенте. Перезагрузите его перед новыми изменениями."
+            } else {
+                "This Product changed in another tab or client. Reload it before making new changes."
+            }.into()));
+            return true;
+        }
+        if catalog_conflict.get_untracked() {
+            set_error_msg.set(Some(if is_ru {
+                "Для товара есть незавершённая операция каталога. Сначала восстановите её в списке товаров."
+            } else {
+                "This Product has an unresolved catalog operation. Recover it in the catalog first."
+            }.into()));
+            return true;
+        }
+        if document_locked.get_untracked() {
+            set_error_msg.set(Some(document_pending_copy.get_value()));
+            return true;
+        }
+        if document_record.get_untracked().as_ref().is_none_or(|record| write_journal::verify(record).is_err()) {
+            document_storage_error.set(true);
+            set_error_msg.set(Some(document_recovery_copy.get_value()));
+            return true;
+        }
         let axes = axes_record.get_untracked();
         let variant = variant_record.get_untracked();
         let variant_mutation = variant_mutation_record.get_untracked();
@@ -155,6 +285,15 @@ pub fn ProductEditorPage(
             && variant_mutation
                 .as_ref()
                 .is_none_or(|record| crate::transport::write_journal::verify(record).is_err());
+        let media_unavailable = !is_new && media_record.get_untracked().as_ref()
+            .is_none_or(|record| crate::transport::write_journal::verify(record).is_err());
+        if media_locked.get_untracked() || media_unavailable {
+            if media_unavailable && media_record.get_untracked().is_some() {
+                media_storage_error.set(true);
+            }
+            set_error_msg.set(Some(media_lock_copy.get_value()));
+            return true;
+        }
         if axes_locked.get_untracked()
             || variant_locked.get_untracked()
             || variant_mutation_locked.get_untracked()
@@ -281,25 +420,48 @@ pub fn ProductEditorPage(
     let target_id = product_id.clone();
     let eff_locale = locale.clone();
     Effect::new(move |_| {
-        let _ = refresh_nonce.get();
-        let Some(pid) = target_id.clone() else {
-            return;
-        };
-        let tok = token.get_untracked();
-        let ten = tenant.get_untracked();
+        let nonce = refresh_nonce.get();
+        let stamp = auth_scope.get();
+        let tok = token.get();
+        let ten = tenant.get();
+        let pid = target_id.clone();
         let loc = eff_locale.clone();
+        let previous = media_bootstrap.get_untracked();
+        if previous.as_ref().is_some_and(|(generation, old_tok, old_ten, _)| {
+            *generation != stamp.generation || old_tok != &tok || old_ten != &ten
+        }) || !stamp.is_ready() {
+            media_bootstrap.set(None);
+            set_loaded_product.set(None);
+        }
+        projection_generation.update(|generation| *generation = generation.saturating_add(1));
+        let generation = projection_generation.get_untracked();
+        if !stamp.is_ready() || tok.is_none() { return; }
 
         spawn_local(async move {
-            let Ok(bootstrap) = catalog_transport::fetch_bootstrap(tok.clone(), ten.clone()).await
-            else {
+            let current = || projection_generation.try_get_untracked() == Some(generation)
+                && refresh_nonce.try_get_untracked() == Some(nonce)
+                && auth_scope.try_get_untracked() == Some(stamp)
+                && token.try_get_untracked() == Some(tok.clone())
+                && tenant.try_get_untracked() == Some(ten.clone());
+            let bootstrap = catalog_transport::fetch_bootstrap(tok.clone(), ten.clone()).await;
+            if !current() { return; }
+            let Ok(bootstrap) = bootstrap else {
+                set_error_msg.set(Some("Failed to authenticate bootstrap".into()));
                 return;
             };
-            if let Ok(Some(detail)) =
-                catalog_transport::fetch_product(tok, ten, bootstrap.current_tenant.id, pid, loc)
-                    .await
-            {
-                // Populate signals from loaded product detail
-                if let Some(tr) = detail.translations.first() {
+            // A failed/absent Product GET must not prevent journal recovery.
+            media_bootstrap.set(Some((stamp.generation, tok.clone(), ten.clone(), bootstrap.clone())));
+            let Some(pid) = pid else { return; };
+            let result = catalog_transport::fetch_product(
+                tok.clone(), ten.clone(), bootstrap.current_tenant.id, pid.clone(), loc.clone(),
+            ).await;
+            if !current() { return; }
+            if let Ok(Some(detail)) = result {
+                if detail.id != pid { return; }
+                media_refresh_required.set(false);
+                // Populate signals from the selected Product language.
+                if let Some(tr) = translation_for_locale(&detail.translations, loc.as_deref())
+                    .or_else(|| detail.translations.first().cloned()) {
                     set_title.set(tr.title.clone());
                     set_handle.set(tr.handle.clone());
                     set_description.set(tr.description.clone().unwrap_or_default());
@@ -342,6 +504,8 @@ pub fn ProductEditorPage(
                 }
 
                 set_loaded_product.set(Some(detail));
+            } else {
+                set_error_msg.set(Some("Product could not be loaded. Saved Media operations can still be retried.".into()));
             }
         });
     });
@@ -372,138 +536,61 @@ pub fn ProductEditorPage(
         set_tags.update(|t| t.retain(|tag| tag != &tag_to_remove));
     };
 
-    // Image actions
-    let on_add_image = {
-        let edit_id = product_id.clone();
-        let base_token = token;
-        let base_tenant = tenant;
-        let base_locale = locale.clone();
-        move || {
-            if is_busy.get_untracked() || product_write_blocked() {
+    // Refresh only the Media projection after a confirmed image write. A full
+    // editor reload would overwrite unsaved document and SKU drafts.
+    let on_media_mutated = {
+        let loc = locale.clone();
+        Callback::new(move |pid: String| {
+            media_refresh_required.set(true);
+            // Invalidate any older full-document GET before refreshing the image projection.
+            projection_generation.update(|generation| *generation = generation.saturating_add(1));
+            let generation = projection_generation.get_untracked();
+            if loaded_product.get_untracked().is_none() {
+                set_refresh_nonce.update(|nonce| *nonce = nonce.saturating_add(1));
+                set_is_busy.set(false);
                 return;
             }
-            let url = new_image_url.get_untracked().trim().to_string();
-            if url.is_empty() {
-                return;
-            }
-            let alt = new_image_alt.get_untracked().trim().to_string();
-            let Some(pid) = edit_id.clone() else {
+            set_is_busy.set(true);
+            let stamp = auth_scope.get_untracked();
+            let tok = token.get_untracked();
+            let ten = tenant.get_untracked();
+            let loc = loc.clone();
+            let Some(bootstrap) = panel_bootstrap.get_untracked() else {
+                set_error_msg.set(Some("Media scope changed; reload the Product before editing images.".into()));
+                set_is_busy.set(false);
                 return;
             };
-
-            set_is_busy.set(true);
-            let tok = base_token.get_untracked();
-            let ten = base_tenant.get_untracked();
-            let loc = base_locale.clone();
-
             spawn_local(async move {
-                let Ok(bootstrap) =
-                    catalog_transport::fetch_bootstrap(tok.clone(), ten.clone()).await
-                else {
-                    set_is_busy.set(false);
-                    set_error_msg.set(Some(if is_ru {
-                        "Не удалось получить данные сессии".to_string()
-                    } else {
-                        "Failed to authenticate bootstrap".to_string()
-                    }));
+                let result = catalog_transport::fetch_product(
+                    tok.clone(), ten.clone(), bootstrap.current_tenant.id, pid.clone(), loc,
+                ).await;
+                if loaded_product.try_get_untracked().is_none() {
                     return;
-                };
-
-                let media_id = if uuid::Uuid::parse_str(&url).is_ok() {
-                    url
-                } else {
-                    uuid::Uuid::new_v4().to_string()
-                };
-
-                let draft = ProductImageDraft {
-                    media_id,
-                    alt_text: if alt.is_empty() { None } else { Some(alt) },
-                    position: None,
-                    locale: loc.clone(),
-                };
-
-                match catalog_transport::add_product_image(
-                    tok,
-                    ten,
-                    bootstrap.current_tenant.id,
-                    bootstrap.me.id,
-                    pid,
-                    draft,
-                )
-                .await
-                {
-                    Ok(_) => {
-                        set_new_image_url.set(String::new());
-                        set_new_image_alt.set(String::new());
-                        set_refresh_nonce.update(|n| *n += 1);
-                    }
-                    Err(err) => {
-                        set_error_msg.set(Some(if is_ru {
-                            format!("Не удалось добавить изображение: {err}")
-                        } else {
-                            format!("Could not add the image: {err}")
-                        }));
-                    }
                 }
-
+                if projection_generation.try_get_untracked() != Some(generation)
+                    || auth_scope.try_get_untracked() != Some(stamp)
+                    || token.try_get_untracked() != Some(tok)
+                    || tenant.try_get_untracked() != Some(ten)
+                {
+                    set_is_busy.set(false);
+                    return;
+                }
+                match result {
+                    Ok(Some(detail)) if detail.id == pid
+                        && loaded_product.get_untracked().is_some_and(|current| current.id == pid) => {
+                        set_loaded_product.update(|current| {
+                            if let Some(current) = current.as_mut() {
+                                current.images = detail.images;
+                            }
+                        });
+                        media_refresh_required.set(false);
+                        set_error_msg.set(None);
+                    }
+                    _ => set_error_msg.set(Some("Image changes may be saved, but the gallery could not be refreshed. Refresh the gallery before making another image change.".into())),
+                }
                 set_is_busy.set(false);
             });
-        }
-    };
-
-    let on_delete_image = {
-        let edit_id = product_id.clone();
-        let base_token = token;
-        let base_tenant = tenant;
-        move |image_id: String| {
-            if is_busy.get_untracked() || product_write_blocked() {
-                return;
-            }
-            let Some(pid) = edit_id.clone() else {
-                return;
-            };
-            set_is_busy.set(true);
-            let tok = base_token.get_untracked();
-            let ten = base_tenant.get_untracked();
-
-            spawn_local(async move {
-                let Ok(bootstrap) =
-                    catalog_transport::fetch_bootstrap(tok.clone(), ten.clone()).await
-                else {
-                    set_is_busy.set(false);
-                    set_error_msg.set(Some(if is_ru {
-                        "Не удалось получить данные сессии".to_string()
-                    } else {
-                        "Failed to authenticate bootstrap".to_string()
-                    }));
-                    return;
-                };
-
-                match catalog_transport::delete_product_image(
-                    tok,
-                    ten,
-                    bootstrap.current_tenant.id,
-                    bootstrap.me.id,
-                    pid,
-                    image_id,
-                )
-                .await
-                {
-                    Ok(_) => {
-                        set_refresh_nonce.update(|n| *n += 1);
-                    }
-                    Err(err) => {
-                        set_error_msg.set(Some(if is_ru {
-                            format!("Не удалось удалить изображение: {err}")
-                        } else {
-                            format!("Could not delete the image: {err}")
-                        }));
-                    }
-                }
-
-                set_is_busy.set(false);
-            });
-        }
+        })
     };
 
     let select_variant_editor_target =
@@ -544,6 +631,8 @@ pub fn ProductEditorPage(
     let variant_reload_locale = locale.clone();
     let select_variant_editor_target_for_refresh = select_variant_editor_target;
     let refresh_variant_projection = Callback::new(move |product_id: String| {
+        let stamp = auth_scope.get_untracked();
+        let generation = projection_generation.get_untracked();
         let tok = token.get_untracked();
         let ten = tenant.get_untracked();
         let loc = variant_reload_locale.clone();
@@ -563,6 +652,8 @@ pub fn ProductEditorPage(
             }
             .await;
             if loaded_product.try_get_untracked().is_none()
+                || auth_scope.try_get_untracked() != Some(stamp)
+                || projection_generation.try_get_untracked() != Some(generation)
                 || token.try_get_untracked() != Some(tok)
                 || tenant.try_get_untracked() != Some(ten)
             {
@@ -738,10 +829,159 @@ pub fn ProductEditorPage(
     // Save product (Create or Update)
     let is_editing = !is_new && product_id.is_some();
     let current_edit_id = product_id.clone();
-    let save_edit_id = current_edit_id.clone();
-    let base_route_for_save = base_route.clone();
     let navigate = use_navigate();
     let save_locale = locale.clone();
+
+    // A single dispatch path serves both a new submission and explicit replay.
+    // The original persisted draft is never reconstructed from current controls.
+    let send_document = {
+        let nav = navigate.clone();
+        let base_route = base_route.clone();
+        move |pending: DocumentWriteRecord, recovered: bool| {
+            let stamp = auth_scope.get_untracked();
+            let tok = token.get_untracked();
+            let ten = tenant.get_untracked();
+            if !stamp.is_ready()
+                || document_scope.get_untracked().is_none_or(|scope| !pending.scope.same_identity(&scope))
+            {
+                set_is_busy.set(false);
+                return;
+            }
+            document_record.set(Some(pending.clone()));
+            set_is_busy.set(true);
+            set_error_msg.set(None);
+            set_success_msg.set(None);
+            let nav = nav.clone();
+            let base_route = base_route.clone();
+            spawn_local(async move {
+                let outcome = document_write::send(tok.clone(), ten.clone(), &pending).await;
+                if is_busy.try_get_untracked().is_none() {
+                    return;
+                }
+                if auth_scope.try_get_untracked() != Some(stamp)
+                    || token.try_get_untracked() != Some(tok)
+                    || tenant.try_get_untracked() != Some(ten)
+                    || document_record.try_get_untracked().flatten().as_ref() != Some(&pending)
+                    || document_scope.get_untracked().is_none_or(|scope| !pending.scope.same_identity(&scope))
+                {
+                    set_is_busy.set(false);
+                    return;
+                }
+                match outcome {
+                    Ok(document_write::DocumentWriteOutcome::Confirmed(settled, saved)) => {
+                        if write_journal::store(&pending, &settled).is_err() {
+                            document_storage_error.set(true);
+                            set_error_msg.set(Some(document_recovery_copy.get_value()));
+                        } else {
+                            // A previous GET cannot overwrite the acknowledged document.
+                            projection_generation.update(|generation| *generation = generation.saturating_add(1));
+                            document_record.set(Some(settled));
+                            if pending.scope.product_id.is_none() {
+                                let redirect_url = format!("{base_route}/edit/{}", saved.id);
+                                nav(&redirect_url, Default::default());
+                            } else if recovered {
+                                // Recovery may have started before GET; hydrate an authoritative
+                                // fresh projection, not the old controls or a receipt snapshot.
+                                attribute_editor_state.update(|state| state.acknowledge());
+                                set_loaded_product.set(None);
+                                set_refresh_nonce.update(|nonce| *nonce = nonce.saturating_add(1));
+                            } else {
+                                set_status.set(saved.status.clone());
+                                set_loaded_product.set(Some(saved));
+                                attribute_editor_state.update(|state| state.acknowledge());
+                                set_success_msg.set(Some(if is_ru {
+                                    "Документ товара сохранён. Вариант сохраняется отдельно."
+                                } else {
+                                    "Product document saved. Variant changes are saved separately."
+                                }.to_string()));
+                            }
+                        }
+                    }
+                    Ok(document_write::DocumentWriteOutcome::Rejected(settled, message)) => {
+                        if write_journal::store(&pending, &settled).is_err() {
+                            document_storage_error.set(true);
+                            set_error_msg.set(Some(document_recovery_copy.get_value()));
+                        } else {
+                            document_record.set(Some(settled));
+                            set_error_msg.set(Some(message));
+                        }
+                    }
+                    Ok(document_write::DocumentWriteOutcome::Unknown(message)) => {
+                        if write_journal::verify(&pending).is_err() {
+                            document_storage_error.set(true);
+                            set_error_msg.set(Some(document_recovery_copy.get_value()));
+                        } else {
+                            set_error_msg.set(Some(message));
+                        }
+                    }
+                    Err(_) => {
+                        document_storage_error.set(true);
+                        set_error_msg.set(Some(document_recovery_copy.get_value()));
+                    }
+                }
+                // Navigation may dispose the page synchronously.
+                if is_busy.try_get_untracked().is_some() { set_is_busy.set(false); }
+            });
+        }
+    };
+    let retry_document = {
+        let send = send_document.clone();
+        move |_| {
+            if is_busy.get_untracked() || document_storage_error.get_untracked() { return; }
+            if let Some(pending) = document_record.get_untracked().filter(|record| record.state.is_pending()) {
+                send(pending, true);
+            }
+        }
+    };
+    // A confirmed creation must never silently become another create on reload.
+    // The administrator may open the confirmed Product or explicitly start another intent.
+    let fresh_document = move |_| {
+        if is_busy.get_untracked() || document_storage_error.get_untracked() || !is_new { return; }
+        let Some(saved) = document_record.get_untracked() else { return; };
+        let Some(scope) = document_scope.get_untracked() else { return; };
+        if !saved.scope.same_identity(&scope) || saved.state.confirmed_id().is_none() { return; }
+        match write_journal::verify(&saved).and_then(|_| saved.fresh(scope.locale))
+            .and_then(|fresh| { write_journal::store(&saved, &fresh)?; Ok(fresh) }) {
+            Ok(fresh) => {
+                // A failed redirect can leave the previous create controls mounted.
+                // Start another Product with a clean draft, not the confirmed body's fields.
+                set_title.set(String::new());
+                set_handle.set(String::new());
+                set_description.set(String::new());
+                set_status.set("DRAFT".into());
+                set_vendor.set(String::new());
+                set_seller_id.set(String::new());
+                set_primary_category_id.set(String::new());
+                set_shipping_profile_slug.set(String::new());
+                set_tag_input.set(String::new());
+                set_tags.set(Vec::new());
+                set_active_kind.set(start_type);
+                set_sku.set(String::new());
+                set_barcode.set(String::new());
+                set_variant_shipping_profile_slug.set(String::new());
+                set_currency_code.set("USD".into());
+                set_amount.set(String::new());
+                set_compare_at_amount.set(String::new());
+                set_clear_primary_price.set(false);
+                set_inventory_quantity.set(0);
+                set_inventory_quantity_text.set("0".into());
+                set_inventory_quantity_valid.set(true);
+                set_inventory_policy.set("deny".into());
+                set_meta_title.set(String::new());
+                set_meta_description.set(String::new());
+                attribute_editor_state.set(ProductAttributeEditorState::default());
+                initial_axes.set(Vec::new());
+                initial_variants.set(Vec::new());
+                document_record.set(Some(fresh));
+                set_error_msg.set(None);
+                set_success_msg.set(None);
+            }
+            Err(_) => {
+                document_storage_error.set(true);
+                set_error_msg.set(Some(document_recovery_copy.get_value()));
+            }
+        }
+    };
 
     let save_product = move |target_status: Option<&'static str>| {
         if is_busy.get_untracked() || product_write_blocked() {
@@ -837,12 +1077,7 @@ pub fn ProductEditorPage(
         set_error_msg.set(None);
         set_success_msg.set(None);
 
-        let tok = token.get_untracked();
-        let ten = tenant.get_untracked();
         let loc = save_locale.clone();
-        let base_route = base_route_for_save.clone();
-        let edit_id_opt = save_edit_id.clone();
-        let nav = navigate.clone();
 
         let mt = meta_title.get_untracked().trim().to_string();
         let md = meta_description.get_untracked().trim().to_string();
@@ -916,64 +1151,18 @@ pub fn ProductEditorPage(
             }
         }
 
-        spawn_local(async move {
-            let Ok(bootstrap) = catalog_transport::fetch_bootstrap(tok.clone(), ten.clone()).await
-            else {
+        let Some(saved) = document_record.get_untracked() else {
+            set_is_busy.set(false);
+            return;
+        };
+        match document_write::prepare(&saved, draft) {
+            Ok(pending) => send_document(pending, false),
+            Err(_) => {
+                document_storage_error.set(true);
+                set_error_msg.set(Some(document_recovery_copy.get_value()));
                 set_is_busy.set(false);
-                set_error_msg.set(Some("Failed to authenticate bootstrap".to_string()));
-                return;
-            };
-
-            if let Some(pid) = edit_id_opt {
-                let res = catalog_transport::update_product(
-                    tok.clone(),
-                    ten.clone(),
-                    bootstrap.current_tenant.id.clone(),
-                    bootstrap.me.id.clone(),
-                    pid.clone(),
-                    draft,
-                )
-                .await;
-
-                set_is_busy.set(false);
-                match res {
-                    Ok(saved) => {
-                        // Only the document transaction is acknowledged here. Keep the
-                        // independent Variant controls and their target identity intact.
-                        set_loaded_product.set(Some(saved));
-                        set_status.set(target_status);
-                        attribute_editor_state.update(|state| state.acknowledge());
-                        set_success_msg.set(Some(
-                            if is_ru {
-                                "Документ товара сохранён. Вариант сохраняется отдельно."
-                            } else {
-                                "Product document saved. Variant changes are saved separately."
-                            }
-                            .to_string(),
-                        ));
-                    }
-                    Err(err) => set_error_msg.set(Some(err.to_string())),
-                }
-            } else {
-                let res = catalog_transport::create_product(
-                    tok,
-                    ten,
-                    bootstrap.current_tenant.id,
-                    bootstrap.me.id,
-                    draft,
-                )
-                .await;
-
-                set_is_busy.set(false);
-                match res {
-                    Ok(created) => {
-                        let redirect_url = format!("{base_route}/edit/{}", created.id);
-                        nav(&redirect_url, Default::default());
-                    }
-                    Err(err) => set_error_msg.set(Some(err.to_string())),
-                }
             }
-        });
+        }
     };
 
     // Independent command: never invoked by document Save/Publish. Snapshot every
@@ -1092,7 +1281,7 @@ pub fn ProductEditorPage(
                     <button
                         type="button"
                         class="h-9 px-3.5 rounded-xl border border-border bg-background text-xs font-medium text-foreground hover:bg-accent transition disabled:opacity-50"
-                        disabled=move || is_busy.get() || axes_locked.get() || variant_locked.get() || (is_editing && loaded_product.get().is_none())
+                        disabled=move || peer_write_conflict.get() || is_busy.get() || document_locked.get() || media_locked.get() || axes_locked.get() || variant_locked.get() || (is_editing && loaded_product.get().is_none())
                         on:click=move |_| save_product_cb_draft(Some("DRAFT"))
                     >
                         {if is_ru { "Сохранить документ как черновик" } else { "Save document as Draft" }}
@@ -1100,7 +1289,7 @@ pub fn ProductEditorPage(
                     <button
                         type="button"
                         class="h-9 px-4 rounded-xl bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary/90 transition shadow-sm disabled:opacity-50"
-                        disabled=move || is_busy.get() || axes_locked.get() || variant_locked.get() || (is_editing && loaded_product.get().is_none())
+                        disabled=move || peer_write_conflict.get() || is_busy.get() || document_locked.get() || media_locked.get() || axes_locked.get() || variant_locked.get() || (is_editing && loaded_product.get().is_none())
                         on:click=move |_| save_product_cb_active(if is_editing { None } else { Some("ACTIVE") })
                     >
                         {if is_editing {
@@ -1126,6 +1315,61 @@ pub fn ProductEditorPage(
                 </div>
             </Show>
 
+            <Show when=move || peer_write_conflict.get()>
+                <div role="alert" class="rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive flex items-center justify-between">
+                    <span>{if is_ru { "Товар изменён в другой вкладке или клиенте. Новые записи заблокированы до перезагрузки актуальной версии." } else { "This Product changed in another tab or client. New writes are blocked until the current Product is reloaded." }}</span>
+                    <button type="button" class="text-xs font-bold underline" on:click=move |_| { let _ = write_journal::reload_owner_document(); }>
+                        {if is_ru { "Перезагрузить товар" } else { "Reload Product" }}
+                    </button>
+                </div>
+            </Show>
+            <Show when=move || catalog_conflict.get()>
+                <p role="alert" class="text-sm text-destructive">
+                    {if is_ru { "В каталоге есть незавершённая операция для этого товара либо недоступно её восстановление. Вернитесь в каталог." } else { "A catalog operation for this Product is unresolved or its recovery is unavailable. Return to the catalog." }}
+                </p>
+            </Show>
+            // Explicit recovery stays outside every document/Variant/Media fieldset.
+            <Show when=move || document_storage_error.get()>
+                <p role="alert" class="text-sm text-destructive">{move || document_recovery_copy.get_value()}</p>
+            </Show>
+            <Show when=move || document_record.get().is_some_and(|record| record.state.is_pending())>
+                <div class="rounded-xl border border-border p-4 space-y-2" role="status">
+                    <p>{move || document_pending_copy.get_value()}</p>
+                    <button type="button" class="rounded border px-3 py-2 text-sm"
+                        disabled=move || is_busy.get() || document_storage_error.get()
+                            || document_scope.get().is_none_or(|scope| document_record.get().is_none_or(|record| !record.scope.same_identity(&scope)))
+                        on:click=retry_document>
+                        {if is_ru { "Повторить сохранённый запрос товара" } else { "Retry saved Product request" }}
+                    </button>
+                </div>
+            </Show>
+            {if is_new {
+                let route = base_route.clone();
+                view! {
+                    {move || {
+                        let Some(scope) = document_scope.get() else { return ().into_any(); };
+                        let Some(id) = document_record.get()
+                            .filter(|record| record.scope.same_identity(&scope))
+                            .and_then(|record| record.state.confirmed_id().map(str::to_owned)) else {
+                            return ().into_any();
+                        };
+                        let href = mounted_href(&format!("{route}/edit/{id}"));
+                        view! {
+                            <div class="rounded-xl border border-border p-4 space-y-2">
+                                <p>{if is_ru { "Создание уже подтверждено." } else { "Product creation is already confirmed." }}</p>
+                                <a class="underline text-sm" href=href>{if is_ru { "Открыть созданный товар" } else { "Open created Product" }}</a>
+                                <button type="button" class="ml-3 rounded border px-3 py-2 text-sm"
+                                    disabled=move || is_busy.get() || document_storage_error.get()
+                                        || document_scope.get().is_none_or(|scope| document_record.get().is_none_or(|record| !record.scope.same_identity(&scope)))
+                                    on:click=fresh_document>
+                                    {if is_ru { "Начать новый товар" } else { "Start another Product" }}
+                                </button>
+                            </div>
+                        }.into_any()
+                    }}
+                }.into_any()
+            } else { ().into_any() }}
+
             // Product Type Switcher Hero
             <div class="bg-card rounded-2xl border border-border p-4 shadow-sm">
                 <div class="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
@@ -1147,7 +1391,7 @@ pub fn ProductEditorPage(
                             view! {
                                 <button
                                     type="button"
-                                    disabled=is_unavailable
+                                    disabled=move || document_locked.get() || is_busy.get() || is_unavailable()
                                     class=move || {
                                         if is_unavailable() {
                                             "flex flex-col items-start p-3 rounded-xl border border-border bg-muted/30 text-left opacity-50 cursor-not-allowed"
@@ -1185,8 +1429,9 @@ pub fn ProductEditorPage(
                         let refresh_product_id = pid.clone();
                         view! {
                             <ProductVariantAxesSection product_id=pid locale=locale.clone() record=axes_record storage_error=axes_storage_error
-                                blocked=Signal::derive(move || variant_locked.get() || variant_mutation_locked.get() || loaded_product.get().and_then(|product| product.primary_category_id).unwrap_or_default() != primary_category_id.get())
+                                blocked=Signal::derive(move || peer_write_conflict.get() || document_locked.get() || media_locked.get() || variant_locked.get() || variant_mutation_locked.get() || loaded_product.get().and_then(|product| product.primary_category_id).unwrap_or_default() != primary_category_id.get())
                                 parent_busy=Signal::derive(move || is_busy.get())
+                                set_parent_busy=set_is_busy
                                 before_begin=Callback::new(move |_| !product_write_blocked())
                                 on_lock_change=Callback::new(move |locked| set_axes_locked.set(locked))
                                 on_saved=Callback::new(move |_| refresh_variant_projection.run(refresh_product_id.clone()))
@@ -1197,8 +1442,9 @@ pub fn ProductEditorPage(
             {current_edit_id.clone().filter(|_| is_editing).map(|pid| view! {
                 <ProductVariantCreateSection product_id=pid locale=locale.clone()
                     product=Signal::derive(move || loaded_product.get()) record=variant_record storage_error=variant_storage_error
-                    blocked=Signal::derive(move || axes_locked.get() || variant_mutation_locked.get() || loaded_product.get().and_then(|product| product.primary_category_id).unwrap_or_default() != primary_category_id.get())
+                    blocked=Signal::derive(move || peer_write_conflict.get() || document_locked.get() || media_locked.get() || axes_locked.get() || variant_mutation_locked.get() || loaded_product.get().and_then(|product| product.primary_category_id).unwrap_or_default() != primary_category_id.get())
                     parent_busy=Signal::derive(move || is_busy.get())
+                    set_parent_busy=set_is_busy
                     before_begin=Callback::new(move |_| !product_write_blocked())
                     on_lock_change=Callback::new(move |locked| set_variant_locked.set(locked))
                     on_saved=refresh_variant_projection
@@ -1215,15 +1461,45 @@ pub fn ProductEditorPage(
                     storage_error=variant_mutation_storage_error
                     parent_busy=Signal::derive(move || is_busy.get())
                     set_parent_busy=set_is_busy
-                    blocked=Signal::derive(move || axes_locked.get() || variant_locked.get() || loaded_product.get().and_then(|product| product.primary_category_id).unwrap_or_default() != primary_category_id.get())
+                    blocked=Signal::derive(move || peer_write_conflict.get() || document_locked.get() || media_locked.get() || axes_locked.get() || variant_locked.get() || loaded_product.get().and_then(|product| product.primary_category_id).unwrap_or_default() != primary_category_id.get())
+                    before_begin=Callback::new(move |_| !product_write_blocked())
                     on_lock_change=Callback::new(move |locked| set_variant_mutation_locked.set(locked))
                     on_update_saved=on_variant_update_saved
                     on_delete_saved=on_variant_delete_saved
                 />
             })}
 
+            // The stable Media recovery controller is keyed by the route target,
+            // never by Product GET or a changing gallery projection.
+            {current_edit_id.clone().filter(|_| is_editing).map(|pid| {
+                let refresh_id = pid.clone();
+                view! {
+                    <Show when=move || media_refresh_required.get()>
+                        <button type="button"
+                            disabled=move || is_busy.get() || panel_bootstrap.get().is_none()
+                            on:click=move |_| {
+                                if !is_busy.get_untracked() {
+                                    on_media_mutated.run(refresh_id.clone());
+                                }
+                            }
+                        >{if is_ru { "Обновить галерею" } else { "Refresh gallery" }}</button>
+                    </Show>
+                    <ProductMediaPanel
+                        locale=locale.clone()
+                        product_id=pid
+                        product=Signal::derive(move || loaded_product.get())
+                        token=token tenant=tenant bootstrap=panel_bootstrap
+                        busy=is_busy set_busy=set_is_busy set_error=set_error_msg
+                        record=media_record recovery_error=media_storage_error
+                        blocked=Signal::derive(move || peer_write_conflict.get() || document_locked.get() || media_refresh_required.get() || axes_locked.get() || variant_locked.get() || variant_mutation_locked.get())
+                        before_begin=Callback::new(move |_| !media_refresh_required.get_untracked() && !product_write_blocked())
+                        on_media_mutated=on_media_mutated
+                    />
+                }
+            })}
+
             // Recovery is deliberately outside the locked document fieldset.
-            <fieldset class="contents" disabled=move || is_busy.get() || axes_locked.get() || variant_locked.get() || variant_mutation_locked.get() || (is_editing && loaded_product.get().is_none())>
+            <fieldset class="contents" disabled=move || is_busy.get() || peer_write_conflict.get() || document_locked.get() || media_locked.get() || axes_locked.get() || variant_locked.get() || variant_mutation_locked.get() || (is_editing && loaded_product.get().is_none())>
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
                 // Left Column (2 cols)
                 <div class="lg:col-span-2 flex flex-col gap-6">
@@ -1373,7 +1649,7 @@ pub fn ProductEditorPage(
                                 update_request=variant_update_request
                                 delete_request=variant_delete_request
                                 can_delete_variants=true
-                                blocked=Signal::derive(move || axes_locked.get() || variant_locked.get() || variant_mutation_locked.get() || loaded_product.get().and_then(|product| product.primary_category_id).unwrap_or_default() != primary_category_id.get())
+                                blocked=Signal::derive(move || peer_write_conflict.get() || document_locked.get() || media_locked.get() || axes_locked.get() || variant_locked.get() || variant_mutation_locked.get() || loaded_product.get().and_then(|product| product.primary_category_id).unwrap_or_default() != primary_category_id.get())
                             />
                         }} }
                     })}
@@ -1392,13 +1668,13 @@ pub fn ProductEditorPage(
                                 </p>
                                 <button type="button"
                                     class="h-9 px-3 rounded-xl border border-border text-foreground disabled:opacity-50"
-                                    disabled=move || is_busy.get() || axes_locked.get() || variant_locked.get() || variant_mutation_locked.get() || variant_target_id.get().is_none()
+                                    disabled=move || peer_write_conflict.get() || is_busy.get() || document_locked.get() || media_locked.get() || axes_locked.get() || variant_locked.get() || variant_mutation_locked.get() || variant_target_id.get().is_none()
                                     on:click=save_variant>
                                     {if is_ru { "Сохранить только этот вариант" } else { "Save only this variant" }}
                                 </button>
                                 <button type="button"
                                     class="h-9 px-3 rounded-xl border border-border text-foreground disabled:opacity-50"
-                                    disabled=move || is_busy.get() || axes_locked.get() || variant_locked.get() || variant_mutation_locked.get() || variant_target_id.get().is_none()
+                                    disabled=move || is_busy.get() || document_locked.get() || media_locked.get() || axes_locked.get() || variant_locked.get() || variant_mutation_locked.get() || variant_target_id.get().is_none()
                                     on:click=move |_| {
                                         set_amount.set(String::new());
                                         set_compare_at_amount.set(String::new());
@@ -1550,102 +1826,13 @@ pub fn ProductEditorPage(
                         </div>
                     </div>
 
-                    // Media Gallery Card
-                    <div class="bg-card rounded-2xl border border-border p-5 shadow-sm space-y-4">
-                        <div class="flex items-center justify-between border-b border-border pb-2.5">
-                            <h2 class="text-sm font-semibold text-foreground">
-                                {if is_ru { "Медиафайлы и галерея" } else { "Media Gallery" }}
-                            </h2>
-                            <span class="text-xs text-muted-foreground">
-                                {move || loaded_product.get().as_ref().map(|p| p.images.len()).unwrap_or(0)} " images"
-                            </span>
-                        </div>
-
-                        // Existing images grid
-                        {move || {
-                            if let Some(ref prod) = loaded_product.get() {
-                                let image_vms = build_product_image_view_models(prod);
-                                if image_vms.is_empty() {
-                                    view! {
-                                        <p class="text-xs text-muted-foreground italic py-3 text-center">
-                                            {if is_ru { "Нет загруженных изображений" } else { "No images uploaded yet" }}
-                                        </p>
-                                    }.into_any()
-                                } else {
-                                    view! {
-                                        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                                            {image_vms.into_iter().map(|img| {
-                                                let del_id = img.id.clone();
-                                                let on_del = on_delete_image.clone();
-                                                view! {
-                                                    <div class="relative group rounded-xl border border-border overflow-hidden bg-background">
-                                                        <img
-                                                            src=img.url
-                                                            alt=img.alt_text.clone()
-                                                            class="w-full h-28 object-cover"
-                                                        />
-                                                        <div class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2">
-                                                            <button
-                                                                type="button"
-                                                                class="p-1.5 rounded-lg bg-rose-600 text-white text-xs hover:bg-rose-700"
-                                                                title=if is_ru { "Удалить" } else { "Delete" }
-                                                                on:click=move |_| on_del(del_id.clone())
-                                                            >
-                                                                "🗑"
-                                                            </button>
-                                                        </div>
-                                                        <div class="p-1.5 text-[10px] text-muted-foreground truncate">
-                                                            {if img.alt_text.is_empty() { "—".to_string() } else { img.alt_text.clone() }}
-                                                        </div>
-                                                    </div>
-                                                }
-                                            }).collect_view()}
-                                        </div>
-                                    }.into_any()
-                                }
-                            } else {
-                                view! {
-                                    <p class="text-xs text-muted-foreground italic py-2">
-                                        {if is_ru {
-                                            "Изображения можно будет добавить сразу после сохранения товара"
-                                        } else {
-                                            "Images can be added immediately after saving the product"
-                                        }}
-                                    </p>
-                                }.into_any()
-                            }
-                        }}
-
-                        // Add image form (available if editing)
-                        <Show when=move || is_editing>
-                            <div class="pt-3 border-t border-border/60 flex flex-col sm:flex-row gap-2 items-center">
-                                <input
-                                    type="text"
-                                    placeholder="https://example.com/image.jpg"
-                                    prop:value=move || new_image_url.get()
-                                    on:input=move |ev| set_new_image_url.set(event_target_value(&ev))
-                                    class="w-full sm:w-2/3 text-xs rounded-xl border border-border bg-background px-3 py-2 text-foreground font-mono outline-none focus:border-primary"
-                                />
-                                <input
-                                    type="text"
-                                    placeholder=if is_ru { "Alt описание" } else { "Alt text" }
-                                    prop:value=move || new_image_alt.get()
-                                    on:input=move |ev| set_new_image_alt.set(event_target_value(&ev))
-                                    class="w-full sm:w-1/3 text-xs rounded-xl border border-border bg-background px-3 py-2 text-foreground outline-none focus:border-primary"
-                                />
-                                <button
-                                    type="button"
-                                    class="h-9 px-3.5 rounded-xl bg-secondary text-secondary-foreground text-xs font-medium hover:bg-accent transition whitespace-nowrap"
-                                    on:click={
-                                        let on_add = on_add_image.clone();
-                                        move |_| on_add()
-                                    }
-                                >
-                                    {if is_ru { "Добавить" } else { "Add" }}
-                                </button>
-                            </div>
-                        </Show>
-                    </div>
+                    {if !is_editing {
+                        view! {
+                            <p class="text-xs text-muted-foreground italic py-2">
+                                {if is_ru { "Изображения можно будет добавить сразу после сохранения товара" } else { "Images can be added immediately after saving the product" }}
+                            </p>
+                        }.into_any()
+                    } else { ().into_any() }}
 
                     // Product Relations & Merchandising Panel
                     {
@@ -1767,7 +1954,7 @@ pub fn ProductEditorPage(
                                 locale=locale.clone()
                                 effective_form=effective_form_resource
                                 editor_state=attribute_editor_state
-                                owner_busy=Signal::derive(move || is_busy.get() || axes_locked.get() || variant_locked.get())
+                                owner_busy=Signal::derive(move || peer_write_conflict.get() || is_busy.get() || document_locked.get() || axes_locked.get() || variant_locked.get())
                                 owner_refresh_nonce=refresh_nonce
                                 on_saved=Callback::new(move |_| set_refresh_nonce.update(|n| *n += 1))
                             />

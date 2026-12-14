@@ -9,14 +9,14 @@ use futures_util::FutureExt;
 use rustok_installer::{
     DEFAULT_INSTALL_LOCK_TTL_SECS, DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_CODE,
     DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_MESSAGE, InstallApplyOptions, InstallApplyOutput,
-    InstallComposition, InstallDistributionBinding, InstallExecutor, InstallPlan,
+    InstallComposition, InstallDeploymentPort, InstallDistributionBinding, InstallExecutor, InstallPlan,
     MAX_INSTALL_LOCK_TTL_SECS, bind_instance_placement, build_install_lock_owner,
     evaluate_preflight_with_host_capabilities, is_valid_install_lock_ttl_secs,
     load_base_distribution_receipt, redact_install_plan,
 };
 use rustok_installer_persistence::{
     HTTP_INSTALL_JOB_RECOVERY_REQUIRED_MESSAGE, InstallHttpJobModel, InstallStepReceiptItem,
-    InstallerPersistenceService, SeaOrmInstallerPorts,
+    InstallerDeployment, InstallerPersistenceService, SeaOrmInstallerPorts,
 };
 use rustok_web::HttpError;
 use serde::{Deserialize, Serialize};
@@ -30,7 +30,6 @@ use uuid::Uuid;
 
 use crate::common::is_production_security_mode;
 use crate::error::{Error, Result, http_error};
-use crate::installer_deployment::distribution_deployment_available;
 use crate::installer_execution::ServerInstallExecutor;
 use crate::services::server_runtime_context::ServerRuntimeContext;
 
@@ -277,9 +276,10 @@ async fn preflight(
     require_setup_token(&headers)?;
     ensure_setup_not_completed(&ctx).await?;
     let plan = bind_host_install_plan(&ctx, plan).await?;
+    let deployment = ctx.shared_get::<InstallerDeployment>().unwrap_or_default();
     let report = evaluate_preflight_with_host_capabilities(
         &plan,
-        distribution_deployment_available(),
+        deployment.supports_distribution_deployment(),
         SeaOrmInstallerPorts::event_delivery_available(plan.topology.event_delivery),
     );
     Ok(Json(InstallPreflightResponse {
@@ -755,7 +755,9 @@ async fn apply(
 
     // Do not persist a job or bind a target release when the owner-controlled
     // rollout cannot run. The executor also enforces this as defense in depth.
-    require_installer_deployment(distribution_deployment_available())?;
+    let deployment = ctx.shared_get::<InstallerDeployment>().unwrap_or_default();
+    let deployment_available = deployment.supports_distribution_deployment();
+    require_installer_deployment(deployment_available)?;
     if !SeaOrmInstallerPorts::event_delivery_available(request.plan.topology.event_delivery) {
         return Err(bad_request_error(rustok_installer::EVENT_DELIVERY_UNAVAILABLE_MESSAGE));
     }
@@ -793,7 +795,7 @@ async fn apply(
                 "static module registry is unavailable before installer execution".to_string(),
             )
         })?;
-    let executor = ServerInstallExecutor::new(registry);
+    let executor = ServerInstallExecutor::new(registry, deployment);
 
     // All fallible preparation ends before the local reservation. The durable
     // claim and its execution are then owned by the runtime task registry, never
@@ -1334,7 +1336,9 @@ mod tests {
     async fn unavailable_rollout_is_a_stable_http_service_unavailable_error() {
         use axum::response::IntoResponse;
 
-        let error = require_installer_deployment(false).expect_err("rollout unavailable");
+        let deployment = InstallerDeployment::default();
+        let available = deployment.supports_distribution_deployment();
+        let error = require_installer_deployment(available).expect_err("rollout unavailable");
         let response = error.into_response();
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
         let body = axum::body::to_bytes(response.into_body(), 16 * 1024)

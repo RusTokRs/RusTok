@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use crate::model::{
     CreateOAuthAppInput, GraphqlUser, GraphqlUsersResponse, OAuthApp, UpdateOAuthAppInput,
-    UserAdminScope, UserDetailsSnapshot,
+    UserAdminScope, UserCreationFailure, UserDetailsSnapshot,
 };
 
 #[cfg(feature = "ssr")]
@@ -562,15 +562,34 @@ async fn user_mutation_context(
     ))
 }
 
+#[cfg(feature = "ssr")]
+fn classify_native_user_creation_failure(
+    error: rustok_auth::AuthAdminMutationError,
+) -> UserCreationFailure {
+    use rustok_auth::AuthAdminMutationError;
+    match error {
+        AuthAdminMutationError::Validation(_)
+        | AuthAdminMutationError::Conflict(_)
+        | AuthAdminMutationError::CustomFieldsValidation(_) => UserCreationFailure::InvalidInput,
+        AuthAdminMutationError::Unauthorized
+        | AuthAdminMutationError::Forbidden(_)
+        | AuthAdminMutationError::NotFound(_) => UserCreationFailure::Rejected,
+        AuthAdminMutationError::Internal(message) => {
+            tracing::error!(error = %message, "User creation outcome is unconfirmed");
+            UserCreationFailure::Unconfirmed
+        }
+    }
+}
+
 #[server(prefix = "/api/fn", endpoint = "admin/create-user")]
 pub async fn create_user_native(
     scope: UserAdminScope,
     input: crate::model::CreateUserInput,
-) -> Result<Option<GraphqlUser>, ServerFnError> {
+) -> Result<Result<GraphqlUser, UserCreationFailure>, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
         let (context, runtime) = user_mutation_context(&scope).await?;
-        runtime
+        let result = runtime
             .port()
             .create_user(
                 &context,
@@ -588,8 +607,8 @@ pub async fn create_user_native(
             )
             .await
             .map(user_from_mutation_record)
-            .map(Some)
-            .map_err(|error| server_error(error.to_string()))
+            .map_err(classify_native_user_creation_failure);
+        Ok(result)
     }
     #[cfg(not(feature = "ssr"))]
     {

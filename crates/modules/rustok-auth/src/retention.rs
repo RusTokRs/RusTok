@@ -35,6 +35,8 @@ pub struct AuthRetentionPurge {
     pub invite_consumptions: u64,
     pub invites: u64,
     pub email_change_requests: u64,
+    pub recovery_email_intents: u64,
+    pub recovery_email_cancelled: u64,
     pub oauth_tokens: u64,
     pub oauth_authorization_codes: u64,
 }
@@ -377,6 +379,59 @@ async fn delete_postgres_oauth_artifacts(
     Ok(())
 }
 
+// Recovery evidence is retained at least 30 days after all relevant
+// deadlines/outcomes. In particular, a recent operator decision is never
+// pruned by the older quarantine timestamp. Keep expiry cancellation in
+// the same owner sweep even if the delivery worker is unavailable.
+async fn retain_recovery_email_intents(
+    tx: &DatabaseTransaction,
+    now: DateTime<Utc>,
+    common_cutoff: DateTime<Utc>,
+    report: &mut AuthRetentionPurge,
+) -> Result<(), DbErr> {
+    let backend = tx.get_database_backend();
+    let now = now.timestamp();
+    let cutoff = common_cutoff.timestamp();
+    let (cancel, delete) = match backend {
+        DbBackend::Postgres => {
+            tx.execute_unprepared("LOCK TABLE auth_recovery_email_intents IN ROW EXCLUSIVE MODE NOWAIT").await?;
+            (
+                "WITH candidates AS MATERIALIZED (
+                    SELECT id FROM auth_recovery_email_intents
+                    WHERE status IN ('pending', 'retryable_refusal') AND expires_at <= $1
+                        AND (settled_at IS NULL OR settled_at <= $1)
+                    ORDER BY id FOR UPDATE NOWAIT
+                 ) UPDATE auth_recovery_email_intents i SET status = 'cancelled',
+                    settled_at = $1, next_attempt_at = NULL
+                 FROM candidates c WHERE i.id = c.id",
+                "WITH candidates AS MATERIALIZED (
+                    SELECT id FROM auth_recovery_email_intents
+                    WHERE status IN ('accepted', 'cancelled', 'terminal_refusal')
+                        AND expires_at < $1 AND settled_at < $1
+                        AND (reconciled_at IS NULL OR reconciled_at < $1)
+                    ORDER BY id FOR UPDATE NOWAIT
+                 ) DELETE FROM auth_recovery_email_intents i USING candidates c WHERE i.id = c.id",
+            )
+        }
+        DbBackend::Sqlite => (
+            "UPDATE auth_recovery_email_intents SET status = 'cancelled', settled_at = ?1, next_attempt_at = NULL
+             WHERE status IN ('pending', 'retryable_refusal') AND expires_at <= ?1
+                AND (settled_at IS NULL OR settled_at <= ?1)",
+            "DELETE FROM auth_recovery_email_intents
+             WHERE status IN ('accepted', 'cancelled', 'terminal_refusal')
+                AND expires_at < ?1 AND settled_at < ?1 AND (reconciled_at IS NULL OR reconciled_at < ?1)",
+        ),
+        _ => return Err(DbErr::Custom("Unsupported Auth recovery email retention database".into())),
+    };
+    report.recovery_email_cancelled = tx.execute_raw(Statement::from_sql_and_values(
+        backend, cancel, [now.into()],
+    )).await?.rows_affected();
+    report.recovery_email_intents = tx.execute_raw(Statement::from_sql_and_values(
+        backend, delete, [cutoff.into()],
+    )).await?.rows_affected();
+    Ok(())
+}
+
 async fn delete_artifacts(
     tx: &DatabaseTransaction,
     now: DateTime<Utc>,
@@ -410,6 +465,7 @@ async fn delete_artifacts(
     report.invite_consumptions = delete_expired_invite_receipts(tx, common_cutoff).await?;
     report.email_change_requests =
         delete_before(tx, "auth_email_change_requests", now, true).await?;
+    retain_recovery_email_intents(tx, now, common_cutoff, &mut report).await?;
 
     if backend == DbBackend::Postgres {
         delete_postgres_oauth_artifacts(tx, apps, oauth_cutoff, code_cutoff, &mut report).await?;
@@ -522,6 +578,104 @@ pub async fn purge_expired_sessions(db: &DatabaseConnection) -> Result<u64, DbEr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn recovery_email_retention_preserves_uncertainty_and_recent_operator_evidence() {
+        use sea_orm_migration::SchemaManager;
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared("PRAGMA foreign_keys = ON").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE tenants (id UUID PRIMARY KEY);
+             CREATE TABLE users (id UUID PRIMARY KEY, tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE);"
+        ).await.unwrap();
+        let manager = SchemaManager::new(&db);
+        for name in [
+            "m20261213_000001_create_auth_recovery_email_intents",
+            "m20261213_000002_guard_auth_recovery_email_attempts",
+            "m20261213_000003_reconcile_auth_recovery_email_attempts",
+            "m20261213_000004_fence_recovery_email_retention",
+        ] {
+            crate::migrations::migrations().into_iter()
+                .find(|migration| migration.name() == name).unwrap()
+                .up(&manager).await.unwrap();
+        }
+        let tenant = Uuid::new_v4();
+        let user = Uuid::new_v4();
+        let other_tenant = Uuid::new_v4();
+        let other_user = Uuid::new_v4();
+        for (t, u) in [(tenant, user), (other_tenant, other_user)] {
+            db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+                "INSERT INTO tenants (id) VALUES (?1)", [t.into()])).await.unwrap();
+            db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+                "INSERT INTO users (id, tenant_id) VALUES (?1, ?2)", [u.into(), t.into()])).await.unwrap();
+        }
+        let now = Utc::now() - Duration::seconds(5);
+        let old = now.timestamp() - 40 * 86400;
+        let recent = now.timestamp() - 86400;
+        let [old_accepted, old_reconciled, recent_reconciled, uncertain, pending, recent_accepted] =
+            std::array::from_fn::<_, 6, _>(|_| Uuid::new_v4());
+        for (id, t, u, created) in [
+            (old_accepted, other_tenant, other_user, old),
+            (old_reconciled, other_tenant, other_user, old),
+            (recent_reconciled, tenant, user, old),
+            (uncertain, tenant, user, old),
+            (pending, tenant, user, old),
+            (recent_accepted, tenant, user, recent),
+        ] {
+            db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+                "INSERT INTO auth_recovery_email_intents
+                 (id, tenant_id, user_id, purpose, recovery_revision, locale, created_at, expires_at)
+                 VALUES (?1, ?2, ?3, 'password_reset', 1, 'en', ?4, ?5)",
+                [id.into(), t.into(), u.into(), created.into(), (created + 900).into()]
+            )).await.unwrap();
+            if id == pending { continue; }
+            db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+                "UPDATE auth_recovery_email_intents SET status = 'admitted', attempt = 1,
+                 attempt_started_at = ?1 WHERE id = ?2",
+                [(created + 1).into(), id.into()]
+            )).await.unwrap();
+            let status = if id == old_accepted || id == recent_accepted { "accepted" } else { "reconciliation_required" };
+            db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+                "UPDATE auth_recovery_email_intents SET status = ?1, settled_at = ?2 WHERE id = ?3",
+                [status.into(), (created + 2).into(), id.into()]
+            )).await.unwrap();
+        }
+        for (id, reconciled) in [(old_reconciled, old + 901), (recent_reconciled, recent)] {
+            db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+                "UPDATE auth_recovery_email_intents SET status = 'accepted', reconciled_at = ?1,
+                 reconciliation_operator_id = ?2, reconciliation_evidence_id = ?3,
+                 reconciliation_decision = 'smtp_accepted' WHERE id = ?4",
+                [reconciled.into(), Uuid::new_v4().into(), Uuid::new_v4().into(), id.into()]
+            )).await.unwrap();
+        }
+        for id in [recent_reconciled, uncertain, pending, recent_accepted] {
+            assert!(db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+                "DELETE FROM auth_recovery_email_intents WHERE id = ?1", [id.into()])).await.is_err());
+        }
+        for (table, id) in [("users", user), ("tenants", tenant), ("users", other_user), ("tenants", other_tenant)] {
+            assert!(db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+                format!("DELETE FROM {table} WHERE id = ?1"), [id.into()])).await.is_err());
+        }
+        let tx = db.begin().await.unwrap();
+        let mut report = AuthRetentionPurge::default();
+        retain_recovery_email_intents(&tx, now, cutoff(now, AUTH_ARTIFACT_RETENTION_DAYS).unwrap(), &mut report).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(report.recovery_email_intents, 2);
+        assert_eq!(report.recovery_email_cancelled, 1);
+        for (id, status) in [
+            (recent_reconciled, "accepted"), (uncertain, "reconciliation_required"),
+            (pending, "cancelled"), (recent_accepted, "accepted")
+        ] {
+            let row = db.query_one_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+                "SELECT status FROM auth_recovery_email_intents WHERE id = ?1", [id.into()]
+            )).await.unwrap().unwrap();
+            assert_eq!(row.try_get::<String>("", "status").unwrap(), status);
+        }
+        db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+            "DELETE FROM tenants WHERE id = ?1", [other_tenant.into()])).await.unwrap();
+        assert!(db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+            "DELETE FROM tenants WHERE id = ?1", [tenant.into()])).await.is_err());
+    }
 
     #[test]
     fn retention_uses_earliest_observation_with_margin() {
@@ -820,6 +974,7 @@ mod tests {
              CREATE TABLE auth_invites (id INTEGER PRIMARY KEY, token_hash TEXT UNIQUE, expires_at TEXT NOT NULL);
              CREATE TABLE auth_invite_consumptions (id INTEGER PRIMARY KEY, token_hash TEXT UNIQUE, expires_at TEXT NOT NULL);
              CREATE TABLE auth_email_change_requests (id INTEGER PRIMARY KEY, expires_at TEXT NOT NULL);
+             CREATE TABLE auth_recovery_email_intents (id INTEGER PRIMARY KEY, status TEXT, expires_at BIGINT, settled_at BIGINT, reconciled_at BIGINT, next_attempt_at BIGINT);
              CREATE TABLE oauth_authorization_codes (id INTEGER PRIMARY KEY, expires_at TEXT NOT NULL);
              CREATE TABLE oauth_tokens (id INTEGER PRIMARY KEY, family_id INTEGER NOT NULL,
                 authorization_code_id INTEGER, expires_at TEXT NOT NULL);
@@ -943,6 +1098,7 @@ mod tests {
                  token_hash TEXT PRIMARY KEY, session_id UUID NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
                  rotated_at TIMESTAMPTZ);
              CREATE TABLE oauth_apps (id UUID PRIMARY KEY);
+             CREATE TABLE auth_recovery_email_intents (id UUID PRIMARY KEY, status TEXT, expires_at BIGINT, settled_at BIGINT, reconciled_at BIGINT, next_attempt_at BIGINT);
              CREATE TABLE oauth_authorization_codes (id UUID PRIMARY KEY, app_id UUID NOT NULL REFERENCES oauth_apps(id), expires_at TIMESTAMPTZ NOT NULL);
              CREATE TABLE oauth_tokens (id UUID PRIMARY KEY, app_id UUID NOT NULL REFERENCES oauth_apps(id),
                  family_id UUID NOT NULL REFERENCES oauth_tokens(id) DEFERRABLE INITIALLY DEFERRED,

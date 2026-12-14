@@ -230,6 +230,9 @@ impl JournalState for VariantMutationPhase {
                 | Self::RejectedDelete { .. }
         )
     }
+    fn is_confirmed(&self) -> bool {
+        matches!(self, Self::ConfirmedUpdate { .. } | Self::ConfirmedDelete { .. })
+    }
 
     fn valid(&self) -> bool {
         match self {

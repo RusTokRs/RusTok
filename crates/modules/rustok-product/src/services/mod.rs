@@ -1,3 +1,9 @@
+/// Exact range and scale shared by Product weights and decimal EAV storage (NUMERIC(20,6)).
+pub(crate) fn fits_catalog_decimal_storage(value: &rust_decimal::Decimal) -> bool {
+    let limit = rust_decimal::Decimal::from(100_000_000_000_000_i64);
+    *value > -limit && *value < limit && value.normalize().scale() <= 6
+}
+
 pub mod catalog;
 mod catalog_attribute_terms;
 pub mod catalog_references;

@@ -2,10 +2,10 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use rustok_modules::{
-    ModuleReconciliationPhase, ModuleStaticDistributionAgentPort,
+    ModuleCommandContext, ModuleReconciliationPhase, ModuleStaticDistributionAgentPort,
     ModuleStaticDistributionAssignmentClaimCommand,
     ModuleStaticDistributionAssignmentHeartbeatCommand, ModuleStaticDistributionAssignmentReport,
-    ModuleStaticDistributionRolloutError,
+    ModuleStaticDistributionRolloutError, ModuleStaticNativePredecessorDrainCommand,
 };
 use rustok_worker_transport::{WorkerAdmission, peer_certificate_fingerprint};
 use tonic::{Request, Response, Status};
@@ -16,7 +16,8 @@ use crate::proto::native_distribution_agent_service_server::{
 };
 use crate::proto::{
     ClaimAssignmentRequest, ClaimAssignmentResponse, HeartbeatAssignmentRequest,
-    HeartbeatAssignmentResponse, NoAssignment, ReportAssignmentRequest, ReportAssignmentResponse,
+    HeartbeatAssignmentResponse, NoAssignment, RecordPredecessorDrainRequest,
+    RecordPredecessorDrainResponse, ReportAssignmentRequest, ReportAssignmentResponse,
     claim_assignment_response,
 };
 use crate::{
@@ -73,6 +74,7 @@ impl<P, A> NativeDistributionAgentGrpcService<P, A> {
     {
         let principal = self.authenticate(&request)?;
         validate_protocol_revision(request.get_ref().protocol_revision)?;
+        deny_drain_assignment_access(&principal)?;
         if !preparation_only && !principal.can_execute {
             return Err(Status::permission_denied(
                 "native preparation identity cannot claim execution work",
@@ -107,6 +109,8 @@ struct NativePrincipal {
     node_id: String,
     agent_id: String,
     can_execute: bool,
+    can_drain: bool,
+    actor_id: Uuid,
 }
 
 fn native_principal(identity: ModuleArtifactNodeAgentIdentity) -> NativePrincipal {
@@ -115,7 +119,10 @@ fn native_principal(identity: ModuleArtifactNodeAgentIdentity) -> NativePrincipa
     // Certificate rotation keeps the lease identity for the same tuple.
     let agent_key = Uuid::new_v5(&identity.node_id, identity.agent_id.as_bytes());
     let can_execute = identity.permits_native_execution();
-    let scope = if can_execute {
+    let can_drain = identity.permits_native_drain();
+    let scope = if can_drain {
+        "native-drainer"
+    } else if can_execute {
         "native-executor"
     } else {
         "native-preparer"
@@ -124,13 +131,58 @@ fn native_principal(identity: ModuleArtifactNodeAgentIdentity) -> NativePrincipa
         node_id: identity.node_id.to_string(),
         agent_id: format!("{scope}:{agent_key}"),
         can_execute,
+        can_drain,
+        actor_id: Uuid::new_v5(&agent_key, scope.as_bytes()),
     }
+}
+
+fn deny_drain_assignment_access(principal: &NativePrincipal) -> Result<(), Status> {
+    if principal.can_drain {
+        return Err(Status::permission_denied(
+            "native drain identity cannot operate assignment leases or reports",
+        ));
+    }
+    Ok(())
+}
+
+fn drain_command(
+    request: RecordPredecessorDrainRequest,
+    principal: &NativePrincipal,
+) -> Result<ModuleStaticNativePredecessorDrainCommand, Status> {
+    if !principal.can_drain {
+        return Err(Status::permission_denied(
+            "native drain requires a configured supervisor identity",
+        ));
+    }
+    let parse = |raw: &str| {
+        Uuid::parse_str(raw)
+            .map_err(|_| Status::invalid_argument("native drain command identifier is invalid"))
+    };
+    Ok(ModuleStaticNativePredecessorDrainCommand {
+        rollout_id: parse(&request.rollout_id)?,
+        predecessor_rollout_id: parse(&request.predecessor_rollout_id)?,
+        node_id: principal.node_id.clone(),
+        expected_rollout_state_revision: request.expected_rollout_state_revision,
+        candidate_observation_revision: request.candidate_observation_revision,
+        predecessor_observation_revision: request.predecessor_observation_revision,
+        candidate_artifact_digest: request.candidate_artifact_digest,
+        predecessor_artifact_digest: request.predecessor_artifact_digest,
+        predecessor_pid: request.predecessor_pid,
+        context: ModuleCommandContext {
+            actor_id: principal.actor_id,
+            tenant_id: None,
+            trace_id: request.trace_id,
+            correlation_id: parse(&request.correlation_id)?,
+            idempotency_key: parse(&request.idempotency_key)?,
+        },
+    })
 }
 
 fn validate_report_principal(
     report: &ModuleStaticDistributionAssignmentReport,
     principal: &NativePrincipal,
 ) -> Result<(), Status> {
+    deny_drain_assignment_access(principal)?;
     if report.node_id != principal.node_id || report.agent_id != principal.agent_id {
         return Err(Status::permission_denied(
             "native assignment report principal does not match the mTLS peer",
@@ -176,6 +228,7 @@ where
         let principal = self.authenticate(&request)?;
         let request = request.into_inner();
         validate_protocol_revision(request.protocol_revision)?;
+        deny_drain_assignment_access(&principal)?;
         let claim_id = Uuid::parse_str(&request.claim_id)
             .map_err(|_| Status::invalid_argument("native claim ID must be a UUID"))?;
         // Renewal does not wait for the claim/report semaphore, so a full
@@ -216,6 +269,26 @@ where
             receipt_json: serde_json::to_vec(&receipt).map_err(|_| {
                 Status::internal("could not encode native assignment report receipt")
             })?,
+        }))
+    }
+    async fn record_predecessor_drain(
+        &self,
+        request: Request<RecordPredecessorDrainRequest>,
+    ) -> Result<Response<RecordPredecessorDrainResponse>, Status> {
+        let principal = self.authenticate(&request)?;
+        let request = request.into_inner();
+        validate_protocol_revision(request.protocol_revision)?;
+        let command = drain_command(request, &principal)?;
+        let _permit = self.admission.acquire().await?;
+        let receipt = self
+            .port
+            .record_attested_native_predecessor_drain(command)
+            .await
+            .map_err(native_owner_status)?;
+        Ok(Response::new(RecordPredecessorDrainResponse {
+            protocol_revision: NATIVE_DISTRIBUTION_AGENT_PROTOCOL_REVISION,
+            receipt_json: serde_json::to_vec(&receipt)
+                .map_err(|_| Status::internal("could not encode native drain receipt"))?,
         }))
     }
 }

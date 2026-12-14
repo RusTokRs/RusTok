@@ -35,6 +35,7 @@ import {
   type ProductWriteOutcome,
   type ProductWriteScope
 } from '../write-attempt';
+import { subscribeProductPeerWrites } from '../peer-write';
 import {
   browserProductWriteJournal,
   browserProductVariantWriteJournal,
@@ -268,6 +269,15 @@ export function ProductEditorPage({
     ? requestedLocale
     : languageSelection?.defaultLocale ?? '';
   const [isSaving, setIsSaving] = React.useState(false);
+  const peerWriteIdentity = JSON.stringify([
+    writeScope.tenantId, writeScope.actorId, isNew ? null : initialProduct?.id ?? null
+  ]);
+  const [peerWriteConflictIdentity, setPeerWriteConflictIdentity] = React.useState<string | null>(null);
+  const peerWriteConflict = peerWriteConflictIdentity === peerWriteIdentity;
+  React.useEffect(() => {
+    if (isNew || recoveryOnly || variantRecoveryOnly || !initialProduct?.id) return;
+    return subscribeProductPeerWrites(writeScope, initialProduct.id, () => setPeerWriteConflictIdentity(peerWriteIdentity));
+  }, [isNew, recoveryOnly, variantRecoveryOnly, initialProduct?.id, writeScope.tenantId, writeScope.actorId, peerWriteIdentity]);
   const writeAttempt = React.useRef<ProductWriteAttempt | null>(null);
   const variantWriteAttempt = React.useRef<ProductWriteAttempt | null>(null);
   const [variantRecoveryReady, setVariantRecoveryReady] = React.useState(false);
@@ -515,9 +525,9 @@ export function ProductEditorPage({
       );
     }
   }, [isNew, effectiveForm]);
-  const [images, setImages] = React.useState<ProductImage[]>(
-    initialProduct?.images || []
-  );
+  // Image mutations refresh the owner snapshot. Do not freeze that snapshot
+  // in local state: App Router refresh preserves the mounted component.
+  const images: ProductImage[] = initialProduct?.images ?? [];
 
   // Relations State
   const [relations, setRelations] = React.useState<ProductRelation[]>(
@@ -857,7 +867,7 @@ export function ProductEditorPage({
 
   const handleCorrectDraft = () => {
     const writer = writeAttempt.current;
-    if (!writer || writer.isBusy || isSaving || recoveryOnly) return;
+    if (!writer || writer.isBusy || isSaving || recoveryOnly || peerWriteConflict) return;
     try {
       const record = writer.restore();
       if (record?.phase !== 'settled' || record.outcome.status !== 'rejected')
@@ -1048,6 +1058,7 @@ export function ProductEditorPage({
   // Main Save Handler
   const handleSave = async () => {
     if (
+      peerWriteConflict ||
       !recoveryReady ||
       !variantRecoveryReady ||
       !!variantRecoveryError ||
@@ -1196,6 +1207,7 @@ export function ProductEditorPage({
 
   const handleStatusChange = async (newStatus: string) => {
     if (
+      peerWriteConflict ||
       !recoveryReady ||
       !variantRecoveryReady ||
       !!variantRecoveryError ||
@@ -1248,6 +1260,7 @@ export function ProductEditorPage({
 
   const handleDelete = async () => {
     if (
+      peerWriteConflict ||
       !recoveryReady ||
       !variantRecoveryReady ||
       !!variantRecoveryError ||
@@ -1293,6 +1306,7 @@ export function ProductEditorPage({
     const variantWriter = variantWriteAttempt.current;
     variantWriter?.restore();
     if (
+      peerWriteConflict ||
       !recoveryReady ||
       !variantRecoveryReady ||
       !!variantRecoveryError ||
@@ -1475,7 +1489,7 @@ export function ProductEditorPage({
             <button
               type='button'
               className='ml-3 underline'
-              disabled={isSaving || !recoveryReady}
+              disabled={isSaving || !recoveryReady || peerWriteConflict}
               onClick={handleFreshDocument}
             >
               {settledWrite.operation === 'delete' &&
@@ -1489,7 +1503,7 @@ export function ProductEditorPage({
               <button
                 type='button'
                 className='ml-3 underline'
-                disabled={isSaving || !recoveryReady}
+                disabled={isSaving || !recoveryReady || peerWriteConflict}
                 onClick={handleCorrectDraft}
               >
                 {settledWrite.operation === 'variant'
@@ -1501,6 +1515,14 @@ export function ProductEditorPage({
         </Alert>
       )}
       {/* Alerts */}
+      {peerWriteConflict && (
+        <Alert variant='destructive' role='alert'>
+          <AlertDescription>
+            This Product changed in another tab or client. New writes are blocked; reload the Product to review the current revision.
+            <button type='button' className='ml-3 underline' onClick={() => window.location.reload()}>Reload Product</button>
+          </AlertDescription>
+        </Alert>
+      )}
       {errorMessage && (
         <Alert variant='destructive' className='rounded-2xl'>
           <AlertCircle className='h-4 w-4' />
@@ -1536,6 +1558,7 @@ export function ProductEditorPage({
             isNew={isNew}
             isSaving={isSaving}
             disabled={
+              peerWriteConflict ||
               !recoveryReady ||
               !!recoveryError ||
               !variantRecoveryReady ||
@@ -1576,6 +1599,7 @@ export function ProductEditorPage({
           <fieldset
             disabled={
               isSaving ||
+              peerWriteConflict ||
               !recoveryReady ||
               !!recoveryError ||
               !variantRecoveryReady ||
@@ -1919,6 +1943,7 @@ export function ProductEditorPage({
                 {/* Media Gallery */}
                 <ProductMediaCard
                   images={images}
+                  activeLocale={activeLocale}
                   onAddImage={
                     initialProduct?.id && onAddImage
                       ? (img) =>

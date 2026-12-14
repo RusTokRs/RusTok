@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use async_trait::async_trait;
 use lettre::{
     AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
@@ -12,6 +14,18 @@ use crate::config::EmailConfig;
 use crate::error::{EmailError, Result};
 use crate::template::{EmailTemplateProvider, RenderedEmail, html_escape};
 
+// A ceiling for all SMTP exchanges, including legacy senders without a caller deadline.
+const SMTP_EXCHANGE_TIMEOUT: Duration = Duration::from_secs(30);
+
+fn smtp_tls(port: u16, parameters: TlsParameters) -> Tls {
+    if port == 587 {
+        Tls::Required(parameters)
+    } else {
+        // Keep implicit TLS on 465 and custom ports, including existing TLS test relays.
+        Tls::Wrapper(parameters)
+    }
+}
+
 /// Email to send for password reset.
 #[derive(Clone, PartialEq, Eq)]
 pub struct PasswordResetEmail {
@@ -23,7 +37,7 @@ impl std::fmt::Debug for PasswordResetEmail {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("PasswordResetEmail")
-            .field("to", &self.to)
+            .field("to", &"<redacted>")
             .field("reset_url", &"<redacted>")
             .finish()
     }
@@ -127,7 +141,6 @@ impl PasswordResetEmailSender for EmailService {
         match self {
             Self::Disabled => {
                 tracing::info!(
-                    recipient = %email.to,
                     "Password reset email provider disabled; skipping outbound send"
                 );
                 Ok(())
@@ -149,7 +162,6 @@ impl TransactionalEmailSender for EmailService {
         match self {
             Self::Disabled => {
                 tracing::info!(
-                    recipient = %to,
                     template_id,
                     "Transactional email provider disabled; skipping outbound send"
                 );
@@ -204,7 +216,7 @@ impl SmtpEmailSender {
             .build()
             .map_err(|e| EmailError::SmtpConfig(format!("Invalid SMTP relay: {e}")))?;
         let mut transport_builder = AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(host)
-            .tls(Tls::Wrapper(tls))
+            .tls(smtp_tls(config.smtp.port, tls))
             .port(config.smtp.port);
 
         if !config.smtp.username.trim().is_empty() {
@@ -224,6 +236,19 @@ impl SmtpEmailSender {
     pub fn with_provider(mut self, provider: std::sync::Arc<dyn EmailTemplateProvider>) -> Self {
         self.providers.push(provider);
         self
+    }
+
+    /// Check the configured SMTP transport without submitting a message.
+    ///
+    /// The caller supplies the bounded readiness deadline. Raw provider replies
+    /// are never returned, and a failed probe says nothing about send outcomes.
+    pub async fn check_connection(&self) -> Result<()> {
+        match self.transport.test_connection().await {
+            Ok(true) => Ok(()),
+            Ok(false) | Err(_) => Err(EmailError::SmtpConfig(
+                "SMTP connection probe failed".into(),
+            )),
+        }
     }
 
     /// Send a pre-rendered email to the given recipient.
@@ -246,7 +271,13 @@ impl SmtpEmailSender {
 
         let recipient = to
             .parse::<Mailbox>()
-            .map_err(|e| EmailError::InvalidAddress(format!("Invalid recipient: {e}")))?;
+            .map_err(|_| EmailError::InvalidAddress("Invalid recipient address".into()))?;
+
+        if rendered.subject.contains(['\r', '\n']) {
+            return Err(EmailError::Build(
+                "Email subject contains invalid control characters".into(),
+            ));
+        }
 
         let body = MultiPart::alternative()
             .singlepart(
@@ -272,9 +303,9 @@ impl SmtpEmailSender {
     }
 
     pub(crate) async fn send_message(&self, message: Message) -> Result<()> {
-        self.transport
-            .send(message)
+        tokio::time::timeout(SMTP_EXCHANGE_TIMEOUT, self.transport.send(message))
             .await
+            .map_err(|_| EmailError::Send("SMTP acceptance could not be determined".into()))?
             .map_err(|error| {
                 // lettre 0.11 returns explicit 4xx/5xx errors from connection
                 // establishment or the SMTP transaction, not from post-acceptance
@@ -323,7 +354,7 @@ impl PasswordResetEmailSender for SmtpEmailSender {
         let recipient = email
             .to
             .parse::<Mailbox>()
-            .map_err(|e| EmailError::InvalidAddress(format!("Invalid recipient: {e}")))?;
+            .map_err(|_| EmailError::InvalidAddress("Invalid recipient address".into()))?;
 
         if email.reset_url.contains('\r') || email.reset_url.contains('\n') {
             return Err(EmailError::Build(
@@ -358,12 +389,7 @@ impl PasswordResetEmailSender for SmtpEmailSender {
             .multipart(body)
             .map_err(|e| EmailError::Build(e.to_string()))?;
 
-        self.transport
-            .send(message)
-            .await
-            .map_err(|e| EmailError::Send(e.to_string()))?;
-
-        Ok(())
+        self.send_message(message).await
     }
 }
 
@@ -399,6 +425,57 @@ mod tests {
                 html: "<p>Test message</p>".into(),
             }))
         }
+    }
+
+    #[tokio::test]
+    async fn connection_probe_does_not_submit_a_message() {
+        use std::time::Duration;
+        use tokio::{
+            io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+            net::TcpListener,
+            time::timeout,
+        };
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let sender = SmtpEmailSender {
+            from: "sender@example.test".parse().unwrap(),
+            transport: AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous("127.0.0.1")
+                .port(listener.local_addr().unwrap().port())
+                .build(),
+            providers: Vec::new(),
+        };
+        timeout(Duration::from_secs(5), async {
+            let (result, ()) = tokio::join!(sender.check_connection(), async {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut peer = BufReader::new(stream);
+                peer.get_mut().write_all(b"220 test SMTP\r\n").await.unwrap();
+                let mut line = String::new();
+                peer.read_line(&mut line).await.unwrap();
+                assert!(line.starts_with("EHLO "));
+                peer.get_mut().write_all(b"250 test SMTP\r\n").await.unwrap();
+                // Some pool configurations may test the connection more than once.
+                let mut saw_noop = false;
+                loop {
+                    line.clear();
+                    if peer.read_line(&mut line).await.unwrap() == 0 {
+                        break;
+                    }
+                    match line.as_str() {
+                        "NOOP\r\n" => {
+                            saw_noop = true;
+                            peer.get_mut().write_all(b"250 ok\r\n").await.unwrap();
+                        }
+                        "QUIT\r\n" => {
+                            peer.get_mut().write_all(b"221 goodbye\r\n").await.unwrap();
+                            break;
+                        }
+                        _ => panic!("probe attempted a non-readiness SMTP command"),
+                    }
+                }
+                assert!(saw_noop);
+            });
+            result.unwrap();
+        }).await.expect("SMTP probe test deadline");
     }
 
     async fn smtp_exchange(final_reply: Option<&str>) -> (
@@ -534,6 +611,7 @@ mod tests {
         let rendered = format!("{email:?}");
 
         assert!(!rendered.contains("super-secret-reset-token"));
+        assert!(!rendered.contains("user@example.com"));
         assert!(rendered.contains("<redacted>"));
     }
 
@@ -595,6 +673,54 @@ mod tests {
     }
 
     #[test]
+    fn submission_port_requires_starttls_without_plaintext_fallback() {
+        let parameters = || TlsParameters::builder("smtp.example.test".into()).build().unwrap();
+        assert!(matches!(smtp_tls(587, parameters()), Tls::Required(_)));
+        for port in [465, 25, 1025, 2525] {
+            assert!(matches!(smtp_tls(port, parameters()), Tls::Wrapper(_)));
+        }
+    }
+
+    #[tokio::test]
+    async fn required_starttls_does_not_authenticate_on_plaintext_relay() {
+        use tokio::{
+            io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+            net::TcpListener,
+            time::timeout,
+        };
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let tls = TlsParameters::builder("localhost".into()).build().unwrap();
+        let sender = SmtpEmailSender {
+            from: "sender@example.test".parse().unwrap(),
+            transport: AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous("127.0.0.1")
+                .port(listener.local_addr().unwrap().port())
+                .tls(smtp_tls(587, tls))
+                .credentials(Credentials::new("fixture-user".into(), "fixture-secret".into()))
+                .build(),
+            providers: Vec::new(),
+        };
+        timeout(Duration::from_secs(5), async {
+            let (result, ()) = tokio::join!(sender.check_connection(), async {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut peer = BufReader::new(stream);
+                peer.get_mut().write_all(b"220 test SMTP\r\n").await.unwrap();
+                let mut line = String::new();
+                peer.read_line(&mut line).await.unwrap();
+                assert!(line.starts_with("EHLO "));
+                // Advertise authentication but not STARTTLS.
+                peer.get_mut().write_all(b"250-test SMTP\r\n250 AUTH PLAIN LOGIN\r\n").await.unwrap();
+                line.clear();
+                let received = peer.read_line(&mut line).await.unwrap();
+                if received != 0 {
+                    assert_eq!(line, "QUIT\r\n", "no plaintext authentication or mail");
+                    peer.get_mut().write_all(b"221 goodbye\r\n").await.unwrap();
+                }
+            });
+            assert!(result.is_err());
+        }).await.expect("STARTTLS refusal test deadline");
+    }
+
+    #[test]
     fn test_smtp_sender_preconditions_and_bounds() {
         // CRLF in from address
         let mut config = EmailConfig {
@@ -621,6 +747,24 @@ mod tests {
         assert!(matches!(
             SmtpEmailSender::try_new(&config, None),
             Err(EmailError::SmtpConfig(_))
+        ));
+    }
+
+    #[test]
+    fn rendered_message_rejects_multiline_subject() {
+        let config = EmailConfig {
+            enabled: true,
+            ..EmailConfig::default()
+        };
+        let sender = SmtpEmailSender::try_new(&config, None).unwrap();
+        let rendered = RenderedEmail {
+            subject: "Subject\r\nBcc: other@example.test".into(),
+            text: "Body".into(),
+            html: "<p>Body</p>".into(),
+        };
+        assert!(matches!(
+            sender.build_message("user@example.test", &rendered, None),
+            Err(EmailError::Build(_))
         ));
     }
 

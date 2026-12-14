@@ -7,14 +7,18 @@ import contextlib
 from hashlib import file_digest, sha256
 import json
 import os
+import re
 from pathlib import Path
 import secrets
 import shlex
 import shutil
 import socket
+import socketserver
+import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import tomllib
 from urllib.error import HTTPError, URLError
@@ -65,17 +69,41 @@ EXTRA_SCHEMA_ONLY_CRATES = {
 }
 
 
-def optional_graph_violations(features, env):
-    edges = run("cargo", "tree", "--locked", "-p", "rustok-server",
-                "--no-default-features", "--features", features,
-                "-e", "normal", "--prefix", "none", "--format", "{p}|{f}",
-                env=env, output=True)
+PILOT_EXCLUDED_CRATES = {
+    "alloy", "rustok-taxonomy", "rhai", "rustok-ai", "rustok-ai-alloy", "aws-sdk-secretsmanager", "aws-sdk-sso", "aws-sdk-ssooidc",
+    "azure_security_keyvault_secrets", "google-cloud-secretmanager-v1",
+    "leptos", "leptos_axum", "rustok-index-admin", "rustok-admin", "rustok-storefront",
+    "rustok-cart", "rustok-commerce", "rustok-fulfillment", "rustok-inventory", "rustok-order", "rustok-payment",
+    "rustok-blog", "rustok-comments", "rustok-content", "rustok-forms", "rustok-forum", "rustok-marketplace-allocation", "rustok-marketplace-balance", "rustok-marketplace-commission",
+    "rustok-marketplace-listing", "rustok-marketplace-payout", "rustok-marketplace-seller",
+    "rustok-customer", "rustok-region", "rustok-profiles", "rustok-social-graph", "rustok-pricing", "rustok-product", "rustok-product-bundles",
+    "rustok-mcp", "rustok-moderation", "rustok-navigation", "rustok-pages", "rustok-product-relations", "rustok-seo", "rustok-workflow",
+}
+
+
+def server_graph(features, env, target=None, *, with_depth=False):
+    args = ["cargo", "tree", "--locked", "-p", "rustok-server",
+            "--no-default-features", "--features", features,
+            "-e", "normal,build", "--prefix", "depth" if with_depth else "none", "--format", "{p}|{f}"]
+    if target:
+        args.extend(("--target", target))
+    return run(*args, env=env, output=True).splitlines()
+
+
+def selected_crates(manifest):
+    return {spec["crate"] for spec in tomllib.loads(manifest.read_text())["modules"].values()}
+
+
+def optional_graph_violations(edges, env):
     manifest = ROOT / env["RUSTOK_MODULES_MANIFEST"]
-    selected = {spec["crate"] for spec in tomllib.loads(manifest.read_text())["modules"].values()}
+    selected = selected_crates(manifest)
     violations = set()
-    for line in edges.splitlines():
+    for line in edges:
         package, _, active = line.partition("|")
         crate = package.split(" ", 1)[0]
+        if crate in PILOT_EXCLUDED_CRATES or (
+                crate in {"rustok-media", "rustok-accounting"} and crate not in selected):
+            violations.add(f"{crate}: outside the two pilot server compositions")
         active = active.removesuffix(" (*)")
         active_features = set(filter(None, active.split(",")))
         _, _, path = package.partition(" (")
@@ -115,6 +143,112 @@ def binary_name(profile):
     return profile + (".exe" if os.name == "nt" else "")
 
 
+def pilot_selections(env):
+    selections = []
+    for name, manifest in MANIFESTS.items():
+        env = dict(env, RUSTOK_MODULES_MANIFEST=str(ROOT / manifest))
+        features = run("cargo", "run", "--locked", "--quiet", "-p", "rustok-manifest",
+                       "--bin", "rustok-release-composition", "--", "server", manifest,
+                       "apps/server/Cargo.toml", env=env, output=True).strip()
+        expected = CORE_FEATURES
+        if name == "digital_case":
+            expected = expected | {"mod-accounting", "mod-digital_key", "mod-flex", "mod-media", "mod-digiseller_connector"}
+        require(set(features.split(",")) == expected, f"{name}: unexpected pilot feature set: {features}")
+        selections.append((name, features, env))
+    return selections
+
+
+def graph_paths(lines):
+    """Keep direct callers even when Cargo abbreviates a repeated subtree."""
+    edges = []
+    parents = {}
+    stack = []
+    for line in lines:
+        match = re.fullmatch(r"(\d+)(.+)", line)
+        if match is None:
+            continue
+        depth = int(match[1])
+        edge = match[2]
+        crate = edge.split(" ", 1)[0]
+        del stack[depth:]
+        require(len(stack) == depth, f"unexpected Cargo graph depth: {line}")
+        if stack:
+            parents.setdefault(crate, set()).add(stack[-1])
+        stack.append(crate)
+        edges.append(edge)
+    require(bool(edges), "Cargo dependency graph is empty")
+    return edges, parents
+
+
+def graph_package_id(edge):
+    # Retain version, but not machine-specific path or active features.
+    return edge.partition("|")[0].partition(" (")[0]
+
+
+def pilot_package_comparison(core, digital_case):
+    core, digital_case = set(core), set(digital_case)
+    core_only = sorted(core - digital_case)
+    digital_case_only = sorted(digital_case - core)
+    violations = []
+    if not core < digital_case:
+        violations.append("Core must be a strict subset of Digital Case in the Cargo graph")
+    return {"core_only": core_only, "digital_case_only": digital_case_only, "violations": violations}
+
+
+def dependency_audit(target):
+    profiles = {}
+    for name, features, env in pilot_selections(os.environ):
+        edges, parents = graph_paths(server_graph(features, env, target, with_depth=True))
+        packages = {}
+        for edge in edges:
+            active = edge.partition("|")[2]
+            # Keep each resolved host or target feature set.
+            package = graph_package_id(edge)
+            packages.setdefault(package, set()).add(active.removesuffix(" (*)"))
+        selected = selected_crates(ROOT / env["RUSTOK_MODULES_MANIFEST"])
+        historical_schema_packages = sorted(
+            package for package, variants in packages.items()
+            if (crate := package.split(" ", 1)[0]) not in selected
+            and (crate.endswith("-migrations") or variants == {"migrations"})
+        )
+        profiles[name] = {
+            "package_count": len(packages),
+            "manifest_module_count": len(selected),
+            "packages": {package: sorted(variants) for package, variants in packages.items()},
+            "historical_schema_packages": historical_schema_packages,
+            "historical_schema_required_by": {
+                package: sorted(parents.get(package.split(" ", 1)[0], ()))
+                for package in historical_schema_packages
+            },
+            "violations": optional_graph_violations(edges, env),
+        }
+    adapter_profiles = (
+        ("rustok-events-module", "profile-read,outbox-worker", False),
+        ("rustok-events-module", "profile-control", True),
+        ("rustok-iggy-connector", "migrations", False),
+        ("rustok-iggy-connector", "iggy,migrations", True),
+    )
+    adapters = []
+    for package, features, expects_sdk in adapter_profiles:
+        graph = run("cargo", "tree", "--locked", "--target", target, "-p", package,
+                    "--no-default-features", "--features", features,
+                    "-e", "normal,build", "--prefix", "none", "--format", "{p}", output=True)
+        packages = {line.partition(" (")[0] for line in graph.splitlines() if " v" in line}
+        has_sdk = any(item.startswith("iggy v") for item in packages)
+        adapters.append({
+            "package": package, "features": features, "package_count": len(packages),
+            "iggy_sdk": has_sdk,
+            "violations": [] if has_sdk == expects_sdk else [
+                "expected the Iggy SDK" if expects_sdk else "unexpected Iggy SDK"
+            ],
+        })
+    comparison = pilot_package_comparison(profiles["core"]["packages"],
+                                          profiles["digital_case"]["packages"])
+    print(json.dumps({"target": target, "profiles": profiles, "comparison": comparison,
+                      "events_adapters": adapters}, indent=2, sort_keys=True))
+    return int(any(entry["violations"] for entry in [*profiles.values(), comparison, *adapters]))
+
+
 def build_servers(destination):
     env = os.environ.copy()
     # Use the same target directory for all profiles; copy each linked binary.
@@ -122,21 +256,17 @@ def build_servers(destination):
     env.update(CARGO_TARGET_DIR=str(target))
     env.setdefault("CARGO_BUILD_JOBS", "2")
     revision = run("git", "rev-parse", "HEAD", output=True).strip()
-    selections = []
-    violations = []
-    for name, manifest in MANIFESTS.items():
-        require(run("git", "rev-parse", "HEAD", output=True).strip() == revision,
-                "checkout changed while building the pilot profiles")
-        env["RUSTOK_MODULES_MANIFEST"] = str(ROOT / manifest)
-        features = run("cargo", "run", "--locked", "--quiet", "-p", "rustok-manifest",
-                       "--bin", "rustok-release-composition", "--", "server", manifest,
-                       "apps/server/Cargo.toml", env=env, output=True).strip()
-        expected = CORE_FEATURES
-        if name == "digital_case":
-            expected = expected | {"mod-accounting", "mod-digital_key", "mod-media", "mod-digiseller_connector"}
-        require(set(features.split(",")) == expected, f"{name}: unexpected pilot feature set: {features}")
-        violations.extend(f"[{name}] {edge}" for edge in optional_graph_violations(features, env))
-        selections.append((name, features, env.copy()))
+    selections = pilot_selections(env)
+    graphs = {name: server_graph(features, build_env)
+              for name, features, build_env in selections}
+    violations = [
+        f"[{name}] {violation}"
+        for name, _, build_env in selections
+        for violation in optional_graph_violations(graphs[name], build_env)
+    ]
+    comparison = pilot_package_comparison(map(graph_package_id, graphs["core"]),
+                                          map(graph_package_id, graphs["digital_case"]))
+    violations.extend(comparison["violations"])
 
     require(not violations, "Unexpected optional dependencies before build:\n" + "\n".join(violations))
     for name, features, build_env in selections:
@@ -267,13 +397,17 @@ def candidate_preflight(base, process, binary, status=200):
 
 
 @contextlib.contextmanager
-def host(binary, env, work, name, *, exact=False, candidate_status=None):
+def host(binary, env, work, name, *, exact=False, candidate_status=None, managed=False):
     port = free_port()
     base = f"http://127.0.0.1:{port}"
     log = work / f"{name}.log"
     with log.open("w") as stream:
         args = [binary] if candidate_status is None else [binary, "native-candidate", str(port)]
+        require(not managed or candidate_status is None, "managed serving and candidate modes are distinct")
+        if managed:
+            args.append("native-managed")
         process = subprocess.Popen(args, cwd=work, env={**env, "RUSTOK_PORT": str(port)},
+                                   stdin=subprocess.PIPE if managed else None,
                                    stdout=stream, stderr=subprocess.STDOUT)
         try:
             deadline = time.monotonic() + 180
@@ -297,6 +431,8 @@ def host(binary, env, work, name, *, exact=False, candidate_status=None):
             print("\n".join(log.read_text().splitlines()[-30:]), file=sys.stderr)
             raise
         finally:
+            if process.stdin is not None:
+                process.stdin.close()
             if process.poll() is None:
                 process.terminate()
                 try:
@@ -327,20 +463,20 @@ def registry(base, token, expected):
     http(base, "/admin/", status=404)
 
 
-def toggle_supplier(base, token, enabled):
+def toggle_module(base, token, slug, enabled):
     modules = graphql(
         base, token, "{ moduleRegistry(limit: 100) { moduleSlug lifecycleRevision } }",
     )["moduleRegistry"]
     revision = next(row["lifecycleRevision"] for row in modules
-                    if row["moduleSlug"] == "digiseller_connector")
+                    if row["moduleSlug"] == slug)
     result = graphql(
         base, token,
-        "mutation PilotToggle($enabled: Boolean!, $revision: Int!, $key: UUID!) {"
-        " toggleModule(moduleSlug: \"digiseller_connector\", enabled: $enabled,"
+        "mutation PilotToggle($slug: String!, $enabled: Boolean!, $revision: Int!, $key: UUID!) {"
+        " toggleModule(moduleSlug: $slug, enabled: $enabled,"
         " expectedRevision: $revision, idempotencyKey: $key) { enabled } }",
-        {"enabled": enabled, "revision": revision, "key": str(uuid4())},
+        {"slug": slug, "enabled": enabled, "revision": revision, "key": str(uuid4())},
     )["toggleModule"]
-    require(result["enabled"] == enabled, "connector module change did not take effect")
+    require(result["enabled"] == enabled, f"{slug} module change did not take effect")
 
 
 def create_bridge(base, token):
@@ -364,6 +500,15 @@ def exercise_keys(base, token, bridge, supplier_check=None):
          headers={"Idempotency-Key": "pilot-issue-rule"},
          payload={"document_type": "digital_key", "operation_type": "issue",
                   "debit_account_code": "pilot-expense", "credit_account_code": "pilot-stock"})
+    workspace = "/api/digital-keys/workspace"
+    access = http(base, workspace, token=token)
+    require(all(access.get(key) for key in ("can_read_journal", "can_post", "can_read_fields",
+                                            "can_create_fields", "can_edit_fields")), "missing operator access")
+    toggle_module(base, token, "accounting", False)
+    masked = http(base, workspace, token=token)
+    require(masked["can_receive"] and masked["can_decide"] and
+            not any(masked[key] for key in ("can_read_journal", "can_post", "can_read_fields",
+                                             "can_create_fields", "can_edit_fields")), "Accounting still available")
     batch_id = str(uuid4())
     query = urlencode({"id": batch_id, "format": "csv", "source": "pilot", "pool": POOL,
                        "location": "pilot", "currency": "USD", "unit_cost": "2.50"})
@@ -386,7 +531,16 @@ def exercise_keys(base, token, bridge, supplier_check=None):
     invoice = http(base, f"/api/digital-keys/invoices/{receipt}", token=token)
     require(sum(row["quantity"] for row in invoice["allocations"]) == 1, "expected one issued key")
     path = f"/api/digital-keys/accounting/issue/{receipt}"
+    http(base, path, token=token, raw=b"", status=403)
+    toggle_module(base, token, "accounting", True)
+    require(http(base, workspace, token=token) == access, "Accounting access did not recover")
     journal = http(base, path, token=token, raw=b"")["id"]
+    toggle_module(base, token, "flex", False)
+    limited = http(base, workspace, token=token)
+    require(limited["can_read_journal"] and limited["can_post"] and not limited["can_read_fields"],
+            "Flex toggle affected the wrong controls")
+    toggle_module(base, token, "flex", True)
+    require(http(base, workspace, token=token) == access, "Flex access did not recover")
     require(http(base, path, token=token, raw=b"")["id"] == journal, "posting replay changed journal ID")
     rows = http(base, "/api/accounting/journal?" + urlencode({"document_id": receipt}),
                 token=token)["entries"]
@@ -428,11 +582,188 @@ def pilot_environment(work, config, jwt, password):
     return env
 
 
-def core_readiness(binary, work, db, config, jwt, pg_bin):
+def check_scoped_schema(pg_bin, work, db, profile, *, database=None):
+    excluded = (
+        "ai", "alloy", "blog", "comments", "content", "customer", "forms", "forum", "region",
+        "cart", "commerce", "fulfillment", "inventory", "order", "payment", "marketplace_allocation", "marketplace_balance", "marketplace_commission",
+        "marketplace_listing", "marketplace_payout", "marketplace_seller",
+        "mcp", "moderation", "navigation", "pages", "pricing", "product", "product_bundles", "product_relations", "profiles", "seo", "social_graph", "taxonomy", "workflow",
+    )
+    require(profile in MANIFESTS, f"unknown schema profile {profile}")
+    expectation = "NULL" if profile == "core" else "NOT NULL"
+    if profile == "core":
+        excluded += ("accounting", "media")
+    digest = sha256(",".join(sorted(excluded)).encode("ascii")).hexdigest()
+    binding = f"m20250101_000000_bind_standard_scope_{digest}"
+    observed = pilot_sql(pg_bin, work, db, database or profile, f"""
+        SELECT to_regclass('public.media_assets') IS {expectation}
+           AND to_regclass('public.accounting_journal_transactions') IS {expectation}
+           AND to_regclass('public.carts') IS NULL
+           AND to_regclass('public.checkout_operations') IS NULL
+           AND to_regclass('public.customers') IS NULL
+           AND to_regclass('public.regions') IS NULL
+           AND to_regclass('public.region_translations') IS NULL
+           AND to_regclass('public.profiles') IS NULL
+           AND to_regclass('public.profile_translations') IS NULL
+           AND to_regclass('public.social_graph_relations') IS NULL
+           AND to_regclass('public.social_graph_index_source_completions') IS NULL
+           AND to_regclass('public.fulfillments') IS NULL
+           AND to_regclass('public.inventory_items') IS NULL
+           AND to_regclass('public.orders') IS NULL
+           AND to_regclass('public.order_field_definitions') IS NULL
+           AND to_regclass('public.payment_collections') IS NULL
+           AND to_regclass('public.nodes') IS NULL
+           AND to_regclass('public.scripts') IS NULL
+           AND to_regclass('public.script_executions') IS NULL
+           AND to_regclass('public.taxonomy_terms') IS NULL
+           AND to_regclass('public.node_translations') IS NULL
+           AND to_regtype('public.content_status_enum') IS NULL
+           AND to_regclass('public.ai_provider_profiles') IS NULL
+           AND to_regclass('public.ai_chat_sessions') IS NULL
+           AND to_regclass('public.ai_structured_executions') IS NULL
+           AND to_regclass('public.blog_posts') IS NULL
+           AND to_regclass('public.blog_post_routes') IS NULL
+           AND to_regclass('public.blog_comments_tcp_delegation_schedule_state') IS NULL
+           AND to_regclass('public.form_submissions') IS NULL
+           AND to_regclass('public.forum_topics') IS NULL
+           AND to_regclass('public.forum_replies') IS NULL
+           AND to_regclass('public.topic_field_definitions') IS NULL
+           AND to_regclass('public.comments') IS NULL
+           AND to_regclass('public.comment_threads') IS NULL
+           AND to_regclass('public.marketplace_sellers') IS NULL
+           AND to_regclass('public.marketplace_listings') IS NULL
+           AND to_regclass('public.marketplace_payouts') IS NULL
+           AND to_regclass('public.marketplace_order_allocations') IS NULL
+           AND to_regclass('public.marketplace_commission_assessments') IS NULL
+           AND to_regclass('public.marketplace_ledger_entries') IS NULL
+           AND to_regclass('public.mcp_clients') IS NULL
+           AND to_regclass('public.pages') IS NULL
+           AND to_regclass('public.page_translations') IS NULL
+           AND to_regclass('public.page_templates') IS NULL
+           AND to_regclass('public.seo_redirects') IS NULL
+           AND to_regclass('public.seo_sitemap_jobs') IS NULL
+           AND to_regclass('public.moderation_cases') IS NULL
+           AND to_regclass('public.moderation_application_operations') IS NULL
+           AND to_regclass('public.workflows') IS NULL
+           AND to_regclass('public.products') IS NULL
+           AND to_regclass('public.prices') IS NULL
+           AND to_regclass('public.product_bundle_items') IS NULL
+           AND to_regclass('public.product_field_definitions') IS NULL
+           AND to_regclass('public.product_relations') IS NULL
+           AND to_regclass('public.menus') IS NULL
+           AND to_regclass('public.menu_items') IS NULL
+           AND NOT EXISTS (
+               SELECT 1 FROM public.seaql_migrations
+               WHERE version = 'm20260722_000001_create_navigation_tables'
+           )
+           AND EXISTS (
+               SELECT 1 FROM public.seaql_migrations
+               WHERE version = '{binding}'
+           );
+    """)
+    require(observed == "t", f"{profile}: expected the scoped journal and no tables for excluded owners")
+    print(f"[{profile}] scoped journal bound; no tables for {', '.join(excluded)}", flush=True)
+
+
+@contextlib.contextmanager
+def smtp_readiness_fixture(work):
+    """Loopback TLS handshake/NOOP only; this fixture cannot deliver mail."""
+    key = work / "smtp-key.pem"
+    certificate = work / "smtp-server.pem"
+    ca = work / "smtp-ca.pem"
+    ca_key = work / "smtp-ca-key.pem"
+    csr = work / "smtp-server.csr"
+    extensions = work / "smtp-server.ext"
+    extensions.write_text("basicConstraints=CA:FALSE\nsubjectAltName=DNS:localhost\n"
+                          "extendedKeyUsage=serverAuth\nkeyUsage=critical,digitalSignature\n"
+                          "authorityKeyIdentifier=keyid:always\nsubjectKeyIdentifier=hash\n")
+
+    def openssl(*args):
+        subprocess.run(["openssl", *args], check=True, env=fixture_environment(),
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    openssl("req", "-new", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+            "-subj", "/CN=RusTok Disposable SMTP CA", "-addext", "basicConstraints=critical,CA:TRUE",
+            "-addext", "keyUsage=critical,keyCertSign,cRLSign",
+            "-addext", "subjectKeyIdentifier=hash", "-keyout", ca_key, "-out", ca)
+    openssl("req", "-new", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=localhost",
+            "-keyout", key, "-out", csr)
+    openssl("x509", "-req", "-days", "1", "-in", csr, "-CA", ca, "-CAkey", ca_key,
+            "-set_serial", "2", "-extfile", extensions, "-out", certificate)
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(certificate, key)
+    enabled = threading.Event()
+    enabled.set()
+
+    class ProbeHandler(socketserver.StreamRequestHandler):
+        def handle(self):
+            self.request.settimeout(3)
+            self.wfile.write(b"220 core-pilot.local SMTP\r\n")
+            for _ in range(12):
+                line = self.rfile.readline(1024)
+                if not line:
+                    return
+                parts = line.split(maxsplit=1)
+                if not parts:
+                    return
+                command = parts[0].upper()
+                if not enabled.is_set():
+                    self.wfile.write(b"421 fixture unavailable\r\n")
+                    return
+                if command in (b"EHLO", b"HELO", b"NOOP"):
+                    self.wfile.write(b"250 core-pilot.local\r\n")
+                elif command == b"QUIT":
+                    self.wfile.write(b"221 closing\r\n")
+                    return
+                else:
+                    self.wfile.write(b"502 probe-only fixture\r\n")
+
+    class ProbeServer(socketserver.ThreadingTCPServer):
+        daemon_threads = True
+
+    with ProbeServer(("127.0.0.1", 0), ProbeHandler) as server:
+        server.socket = tls.wrap_socket(server.socket, server_side=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield server.server_address[1], ca.read_text(), enabled
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+
+
+def wait_exact_core_ok(base, process, snapshot, operator):
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        public = exact_readiness(base, process, snapshot)
+        if public["status"] == "ok":
+            return public
+        time.sleep(0.25)
+    details = exact_readiness(base, process, snapshot, headers=operator)
+    failed = sorted(f"{check['name']}={check['status']}" for check in
+                    details.get("checks", []) + details.get("modules", [])
+                    if check["status"] != "ok")
+    raise RuntimeError(f"exact Core did not report ok ({', '.join(failed)})")
+
+
+def core_readiness(binary, work, db, config, jwt, pg_bin, smtp_port, smtp_ca, smtp_enabled,
+                   lease_test=None, tls_fixture=None):
     require(sys.platform == "linux", "exact process validation requires Linux /proc")
     password = "Pilot-Aa1!" + secrets.token_hex(16)
     env = pilot_environment(work, config, jwt, password)
     env.update(DATABASE_URL=f"{db}/core", RUSTOK_MODULES_MANIFEST=str(ROOT / MANIFESTS["core"]))
+    # Exercise a real configured Email backend instead of changing the meaning
+    # of a disabled or unreachable SMTP backend in readiness.
+    cfg = config / "browser-smoke.yaml"
+    value = cfg.read_text()
+    email = "    email:\n      enabled: false\n      provider: none"
+    require(value.count(email) == 1, "browser-smoke Email configuration changed")
+    cfg.write_text(value.replace(email,
+        "    email:\n      enabled: true\n      provider: smtp\n"
+        "      from: readiness@pilot.example.invalid\n"
+        "      reset_base_url: https://pilot.example.invalid/reset\n"
+        "      smtp:\n        host: localhost\n"
+        f"        port: {smtp_port}\n        ca_pem: {json.dumps(smtp_ca)}"))
     host_token = secrets.token_hex(32)
     observability_token = secrets.token_hex(32)
     env["RUSTOK_HOST_AUTHORITY_CREDENTIALS"] = json.dumps([{
@@ -453,8 +784,9 @@ def core_readiness(binary, work, db, config, jwt, pg_bin):
     snapshot.chmod(0o500)
     require(binary_digest(snapshot) == digest, "Core changed while taking a private copy")
 
-    with host(snapshot, env, work, "core-readiness", exact=True) as (base, process):
-        public = exact_readiness(base, process, snapshot)
+    with host(snapshot, env, work, "core-readiness", exact=True, managed=True) as (base, process):
+        check_scoped_schema(pg_bin, work, db, "core")
+        public = wait_exact_core_ok(base, process, snapshot, operator)
         require(set(public) == {"status"}, "public readiness leaked diagnostic data")
         details = exact_readiness(base, process, snapshot, headers=operator)
         state = details["status"]
@@ -479,13 +811,40 @@ def core_readiness(binary, work, db, config, jwt, pg_bin):
             else:
                 raise RuntimeError("an unrelated listener was accepted")
         verify_candidate(snapshot, env, work, db, pg_bin, base, password)
+        process.stdin.close()
+        require(process.wait(timeout=30) == 0,
+                "managed Core did not exit cleanly after its parent closed stdin")
+        print("[core] managed predecessor drained and exited before restart", flush=True)
     require(process.poll() is not None, "the first Core process was not reaped")
     print(f"[core] exact binary ready ({state}), login and foreign-listener rejection passed", flush=True)
+
+    if lease_test:
+        # The real owner test must install into a second clean target with
+        # the installer schema ports, not reuse the warm-up Core's database.
+        for database in ("managed_core", "managed_wrong"):
+            run(str(pg_bin / "createdb"), "-h", work, "-p", str(urlsplit(db).port),
+                "-U", "pilot", "-w", database, env=fixture_environment())
+        fixture = work / "managed-environment.json"
+        names = ("RUSTOK_ENV", "RUSTOK_CONFIG_DIR", "RUSTOK_JWT_KEYRING_FILE",
+                 "JWT_ISSUER", "RUSTOK_MODULES_MANIFEST")
+        managed_env = {name: env[name] for name in names}
+        managed_env["DATABASE_URL"] = f"{db}/managed_core"
+        fixture.write_text(json.dumps(managed_env))
+        fixture.chmod(0o600)
+        test_env = fixture_environment()
+        test_env.update(
+            RUSTOK_NATIVE_AGENT_TEST_TLS_DIR=str(tls_fixture),
+            RUSTOK_NATIVE_SERVING_TEST_ENV_FILE=str(fixture),
+            RUSTOK_NATIVE_STARTUP_PROBE_TEST_BINARY=str(binary),
+        )
+        run(lease_test, "postgres_owner_assignment_launches_real_managed_core",
+            "--ignored", "--exact", env=test_env)
+        check_scoped_schema(pg_bin, work, db, "core", database="managed_core")
 
     # This is the already-initialized database, so restart must not require DDL.
     env["DATABASE_AUTO_MIGRATE"] = "false"
     with host(snapshot, env, work, "core-readiness-restart", exact=True) as (base, process):
-        state = exact_readiness(base, process, snapshot)["status"]
+        state = wait_exact_core_ok(base, process, snapshot, operator)["status"]
         print(f"[core] exact restart ready ({state}) without auto-migration", flush=True)
         stop_postgres(pg_bin, work)
         deadline = time.monotonic() + 30
@@ -511,25 +870,33 @@ def core_readiness(binary, work, db, config, jwt, pg_bin):
 
     start_postgres(pg_bin, work, urlsplit(db).port)
     with host(snapshot, env, work, "core-readiness-recovered", exact=True) as (base, process):
-        state = exact_readiness(base, process, snapshot)["status"]
+        state = wait_exact_core_ok(base, process, snapshot, operator)["status"]
         require(login(base, password), "recovered Core login did not return an access token")
         print(f"[core] exact new process ready ({state}) after PostgreSQL recovery", flush=True)
+        smtp_enabled.clear()
+        failed = exact_readiness(base, process, snapshot, headers=operator)
+        email = next(check for check in failed["checks"] if check["name"] == "email_backend")
+        require(failed["status"] == "degraded" and email["status"] == "degraded",
+                "an unavailable configured SMTP backend was counted as ready")
+        print("[core] failed real SMTP check stays degraded", flush=True)
     require(process.poll() is not None, "the recovered Core process was not reaped")
     require(binary_digest(snapshot) == digest, "the verified copy changed during the test")
     print(f"PASS: exact Core sha256:{digest}, restart, and fail-closed recovery")
 
 
-def verify_candidate(binary, env, work, db, pg_bin, predecessor, password):
-    port = urlsplit(db).port
+def pilot_sql(pg_bin, work, db, database, statement):
+    result = subprocess.run(
+        [pg_bin / "psql", "-X", "-w", "-h", work, "-p", str(urlsplit(db).port), "-U", "pilot",
+         "-d", database, "-At", "-v", "ON_ERROR_STOP=1"],
+        input=statement, text=True, stdout=subprocess.PIPE, timeout=10,
+        env=fixture_environment(), check=True,
+    )
+    return result.stdout.strip()
 
+
+def verify_candidate(binary, env, work, db, pg_bin, predecessor, password):
     def sql(database, statement):
-        result = subprocess.run(
-            [pg_bin / "psql", "-X", "-w", "-h", work, "-p", str(port), "-U", "pilot",
-             "-d", database, "-At", "-v", "ON_ERROR_STOP=1"],
-            input=statement, text=True, stdout=subprocess.PIPE,
-            env=fixture_environment(), check=True,
-        )
-        return result.stdout.strip()
+        return pilot_sql(pg_bin, work, db, database, statement)
 
     candidate = {**env, "DATABASE_AUTO_MIGRATE": "false", "RUSTOK_BINDING": "0.0.0.0"}
     rejected = subprocess.run(
@@ -559,6 +926,7 @@ def verify_candidate(binary, env, work, db, pg_bin, predecessor, password):
            AND NOT has_table_privilege('candidate_reader', 'public.users', 'UPDATE')
            AND NOT has_schema_privilege('candidate_reader', 'public', 'CREATE');
     """) == "t", "candidate role has write privileges")
+    port = urlsplit(db).port
     candidate["DATABASE_URL"] = f"postgres://candidate_reader:{secret}@127.0.0.1:{port}/core"
     with host(binary, candidate, work, "candidate-readonly", candidate_status=200) as (base, process):
         for path in ("/health/ready", "/health/live", "/admin/", "/metrics"):
@@ -584,7 +952,36 @@ def verify_candidate(binary, env, work, db, pg_bin, predecessor, password):
           flush=True)
 
 
-def pilot(bins, work, db, config, jwt):
+def check_headless_index_snapshot(base, token):
+    """Keep the native Index wire contract independent of embedded UI."""
+    path = "/api/fn/index/bootstrap"
+    snapshot = http(base, path, token=token, payload={}, headers={"Accept": "application/json"})
+    require(isinstance(snapshot, dict), "headless Index bootstrap did not return JSON")
+    require(snapshot.get("tenant", {}).get("slug") == TENANT, "Index snapshot returned another tenant")
+    require(snapshot.get("module", {}).get("slug") == "index", "Index snapshot lost module identity")
+    require(snapshot.get("storage", {}).get("backend") == "PostgreSQL",
+            "Index snapshot lost the PostgreSQL storage contract")
+    require(isinstance(snapshot.get("schemas"), list) and isinstance(snapshot.get("operations"), dict),
+            "Index snapshot lost schemas or operations")
+    # This check intentionally does not pin Leptos's error serialization or
+    # exact status for denied requests. A neutral transport may improve it.
+    request = Request(
+        base + path,
+        data=b"{}",
+        headers={"x-tenant-slug": TENANT, "Content-Type": "application/json", "Accept": "application/json"},
+    )
+    try:
+        with OPENER.open(request, timeout=8):
+            raise RuntimeError("headless Index bootstrap allowed an anonymous request")
+    except HTTPError as error:
+        with error:
+            require(400 <= error.code < 600 and error.code not in (404, 405),
+                    f"headless Index did not enforce anonymous admission: HTTP {error.code}")
+            require(b'"operations"' not in error.read(4096),
+                    "denied Index request exposed the diagnostics snapshot")
+
+
+def pilot(bins, work, db, config, jwt, pg_bin):
     password = "Pilot-Aa1!" + secrets.token_hex(16)
     env = pilot_environment(work, config, jwt, password)
     for name, filename in MANIFESTS.items():
@@ -595,7 +992,7 @@ def pilot(bins, work, db, config, jwt):
         required = {"modules", "auth", "rbac", "tenant", "cache", "channel", "email",
                     "index", "search", "outbox", "events", "iggy_connector", "translation"}
         selected = required if name == "core" else required | {
-            "digital_key", "accounting", "media", "digiseller_connector",
+            "digital_key", "accounting", "flex", "media", "digiseller_connector",
         }
         require(expected == selected, f"{name}: unexpected pilot manifest membership")
         require({slug for slug, spec in modules.items() if spec.get("required")} == required,
@@ -610,8 +1007,16 @@ def pilot(bins, work, db, config, jwt):
             profile_env.update(PILOT_ENCRYPTION=secrets.token_hex(32), PILOT_FINGERPRINT=secrets.token_hex(32))
         print(f"[{name}] migration, startup, login and registry", flush=True)
         with host(bins / name, profile_env, work, name) as (base, _process):
+            check_scoped_schema(pg_bin, work, db, name)
+            login_event_count = "SELECT count(*) FROM public.sys_events WHERE event_type = 'user.logged_in'"
+            before = int(pilot_sql(pg_bin, work, db, name, login_event_count))
             token = login(base, password)
+            after = int(pilot_sql(pg_bin, work, db, name, login_event_count))
+            require(after == before + 1, f"{name}: login did not commit exactly one SQL Outbox event")
+            print(f"[{name}] login committed one Outbox event without an Iggy broker", flush=True)
             registry(base, token, expected)
+            check_headless_index_snapshot(base, token)
+            print(f"[{name}] headless Index diagnostics preserved tenant and authentication", flush=True)
             http(base, "/supplier/stock", payload={}, status=404)
             if name == "digital_case":
                 bridge = create_bridge(base, token)
@@ -647,9 +1052,9 @@ def pilot(bins, work, db, config, jwt):
                 reply = http(base, "/supplier/stock", payload=request)
                 require(reply == {"product_id": "pilot", "count": 1},
                         "native DigiSeller stock did not use the bound Digital Keys pool")
-                toggle_supplier(base, token, False)
+                toggle_module(base, token, "digiseller_connector", False)
                 http(base, "/supplier/stock", payload=request, status=404)
-                toggle_supplier(base, token, True)
+                toggle_module(base, token, "digiseller_connector", True)
                 require(http(base, "/supplier/stock", payload=request) == reply,
                         "native supplier did not recover after re-enabling it")
 
@@ -662,13 +1067,26 @@ def main():
     parser.add_argument("--pg-bin", type=Path, default=None)
     parser.add_argument("--pg-share", type=Path, help="PostgreSQL share directory for relocated binaries")
     binaries = parser.add_mutually_exclusive_group()
+    binaries.add_argument("--dependency-audit", metavar="TARGET",
+                          help="report both Cargo graphs as JSON without building either server")
     binaries.add_argument("--build-only", type=Path,
                           help="link both native profiles to a new directory; do not start PostgreSQL")
     binaries.add_argument("--binaries", type=Path, help="reuse previously built 'core' and 'digital_case' binaries")
     binaries.add_argument("--save-binaries", type=Path, help="save built binaries to a new directory for a repeat run")
     binaries.add_argument("--core-readiness-binary", type=Path,
                           help="verify an existing Core binary, isolated candidate and PostgreSQL failure")
+    parser.add_argument("--managed-lease-test", type=Path,
+                        help="run a compiled native-agent lease test after the Core fixture is drained")
+    parser.add_argument("--native-tls-fixture", type=Path,
+                        help="disposable certificate fixture for --managed-lease-test")
     args = parser.parse_args()
+    if args.managed_lease_test or args.native_tls_fixture:
+        if not (args.core_readiness_binary and args.managed_lease_test and args.native_tls_fixture):
+            parser.error("managed lease verification requires Core binary, test binary and TLS fixture")
+    if args.dependency_audit:
+        if args.pg_bin or args.pg_share:
+            parser.error("PostgreSQL options do not apply to --dependency-audit")
+        sys.exit(dependency_audit(args.dependency_audit))
     if args.build_only:
         if args.pg_bin or args.pg_share:
             parser.error("PostgreSQL options do not apply to --build-only")
@@ -695,8 +1113,11 @@ def main():
         if args.core_readiness_binary:
             binary = args.core_readiness_binary.resolve(strict=True)
             require(binary.is_file(), "Core binary must be a regular file")
-            with postgres(pg_bin, args.pg_share, work) as db:
-                core_readiness(binary, work, db, work / "config", jwt, pg_bin)
+            with smtp_readiness_fixture(work) as (smtp_port, smtp_ca, smtp_enabled), postgres(pg_bin, args.pg_share, work) as db:
+                lease_test = args.managed_lease_test.resolve(strict=True) if args.managed_lease_test else None
+                tls_fixture = args.native_tls_fixture.resolve(strict=True) if args.native_tls_fixture else None
+                core_readiness(binary, work, db, work / "config", jwt, pg_bin, smtp_port,
+                               smtp_ca, smtp_enabled, lease_test, tls_fixture)
             return
         bins = (args.binaries or args.save_binaries or work).resolve()
         if args.save_binaries:
@@ -706,8 +1127,8 @@ def main():
         for name in MANIFESTS:
             require((bins / name).is_file(), f"missing server binary: {name}")
         with postgres(pg_bin, args.pg_share, work) as db:
-            pilot(bins, work, db, work / "config", jwt)
-    print("PASS: Core (13), Digital Case (17), restart, DigiSeller toggle and exactly-one posting")
+            pilot(bins, work, db, work / "config", jwt, pg_bin)
+    print("PASS: Core (13), Digital Case (18), restart, Accounting, Flex and DigiSeller toggles and exactly-one posting")
 
 
 if __name__ == "__main__":

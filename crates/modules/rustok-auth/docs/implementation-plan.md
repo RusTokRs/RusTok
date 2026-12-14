@@ -15,6 +15,37 @@ extensions through `HostRuntimeContext`, while GraphQL and REST use the same
 typed runtime contracts. The package consumes the host effective locale and
 does not create a package-local locale fallback.
 
+User administration receipt hardening is source-wired: Leptos creation
+requires reconciliation on uncertain outcomes, both Leptos update adapters
+check requested status, and Next Admin deactivation checks the returned
+identity and status. Leptos creation now distinguishes definitive owner
+rejection from unconfirmed outcomes on Native and direct GraphQL paths.
+GraphQL creation emits explicit rejection evidence only for non-internal
+owner failures; internal or missing receipts stay uncertain. Mounted
+failure-injection evidence and scoped compilation remain pending.
+Leptos and Next Admin user details retire previous snapshots after mutations,
+reconcile uncertain results by reading rather than replaying writes, and
+preserve explicit name clearing. Legacy Leptos delete remains a deactivation
+lifecycle operation; the operator label no longer promises physical erasure.
+
+Email confirmation recovery is source-wired in both admin clients: submitted
+email-change credentials are retired, missing receipts trigger same-actor
+mailbox observation, and failed observations require a fresh profile read.
+Public verification can accept a newly entered token after an acknowledged
+resend; registration verification remains revision-bound and idempotent,
+while email-change proofs remain consumable once. Mounted lost-response,
+scope-transition and browser verification remain pending.
+
+Storefront Auth integration: Next Forum now adapts the same host browser
+observation as Cart, with no separate cookie subscription for forum drafts.
+Host admission refuses missing request tenant and orphaned or foreign bearer
+scope; stale host continuations are fenced across tenant changes and unmount.
+Public forum reads remain anonymous on refused credentials. Local draft
+identity additionally requires the route tenant ID to match the token claim.
+This is source-wired browser observation, not a new storefront sign-in or
+refresh/logout protocol; mounted parity and remaining module consumers are
+still open.
+
 The Leptos Auth profile exposes account name, the separate email-change flow
 and the host's admin language selector. Avatar and notification locale edits
 must use the Profiles owner, not the Auth name patch. A personal Auth audit
@@ -458,7 +489,43 @@ notifications, and tags its atomic verified memory pair with the completed
 epoch. Native authenticated calls refuse stale/absent credentials and recheck
 before dispatch. Refresh rejects tenant/subject/lineage replacement. Source
 regressions cover changed, missing or unavailable epochs and identity
-substitution. Routine refresh conservatively invalidates foreign projections.
+substitution. Previously verified Leptos peers now reconcile successful same-chain
+refresh under the existing lock: the opaque epoch continuity nonce is not an identity
+or credential, pending and blocked epochs refuse recovery, and a usable bearer is
+revalidated without cookie rotation. Expired access uses the exact expected session
+lineage. Explicit logout/account changes and failed transitions break continuity;
+read-only observations preserve the email-verification restriction. Epoch-parser
+source regressions are authored, not executed. Explicit logout now distinguishes
+pending, uncertain and confirmed outcomes, retaining the previous chain only for
+presentation; a same-target retry may settle that chain. Peers offer sign-in only
+for matching tenant/chain and exact confirmed epoch, without verified guest access.
+In-document completion events follow local publication; a failed local publication
+fences its finished epoch if still current. Logout phase/admission source regressions
+are authored, unrun. Concurrent cold restoration now has mount-only lock
+admission from a pinned tenant and original epoch. Same-cohort cold/refresh
+completion can advance the startup fence; identity changes, logout uncertainty
+and failed/malformed epochs cannot. Terminal starts seed a new cohort from the
+terminal stamp rather than the retired identity chain. A random discovery witness
+changes on unbound exchange; previously verified peers with a different witness
+must prove the exact expected session ID even with usable access. Normal browser
+refresh cannot discover an ambient identity. Canonical lineage and tenant are
+checked on the restored receipt. Cold admission regressions are authored, unrun.
+Account-switch source hardening retires the prior pair and retry target before
+explicit login/register, validates the new receipt, and checks the observed tenant
+even on an unbound Admin provider. A retired foreign logout target is discarded.
+Blog discussion scopes its action, reply target and composer subtree to the
+rendered Auth generation; ambiguous command IDs remain in the mount-local
+actor/payload journal. A failed-switch source regression is authored, unrun.
+Consumer source hardening now includes generation-keyed Reactions bindings with
+direct Auth owner admission and no unverified-to-guest downgrade; Cart retires
+private projections without discarding pending checkpoints or operation guards;
+Product fences quote display and late selection/add receipts with live owner
+generations; Fly's Leptos counter cache is cleared on Auth/tenant and browser
+lifecycle events. Source regressions for Reactions, Cart and Fly are authored,
+unrun. Full consumer isolation (including other Fly provider actions), mounted
+account switching and draft lifecycle verification remain open. Direct 401 remains distinct from verified native absence; late noncooperating
+cookie delivery, SSR navigation and mounted multi-tab CSR/hydrate verification
+remain open.
 Expected-lineage admission is source-wired for raw/cookie REST refresh/logout
 and GraphQL HTTP refresh. The strict optional non-nil canonical UUID header is
 checked before rotation/recovery/reuse revocation. Expected logout proves the
@@ -1052,3 +1119,147 @@ the consent epoch so revoke/re-grant cannot resurrect older credentials.
   new delete API or TenantDeleted event. A future command must flush deferred
   RBAC generation before its Outbox write. Other owner-specific parent cascades
   and a repository-wide deadlock proof remain open. No readiness promotion.
+
+## Auth email delivery recovery boundary
+
+The server's built-in Auth delivery remains best-effort and is not durable
+across process restart. Recovery admission has a bounded pre-dispatch check;
+SMTP has a separate exchange ceiling. A durable cutover must preserve the
+original Auth recovery revision, purpose and expiry, recheck live signing
+admission, and keep signed tokens, opaque challenges and recipient data out of
+transport events. The opaque email-change challenge is stored as a digest;
+it must not be reconstructed or replaced by a replay worker. See the
+[Email implementation plan](../../rustok-email/docs/implementation-plan.md#auth-durable-delivery-staged-cutover-requirements)
+for the staged requirements. The accepted ADR now defines the opaque event
+and Auth storage contract; the additive migration establishes the ledger
+shape. Auth-owned admission and sealed Events publication are source-wired,
+but no production caller, consumer or reconciliation path is active. Complete subject hard-delete/retention integration before selecting
+admission, regenerate the Events digest with the canonical generator, and
+verify the PostgreSQL transaction and real SMTP boundary. The existing
+sender is unchanged; source migration and SQLite regression are unrun.
+
+Admission regression sources exercise rollback after a transactional publisher
+writes then refuses, exact persisted event identity and original deadline,
+foreign tenant, changed revision, expired request and already-verified mailbox.
+The SQLite fixture is not real Outbox/Iggy or PostgreSQL evidence; tests remain unrun.
+
+## Recovery email dispatch state (source only)
+
+Auth owns the scoped claim and settlement CAS with a monotonic attempt ordinal.
+Tenant and current user eligibility are checked before claim, followed by
+retained-row and deadline checks. No transaction spans SMTP; an unconfirmed
+claim commit releases no attempt capability. Pending/retryable work cancels
+on ineligibility or expiry. In-flight duplicates wait; after 60 seconds or
+expiry an admitted attempt is parked for reconciliation, not retried. Accepted
+SMTP evidence may settle even after expiry or deactivation. Late/stale
+settlement cannot overwrite a new/closed fence. Source regressions cover
+scope, duplicate wakeups, retry boundaries, uncertainty and changed account
+state; tests and compilation are unrun. Consumer signing/SMTP classification,
+operator recovery, retention and real multi-connection runtime checks remain
+open. No production cutover.
+
+The additive attempt guard migration protects the same transition graph in
+both databases, including non-null-safe comparisons, exact backoff, rejection
+of identity replacement in SQLite and deletion/truncation of unresolved work.
+The guard deliberately has no transition out of reconciliation_required until
+operator evidence is implemented. Terminal deletion is possible for future
+owner retention, not yet scheduled. SQL cannot independently prove SMTP
+outcomes. The migration rollback refuses a populated ledger. SQLite source
+regression is authored; PostgreSQL/SQLite execution remains unverified.
+
+## Recovery email consumer candidate (source only)
+
+Auth owns the acknowledged sealed-event listener and its claim/settlement
+sequence. Registration is conditional on an explicit host extension binding;
+the server supplies a candidate factory but does not install it. The host
+adapter uses the existing cached SMTP sender and EmailDeliveryPort, current
+account and Auth JWT signing gates, bounded original expiry and the existing
+localized templates. Unknown receipt/error stays unknown, disabled is not
+acceptance, and only named proven SMTP refusals permit automatic retry.
+
+**Original activation blocker (addressed in source by the retry ownership refinement below):** standard Outbox retries (five, base one second) can
+exhaust before a 30/60/120/240-second Auth retry is due; the 30-second relay
+publish timeout also bounds the listener. Waiting/in-flight currently refuse
+ACK, not a durable defer operation. Existing Events deferral/recovery must
+be admitted for both profiles before registration, with no new queue or
+republishing. Retention, hard delete, reconciliation, canonical digest and
+runtime evidence also remain open. No claim of atomic SMTP or provider
+exactly-once delivery. Source tests authored and unrun.
+
+Last-mile admission is now invoked inside the shared Email port path after
+message preparation and before SMTP polling, within the original monotonic
+budget. The attempt age and exclusive expiry are rechecked; no remote atomicity
+is claimed. Callback deadline/refusal and SMTP uncertainty remain distinct.
+
+### Events retry ownership refinement (2026-12-13)
+
+The earlier relay-only retry activation blocker is addressed in source by an
+owner recovery pass over the existing intent table (no new queue, republish
+or transport changes). Acknowledged Events delivery remains the initial
+wakeup. Confirmed owner retry/in-flight observations and settlements now ACK;
+owner recovery revisits due retryable, abandoned and aged pending rows. The
+same CAS and bounded send path serves both. Host startup conditionally starts
+the recovery worker alongside the listener binding; readiness and shutdown
+track the worker. The default production binding remains absent. The fallback
+scan is bounded to one candidate per one-second tick with a rotating keyset;
+30-second pending grace is a deployment design choice, not a credential TTL.
+PostgreSQL query-plan, concurrency, throughput and crash evidence remain
+pending; no additional index without evidence. Source regressions cover
+transport ACK not burning the owner retry budget and recovering an aged
+pending intent without republishing; compilation and tests remain unrun.
+
+The restart regression additionally seeds a due explicit refusal and an
+abandoned admitted attempt. The recovery pass increments only the due refusal's
+ordinal and quarantines the abandoned attempt without invoking SMTP. Candidate
+readiness and startup tolerate absent runtime extensions (unbound hosts).
+
+## Operator reconciliation (source only)
+
+An additive migration and Auth owner service record the operator UUID,
+external evidence UUID, decision and reconciliation time on the exact
+quarantined intent without replacing the original attempt or quarantine time.
+The initial supported policy is terminal-only: confirmed SMTP acceptance or
+proven nonacceptance after expiry and sender quiescence. No manual resend;
+new recovery requires a fresh ordinary authorized request. Evidence UUIDs
+reference externally maintained restricted evidence, not raw mail content.
+Identical repeat returns the retained receipt; stale/conflicting commands are
+refused. PostgreSQL/SQLite guards reject ordinary status reset, forged partial
+evidence and later evidence mutation. Retention must use the later of
+settlement and reconciliation timestamps. Source regressions unrun.
+
+The existing deployment Auth CLI exposes `recovery-email-reconcile` with
+strict normalized arguments, explicit confirmation and a separate sender-
+quiescence attestation for nonacceptance. Operator access control and
+restricted evidence custody remain deployment responsibilities; no public
+endpoint or resend command was introduced. CLI source regressions are unrun.
+
+## Recovery email retention / hard-delete (source only)
+
+The full Auth retention transaction now cancels expired pending/retryable
+intent rows and deletes terminal rows only when expiry, settlement and any
+reconciliation timestamp all precede the conservative 30-day cutoff.
+Admitted and unresolved rows remain protected; the owner recovery pass
+quarantines abandoned attempts. The PostgreSQL/SQLite additive parent fences
+refuse physical user/tenant deletion while any intent remains. PostgreSQL
+uses complete visibility and NOWAIT row/relation probes. The existing soft
+user deletion remains deactivation; wait for owner retention before physical
+removal. No automatic cascade or manual evidence-erasing override. A second
+DB-time deletion fence rejects early direct deletion even for terminal rows.
+Retention report exposes cancellation and removal counts. Full sweep tests
+with minimal schema fixtures include the new table; runtime tests unrun.
+
+The owner recovery candidate scan also selects newly ineligible pending and
+retryable rows without waiting for initial grace or the next retry deadline;
+the locked owner claim repeats eligibility before cancelling. No SMTP is
+performed for those rows. Added SQLite source regressions exercising actual
+storage guards, old and recent reconciliation, unresolved evidence, early
+terminal deletion and successful physical deletion only after retention.
+
+## Recovery email deployment selection (source only)
+
+The host deployment switch `rustok.email.durable_auth_recovery_enabled`
+(default false) elects the Auth listener binding and durable request route
+for non-registry hosts. Full/Worker own recovery; API/SSR admit only.
+The [Email cutover rehearsal and acceptance](../../rustok-email/docs/implementation-plan.md#deployment-cutover-rehearsal-and-acceptance-source-only)
+records coordinated deployment, evidence and failure-handling requirements.
+The existing ADR production gate is unchanged; runtime evidence remains pending.

@@ -16,6 +16,34 @@ rustdoc-args = ["--cfg", "docsrs"]
 workspace = true
 
 [features]
+default = ["accounting-schema", "ai-schema", "alloy-schema", "blog-schema", "catalog-schema", "checkout-schema", "comments-schema", "content-schema", "customer-schema", "forms-schema", "forum-schema", "marketplace-balance-schema", "marketplace-payout-schema", "mcp-schema", "media-schema", "moderation-schema", "navigation-schema", "pages-schema", "product-relations-schema", "profiles-schema", "region-schema", "seo-schema", "taxonomy-schema", "workflow-schema"]
+accounting-schema = ["rustok-installer-persistence/accounting-schema"]
+ai-schema = ["rustok-installer-persistence/ai-schema"]
+alloy-schema = ["rustok-installer-persistence/alloy-schema"]
+blog-schema = ["rustok-installer-persistence/blog-schema"]
+catalog-schema = ["rustok-installer-persistence/catalog-schema"]
+checkout-schema = ["rustok-installer-persistence/checkout-schema"]
+comments-schema = ["rustok-installer-persistence/comments-schema"]
+content-schema = ["rustok-installer-persistence/content-schema"]
+customer-schema = ["rustok-installer-persistence/customer-schema"]
+forms-schema = ["rustok-installer-persistence/forms-schema"]
+forum-schema = ["rustok-installer-persistence/forum-schema"]
+marketplace-seller-schema = ["rustok-installer-persistence/marketplace-seller-schema"]
+marketplace-listing-schema = ["rustok-installer-persistence/marketplace-listing-schema"]
+marketplace-balance-schema = ["rustok-installer-persistence/marketplace-balance-schema"]
+marketplace-payout-schema = ["rustok-installer-persistence/marketplace-payout-schema"]
+mcp-schema = ["rustok-installer-persistence/mcp-schema"]
+media-schema = ["rustok-installer-persistence/media-schema"]
+moderation-schema = ["rustok-installer-persistence/moderation-schema"]
+navigation-schema = ["rustok-installer-persistence/navigation-schema"]
+pages-schema = ["rustok-installer-persistence/pages-schema"]
+product-relations-schema = ["rustok-installer-persistence/product-relations-schema"]
+profiles-schema = ["rustok-installer-persistence/profiles-schema"]
+region-schema = ["rustok-installer-persistence/region-schema"]
+seo-schema = ["rustok-installer-persistence/seo-schema"]
+social-graph-schema = ["rustok-installer-persistence/social-graph-schema"]
+taxonomy-schema = ["rustok-installer-persistence/taxonomy-schema"]
+workflow-schema = ["rustok-installer-persistence/workflow-schema"]
 # Explicit opt-in; the standard installer schema remains the default.
 iggy-schema = ["rustok-installer-persistence/iggy-schema", "rustok-events-module/iggy-publisher"]
 
@@ -23,6 +51,8 @@ iggy-schema = ["rustok-installer-persistence/iggy-schema", "rustok-events-module
 async-trait.workspace = true
 chrono.workspace = true
 rustok-cli-core.workspace = true
+rustok-artifact-node-transport.workspace = true
+rustok-worker-transport.workspace = true
 rustok-distribution = { workspace = true, features = ["mod-cart", "mod-customer", "mod-product", "mod-profiles", "mod-region", "mod-pricing", "mod-inventory", "mod-order", "mod-payment", "mod-fulfillment", "mod-commerce", "mod-content", "mod-blog", "mod-forum", "mod-comments", "mod-pages", "mod-page_builder", "mod-taxonomy", "mod-alloy", "mod-flex", "mod-media", "mod-seo", "mod-workflow"] }
 rustok-core.workspace = true
 rustok-installer.workspace = true
@@ -31,6 +61,7 @@ rustok-events-module = { workspace = true, features = ["outbox-publisher"] }
 rustok-runtime.workspace = true
 rustok-starter = { workspace = true, features = ["mod-blog", "mod-forum", "mod-pages", "mod-navigation"] }
 rustok-tenant.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 uuid.workspace = true

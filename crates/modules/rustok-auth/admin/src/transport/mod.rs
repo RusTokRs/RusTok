@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub use crate::model::{CreateOAuthAppInput, UpdateOAuthAppInput};
-use crate::model::{USER_ADMIN_SCOPE_CHANGED, UserAdminScope, UserDetailsSnapshot};
+use crate::model::{
+    USER_ADMIN_SCOPE_CHANGED, UserAdminScope, UserCreationFailure, UserDetailsSnapshot,
+};
 
 #[cfg(feature = "ssr")]
 pub(crate) const SIGN_IN_FORM: &str = "/api/fn/auth/sign-in-form";
@@ -786,20 +788,47 @@ struct CreateUserResponse {
     create_user: Option<crate::model::GraphqlUser>,
 }
 
+// An error code without explicit owner outcome is not proof of rollback.
+pub(crate) fn classify_user_creation_graphql_failure(
+    error: &rustok_graphql::GraphqlOperationError,
+) -> UserCreationFailure {
+    use rustok_graphql::GraphqlHttpError;
+    if !matches!(&error.error, GraphqlHttpError::Graphql(_)) {
+        return UserCreationFailure::Unconfirmed;
+    }
+    let Some(metadata) = &error.extensions else {
+        return UserCreationFailure::Unconfirmed;
+    };
+    if metadata.outcome.as_deref() != Some("rejected") {
+        return UserCreationFailure::Unconfirmed;
+    }
+    match metadata.code.as_deref() {
+        Some("BAD_USER_INPUT" | "CUSTOM_FIELD_VALIDATION_FAILED" | "CONFLICT") => {
+            UserCreationFailure::InvalidInput
+        }
+        Some("UNAUTHENTICATED" | "PERMISSION_DENIED" | "NOT_FOUND") => {
+            UserCreationFailure::Rejected
+        }
+        _ => UserCreationFailure::Unconfirmed,
+    }
+}
+
+// The selected direct GraphQL path is CSR. SSR/hydrate uses the typed
+// native server function, without proxying GraphQL or dropping its metadata.
 async fn create_user_graphql(
     token: Option<String>,
     tenant: Option<String>,
     input: crate::model::CreateUserInput,
-) -> Result<Option<crate::model::GraphqlUser>, ApiError> {
-    let response = request::<CreateUserVariables, CreateUserResponse>(
-        CREATE_USER_MUTATION,
-        CreateUserVariables { input },
+) -> Result<Option<crate::model::GraphqlUser>, UserCreationFailure> {
+    let response: CreateUserResponse = rustok_graphql::execute_with_metadata(
+        &get_graphql_url(),
+        rustok_graphql::GraphqlRequest::new(CREATE_USER_MUTATION, Some(CreateUserVariables { input })),
         token,
         tenant,
+        None,
     )
     .await
-    .map_err(|err| ApiError::Graphql(err.to_string()))?;
-
+    .map_err(|error| classify_user_creation_graphql_failure(&error))?;
     Ok(response.create_user)
 }
 
@@ -808,26 +837,24 @@ pub async fn create_user(
     tenant: Option<String>,
     scope: UserAdminScope,
     input: crate::model::CreateUserInput,
-) -> Result<crate::model::GraphqlUser, ApiError> {
+) -> Result<crate::model::GraphqlUser, UserCreationFailure> {
     let email = input.email.clone();
     let role = input.role_target.clone();
     let status = input.status.clone();
     let response = match selected_transport_path() {
-        UiTransportPath::NativeServer => native_server_adapter::create_user_native(scope, input)
-            .await
-            .map_err(ApiError::from)?,
+        UiTransportPath::NativeServer => Some(
+            native_server_adapter::create_user_native(scope, input)
+                .await
+                .map_err(|_| UserCreationFailure::Unconfirmed)??,
+        ),
         UiTransportPath::Graphql => {
-            require_graphql_admin_scope(&scope, token.as_deref(), tenant.as_deref())?;
+            require_graphql_admin_scope(&scope, token.as_deref(), tenant.as_deref())
+                .map_err(|_| UserCreationFailure::Rejected)?;
             create_user_graphql(token, tenant, input).await?
         }
     };
     crate::model::confirm_user_creation(&email, role.as_ref(), status.as_deref(), response)
-        .ok_or_else(|| {
-            ApiError::Graphql(
-                "User creation was not confirmed. Refresh the user list before retrying."
-                    .to_string(),
-            )
-        })
+        .ok_or(UserCreationFailure::Unconfirmed)
 }
 
 const USER_ROLE_CHOICES_QUERY: &str = r#"
@@ -966,6 +993,8 @@ pub async fn update_user_details(
     input: crate::model::UpdateUserInput,
 ) -> Result<crate::model::GraphqlUser, ApiError> {
     let expected_role = input.role_target.clone();
+    let expected_status = input.status.clone();
+    let expected_name = input.name.clone();
     let response = match selected_transport_path() {
         UiTransportPath::NativeServer => {
             native_server_adapter::update_user_native(scope, id.clone(), input)
@@ -977,9 +1006,16 @@ pub async fn update_user_details(
             update_user_graphql(token, tenant, id.clone(), input).await?
         }
     };
-    crate::model::confirm_user_update(&id, expected_role.as_ref(), response).ok_or_else(|| {
+    crate::model::confirm_user_update(
+        &id,
+        expected_role.as_ref(),
+        expected_status.as_deref(),
+        expected_name.as_deref(),
+        response,
+    )
+    .ok_or_else(|| {
         ApiError::Graphql(
-            "User update was not confirmed for the requested user and role".to_string(),
+            "User update was not confirmed for the requested user, role, status and name".to_string(),
         )
     })
 }

@@ -3,6 +3,7 @@ use super::key_code::KeyCode;
 use leptos::{html, prelude::*, task::spawn_local};
 use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
 use rustok_grid_leptos::{DataGrid, GridColumnDef, GridCursorPagination};
+use rustok_ui_leptos::{Button, Input, Textarea};
 
 use crate::{
     core::{IMPORT_FORMATS, handoff_status, issue_interval, manual_csv, stock_status},
@@ -10,9 +11,6 @@ use crate::{
     model::{ReceiptInput, Unit, UnitFilter, UnitsPage},
     transport::{self, ImportError, Scope},
 };
-
-const CONTROL: &str = "rounded border bg-background px-3 py-2";
-const BUTTON: &str = "rounded border px-3 py-2 disabled:opacity-50";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -24,7 +22,7 @@ fn error_text(locale: &str, error: ImportError) -> String {
     let (key, fallback) = match error {
         ImportError::Invalid => ("invalidImport", "Check the keys and batch details."),
         ImportError::Denied => ("denied", "You do not have permission for this operation."),
-        ImportError::Conflict => (
+        ImportError::Conflict | ImportError::Insufficient => (
             "conflict",
             "This batch or one of its keys is already registered.",
         ),
@@ -92,7 +90,12 @@ fn save_import_template(format: &str, bytes: &[u8]) -> Result<(), ImportError> {
 }
 
 #[component]
-pub(super) fn Inventory(locale: String) -> impl IntoView {
+pub(super) fn Inventory(
+    locale: String,
+    can_receive: bool,
+    reveal_allowed: bool,
+    stock: RwSignal<u64>,
+) -> impl IntoView {
     let locale = StoredValue::new(locale);
     let text = move |key, fallback| locale.with_value(|locale| t(locale, key, fallback));
     let auth = use_auth();
@@ -143,8 +146,9 @@ pub(super) fn Inventory(locale: String) -> impl IntoView {
     let mode = RwSignal::new(None::<Mode>);
     let attempt = RwSignal::new(None::<uuid::Uuid>);
     let result = RwSignal::new(None::<Result<UnitsPage, ImportError>>);
-    let can_reveal =
-        move || result.with(|result| matches!(result, Some(Ok(page)) if page.can_reveal));
+    let can_reveal = move || {
+        reveal_allowed && result.with(|result| matches!(result, Some(Ok(page)) if page.can_reveal))
+    };
     let active_mode = move || {
         mode.get()
             .filter(|mode| *mode == Mode::File || can_reveal())
@@ -165,6 +169,7 @@ pub(super) fn Inventory(locale: String) -> impl IntoView {
     });
     Effect::new(move |_| {
         token.track();
+        stock.track();
         let requested_filter = filter.get();
         revision.update_untracked(|epoch| *epoch = epoch.wrapping_add(1));
         let request_revision = revision.get_untracked();
@@ -182,20 +187,35 @@ pub(super) fn Inventory(locale: String) -> impl IntoView {
         }
     });
 
-    let pool = NodeRef::<html::Input>::new();
-    let source = NodeRef::<html::Input>::new();
-    let location = NodeRef::<html::Input>::new();
-    let currency = NodeRef::<html::Input>::new();
-    let unit_cost = NodeRef::<html::Input>::new();
-    let keys = NodeRef::<html::Textarea>::new();
+    let (pool, set_pool) = signal(String::new());
+    let (source, set_source) = signal(String::new());
+    let (location, set_location) = signal(String::new());
+    let (currency, set_currency) = signal("USD".to_owned());
+    let (unit_cost, set_unit_cost) = signal("0".to_owned());
+    let (keys, set_keys) = signal(String::new());
+    let clear_form = move || {
+        attempt.set(None);
+        set_keys.set(String::new());
+        set_source.set(String::new());
+        set_location.set(String::new());
+        set_currency.set("USD".to_owned());
+        set_unit_cost.set("0".to_owned());
+        mode.set(None);
+    };
+    Effect::new(move |_| {
+        if mode.get() == Some(Mode::Manual) && !can_reveal() {
+            clear_form();
+        }
+    });
     let file = NodeRef::<html::Input>::new();
 
     let open = move |next| {
-        if next == Mode::Manual && !can_reveal() {
+        if !can_receive || (next == Mode::Manual && !untrack(can_reveal)) {
             return;
         }
         if mode.get_untracked() != Some(next) {
-            attempt.set(None);
+            clear_form();
+            set_pool.set(filter.with_untracked(|filter| filter.pool.clone()));
         }
         feedback.set(None);
         mode.set(Some(next));
@@ -208,11 +228,7 @@ pub(super) fn Inventory(locale: String) -> impl IntoView {
         if busy.get_untracked() {
             return;
         }
-        let value = |node: NodeRef<html::Input>| {
-            node.get_untracked()
-                .map(|field| field.value().trim().to_owned())
-                .unwrap_or_default()
-        };
+        let value = |field: ReadSignal<String>| field.with_untracked(|v| v.trim().to_owned());
         let id = attempt.get_untracked().unwrap_or_else(uuid::Uuid::new_v4);
         let input = ReceiptInput {
             id,
@@ -220,9 +236,9 @@ pub(super) fn Inventory(locale: String) -> impl IntoView {
             source: value(source),
             location: value(location),
             currency: value(currency),
-            unit_cost: value(unit_cost),
+            unit_cost: value(unit_cost).replace(',', "."),
         };
-        let manual = keys.get_untracked().map(|area| manual_csv(&area.value()));
+        let manual = (mode_value == Mode::Manual).then(|| keys.with_untracked(|k| manual_csv(k)));
         let request_identity = identity();
         attempt.set(Some(id));
         busy.set(true);
@@ -245,8 +261,7 @@ pub(super) fn Inventory(locale: String) -> impl IntoView {
                 busy.set(false);
                 feedback.set(Some(outcome));
                 if outcome.is_ok() {
-                    attempt.set(None);
-                    mode.set(None);
+                    clear_form();
                     reset_filters();
                     search.set(input.pool.clone());
                     filter.set(UnitFilter {
@@ -287,31 +302,33 @@ pub(super) fn Inventory(locale: String) -> impl IntoView {
 
     view! {
         <section class="space-y-4" aria-label=text("digital-keys-inventory", "Digital keys")>
+            <Show when=move || can_receive>
             <div class="flex flex-wrap gap-2">
-                <Show when=can_reveal><button class=BUTTON type="button" disabled=move || busy.get() on:click=move |_| open(Mode::Manual)>
+                <Show when=can_reveal><Button disabled=busy on_click=Box::new(move || open(Mode::Manual))>
                     {text("digital-keys-addKeys", "Add keys")}
-                </button></Show>
-                <button class=BUTTON type="button" disabled=move || busy.get() on:click=move |_| {
+                </Button></Show>
+                <Button disabled=busy on_click=Box::new(move || {
                     template_error.set(false);
                     open(Mode::File);
-                }>
+                })>
                     {text("digital-keys-importFile", "Import file")}
-                </button>
+                </Button>
             </div>
+            </Show>
             <Show when=move || active_mode().is_some()>
                 <form class="rounded-lg border p-4" on:submit=submit on:input=move |_| attempt.set(None) on:change=move |_| attempt.set(None) autocomplete="off">
                     <fieldset disabled=move || busy.get() class="grid gap-3 md:grid-cols-3">
                         <label class="grid gap-1">{text("digital-keys-pool", "Pool or SKU")}
-                            <input node_ref=pool class=CONTROL required maxlength="128" prop:value=move || filter.with(|filter| filter.pool.clone()) />
+                            <Input value=pool set_value=set_pool required=true attr:maxlength="128" />
                         </label>
-                        <label class="grid gap-1">{text("digital-keys-source", "Source")}<input node_ref=source class=CONTROL required maxlength="128" /></label>
-                        <label class="grid gap-1">{text("digital-keys-location", "Location")}<input node_ref=location class=CONTROL required maxlength="128" /></label>
-                        <label class="grid gap-1">{text("digital-keys-unitCost", "Unit cost")}<input node_ref=unit_cost class=CONTROL inputmode="decimal" value="0" required maxlength="32" /></label>
-                        <label class="grid gap-1">{text("digital-keys-currency", "Currency")}<input node_ref=currency class=CONTROL value="USD" required pattern="[A-Z]{3}" maxlength="3" /></label>
+                        <label class="grid gap-1">{text("digital-keys-source", "Source")}<Input value=source set_value=set_source required=true attr:maxlength="128" /></label>
+                        <label class="grid gap-1">{text("digital-keys-location", "Location")}<Input value=location set_value=set_location required=true attr:maxlength="128" /></label>
+                        <label class="grid gap-1">{text("digital-keys-unitCost", "Unit cost")}<Input value=unit_cost set_value=set_unit_cost input_mode="decimal" required=true attr:maxlength="32" /></label>
+                        <label class="grid gap-1">{text("digital-keys-currency", "Currency")}<Input value=currency set_value=set_currency required=true attr:pattern="[A-Z]{3}" attr:maxlength="3" /></label>
                         <p class="self-end text-sm text-muted-foreground">{text("digital-keys-poolHint", "Use the product's key pool or, when unset, its exact Magento SKU.")}</p>
                         <Show when=move || active_mode() == Some(Mode::Manual) fallback=move || view! {
                             <label class="grid gap-1 md:col-span-3">{text("digital-keys-fileFormats", "CSV, Excel (.xlsx) or XML")}
-                                <input node_ref=file class=CONTROL type="file"
+                                <input node_ref=file type="file"
                                     accept=IMPORT_FORMATS.map(|format| format!(".{format}")).join(",") required />
                             </label>
                             <div class="grid gap-2 md:col-span-3">
@@ -319,9 +336,9 @@ pub(super) fn Inventory(locale: String) -> impl IntoView {
                                     aria-label=text("digital-keys-downloadTemplate", "Download template")>
                                     <span class="text-sm">{text("digital-keys-downloadTemplate", "Download template")}</span>
                                     {IMPORT_FORMATS.into_iter().map(|format| view! {
-                                        <button class=BUTTON type="button" on:click=move |_| download_template(format)>
+                                        <Button on_click=Box::new(move || download_template(format))>
                                             {format.to_ascii_uppercase()}
-                                        </button>
+                                        </Button>
                                     }).collect_view()}
                                 </div>
                                 <p class="text-sm text-muted-foreground">
@@ -333,12 +350,12 @@ pub(super) fn Inventory(locale: String) -> impl IntoView {
                             </div>
                         }>
                             <label class="grid gap-1 md:col-span-3">{text("digital-keys-onePerLine", "Keys, one per line")}
-                                <textarea node_ref=keys class=CONTROL required spellcheck="false" rows="4" maxlength="2097152"></textarea>
+                                <Textarea value=keys set_value=set_keys required=true rows=4 attr:spellcheck="false" attr:maxlength="2097152"/>
                             </label>
                         </Show>
                         <div class="flex gap-2 md:col-span-3">
-                            <button type="submit" class=BUTTON>{text("digital-keys-receiveKeys", "Receive keys")}</button>
-                            <button type="button" class=BUTTON on:click=move |_| { attempt.set(None); mode.set(None); }>{text("digital-keys-cancelImport", "Cancel")}</button>
+                            <Button r#type="submit" loading=busy>{text("digital-keys-receiveKeys", "Receive keys")}</Button>
+                            <Button on_click=Box::new(clear_form)>{text("digital-keys-cancelImport", "Cancel")}</Button>
                         </div>
                     </fieldset>
                 </form>
@@ -361,19 +378,19 @@ pub(super) fn Inventory(locale: String) -> impl IntoView {
                 });
             }>
                 <label class="grid gap-1">{text("digital-keys-filterPool", "Filter by pool or SKU")}
-                    <input class=CONTROL maxlength="128" prop:value=move || search.get() on:input=move |event| search.set(event_target_value(&event)) />
+                    <Input attr:maxlength="128" value=search.read_only() set_value=search.write_only() />
                 </label>
                 <label class="grid gap-1">{text("digital-keys-filterChannel", "Filter by sales channel")}
-                    <input class=CONTROL maxlength="128" prop:value=move || sales_channel.get() on:input=move |event| sales_channel.set(event_target_value(&event)) />
+                    <Input attr:maxlength="128" value=sales_channel.read_only() set_value=sales_channel.write_only() />
                 </label>
                 <label class="grid gap-1">{text("digital-keys-issuedFrom", "Issued from (UTC)")}
-                    <input class=CONTROL type="date" prop:value=move || issued_from.get() on:input=move |event| issued_from.set(event_target_value(&event)) />
+                    <Input r#type="date" value=issued_from.read_only() set_value=issued_from.write_only() />
                 </label>
                 <label class="grid gap-1">{text("digital-keys-issuedThrough", "Issued through (UTC)")}
-                    <input class=CONTROL type="date" prop:value=move || issued_through.get() on:input=move |event| issued_through.set(event_target_value(&event)) />
+                    <Input r#type="date" value=issued_through.read_only() set_value=issued_through.write_only() />
                 </label>
-                <button class=BUTTON type="submit">{text("digital-keys-find", "Find")}</button>
-                <button class=BUTTON type="button" on:click=move |_| { reset_filters(); filter.set(UnitFilter::default()); }>{text("digital-keys-allKeys", "All keys")}</button>
+                <Button r#type="submit">{text("digital-keys-find", "Find")}</Button>
+                <Button on_click=Box::new(move || { reset_filters(); filter.set(UnitFilter::default()); })>{text("digital-keys-allKeys", "All keys")}</Button>
                 <Show when=move || filter.with(|filter| filter.batch_id.is_some())>
                     <span class="text-sm text-muted-foreground">{text("digital-keys-importedBatch", "Showing the received batch")}</span>
                 </Show>
@@ -412,12 +429,7 @@ pub(super) fn Inventory(locale: String) -> impl IntoView {
 
 fn unit_cell(unit: Unit, column: &str, locale: &str) -> AnyView {
     let text = |key, fallback| t(locale, key, fallback);
-    let as_time = |millis: Option<i64>| {
-        millis
-            .and_then(chrono::DateTime::from_timestamp_millis)
-            .map(|date| date.format("%Y-%m-%d %H:%M").to_string())
-            .unwrap_or_else(|| "—".into())
-    };
+    let as_time = |millis: Option<i64>| crate::core::utc_time(locale, millis);
     match column {
         "keyId" => {
             let id = unit.id.chars().take(8).collect::<String>();
@@ -456,6 +468,7 @@ fn unit_cell(unit: Unit, column: &str, locale: &str) -> AnyView {
             let details = NodeRef::<html::Details>::new();
             let opened = RwSignal::new(false);
             let locale = locale.to_owned();
+            let approval_locale = locale.clone();
             let actor = unit.recorded_by;
             view! {
             {unit.source}
@@ -472,17 +485,16 @@ fn unit_cell(unit: Unit, column: &str, locale: &str) -> AnyView {
                         <dt>{text("digital-keys-externalInvoiceId", "External invoice ID")}</dt><dd>{sale.invoice_id}</dd>
                         <dt>{text("digital-keys-invoiceNumber", "Invoice")}</dt><dd>{sale.invoice_number}</dd>
                         <dt>{text("digital-keys-lineId", "Invoice line ID")}</dt><dd>{sale.line_id}</dd>
-                        <dt>{text("digital-keys-approvedBy", "Approved by")}</dt><dd class="font-mono">{sale.approved_by}</dd>
+                        <dt>{text("digital-keys-approvedBy", "Approved by")}</dt><dd><Show when=move || opened.get()><ActorName id=sale.approved_by.clone() locale=approval_locale.clone()/></Show></dd>
                     })}
                 </dl>
             </details>
             }.into_any()
         }
         "location" => unit.location.into_any(),
-        "receivedAt" => chrono::DateTime::from_timestamp_millis(unit.received_at)
-            .map(|date| date.format("%Y-%m-%d").to_string()).into_any(),
+        "receivedAt" => as_time(Some(unit.received_at)).into_any(),
         "issuedAt" => as_time(unit.issued_at).into_any(),
-        "unitCost" => format!("{} {}", unit.unit_cost, unit.currency).into_any(),
+        "unitCost" => crate::core::unit_cost(locale, &unit).into_any(),
         _ => ().into_any(),
     }
 }

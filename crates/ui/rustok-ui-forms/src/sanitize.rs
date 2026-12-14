@@ -10,6 +10,29 @@ use std::borrow::Cow;
 pub mod sanitize {
     use super::*;
 
+    /// Edit one position of a split numeric code without shifting later digits.
+    ///
+    /// Empty positions are spaces internally, trailing blanks are omitted, and
+    /// non-ASCII digits are not accepted. An out-of-range edit leaves the value unchanged.
+    pub fn update_otp_digit(current: &str, index: usize, raw: &str, length: usize) -> String {
+        if index >= length {
+            return current.to_string();
+        }
+        let mut digits: Vec<char> = current
+            .chars()
+            .take(length)
+            .map(|ch| if ch.is_ascii_digit() { ch } else { ' ' })
+            .collect();
+        digits.resize(length, ' ');
+        digits[index] = raw.chars().rfind(|ch| ch.is_ascii_digit()).unwrap_or(' ');
+        digits.into_iter().collect::<String>().trim_end().to_string()
+    }
+
+    /// Whether a numeric code has exactly the requested nonzero length.
+    pub fn is_complete_otp(code: &str, length: usize) -> bool {
+        length > 0 && code.len() == length && code.bytes().all(|byte| byte.is_ascii_digit())
+    }
+
     /// Trim leading and trailing ASCII and Unicode whitespace.
     ///
     /// # Example
@@ -191,6 +214,20 @@ pub use sanitize::*;
 #[cfg(test)]
 mod tests {
     use super::sanitize::*;
+
+    #[test]
+    fn otp_edit_preserves_positions_and_filters_invalid_input() {
+        assert_eq!(update_otp_digit("123456", 2, "", 6), "12 456");
+        assert_eq!(update_otp_digit("12 456", 2, "3", 6), "123456");
+        assert_eq!(update_otp_digit("", 3, "7", 6), "   7");
+        assert_eq!(update_otp_digit("1é3", 1, "９", 3), "1 3");
+        assert_eq!(update_otp_digit("1234567", 0, "8", 6), "823456");
+        assert_eq!(update_otp_digit("12", 2, "3", 2), "12");
+        assert!(!is_complete_otp("12 456", 6));
+        assert!(!is_complete_otp("é", 2));
+        assert!(!is_complete_otp("", 0));
+        assert!(is_complete_otp("123456", 6));
+    }
 
     #[test]
     fn test_trim() {

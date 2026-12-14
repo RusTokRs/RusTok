@@ -21,7 +21,14 @@ wires Cart SSR and the optional buyer assets explicitly.
 
 - Render the public catalog rail and selected product detail for the current
   tenant. A selected-product read failure is shown in the detail pane while the
-  catalog rail continues to show the published results from the selected transport.
+  catalog grid continues to show the published results from the selected transport.
+  Cards use the shared Leptos UI primitives; the published Page Builder Product
+  Showcase can open this route via the host's locale-aware `catalog:open` action.
+  Product detail places the owner-ordered photo gallery beside the existing
+  buyer panel on wide screens and stacks them on small screens. Thumbnail
+  selection uses native labeled radios in both web hosts and does not depend
+  on buyer hydration or modify the Product/Cart request state. Page Builder
+  purchase links continue to use the existing SKU and quantity handoff.
   The GraphQL adapter distinguishes a missing response field from an explicit null
   product. It decodes camelCase search options separately from the native payload.
   Facet failures leave the already loaded category options usable. The rail passes the URL page
@@ -112,8 +119,10 @@ for contracts, bounds, recovery semantics, build instructions and unexecuted rel
 
 **Open verification blocker:** the host now injects the same reactive Cart capability/controller
 into Product and the drawer in source; a detached buyer remains read-only. Product quote and add
-cycles are fenced against input, auth, Cart policy and route changes, while server admission remains
-independent. The host returns the effective selection URL, retaining the current Cart reference and
+cycles read the current owner generations rather than a memoized admission cycle.
+Browser quote display, selection feedback and late add success are fenced by the
+verified quote context as well as input, auth, Cart policy and route changes;
+server admission remains independent. The host returns the effective selection URL, retaining the current Cart reference and
 the selected handle (including catalog auto-selection) rather than reusing a stale snapshot. Locked
 native/WASM builds and mounted capability, actor, navigation, in-flight and
 real-service evidence are still required before release. See the [shared storefront continuation](../../../../docs/modules/page-builder-backlog.md#storefront-and-identity-continuation-2026-11-13--open).

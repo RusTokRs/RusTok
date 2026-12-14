@@ -222,6 +222,26 @@ pub(crate) fn map_user_mutation_error(error: AuthAdminMutationError) -> FieldErr
     }
 }
 
+// Non-internal creation failures are returned before a successful commit.
+// Internal failures include uncertain commit acknowledgement.
+fn map_user_creation_error(error: AuthAdminMutationError) -> FieldError {
+    let rejected = matches!(
+        &error,
+        AuthAdminMutationError::Unauthorized
+            | AuthAdminMutationError::Forbidden(_)
+            | AuthAdminMutationError::Validation(_)
+            | AuthAdminMutationError::CustomFieldsValidation(_)
+            | AuthAdminMutationError::NotFound(_)
+            | AuthAdminMutationError::Conflict(_)
+    );
+    let mapped = map_user_mutation_error(error);
+    if rejected {
+        mapped.extend_with(|_, extensions| extensions.set("outcome", "rejected"))
+    } else {
+        mapped
+    }
+}
+
 pub(crate) fn user_mutation_context(
     ctx: &Context<'_>,
     auth: &AuthContext,
@@ -886,7 +906,7 @@ impl RootMutation {
             )
             .await
             .map(user_from_mutation_record)
-            .map_err(map_user_mutation_error)
+            .map_err(map_user_creation_error)
     }
 
     async fn issue_user_invite(

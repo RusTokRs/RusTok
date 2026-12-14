@@ -39,8 +39,22 @@
   - `has_completed_session() -> Result<bool, DbErr>`
   - `list_receipts(session_id: Uuid) -> Result<Vec<InstallStepReceiptItem>, DbErr>`
 - `SeaOrmInstallerPorts`: Default SeaORM implementation of database, schema, and durable installer-state ports. `event_delivery_available` projects the owning migrator's compiled schema support. The plan-specific schema port verifies the actual Events writer and requested migration layout; Iggy needs a pre-admitted PostgreSQL target.
+- `InstallerDeployment` wraps a trusted host's `InstallDeploymentPort<DatabaseConnection>`
+  and `InstallerOperationsTools`. It checks the signed operations release,
+  the owner protocol and the exact provisioned package/controller/reconciler/agent
+  bytes. Both preparation and rollout then require a fresh mTLS probe from
+  the configured `GrpcInstallerController` matching the exact verified
+  operations release. Identity does not prove staging, recovery, role
+  activation, or readiness. The default still advertises deployment unavailable.
+- `InstallerDeployment::prepared_core` opts in to first install only. It
+  verifies the supervisor signature, rehashes the staged monolith and the
+  retained restore-tested archive, matches the normalized plan and exact
+  existing PostgreSQL target, then rechecks the actual migration connection.
+  It grants only the signed first-rollout command to Modules. A desired row
+  is not a successful install; convergence with exact role health is required.
 - `SeaOrmInstallerApplyPorts<'a>`: Standalone installer executor adapter independent of HTTP host state.
   - `new(registry: &'a ModuleRegistry) -> Self`
+  - `with_deployment(deployment: InstallerDeployment) -> Self`
 - `SeaOrmInstallerBootstrapPorts<'a>`: Reusable seed and bootstrap adapter composing tenant, user, RBAC, and module lifecycle writers.
   - `new(db: DatabaseConnection, registry: &'a ModuleRegistry, defaults: Vec<String>) -> Self`
   - `apply_seed_profile(plan: &InstallPlan, actor: &str) -> Result<InstallSeedOutcome, InstallExecutionError>`
@@ -116,3 +130,10 @@
     - `cargo test -p rustok-installer-persistence --test admin_provisioning_atomicity`: 3 tests passed.
   - Clippy verification: 0 warnings with `-D warnings`.
 
+
+
+The installer and managed Core startup share
+`CoreInstallPreparation::verify_trusted_signature`. The trusted caller selects
+the verification key; the verified envelope is not permission to serve.
+`CoreInstallTarget::require_endpoint` rejects redirected connection URLs;
+`CoreInstallTarget::inspect` measures the connected primary, not the URL.

@@ -4,6 +4,7 @@
 @source "../src/**/*.rs";
 @source "../../../crates/modules/*/storefront/src/**/*.rs";
 @source "../../../crates/ui/fly/leptos/src/**/*.rs";
+@source "../../../crates/ui/rustok-grid/leptos/src/**/*.rs";
 @source "../../../crates/ui/rustok-ui/src/**/*.rs";
 @source "../../../crates/ui/rustok-ui/leptos/src/**/*.rs";
 @source "../../../crates/ui/rustok-ui-forms/leptos/src/**/*.rs";

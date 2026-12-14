@@ -39,6 +39,8 @@ adapters away from framework-specific runtime contexts.
   `inspect_instance_layout`, `bind_instance_placement`, and
   `prepare_instance_layout`. Runtime inspection never claims an unprepared
   directory; installer binding is the only ownership transition.
+- `verify_native_artifact_digest` rehashes a provisioned local artifact without
+  writing, launching it, or proving an existing process identity.
 - `RoleMaterializationRequest`, `materialize_role`, and
   `RoleMaterializationReceipt` for the narrow deployment-agent filesystem
   boundary.

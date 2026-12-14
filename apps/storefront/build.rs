@@ -128,6 +128,21 @@ fn main() -> Result<(), Box<dyn Error>> {
             );
         }
     }
+    if std::env::var_os("CARGO_FEATURE_PRODUCT_BUYER_ASSETS").is_some()
+        && std::env::var_os("CARGO_FEATURE_BLOG_COMMENT_ASSETS").is_some()
+    {
+        let root = workspace_root();
+        let js = root.join("target/site/assets/combined-islands/rustok_storefront.js");
+        let wasm = root.join("target/site/assets/combined-islands/rustok_storefront_bg.wasm");
+        for file in [&js, &wasm] {
+            println!("cargo::rerun-if-changed={}", file.display());
+        }
+        let js_bytes = fs::read(&js).map_err(|error| format!("Build the combined storefront client first with node apps/storefront/scripts/build-combined-islands-client.mjs: {error}"))?;
+        let wasm_bytes = fs::read(&wasm)?;
+        if js_bytes.len() < 32 || !wasm_bytes.starts_with(b"\0asm") || wasm_bytes.len() < 8 {
+            return Err("Combined storefront assets are not real JS/WASM".into());
+        }
+    }
     generate_storefront_module_codegen()?;
 
     Ok(())

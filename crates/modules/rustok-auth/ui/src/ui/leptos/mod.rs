@@ -13,6 +13,7 @@ pub use client::AuthorizedBrowserClient;
 pub use components::{GuestRoute, ProtectedRoute, RequireAuth};
 pub use context::{
     AUTH_SCOPE_CHANGE_EVENT, AUTH_SCOPE_CHANGE_STORAGE_KEY, AuthContext, AuthProvider,
+    provide_auth_context,
 };
 pub use hooks::{
     use_auth, use_auth_error, use_current_user, use_is_authenticated, use_is_loading,

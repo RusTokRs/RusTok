@@ -399,15 +399,15 @@ export type AppMessageKey =
   | 'blog-editor-creationStorage'
   | 'blog.editor.creationStorage'
   | 'blog-editor-creationUnknown'
-  | 'blog-editor-editUnknown'
-  | 'blog-editor-editStorage'
-  | 'blog-editor-editRejected'
   | 'blog.editor.creationUnknown'
-  | 'blog.editor.editUnknown'
-  | 'blog.editor.editStorage'
-  | 'blog.editor.editRejected'
   | 'blog-editor-currentCategory'
   | 'blog.editor.currentCategory'
+  | 'blog-editor-editRejected'
+  | 'blog.editor.editRejected'
+  | 'blog-editor-editStorage'
+  | 'blog.editor.editStorage'
+  | 'blog-editor-editUnknown'
+  | 'blog.editor.editUnknown'
   | 'blog-editor-fallbackNotice'
   | 'blog.editor.fallbackNotice'
   | 'blog-editor-imagePreview'
@@ -750,6 +750,8 @@ export type AppMessageKey =
   | 'data.table.first.page'
   | 'data-table-last-page'
   | 'data.table.last.page'
+  | 'data-table-move-column'
+  | 'data.table.move.column'
   | 'data-table-next-page'
   | 'data.table.next.page'
   | 'data-table-no-columns'
@@ -762,6 +764,8 @@ export type AppMessageKey =
   | 'data.table.previous.page'
   | 'data-table-reset'
   | 'data.table.reset'
+  | 'data-table-reset-column-order'
+  | 'data.table.reset.column.order'
   | 'data-table-reset-filters'
   | 'data.table.reset.filters'
   | 'data-table-rows-per-page'
@@ -782,10 +786,10 @@ export type AppMessageKey =
   | 'digital.keys.addKeys'
   | 'digital-keys-allKeys'
   | 'digital.keys.allKeys'
-  | 'digital-keys-annotationActorUnavailable'
-  | 'digital.keys.annotationActorUnavailable'
   | 'digital-keys-annotationsEditedBy'
   | 'digital.keys.annotationsEditedBy'
+  | 'digital-keys-approve'
+  | 'digital.keys.approve'
   | 'digital-keys-approvedBy'
   | 'digital.keys.approvedBy'
   | 'digital-keys-available'
@@ -796,10 +800,20 @@ export type AppMessageKey =
   | 'digital.keys.boolean'
   | 'digital-keys-cancelImport'
   | 'digital.keys.cancelImport'
+  | 'digital-keys-close'
+  | 'digital.keys.close'
+  | 'digital-keys-confirm'
+  | 'digital.keys.confirm'
+  | 'digital-keys-confirmApprove'
+  | 'digital.keys.confirmApprove'
+  | 'digital-keys-confirmReject'
+  | 'digital.keys.confirmReject'
   | 'digital-keys-conflict'
   | 'digital.keys.conflict'
   | 'digital-keys-currency'
   | 'digital.keys.currency'
+  | 'digital-keys-decisionFailed'
+  | 'digital.keys.decisionFailed'
   | 'digital-keys-denied'
   | 'digital.keys.denied'
   | 'digital-keys-downloadTemplate'
@@ -840,6 +854,8 @@ export type AppMessageKey =
   | 'digital.keys.importedBatch'
   | 'digital-keys-importFile'
   | 'digital.keys.importFile'
+  | 'digital-keys-insufficient'
+  | 'digital.keys.insufficient'
   | 'digital-keys-integer'
   | 'digital.keys.integer'
   | 'digital-keys-invalid'
@@ -878,6 +894,8 @@ export type AppMessageKey =
   | 'digital.keys.loadingKeys'
   | 'digital-keys-loadingOrders'
   | 'digital.keys.loadingOrders'
+  | 'digital-keys-localized'
+  | 'digital.keys.localized'
   | 'digital-keys-location'
   | 'digital.keys.location'
   | 'digital-keys-maskedCode'
@@ -942,6 +960,10 @@ export type AppMessageKey =
   | 'digital.keys.recent'
   | 'digital-keys-recordedBy'
   | 'digital.keys.recordedBy'
+  | 'digital-keys-refresh'
+  | 'digital.keys.refresh'
+  | 'digital-keys-reject'
+  | 'digital.keys.reject'
   | 'digital-keys-requestFailed'
   | 'digital.keys.requestFailed'
   | 'digital-keys-required'
@@ -952,6 +974,8 @@ export type AppMessageKey =
   | 'digital.keys.revealFailed'
   | 'digital-keys-reversal'
   | 'digital.keys.reversal'
+  | 'digital-keys-review'
+  | 'digital.keys.review'
   | 'digital-keys-saleOrder'
   | 'digital.keys.saleOrder'
   | 'digital-keys-salesChannel'
@@ -962,6 +986,8 @@ export type AppMessageKey =
   | 'digital.keys.save'
   | 'digital-keys-saved'
   | 'digital.keys.saved'
+  | 'digital-keys-savedRefresh'
+  | 'digital.keys.savedRefresh'
   | 'digital-keys-search'
   | 'digital.keys.search'
   | 'digital-keys-source'
@@ -994,6 +1020,8 @@ export type AppMessageKey =
   | 'digital.keys.unsupported'
   | 'digital-keys-yes'
   | 'digital.keys.yes'
+  | 'email-deploymentNotice'
+  | 'email.deploymentNotice'
   | 'email-errorToast'
   | 'email.errorToast'
   | 'email-eyebrow'
@@ -1008,6 +1036,10 @@ export type AppMessageKey =
   | 'email.general.resetBaseUrl'
   | 'email-general-title'
   | 'email.general.title'
+  | 'email-notAvailable'
+  | 'email.notAvailable'
+  | 'email-provider'
+  | 'email.provider'
   | 'email-save'
   | 'email.save'
   | 'email-savedToast'
@@ -1018,14 +1050,16 @@ export type AppMessageKey =
   | 'email.smtp.description'
   | 'email-smtp-host'
   | 'email.smtp.host'
-  | 'email-smtp-password'
-  | 'email.smtp.password'
   | 'email-smtp-port'
   | 'email.smtp.port'
   | 'email-smtp-title'
   | 'email.smtp.title'
   | 'email-smtp-username'
   | 'email.smtp.username'
+  | 'email-stateDisabled'
+  | 'email.stateDisabled'
+  | 'email-stateEnabled'
+  | 'email.stateEnabled'
   | 'email-subtitle'
   | 'email.subtitle'
   | 'email-title'
@@ -1274,6 +1308,34 @@ export type AppMessageKey =
   | 'modules.dependency.uninstall'
   | 'modules-depends_on'
   | 'modules.depends_on'
+  | 'modules-deployment-admin'
+  | 'modules.deployment.admin'
+  | 'modules-deployment-configured'
+  | 'modules.deployment.configured'
+  | 'modules-deployment-configured-profile'
+  | 'modules.deployment.configured.profile'
+  | 'modules-deployment-description'
+  | 'modules.deployment.description'
+  | 'modules-deployment-embedded'
+  | 'modules.deployment.embedded'
+  | 'modules-deployment-empty'
+  | 'modules.deployment.empty'
+  | 'modules-deployment-node'
+  | 'modules.deployment.node'
+  | 'modules-deployment-not-embedded'
+  | 'modules.deployment.not.embedded'
+  | 'modules-deployment-revision'
+  | 'modules.deployment.revision'
+  | 'modules-deployment-standalone'
+  | 'modules.deployment.standalone'
+  | 'modules-deployment-storefronts'
+  | 'modules.deployment.storefronts'
+  | 'modules-deployment-title'
+  | 'modules.deployment.title'
+  | 'modules-deployment-unavailable'
+  | 'modules.deployment.unavailable'
+  | 'modules-deployment-unknown'
+  | 'modules.deployment.unknown'
   | 'modules-disabled'
   | 'modules.disabled'
   | 'modules-enabled'
@@ -1922,6 +1984,8 @@ export type AppMessageKey =
   | 'profile.emailChangePasswordLabel'
   | 'profile-emailChangeProfileUnconfirmed'
   | 'profile.emailChangeProfileUnconfirmed'
+  | 'profile-emailChangeRecoveryRequired'
+  | 'profile.emailChangeRecoveryRequired'
   | 'profile-emailChangeRequested'
   | 'profile.emailChangeRequested'
   | 'profile-emailChangeRequired'
@@ -1934,6 +1998,8 @@ export type AppMessageKey =
   | 'profile.emailChangeTokenLabel'
   | 'profile-emailChangeTokenRequired'
   | 'profile.emailChangeTokenRequired'
+  | 'profile-emailChangeUnconfirmed'
+  | 'profile.emailChangeUnconfirmed'
   | 'profile-emailLabel'
   | 'profile.emailLabel'
   | 'profile-loadError'
@@ -3222,12 +3288,16 @@ export type AppMessageKey =
   | 'users.detail.loading'
   | 'users-detail-member-since'
   | 'users.detail.member.since'
+  | 'users-detail-mutationUnconfirmed'
+  | 'users.detail.mutationUnconfirmed'
   | 'users-detail-name'
   | 'users.detail.name'
   | 'users-detail-name-placeholder'
   | 'users.detail.name.placeholder'
   | 'users-detail-pending'
   | 'users.detail.pending'
+  | 'users-detail-reload'
+  | 'users.detail.reload'
   | 'users-detail-role'
   | 'users.detail.role'
   | 'users-detail-role-select-placeholder'
@@ -3823,15 +3893,15 @@ export interface AppMessageArgs {
   'blog-editor-creationStorage'?: Record<string, never>;
   'blog.editor.creationStorage'?: Record<string, never>;
   'blog-editor-creationUnknown'?: Record<string, never>;
-  'blog-editor-editUnknown'?: Record<string, never>;
-  'blog-editor-editStorage'?: Record<string, never>;
-  'blog-editor-editRejected'?: Record<string, never>;
   'blog.editor.creationUnknown'?: Record<string, never>;
-  'blog.editor.editUnknown'?: Record<string, never>;
-  'blog.editor.editStorage'?: Record<string, never>;
-  'blog.editor.editRejected'?: Record<string, never>;
   'blog-editor-currentCategory'?: Record<string, never>;
   'blog.editor.currentCategory'?: Record<string, never>;
+  'blog-editor-editRejected'?: Record<string, never>;
+  'blog.editor.editRejected'?: Record<string, never>;
+  'blog-editor-editStorage'?: Record<string, never>;
+  'blog.editor.editStorage'?: Record<string, never>;
+  'blog-editor-editUnknown'?: Record<string, never>;
+  'blog.editor.editUnknown'?: Record<string, never>;
   'blog-editor-fallbackNotice'?: Record<string, never>;
   'blog.editor.fallbackNotice'?: Record<string, never>;
   'blog-editor-imagePreview'?: Record<string, never>;
@@ -4174,6 +4244,8 @@ export interface AppMessageArgs {
   'data.table.first.page'?: Record<string, never>;
   'data-table-last-page'?: Record<string, never>;
   'data.table.last.page'?: Record<string, never>;
+  'data-table-move-column': { 'column': string | number | Date };
+  'data.table.move.column': { 'column': string | number | Date };
   'data-table-next-page'?: Record<string, never>;
   'data.table.next.page'?: Record<string, never>;
   'data-table-no-columns'?: Record<string, never>;
@@ -4186,6 +4258,8 @@ export interface AppMessageArgs {
   'data.table.previous.page'?: Record<string, never>;
   'data-table-reset'?: Record<string, never>;
   'data.table.reset'?: Record<string, never>;
+  'data-table-reset-column-order'?: Record<string, never>;
+  'data.table.reset.column.order'?: Record<string, never>;
   'data-table-reset-filters'?: Record<string, never>;
   'data.table.reset.filters'?: Record<string, never>;
   'data-table-rows-per-page'?: Record<string, never>;
@@ -4206,10 +4280,10 @@ export interface AppMessageArgs {
   'digital.keys.addKeys'?: Record<string, never>;
   'digital-keys-allKeys'?: Record<string, never>;
   'digital.keys.allKeys'?: Record<string, never>;
-  'digital-keys-annotationActorUnavailable'?: Record<string, never>;
-  'digital.keys.annotationActorUnavailable'?: Record<string, never>;
   'digital-keys-annotationsEditedBy'?: Record<string, never>;
   'digital.keys.annotationsEditedBy'?: Record<string, never>;
+  'digital-keys-approve'?: Record<string, never>;
+  'digital.keys.approve'?: Record<string, never>;
   'digital-keys-approvedBy'?: Record<string, never>;
   'digital.keys.approvedBy'?: Record<string, never>;
   'digital-keys-available'?: Record<string, never>;
@@ -4220,10 +4294,20 @@ export interface AppMessageArgs {
   'digital.keys.boolean'?: Record<string, never>;
   'digital-keys-cancelImport'?: Record<string, never>;
   'digital.keys.cancelImport'?: Record<string, never>;
+  'digital-keys-close'?: Record<string, never>;
+  'digital.keys.close'?: Record<string, never>;
+  'digital-keys-confirm'?: Record<string, never>;
+  'digital.keys.confirm'?: Record<string, never>;
+  'digital-keys-confirmApprove'?: Record<string, never>;
+  'digital.keys.confirmApprove'?: Record<string, never>;
+  'digital-keys-confirmReject'?: Record<string, never>;
+  'digital.keys.confirmReject'?: Record<string, never>;
   'digital-keys-conflict'?: Record<string, never>;
   'digital.keys.conflict'?: Record<string, never>;
   'digital-keys-currency'?: Record<string, never>;
   'digital.keys.currency'?: Record<string, never>;
+  'digital-keys-decisionFailed'?: Record<string, never>;
+  'digital.keys.decisionFailed'?: Record<string, never>;
   'digital-keys-denied'?: Record<string, never>;
   'digital.keys.denied'?: Record<string, never>;
   'digital-keys-downloadTemplate'?: Record<string, never>;
@@ -4264,6 +4348,8 @@ export interface AppMessageArgs {
   'digital.keys.importedBatch'?: Record<string, never>;
   'digital-keys-importFile'?: Record<string, never>;
   'digital.keys.importFile'?: Record<string, never>;
+  'digital-keys-insufficient'?: Record<string, never>;
+  'digital.keys.insufficient'?: Record<string, never>;
   'digital-keys-integer'?: Record<string, never>;
   'digital.keys.integer'?: Record<string, never>;
   'digital-keys-invalid'?: Record<string, never>;
@@ -4302,6 +4388,8 @@ export interface AppMessageArgs {
   'digital.keys.loadingKeys'?: Record<string, never>;
   'digital-keys-loadingOrders'?: Record<string, never>;
   'digital.keys.loadingOrders'?: Record<string, never>;
+  'digital-keys-localized'?: Record<string, never>;
+  'digital.keys.localized'?: Record<string, never>;
   'digital-keys-location'?: Record<string, never>;
   'digital.keys.location'?: Record<string, never>;
   'digital-keys-maskedCode'?: Record<string, never>;
@@ -4366,6 +4454,10 @@ export interface AppMessageArgs {
   'digital.keys.recent'?: Record<string, never>;
   'digital-keys-recordedBy'?: Record<string, never>;
   'digital.keys.recordedBy'?: Record<string, never>;
+  'digital-keys-refresh'?: Record<string, never>;
+  'digital.keys.refresh'?: Record<string, never>;
+  'digital-keys-reject'?: Record<string, never>;
+  'digital.keys.reject'?: Record<string, never>;
   'digital-keys-requestFailed'?: Record<string, never>;
   'digital.keys.requestFailed'?: Record<string, never>;
   'digital-keys-required'?: Record<string, never>;
@@ -4376,6 +4468,8 @@ export interface AppMessageArgs {
   'digital.keys.revealFailed'?: Record<string, never>;
   'digital-keys-reversal'?: Record<string, never>;
   'digital.keys.reversal'?: Record<string, never>;
+  'digital-keys-review'?: Record<string, never>;
+  'digital.keys.review'?: Record<string, never>;
   'digital-keys-saleOrder'?: Record<string, never>;
   'digital.keys.saleOrder'?: Record<string, never>;
   'digital-keys-salesChannel'?: Record<string, never>;
@@ -4386,6 +4480,8 @@ export interface AppMessageArgs {
   'digital.keys.save'?: Record<string, never>;
   'digital-keys-saved'?: Record<string, never>;
   'digital.keys.saved'?: Record<string, never>;
+  'digital-keys-savedRefresh'?: Record<string, never>;
+  'digital.keys.savedRefresh'?: Record<string, never>;
   'digital-keys-search'?: Record<string, never>;
   'digital.keys.search'?: Record<string, never>;
   'digital-keys-source'?: Record<string, never>;
@@ -4418,6 +4514,8 @@ export interface AppMessageArgs {
   'digital.keys.unsupported'?: Record<string, never>;
   'digital-keys-yes'?: Record<string, never>;
   'digital.keys.yes'?: Record<string, never>;
+  'email-deploymentNotice'?: Record<string, never>;
+  'email.deploymentNotice'?: Record<string, never>;
   'email-errorToast'?: Record<string, never>;
   'email.errorToast'?: Record<string, never>;
   'email-eyebrow'?: Record<string, never>;
@@ -4432,6 +4530,10 @@ export interface AppMessageArgs {
   'email.general.resetBaseUrl'?: Record<string, never>;
   'email-general-title'?: Record<string, never>;
   'email.general.title'?: Record<string, never>;
+  'email-notAvailable'?: Record<string, never>;
+  'email.notAvailable'?: Record<string, never>;
+  'email-provider'?: Record<string, never>;
+  'email.provider'?: Record<string, never>;
   'email-save'?: Record<string, never>;
   'email.save'?: Record<string, never>;
   'email-savedToast'?: Record<string, never>;
@@ -4442,14 +4544,16 @@ export interface AppMessageArgs {
   'email.smtp.description'?: Record<string, never>;
   'email-smtp-host'?: Record<string, never>;
   'email.smtp.host'?: Record<string, never>;
-  'email-smtp-password'?: Record<string, never>;
-  'email.smtp.password'?: Record<string, never>;
   'email-smtp-port'?: Record<string, never>;
   'email.smtp.port'?: Record<string, never>;
   'email-smtp-title'?: Record<string, never>;
   'email.smtp.title'?: Record<string, never>;
   'email-smtp-username'?: Record<string, never>;
   'email.smtp.username'?: Record<string, never>;
+  'email-stateDisabled'?: Record<string, never>;
+  'email.stateDisabled'?: Record<string, never>;
+  'email-stateEnabled'?: Record<string, never>;
+  'email.stateEnabled'?: Record<string, never>;
   'email-subtitle'?: Record<string, never>;
   'email.subtitle'?: Record<string, never>;
   'email-title'?: Record<string, never>;
@@ -4698,6 +4802,34 @@ export interface AppMessageArgs {
   'modules.dependency.uninstall'?: Record<string, never>;
   'modules-depends_on'?: Record<string, never>;
   'modules.depends_on'?: Record<string, never>;
+  'modules-deployment-admin'?: Record<string, never>;
+  'modules.deployment.admin'?: Record<string, never>;
+  'modules-deployment-configured'?: Record<string, never>;
+  'modules.deployment.configured'?: Record<string, never>;
+  'modules-deployment-configured-profile'?: Record<string, never>;
+  'modules.deployment.configured.profile'?: Record<string, never>;
+  'modules-deployment-description'?: Record<string, never>;
+  'modules.deployment.description'?: Record<string, never>;
+  'modules-deployment-embedded'?: Record<string, never>;
+  'modules.deployment.embedded'?: Record<string, never>;
+  'modules-deployment-empty'?: Record<string, never>;
+  'modules.deployment.empty'?: Record<string, never>;
+  'modules-deployment-node'?: Record<string, never>;
+  'modules.deployment.node'?: Record<string, never>;
+  'modules-deployment-not-embedded'?: Record<string, never>;
+  'modules.deployment.not.embedded'?: Record<string, never>;
+  'modules-deployment-revision'?: Record<string, never>;
+  'modules.deployment.revision'?: Record<string, never>;
+  'modules-deployment-standalone'?: Record<string, never>;
+  'modules.deployment.standalone'?: Record<string, never>;
+  'modules-deployment-storefronts'?: Record<string, never>;
+  'modules.deployment.storefronts'?: Record<string, never>;
+  'modules-deployment-title'?: Record<string, never>;
+  'modules.deployment.title'?: Record<string, never>;
+  'modules-deployment-unavailable'?: Record<string, never>;
+  'modules.deployment.unavailable'?: Record<string, never>;
+  'modules-deployment-unknown'?: Record<string, never>;
+  'modules.deployment.unknown'?: Record<string, never>;
   'modules-disabled'?: Record<string, never>;
   'modules.disabled'?: Record<string, never>;
   'modules-enabled'?: Record<string, never>;
@@ -5346,6 +5478,8 @@ export interface AppMessageArgs {
   'profile.emailChangePasswordLabel'?: Record<string, never>;
   'profile-emailChangeProfileUnconfirmed'?: Record<string, never>;
   'profile.emailChangeProfileUnconfirmed'?: Record<string, never>;
+  'profile-emailChangeRecoveryRequired'?: Record<string, never>;
+  'profile.emailChangeRecoveryRequired'?: Record<string, never>;
   'profile-emailChangeRequested'?: Record<string, never>;
   'profile.emailChangeRequested'?: Record<string, never>;
   'profile-emailChangeRequired'?: Record<string, never>;
@@ -5358,6 +5492,8 @@ export interface AppMessageArgs {
   'profile.emailChangeTokenLabel'?: Record<string, never>;
   'profile-emailChangeTokenRequired'?: Record<string, never>;
   'profile.emailChangeTokenRequired'?: Record<string, never>;
+  'profile-emailChangeUnconfirmed'?: Record<string, never>;
+  'profile.emailChangeUnconfirmed'?: Record<string, never>;
   'profile-emailLabel'?: Record<string, never>;
   'profile.emailLabel'?: Record<string, never>;
   'profile-loadError'?: Record<string, never>;
@@ -6646,12 +6782,16 @@ export interface AppMessageArgs {
   'users.detail.loading'?: Record<string, never>;
   'users-detail-member-since'?: Record<string, never>;
   'users.detail.member.since'?: Record<string, never>;
+  'users-detail-mutationUnconfirmed'?: Record<string, never>;
+  'users.detail.mutationUnconfirmed'?: Record<string, never>;
   'users-detail-name'?: Record<string, never>;
   'users.detail.name'?: Record<string, never>;
   'users-detail-name-placeholder'?: Record<string, never>;
   'users.detail.name.placeholder'?: Record<string, never>;
   'users-detail-pending'?: Record<string, never>;
   'users.detail.pending'?: Record<string, never>;
+  'users-detail-reload'?: Record<string, never>;
+  'users.detail.reload'?: Record<string, never>;
   'users-detail-role'?: Record<string, never>;
   'users.detail.role'?: Record<string, never>;
   'users-detail-role-select-placeholder'?: Record<string, never>;
@@ -7248,15 +7388,15 @@ export interface AppMessages {
   'blog-editor-creationStorage': Record<string, never>;
   'blog.editor.creationStorage': Record<string, never>;
   'blog-editor-creationUnknown': Record<string, never>;
-  'blog-editor-editUnknown': Record<string, never>;
-  'blog-editor-editStorage': Record<string, never>;
-  'blog-editor-editRejected': Record<string, never>;
   'blog.editor.creationUnknown': Record<string, never>;
-  'blog.editor.editUnknown': Record<string, never>;
-  'blog.editor.editStorage': Record<string, never>;
-  'blog.editor.editRejected': Record<string, never>;
   'blog-editor-currentCategory': Record<string, never>;
   'blog.editor.currentCategory': Record<string, never>;
+  'blog-editor-editRejected': Record<string, never>;
+  'blog.editor.editRejected': Record<string, never>;
+  'blog-editor-editStorage': Record<string, never>;
+  'blog.editor.editStorage': Record<string, never>;
+  'blog-editor-editUnknown': Record<string, never>;
+  'blog.editor.editUnknown': Record<string, never>;
   'blog-editor-fallbackNotice': Record<string, never>;
   'blog.editor.fallbackNotice': Record<string, never>;
   'blog-editor-imagePreview': Record<string, never>;
@@ -7599,6 +7739,8 @@ export interface AppMessages {
   'data.table.first.page': Record<string, never>;
   'data-table-last-page': Record<string, never>;
   'data.table.last.page': Record<string, never>;
+  'data-table-move-column': { 'column': string | number | Date };
+  'data.table.move.column': { 'column': string | number | Date };
   'data-table-next-page': Record<string, never>;
   'data.table.next.page': Record<string, never>;
   'data-table-no-columns': Record<string, never>;
@@ -7611,6 +7753,8 @@ export interface AppMessages {
   'data.table.previous.page': Record<string, never>;
   'data-table-reset': Record<string, never>;
   'data.table.reset': Record<string, never>;
+  'data-table-reset-column-order': Record<string, never>;
+  'data.table.reset.column.order': Record<string, never>;
   'data-table-reset-filters': Record<string, never>;
   'data.table.reset.filters': Record<string, never>;
   'data-table-rows-per-page': Record<string, never>;
@@ -7631,10 +7775,10 @@ export interface AppMessages {
   'digital.keys.addKeys': Record<string, never>;
   'digital-keys-allKeys': Record<string, never>;
   'digital.keys.allKeys': Record<string, never>;
-  'digital-keys-annotationActorUnavailable': Record<string, never>;
-  'digital.keys.annotationActorUnavailable': Record<string, never>;
   'digital-keys-annotationsEditedBy': Record<string, never>;
   'digital.keys.annotationsEditedBy': Record<string, never>;
+  'digital-keys-approve': Record<string, never>;
+  'digital.keys.approve': Record<string, never>;
   'digital-keys-approvedBy': Record<string, never>;
   'digital.keys.approvedBy': Record<string, never>;
   'digital-keys-available': Record<string, never>;
@@ -7645,10 +7789,20 @@ export interface AppMessages {
   'digital.keys.boolean': Record<string, never>;
   'digital-keys-cancelImport': Record<string, never>;
   'digital.keys.cancelImport': Record<string, never>;
+  'digital-keys-close': Record<string, never>;
+  'digital.keys.close': Record<string, never>;
+  'digital-keys-confirm': Record<string, never>;
+  'digital.keys.confirm': Record<string, never>;
+  'digital-keys-confirmApprove': Record<string, never>;
+  'digital.keys.confirmApprove': Record<string, never>;
+  'digital-keys-confirmReject': Record<string, never>;
+  'digital.keys.confirmReject': Record<string, never>;
   'digital-keys-conflict': Record<string, never>;
   'digital.keys.conflict': Record<string, never>;
   'digital-keys-currency': Record<string, never>;
   'digital.keys.currency': Record<string, never>;
+  'digital-keys-decisionFailed': Record<string, never>;
+  'digital.keys.decisionFailed': Record<string, never>;
   'digital-keys-denied': Record<string, never>;
   'digital.keys.denied': Record<string, never>;
   'digital-keys-downloadTemplate': Record<string, never>;
@@ -7689,6 +7843,8 @@ export interface AppMessages {
   'digital.keys.importedBatch': Record<string, never>;
   'digital-keys-importFile': Record<string, never>;
   'digital.keys.importFile': Record<string, never>;
+  'digital-keys-insufficient': Record<string, never>;
+  'digital.keys.insufficient': Record<string, never>;
   'digital-keys-integer': Record<string, never>;
   'digital.keys.integer': Record<string, never>;
   'digital-keys-invalid': Record<string, never>;
@@ -7727,6 +7883,8 @@ export interface AppMessages {
   'digital.keys.loadingKeys': Record<string, never>;
   'digital-keys-loadingOrders': Record<string, never>;
   'digital.keys.loadingOrders': Record<string, never>;
+  'digital-keys-localized': Record<string, never>;
+  'digital.keys.localized': Record<string, never>;
   'digital-keys-location': Record<string, never>;
   'digital.keys.location': Record<string, never>;
   'digital-keys-maskedCode': Record<string, never>;
@@ -7791,6 +7949,10 @@ export interface AppMessages {
   'digital.keys.recent': Record<string, never>;
   'digital-keys-recordedBy': Record<string, never>;
   'digital.keys.recordedBy': Record<string, never>;
+  'digital-keys-refresh': Record<string, never>;
+  'digital.keys.refresh': Record<string, never>;
+  'digital-keys-reject': Record<string, never>;
+  'digital.keys.reject': Record<string, never>;
   'digital-keys-requestFailed': Record<string, never>;
   'digital.keys.requestFailed': Record<string, never>;
   'digital-keys-required': Record<string, never>;
@@ -7801,6 +7963,8 @@ export interface AppMessages {
   'digital.keys.revealFailed': Record<string, never>;
   'digital-keys-reversal': Record<string, never>;
   'digital.keys.reversal': Record<string, never>;
+  'digital-keys-review': Record<string, never>;
+  'digital.keys.review': Record<string, never>;
   'digital-keys-saleOrder': Record<string, never>;
   'digital.keys.saleOrder': Record<string, never>;
   'digital-keys-salesChannel': Record<string, never>;
@@ -7811,6 +7975,8 @@ export interface AppMessages {
   'digital.keys.save': Record<string, never>;
   'digital-keys-saved': Record<string, never>;
   'digital.keys.saved': Record<string, never>;
+  'digital-keys-savedRefresh': Record<string, never>;
+  'digital.keys.savedRefresh': Record<string, never>;
   'digital-keys-search': Record<string, never>;
   'digital.keys.search': Record<string, never>;
   'digital-keys-source': Record<string, never>;
@@ -7843,6 +8009,8 @@ export interface AppMessages {
   'digital.keys.unsupported': Record<string, never>;
   'digital-keys-yes': Record<string, never>;
   'digital.keys.yes': Record<string, never>;
+  'email-deploymentNotice': Record<string, never>;
+  'email.deploymentNotice': Record<string, never>;
   'email-errorToast': Record<string, never>;
   'email.errorToast': Record<string, never>;
   'email-eyebrow': Record<string, never>;
@@ -7857,6 +8025,10 @@ export interface AppMessages {
   'email.general.resetBaseUrl': Record<string, never>;
   'email-general-title': Record<string, never>;
   'email.general.title': Record<string, never>;
+  'email-notAvailable': Record<string, never>;
+  'email.notAvailable': Record<string, never>;
+  'email-provider': Record<string, never>;
+  'email.provider': Record<string, never>;
   'email-save': Record<string, never>;
   'email.save': Record<string, never>;
   'email-savedToast': Record<string, never>;
@@ -7867,14 +8039,16 @@ export interface AppMessages {
   'email.smtp.description': Record<string, never>;
   'email-smtp-host': Record<string, never>;
   'email.smtp.host': Record<string, never>;
-  'email-smtp-password': Record<string, never>;
-  'email.smtp.password': Record<string, never>;
   'email-smtp-port': Record<string, never>;
   'email.smtp.port': Record<string, never>;
   'email-smtp-title': Record<string, never>;
   'email.smtp.title': Record<string, never>;
   'email-smtp-username': Record<string, never>;
   'email.smtp.username': Record<string, never>;
+  'email-stateDisabled': Record<string, never>;
+  'email.stateDisabled': Record<string, never>;
+  'email-stateEnabled': Record<string, never>;
+  'email.stateEnabled': Record<string, never>;
   'email-subtitle': Record<string, never>;
   'email.subtitle': Record<string, never>;
   'email-title': Record<string, never>;
@@ -8123,6 +8297,34 @@ export interface AppMessages {
   'modules.dependency.uninstall': Record<string, never>;
   'modules-depends_on': Record<string, never>;
   'modules.depends_on': Record<string, never>;
+  'modules-deployment-admin': Record<string, never>;
+  'modules.deployment.admin': Record<string, never>;
+  'modules-deployment-configured': Record<string, never>;
+  'modules.deployment.configured': Record<string, never>;
+  'modules-deployment-configured-profile': Record<string, never>;
+  'modules.deployment.configured.profile': Record<string, never>;
+  'modules-deployment-description': Record<string, never>;
+  'modules.deployment.description': Record<string, never>;
+  'modules-deployment-embedded': Record<string, never>;
+  'modules.deployment.embedded': Record<string, never>;
+  'modules-deployment-empty': Record<string, never>;
+  'modules.deployment.empty': Record<string, never>;
+  'modules-deployment-node': Record<string, never>;
+  'modules.deployment.node': Record<string, never>;
+  'modules-deployment-not-embedded': Record<string, never>;
+  'modules.deployment.not.embedded': Record<string, never>;
+  'modules-deployment-revision': Record<string, never>;
+  'modules.deployment.revision': Record<string, never>;
+  'modules-deployment-standalone': Record<string, never>;
+  'modules.deployment.standalone': Record<string, never>;
+  'modules-deployment-storefronts': Record<string, never>;
+  'modules.deployment.storefronts': Record<string, never>;
+  'modules-deployment-title': Record<string, never>;
+  'modules.deployment.title': Record<string, never>;
+  'modules-deployment-unavailable': Record<string, never>;
+  'modules.deployment.unavailable': Record<string, never>;
+  'modules-deployment-unknown': Record<string, never>;
+  'modules.deployment.unknown': Record<string, never>;
   'modules-disabled': Record<string, never>;
   'modules.disabled': Record<string, never>;
   'modules-enabled': Record<string, never>;
@@ -8771,6 +8973,8 @@ export interface AppMessages {
   'profile.emailChangePasswordLabel': Record<string, never>;
   'profile-emailChangeProfileUnconfirmed': Record<string, never>;
   'profile.emailChangeProfileUnconfirmed': Record<string, never>;
+  'profile-emailChangeRecoveryRequired': Record<string, never>;
+  'profile.emailChangeRecoveryRequired': Record<string, never>;
   'profile-emailChangeRequested': Record<string, never>;
   'profile.emailChangeRequested': Record<string, never>;
   'profile-emailChangeRequired': Record<string, never>;
@@ -8783,6 +8987,8 @@ export interface AppMessages {
   'profile.emailChangeTokenLabel': Record<string, never>;
   'profile-emailChangeTokenRequired': Record<string, never>;
   'profile.emailChangeTokenRequired': Record<string, never>;
+  'profile-emailChangeUnconfirmed': Record<string, never>;
+  'profile.emailChangeUnconfirmed': Record<string, never>;
   'profile-emailLabel': Record<string, never>;
   'profile.emailLabel': Record<string, never>;
   'profile-loadError': Record<string, never>;
@@ -10071,12 +10277,16 @@ export interface AppMessages {
   'users.detail.loading': Record<string, never>;
   'users-detail-member-since': Record<string, never>;
   'users.detail.member.since': Record<string, never>;
+  'users-detail-mutationUnconfirmed': Record<string, never>;
+  'users.detail.mutationUnconfirmed': Record<string, never>;
   'users-detail-name': Record<string, never>;
   'users.detail.name': Record<string, never>;
   'users-detail-name-placeholder': Record<string, never>;
   'users.detail.name.placeholder': Record<string, never>;
   'users-detail-pending': Record<string, never>;
   'users.detail.pending': Record<string, never>;
+  'users-detail-reload': Record<string, never>;
+  'users.detail.reload': Record<string, never>;
   'users-detail-role': Record<string, never>;
   'users.detail.role': Record<string, never>;
   'users-detail-role-select-placeholder': Record<string, never>;

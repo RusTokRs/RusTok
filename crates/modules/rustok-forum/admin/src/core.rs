@@ -1056,6 +1056,16 @@ pub fn selected_query_id(value: Option<String>) -> Option<String> {
     normalize_optional_ui_text(value)
 }
 
+/// Defer route loads while a workspace operation owns the editor. Distinguish
+/// an initially unhandled route from an already handled empty selection.
+pub(crate) fn route_selection_pending(
+    handled: Option<&Option<String>>,
+    selected: &Option<String>,
+    busy: bool,
+) -> bool {
+    !busy && handled != Some(selected)
+}
+
 pub fn deleted_selection_matches(current_id: Option<&str>, deleted_id: &str) -> bool {
     current_id == Some(deleted_id)
 }
@@ -1090,8 +1100,9 @@ pub fn forum_admin_tag_chips(raw: &str) -> Vec<String> {
     parse_tags(raw)
 }
 
-pub fn forum_admin_position_value(raw: &str) -> i32 {
-    raw.trim().parse::<i32>().unwrap_or(0)
+pub fn forum_admin_position_value(raw: &str) -> Option<i32> {
+    let value = raw.trim().parse::<i32>().ok()?;
+    (value >= 0).then_some(value)
 }
 
 pub fn format_count(value: usize) -> String {
@@ -1284,6 +1295,19 @@ mod tests {
     }
 
     #[test]
+    fn route_selection_defers_while_busy_and_does_not_reload_settled_selection() {
+        let empty = None;
+        let first = Some("topic-a".to_string());
+        let next = Some("topic-b".to_string());
+        assert!(route_selection_pending(None, &empty, false));
+        assert!(!route_selection_pending(Some(&empty), &empty, false));
+        assert!(!route_selection_pending(Some(&first), &next, true));
+        assert!(route_selection_pending(Some(&first), &next, false));
+        assert!(route_selection_pending(Some(&first), &empty, false));
+        assert!(!route_selection_pending(Some(&next), &next, false));
+    }
+
+    #[test]
     fn normalizes_selected_query_ids_and_deleted_selection_match() {
         assert_eq!(
             selected_query_id(Some("  topic-1  ".to_string())),
@@ -1332,8 +1356,10 @@ mod tests {
             forum_admin_tag_chips(" rust, forum ,, ffa "),
             vec!["rust", "forum", "ffa"]
         );
-        assert_eq!(forum_admin_position_value(" 42 "), 42);
-        assert_eq!(forum_admin_position_value("not-a-number"), 0);
+        assert_eq!(forum_admin_position_value(" 42 "), Some(42));
+        assert_eq!(forum_admin_position_value("not-a-number"), None);
+        assert_eq!(forum_admin_position_value(""), None);
+        assert_eq!(forum_admin_position_value("-1"), None);
     }
 
     #[test]

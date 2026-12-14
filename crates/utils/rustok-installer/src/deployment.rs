@@ -74,6 +74,7 @@ pub struct InstallDistributionPreparationRequest {
     pub placement: InstancePlacement,
     pub topology: InstallTopology,
     pub plan_checksum: String,
+    pub create_database: bool,
 }
 
 impl InstallDistributionPreparationRequest {
@@ -158,6 +159,19 @@ pub trait InstallDeploymentPort<R>: Send + Sync {
     ) -> Result<InstallDistributionPreparation, InstallExecutionError> {
         Err(InstallExecutionError::new(
             "installer apply requires verified staging and recovery evidence",
+        ))
+    }
+
+    /// Recheck preparation against the actual target connection before the
+    /// first owner migration. A provider that cannot fence the target denies.
+    async fn confirm_distribution_target(
+        &self,
+        _runtime: &R,
+        _request: &InstallDistributionPreparationRequest,
+        _preparation: &InstallDistributionPreparation,
+    ) -> Result<(), InstallExecutionError> {
+        Err(InstallExecutionError::new(
+            "installer rollout provider did not confirm the live database target",
         ))
     }
 
@@ -483,6 +497,7 @@ mod tests {
             placement: plan.placement.clone(),
             topology: plan.topology.clone(),
             plan_checksum: crate::checksum_json(&crate::redact_install_plan(plan)).unwrap(),
+            create_database: plan.database.create_if_missing,
         };
         let preparation = InstallDistributionPreparation {
             request_checksum: preflight.checksum().unwrap(),

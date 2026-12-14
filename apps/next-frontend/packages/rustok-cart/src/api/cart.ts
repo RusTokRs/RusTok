@@ -317,7 +317,7 @@ const UPDATE_STOREFRONT_CART_SHIPPING_MUTATION = `
 export async function updateStorefrontCartShipping(
   graphql: CartGraphqlExecutor,
   cartId: string,
-  shippingOptionId: string,
+  shippingOptionId: string | undefined,
   shippingSelections?: StorefrontShippingSelectionInput[],
   tenantSlug?: string | null,
   token?: string | null,
@@ -330,7 +330,7 @@ export async function updateStorefrontCartShipping(
       {
         cartId: string;
         input: {
-          selectedShippingOptionId: string;
+          selectedShippingOptionId?: string;
           shippingSelections?: StorefrontShippingSelectionInput[];
         };
       }
@@ -339,7 +339,7 @@ export async function updateStorefrontCartShipping(
       variables: {
         cartId,
         input: {
-          selectedShippingOptionId: shippingOptionId,
+          ...(shippingOptionId ? { selectedShippingOptionId: shippingOptionId } : {}),
           ...(shippingSelections && shippingSelections.length > 0
             ? { shippingSelections }
             : {}),
@@ -398,37 +398,20 @@ const COMPLETE_STOREFRONT_CHECKOUT_MUTATION = `
 export async function completeStorefrontCheckout(
   graphql: CartGraphqlExecutor,
   input: CompleteStorefrontCheckoutInput,
+  idempotencyKey: string,
   tenantSlug?: string | null,
   token?: string | null,
 ): Promise<CompleteCheckoutResult | null> {
-  const idempotencyKey =
-    typeof crypto !== "undefined" && crypto.randomUUID
-      ? crypto.randomUUID()
-      : `checkout-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+  const response = await graphql<
+    { completeStorefrontCheckout: CompleteCheckoutResult },
+    { idempotencyKey: string; input: CompleteStorefrontCheckoutInput }
+  >({
+    query: COMPLETE_STOREFRONT_CHECKOUT_MUTATION,
+    variables: { idempotencyKey, input },
+    tenant: tenantSlug ?? undefined,
+    token: token ?? undefined,
+  });
 
-  try {
-    const response = await graphql<
-      {
-        completeStorefrontCheckout: CompleteCheckoutResult;
-      },
-      {
-        idempotencyKey: string;
-        input: CompleteStorefrontCheckoutInput;
-      }
-    >({
-      query: COMPLETE_STOREFRONT_CHECKOUT_MUTATION,
-      variables: {
-        idempotencyKey,
-        input,
-      },
-      tenant: tenantSlug ?? undefined,
-      token: token ?? undefined,
-    });
-
-    assertCartResponse(response);
-    return response.data?.completeStorefrontCheckout ?? null;
-  } catch (error) {
-    console.error("Failed to complete storefront checkout:", error);
-    throw error;
-  }
+  assertCartResponse(response);
+  return response.data?.completeStorefrontCheckout ?? null;
 }

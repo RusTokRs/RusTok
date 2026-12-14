@@ -2,7 +2,7 @@ use leptos::prelude::*;
 use leptos_router::hooks::use_navigate;
 use leptos_ui_routing::mounted_href;
 use leptos_ui_routing::{use_route_query_value, use_route_query_writer};
-use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
+use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
 use rustok_grid::{
     ColumnFilters, DEFAULT_PAGE_SIZE, FilterValue, GridPagination, PaginationMode, RowSelection,
 };
@@ -15,6 +15,9 @@ use crate::catalog_controls::{
     build_product_admin_list_input, serialize_attribute_filters,
 };
 use crate::catalog_transport;
+use crate::core::catalog_write::{CatalogItemState, CatalogOperation, CatalogWritePhase, CatalogWriteRecord, CatalogWriteScope, MAX_CATALOG_BATCH, valid_catalog_targets};
+use crate::core::write_journal::JournalScope;
+use crate::transport::{catalog_write, write_journal};
 use crate::core::{
     ProductKind, item_product_kind, product_admin_pagination_from_response, product_grid_columns,
 };
@@ -53,6 +56,8 @@ pub fn ProductGridPage() -> impl IntoView {
     let base_route = route_context.admin_module_route_base("product");
     let token = use_token();
     let tenant = use_tenant();
+    let auth = use_auth();
+    let auth_scope = Signal::derive(move || auth.client_scope());
 
     let (refresh_nonce, set_refresh_nonce) = signal(0_u64);
     let (is_busy, set_is_busy) = signal(false);
@@ -440,217 +445,185 @@ pub fn ProductGridPage() -> impl IntoView {
         }
     });
 
-    // Bulk actions
-    let on_bulk_status = {
-        let base_token = token;
-        let base_tenant = tenant;
-        move |target_status: &'static str| {
-            let selected_ids = selection.get().to_vec();
-            if selected_ids.is_empty() {
-                return;
+    // One authenticated catalog journal owns both row and bulk commands. It is
+    // mounted independently of list/facet availability and selection/pagination.
+    let catalog_record = RwSignal::new(None::<CatalogWriteRecord>);
+    let catalog_storage_error = RwSignal::new(false);
+    let journal_locale = StoredValue::new(locale.clone().unwrap_or_else(|| rustok_api::PLATFORM_FALLBACK_LOCALE.to_owned()));
+    let recovery_bootstrap = LocalResource::new(move || {
+        let stamp = auth_scope.get();
+        let tok = token.get();
+        let ten = tenant.get();
+        async move {
+            if !stamp.is_ready() || tok.is_none() { return None; }
+            let bootstrap = catalog_transport::fetch_bootstrap(tok.clone(), ten.clone()).await.ok()?;
+            Some((stamp, tok, ten, bootstrap))
+        }
+    });
+    let catalog_scope = Signal::derive(move || {
+        let (stamp, tok, ten, bootstrap) = recovery_bootstrap.get().flatten()?;
+        if stamp != auth_scope.get() || tok != token.get() || ten != tenant.get() { return None; }
+        Some(CatalogWriteScope {
+            tenant_id: bootstrap.current_tenant.id,
+            actor_id: bootstrap.me.id,
+            locale: journal_locale.get_value(),
+        })
+    });
+    let recovery_copy = StoredValue::new(if is_ru {
+        "Восстановление операций каталога недоступно. Перезагрузите страницу, не очищая хранилище браузера."
+    } else {
+        "Catalog recovery is unavailable. Reload without clearing browser storage."
+    });
+    Effect::new(move |_| {
+        let Some(scope) = catalog_scope.get() else { return; };
+        match write_journal::load::<CatalogWritePhase>(&scope) {
+            Ok(live) if catalog_record.get_untracked().as_ref().is_none_or(|previous| previous.can_restore(&live)) => {
+                catalog_record.set(Some(live));
+                catalog_storage_error.set(false);
             }
-            set_is_busy.set(true);
-            set_error_msg.set(None);
-
-            let tok = base_token.get_untracked();
-            let ten = base_tenant.get_untracked();
-
-            leptos::task::spawn_local(async move {
-                let Ok(bootstrap) =
-                    catalog_transport::fetch_bootstrap(tok.clone(), ten.clone()).await
-                else {
-                    set_is_busy.set(false);
-                    set_error_msg.set(Some(
-                        "Failed to load bootstrap for status mutation".to_string(),
-                    ));
-                    return;
-                };
-
-                let mut failed = 0usize;
-                let mut first_error = None;
-                let total = selected_ids.len();
-                for id in selected_ids {
-                    if let Err(err) = catalog_transport::change_product_status(
-                        tok.clone(),
-                        ten.clone(),
-                        bootstrap.current_tenant.id.clone(),
-                        bootstrap.me.id.clone(),
-                        id,
-                        target_status,
-                    )
-                    .await
-                    {
-                        failed += 1;
-                        if first_error.is_none() {
-                            first_error = Some(err.to_string());
-                        }
-                    }
-                }
-
-                set_is_busy.set(false);
-                selection.update(|s| s.clear());
-                set_refresh_nonce.update(|n| *n += 1);
-                if let Some(err) = first_error {
-                    set_error_msg.set(Some(if is_ru {
-                        format!("Статус не изменён у {failed} из {total} товаров: {err}")
-                    } else {
-                        format!(
-                            "The status was not changed for {failed} of {total} products: {err}"
-                        )
-                    }));
-                }
-            });
+            _ => catalog_storage_error.set(true),
         }
-    };
-
-    let on_bulk_delete = {
-        let base_token = token;
-        let base_tenant = tenant;
-        move || {
-            let selected_ids = selection.get().to_vec();
-            if selected_ids.is_empty() {
-                return;
+    });
+    let catalog_locked = Signal::derive(move || {
+        is_busy.get() || catalog_storage_error.get() || catalog_scope.get().is_none_or(|scope| {
+            catalog_record.get().is_none_or(|record| !record.scope.same_identity(&scope) || record.state.is_pending())
+        })
+    });
+    let run_batch = Callback::new(move |mut pending: CatalogWriteRecord| {
+        if is_busy.get_untracked() || catalog_storage_error.get_untracked() { return; }
+        let stamp = auth_scope.get_untracked();
+        let tok = token.get_untracked();
+        let ten = tenant.get_untracked();
+        if !stamp.is_ready() || catalog_scope.get_untracked().is_none_or(|scope| !pending.scope.same_identity(&scope)) {
+            return;
+        }
+        catalog_record.set(Some(pending.clone()));
+        set_is_busy.set(true);
+        set_error_msg.set(None);
+        set_confirm_delete_id.set(None);
+        set_confirm_bulk.set(false);
+        selection.update(|selected| selected.clear());
+        leptos::task::spawn_local(async move {
+            let current = || is_busy.try_get_untracked().is_some()
+                && auth_scope.try_get_untracked() == Some(stamp)
+                && token.try_get_untracked() == Some(tok.clone())
+                && tenant.try_get_untracked() == Some(ten.clone());
+            while pending.state.is_pending() {
+                if !current() || catalog_record.try_get_untracked().flatten().as_ref() != Some(&pending) {
+                    if is_busy.try_get_untracked().is_some() { set_is_busy.set(false); }
+                    return;
+                }
+                let outcome = catalog_write::send_next(tok.clone(), ten.clone(), &pending).await;
+                if !current()
+                    || catalog_record.try_get_untracked().flatten().as_ref() != Some(&pending)
+                    || catalog_scope.get_untracked().is_none_or(|scope| !pending.scope.same_identity(&scope))
+                {
+                    if is_busy.try_get_untracked().is_some() { set_is_busy.set(false); }
+                    return;
+                }
+                let settled = match outcome {
+                    Ok(catalog_write::CatalogItemOutcome::Confirmed(settled)) => settled,
+                    Ok(catalog_write::CatalogItemOutcome::Rejected(settled, message)) => {
+                        set_error_msg.set(Some(message));
+                        settled
+                    }
+                    Ok(catalog_write::CatalogItemOutcome::Unknown(message)) => {
+                        if write_journal::verify_or_attach(&pending).is_err() {
+                            catalog_storage_error.set(true);
+                            set_error_msg.set(Some(recovery_copy.get_value().to_owned()));
+                        } else {
+                            set_error_msg.set(Some(message));
+                        }
+                        // The owner may already have committed this item. Stop here:
+                        // the original key is the only permitted next attempt.
+                        break;
+                    }
+                    Err(_) => {
+                        catalog_storage_error.set(true);
+                        set_error_msg.set(Some(recovery_copy.get_value().to_owned()));
+                        break;
+                    }
+                };
+                // Persist each terminal item before authorizing any subsequent IO.
+                if write_journal::verify_or_attach(&pending)
+                    .and_then(|_| write_journal::store(&pending, &settled)).is_err()
+                {
+                    catalog_storage_error.set(true);
+                    set_error_msg.set(Some(recovery_copy.get_value().to_owned()));
+                    break;
+                }
+                pending = settled;
+                catalog_record.set(Some(pending.clone()));
             }
-            set_is_busy.set(true);
-            set_error_msg.set(None);
-
-            let tok = base_token.get_untracked();
-            let ten = base_tenant.get_untracked();
-
-            leptos::task::spawn_local(async move {
-                let Ok(bootstrap) =
-                    catalog_transport::fetch_bootstrap(tok.clone(), ten.clone()).await
-                else {
-                    set_is_busy.set(false);
-                    set_error_msg.set(Some("Failed to load bootstrap for deletion".to_string()));
-                    return;
-                };
-
-                let mut failed = 0usize;
-                let mut first_error = None;
-                let total = selected_ids.len();
-                for id in selected_ids {
-                    if let Err(err) = catalog_transport::delete_product(
-                        tok.clone(),
-                        ten.clone(),
-                        bootstrap.current_tenant.id.clone(),
-                        bootstrap.me.id.clone(),
-                        id,
-                    )
-                    .await
-                    {
-                        failed += 1;
-                        if first_error.is_none() {
-                            first_error = Some(err.to_string());
-                        }
-                    }
-                }
-
+            if current() {
+                set_refresh_nonce.update(|nonce| *nonce = nonce.saturating_add(1));
                 set_is_busy.set(false);
-                selection.update(|s| s.clear());
-                set_refresh_nonce.update(|n| *n += 1);
-                if let Some(err) = first_error {
+            }
+        });
+    });
+    let start_batch = Callback::new(move |(operation, mut ids): (CatalogOperation, Vec<String>)| {
+        if catalog_locked.get_untracked() || ids.is_empty() { return; }
+        if ids.len() > MAX_CATALOG_BATCH {
+            set_error_msg.set(Some(if is_ru {
+                format!("За одну операцию можно обработать не более {MAX_CATALOG_BATCH} товаров.")
+            } else {
+                format!("Select at most {MAX_CATALOG_BATCH} products per operation.")
+            }));
+            return;
+        }
+        if !valid_catalog_targets(&ids) {
+            set_error_msg.set(Some(if is_ru { "Некорректный список товаров." } else { "Invalid Product selection." }.to_owned()));
+            return;
+        }
+        ids.sort();
+        let Some(scope) = catalog_scope.get_untracked() else { return; };
+        let Some(saved) = catalog_record.get_untracked() else { return; };
+        // Do not start new status/delete commands over unresolved editor writes.
+        for id in &ids {
+            match catalog_write::editor_pending(&scope, id) {
+                Ok(false) => {}
+                Ok(true) => {
                     set_error_msg.set(Some(if is_ru {
-                        format!("Не удалено {failed} из {total} товаров: {err}")
+                        format!("У товара {id} есть незавершённая операция редактора. Сначала восстановите её.")
                     } else {
-                        format!("{failed} of {total} products were not deleted: {err}")
+                        format!("Product {id} has an unresolved editor write. Recover it first.")
                     }));
+                    return;
                 }
-            });
+                Err(_) => {
+                    set_error_msg.set(Some(recovery_copy.get_value().to_owned()));
+                    return;
+                }
+            }
+        }
+        match catalog_write::prepare(&saved, operation, ids, scope.locale) {
+            Ok(pending) => run_batch.run(pending),
+            Err(_) => {
+                catalog_storage_error.set(true);
+                set_error_msg.set(Some(recovery_copy.get_value().to_owned()));
+            }
+        }
+    });
+    let retry_batch = move |_| {
+        if let Some(pending) = catalog_record.get_untracked().filter(|record| record.state.is_pending()) {
+            run_batch.run(pending);
         }
     };
-
-    // Quick single item status change
-    let on_quick_status = {
-        let base_token = token;
-        let base_tenant = tenant;
-        move |id: String, next_status: String| {
-            set_is_busy.set(true);
-            set_error_msg.set(None);
-
-            let tok = base_token.get_untracked();
-            let ten = base_tenant.get_untracked();
-
-            leptos::task::spawn_local(async move {
-                let Ok(bootstrap) =
-                    catalog_transport::fetch_bootstrap(tok.clone(), ten.clone()).await
-                else {
-                    set_is_busy.set(false);
-                    set_error_msg.set(Some(if is_ru {
-                        "Не удалось получить данные сессии".to_string()
-                    } else {
-                        "Failed to authenticate bootstrap".to_string()
-                    }));
-                    return;
-                };
-
-                match catalog_transport::change_product_status(
-                    tok,
-                    ten,
-                    bootstrap.current_tenant.id,
-                    bootstrap.me.id,
-                    id,
-                    &next_status,
-                )
-                .await
-                {
-                    Ok(_) => set_refresh_nonce.update(|n| *n += 1),
-                    Err(err) => set_error_msg.set(Some(if is_ru {
-                        format!("Статус товара не изменён: {err}")
-                    } else {
-                        format!("The product status was not changed: {err}")
-                    })),
-                }
-
-                set_is_busy.set(false);
-            });
+    let on_bulk_status = move |status: &'static str| {
+        if let Some(operation) = CatalogOperation::from_status(status) {
+            start_batch.run((operation, selection.get_untracked().to_vec()));
         }
     };
-
-    // Quick single delete
-    let on_quick_delete = {
-        let base_token = token;
-        let base_tenant = tenant;
-        move |id: String| {
-            set_is_busy.set(true);
-            set_error_msg.set(None);
-
-            let tok = base_token.get_untracked();
-            let ten = base_tenant.get_untracked();
-
-            leptos::task::spawn_local(async move {
-                let Ok(bootstrap) =
-                    catalog_transport::fetch_bootstrap(tok.clone(), ten.clone()).await
-                else {
-                    set_is_busy.set(false);
-                    set_error_msg.set(Some(if is_ru {
-                        "Не удалось получить данные сессии".to_string()
-                    } else {
-                        "Failed to authenticate bootstrap".to_string()
-                    }));
-                    return;
-                };
-
-                match catalog_transport::delete_product(
-                    tok,
-                    ten,
-                    bootstrap.current_tenant.id,
-                    bootstrap.me.id,
-                    id,
-                )
-                .await
-                {
-                    Ok(_) => set_refresh_nonce.update(|n| *n += 1),
-                    Err(err) => set_error_msg.set(Some(if is_ru {
-                        format!("Товар не удалён: {err}")
-                    } else {
-                        format!("The product was not deleted: {err}")
-                    })),
-                }
-
-                set_is_busy.set(false);
-            });
+    let on_bulk_delete = move || {
+        start_batch.run((CatalogOperation::Delete, selection.get_untracked().to_vec()));
+    };
+    let on_quick_status = move |id: String, status: String| {
+        if let Some(operation) = CatalogOperation::from_status(&status) {
+            start_batch.run((operation, vec![id]));
         }
+    };
+    let on_quick_delete = move |id: String| {
+        start_batch.run((CatalogOperation::Delete, vec![id]));
     };
 
     let base_route_for_cell = base_route.clone();
@@ -782,6 +755,7 @@ pub fn ProductGridPage() -> impl IntoView {
                         <button
                             type="button"
                             class="inline-flex items-center justify-center w-7 h-7 rounded-md text-xs text-muted-foreground hover:text-foreground hover:bg-accent transition"
+                            disabled=move || catalog_locked.get()
                             title=status_title
                             on:click=move |_| on_status(item_id_status.clone(), next_status.clone())
                         >
@@ -796,6 +770,7 @@ pub fn ProductGridPage() -> impl IntoView {
                                         <button
                                             type="button"
                                             class="inline-flex items-center justify-center h-7 px-2 rounded-md text-xs font-semibold bg-rose-600 text-white hover:bg-rose-700 transition"
+                                            disabled=move || catalog_locked.get()
                                             title=if is_ru { "Подтвердить удаление" } else { "Confirm deletion" }
                                             on:click=move |_| {
                                                 set_confirm_delete_id.set(None);
@@ -821,6 +796,7 @@ pub fn ProductGridPage() -> impl IntoView {
                                     <button
                                         type="button"
                                         class="inline-flex items-center justify-center w-7 h-7 rounded-md text-xs text-rose-500 hover:text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition"
+                                        disabled=move || catalog_locked.get()
                                         title=if is_ru { "Удалить" } else { "Delete" }
                                         on:click=move |_| set_confirm_delete_id.set(Some(id_del.clone()))
                                     >
@@ -1049,6 +1025,72 @@ pub fn ProductGridPage() -> impl IntoView {
                 </div>
             </Show>
 
+            // Recovery and terminal counts are independent of selected/visible rows.
+            <Show when=move || catalog_storage_error.get()>
+                <p role="alert" class="text-sm text-destructive">{move || recovery_copy.get_value()}</p>
+            </Show>
+            <Show when=move || catalog_scope.get().is_none() && !catalog_storage_error.get()>
+                <p role="status" class="text-xs text-muted-foreground">
+                    {if is_ru { "Ожидание подтверждённой сессии каталога. Если загрузка не удалась, обновите страницу." } else { "Waiting for authenticated catalog recovery. Reload if unavailable." }}
+                </p>
+            </Show>
+            {move || {
+                let Some(scope) = catalog_scope.get() else { return ().into_any(); };
+                let Some(record) = catalog_record.get().filter(|record| record.scope.same_identity(&scope)) else {
+                    return ().into_any();
+                };
+                let Some(operation) = record.state.operation() else { return ().into_any(); };
+                let operation_label = match (operation, is_ru) {
+                    (CatalogOperation::Activate, true) => "Публикация товаров",
+                    (CatalogOperation::Activate, false) => "Publish products",
+                    (CatalogOperation::Draft, true) => "Перевод в черновик",
+                    (CatalogOperation::Draft, false) => "Set products to draft",
+                    (CatalogOperation::Archive, true) => "Архивирование товаров",
+                    (CatalogOperation::Archive, false) => "Archive products",
+                    (CatalogOperation::Delete, true) => "Удаление товаров",
+                    (CatalogOperation::Delete, false) => "Delete products",
+                };
+                let (confirmed, rejected, pending) = record.state.counts();
+                let refused: Vec<String> = record.state.items().iter()
+                    .filter(|item| item.state == CatalogItemState::Rejected)
+                    .map(|item| item.product_id.clone()).collect();
+                let remaining: Vec<String> = record.state.items().iter()
+                    .filter(|item| item.state == CatalogItemState::Pending)
+                    .map(|item| item.product_id.clone()).collect();
+                let current_item = record.state.next_pending().map(|(_, item)| item.product_id.clone());
+                view! {
+                    <section role="status" class="rounded-xl border border-border p-4 space-y-2">
+                        <h2 class="text-sm font-semibold">{operation_label}</h2>
+                        <p class="text-sm font-medium">
+                            {if is_ru {
+                                format!("Подтверждено: {confirmed}; отказано: {rejected}; осталось: {pending}")
+                            } else {
+                                format!("Confirmed: {confirmed}; rejected: {rejected}; pending: {pending}")
+                            }}
+                        </p>
+                        {current_item.map(|id| view! { <p class="text-xs break-all">{if is_ru { "Следующий товар: " } else { "Next Product: " }}{id}</p> })}
+                        {if remaining.is_empty() { ().into_any() } else {
+                            view! {
+                                <details class="text-xs">
+                                    <summary>{if is_ru { "Оставшиеся товары" } else { "Remaining Products" }}</summary>
+                                    <p class="break-all mt-1">{remaining.join(", ")}</p>
+                                </details>
+                            }.into_any()
+                        }}
+                        {if refused.is_empty() { ().into_any() } else {
+                            view! { <p class="text-xs text-destructive break-all">{if is_ru { "Товары с окончательным отказом: " } else { "Rejected Products: " }}{refused.join(", ")}</p> }.into_any()
+                        }}
+                        <Show when=move || pending > 0>
+                            <button type="button" class="rounded border px-3 py-2 text-xs disabled:opacity-50"
+                                disabled=move || is_busy.get() || catalog_storage_error.get()
+                                on:click=retry_batch>
+                                {if is_ru { "Продолжить сохранённую операцию" } else { "Resume saved operation" }}
+                            </button>
+                        </Show>
+                    </section>
+                }.into_any()
+            }}
+
             // Bulk Actions Bar (Visible when items selected)
             <Show when=move || !selection.get().is_empty()>
                 <div class="flex items-center justify-between gap-3 bg-primary/5 border border-primary/20 rounded-xl px-4 py-2.5 animate-in fade-in slide-in-from-top-1 duration-150">
@@ -1069,6 +1111,7 @@ pub fn ProductGridPage() -> impl IntoView {
                                     <button
                                         type="button"
                                         class="h-7 px-3 rounded-lg bg-rose-600 text-white text-[11px] font-semibold hover:bg-rose-700 transition"
+                                        disabled=move || catalog_locked.get()
                                         on:click=move |_| {
                                             set_confirm_bulk.set(false);
                                             bulk_del();
@@ -1095,6 +1138,7 @@ pub fn ProductGridPage() -> impl IntoView {
                                     <button
                                         type="button"
                                         class="h-7 px-2.5 rounded-lg border border-border bg-background text-[11px] font-medium text-foreground hover:bg-accent transition"
+                                        disabled=move || catalog_locked.get()
                                         on:click=move |_| bulk_st_act("ACTIVE")
                                     >
                                         {if is_ru { "Активировать" } else { "Set Active" }}
@@ -1102,6 +1146,7 @@ pub fn ProductGridPage() -> impl IntoView {
                                     <button
                                         type="button"
                                         class="h-7 px-2.5 rounded-lg border border-border bg-background text-[11px] font-medium text-foreground hover:bg-accent transition"
+                                        disabled=move || catalog_locked.get()
                                         on:click=move |_| bulk_st_drf("DRAFT")
                                     >
                                         {if is_ru { "В черновик" } else { "Set Draft" }}
@@ -1109,6 +1154,7 @@ pub fn ProductGridPage() -> impl IntoView {
                                     <button
                                         type="button"
                                         class="h-7 px-2.5 rounded-lg border border-border bg-background text-[11px] font-medium text-foreground hover:bg-accent transition"
+                                        disabled=move || catalog_locked.get()
                                         on:click=move |_| bulk_st_arc("ARCHIVED")
                                     >
                                         {if is_ru { "В архив" } else { "Archive" }}
@@ -1116,6 +1162,7 @@ pub fn ProductGridPage() -> impl IntoView {
                                     <button
                                         type="button"
                                         class="h-7 px-2.5 rounded-lg border border-rose-300 dark:border-rose-900 bg-rose-500/10 text-[11px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 transition"
+                                        disabled=move || catalog_locked.get()
                                         on:click=move |_| set_confirm_bulk.set(true)
                                     >
                                         {if is_ru { "Удалить выбранные" } else { "Delete Selected" }}
@@ -1143,6 +1190,12 @@ pub fn ProductGridPage() -> impl IntoView {
                 class="grid gap-3 rounded-2xl border border-border bg-card p-4 shadow-sm md:grid-cols-2 xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] xl:items-end"
             >
                 <input type="hidden" name="page" value="1" />
+                {move || {
+                    let scope = catalog_scope.get()?;
+                    catalog_record.get().filter(|record| record.scope.same_identity(&scope)).map(|record| view! {
+                    <input type="hidden" name="catalog_recovery" value=record.document_intent.to_string() />
+                    })
+                }}
                 {move || catalog_controls.get().search.map(|value| view! {
                     <input type="hidden" name="search" value=value />
                 })}

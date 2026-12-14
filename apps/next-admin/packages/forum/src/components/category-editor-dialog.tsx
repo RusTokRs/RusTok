@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { useAdminSubmission } from '@/shared/hooks/use-admin-submission';
 import type {
   AdminCategoryTreeNode,
   CreateAdminCategoryInput,
@@ -68,8 +69,10 @@ export function CategoryEditorDialog({
     initialCategory?.allowsTopics ?? true
   );
 
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isArchiving, setIsArchiving] = useState(false);
+  const submission = useAdminSubmission();
+  const [operation, setOperation] = useState<'save' | 'archive' | null>(null);
+  const isSubmitting = operation === 'save';
+  const isArchiving = operation === 'archive';
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -95,7 +98,7 @@ export function CategoryEditorDialog({
       setAllowsTopics(true);
     }
     setError(null);
-  }, [initialCategory, parentCategory, currentLocale, isOpen]);
+  }, [initialCategory, parentCategory, currentLocale, isOpen, gqlOpts.tenantId, gqlOpts.tenantSlug, gqlOpts.expectedSessionId]);
 
   // Auto-slugify name if creating
   const handleNameChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -117,75 +120,75 @@ export function CategoryEditorDialog({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isSubmitting || isArchiving) return;
-    if (!name.trim()) {
-      setError('Category name is required.');
-      return;
-    }
-    if (!slug.trim()) {
-      setError('Slug is required.');
+    if (submission.pending.current) return;
+
+    if (!name.trim() || !slug.trim()) {
+      setError('Name and slug are required.');
       return;
     }
 
-    setIsSubmitting(true);
     setError(null);
-
     try {
-      if (isEditing && initialCategory) {
-        const updateInput: UpdateAdminCategoryInput = {
+      await submission.submit(async () => {
+        setOperation('save');
+        const payload: CreateAdminCategoryInput | UpdateAdminCategoryInput = {
           locale,
           name: name.trim(),
           slug: slug.trim(),
-          description: description.trim() || null,
-          color: color || null,
-          icon: icon.trim() || null,
+          description: description.trim() || undefined,
+          parentId: parentId || undefined,
+          color,
+          icon: icon.trim() || undefined,
           moderated,
           allowsTopics
         };
-        await updateAdminCategory(initialCategory.id, updateInput, gqlOpts);
-      } else {
-        const createInput: CreateAdminCategoryInput = {
-          locale,
-          name: name.trim(),
-          slug: slug.trim(),
-          description: description.trim() || null,
-          color: color || null,
-          icon: icon.trim() || null,
-          parentId: parentId || null,
-          moderated,
-          allowsTopics
-        };
-        await createAdminCategory(createInput, gqlOpts);
-      }
-      onSaved();
-      onClose();
+
+        if (isEditing && initialCategory) {
+          await updateAdminCategory(initialCategory.id, payload, gqlOpts);
+        } else {
+          await createAdminCategory(payload as CreateAdminCategoryInput, gqlOpts);
+        }
+
+        if (!submission.mounted.current) return;
+        onSaved();
+        onClose();
+      });
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to save category');
+      if (submission.mounted.current) {
+        setError(err instanceof Error ? err.message : 'Failed to save category');
+      }
     } finally {
-      setIsSubmitting(false);
+      if (submission.mounted.current) setOperation(null);
     }
   };
+
 
   const handleToggleSubtreeArchive = async () => {
-    if (!initialCategory || isSubmitting || isArchiving) return;
-    setIsArchiving(true);
+    if (!initialCategory || submission.pending.current) return;
+
     setError(null);
     try {
-      if (initialCategory.isArchived) {
-        await restoreAdminCategorySubtree(initialCategory.id, gqlOpts);
-      } else {
-        await archiveAdminCategorySubtree(initialCategory.id, gqlOpts);
-      }
-      onSaved();
-      onClose();
+      await submission.submit(async () => {
+        setOperation('archive');
+        if (initialCategory.isArchived) {
+          await restoreAdminCategorySubtree(initialCategory.id, gqlOpts);
+        } else {
+          await archiveAdminCategorySubtree(initialCategory.id, gqlOpts);
+        }
+
+        if (!submission.mounted.current) return;
+        onSaved();
+        onClose();
+      });
     } catch (err: unknown) {
-      setError(
-        err instanceof Error ? err.message : 'Failed to change archive state'
-      );
+      if (submission.mounted.current) {
+        setError(err instanceof Error ? err.message : 'Failed to update archive state');
+      }
     } finally {
-      setIsArchiving(false);
+      if (submission.mounted.current) setOperation(null);
     }
   };
+
 
   if (!isOpen) return null;
 
@@ -209,7 +212,7 @@ export function CategoryEditorDialog({
           <button
             type='button'
             onClick={onClose}
-            disabled={isSubmitting || isArchiving}
+            disabled={submission.submitting}
             className='border-border text-muted-foreground hover:bg-muted hover:text-foreground rounded-full border p-2 transition disabled:opacity-50'
           >
             ✕
@@ -227,6 +230,7 @@ export function CategoryEditorDialog({
           onSubmit={handleSubmit}
           className='mt-6 flex-1 space-y-4 overflow-y-auto pr-1'
         >
+          <fieldset disabled={submission.submitting} className='contents'>
           {/* Locale & Parent Selector */}
           <div className='grid gap-4 sm:grid-cols-2'>
             <div>
@@ -406,13 +410,14 @@ export function CategoryEditorDialog({
             </label>
           </div>
 
+            </fieldset>
           {/* Footer Actions */}
           <div className='border-border flex flex-wrap items-center justify-between gap-3 border-t pt-4'>
             {isEditing && (
               <button
                 type='button'
                 onClick={handleToggleSubtreeArchive}
-                disabled={isArchiving || isSubmitting}
+                disabled={submission.submitting}
                 className='border-destructive/40 bg-destructive/10 text-destructive hover:bg-destructive/20 rounded-full border px-4 py-2 text-xs font-medium transition disabled:opacity-50'
               >
                 {initialCategory?.isArchived

@@ -6,7 +6,7 @@
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
+use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
 
 use crate::catalog_transport;
 use crate::core::variant_axes::*;
@@ -40,6 +40,7 @@ pub(super) fn ProductVariantAxesSection(
     storage_error: RwSignal<bool>,
     #[prop(optional)] blocked: Option<Signal<bool>>,
     #[prop(optional)] parent_busy: Option<Signal<bool>>,
+    #[prop(optional)] set_parent_busy: Option<WriteSignal<bool>>,
 ) -> impl IntoView {
     let product_id = StoredValue::new(product_id);
     let locale = StoredValue::new(locale);
@@ -48,6 +49,8 @@ pub(super) fn ProductVariantAxesSection(
     let parent_busy = parent_busy.unwrap_or_else(|| Signal::derive(|| false));
     let token = use_token();
     let tenant = use_tenant();
+    let auth = use_auth();
+    let auth_scope = Signal::derive(move || auth.client_scope());
     let busy = RwSignal::new(false);
     let error = RwSignal::new(None::<String>);
     let rows = RwSignal::new(Vec::<AxisRow>::new());
@@ -352,9 +355,11 @@ pub(super) fn ProductVariantAxesSection(
         let AxisJournalPhase::Pending { key, input } = pending.state.clone() else {
             return;
         };
+        let stamp = auth_scope.get_untracked();
         let tok = token.get_untracked();
         let ten = tenant.get_untracked();
         busy.set(true);
+        if let Some(set_busy) = set_parent_busy { set_busy.set(true); }
         error.set(None);
         confirmed.set(false);
         on_lock_change.run(true);
@@ -369,14 +374,18 @@ pub(super) fn ProductVariantAxesSection(
             .await;
             if busy.try_get_untracked().is_none()
                 || record.try_get_untracked().flatten().as_ref() != Some(&pending)
+                || auth_scope.try_get_untracked() != Some(stamp)
                 || token.try_get_untracked() != Some(tok)
                 || tenant.try_get_untracked() != Some(ten)
             {
                 if busy.try_get_untracked().is_some() {
                     busy.set(false);
+                    if let Some(set_busy) = set_parent_busy { set_busy.set(false); }
                 }
                 return;
             }
+            // No subsequent operation can interleave with synchronous settlement.
+            if let Some(set_busy) = set_parent_busy { set_busy.set(false); }
             let terminal = match outcome {
                 VariantAxesApplyOutcome::Confirmed { .. } => pending.settle(None),
                 VariantAxesApplyOutcome::Rejected { code } => pending.settle(Some(&code)),

@@ -19,8 +19,24 @@ rustdoc-args = ["--cfg", "docsrs"]
 workspace = true
 
 [features]
-iggy-schema = ["rustok-installer-persistence/iggy-schema"]
+iggy-schema = ["marketplace-balance-schema", "marketplace-payout-schema", "mcp-schema", "navigation-schema", "product-relations-schema", "workflow-schema", "rustok-installer-persistence/iggy-schema"]
+blog-schema = ["rustok-migrations/blog-schema"]
+checkout-schema = ["rustok-migrations/checkout-schema"]
+comments-schema = ["rustok-migrations/comments-schema"]
+marketplace-allocation-schema = ["rustok-migrations/marketplace-allocation-schema"]
+marketplace-commission-schema = ["rustok-migrations/marketplace-commission-schema"]
+marketplace-balance-schema = ["rustok-migrations/marketplace-balance-schema", "rustok-installer-persistence/marketplace-balance-schema"]
+marketplace-payout-schema = ["rustok-migrations/marketplace-payout-schema", "rustok-installer-persistence/marketplace-payout-schema"]
+mcp-schema = ["rustok-migrations/mcp-schema", "rustok-installer-persistence/mcp-schema"]
+navigation-schema = ["rustok-migrations/navigation-schema", "rustok-installer-persistence/navigation-schema"]
+pages-schema = ["rustok-migrations/pages-schema"]
+product-relations-schema = ["rustok-migrations/product-relations-schema", "rustok-installer-persistence/product-relations-schema"]
+seo-schema = ["rustok-migrations/seo-schema"]
+workflow-schema = ["rustok-migrations/workflow-schema", "rustok-installer-persistence/workflow-schema"]
 default = [
+    "marketplace-balance-schema",
+    "marketplace-payout-schema",
+    "mcp-schema",
     "redis-cache",
     "embed-admin",
     "embed-storefront",
@@ -86,9 +102,9 @@ native-composition-opt-ins = [
     "mod-marketplace",
 ]
 redis-cache = []
-embed-admin = ["dep:rustok-admin", "embed-admin-assets", "richtext-assets"]
+embed-admin = ["dep:rustok-admin", "dep:leptos", "dep:leptos_axum", "embed-admin-assets", "richtext-assets", "checkout-schema", "comments-schema", "product-relations-schema", "seo-schema"]
 embed-admin-assets = ["dep:rust-embed"]
-embed-storefront = ["dep:rustok-storefront"]
+embed-storefront = ["dep:rustok-storefront", "dep:leptos", "dep:leptos_axum", "checkout-schema", "navigation-schema", "pages-schema", "seo-schema"]
 richtext-assets = ["mod-content", "rustok-content/richtext-assets"]
 blog-comment-assets = [
     "embed-storefront",
@@ -104,46 +120,47 @@ pages-inline-edit-assets = ["pages-inline-edit", "rustok-pages/inline-edit-asset
 # resolvers additionally check is_enabled(tenant_id) at runtime.
 mod-tax       = ["dep:rustok-tax", "rustok-distribution/mod-tax"]
 mod-cart      = ["dep:rustok-cart", "mod-tax", "mod-region", "mod-fulfillment", "rustok-distribution/mod-cart"]
-mod-customer  = ["dep:rustok-customer", "rustok-distribution/mod-customer"]
-mod-product   = ["dep:rustok-product", "dep:rustok-product-ports", "mod-taxonomy", "rustok-distribution/mod-product"]
-mod-product_relations = ["dep:rustok-product-relations", "mod-product", "rustok-distribution/mod-product_relations"]
+mod-customer  = ["dep:rustok-customer", "rustok-distribution/mod-customer", "rustok-migrations/customer-schema"]
+mod-product   = ["dep:rustok-product", "dep:rustok-product-ports", "mod-taxonomy", "rustok-distribution/mod-product", "checkout-schema"]
+mod-product_relations = ["dep:rustok-product-relations", "mod-product", "rustok-distribution/mod-product_relations", "product-relations-schema"]
 mod-brand = ["dep:rustok-brand", "mod-product", "rustok-distribution/mod-brand"]
 mod-product_bundles = ["dep:rustok-product-bundles", "mod-product", "rustok-distribution/mod-product_bundles"]
-mod-profiles  = ["dep:rustok-profiles", "dep:rustok-media-ports", "mod-media", "mod-social_graph", "mod-taxonomy", "rustok-distribution/mod-profiles", "rustok-storefront?/ui-profiles"]
-mod-social_graph = ["dep:rustok-social-graph", "rustok-social-graph/graphql", "rustok-social-graph/index-consumer", "rustok-distribution/mod-social_graph"]
+mod-profiles  = ["dep:rustok-profiles", "dep:rustok-media-ports", "mod-media", "mod-social_graph", "mod-taxonomy", "rustok-distribution/mod-profiles", "rustok-storefront?/ui-profiles", "rustok-migrations/profiles-schema"]
+mod-social_graph = ["dep:rustok-social-graph", "rustok-social-graph/graphql", "rustok-social-graph/index-consumer", "rustok-distribution/mod-social_graph", "rustok-migrations/social-graph-schema"]
 mod-groups    = ["dep:rustok-groups", "rustok-groups/graphql", "rustok-distribution/mod-groups"]
-mod-region    = ["dep:rustok-region", "dep:rustok-translation-targets", "rustok-distribution/mod-region"]
+mod-region    = ["dep:rustok-region", "dep:rustok-translation-targets", "rustok-distribution/mod-region", "rustok-migrations/region-schema"]
 mod-pricing   = ["dep:rustok-pricing", "mod-product", "rustok-distribution/mod-pricing"]
 mod-inventory = ["dep:rustok-inventory", "mod-product", "rustok-distribution/mod-inventory"]
-mod-order     = ["dep:rustok-order", "rustok-distribution/mod-order", "rustok-admin?/ui-order"]
-mod-payment   = ["dep:rustok-payment", "rustok-payment/server", "rustok-distribution/mod-payment"]
+mod-order     = ["dep:rustok-order", "rustok-distribution/mod-order", "rustok-admin?/ui-order", "checkout-schema"]
+mod-payment   = ["dep:rustok-payment", "rustok-payment/server", "rustok-distribution/mod-payment", "checkout-schema"]
 payment-stripe = ["mod-payment", "rustok-payment/stripe"]
-mod-fulfillment = ["dep:rustok-fulfillment", "dep:rustok-translation-targets", "rustok-distribution/mod-fulfillment"]
-mod-commerce  = ["dep:rustok-commerce", "mod-cart", "mod-customer", "mod-product", "mod-region", "mod-pricing", "mod-inventory", "mod-order", "mod-payment", "mod-fulfillment", "rustok-distribution/mod-commerce", "rustok-admin?/ui-commerce", "rustok-storefront?/ui-commerce"]
-commerce-marketplace-financial = ["mod-commerce", "mod-marketplace_allocation", "mod-marketplace_commission", "mod-marketplace_balance", "rustok-commerce/marketplace-financial", "rustok-distribution/commerce-marketplace-financial"]
-mod-marketplace_seller = ["dep:rustok-marketplace-seller", "dep:rustok-translation-targets", "rustok-marketplace-seller/graphql", "rustok-distribution/mod-marketplace_seller"]
-mod-marketplace_listing = ["dep:rustok-marketplace-listing", "rustok-marketplace-listing/graphql", "mod-marketplace_seller", "mod-product", "rustok-distribution/mod-marketplace_listing"]
-mod-marketplace_allocation = ["dep:rustok-marketplace-allocation", "mod-order", "mod-marketplace_seller", "mod-marketplace_listing", "rustok-distribution/mod-marketplace_allocation"]
-mod-marketplace_commission = ["dep:rustok-marketplace-commission", "mod-marketplace_allocation", "rustok-distribution/mod-marketplace_commission"]
-mod-marketplace_balance = ["dep:rustok-marketplace-balance", "mod-marketplace_commission", "mod-accounting", "rustok-distribution/mod-marketplace_balance"]
-mod-marketplace_payout = ["dep:rustok-marketplace-payout", "mod-marketplace_balance", "rustok-distribution/mod-marketplace_payout"]
+mod-fulfillment = ["dep:rustok-fulfillment", "dep:rustok-translation-targets", "rustok-distribution/mod-fulfillment", "checkout-schema"]
+mod-commerce  = ["dep:rustok-commerce", "mod-cart", "mod-customer", "mod-product", "mod-region", "mod-pricing", "mod-inventory", "mod-order", "mod-payment", "mod-fulfillment", "rustok-distribution/mod-commerce", "rustok-admin?/ui-commerce", "rustok-storefront?/ui-commerce", "product-relations-schema"]
+commerce-marketplace-financial = ["mod-commerce", "mod-marketplace_allocation", "mod-marketplace_commission", "mod-marketplace_balance", "rustok-commerce/marketplace-financial", "rustok-distribution/commerce-marketplace-financial", "marketplace-payout-schema"]
+mod-marketplace_seller = ["dep:rustok-marketplace-seller", "dep:rustok-translation-targets", "rustok-marketplace-seller/graphql", "rustok-distribution/mod-marketplace_seller", "rustok-migrations/marketplace-seller-schema"]
+mod-marketplace_listing = ["dep:rustok-marketplace-listing", "rustok-marketplace-listing/graphql", "mod-marketplace_seller", "mod-product", "rustok-distribution/mod-marketplace_listing", "rustok-migrations/marketplace-listing-schema"]
+mod-marketplace_allocation = ["dep:rustok-marketplace-allocation", "mod-order", "mod-marketplace_seller", "mod-marketplace_listing", "rustok-distribution/mod-marketplace_allocation", "marketplace-allocation-schema"]
+mod-marketplace_commission = ["dep:rustok-marketplace-commission", "mod-marketplace_allocation", "rustok-distribution/mod-marketplace_commission", "marketplace-commission-schema"]
+mod-marketplace_balance = ["dep:rustok-marketplace-balance", "mod-marketplace_commission", "mod-accounting", "rustok-distribution/mod-marketplace_balance", "marketplace-balance-schema"]
+mod-marketplace_payout = ["dep:rustok-marketplace-payout", "mod-marketplace_balance", "rustok-distribution/mod-marketplace_payout", "marketplace-payout-schema"]
 mod-marketplace = ["dep:rustok-marketplace", "mod-marketplace_seller", "mod-marketplace_listing", "mod-marketplace_allocation", "mod-marketplace_commission", "mod-marketplace_balance", "mod-marketplace_payout", "rustok-distribution/mod-marketplace"]
-mod-accounting = ["dep:rustok-accounting", "rustok-distribution/mod-accounting"]
-mod-moderation = ["dep:rustok-moderation", "rustok-distribution/mod-moderation"]
-mod-content   = ["dep:rustok-content", "rustok-content/graphql", "rustok-content-orchestration/mod-content", "rustok-distribution/mod-content"]
-mod-blog      = ["rustok-starter/mod-blog", "dep:rustok-blog", "dep:rustok-content", "dep:rustok-translation-targets", "mod-content", "mod-taxonomy", "rustok-content-orchestration/mod-blog", "rustok-distribution/mod-blog", "rustok-blog/runtime", "rustok-admin?/ui-blog", "rustok-storefront?/ui-blog"]
-mod-forum     = ["rustok-starter/mod-forum", "dep:rustok-forum", "mod-content", "mod-media", "mod-taxonomy", "rustok-content-orchestration/mod-forum", "rustok-distribution/mod-forum", "rustok-admin?/ui-forum", "rustok-storefront?/ui-forum"]
+mod-accounting = ["dep:rustok-accounting", "rustok-distribution/mod-accounting", "rustok-migrations/accounting-schema"]
+mod-moderation = ["dep:rustok-moderation", "rustok-distribution/mod-moderation", "rustok-migrations/moderation-schema"]
+mod-content   = ["dep:rustok-content", "rustok-content/graphql", "rustok-content-orchestration/mod-content", "rustok-distribution/mod-content", "rustok-migrations/content-schema"]
+mod-blog      = ["rustok-starter/mod-blog", "dep:rustok-blog", "dep:rustok-content", "dep:rustok-translation-targets", "mod-content", "mod-taxonomy", "rustok-content-orchestration/mod-blog", "rustok-distribution/mod-blog", "rustok-blog/runtime", "rustok-admin?/ui-blog", "rustok-storefront?/ui-blog", "blog-schema"]
+mod-forum     = ["rustok-starter/mod-forum", "dep:rustok-forum", "mod-content", "mod-media", "mod-taxonomy", "rustok-content-orchestration/mod-forum", "rustok-distribution/mod-forum", "rustok-admin?/ui-forum", "rustok-storefront?/ui-forum", "rustok-migrations/forum-schema"]
 mod-reactions = ["dep:rustok-reactions", "rustok-reactions/graphql", "rustok-distribution/mod-reactions"]
 mod-notifications = ["dep:rustok-notifications", "rustok-notifications/server", "rustok-distribution/mod-notifications"]
-mod-comments  = ["dep:rustok-comments", "rustok-comments/server", "rustok-content-orchestration?/mod-comments", "rustok-distribution/mod-comments"]
-mod-pages     = ["rustok-starter/mod-pages", "dep:rustok-pages", "dep:rustok-translation-targets", "mod-content", "mod-page_builder", "rustok-distribution/mod-pages", "rustok-pages/runtime"]
-mod-navigation = ["rustok-starter/mod-navigation", "dep:rustok-navigation", "dep:rustok-translation-targets", "rustok-distribution/mod-navigation"]
-mod-forms     = ["dep:rustok-forms", "rustok-distribution/mod-forms", "rustok-admin?/ui-forms", "rustok-storefront?/forms-intake"]
+## The Comments TCP PostgreSQL schedule and audit store use historical Blog tables.
+mod-comments  = ["dep:rustok-comments", "rustok-comments/server", "rustok-content-orchestration?/mod-comments", "rustok-distribution/mod-comments", "comments-schema", "blog-schema"]
+mod-pages     = ["rustok-starter/mod-pages", "dep:rustok-pages", "dep:rustok-translation-targets", "mod-content", "mod-page_builder", "rustok-distribution/mod-pages", "rustok-pages/runtime", "pages-schema"]
+mod-navigation = ["rustok-starter/mod-navigation", "dep:rustok-navigation", "dep:rustok-translation-targets", "rustok-distribution/mod-navigation", "navigation-schema"]
+mod-forms     = ["dep:rustok-forms", "rustok-distribution/mod-forms", "rustok-admin?/ui-forms", "rustok-storefront?/forms-intake", "rustok-migrations/forms-schema"]
 mod-newsletter = ["dep:rustok-newsletter", "rustok-newsletter/server", "rustok-distribution/mod-newsletter"]
 mod-page_builder = ["dep:rustok-page-builder", "rustok-distribution/mod-page_builder"]
-mod-taxonomy  = ["dep:rustok-taxonomy", "dep:rustok-translation-targets", "rustok-distribution/mod-taxonomy"]
-mod-alloy     = ["mcp-host", "dep:alloy", "dep:rustok-translation-targets", "rustok-distribution/mod-alloy"]
-mcp-host      = ["dep:rustok-mcp"]
+mod-taxonomy  = ["dep:rustok-taxonomy", "dep:rustok-translation-targets", "rustok-distribution/mod-taxonomy", "rustok-migrations/taxonomy-schema"]
+mod-alloy     = ["mcp-host", "dep:alloy", "dep:rustok-translation-targets", "rustok-distribution/mod-alloy", "rustok-migrations/alloy-schema"]
+mcp-host      = ["dep:rustok-mcp", "mcp-schema"]
 mod-flex      = ["flex/server", "dep:rustok-translation-targets", "rustok-distribution/mod-flex"]
 mod-docs      = ["dep:rustok-docs", "mod-flex", "rustok-distribution/mod-docs"]
 mod-messenger = ["dep:rustok-messenger", "rustok-messenger/graphql", "rustok-distribution/mod-messenger"]
@@ -154,7 +171,7 @@ mod-finance = ["dep:rustok-finance", "rustok-distribution/mod-finance"]
 mod-billing = ["dep:rustok-billing", "rustok-distribution/mod-billing"]
 mod-deal = ["dep:rustok-deal", "rustok-distribution/mod-deal"]
 mod-party = ["dep:rustok-party", "rustok-distribution/mod-party"]
-mod-media     = ["dep:rustok-media", "dep:rustok-translation-targets", "rustok-distribution/mod-media"]
+mod-media     = ["dep:rustok-media", "dep:rustok-translation-targets", "rustok-distribution/mod-media", "rustok-migrations/media-schema"]
 # Whole-owner Media control ports must not require the unrelated Profiles module.
 media-grpc = ["mod-media", "dep:rustok-media-ports"]
 mod-translation = [
@@ -163,9 +180,9 @@ mod-translation = [
   "rustok-translation/graphql",
   "rustok-distribution/mod-translation",
 ]
-mod-seo       = ["dep:rustok-seo", "mod-content", "rustok-distribution/mod-seo"]
-mod-workflow  = ["dep:rustok-workflow", "rustok-distribution/mod-workflow"]
-mod-ai        = ["dep:rustok-ai", "rustok-distribution/mod-ai", "rustok-admin?/ui-ai"]
+mod-seo       = ["dep:rustok-seo", "mod-content", "rustok-distribution/mod-seo", "seo-schema"]
+mod-workflow  = ["dep:rustok-workflow", "rustok-distribution/mod-workflow", "workflow-schema"]
+mod-ai        = ["dep:rustok-ai", "rustok-distribution/mod-ai", "rustok-admin?/ui-ai", "rustok-migrations/ai-schema"]
 ai-translation = ["mod-ai", "mod-translation", "rustok-distribution/ai-translation"]
 mod-digital_key = ["dep:rustok-digital-key", "rustok-distribution/mod-digital_key", "rustok-admin?/ui-digital-key"]
 mod-digiseller_connector = ["mod-digital_key", "dep:rustok-digiseller-connector", "rustok-distribution/mod-digiseller_connector"]
@@ -174,7 +191,7 @@ mod-digiseller_connector = ["mod-digital_key", "dep:rustok-digiseller-connector"
 libc.workspace = true
 rustok-core = { workspace = true, features = ["redis-cache", "server"] }
 rustok-modules.workspace = true
-rustok-sandbox = { workspace = true, features = ["rhai", "wasm-component"] }
+rustok-sandbox = { workspace = true, features = ["wasm-component"] }
 rustok-sandbox-transport.workspace = true
 rustok-verification-transport = { path = "../../crates/workers/rustok-verification-transport" }
 rustok-worker-transport.workspace = true
@@ -250,8 +267,8 @@ rustok-media-ports = { workspace = true, optional = true, features = ["grpc-clie
 rustok-translation-targets = { workspace = true, optional = true }
 rustok-translation = { workspace = true, optional = true }
 rustok-seo       = { workspace = true, optional = true, features = ["server"] }
-rustok-index.workspace = true
-rustok-index-admin = { path = "../../crates/modules/rustok-index/admin", default-features = false, features = ["ssr"] }
+rustok-index = { workspace = true, features = ["admin-http"] }
+rustok-index-ports.workspace = true
 rustok-search = { workspace = true, features = ["graphql"] }
 rustok-tenant.workspace = true
 rustok-rbac = { workspace = true, features = ["graphql"] }
@@ -278,8 +295,8 @@ http-body.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
 tower = { workspace = true, features = ["limit"] }
-leptos.workspace = true
-leptos_axum.workspace = true
+leptos = { workspace = true, optional = true }
+leptos_axum = { workspace = true, optional = true }
 axum-extra = { version = "0.12", features = ["typed-header"] }
 sea-orm.workspace = true
 async-graphql = { workspace = true, features = ["dataloader"] }
@@ -298,7 +315,6 @@ async-trait.workspace = true
 thiserror.workspace = true
 anyhow.workspace = true
 hex.workspace = true
-rhai = { workspace = true, features = ["sync", "metadata"] }
 sha2.workspace = true
 moka = { workspace = true, features = ["future"] }
 once_cell.workspace = true
@@ -327,12 +343,16 @@ ipnet = "2.12"
 url = "2.5"
 
 # Server migration and schema composition
-rustok-migrations = { path = "../../crates/utils/rustok-migrations" }
+rustok-migrations = { workspace = true, features = ["composition-base"] }
 sea-orm-migration.workspace = true
 rustok-digiseller-connector = { workspace = true, optional = true }
 rustok-digital-key = { workspace = true, optional = true, features = ["server"] }
 
 [dev-dependencies]
+rustok-search-ports = { workspace = true, features = ["embedded"] }
+leptos.workspace = true
+leptos_axum.workspace = true
+rustok-index-admin = { path = "../../crates/modules/rustok-index/admin", default-features = false, features = ["ssr"] }
 rustok-module-build-dispatcher = { path = "../../crates/workers/rustok-module-build-dispatcher" }
 hyper = { workspace = true, features = ["client"] }
 # Raw owner-store fixture methods are available only to tests.

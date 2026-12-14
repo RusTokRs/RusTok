@@ -1,4 +1,5 @@
 use leptos::prelude::*;
+use rustok_forms_leptos::{FormInput};
 use leptos::task::spawn_local;
 use leptos_router::hooks::{use_navigate, use_params};
 use leptos_router::params::Params;
@@ -12,13 +13,13 @@ use rustok_ui_leptos::{Select, SelectOption};
 use crate::core::{
     UserEditFormValues, graphql_user_view, prepare_update_user_input, selected_user_role,
 };
-use crate::i18n::{auth_transport_error_message, t};
+use crate::i18n::t;
 use crate::model::{UserAdminScope, UserDetailsSnapshot, UserRoleChoice, matches_user_identity};
 use crate::transport::{
     delete_user_details, fetch_user, fetch_user_role_choices, update_user_details,
     user_creation_scope,
 };
-use crate::ui::components::{Button, Input, PageHeader};
+use crate::ui::components::{Button, PageHeader};
 
 /// Builds a resource the response resolves.
 ///
@@ -92,7 +93,7 @@ enum RoleChoicesState {
     Ready(Vec<UserRoleChoice>),
 }
 
-type UserDetailsRead = (u64, String, Result<UserDetailsSnapshot, String>);
+type UserDetailsRead = (u64, u64, String, Result<UserDetailsSnapshot, String>);
 
 // Resource may retain its old value during refetch. Admission applies to
 // every consumer (display, edit, delete and history), not just the write.
@@ -100,11 +101,12 @@ fn current_user_details_result(
     read: Option<UserDetailsRead>,
     ready: bool,
     generation: u64,
+    revision: u64,
     requested_id: &str,
     scope: Option<&UserAdminScope>,
 ) -> Option<Result<UserDetailsSnapshot, String>> {
-    let (read_generation, read_id, result) = read?;
-    if !ready || read_generation != generation || read_id != requested_id {
+    let (read_generation, read_revision, read_id, result) = read?;
+    if !ready || read_generation != generation || read_revision != revision || read_id != requested_id {
         return None;
     }
     Some(result.and_then(|snapshot| {
@@ -170,6 +172,8 @@ pub fn UserDetails(
             && matches_user_identity(&current_user_id(), &intent.id)
             && user_creation_scope(intent.token.as_deref(), intent.tenant.clone()).as_ref() == Some(&intent.scope)
     };
+    let (read_revision, set_read_revision) = signal(0_u64);
+    let reload_user = move || set_read_revision.update(|value| *value = value.wrapping_add(1));
     let user_resource = loaded_resource(
         move || {
             (
@@ -177,16 +181,17 @@ pub fn UserDetails(
                 token.get(),
                 tenant.get(),
                 client_scope.get().generation,
+                read_revision.get(),
                 can_read.get(),
             )
         },
-        move |(user_id, token_value, tenant_value, generation, admitted)| async move {
+        move |(user_id, token_value, tenant_value, generation, revision, admitted)| async move {
             let result = if admitted && user_creation_scope(token_value.as_deref(), tenant_value.clone()).is_some() {
                 fetch_user(user_id.clone(), token_value, tenant_value).await
             } else {
                 Err("User details read not admitted".to_string())
             };
-            (generation, user_id, result)
+            (generation, revision, user_id, result)
         },
     );
     let current_result = Signal::derive(move || {
@@ -196,6 +201,7 @@ pub fn UserDetails(
             user_resource.get(),
             scope.is_ready() && can_read.get(),
             scope.generation,
+            read_revision.get(),
             &current_user_id(),
             expected.as_ref(),
         )
@@ -239,9 +245,17 @@ pub fn UserDetails(
     let close_edit = move || {
         set_is_editing.set(false);
         set_edit_baseline.set(None);
+        edit_name.1.set(String::new());
+        edit_role.1.set(String::new());
+        edit_status.1.set(String::new());
+        set_role_choices.set(RoleChoicesState::Loading);
         set_form_state.set(FormState::idle());
     };
-    let cancel_edit = Callback::new(move |_| close_edit());
+    let cancel_edit = Callback::new(move |_| {
+        if !form_state.get_untracked().is_submitting {
+            close_edit();
+        }
+    });
 
     let observed_user = move || {
         let generation = client_scope.try_get_untracked()?.generation;
@@ -263,6 +277,11 @@ pub fn UserDetails(
         tenant.track();
         client_scope.track();
         can_read.track();
+        set_form_state.update(|state| {
+            if !state.is_submitting {
+                *state = FormState::idle();
+            }
+        });
         if edit_baseline.with_untracked(|value| {
             value
                 .as_ref()
@@ -350,7 +369,6 @@ pub fn UserDetails(
             };
             Some(target)
         };
-        let role_change_requested = role_target.is_some();
         let Some(input) = prepare_update_user_input(
             &baseline.form,
             edit_name.0.get_untracked(),
@@ -366,6 +384,9 @@ pub fn UserDetails(
         set_form_state.set(FormState::submitting());
 
         spawn_local(async move {
+            if !intent_is_current(&intent) {
+                return;
+            }
             let result = update_user_details(
                 intent.token.clone(),
                 intent.tenant.clone(),
@@ -382,30 +403,24 @@ pub fn UserDetails(
             if !current || !intent_is_current(&intent) {
                 return;
             }
-            match result {
-                Ok(_) => {
-                    set_form_state.set(FormState::idle());
-                    set_is_editing.set(false);
-                    set_edit_baseline.set(None);
-                    user_resource.refetch();
+            // Never reopen the previous snapshot, even on a lost receipt.
+            batch(move || {
+                reload_user();
+                close_edit();
+                if result.is_err() {
+                    set_form_state.set(FormState::with_form_error(t_local(
+                        "users.detail.updateUnconfirmed",
+                        "Update not confirmed. Review the refreshed account before editing again.",
+                    )));
                 }
-                Err(e) => {
-                    if role_change_requested {
-                        // Do not reuse the role draft, even if the refreshed list still contains it.
-                        edit_role.1.set(String::new());
-                        refresh_role_choices.run((intent, revision));
-                    }
-                    set_form_state.set(FormState::with_form_error(locale.with_value(|locale| {
-                        auth_transport_error_message(locale.as_deref(), &e.to_string())
-                    })));
-                }
-            }
+            });
         });
     });
 
     let open_delete = Callback::new(move |_| {
         if !is_editing.get_untracked()
             && !delete_form_state.get_untracked().is_submitting
+            && delete_intent.with_untracked(Option::is_none)
             && let Some((intent, _)) = observed_user()
         {
             set_delete_form_state.set(FormState::idle());
@@ -430,6 +445,9 @@ pub fn UserDetails(
 
             let navigate_to_users = navigate.clone();
             spawn_local(async move {
+                if !intent_is_current(&intent) {
+                    return;
+                }
                 let result = delete_user_details(
                     intent.token.clone(),
                     intent.tenant.clone(),
@@ -443,15 +461,20 @@ pub fn UserDetails(
                 {
                     return;
                 }
-                set_delete_intent.set(None);
-                set_delete_form_state.set(FormState::idle());
-                match result {
-                    Ok(()) => navigate_to_users("/users", Default::default()),
-                    Err(error) => set_form_state.set(FormState::with_form_error(
-                        locale.with_value(|locale| {
-                            auth_transport_error_message(locale.as_deref(), &error.to_string())
-                        }),
-                    )),
+                let confirmed = result.is_ok();
+                batch(move || {
+                    reload_user();
+                    set_delete_intent.set(None);
+                    set_delete_form_state.set(FormState::idle());
+                    if !confirmed {
+                        set_form_state.set(FormState::with_form_error(t_local(
+                            "users.detail.deleteUnconfirmed",
+                            "Account deactivation not confirmed. Review the refreshed account before trying again.",
+                        )));
+                    }
+                });
+                if confirmed {
+                    navigate_to_users("/users", Default::default());
                 }
             });
         })
@@ -511,7 +534,7 @@ pub fn UserDetails(
                             on_click=open_delete
                             class="border border-destructive/30 bg-transparent text-destructive hover:bg-destructive/10"
                         >
-                            {t_local("users.detail.delete", "Delete")}
+                            {t_local("users.detail.delete", "Deactivate account")}
                         </Button>
                     </Show>
                     </Suspense>
@@ -539,7 +562,7 @@ pub fn UserDetails(
             />
 
             <Show when=move || form_state.get().form_error.is_some()>
-                <div class="mb-4 rounded-xl bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive">
+                <div role="alert" class="mb-4 rounded-xl bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive">
                     {move || form_state.get().form_error.unwrap_or_default()}
                 </div>
             </Show>
@@ -548,10 +571,10 @@ pub fn UserDetails(
                 <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
                     <div class="w-full max-w-sm rounded-xl border border-border bg-card p-6 shadow-xl">
                         <h3 class="mb-2 text-lg font-semibold text-card-foreground">
-                            {t_local("users.detail.deleteConfirmTitle", "Delete user?")}
+                            {t_local("users.detail.deleteConfirmTitle", "Deactivate account?")}
                         </h3>
                         <p class="mb-4 text-sm text-muted-foreground">
-                            {t_local("users.detail.deleteConfirmText", "This action cannot be undone. The user will be permanently removed.")}
+                            {t_local("users.detail.deleteConfirmText", "The account will be deactivated and its sessions revoked. This does not physically delete the account.")}
                         </p>
                         <div class="flex gap-3">
                             <Button
@@ -560,13 +583,17 @@ pub fn UserDetails(
                                 class="flex-1 bg-destructive text-destructive-foreground hover:bg-destructive/90"
                             >
                                 {move || if delete_form_state.get().is_submitting {
-                                    t_local("users.detail.deleting", "Deleting...")
+                                    t_local("users.detail.deleting", "Deactivating...")
                                 } else {
-                                    t_local("users.detail.confirmDelete", "Delete")
+                                    t_local("users.detail.confirmDelete", "Deactivate")
                                 }}
                             </Button>
                             <Button
-                                on_click=move |_| set_delete_intent.set(None)
+                                on_click=move |_| {
+                                    if !delete_form_state.get_untracked().is_submitting {
+                                        set_delete_intent.set(None);
+                                    }
+                                }
                                 class="flex-1 border border-input bg-transparent text-foreground hover:bg-accent hover:text-accent-foreground"
                                 disabled=Signal::derive(move || delete_form_state.get().is_submitting)
                             >
@@ -623,9 +650,9 @@ pub fn UserDetails(
                                             <p class="mt-1 text-sm text-foreground">{email}</p>
                                         </div>
                                         <div>
-                                            <span class="text-xs text-muted-foreground">
+                                            <label for="edit-user-name" class="text-xs text-muted-foreground">
                                                 {t_local("users.detail.name", "Name")}
-                                            </span>
+                                            </label>
                                             <Show
                                                 when=move || is_editing.get()
                                                 fallback={
@@ -634,11 +661,11 @@ pub fn UserDetails(
                                                 }
                                             >
                                                 <div class="mt-1">
-                                                    <Input
-                                                        value=edit_name.0
-                                                        set_value=edit_name.1
-                                                        placeholder="Full name"
-                                                        label=move || String::new()
+                                                    <FormInput
+                                                        id="edit-user-name" name="name" value=edit_name.0
+                                                        on_input=move |value: String| edit_name.1.set(value)
+                                                        placeholder="Full name" autocomplete="off" omit_initial_value=true
+                                                        disabled=Signal::derive(move || form_state.get().is_submitting)
                                                     />
                                                 </div>
                                             </Show>
@@ -768,6 +795,9 @@ pub fn UserDetails(
                         Some(Err(_err)) => view! {
                             <div class="rounded-xl bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive">
                                 {t_local("users.detail.loadError", "Failed to load this user. Check API availability and access permissions.")}
+                                <Button on_click=move |_| reload_user()>
+                                    {t_local("users.detail.reload", "Reload")}
+                                </Button>
                             </div>
                         }
                         .into_any(),
@@ -784,11 +814,12 @@ mod scope_tests {
 
     #[test]
     fn previous_read_is_not_published_after_scope_or_route_change() {
-        let read = || Some((7, "original".to_string(), Err("owner error".to_string())));
-        assert!(current_user_details_result(read(), true, 7, "original", None).is_some());
-        assert!(current_user_details_result(read(), false, 7, "original", None).is_none());
-        assert!(current_user_details_result(read(), true, 8, "original", None).is_none());
-        assert!(current_user_details_result(read(), true, 7, "another", None).is_none());
+        let read = || Some((7, 1, "original".to_string(), Err("owner error".to_string())));
+        assert!(current_user_details_result(read(), true, 7, 1, "original", None).is_some());
+        assert!(current_user_details_result(read(), false, 7, 1, "original", None).is_none());
+        assert!(current_user_details_result(read(), true, 8, 1, "original", None).is_none());
+        assert!(current_user_details_result(read(), true, 7, 2, "original", None).is_none());
+        assert!(current_user_details_result(read(), true, 7, 1, "another", None).is_none());
     }
 
     #[test]
@@ -801,13 +832,13 @@ mod scope_tests {
             tenant_slug: Some("b".to_string()),
             session_id: uuid::Uuid::from_u128(1),
         };
-        let read = || Some((7, "original".to_string(), Ok(UserDetailsSnapshot {
+        let read = || Some((7, 1, "original".to_string(), Ok(UserDetailsSnapshot {
             user: None,
             scope: Some(scope.clone()),
             role_history_allowed: false,
         })));
-        assert!(current_user_details_result(read(), true, 7, "original", Some(&scope)).unwrap().is_ok());
-        assert!(current_user_details_result(read(), true, 7, "original", Some(&other)).unwrap().is_err());
-        assert!(current_user_details_result(read(), true, 7, "original", None).unwrap().is_err());
+        assert!(current_user_details_result(read(), true, 7, 1, "original", Some(&scope)).unwrap().is_ok());
+        assert!(current_user_details_result(read(), true, 7, 1, "original", Some(&other)).unwrap().is_err());
+        assert!(current_user_details_result(read(), true, 7, 1, "original", None).unwrap().is_err());
     }
 }

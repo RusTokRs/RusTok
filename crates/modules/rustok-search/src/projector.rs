@@ -27,6 +27,22 @@ pub(crate) fn is_reserved_core_document_key(key: &str) -> bool {
         && parts.next().is_none()
 }
 
+/// Native search scopes selected by the deployment's registered owners.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct SearchNativeProjectionScopes {
+    pub content: bool,
+    pub product: bool,
+}
+
+impl SearchNativeProjectionScopes {
+    /// Historical behavior for callers that construct a projector explicitly
+    /// outside a deployment composition.
+    pub const ALL: Self = Self {
+        content: true,
+        product: true,
+    };
+}
+
 /// Search-owned projector facade.
 ///
 /// Tenant rebuilds replace only the direct `node` and `product` scopes owned by
@@ -41,8 +57,15 @@ pub struct SearchProjector {
 
 impl SearchProjector {
     pub fn new(db: DatabaseConnection) -> Self {
+        Self::with_native_scopes(db, SearchNativeProjectionScopes::ALL)
+    }
+
+    pub fn with_native_scopes(
+        db: DatabaseConnection,
+        scopes: SearchNativeProjectionScopes,
+    ) -> Self {
         Self {
-            core: projector_core::SearchProjector::new(db),
+            core: projector_core::SearchProjector::with_native_scopes(db, scopes),
         }
     }
 

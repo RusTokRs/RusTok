@@ -367,6 +367,18 @@ where
     I: IntoIterator<Item = S>,
     S: Into<String>,
 {
+    let args = args.into_iter().map(Into::into).collect::<Vec<String>>();
+    let bootstrap_runtime = RuntimeComposition::without_database(serde_json::Value::Null);
+    if let [_, namespace, name, ..] = args.as_slice()
+        && rustok_cli_registry::selected_distribution_registry(&bootstrap_runtime)
+            .providers()
+            .iter()
+            .flat_map(|provider| provider.commands())
+            .any(|command| command.matches(namespace, name) && command.uses_explicit_target)
+    {
+        return run_with_runtime(args, bootstrap_runtime).await;
+    }
+
     match RuntimeComposition::from_environment().await {
         Ok(runtime) => run_with_runtime(args, runtime).await,
         Err(error) => CliExit::failure(format!("Failed to initialize CLI runtime: {error}")),

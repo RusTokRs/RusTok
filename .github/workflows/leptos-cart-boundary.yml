@@ -204,6 +204,8 @@ jobs:
           }
           failed=0
           run_checked cart-product-wasm cargo check --locked --lib -p rustok-storefront --no-default-features --features product-buyer-island --target wasm32-unknown-unknown || failed=1
+          run_checked blog-wasm cargo check --locked --lib -p rustok-storefront --no-default-features --features blog-comment-island --target wasm32-unknown-unknown || failed=1
+          run_checked combined-islands-wasm cargo check --locked --lib -p rustok-storefront --no-default-features --features blog-comment-island,product-buyer-island --target wasm32-unknown-unknown || failed=1
           run_checked auth-csr-wasm cargo check --locked --lib -p rustok-auth-ui --no-default-features --features csr --target wasm32-unknown-unknown || failed=1
           run_checked auth-hydrate-wasm cargo check --locked --lib -p rustok-auth-ui --no-default-features --features hydrate --target wasm32-unknown-unknown || failed=1
           run_checked auth-admin-csr-wasm cargo check --locked --lib -p rustok-auth-admin --no-default-features --features csr --target wasm32-unknown-unknown || failed=1

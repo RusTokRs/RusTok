@@ -926,6 +926,14 @@ impl TaggedStorefrontLists {
         if let Some(probe) = &browser_probe {
             command.env("RUSTOK_PRODUCT_TEST_STOREFRONT_PROBE", probe);
         }
+        let observe_planning = taxonomy_available
+            && browser_probe.is_some()
+            && std::env::var_os("RUSTOK_INDEX_PLAN_EVIDENCE").is_some();
+        if observe_planning {
+            command
+                .env("RUSTOK_INDEX_PLAN_EVIDENCE", "1")
+                .env("RUST_LOG", "info,rustok_index::query_plan=trace");
+        }
         let timeout = if browser_probe.is_some() && taxonomy_available {
             230
         } else {
@@ -995,6 +1003,39 @@ impl TaggedStorefrontLists {
                 String::from_utf8_lossy(&err)
             )
             .into());
+        }
+        #[allow(clippy::print_stdout)]
+        if observe_planning {
+            fn window<'a>(
+                output: &'a str,
+                start: &str,
+                end: &str,
+            ) -> Result<&'a str, &'static str> {
+                if output.matches(start).count() != 1 || output.matches(end).count() != 1 {
+                    return Err("missing or repeated Index planning trace boundary");
+                }
+                output
+                    .split_once(start)
+                    .and_then(|(_, rest)| rest.split_once(end))
+                    .map(|(body, _)| body)
+                    .ok_or("out-of-order Index planning trace boundaries")
+            }
+            let observed = window(&stdout, "M91_DIRECT_PLAN_BEGIN", "M91_DIRECT_PLAN_END")?;
+            let control = window(
+                &stdout,
+                "M91_DIRECT_PLAN_CONTROL_BEGIN",
+                "M91_DIRECT_PLAN_CONTROL_END",
+            )?;
+            let event = "INDEX_LOGICAL_PLAN_MEASURED";
+            let direct = observed.matches(event).count();
+            let positive_control = control.matches(event).count();
+            if direct != 0 || positive_control != 1 {
+                return Err(format!(
+                    "expected 0 plans during Direct and 1 positive control, got {direct} / {positive_control}"
+                )
+                .into());
+            }
+            println!("M91_DIRECT_PLAN_EVIDENCE plans={direct} control={positive_control}");
         }
         #[allow(clippy::print_stdout)]
         {
@@ -1110,13 +1151,17 @@ async fn verify_standalone_storefront_lists(
     let brand_id = Uuid::new_v4();
     let mut brand_product = None;
     let mut visible = Vec::new();
-    for (owner, channel, minutes_ago) in [
-        (tenant, "web", 2),
-        (tenant, "web", 1),
-        (tenant, "retail", 0),
-        (Uuid::new_v4(), "web", 0),
+    // Freeze identity and both sort keys so the default descending ID tie-break
+    // cannot pass accidentally. Only the web-specific and global rows qualify.
+    let timestamp = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")?;
+    for (key, owner, channels, published) in [
+        (1, tenant, &["web"][..], true),
+        (2, tenant, &[][..], true),
+        (3, tenant, &["retail"][..], true),
+        (4, Uuid::new_v4(), &["web"][..], true),
+        (5, tenant, &["web"][..], false),
     ] {
-        let id = Uuid::new_v4();
+        let id = Uuid::from_u128(0x8b1fb884_3513_48d0_8207_7eb5ad070000 + key);
         product::ActiveModel {
             id: Set(id),
             tenant_id: Set(owner),
@@ -1125,13 +1170,13 @@ async fn verify_standalone_storefront_lists(
             product_type: Set(Some("digital".into())),
             shipping_profile_slug: Set(Some("typed-profile".into())),
             metadata: Set(serde_json::json!({
-                "channel_visibility": { "allowed_channel_slugs": [channel] },
+                "channel_visibility": { "allowed_channel_slugs": channels },
                 "shipping_profile_slug": "metadata-profile",
             })),
             revision: Set(1),
-            created_at: Set(now.into()),
-            updated_at: Set(now.into()),
-            published_at: Set(Some((now - chrono::Duration::minutes(minutes_ago)).into())),
+            created_at: Set(timestamp),
+            updated_at: Set(timestamp),
+            published_at: Set(published.then_some(timestamp)),
             ..Default::default()
         }
         .insert(db)
@@ -1149,7 +1194,7 @@ async fn verify_standalone_storefront_lists(
         .await?;
         // Only the first public web product belongs to this brand. The retail-only and
         // foreign-tenant products also carry the same brand ID but must not be counted.
-        if minutes_ago != 1 {
+        if key != 2 {
             product_brand::ActiveModel {
                 id: Set(Uuid::new_v4()),
                 tenant_id: Set(owner),
@@ -1163,10 +1208,10 @@ async fn verify_standalone_storefront_lists(
             .insert(db)
             .await?;
         }
-        if owner == tenant && channel == "web" && minutes_ago == 2 {
+        if key == 1 {
             brand_product = Some(id);
         }
-        if owner == tenant && channel == "web" {
+        if matches!(key, 1 | 2) {
             visible.push(id);
         }
     }
@@ -1306,14 +1351,6 @@ async fn verify_standalone_storefront_lists(
     assert_eq!(timeout.kind, PortErrorKind::Timeout);
     assert_eq!(timeout.code, "port.deadline_required");
 
-    product_tag::ActiveModel {
-        tenant_id: Set(tenant),
-        product_id: Set(visible[0]),
-        term_id: Set(term_id),
-        created_at: Set(now.into()),
-    }
-    .insert(db)
-    .await?;
     use rustok_product::entities::{product_image, product_image_translation};
     use rustok_product_ports::StorefrontProductCardDetailsRequest;
     SchemaManager::new(db)
@@ -1323,7 +1360,7 @@ async fn verify_standalone_storefront_lists(
         )
         .await?;
     let image_id = Uuid::new_v4();
-    let media_id = Uuid::new_v4();
+    let media_id = Uuid::from_u128(0x8b1fb884_3513_48d0_8207_7eb5ad070100);
     product_image::ActiveModel {
         id: Set(image_id),
         product_id: Set(visible[0]),
@@ -1337,6 +1374,62 @@ async fn verify_standalone_storefront_lists(
         image_id: Set(image_id),
         locale: Set("en".to_owned()),
         alt_text: Set(Some("Remote owner image".to_owned())),
+    }
+    .insert(db)
+    .await?;
+    // Compare one typed operation before attaching the tag whose owner is not
+    // configured for embedded Product. The mounted probe checks the real tag
+    // after restarting standalone Product with Taxonomy.
+    let baseline_request = FilteredPublishedProductsRequest {
+        brand_id: None,
+        locale: Some("de".into()),
+        fallback_locale: Some("en".into()),
+        public_channel_slug: Some("web".into()),
+        query: StorefrontProductListQuery::default().with_pagination(1, 12),
+    };
+    let embedded_page = embedded
+        .list_filtered_published_products(context.clone(), baseline_request.clone())
+        .await?;
+    let remote_page = remote
+        .list_filtered_published_products(context.clone(), baseline_request)
+        .await?;
+    assert_eq!(
+        serde_json::to_value(&embedded_page)?,
+        serde_json::to_value(&remote_page)?
+    );
+    assert_eq!(
+        (
+            remote_page.total,
+            remote_page.page,
+            remote_page.per_page,
+            remote_page.has_next
+        ),
+        (2, 1, 12, false)
+    );
+    assert_eq!(
+        remote_page
+            .items
+            .iter()
+            .map(|item| item.id)
+            .collect::<Vec<_>>(),
+        [visible[1], visible[0]]
+    );
+    assert!(remote_page.items[0].primary_image.is_none());
+    assert_eq!(
+        remote_page.items[1]
+            .primary_image
+            .as_ref()
+            .map(|image| image.media_id),
+        Some(media_id)
+    );
+    assert!(remote_page.items.iter().all(|item| item.price_from.is_none()));
+    println!("PRODUCT_STOREFRONT_DIRECT_TYPED_REFERENCE_OK");
+
+    product_tag::ActiveModel {
+        tenant_id: Set(tenant),
+        product_id: Set(visible[0]),
+        term_id: Set(term_id),
+        created_at: Set(now.into()),
     }
     .insert(db)
     .await?;

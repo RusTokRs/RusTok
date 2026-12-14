@@ -87,3 +87,8 @@ reuse deployed keys.
 cargo test -p rustok-artifact-node-transport --lib -- --ignored --exact \
   native_server::tests::native_rpc_requires_its_own_certificate_and_binds_claim_heartbeat_and_report
 ```
+
+The explicit native drain-scope wire test also requires a distinct
+`drainer.crt` / `drainer.key` signed by the fixture CA and the lowercase
+`sha256:<hex>` DER fingerprint in `drainer.sha256`. Its certificate cannot
+claim, renew or report assignments.

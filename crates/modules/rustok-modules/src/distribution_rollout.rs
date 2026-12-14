@@ -4,6 +4,8 @@
 //! agents perform the actual binary rollout outside this crate.
 
 mod agent;
+mod native_drain;
+pub use native_drain::{ModuleStaticNativePredecessorDrainCommand, ModuleStaticNativePredecessorDrainReceipt};
 pub use agent::{ModuleStaticDistributionAgentPort, SeaOrmModuleStaticDistributionAgentService};
 
 use async_trait::async_trait;
@@ -248,6 +250,8 @@ pub struct ModuleStaticDistributionAssignmentWorkItem {
 #[serde(deny_unknown_fields)]
 pub struct ModuleStaticDistributionRolloutWorkIdentity {
     pub rollout_id: Uuid,
+    /// Exact owner-recorded predecessor, not inferred from artifact bytes.
+    pub predecessor_rollout_id: Option<Uuid>,
     pub rollout_revision: u64,
     /// Aggregate phase under the owner lock when this claim was issued.
     /// A healthy assignment is not granted traffic until Activating.
@@ -286,6 +290,16 @@ impl ModuleStaticDistributionAssignmentHeartbeatReceipt {
 
 #[async_trait]
 pub trait ModuleStaticDistributionRolloutAuthorizer: Send + Sync {
+    /// Disabled until an explicitly trusted supervisor is composed.
+    async fn authorize_native_predecessor_drain(
+        &self,
+        _command: &ModuleStaticNativePredecessorDrainCommand,
+    ) -> Result<(), ModuleStaticDistributionRolloutError> {
+        Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+            "native predecessor drain recording requires a trusted supervisor".into(),
+        ))
+    }
+
     async fn authorize_request(
         &self,
         command: &ModuleStaticDistributionRolloutRequest,
@@ -848,6 +862,7 @@ where
             return Ok(None);
         };
         let rollout = load_rollout(&transaction, rollout_id, true).await?;
+        let scope = scope.for_rollout(&rollout);
         if !scope.permits_rollout(rollout.status) {
             transaction.commit().await.map_err(store_error)?;
             return Ok(None);
@@ -917,6 +932,17 @@ where
         ModuleStaticDistributionAssignmentHeartbeatReceipt,
         ModuleStaticDistributionRolloutError,
     > {
+        self.heartbeat_in_scope(command, ClaimScope::Full).await
+    }
+
+    async fn heartbeat_in_scope(
+        &self,
+        command: ModuleStaticDistributionAssignmentHeartbeatCommand,
+        scope: ClaimScope,
+    ) -> Result<
+        ModuleStaticDistributionAssignmentHeartbeatReceipt,
+        ModuleStaticDistributionRolloutError,
+    > {
         validate_assignment_heartbeat(&command)?;
         self.authorizer
             .authorize_assignment_heartbeat(&command)
@@ -941,8 +967,17 @@ where
             return Err(ModuleStaticDistributionRolloutError::ClaimConflict);
         }
         validate_rollout_release_identity(&transaction, &rollout).await?;
-        let lease_expires_at =
-            heartbeat_rollout_assignment(&transaction, rollout_id, &command).await?;
+        let scope = scope.for_rollout(&rollout);
+        if !scope.permits_rollout(rollout.status) {
+            return Err(ModuleStaticDistributionRolloutError::ClaimConflict);
+        }
+        let lease_expires_at = heartbeat_rollout_assignment_in_phases(
+            &transaction,
+            rollout_id,
+            &command,
+            scope.phases(rollout.status),
+        )
+        .await?;
         let lease_checked_at = rollout_lease_database_now(&transaction).await?;
         let receipt = ModuleStaticDistributionAssignmentHeartbeatReceipt {
             claim_id: command.claim_id,
@@ -959,6 +994,15 @@ where
     pub async fn report(
         &self,
         command: ModuleStaticDistributionAssignmentReport,
+    ) -> Result<ModuleStaticDistributionAssignmentReportReceipt, ModuleStaticDistributionRolloutError>
+    {
+        self.report_in_scope(command, ClaimScope::Full).await
+    }
+
+    async fn report_in_scope(
+        &self,
+        command: ModuleStaticDistributionAssignmentReport,
+        scope: ClaimScope,
     ) -> Result<ModuleStaticDistributionAssignmentReportReceipt, ModuleStaticDistributionRolloutError>
     {
         validate_report(&command)?;
@@ -1074,6 +1118,9 @@ where
         if assignment.candidate_artifact_digest != command.candidate_artifact_digest {
             return Err(ModuleStaticDistributionRolloutError::ObservationIdentityMismatch);
         }
+        scope
+            .for_rollout(&rollout)
+            .validate_report_transition(assignment.phase, command.phase, rollout.status)?;
         validate_transition(assignment.phase, command.phase, rollout.status)?;
         let observation_revision = assignment
             .observation_revision
@@ -2166,6 +2213,7 @@ fn rollout_work_identity(
 ) -> ModuleStaticDistributionRolloutWorkIdentity {
     ModuleStaticDistributionRolloutWorkIdentity {
         rollout_id: rollout.rollout_id,
+        predecessor_rollout_id: rollout.predecessor_rollout_id,
         rollout_revision: rollout.rollout_revision,
         status: rollout.status,
         distribution_release_id: rollout.distribution_release_id,
@@ -2620,12 +2668,44 @@ fn claimable_phases(rollout_status: ModuleStaticDistributionRolloutStatus) -> &'
 enum ClaimScope {
     Full,
     Preparation,
+    Native,
 }
 
 impl ClaimScope {
+    fn for_rollout(self, rollout: &ModuleStaticDistributionRollout) -> Self {
+        match self {
+            // Missing observed head is not proof the older process is gone:
+            // health loss can clear it while the previous rollout still exists.
+            Self::Native
+                if rollout.rollout_revision != 1
+                    || rollout.predecessor_rollout_id.is_some()
+                    || rollout.transition_kind == ModuleStaticDistributionTransitionKind::Recovery =>
+            {
+                Self::Preparation
+            }
+            other => other,
+        }
+    }
+
+    fn validate_report_transition(
+        self,
+        from: ModuleReconciliationPhase,
+        to: ModuleReconciliationPhase,
+        status: ModuleStaticDistributionRolloutStatus,
+    ) -> Result<(), ModuleStaticDistributionRolloutError> {
+        if matches!(self, Self::Preparation)
+            && (!self.permits_rollout(status)
+                || !matches!(from, ModuleReconciliationPhase::Pending | ModuleReconciliationPhase::Failed)
+                || !matches!(to, ModuleReconciliationPhase::Prepared | ModuleReconciliationPhase::Failed))
+        {
+            return Err(ModuleStaticDistributionRolloutError::InvalidTransition);
+        }
+        Ok(())
+    }
+
     fn permits_rollout(self, status: ModuleStaticDistributionRolloutStatus) -> bool {
         match self {
-            Self::Full => status.is_claimable(),
+            Self::Full | Self::Native => status.is_claimable(),
             Self::Preparation => matches!(
                 status,
                 ModuleStaticDistributionRolloutStatus::Preparing
@@ -2636,7 +2716,7 @@ impl ClaimScope {
 
     fn phases(self, status: ModuleStaticDistributionRolloutStatus) -> &'static str {
         match self {
-            Self::Full => claimable_phases(status),
+            Self::Full | Self::Native => claimable_phases(status),
             Self::Preparation if status == ModuleStaticDistributionRolloutStatus::Degraded => {
                 "('pending', 'failed')"
             }
@@ -2759,10 +2839,23 @@ async fn read_exact_claim_expiry(
         .map_err(store_error)
 }
 
+#[cfg(test)]
 async fn heartbeat_rollout_assignment(
     transaction: &DatabaseTransaction,
     rollout_id: Uuid,
     command: &ModuleStaticDistributionAssignmentHeartbeatCommand,
+) -> Result<DateTime<Utc>, ModuleStaticDistributionRolloutError> {
+    heartbeat_rollout_assignment_in_phases(
+        transaction, rollout_id, command,
+        claimable_phases(ModuleStaticDistributionRolloutStatus::Degraded),
+    ).await
+}
+
+async fn heartbeat_rollout_assignment_in_phases(
+    transaction: &DatabaseTransaction,
+    rollout_id: Uuid,
+    command: &ModuleStaticDistributionAssignmentHeartbeatCommand,
+    phases: &'static str,
 ) -> Result<DateTime<Utc>, ModuleStaticDistributionRolloutError> {
     let backend = SupportedBackend::new(transaction.get_database_backend()).map_err(store_error)?;
     let lock = if backend == SupportedBackend::Postgres {
@@ -2776,7 +2869,8 @@ async fn heartbeat_rollout_assignment(
     let rows = transaction.query_all_raw(Statement::from_sql_and_values(
         backend.db_backend(),
         format!("SELECT active_claim_id FROM module_static_distribution_rollout_assignments \
-                 WHERE rollout_id = {} AND active_claim_id = {} AND claimed_by_agent = {} LIMIT 2{lock}",
+                 WHERE rollout_id = {} AND active_claim_id = {} AND claimed_by_agent = {} \
+                   AND phase IN {phases} LIMIT 2{lock}",
                 backend.placeholder(1), backend.placeholder(2), backend.placeholder(3)),
         vec![backend.uuid_value(rollout_id), backend.uuid_value(command.claim_id), command.agent_id.clone().into()],
     )).await.map_err(store_error)?;
@@ -3347,6 +3441,26 @@ mod tests {
         .await
         .unwrap();
         assert!(renewed >= expiry);
+        let heartbeat = ModuleStaticDistributionAssignmentHeartbeatCommand {
+            claim_id: fresh,
+            agent_id: "agent-a".into(),
+        };
+        let preparation_phases = super::ClaimScope::Preparation.phases(
+            ModuleStaticDistributionRolloutStatus::Preparing,
+        );
+        let preparation_expiry = super::heartbeat_rollout_assignment_in_phases(
+            &tx, rollout, &heartbeat, preparation_phases,
+        )
+        .await
+        .unwrap();
+        assert!(preparation_expiry >= renewed);
+        tx.execute_unprepared("UPDATE module_static_distribution_rollout_assignments SET phase = 'prepared'")
+            .await.unwrap();
+        assert!(matches!(super::heartbeat_rollout_assignment_in_phases(
+            &tx, rollout, &heartbeat, preparation_phases,
+        ).await, Err(ModuleStaticDistributionRolloutError::ClaimConflict)));
+        tx.execute_unprepared("UPDATE module_static_distribution_rollout_assignments SET phase = 'pending'")
+            .await.unwrap();
         assert!(matches!(
             super::heartbeat_rollout_assignment(
                 &tx,
@@ -3382,9 +3496,11 @@ mod tests {
         .unwrap();
         assert_eq!(
             super::replayable_assignment_claim(&live, "agent-a", now),
-            Some((fresh, renewed))
+            Some((fresh, preparation_expiry))
         );
-        assert!(super::replayable_assignment_claim(&live, "agent-a", renewed).is_none());
+        assert!(
+            super::replayable_assignment_claim(&live, "agent-a", preparation_expiry).is_none()
+        );
         // A stale report cannot consume the replacement claim.
         let mut report = ModuleStaticDistributionAssignmentReport {
             claim_id: expired,
@@ -3564,6 +3680,31 @@ mod tests {
             .execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
             .await
             .unwrap();
+    }
+
+    #[test]
+    fn native_replacement_stays_preparation_only_even_without_observed_predecessor() {
+        use super::ClaimScope;
+        use ModuleReconciliationPhase::{Active, Failed, Healthy, Pending, Prepared};
+        use ModuleStaticDistributionRolloutStatus::{Activating, Degraded, Preparing};
+
+        let mut rollout = rollout_fixture(Preparing, Uuid::new_v4());
+        assert!(ClaimScope::Native.for_rollout(&rollout).validate_report_transition(Prepared, Healthy, Preparing).is_ok());
+        rollout.rollout_revision = 2;
+        assert!(rollout.predecessor_rollout_id.is_none());
+        let scope = ClaimScope::Native.for_rollout(&rollout);
+        assert_eq!(scope.phases(Preparing), "('pending')");
+        assert_eq!(scope.phases(Degraded), "('pending', 'failed')");
+        assert!(!scope.permits_rollout(Activating));
+        assert!(scope.validate_report_transition(Pending, Prepared, Preparing).is_ok());
+        assert!(scope.validate_report_transition(Failed, Prepared, Degraded).is_ok());
+        assert!(scope.validate_report_transition(Prepared, Healthy, Preparing).is_err());
+        assert!(scope.validate_report_transition(Healthy, Active, Activating).is_err());
+        assert!(scope.validate_report_transition(Prepared, Failed, Preparing).is_err());
+
+        rollout.rollout_revision = 1;
+        rollout.transition_kind = ModuleStaticDistributionTransitionKind::Recovery;
+        assert_eq!(ClaimScope::Native.for_rollout(&rollout).phases(Preparing), "('pending')");
     }
 
     #[test]

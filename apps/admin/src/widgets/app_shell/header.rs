@@ -7,11 +7,12 @@ use leptos_router::hooks::{use_location, use_navigate};
 use leptos_ui_routing::{mounted_href, unmounted_path};
 use leptos_use::use_debounce_fn;
 use rustok_auth_ui::model::ClientAuthScope;
-use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
+use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_current_user, use_tenant, use_token};
 use rustok_ui_transport::UiTransportPath;
 use serde::{Deserialize, Serialize};
 
-use crate::app::modules::module_shell_links;
+use crate::app::modules::{AdminPageLookup, lookup_page_for_route_segment, module_shell_links};
+use rustok_ui_core::AdminQueryKey;
 use crate::app::providers::enabled_modules::use_enabled_modules;
 use crate::features::auth::UserMenu;
 use crate::shared::api::queries::ADMIN_GLOBAL_SEARCH_QUERY;
@@ -82,6 +83,12 @@ pub fn Header(
     let location = use_location();
 
     let enabled_modules = use_enabled_modules();
+    let current_user = use_current_user();
+    let auth = use_auth();
+    // The standalone SSR host uses GraphQL and serves no hydration scripts.
+    // Keep the interactive autocomplete for CSR and embedded hydration.
+    let scriptless = cfg!(feature = "ssr")
+        && use_context::<UiTransportPath>() == Some(UiTransportPath::Graphql);
     let breadcrumbs = Memo::new(move |_| {
         resolve_breadcrumbs(
             unmounted_path(&location.pathname.get()),
@@ -102,17 +109,9 @@ pub fn Header(
     });
 
     view! {
-        <header class="sticky top-0 z-30 flex h-16 shrink-0 items-center justify-between gap-2 border-b border-border bg-background px-4">
+        <header class="sticky top-0 z-30 flex min-h-16 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-background px-4 py-2 md:h-16 md:flex-nowrap md:py-0">
             <div class="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
-                <button
-                    type="button"
-                    aria-label="Toggle sidebar"
-                    title="Toggle sidebar"
-                    class="hidden h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:inline-flex"
-                    on:click=move |_| set_sidebar_open.update(|open| *open = !*open)
-                >
-                    <SidebarToggleIcon sidebar_open=sidebar_open />
-                </button>
+                <SidebarToggle sidebar_open=sidebar_open set_sidebar_open=set_sidebar_open />
                 <A href=mounted_href("/dashboard") attr:class="flex items-center gap-2 font-medium text-foreground md:hidden">
                     <span class="flex h-7 w-7 items-center justify-center rounded-md bg-primary text-xs font-semibold text-primary-foreground">"R"</span>
                     <span>{move || i18n.translate("app.brand.title").to_string()}</span>
@@ -133,7 +132,7 @@ pub fn Header(
                                 view! { <span class="text-foreground">{label}</span> }.into_any()
                             };
                             view! {
-                                <div class="flex items-center gap-2">
+                                <div class="hidden items-center gap-2 md:flex">
                                     {content}
                                     <Show when=move || !is_last>
                                         <span>"/"</span>
@@ -145,14 +144,60 @@ pub fn Header(
                 }}
             </div>
 
-            <div class="flex shrink-0 items-center gap-2">
-                <HeaderGlobalSearch />
+            <div class="flex min-w-0 flex-wrap items-center gap-2 md:shrink-0 md:flex-nowrap">
+                <Show when=move || {
+                    auth.client_scope().is_ready()
+                        && current_user.with(|user| user.as_ref().is_some_and(|user| {
+                            search_permission_granted(&user.permissions)
+                        }))
+                        && search_route_available(&enabled_modules.get())
+                }>
+                    {if scriptless {
+                        view! {
+                            <A href=mounted_href("/modules/search")
+                                attr:class="text-sm font-medium text-primary underline"
+                                attr:title=move || i18n.translate("app.search.standaloneUnavailable")>
+                                {move || i18n.translate("app.search.workspace")}
+                            </A>
+                        }.into_any()
+                    } else {
+                        view! { <HeaderGlobalSearch /> }.into_any()
+                    }}
+                </Show>
                 <LanguageToggle />
                 <ThemeModeToggle />
                 <UserMenu />
             </div>
         </header>
     }
+}
+
+#[component]
+fn SidebarToggle(sidebar_open: Signal<bool>, set_sidebar_open: WriteSignal<bool>) -> impl IntoView {
+    let i18n = use_admin_locale();
+    let class = "hidden h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:inline-flex";
+    #[cfg(feature = "ssr")]
+    if crate::app::preferences::standalone_document() {
+        let value = if sidebar_open.get_untracked() { "hidden" } else { "visible" };
+        return view! {
+            <form method="post" action=crate::app::preferences::PREFERENCES_PATH>
+                <crate::shared::ui::PreferenceFields preference="sidebar" />
+                <button type="submit" name="value" value=value class=class
+                    aria-label=move || i18n.translate("app.nav.toggleSidebar")
+                    title=move || i18n.translate("app.nav.toggleSidebar")>
+                    <SidebarToggleIcon sidebar_open=sidebar_open />
+                </button>
+            </form>
+        }.into_any();
+    }
+    view! {
+        <button type="button" class=class
+            aria-label=move || i18n.translate("app.nav.toggleSidebar")
+            title=move || i18n.translate("app.nav.toggleSidebar")
+            on:click=move |_| set_sidebar_open.update(|open| *open = !*open)>
+            <SidebarToggleIcon sidebar_open=sidebar_open />
+        </button>
+    }.into_any()
 }
 
 #[component]
@@ -188,6 +233,7 @@ fn HeaderGlobalSearch() -> impl IntoView {
     let auth = use_auth();
     let transport_path = use_context::<UiTransportPath>().unwrap_or_else(selected_transport_path);
     let navigate = use_navigate();
+    let enabled_modules = use_enabled_modules();
 
     let (query, set_query) = signal(String::new());
     let (debounced_query, set_debounced_query) = signal(String::new());
@@ -322,17 +368,18 @@ fn HeaderGlobalSearch() -> impl IntoView {
         };
         if is_open.try_get_untracked() != Some(true)
             || !full_search_auth.client_scope_untracked().is_ready()
+            || !enabled_modules.try_get_untracked().is_some_and(|modules| search_route_available(&modules))
             || current_query.trim().len() < 2
         {
             return;
         }
-        let href = build_search_fallback_href(&current_query, None);
+        let href = build_search_fallback_href(&current_query);
         close_search();
         navigate_open(&href, NavigateOptions::default());
     });
     let selection_auth = auth.clone();
     let navigate_to_result = Callback::new(
-        move |(href, seq, scope, submitted_query): (String, u64, ClientAuthScope, String)| {
+        move |(item, seq, scope, submitted_query): (AdminGlobalSearchItem, u64, ClientAuthScope, String)| {
             let Some(current_query) = query.try_get_untracked() else {
                 return;
             };
@@ -347,6 +394,18 @@ fn HeaderGlobalSearch() -> impl IntoView {
             ) {
                 return;
             }
+            let Some(enabled) = enabled_modules.try_get_untracked() else {
+                return;
+            };
+            if !search_route_available(&enabled) {
+                return;
+            }
+            let href = resolve_admin_href(&item, &submitted_query, |segment| {
+                matches!(
+                    lookup_page_for_route_segment(segment, Some(&enabled)),
+                    AdminPageLookup::Found(_)
+                )
+            });
             close_search();
             navigate(&href, NavigateOptions::default());
         },
@@ -357,8 +416,7 @@ fn HeaderGlobalSearch() -> impl IntoView {
             ev.prevent_default();
             if let Some((seq, scope, submitted_query, Ok(items))) = current_read.get_untracked() {
                 if let Some(first) = items.first() {
-                    let href = resolve_admin_href(first, &submitted_query);
-                    navigate_to_result.run((href, seq, scope, submitted_query));
+                    navigate_to_result.run((first.clone(), seq, scope, submitted_query));
                     return;
                 }
             }
@@ -445,10 +503,10 @@ fn HeaderGlobalSearch() -> impl IntoView {
                             current_read.get().into_iter().flat_map(
                                 |(seq, scope, submitted_query, result)| {
                                     result.unwrap_or_default().into_iter().map(move |item| {
-                                        let href = resolve_admin_href(&item, &submitted_query);
+                                        let selected_item = item.clone();
                                         let submitted_query = submitted_query.clone();
                                         let on_select = Callback::new(move |_| {
-                                            navigate_to_result.run((href.clone(), seq, scope, submitted_query.clone()));
+                                            navigate_to_result.run((selected_item.clone(), seq, scope, submitted_query.clone()));
                                         });
                                         view! { <HeaderGlobalSearchResultRow item=item on_select=on_select /> }
                                     })
@@ -533,41 +591,54 @@ fn resolve_breadcrumbs(
     }]
 }
 
-fn build_search_fallback_href(query: &str, item: Option<&AdminGlobalSearchItem>) -> String {
-    let mut params: Vec<(&str, String)> = Vec::new();
-
-    if !query.trim().is_empty() {
-        params.push(("q", query.trim().to_string()));
-    }
-
-    if let Some(item) = item {
-        params.push(("focusId", item.id.clone()));
-        params.push(("entityType", item.entity_type.clone()));
-        params.push(("sourceModule", item.source_module.clone()));
-    }
-
-    let encoded = serde_urlencoded::to_string(params)
-        .ok()
-        .filter(|value| !value.is_empty())
-        .map(|value| format!("?{value}"))
-        .unwrap_or_default();
-
-    format!("/modules/search/playground{encoded}")
+fn search_permission_granted(permission_keys: &[String]) -> bool {
+    use rustok_api::{Permission, has_effective_permission};
+    let permissions = permission_keys
+        .iter()
+        .filter_map(|key| key.parse::<Permission>().ok())
+        .collect::<Vec<_>>();
+    has_effective_permission(&permissions, &Permission::SETTINGS_READ)
 }
 
-fn resolve_admin_href(item: &AdminGlobalSearchItem, query: &str) -> String {
-    match item.entity_type.as_str() {
-        "node" => {
-            let module_slug = if item.source_module.trim().is_empty() {
-                "content"
-            } else {
-                item.source_module.as_str()
-            };
-            format!("/modules/{module_slug}?id={}", item.id)
-        }
-        "product" => build_search_fallback_href(query, Some(item)),
-        _ => build_search_fallback_href(query, Some(item)),
+fn search_route_available(enabled: &std::collections::HashSet<String>) -> bool {
+    matches!(
+        lookup_page_for_route_segment("search", Some(enabled)),
+        AdminPageLookup::Found(_)
+    )
+}
+
+fn build_search_fallback_href(query: &str) -> String {
+    let encoded = serde_urlencoded::to_string([(AdminQueryKey::Query.as_str(), query.trim())])
+        .expect("encoding a string query cannot fail");
+    format!("/modules/search/playground?{encoded}")
+}
+
+// Only map result types whose owning Leptos page has a verified selection
+// contract. Unknown or unmounted targets stay on the search playground.
+fn resolve_admin_href(
+    item: &AdminGlobalSearchItem,
+    query: &str,
+    available: impl Fn(&str) -> bool,
+) -> String {
+    use AdminQueryKey::*;
+    let target = match (item.entity_type.as_str(), item.source_module.as_str()) {
+        ("product", "product" | "rustok-product" | "catalog") => Some(("product", ProductId)),
+        ("blog_post" | "node", "blog" | "rustok-blog") => Some(("blog", PostId)),
+        ("node", "pages" | "rustok-pages") => Some(("pages", PageId)),
+        ("forum_category", "forum" | "rustok-forum") => Some(("forum", CategoryId)),
+        ("forum_topic", "forum" | "rustok-forum") => Some(("forum", TopicId)),
+        _ => None,
+    };
+    if let Some((segment, key)) = target
+        && available(segment)
+        && let Ok(id) = uuid::Uuid::parse_str(&item.id)
+        && !id.is_nil()
+    {
+        let encoded = serde_urlencoded::to_string([(key.as_str(), id.to_string())])
+            .expect("encoding a UUID query cannot fail");
+        return format!("/modules/{segment}?{encoded}");
     }
+    build_search_fallback_href(query)
 }
 
 fn admin_result_subtitle(item: &AdminGlobalSearchItem) -> String {
@@ -605,6 +676,64 @@ fn search_response_is_current(
 #[cfg(test)]
 mod search_lifecycle_tests {
     use super::*;
+
+    fn item(entity_type: &str, source_module: &str, id: &str) -> AdminGlobalSearchItem {
+        AdminGlobalSearchItem {
+            id: id.into(),
+            entity_type: entity_type.into(),
+            source_module: source_module.into(),
+            title: String::new(),
+            snippet: None,
+            score: 0.0,
+            locale: None,
+            url: None,
+            payload: String::new(),
+        }
+    }
+
+    #[test]
+    fn global_search_requires_the_owner_read_permission() {
+        assert!(!search_permission_granted(&[]));
+        assert!(!search_permission_granted(&["users:read".into(), "invalid".into()]));
+        assert!(search_permission_granted(&["settings:read".into()]));
+        assert!(search_permission_granted(&["settings:manage".into()]));
+    }
+
+    #[test]
+    fn search_navigation_uses_owner_selectors_not_legacy_ids() {
+        let id = "550e8400-e29b-41d4-a716-446655440000";
+        for (kind, source, segment, key) in [
+            ("product", "product", "product", "product_id"),
+            ("blog_post", "blog", "blog", "post_id"),
+            ("node", "rustok-pages", "pages", "page_id"),
+            ("forum_category", "forum", "forum", "category_id"),
+            ("forum_topic", "rustok-forum", "forum", "topic_id"),
+        ] {
+            let href = resolve_admin_href(&item(kind, source, id), "book", |_| true);
+            assert_eq!(href, format!("/modules/{segment}?{key}={id}"));
+            let (_, encoded) = href.split_once('?').unwrap();
+            let query = serde_urlencoded::from_str(encoded).unwrap();
+            assert_eq!(
+                rustok_ui_core::sanitize_admin_route_query(Some(segment), None, &query),
+                query
+            );
+        }
+    }
+
+    #[test]
+    fn search_navigation_falls_back_for_unavailable_or_unverified_targets() {
+        let id = "550e8400-e29b-41d4-a716-446655440000";
+        let fallback = "/modules/search/playground?q=a%26b";
+        for entry in [
+            item("node", "../../admin", id),
+            item("forum_reply", "forum", id),
+            item("node", "pages", "invalid"),
+            item("node", "pages", "00000000-0000-0000-0000-000000000000"),
+        ] {
+            assert_eq!(resolve_admin_href(&entry, "a&b", |_| true), fallback);
+        }
+        assert_eq!(resolve_admin_href(&item("node", "pages", id), "a&b", |_| false), fallback);
+    }
 
     #[test]
     fn search_completion_requires_live_request_panel_scope_and_input() {

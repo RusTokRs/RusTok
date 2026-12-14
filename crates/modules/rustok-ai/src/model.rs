@@ -526,6 +526,7 @@ pub enum RuntimeOutcome {
     },
 }
 
+#[cfg(feature = "server")]
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct AiAlloyTaskInput {
     pub operation: rustok_ai_alloy::AlloyOperation,

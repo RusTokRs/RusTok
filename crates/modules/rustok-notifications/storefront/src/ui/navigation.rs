@@ -1,8 +1,8 @@
 use leptos::prelude::*;
-use rustok_auth_ui::ui::leptos::AuthContext;
+use rustok_auth_ui::{model::ClientAuthScope, ui::leptos::AuthContext};
 use rustok_ui_core::UiRouteContext;
 
-use super::leptos::NotificationUnreadBadge;
+use super::leptos::{NotificationUnreadBadge, notification_scope_is_current};
 use crate::i18n::{t, unread_count_label};
 use crate::transport::{
     NotificationNavigationTransportContext, load_notification_navigation_unread_count,
@@ -10,21 +10,35 @@ use crate::transport::{
 
 #[component]
 pub fn NotificationNavigation() -> impl IntoView {
+    let auth = use_context::<AuthContext>();
+    move || {
+        let auth = auth.as_ref()?;
+        let scope = auth.client_scope();
+        if !scope.is_ready() || !auth.is_authenticated() {
+            return None;
+        }
+        Some(view! { <ScopedNotificationNavigation auth=auth.clone() scope=scope /> })
+    }
+}
+
+#[component]
+fn ScopedNotificationNavigation(auth: AuthContext, scope: ClientAuthScope) -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let locale = route_context.locale.clone();
     let href = route_context.module_route_base("notifications");
-    let auth = use_context::<AuthContext>();
-    let environment_tenant = option_env!("RUSTOK_TENANT_SLUG").map(str::to_string);
+    let context = NotificationNavigationTransportContext::new(auth.get_token(), auth.get_tenant());
+    let auth = StoredValue::new(auth);
     let unread = Resource::new_blocking(
-        move || {
-            let access_token = auth.as_ref().and_then(AuthContext::get_token);
-            let tenant_slug = auth
-                .as_ref()
-                .and_then(AuthContext::get_tenant)
-                .or_else(|| environment_tenant.clone());
-            NotificationNavigationTransportContext::new(access_token, tenant_slug)
+        move || (),
+        move |_| {
+            let context = context.clone();
+            async move {
+                if !notification_scope_is_current(auth, scope) {
+                    return None;
+                }
+                Some(load_notification_navigation_unread_count(context).await)
+            }
         },
-        move |context| async move { load_notification_navigation_unread_count(context).await },
     );
     let link_label = t(
         locale.as_deref(),
@@ -40,8 +54,12 @@ pub fn NotificationNavigation() -> impl IntoView {
                 let link_label = link_label.clone();
                 let locale = locale.clone();
                 Suspend::new(async move {
-                    match unread.await {
-                        Ok(count) => {
+                    let result = unread.await;
+                    if !notification_scope_is_current(auth, scope) {
+                        return ().into_any();
+                    }
+                    match result {
+                        Some(Ok(count)) => {
                             let has_unread = count.unread_count > 0;
                             let unread_count = count.unread_count;
                             let unread_label =
@@ -66,7 +84,7 @@ pub fn NotificationNavigation() -> impl IntoView {
                             }
                             .into_any()
                         }
-                        Err(_) => view! { <span class="hidden" data-notification-navigation="unavailable"></span> }
+                        Some(Err(_)) | None => view! { <span class="hidden" data-notification-navigation="unavailable"></span> }
                             .into_any(),
                     }
                 })

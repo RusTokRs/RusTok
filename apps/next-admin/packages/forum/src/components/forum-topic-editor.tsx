@@ -14,7 +14,7 @@ import {
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useLocale } from '@rustok/next-fluent/client';
 import { useRouter } from 'next/navigation';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useForm, type Resolver } from 'react-hook-form';
 import { toast } from 'sonner';
 import * as z from 'zod';
@@ -133,8 +133,10 @@ export function ForumTopicEditor({
   const documentRef = useRef(body);
   const operationRef = useRef(false);
   const mountedRef = useRef(true);
+  const frameEpochRef = useRef(0);
+  const [frameEpoch, setFrameEpoch] = useState(0);
   const [switchingLocale, setSwitchingLocale] = useState(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
   }, []);
@@ -142,6 +144,17 @@ export function ForumTopicEditor({
   function updateBody(document: RichTextDocument) {
     documentRef.current = document;
     setBody(document);
+  }
+
+  function replaceBody(document: RichTextDocument) {
+    const epoch = ++frameEpochRef.current;
+    updateBody(document);
+    setFrameEpoch(epoch);
+  }
+
+  function onFrameChange(document: RichTextDocument) {
+    if (!mountedRef.current || frameEpochRef.current !== frameEpoch) return;
+    updateBody(document);
   }
   const [isPinned, setIsPinned] = useState(initialData?.isPinned ?? false);
   const [isLocked, setIsLocked] = useState(initialData?.isLocked ?? false);
@@ -193,7 +206,7 @@ export function ForumTopicEditor({
       setSeed(next);
       setRemovedQuoteIds([]);
       form.reset(next.fields);
-      updateBody(next.body);
+      replaceBody(next.body);
     } catch (error) {
       if (!mountedRef.current) return;
       form.setValue('locale', contentLocale);
@@ -366,9 +379,11 @@ export function ForumTopicEditor({
         setSeed(next);
         setRemovedQuoteIds([]);
         form.reset(next.fields);
-        if (JSON.stringify(documentRef.current) === JSON.stringify(submittedBody)) {
-          updateBody(next.body);
-        }
+        replaceBody(
+          JSON.stringify(documentRef.current) === JSON.stringify(submittedBody)
+            ? next.body
+            : documentRef.current
+        );
       } else {
         router.push(`/dashboard/forum/topic?topic_id=${topic.id}`);
       }
@@ -571,12 +586,13 @@ export function ForumTopicEditor({
           />
 
           <RichTextEditor
+            key={frameEpoch}
             label='Topic body'
             profile='discussion'
             value={body}
             contentLocale={contentLocale}
             disabled={editorBusy}
-            onChange={updateBody}
+            onChange={onFrameChange}
           />
 
           {seed.savedQuotes.length > 0 && (

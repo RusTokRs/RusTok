@@ -140,8 +140,10 @@ The Product owner performs Inventory/Pricing cleanup in the same transaction and
 retirement while stock, reservations or historical Inventory references remain. Projection refresh
 only merges acknowledged variants/axes; it does not rebase dirty document controls, and it moves
 the separate SKU editor to a surviving variant only when its exact target was retired. Persisted-axis
-writes are blocked while the category is dirty. Leptos retains the lifecycle retry key in process
-memory; durable browser recovery across process loss or multi-instance routing remains outstanding.
+writes are blocked while the category is dirty. The mounted Product document and the
+specialized editor sections and mounted grid status/deletion actions now use per-tab
+durable browser journals. Confirmed Product changes also emit same-origin peer-write
+notices shared with Next.js; the unmounted catalog reference retains memory-only helpers.
 
 `core/variant_axes.rs`, `ui/variant_axes.rs` and the selected native/GraphQL adapters now own
 existing-axis preview/full-tuple correction/CAS in source. Localized recovery controls persist
@@ -172,9 +174,10 @@ journals. Stale bootstrap/owner responses cannot change a new authenticated reco
 See [standalone semantics and unexecuted gates](../docs/variant-axis-reconfiguration.md#standalone-sku-creation-and-recovery).
 
 This continuation has no Rust compilation or mounted execution evidence and no tests were run.
-Axes, standalone SKU creation, existing-row Variant update/delete and dictionary definition
-lifecycle have durable Leptos browser recovery in source; other retained-key CRUD helpers remain
-memory-only. Product create and remaining CRUD still use
+Axes, standalone SKU creation, existing-row Variant update/delete, dictionary definition
+lifecycle, Media and the mounted Product document have durable Leptos browser recovery
+in source, as do mounted grid status/delete batches; reference CRUD helpers remain memory-only.
+Product create/update and remaining CRUD still use
 `transport/product_lifecycle_graphql.rs`; this is not a general native CRUD cutover. Unsubmitted
 local drafts/filters are not durable pending commands. Localization of other initial/schema
 controls, storefront work and runtime verification remain in the
@@ -231,3 +234,142 @@ an exact Product vendor match, matching the owner and Next admin contract.
 Leptos text/number filter cells invalidate their inner debounce on browser
 Back/Forward, including when the restored filter value itself is unchanged.
 Rust/source regression coverage is authored but not executed.
+
+### Media asset admission (2026-12-13; source only)
+
+Both Leptos image-add forms now share the core non-nil UUID parser. Invalid input
+is rejected before transport or retry identity creation; URLs are never converted
+to random asset IDs. Upload remains owned by Media. Source regression is unrun.
+
+### Exact image alt-text editing (2026-12-13; source only)
+
+Product detail GraphQL now requests images and their exact translation rows;
+image mutations retain the same projection. The shared Media panel initializes
+edits from the exact locale, omits position from alt-only changes, and forwards
+an explicit empty string instead of treating it as an omitted patch. Next Admin
+uses its active Product language and the same exact rows. The standalone mounted
+Leptos editor mounts the same Media panel and uses the Media write recovery described below.
+Tests and compilation were not executed.
+
+### Mounted Media gallery parity (2026-12-13; source only)
+
+The routed editor mounts the shared Media panel for attach, remove, reorder and
+exact-locale alt edits. Confirmed mutations reload only images, preserving dirty
+Product and SKU drafts and the document predecessor revision. The busy fence
+extends through the gallery reload; on failure a refresh action is required
+before another image mutation. The shared panel defaults to append, accepts an
+explicit insertion position, and refuses unconfirmed Boolean write results.
+Regression sources are authored, not executed.
+
+### Durable Media caller recovery (source only)
+
+Both Leptos Media compositions use the existing per-tab Product write journal,
+scoped to tenant, actor and Product. Confirmed Media writes also emit the shared
+same-origin peer notice so open Product editors can fence stale drafts. The full attach, exact-locale ALT patch,
+remove or reorder request and UUID caller key are persisted before owner IO.
+Unknown responses (including an unconfirmed Boolean) leave the immutable
+request pending; the explicit retry uses the original locale, body and key.
+Only a confirmed response or durable non-retryable owner refusal advances the
+journal. Missing or changed storage with an existing URL recovery marker fails
+closed. Gallery refresh remains separate from document and SKU draft hydration.
+Recovery requires an authenticated bootstrap, not a successful Product GET.
+The route-owned Media panel is mounted before the document fieldset; pending
+retries bypass new-write admission but share the parent busy fence with Axes,
+Variant creation and mutation. New document/variant/media writes fail closed
+while Media recovery is unresolved or storage evidence is unavailable. The
+response is fenced by its original auth generation and pending record before
+browser settlement; the owner transport no longer changes browser storage after
+IO. Confirmed recovery without a Product projection requests a new Product GET.
+The journals remain per-tab recovery records, but every newly confirmed Product
+write now emits a strict same-origin BroadcastChannel peer notice shared with
+Next.js. An already-open editor for the same tenant/actor/Product fences new writes
+and requires a reload to rebase. The notice contains identity metadata only; it
+does not carry a request, receipt or credentials and is not a lock. Product
+document writes remain protected by the owner's expected-revision compare-and-swap
+if a notice is missed or BroadcastChannel is unavailable. Other origins/devices,
+other actors and unjournaled owner operations are outside this advisory protocol.
+Rust regressions are authored; compilation, browser and owner receipt replay
+checks have not been executed.
+
+### Media library picker (source only)
+
+The shared Product Media panel embeds the public `rustok_media_admin::MediaImagePicker`,
+using the existing Media-owned filtered search and paginated library rather than a
+Product-specific Media query. A pick only fills the same validated UUID draft as
+manual entry; Add image still explicitly submits through the Product durable write
+journal. The picker is outside the submit form, and is disabled while the Product
+Media request is busy, unresolved, or lacks its authenticated journal scope.
+The Product admin crate forwards SSR/hydrate features to the Media admin UI helper,
+following the Brand and Pages composition. This is a UI dependency, not a Product
+backend or deployment dependency: unavailable/disabled Media or denied library reads
+remain owner-reported errors; manual UUID entry remains available when Product
+admission permits it. The Product owner still validates and retains the reference.
+Source regression coverage is authored; Cargo, SSR/hydration, Media permission and
+browser interaction checks have not been executed.
+
+### Media recovery projection independence (source only)
+
+The stable Media panel renders the gallery from a reactive Product projection and
+remains mounted on the route ID even when the initial Product read fails. The
+bootstrap is published before Product GET; older full reads cannot overwrite a
+newer gallery refresh. A stale authentication generation cannot settle the
+journal. Existing Axes and standalone SKU sends participate in the shared busy
+fence without blocking explicit pending recovery. Product GET failures and
+readback failures still require operator retry or reload. Cross-tab, grid-level
+bulk mutations and other independent module surfaces are not serialized by the
+editor-local fence. Compilation and runtime checks remain unexecuted.
+
+### Durable Product document save (source only)
+
+The routed editor persists a bounded immutable `ProductDraft` using the shared
+browser journal before owner IO. The scope is tenant, actor and the exact edit
+Product UUID (or the new-document slot), with the submitted locale frozen in the
+request. The `document_recovery` URL marker and storage readback fail closed on
+missing or changed evidence. Create, update and status changes submitted as part
+of the document save use the existing Product GraphQL receipt gateway with the
+persisted key and original optimistic revision. A rejected, non-retryable owner
+receipt closes the attempt; all other unconfirmed outcomes preserve it. Explicit
+retry is available independently of Product GET and sibling journals' readiness,
+shares their busy fence and never reconstructs the body from live controls.
+The original auth generation and exact pending record are checked before terminal
+storage settlement. Recovery of an edit refreshes the document projection; a
+confirmed create retains the returned Product UUID before navigation, and the
+new route offers Open created Product or an explicit fresh intent rather than
+creating a duplicate. The journal remains per-tab and does not persist unsubmitted
+drafts. Confirmed writes emit a same-origin peer notice to already-open editors;
+this is advisory and does not serialize in-flight writes or cross-device work.
+The grid lifecycle journal below covers the mounted catalog separately; older process-local
+helpers remain for the unmounted reference composition.
+Source regressions are authored; compilation, tests and browser/receipt execution
+remain unverified.
+
+### Durable catalog lifecycle batches (source only)
+
+The mounted Leptos catalog sends single and selected-row status changes/deletion
+through a single tenant/actor-scoped `CatalogWriteRecord` using the shared bounded
+browser journal and `catalog_recovery` query marker. Up to 256 distinct canonical
+Product IDs and a separate caller UUID for each item are frozen before the first
+owner request. Each confirmed or definitively rejected item is readback-persisted
+before dispatching the next. An unknown reply (including delete returning false,
+a mismatched status or Product ID) stops the batch; explicit resume uses only the
+first pending item's original key and continues the saved suffix. Confirmed and
+rejected items are never resent. Counts and rejected IDs remain visible even when
+the catalog read fails or the original selection is gone. The existing owner
+GraphQL status/delete contract is unchanged: the batch is not atomic and no new
+optimistic revision condition is introduced for these grid commands.
+
+An exact detached journal read fences new catalog commands against unresolved
+editor document, Media, Axes and Variant writes for the selected Product, and
+new editor commands against pending catalog items in the same tab. Detached reads
+never authorize replay or initialize missing records. Explicit recovery of an
+existing attempt does not depend on the sibling admission fence. Authentication
+and exact predecessor checks run before terminal settlement; filter navigation
+may reattach only a matching persisted catalog marker. Each confirmed catalog
+item also emits the shared same-origin peer notice to open Leptos and Next.js
+editors. This notification is advisory; it is not cross-tab mutual exclusion,
+cross-client coordination or a server-side lock. The Next.js mounted grid
+implements matching status/delete batch recovery, with a separate browser
+storage format and same-origin Web Lock described in the Next package README.
+The reference composition is not expanded.
+Rust regressions and source guards are authored; compilation, tests, browser
+replay and gatekeeper remain unexecuted.

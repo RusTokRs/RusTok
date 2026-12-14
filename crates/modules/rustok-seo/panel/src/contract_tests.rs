@@ -66,3 +66,25 @@ fn crate_api_defines_minimal_contract_sections() {
         );
     }
 }
+
+
+#[test]
+fn embedded_panel_async_operations_are_auth_and_owner_scoped() {
+    let source = include_str!("panel.rs");
+
+    assert_eq!(
+        source.matches("scope.spawn(auth_generation, async move {").count(),
+        4,
+        "load, save, publish and AI generation must all use the Auth scope"
+    );
+    assert_eq!(
+        source.matches("spawn_local(").count(),
+        1,
+        "spawn_local is permitted only inside the mounted-scope executor"
+    );
+    assert!(source.contains("initial_auth.client_scope()"));
+    assert!(source.contains("active_operation.set(None);"));
+    assert!(source.contains("active_operation.get_untracked() != Some(operation_id)"));
+    assert!(source.contains("draft.clear_content();"));
+    assert!(source.contains("disabled=move || busy_key.get().is_some()"));
+}

@@ -17,7 +17,9 @@ Leptos storefront UI package for the `rustok-cart` module.
   while repricing line items through the pricing resolver on quantity change.
 - Uses native Leptos `#[server]` calls for monolith/hydrate builds through `HostRuntimeContext` and keeps GraphQL as the headless/CSR selected path.
 - Keeps cart UI policy and display/view-model mapping in a framework-agnostic `core/` layer and keeps Leptos rendering in `ui/leptos.rs`, routing actions through a thin `transport` facade.
-- Leaves checkout completion and broader cross-domain orchestration inside `rustok-commerce`.
+- Links to the Commerce checkout for an active, non-empty cart only when
+  Commerce is enabled. Cart does not collect contact or payment details or
+  manufacture order references; completion is reported by the Order owner.
 
 ## Entry Points
 
@@ -35,6 +37,14 @@ Leptos storefront UI package for the `rustok-cart` module.
 - Reads guarded Cart owner ports through server functions, resolves DB/event bus handles from the host runtime context, and enforces customer-owned cart access with the host auth context.
 - Stays compatible with locale-prefixed module routes via `UiRouteContext::module_route_base()`.
 - Coexists with the `rustok-commerce` storefront/transport layer while checkout and shipping orchestration remain aggregate concerns.
+
+A retained Auth session without a usable bearer (including access expiry or
+required email verification) refuses Cart restoration and mutation. It is not
+a confirmed guest session and must not select the guest checkpoint.
+External Auth invalidation clears the old visible Cart/reference and inspection
+scope without releasing the in-flight operation reservation or deleting its
+uncertainty checkpoint. A same-owner identity notification closes the drawer;
+external invalidation still requires a full reload. Source regressions remain unrun.
 
 ## Documentation
 
@@ -58,6 +68,12 @@ See the [Cart plan](../docs/implementation-plan.md#product-buyer-continuation-20
 This source is not yet validated by locked native/WASM or mounted-service tests. Hints are not
 server receipts, a cross-tab lock, proof of cancellation or an exactly-once protocol.
 
+
+The mounted Cart drawer keeps confirmed line items separate from the pinned
+order summary. It displays the owner's decimal strings without re-rounding and
+requires an explicit Remove action for a line with one unit. The drawer keeps
+its full-cart link; it does not take over checkout orchestration or retry
+an unconfirmed command.
 
 ## Known Limitations / Pending Implementation
 

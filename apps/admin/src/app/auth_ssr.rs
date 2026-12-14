@@ -7,8 +7,8 @@ use axum::{
 use rustok_auth_ui::ui::leptos::{
     ServerAuthSnapshot,
     ssr::{
-        SnapshotTenant, apply_snapshot_cookie, is_document_navigation, is_non_speculative_get,
-        is_same_origin_rpc, mark_private, verified_snapshot_from_headers,
+        ADMIN_SIGN_OUT_FORM_PATH, SnapshotTenant, apply_snapshot_cookie, is_document_navigation,
+        is_non_speculative_get, is_same_origin_rpc, mark_private, verified_snapshot_from_headers,
     },
 };
 
@@ -55,13 +55,22 @@ pub fn bearer_tenant_slug_from_headers(headers: &HeaderMap) -> Option<String> {
     Some(value.to_string())
 }
 
-/// Auth-owned server functions consume and update the browser cookie themselves.
+/// Auth-owned RPCs and the standalone sign-out form manage the cookie themselves.
 fn auth_function_owns_cookie(path: &str) -> bool {
-    path.starts_with("/api/fn/auth/")
+    path.starts_with("/api/fn/auth/") || path == ADMIN_SIGN_OUT_FORM_PATH
+}
+
+/// The GraphQL relay forwards the explicit token and tenant in its request body.
+/// It never reads the browser session snapshot, including for anonymous calls.
+fn is_explicit_graphql_relay(path: &str) -> bool {
+    path == "/api/fn/admin/graphql"
 }
 
 fn request_needs_snapshot(method: &Method, path: &str, headers: &HeaderMap) -> bool {
-    if auth_function_owns_cookie(path) || headers.contains_key(header::AUTHORIZATION) {
+    if auth_function_owns_cookie(path)
+        || is_explicit_graphql_relay(path)
+        || headers.contains_key(header::AUTHORIZATION)
+    {
         return false;
     }
     if matches!(path, "/health" | "/install" | "/favicon.ico")
@@ -124,15 +133,21 @@ pub async fn verify_auth_snapshot(mut request: Request<Body>, next: Next) -> Res
     // Auth functions must not race a second middleware exchange or append an
     // obsolete cookie after the function issued or cleared its own credential.
     if auth_function_owns_cookie(request.uri().path()) {
+        let document_logout = request.uri().path() == ADMIN_SIGN_OUT_FORM_PATH;
         request
             .extensions_mut()
             .insert(ServerAuthSnapshot::default());
         let mut response = next.run(request).await;
-        response
-            .headers_mut()
-            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        if document_logout {
+            mark_private(&mut response);
+        } else {
+            response
+                .headers_mut()
+                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        }
         return response;
     }
+    let explicit_relay = is_explicit_graphql_relay(request.uri().path());
     let needs_snapshot =
         request_needs_snapshot(request.method(), request.uri().path(), request.headers());
     let credential_request = request.headers().contains_key(header::COOKIE)
@@ -144,7 +159,8 @@ pub async fn verify_auth_snapshot(mut request: Request<Body>, next: Next) -> Res
     };
     request.extensions_mut().insert(snapshot);
     let mut response = next.run(request).await;
-    if needs_snapshot
+    if explicit_relay
+        || needs_snapshot
         || (credential_request
             && response
                 .headers()
@@ -267,6 +283,7 @@ mod tests {
             "/api/fn/auth/sign-up",
             "/api/fn/auth/sign-out",
             "/api/fn/auth/refresh-token",
+            ADMIN_SIGN_OUT_FORM_PATH,
         ] {
             assert!(auth_function_owns_cookie(path));
         }
@@ -274,6 +291,66 @@ mod tests {
             "/api/admin/pages/1/builder/intents"
         ));
         assert!(!auth_function_owns_cookie("/dashboard"));
+        assert!(!auth_function_owns_cookie("/api/admin/auth/sign-out-other"));
+        let mut headers = HeaderMap::new();
+        headers.insert("sec-fetch-site", HeaderValue::from_static("same-origin"));
+        assert!(!request_needs_snapshot(
+            &Method::POST,
+            ADMIN_SIGN_OUT_FORM_PATH,
+            &headers
+        ));
+    }
+
+    #[tokio::test]
+    async fn document_logout_route_rejects_foreign_and_ambiguous_forms() {
+        use axum::{Router, middleware, routing::post};
+        use rustok_auth_ui::ui::leptos::ssr::admin_sign_out_form;
+        use tower::ServiceExt;
+
+        let app = Router::new()
+            .route(ADMIN_SIGN_OUT_FORM_PATH, post(admin_sign_out_form))
+            .layer(middleware::from_fn(verify_auth_snapshot));
+        let id = "a1111111-1111-4111-8111-111111111111";
+        for (site, body, status) in [
+            (
+                "cross-site",
+                format!("tenant=shop&expected_session_id={id}"),
+                axum::http::StatusCode::FORBIDDEN,
+            ),
+            (
+                "same-origin",
+                format!("tenant=shop&tenant=other&expected_session_id={id}"),
+                axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+            ),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(Method::POST)
+                        .uri(ADMIN_SIGN_OUT_FORM_PATH)
+                        .header("sec-fetch-site", site)
+                        .header("sec-fetch-mode", "navigate")
+                        .header("sec-fetch-dest", "document")
+                        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                        .body(Body::from(body))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            // The extractor can choose 400 or 422 for invalid form data.
+            if site == "same-origin" {
+                assert!(matches!(
+                    response.status(),
+                    axum::http::StatusCode::BAD_REQUEST | axum::http::StatusCode::UNPROCESSABLE_ENTITY
+                ));
+            } else {
+                assert_eq!(response.status(), status);
+            }
+            assert_eq!(response.headers()[header::CACHE_CONTROL], "private, no-store");
+            assert!(!response.headers().contains_key(header::SET_COOKIE));
+            assert!(!response.headers().contains_key(header::LOCATION));
+        }
     }
 
     #[test]
@@ -397,6 +474,38 @@ mod tests {
             headers.append("sec-fetch-site", HeaderValue::from_static("same-origin"));
             assert!(!request_needs_snapshot(&Method::POST, path, &headers), "{path}");
         }
+    }
+
+    #[test]
+    fn explicit_graphql_relay_never_consumes_the_browser_refresh_cookie() {
+        let mut headers = HeaderMap::new();
+        headers.insert("sec-fetch-site", HeaderValue::from_static("same-origin"));
+        headers.insert(header::COOKIE, HeaderValue::from_static("rustok-admin-refresh-v1=opaque"));
+        assert!(!request_needs_snapshot(&Method::POST, "/api/fn/admin/graphql", &headers));
+        assert!(request_needs_snapshot(&Method::POST, "/api/fn/admin/graphql-other", &headers));
+        assert!(request_needs_snapshot(&Method::POST, "/api/fn/module/write", &headers));
+    }
+
+    #[tokio::test]
+    async fn explicit_graphql_relay_is_private_without_a_snapshot() {
+        use axum::{Extension, Router, middleware, response::IntoResponse, routing::post};
+        use tower::ServiceExt;
+
+        let app = Router::new()
+            .route("/api/fn/admin/graphql", post(|Extension(snapshot): Extension<ServerAuthSnapshot>| async move {
+                assert_eq!(snapshot, ServerAuthSnapshot::default());
+                ([(header::ETAG, "\"stale\""), (header::CACHE_CONTROL, "public, max-age=60")], "relay").into_response()
+            }))
+            .layer(middleware::from_fn(verify_auth_snapshot));
+        let response = app.oneshot(Request::builder()
+            .method(Method::POST)
+            .uri("/api/fn/admin/graphql")
+            .header("sec-fetch-site", "same-origin")
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), axum::http::StatusCode::OK);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "private, no-store");
+        assert!(!response.headers().contains_key(header::ETAG));
+        assert!(!response.headers().contains_key(header::SET_COOKIE));
     }
 
     #[tokio::test]

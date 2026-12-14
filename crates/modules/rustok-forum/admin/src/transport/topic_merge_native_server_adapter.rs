@@ -6,8 +6,10 @@ use crate::topic_merge_model::{
 
 #[cfg(feature = "ssr")]
 use super::native_server_support::{
-    parse_uuid, require_forum_module_enabled, require_permission, require_tenant_scope, runtime,
+    parse_uuid, require_expected_session, require_forum_module_enabled, require_permission, require_tenant_scope, runtime,
 };
+#[cfg(feature = "ssr")]
+use super::topic_candidates::{ForumCursorPageCollector, FORUM_ADMIN_CURSOR_PAGE_SIZE};
 
 #[cfg(feature = "ssr")]
 fn map_receipt(result: rustok_forum::ForumTopicMergeResult) -> ForumTopicMergeReceipt {
@@ -30,6 +32,7 @@ fn map_receipt(result: rustok_forum::ForumTopicMergeResult) -> ForumTopicMergeRe
 #[server(prefix = "/api/fn", endpoint = "forum/topic-merge-candidates")]
 pub(super) async fn fetch_topic_merge_candidates_native(
     locale: String,
+    expected_session_id: Option<String>,
 ) -> Result<Vec<ForumTopicMergeCandidate>, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
@@ -41,6 +44,7 @@ pub(super) async fn fetch_topic_merge_candidates_native(
             .map_err(ServerFnError::new)?;
 
         require_tenant_scope(&auth, &tenant)?;
+        require_expected_session(&auth, expected_session_id.as_deref())?;
         let (host, event_bus) = runtime()?;
         require_forum_module_enabled(&host, tenant.id).await?;
         require_permission(
@@ -50,43 +54,56 @@ pub(super) async fn fetch_topic_merge_candidates_native(
         )?;
 
         let service = rustok_forum::TopicService::new(host.db_clone(), event_bus);
-        let page = service
-            .list_with_locale_fallback(
-                tenant.id,
-                rustok_core::SecurityContext::from_permission_snapshot(
-                    Some(auth.user_id),
-                    &auth.permissions,
-                ),
-                rustok_forum::ListTopicsFilter {
-                    search: None,
-                    order: Default::default(),
-                    solved_only: false,
-                    category_id: None,
-                    status: None,
-                    locale: Some(locale),
-                    after: None,
-                    per_page: 100,
-                },
-                Some(tenant.default_locale.as_str()),
-            )
-            .await
-            .map_err(|error| ServerFnError::new(error.to_string()))?;
+        let mut collector = ForumCursorPageCollector::new("topic");
+        let mut after: Option<String> = None;
 
-        Ok(page
-            .items
-            .into_iter()
-            .map(|topic| ForumTopicMergeCandidate {
-                id: topic.id.to_string(),
-                title: topic.title,
-                category_id: topic.category_id.to_string(),
-                reply_count: topic.reply_count,
-                solution_reply_id: topic.solution_reply_id.map(|value| value.to_string()),
-            })
-            .collect())
+        loop {
+            let page = service
+                .list_with_locale_fallback(
+                    tenant.id,
+                    rustok_core::SecurityContext::from_permission_snapshot(
+                        Some(auth.user_id),
+                        &auth.permissions,
+                    ),
+                    rustok_forum::ListTopicsFilter {
+                        search: None,
+                        order: Default::default(),
+                        solved_only: false,
+                        category_id: None,
+                        status: None,
+                        locale: Some(locale.clone()),
+                        after: after.take(),
+                        per_page: FORUM_ADMIN_CURSOR_PAGE_SIZE as u64,
+                    },
+                    Some(tenant.default_locale.as_str()),
+                )
+                .await
+                .map_err(|error| ServerFnError::new(error.to_string()))?;
+
+            let next_cursor = page.next_cursor;
+            let candidates = page
+                .items
+                .into_iter()
+                .map(|topic| ForumTopicMergeCandidate {
+                    id: topic.id.to_string(),
+                    title: topic.title,
+                    category_id: topic.category_id.to_string(),
+                    reply_count: topic.reply_count,
+                    solution_reply_id: topic.solution_reply_id.map(|value| value.to_string()),
+                })
+                .collect();
+            match collector
+                .push_page(candidates, next_cursor)
+                .map_err(ServerFnError::new)?
+            {
+                Some(cursor) => after = Some(cursor),
+                None => return Ok(collector.finish()),
+            }
+        }
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = locale;
+        let _ = (locale, expected_session_id);
         Err(ServerFnError::new(
             "forum/topic-merge-candidates requires the `ssr` feature",
         ))
@@ -96,6 +113,7 @@ pub(super) async fn fetch_topic_merge_candidates_native(
 #[server(prefix = "/api/fn", endpoint = "forum/topic-merge")]
 pub(super) async fn merge_topic_native(
     command: ForumTopicMergeCommand,
+    expected_session_id: Option<String>,
 ) -> Result<ForumTopicMergeReceipt, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
@@ -107,6 +125,7 @@ pub(super) async fn merge_topic_native(
             .map_err(ServerFnError::new)?;
 
         require_tenant_scope(&auth, &tenant)?;
+        require_expected_session(&auth, expected_session_id.as_deref())?;
         let (host, event_bus) = runtime()?;
         require_forum_module_enabled(&host, tenant.id).await?;
         require_permission(
@@ -159,7 +178,7 @@ pub(super) async fn merge_topic_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = command;
+        let _ = (command, expected_session_id);
         Err(ServerFnError::new(
             "forum/topic-merge requires the `ssr` feature",
         ))

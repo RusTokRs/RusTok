@@ -29,11 +29,8 @@ const createApiModule = (mockGraphqlRequest) => {
   const exports = {};
   compileFunction(
     `${cleanApiSource}\nObject.assign(exports, {
-      DEFAULT_EMAIL_SETTINGS,
       PLATFORM_SETTINGS_QUERY,
-      UPDATE_PLATFORM_SETTINGS_MUTATION,
-      getEmailSettings,
-      updateEmailSettings
+      getEmailSettings
     });`,
     ['graphqlRequest', 'exports']
   )(mockGraphqlRequest, exports);
@@ -66,180 +63,48 @@ test('emailNavItems specifies admin access, shortcut, and correct dashboard rout
   assert.deepEqual(root.items[0].shortcut, ['e', 'm']);
 });
 
-test('DEFAULT_EMAIL_SETTINGS defines expected fallbacks', () => {
-  const api = createApiModule(async () => ({}));
-  assert.equal(api.DEFAULT_EMAIL_SETTINGS.enabled, false);
-  assert.equal(api.DEFAULT_EMAIL_SETTINGS.provider, 'smtp');
-  assert.equal(api.DEFAULT_EMAIL_SETTINGS.from, 'noreply@example.com');
-  assert.equal(api.DEFAULT_EMAIL_SETTINGS.resetBaseUrl, 'https://example.com');
-  assert.equal(api.DEFAULT_EMAIL_SETTINGS.smtpHost, '');
-  assert.equal(api.DEFAULT_EMAIL_SETTINGS.smtpPort, 587);
-  assert.equal(api.DEFAULT_EMAIL_SETTINGS.smtpUsername, '');
-  assert.equal(api.DEFAULT_EMAIL_SETTINGS.smtpPassword, '');
-});
+const deployment = {
+  enabled: true,
+  provider: 'smtp',
+  from: 'sender@example.test',
+  reset_base_url: 'https://example.test/reset',
+  smtp: { host: 'smtp.example.test', port: 465, username: 'sender' }
+};
 
-test('GraphQL queries and mutations expose required schema fields', () => {
-  const api = createApiModule(async () => ({}));
-
-  // Query fields
-  assert.match(
-    api.PLATFORM_SETTINGS_QUERY,
-    /platformSettings\(category: \$category\)/
-  );
-  assert.match(api.PLATFORM_SETTINGS_QUERY, /category/);
-  assert.match(api.PLATFORM_SETTINGS_QUERY, /settings/);
-  assert.match(api.PLATFORM_SETTINGS_QUERY, /schemaVersion/);
-
-  // Mutation fields
-  assert.match(
-    api.UPDATE_PLATFORM_SETTINGS_MUTATION,
-    /updatePlatformSettings\(input: \$input\)/
-  );
-  assert.match(api.UPDATE_PLATFORM_SETTINGS_MUTATION, /success/);
-  assert.match(api.UPDATE_PLATFORM_SETTINGS_MUTATION, /category/);
-  assert.match(api.UPDATE_PLATFORM_SETTINGS_MUTATION, /settings/);
-  assert.match(api.UPDATE_PLATFORM_SETTINGS_MUTATION, /schemaVersion/);
-});
-
-test('getEmailSettings parses valid JSON, merges with defaults, and propagates auth headers', async () => {
+test('email reads the active deployment document and propagates tenant/session scope', async () => {
   const api = createApiModule(async (query, vars, bearer, tenant, options) => {
     assert.match(query, /platformSettings/);
     assert.deepEqual(vars, { category: 'email' });
     assert.equal(bearer, undefined);
-    assert.equal(options.expectedSessionId, '11111111-1111-4111-8111-111111111111');
     assert.equal(tenant, 'tenant-slug');
-    return {
-      platformSettings: {
-        category: 'email',
-        settings: JSON.stringify({
-          enabled: true,
-          smtpHost: 'mail.provider.org',
-          smtpPort: 465,
-          smtpUsername: 'sender@provider.org'
-        }),
-        schemaVersion: 7
-      }
-    };
+    assert.equal(options.expectedSessionId, 'session');
+    return { platformSettings: {
+      category: 'email', settings: JSON.stringify(deployment), schemaVersion: 0
+    }};
   });
-
-  const res = await api.getEmailSettings({
-    expectedSessionId: '11111111-1111-4111-8111-111111111111',
-    tenantSlug: 'tenant-slug'
-  });
-
-  assert.equal(res.schemaVersion, 7);
-  assert.equal(res.settings.enabled, true);
-  assert.equal(res.settings.smtpHost, 'mail.provider.org');
-  assert.equal(res.settings.smtpPort, 465);
-  assert.equal(res.settings.smtpUsername, 'sender@provider.org');
-  assert.equal(res.settings.from, 'noreply@example.com'); // Preserved from defaults
-  assert.equal(res.settings.resetBaseUrl, 'https://example.com'); // Preserved from defaults
+  const result = await api.getEmailSettings({ tenantSlug: 'tenant-slug', expectedSessionId: 'session' });
+  assert.equal(result.settings.enabled, true);
+  assert.equal(result.settings.smtpHost, 'smtp.example.test');
+  assert.equal(result.settings.smtpPort, 465);
+  assert.equal(result.settings.resetBaseUrl, 'https://example.test/reset');
+  assert.equal(result.schemaVersion, 0);
 });
 
-test('getEmailSettings falls back to DEFAULT_EMAIL_SETTINGS on unparseable JSON', async () => {
-  const api = createApiModule(async () => ({
-    platformSettings: {
-      category: 'email',
-      settings: 'unparseable-data[',
-      schemaVersion: 4
-    }
-  }));
-
-  const res = await api.getEmailSettings();
-  assert.deepEqual(res, {
-    settings: api.DEFAULT_EMAIL_SETTINGS,
-    schemaVersion: 4
-  });
+test('email rejects malformed or incomplete responses instead of showing fabricated defaults', async () => {
+  for (const document of ['broken', '{}', '[]', JSON.stringify({...deployment, enabled: 'false'})]) {
+    const api = createApiModule(async () => ({
+      platformSettings: { category: 'email', settings: document, schemaVersion: 0 }
+    }));
+    await assert.rejects(api.getEmailSettings());
+  }
 });
 
-test('updateEmailSettings serializes payload and returns merged settings', async () => {
-  let calledQuery = null;
-  let calledVars = null;
-  let calledSession = null;
-  let calledTenant = null;
-
-  const mockGraphqlRequest = async (query, vars, bearer, tenant, options) => {
-    calledQuery = query;
-    calledVars = vars;
-    assert.equal(bearer, undefined);
-    calledSession = options.expectedSessionId;
-    calledTenant = tenant;
-    return {
-      updatePlatformSettings: {
-        success: true,
-        category: 'email',
-        settings: JSON.stringify({
-          enabled: true,
-          from: 'admin@rustok.io',
-          smtpHost: 'smtp.rustok.io',
-          smtpPort: 587
-        }),
-        schemaVersion: 9
-      }
-    };
-  };
-
-  const api = createApiModule(mockGraphqlRequest);
-  const updated = await api.updateEmailSettings(
-    { enabled: true, from: 'admin@rustok.io', smtpHost: 'smtp.rustok.io' },
-    8,
-    { expectedSessionId: '11111111-1111-4111-8111-111111111111', tenantSlug: 'tenant-prod' }
-  );
-
-  assert.equal(updated.schemaVersion, 9);
-  assert.equal(updated.settings.enabled, true);
-  assert.equal(updated.settings.from, 'admin@rustok.io');
-  assert.equal(updated.settings.smtpHost, 'smtp.rustok.io');
-  assert.equal(updated.settings.smtpPort, 587);
-
-  assert.match(calledQuery, /updatePlatformSettings/);
-  assert.equal(calledVars.input.category, 'email');
-  assert.equal(calledVars.input.expectedSchemaVersion, 8);
-  assert.deepEqual(JSON.parse(calledVars.input.settings), {
-    enabled: true,
-    from: 'admin@rustok.io',
-    smtpHost: 'smtp.rustok.io'
-  });
-  assert.equal(calledSession, '11111111-1111-4111-8111-111111111111');
-  assert.equal(calledTenant, 'tenant-prod');
-});
-
-test('updateEmailSettings returns defaults if backend returns unparseable response', async () => {
-  const api = createApiModule(async () => ({
-    updatePlatformSettings: {
-      success: true,
-      category: 'email',
-      settings: 'corrupt-json',
-      schemaVersion: 6
-    }
-  }));
-
-  const res = await api.updateEmailSettings({ enabled: true }, 5);
-  assert.deepEqual(res, {
-    settings: api.DEFAULT_EMAIL_SETTINGS,
-    schemaVersion: 6
-  });
-});
-
-test('updateEmailSettings propagates a stale-revision conflict without replacing the snapshot', async () => {
-  const conflict = new Error(
-    'CONFLICT: Settings were changed concurrently; re-read the category and retry'
-  );
-  const api = createApiModule(async (_query, variables) => {
-    assert.equal(variables.input.expectedSchemaVersion, 7);
-    throw conflict;
-  });
-
-  await assert.rejects(
-    api.updateEmailSettings({ enabled: true }, 7),
-    (error) => error === conflict
-  );
-});
-
-test('email settings reads reject a missing revision instead of inventing a CAS baseline', async () => {
-  const api = createApiModule(async () => ({
-    platformSettings: { category: 'email', settings: '{}' }
-  }));
-
-  await assert.rejects(api.getEmailSettings(), TypeError);
+test('email reads reject missing revisions and wrong categories', async () => {
+  for (const response of [
+    { category: 'email', settings: JSON.stringify(deployment) },
+    { category: 'cache', settings: JSON.stringify(deployment), schemaVersion: 0 }
+  ]) {
+    const api = createApiModule(async () => ({ platformSettings: response }));
+    await assert.rejects(api.getEmailSettings(), TypeError);
+  }
 });

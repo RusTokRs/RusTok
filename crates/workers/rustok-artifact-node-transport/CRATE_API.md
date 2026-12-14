@@ -6,6 +6,9 @@
 - `ArtifactNodeService`: Node agent surface for claiming, heartbeating, and reporting assignments.
 - `NativeDistributionAgentService`: Separately authenticated native rollout agent surface for the same three operations.
 - `ArtifactNodeReconciliationService`: Operator surface for submitting desired topology snapshots.
+- `InstallerControllerIdentityService`: Read-only installer mTLS probe binding a
+  fresh nonce to the exact provisioned signed operations release. It has no
+  database, target-preparation, or rollout authority.
 
 The crate contains the protobuf schema definitions (`proto/rustok/artifact_node/artifact_node.proto`), client transport abstractions, server adapters, and strict error status mapping.
 It operates strictly as a transport boundary:
@@ -25,7 +28,7 @@ It operates strictly as a transport boundary:
 ### Primary public types, traits, and constants
 
 - `ARTIFACT_NODE_AGENT_PROTOCOL_REVISION`: Constant identifying the current external framing revision (`1`).
-- `NATIVE_DISTRIBUTION_AGENT_PROTOCOL_REVISION`: Separate native agent framing revision (`2`).
+- `NATIVE_DISTRIBUTION_AGENT_PROTOCOL_REVISION`: Separate native agent framing revision (`3`).
 - `ARTIFACT_NODE_AGENT_MAX_MESSAGE_SIZE`: Maximum allowable message size for agent payloads (`1 MiB`).
 - `ARTIFACT_NODE_RECONCILIATION_MAX_MESSAGE_SIZE`: Maximum allowable message size for reconciliation payloads (`1 MiB`).
 - `GrpcArtifactNodeAgent`: Client adapter for node agents claiming assignments, renewing lease heartbeats, and submitting status reports.
@@ -38,6 +41,8 @@ It operates strictly as a transport boundary:
 - `ModuleArtifactNodeReconciliationAuthenticator`: Trait for authenticating operator client certificate fingerprints.
 - `StaticModuleArtifactNodeReconciliationAuthenticator`: Immutable in-memory registry mapping certificate fingerprints to operator identities.
 - `ArtifactNodeReconciliationGrpcService<A>`: Server adapter exposing `ArtifactNodeReconciliationService` bounded by `WorkerAdmission`.
+- `GrpcInstallerController` and `InstallerControllerIdentityGrpcService`:
+  bounded identity probe client and server for dedicated installer certificates.
 - `ClientTlsConfig`: Re-exported from tonic for mTLS endpoint configuration.
 
 ## Wire Protocol & Framing

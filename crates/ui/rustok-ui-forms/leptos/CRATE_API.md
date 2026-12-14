@@ -12,7 +12,8 @@
 
 ## Public Surface
 ### Primary Components
-- `Form`: Top-level form component providing reactive `FormContext`, double-submit guard, and dirty tracker coordination.
+- `Form`: Interactive top-level form component providing reactive `FormContext`, double-submit guard, and dirty tracker coordination. Callback delivery requires an interactive runtime; a reset cannot release a pending submit.
+- `DocumentForm` / `DocumentFormMethod`: Native HTML GET/POST form, explicit mounted action, optional read-only `FormState`, no submit/reset interception and native constraint validation. The owner endpoint is responsible for CSRF, authorization, duplicate-write prevention, validation and response recovery. No automatic transport or mutation is introduced.
 - `FormField`: Scoped field container injecting `FieldContext` for children.
 - `FormLabel`: Accessible label linked to input controls with required asterisk indicator.
 - `FormMessage`: Error message linked to `aria-describedby` / `aria-errormessage`.
@@ -28,12 +29,12 @@
 - `FormHiddenInput`: Hidden input control.
 - `FormTextarea`: Multi-line text input control.
 - `FormSelect`: Accessible dropdown select control.
-- `FormCheckbox`: Accessible checkbox control.
-- `FormSwitch`: Accessible toggle switch control.
-- `FormRadioGroup`: Accessible radio group control.
+- `FormCheckbox`: Native checkbox with optional submitted value; unchecked controls are omitted from native form data.
+- `FormSwitch`: Native checkbox with switch semantics, optional submitted value and required validation.
+- `FormRadioGroup`: Native radio group with field-scoped option IDs, accessible group name and required validation.
 - `FormFileInput`: Browser-safe file input control.
 - `SubmitButton`: Lifecycle-aware submit button with spinner and double-submit guard.
-- `ResetButton`: Reset button clearing errors and dirty states.
+- `ResetButton`: Dispatches native reset to `Form.on_reset` by default; a supplied button-local callback opts into a separate button action. Interactive reset clears errors and dirty state before the callback and cannot unlock an in-flight submission.
 
 ### Public Types & Contexts
 - `FormContext`: Reactive context managing form lifecycle signals, dirty state, and field errors.
@@ -45,7 +46,10 @@
 - **Hydration and SSR Parity**: Emits valid, compliant SSR HTML matching client hydration output without divergence.
 - **Framework Parity**: Maintained with 1:1 structural and component parity against `rustok-forms-dioxus`.
 - **WAI-ARIA Accessibility**: Automated and complete `for`/`id` linking, `aria-invalid`, `aria-describedby`, and `aria-errormessage` bindings.
-- **Double-Submit Prevention**: Submission triggers are disabled whenever the underlying `FormState` reports `is_submitting`.
+- **Dynamic Dirty Tracking**: The supplied tracker is reconciled reactively against the mount-time payload; restoring values removes dirty marks. The baseline is not automatically changed by success.
+- **Async Ownership**: Request correlation belongs to the owner; presentation state is not a request token.
+- **Double-Submit Prevention**: Submission triggers and editable controls are disabled whenever the underlying `FormState` reports `is_submitting`; explicit disabled conditions cannot override this guard.
+- **Document Values**: Initial hidden, textarea, color and range values render into HTML independently of hydration. Password and file values are excluded from initial value serialization.
 - **Boundary Isolation**: Depends purely on `rustok-ui-forms` core models and `leptos`; never accesses backend storage or private tables directly.
 
 ## Dependencies & Boundaries
@@ -53,3 +57,12 @@
   - `rustok-ui-forms`: Framework-agnostic form state, validation, field contracts, and dirty tracking core.
   - `leptos`: Leptos 0.8 reactive framework primitives, view macro, signals, and SSR/hydration support.
 - **Zero Host Coupling**: Can be used in any Leptos 0.8 SSR, CSR, or hybrid application.
+
+### Responsive and identity contract
+
+`DynamicForm.id_prefix` optionally scopes generated DOM IDs without changing the
+schema keys or submission payload. Provide a unique stable prefix for repeated forms.
+Controls and actions use responsive sizes and wrapping; split OTP uses the shared
+positional edit helper, not full-code paste or autofill.
+
+`FormInput.omit_initial_value` suppresses the initial HTML value attribute for sensitive non-password fields, without disabling reactive DOM value updates. It is not a transport, cache or authorization boundary. Password and file values remain unconditionally excluded.

@@ -9,7 +9,9 @@ import {
   createContext,
   useCallback,
   useContext,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
@@ -32,6 +34,7 @@ function subscribe(onChange: () => void) {
     .cookieStore;
   cookieStore?.addEventListener("change", onChange);
   window.addEventListener("focus", onChange);
+  window.addEventListener("pageshow", onChange);
   window.addEventListener("storage", onChange);
   document.addEventListener("visibilitychange", onChange);
   // Cookie Store is not universal and older login consumers do not emit an event.
@@ -40,14 +43,27 @@ function subscribe(onChange: () => void) {
   return () => {
     cookieStore?.removeEventListener("change", onChange);
     window.removeEventListener("focus", onChange);
+    window.removeEventListener("pageshow", onChange);
     window.removeEventListener("storage", onChange);
     document.removeEventListener("visibilitychange", onChange);
     window.clearInterval(timer);
   };
 }
 
+// Admission is host-bound. An orphaned bearer is not an anonymous session,
+// and no browser value may supply a missing request tenant.
+function admitStorefrontSession(session: AuthSession | null, tenantSlug: string | null): boolean {
+  if (!session || !tenantSlug || tenantSlug.trim() !== tenantSlug || !tenantSlug.trim()) {
+    return false;
+  }
+  return (!session.tenant || session.tenant === tenantSlug) &&
+    (!session.token || session.tenant === tenantSlug);
+}
+
 type StorefrontAuth = {
   token: string | null;
+  tenantSlug: string | null;
+  pending: boolean;
   ready: boolean;
   refused: boolean;
   isCurrent: () => boolean;
@@ -70,22 +86,33 @@ export function StorefrontAuthProvider({
     [snapshot],
   );
   // A browser-selected foreign tenant never replaces the host's resolved storefront tenant.
-  const refused =
-    snapshot === UNAVAILABLE ||
-    !!(session?.tenant && session.tenant !== tenantSlug);
-  const ready = session !== null && !refused;
+  const pending = snapshot === PENDING;
+  const ready = admitStorefrontSession(session, tenantSlug);
+  const refused = !pending && !ready;
+  const scope = useMemo(() => ({ tenantSlug, snapshot }), [tenantSlug, snapshot]);
+  const currentScope = useRef(scope);
+  currentScope.current = scope;
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const isCurrent = useCallback(
-    () => ready && readSnapshot() === snapshot,
-    [ready, snapshot],
+    () => ready && mounted.current &&
+      currentScope.current === scope &&
+      readSnapshot() === snapshot,
+    [ready, scope, snapshot],
   );
   const value = useMemo(
     () => ({
       token: ready ? session?.token || null : null,
+      tenantSlug,
+      pending,
       ready,
       refused,
       isCurrent,
     }),
-    [ready, refused, session, isCurrent],
+    [ready, refused, session, tenantSlug, pending, isCurrent],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

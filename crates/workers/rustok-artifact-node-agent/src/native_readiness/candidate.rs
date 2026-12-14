@@ -109,7 +109,7 @@ impl NativeReadinessObserver {
     }
 }
 
-fn validate_environment(environment: &BTreeMap<String, String>) -> Result<(), String> {
+pub(super) fn validate_environment(environment: &BTreeMap<String, String>) -> Result<(), String> {
     if environment.keys().any(|name| {
         !REQUIRED_ENV.contains(&name.as_str()) && !OPTIONAL_ENV.contains(&name.as_str())
     }) || REQUIRED_ENV.iter().any(|key| {
@@ -202,12 +202,20 @@ mod tests {
 
     #[test]
     fn candidate_env_cannot_override_fencing_or_load_code() {
+        // Validation requires absolute paths in the host OS's path syntax.
+        let root = std::env::current_dir().expect("absolute test working directory");
+        let fixture_path = |name| {
+            root.join(name)
+                .into_os_string()
+                .into_string()
+                .expect("UTF-8 test fixture path")
+        };
         let mut input = BTreeMap::from([
             ("RUSTOK_ENV".into(), "production".into()),
-            ("RUSTOK_CONFIG_DIR".into(), "/etc/rustok".into()),
+            ("RUSTOK_CONFIG_DIR".into(), fixture_path("candidate-config")),
             (
                 "RUSTOK_JWT_KEYRING_FILE".into(),
-                "/etc/private/keyring".into(),
+                fixture_path("candidate-keyring.json"),
             ),
             (
                 "DATABASE_URL".into(),
@@ -220,7 +228,10 @@ mod tests {
             assert!(validate_environment(&input).is_err());
             input.remove(name);
         }
-        input.insert("RUSTOK_CONFIG_DIR".into(), ".".into());
-        assert!(validate_environment(&input).is_err());
+        for name in ["RUSTOK_CONFIG_DIR", "RUSTOK_JWT_KEYRING_FILE"] {
+            let absolute = input.insert(name.into(), "relative".into()).unwrap();
+            assert!(validate_environment(&input).is_err());
+            input.insert(name.into(), absolute);
+        }
     }
 }

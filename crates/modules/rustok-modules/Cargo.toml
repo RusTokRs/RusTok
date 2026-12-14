@@ -12,7 +12,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = ["oci-distribution"]
-oci-distribution = ["dep:oci-distribution"]
+oci-distribution = ["dep:oci-distribution", "reqwest/stream"]
 # Explicit for standalone control-plane processes on an admitted Iggy route.
 iggy-publisher = ["rustok-events-module/iggy-publisher"]
 # Test doubles and non-production design sketches (in-memory blob store,

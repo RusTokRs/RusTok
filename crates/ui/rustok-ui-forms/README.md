@@ -25,6 +25,7 @@ It acts as the single canonical source of truth for:
 - `FormState`: Owns `is_submitting: bool`, `is_success: bool`, `form_error: Option<String>`, `field_errors: Vec<FieldError>`.
 - `FormSubmissionStatus`: `Idle`, `Submitting`, `Success`, `Failure(String)`.
 - Constructors: `idle()`, `submitting()`, `success()`, `with_form_error()`, `with_field_errors()`.
+- A new submission clears previous errors; `set_field_errors()` replaces the previous form-level and field validation result. Mixed errors can be accumulated explicitly.
 - Transitions: `set_submitting()`, `set_submitted_success()`, `set_submitted_failure()`, `set_field_errors()`, `set_field_error()`, `add_field_error()`, `add_field_errors()`.
 - Queries: `submission_status()`, `is_valid()`, `is_success()`, `is_field_invalid()`, `field_error()`, `field_errors_for()`, `has_errors()`, `has_form_error()`, `has_field_errors()`, `error_count()`, `field_error_count()`, `first_error()`, `all_errors()`.
 - Mutators: `clear_field_error()`, `clear_form_error()`, `clear_errors()`, `reset()`, `retain_field_errors()`.
@@ -85,7 +86,21 @@ It acts as the single canonical source of truth for:
 - [`rustok-forms-leptos`](./leptos): Leptos 0.8 SSR-first component adapter with WAI-ARIA and RusToK styling tokens.
 - [`rustok-forms-dioxus`](./dioxus): Dioxus 0.7 component adapter with WAI-ARIA and RusToK styling tokens.
 
+The Leptos adapter distinguishes interactive `Form` from native HTML `DocumentForm`.
+Document delivery is not a new business module or transport; it composes shared controls
+with the caller's existing HTTP contract. Native POST must enforce owner-side protections.
+
+Dynamic forms derive dirty field names from the initial and current payload via
+`DynamicFormPayload::dirty_fields`. The standalone tracker itself does not own field
+values; ordinary forms may use event marks or owner-provided comparison. An async
+completion must be correlated by the owner before changing form or domain state:
+`FormState` is presentation state, not a request identity or a backend idempotency key.
+
 ## Known Limitations / Pending Implementation
+
+Ordinary form adapters cannot infer the baseline of caller-owned values or automatically
+fence stale asynchronous results after owner-driven replacement. The owner must provide
+those semantics. Browser-level dirty and reset evidence remains pending.
 
 Dynamic forms submit `DynamicFormPayload`: `values` contains scalar strings and `selections`
 contains ordered multiple-select values. Required selections, duplicate values, unknown/disabled

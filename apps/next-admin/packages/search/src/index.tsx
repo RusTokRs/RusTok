@@ -609,6 +609,7 @@ export function SearchAdminPage({
       selectedPresetKey: string
     ) => {
       const request = ++previewRequest.current;
+      setPreview(null);
       if (!expectedSessionId || !tenantSlug) {
         setPreviewBusy(false);
         setPreviewError('Sign in to preview search results.');
@@ -664,6 +665,19 @@ export function SearchAdminPage({
 
   const previewRouteQuery = React.useEffectEvent((value: string) => {
     setQuery(value);
+    setChannelId('');
+    setEntityTypes('');
+    setSourceModules('');
+    setStatuses('');
+    setCategoryIds('');
+    setAttributeCode('');
+    setAttributeValues('');
+    setAttributeMin('');
+    setAttributeMax('');
+    setSortAttributeCode('');
+    setSortDesc(false);
+    setRankingProfile('');
+    setPresetKey('');
     if (!value.trim()) {
       setPreview(null);
       setPreviewError(null);
@@ -683,8 +697,8 @@ export function SearchAdminPage({
         sortAttributeCode: undefined,
         sortDesc: false
       },
-      rankingProfile,
-      presetKey
+      '',
+      ''
     );
   });
 
@@ -954,6 +968,13 @@ export function SearchAdminPage({
     event: React.FormEvent<HTMLFormElement>
   ): Promise<void> {
     event.preventDefault();
+    if (!optionalText(attributeCode) && [attributeValues, attributeMin, attributeMax].some((value) => optionalText(value))) {
+      previewRequest.current += 1;
+      setPreview(null);
+      setPreviewBusy(false);
+      setPreviewError('Provide an attribute code for attribute values or bounds.');
+      return;
+    }
     const previewAttributeValues = parseCsv(attributeValues);
     await runPreviewRequest(
       query,

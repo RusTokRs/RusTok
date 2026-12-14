@@ -1,4 +1,4 @@
-# Digital Case: Digital Keys, Accounting, Media and the tenant-toggleable DigiSeller adapter.
+# Digital Case: Digital Keys, Accounting, Flex, Media and the tenant-toggleable DigiSeller adapter.
 schema = 2
 app = "rustok-server"
 
@@ -30,10 +30,11 @@ modules = { crate = "rustok-modules", source = "path", path = "crates/modules/ru
 events = { crate = "rustok-events-module", source = "path", path = "crates/modules/rustok-events-module", required = true }
 iggy_connector = { crate = "rustok-iggy-connector", source = "path", path = "crates/modules/rustok-iggy-connector", required = true }
 accounting = { crate = "rustok-accounting", source = "path", path = "crates/modules/rustok-accounting" }
+flex = { crate = "flex", source = "path", path = "crates/modules/flex" }
 digital_key = { crate = "rustok-digital-key", source = "path", path = "crates/modules/rustok-digital-key" }
 media = { crate = "rustok-media", source = "path", path = "crates/modules/rustok-media" }
 
 digiseller_connector = { crate = "rustok-digiseller-connector", source = "path", path = "crates/modules/rustok-digiseller-connector" }
 
 [settings]
-default_enabled = ["accounting", "digital_key", "media", "digiseller_connector"]
+default_enabled = ["accounting", "digital_key", "flex", "media", "digiseller_connector"]

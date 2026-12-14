@@ -13,7 +13,7 @@ import {
   type RichTextDocument
 } from '@rustok/richtext';
 import { useForm } from 'react-hook-form';
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { createForumReply, type GqlOpts } from '../api/forum';
 
@@ -48,7 +48,9 @@ function ForumReplyEditorSession({
   const documentRef = useRef(doc);
   const submittingRef = useRef(false);
   const mountedRef = useRef(true);
-  useEffect(() => {
+  const frameEpochRef = useRef(0);
+  const [frameEpoch, setFrameEpoch] = useState(0);
+  useLayoutEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
@@ -58,6 +60,17 @@ function ForumReplyEditorSession({
   function updateDocument(document: RichTextDocument) {
     documentRef.current = document;
     setDoc(document);
+  }
+
+  function replaceDocument(document: RichTextDocument) {
+    const epoch = ++frameEpochRef.current;
+    updateDocument(document);
+    setFrameEpoch(epoch);
+  }
+
+  function onFrameChange(document: RichTextDocument) {
+    if (!mountedRef.current || frameEpochRef.current !== frameEpoch) return;
+    updateDocument(document);
   }
 
   async function submit(values: { locale: string }) {
@@ -85,7 +98,7 @@ function ForumReplyEditorSession({
       if (!mountedRef.current) return;
       // Do not clear newer frame input delivered while the request was pending.
       if (JSON.stringify(documentRef.current) === submittedContent) {
-        updateDocument(emptyRichTextDocument());
+        replaceDocument(emptyRichTextDocument());
         form.reset({ locale: values.locale });
       }
       toast.success('Reply posted');
@@ -111,12 +124,13 @@ function ForumReplyEditorSession({
             disabled={form.formState.isSubmitting}
           />
           <RichTextEditor
+            key={frameEpoch}
             label='Reply content'
             profile='discussion'
             value={doc}
             contentLocale={contentLocale}
             disabled={form.formState.isSubmitting}
-            onChange={updateDocument}
+            onChange={onFrameChange}
           />
           <Button type='submit' disabled={form.formState.isSubmitting}>
             Send reply

@@ -28,6 +28,7 @@ pub struct ModuleArtifactNodeAgentIdentity {
     pub node_id: Uuid,
     pub agent_id: String,
     native_execution: bool,
+    native_drain: bool,
 }
 
 impl ModuleArtifactNodeAgentIdentity {
@@ -44,6 +45,7 @@ impl ModuleArtifactNodeAgentIdentity {
             node_id,
             agent_id,
             native_execution: false,
+            native_drain: false,
         })
     }
 
@@ -51,7 +53,19 @@ impl ModuleArtifactNodeAgentIdentity {
     /// does not consult this grant.
     pub fn with_native_execution(mut self) -> Self {
         self.native_execution = true;
+        self.native_drain = false;
         self
+    }
+
+    /// This certificate can report exact predecessor exit, not claim work.
+    pub fn with_native_drain(mut self) -> Self {
+        self.native_drain = true;
+        self.native_execution = false;
+        self
+    }
+
+    pub(crate) fn permits_native_drain(&self) -> bool {
+        self.native_drain
     }
 
     pub(crate) fn permits_native_execution(&self) -> bool {

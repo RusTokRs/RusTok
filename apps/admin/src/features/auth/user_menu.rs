@@ -11,10 +11,93 @@ use crate::use_admin_locale;
 #[component]
 pub fn UserMenu() -> impl IntoView {
     let i18n = use_admin_locale();
-    let auth = use_auth();
     let current_user = use_current_user();
 
-    let (open, set_open) = signal(false);
+    view! {
+        <details class="relative group">
+            <summary
+                class="flex cursor-pointer list-none items-center gap-2 rounded-lg p-2 transition-colors hover:bg-accent"
+            >
+                <span class="flex h-8 w-8 items-center justify-center rounded-full bg-primary">
+                    <span class="text-sm font-semibold text-primary-foreground">
+                        {move || {
+                            current_user
+                                .get()
+                                .and_then(|u| u.name.clone())
+                                .and_then(|n| n.chars().next())
+                                .map(|c| c.to_string())
+                                .unwrap_or_else(|| i18n.translate("app.menu.userInitial").to_string())
+                        }}
+                    </span>
+                </span>
+                <span class="hidden text-left md:block">
+                    <span class="block text-sm font-medium text-foreground">
+                        {move || {
+                            current_user
+                                .get()
+                                .and_then(|u| u.name.clone())
+                                .unwrap_or_else(|| i18n.translate("app.menu.defaultUser").to_string())
+                        }}
+                    </span>
+                    <span class="block text-xs text-muted-foreground">
+                        {move || {
+                            current_user
+                                .get()
+                                .map(|u| u.role.clone())
+                                .unwrap_or_else(|| "user".to_string())
+                        }}
+                    </span>
+                </span>
+                <Icon name=IconName::ChevronDown class="h-4 w-4 text-muted-foreground group-open:rotate-180" />
+            </summary>
+
+            <div class="absolute right-0 z-50 mt-2 w-56 rounded-lg border border-border bg-popover py-1 shadow-md">
+                <div class="border-b border-border px-4 py-3">
+                    <p class="text-sm font-medium text-popover-foreground">
+                        {move || {
+                            current_user
+                                .get()
+                                .and_then(|u| u.name.clone())
+                                .unwrap_or_else(|| i18n.translate("app.menu.defaultUser").to_string())
+                        }}
+                    </p>
+                    <p class="truncate text-xs text-muted-foreground">
+                        {move || {
+                            current_user
+                                .get()
+                                .map(|u| u.email.clone())
+                                .unwrap_or_default()
+                        }}
+                    </p>
+                </div>
+
+                <div class="py-1">
+                    <DropdownLink href="/profile" icon="user">
+                        {move || i18n.translate("app.menu.profile")}
+                    </DropdownLink>
+                    <DropdownLink href="/security" icon="lock">
+                        {move || i18n.translate("app.menu.security")}
+                    </DropdownLink>
+                </div>
+
+                <div class="border-t border-border py-1">
+                    <LogoutAction />
+                </div>
+            </div>
+        </details>
+    }
+}
+
+#[component]
+fn LogoutAction() -> impl IntoView {
+    #[cfg(feature = "ssr")]
+    if use_context::<rustok_ui_transport::UiTransportPath>()
+        == Some(rustok_ui_transport::UiTransportPath::Graphql)
+    {
+        return view! { <StandaloneLogoutForm /> }.into_any();
+    }
+    let i18n = use_admin_locale();
+    let auth = use_auth();
     let (logout_failed, set_logout_failed) = signal(false);
     let (logout_busy, set_logout_busy) = signal(false);
     let logout_loading = auth.is_loading();
@@ -46,105 +129,65 @@ pub fn UserMenu() -> impl IntoView {
         });
     });
 
-    let toggle_menu = move |_| {
-        set_open.update(|v| *v = !*v);
-    };
-
     view! {
-        <div class="relative">
-            <button
-                on:click=toggle_menu
-                class="flex items-center gap-2 rounded-lg p-2 transition-colors hover:bg-accent"
-            >
-                <div class="flex h-8 w-8 items-center justify-center rounded-full bg-primary">
-                    <span class="text-sm font-semibold text-primary-foreground">
-                        {move || {
-                            current_user
-                                .get()
-                                .and_then(|u| u.name.clone())
-                                .and_then(|n| n.chars().next())
-                                .map(|c| c.to_string())
-                                .unwrap_or_else(|| i18n.translate("app.menu.userInitial").to_string())
-                        }}
-                    </span>
-                </div>
-                <div class="hidden text-left md:block">
-                    <p class="text-sm font-medium text-foreground">
-                        {move || {
-                            current_user
-                                .get()
-                                .and_then(|u| u.name.clone())
-                                .unwrap_or_else(|| i18n.translate("app.menu.defaultUser").to_string())
-                        }}
-                    </p>
-                    <p class="text-xs text-muted-foreground">
-                        {move || {
-                            current_user
-                                .get()
-                                .map(|u| u.role.clone())
-                                .unwrap_or_else(|| "user".to_string())
-                        }}
-                    </p>
-                </div>
-                {move || {
-                    let name = if open.get() { IconName::ChevronUp } else { IconName::ChevronDown };
-                    view! { <Icon name=name class="h-4 w-4 text-muted-foreground" /> }
-                }}
-            </button>
-
-            <Show when=move || open.get()>
-                <div class="absolute right-0 z-50 mt-2 w-56 rounded-lg border border-border bg-popover py-1 shadow-md">
-                    <div class="border-b border-border px-4 py-3">
-                        <p class="text-sm font-medium text-popover-foreground">
-                            {move || {
-                                current_user
-                                    .get()
-                                    .and_then(|u| u.name.clone())
-                                    .unwrap_or_else(|| i18n.translate("app.menu.defaultUser").to_string())
-                            }}
-                        </p>
-                        <p class="truncate text-xs text-muted-foreground">
-                            {move || {
-                                current_user
-                                    .get()
-                                    .map(|u| u.email.clone())
-                                    .unwrap_or_default()
-                            }}
-                        </p>
-                    </div>
-
-                    <div class="py-1">
-                        <DropdownLink href="/profile" icon="user">
-                            {move || i18n.translate("app.menu.profile")}
-                        </DropdownLink>
-                        <DropdownLink href="/security" icon="lock">
-                            {move || i18n.translate("app.menu.security")}
-                        </DropdownLink>
-                    </div>
-
-                    <div class="border-t border-border py-1">
-                        {move || {
-                            let scope = logout_scope.get();
-                            view! {
-                                <button
-                                    on:click=move |_| handle_logout.run(scope)
-                                    disabled=move || !scope.is_ready() || logout_busy.get() || logout_loading.get()
-                                    class="flex w-full items-center gap-3 px-4 py-2 text-sm text-destructive transition-colors hover:bg-destructive/10 disabled:opacity-50"
-                                >
-                                    <MenuIcon icon="logout" />
-                                    <span>{move || i18n.translate("app.menu.signOut")}</span>
-                                </button>
-                            }
-                        }}
-                        <Show when=move || logout_failed.get()>
-                            <p role="alert" class="px-4 py-2 text-sm text-destructive">
-                                {move || i18n.translate("app.menu.signOutFailed")}
-                            </p>
-                        </Show>
-                    </div>
-                </div>
+        <div>
+            {move || {
+                let scope = logout_scope.get();
+                view! {
+                    <button
+                        type="button"
+                        on:click=move |_| handle_logout.run(scope)
+                        disabled=move || !scope.is_ready() || logout_busy.get() || logout_loading.get()
+                        class="flex w-full items-center gap-3 px-4 py-2 text-sm text-destructive transition-colors hover:bg-destructive/10 disabled:opacity-50"
+                    >
+                        <MenuIcon icon="logout" />
+                        <span>{move || i18n.translate("app.menu.signOut")}</span>
+                    </button>
+                }
+            }}
+            <Show when=move || logout_failed.get()>
+                <p role="alert" class="px-4 py-2 text-sm text-destructive">
+                    {move || i18n.translate("app.menu.signOutFailed")}
+                </p>
             </Show>
         </div>
+    }
+    .into_any()
+}
+
+#[cfg(feature = "ssr")]
+#[component]
+fn StandaloneLogoutForm() -> impl IntoView {
+    use rustok_auth_ui::core::{canonical_session_id, session_id_from_access_token};
+    use rustok_auth_ui::ui::leptos::ssr::ADMIN_SIGN_OUT_FORM_PATH;
+
+    let i18n = use_admin_locale();
+    let auth = use_auth();
+    let target = if auth.client_scope().is_ready() {
+        auth.session().get().and_then(|session| {
+            let id = session_id_from_access_token(&session.token)?;
+            canonical_session_id(&id).then_some((session.tenant, id))
+        })
+    } else {
+        None
+    };
+    match target {
+        Some((tenant, id)) => view! {
+            <form method="post" action=ADMIN_SIGN_OUT_FORM_PATH>
+                <input type="hidden" name="tenant" value=tenant />
+                <input type="hidden" name="expected_session_id" value=id />
+                <button type="submit"
+                    class="flex w-full items-center gap-3 px-4 py-2 text-sm text-destructive transition-colors hover:bg-destructive/10">
+                    <MenuIcon icon="logout" />
+                    <span>{move || i18n.translate("app.menu.signOut")}</span>
+                </button>
+            </form>
+        }.into_any(),
+        None => view! {
+            <p role="alert" class="px-4 py-2 text-sm text-destructive">
+                {move || i18n.translate("app.auth.unconfirmed")}
+            </p>
+        }.into_any(),
     }
 }
 

@@ -144,9 +144,18 @@ performed afterwards.
    for HTTP and CLI hosts: the signature, signer-key digest, validity interval,
    exact bundle identity, and host composition are checked before mutation,
    and ambiguous owner-ledger/receipt configuration is rejected. Import into
-   the owner ledger is implemented. Role-bundle deployment convergence and
-   bounded failed-install cleanup remain open; failed layout preparation currently preserves its exact marker
-   for safe resume and never deletes the selected root.
+   the owner ledger is implemented. The external first-install launch now
+   retains the exact Core process while the Modules owner records `Healthy`.
+   The installer still requires owner convergence rather than accepting
+   `Activating`. The child validates the same independently signed
+   preparation against its node, release, artifact, instance and actual
+   PostgreSQL identity at startup; another database on the same endpoint
+   cannot pass that check. Before stock apply can finish, the external
+   supervisor must enforce worker and ingress admission and report
+   `Active` only for the retained serving process. The node-agent slot and worker coordinators
+   currently model local state; they do not enforce those boundaries.
+   Bounded failed-install cleanup also remains open: failed layout
+   preparation preserves its exact marker and never deletes the selected root.
    **Done when:** a trusted local plan can select any supported instance root,
    derive the same logical layout, represent monolith and distributed
    installations, serialize deterministically, and reject unsafe roots plus
@@ -230,8 +239,27 @@ performed afterwards.
    installer deploy receipt; changing either reference cannot replay success.
    An owner-issued node claim now includes the aggregate rollout phase so an
    agent can distinguish health checks from permission to activate.
-   HTTP and CLI apply remain unavailable until that hand-off and the
-   native role agent are wired.
+   HTTP and CLI now resolve the same host-selected `InstallerDeployment`
+   adapter. HTTP captures the binding before creating the job and carries it
+   into the asynchronous executor. The CLI uses one binding for both
+   preflight and apply. Its bootstrap composer can inject that binding
+   before opening a runtime database. A host binding verifies the independently
+   signed operations-tool release, owner protocol, and exact provisioned package
+   and component bytes. It then requires a live dedicated mTLS identity
+   probe matching that exact signed release before delegating preparation
+   or rollout. The controller can serve the probe with no target database;
+   it verifies its own executable before listening. This is not evidence of
+   target staging, recovery, or serving readiness. The CLI now supports an
+   explicitly provisioned first-install Core provider: it verifies signed
+   staging and restore-tested backup evidence, rechecks the existing database
+   before migration, and hands off the exact authorized rollout to Modules.
+   The unconfigured entrypoints remain fail-closed. The provider cannot
+   report success until an independent managed role actually converges.
+   The current [node controller](../../../workers/rustok-artifact-node-controller/README.md)
+   handles assignments and observations for authenticated agents. Installer
+   bootstrap still needs an independently authorized controller to verify
+   preparation before target writes and submit the exact rollout through
+   the Modules owner. Keep node credentials scoped to agent operations.
 
    The missing rollout capability is checked before HTTP job admission and
    before CLI apply binds the target. CLI/HTTP module verification parity

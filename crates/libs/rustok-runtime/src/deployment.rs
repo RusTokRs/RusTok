@@ -8,7 +8,7 @@
 
 use std::{
     fs::{self, File, OpenOptions},
-    io::{Read, Write},
+    io::{Read, Seek, Write},
     path::Path,
 };
 
@@ -109,7 +109,7 @@ pub fn materialize_role(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             let staged = layout.deployment_cache_entry(&request.artifact_digest)?;
             crate::layout::reject_managed_links(layout.root(), &staged)?;
-            verify_regular_digest(&staged, &request.artifact_digest)?;
+            verify_native_artifact_digest(&staged, &request.artifact_digest)?;
             create_materialization(&role_path, &staged, &receipt)?
         }
         Err(error) => return Err(io_error(&role_path, error)),
@@ -195,7 +195,7 @@ fn complete_pending_materialization(
     }
     if artifact.exists() {
         ensure_pending_artifact_only(pending)?;
-        verify_regular_digest(&artifact, &receipt.artifact_digest)?;
+        verify_native_artifact_digest(&artifact, &receipt.artifact_digest)?;
     } else {
         ensure_empty_directory(pending)?;
         copy_and_verify(staged, &artifact, &receipt.artifact_digest)?;
@@ -231,7 +231,7 @@ fn verify_existing_materialization(
             target.display().to_string(),
         ));
     }
-    verify_regular_digest(&target.join(ARTIFACT_FILE), &expected.artifact_digest)?;
+    verify_native_artifact_digest(&target.join(ARTIFACT_FILE), &expected.artifact_digest)?;
     Ok(RoleMaterializationReceipt {
         resumed: true,
         ..expected.clone()
@@ -342,7 +342,9 @@ fn copy_and_verify(
     Ok(())
 }
 
-fn verify_regular_digest(
+/// Rehash an already provisioned regular file under trusted host filesystem
+/// permissions. This does not authorize execution or prove a live process identity.
+pub fn verify_native_artifact_digest(
     path: &Path,
     expected_digest: &str,
 ) -> Result<(), RoleMaterializationError> {
@@ -361,7 +363,25 @@ fn verify_regular_digest(
     if metadata.len() > MAX_DEPLOYMENT_ARTIFACT_BYTES {
         return Err(RoleMaterializationError::ArtifactTooLarge);
     }
-    let mut file = File::open(path).map_err(|source| io_error(path, source))?;
+    let file = File::open(path).map_err(|source| io_error(path, source))?;
+    verify_open_native_artifact(&file, path, expected_digest)
+}
+
+/// Verify the already opened image handle selected by trusted host provisioning.
+/// The label is for errors only; no path is reopened by this operation.
+pub fn verify_open_native_artifact(
+    mut file: &File,
+    path: &Path,
+    expected_digest: &str,
+) -> Result<(), RoleMaterializationError> {
+    let metadata = file.metadata().map_err(|source| io_error(path, source))?;
+    if !metadata.is_file() {
+        return Err(RoleMaterializationError::UnsafeStagedArtifact(path.display().to_string()));
+    }
+    if metadata.len() > MAX_DEPLOYMENT_ARTIFACT_BYTES {
+        return Err(RoleMaterializationError::ArtifactTooLarge);
+    }
+    file.rewind().map_err(|source| io_error(path, source))?;
     let mut hasher = Sha256::new();
     let mut buffer = [0_u8; 64 * 1024];
     let mut remaining = MAX_DEPLOYMENT_ARTIFACT_BYTES;
@@ -404,37 +424,41 @@ fn write_journal(
     fs::create_dir_all(&journal).map_err(|source| io_error(&journal, source))?;
     let path = journal.join(format!("{}.json", receipt.role));
     match fs::symlink_metadata(&path) {
-        Ok(metadata) => {
-            if metadata.file_type().is_symlink() || !metadata.is_file() {
-                return Err(RoleMaterializationError::ExistingMaterializationMismatch(
-                    path.display().to_string(),
-                ));
-            }
-            let bytes = fs::read(&path).map_err(|source| io_error(&path, source))?;
-            let stored: RoleMaterializationReceipt =
-                serde_json::from_slice(&bytes).map_err(|source| {
-                    RoleMaterializationError::Receipt {
-                        path: path.display().to_string(),
-                        source,
-                    }
-                })?;
-            if stored.operation_id == receipt.operation_id
-                && stored.role == receipt.role
-                && stored.bundle_digest == receipt.bundle_digest
-                && stored.artifact_digest == receipt.artifact_digest
-                && stored.materialization_path == receipt.materialization_path
-            {
-                return Ok(());
-            }
-            Err(RoleMaterializationError::ExistingMaterializationMismatch(
-                path.display().to_string(),
-            ))
-        }
+        Ok(metadata) => verify_journal_receipt(&path, &metadata, receipt),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             write_new_json(&path, receipt)
         }
         Err(error) => Err(io_error(&path, error)),
     }
+}
+
+fn verify_journal_receipt(
+    path: &Path,
+    metadata: &fs::Metadata,
+    expected: &RoleMaterializationReceipt,
+) -> Result<(), RoleMaterializationError> {
+    if !metadata.is_file() || metadata.file_type().is_symlink() {
+        return Err(RoleMaterializationError::ExistingMaterializationMismatch(
+            path.display().to_string(),
+        ));
+    }
+    let bytes = fs::read(path).map_err(|source| io_error(path, source))?;
+    let stored: RoleMaterializationReceipt =
+        serde_json::from_slice(&bytes).map_err(|source| RoleMaterializationError::Receipt {
+            path: path.display().to_string(),
+            source,
+        })?;
+    if stored.operation_id != expected.operation_id
+        || stored.role != expected.role
+        || stored.bundle_digest != expected.bundle_digest
+        || stored.artifact_digest != expected.artifact_digest
+        || stored.materialization_path != expected.materialization_path
+    {
+        return Err(RoleMaterializationError::ExistingMaterializationMismatch(
+            path.display().to_string(),
+        ));
+    }
+    Ok(())
 }
 
 fn write_new_json<T: Serialize>(path: &Path, value: &T) -> Result<(), RoleMaterializationError> {

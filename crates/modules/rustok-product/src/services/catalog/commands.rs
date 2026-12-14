@@ -236,9 +236,19 @@ fn validate_variant_prices(prices: &[PriceInput]) -> CommerceResult<()> {
 }
 
 fn validate_variant_weight(weight: Option<&rust_decimal::Decimal>) -> CommerceResult<()> {
-    if weight.is_some_and(|value| *value < rust_decimal::Decimal::ZERO) {
+    let Some(weight) = weight else {
+        return Ok(());
+    };
+    if *weight < rust_decimal::Decimal::ZERO {
         return Err(CommerceError::Validation(
             "Product variant weight cannot be negative".to_owned(),
+        ));
+    }
+    // PostgreSQL NUMERIC(20,6) permits 14 integral and 6 fractional digits.
+    // Reject values that storage would round or overflow; trailing zeroes are exact.
+    if !crate::services::fits_catalog_decimal_storage(weight) {
+        return Err(CommerceError::Validation(
+            "Product variant weight must fit NUMERIC(20,6) without rounding".to_owned(),
         ));
     }
     Ok(())
@@ -1685,6 +1695,14 @@ impl CatalogService {
             input.axis_values.as_slice(),
             configured_axes.as_slice(),
         )?;
+        validate_variant_axis_assignment_rules_in(
+            &txn,
+            self.taxonomy().as_ref(),
+            tenant_id,
+            product.primary_category_id,
+            &input.axis_values,
+        )
+        .await?;
 
         let existing_locales = entities::product_translation::Entity::find()
             .filter(entities::product_translation::Column::TenantId.eq(tenant_id))
@@ -1705,6 +1723,12 @@ impl CatalogService {
         if configured_axes.is_empty() && !existing_variants.is_empty() {
             return Err(CommerceError::Validation(
                 "a product without variant axes can have exactly one default variant".to_owned(),
+            ));
+        }
+        let combination_identity = variant_combination_identity(&input.axis_values);
+        if existing_variants.iter().any(|variant| variant.combination_identity == combination_identity) {
+            return Err(CommerceError::Validation(
+                "A variant with this axis combination already exists for this product".into(),
             ));
         }
         let next_position = match existing_variants
@@ -1741,7 +1765,7 @@ impl CatalogService {
             inventory_quantity: Set(0),
             weight: Set(input.weight),
             weight_unit: Set(input.weight_unit.clone()),
-            combination_identity: Set(variant_combination_identity(&input.axis_values)),
+            combination_identity: Set(combination_identity),
             position: Set(next_position),
             created_at: Set(now.into()),
             updated_at: Set(now.into()),
@@ -1966,6 +1990,23 @@ impl CatalogService {
             txn.commit().await?;
             return Ok(result);
         }
+        if let Some(axis_values) = input.axis_values.as_deref() {
+            let configured_axes =
+                load_variant_axis_configuration_in(&txn, tenant_id, product_id).await?;
+            validate_variant_axis_values_against_configuration(axis_values, &configured_axes)?;
+            validate_variant_axis_assignment_rules_in(
+                &txn,
+                self.taxonomy().as_ref(),
+                tenant_id,
+                product.primary_category_id,
+                axis_values,
+            )
+            .await?;
+            ensure_variant_combination_available(
+                &txn, tenant_id, product_id, variant_id, axis_values,
+            )
+            .await?;
+        }
         if has_catalog_changes {
             let mut active: entities::product_variant::ActiveModel = variant.into();
             active.updated_at = Set(Utc::now().into());
@@ -2020,67 +2061,12 @@ impl CatalogService {
             }
 
             if let Some(ref axis_values) = input.axis_values {
-                let configured_axes =
-                    load_variant_axis_configuration_in(&txn, tenant_id, product_id).await?;
-                validate_variant_axis_values_against_configuration(
-                    axis_values.as_slice(),
-                    configured_axes.as_slice(),
-                )?;
-                let configured_axis_attribute_ids = configured_axes
-                    .iter()
-                    .map(|axis| axis.attribute_id)
-                    .collect::<Vec<_>>();
-
                 let title_snapshot =
                     VariantAutoTitleSnapshot::capture(&txn, tenant_id, product_id, &[variant_id])
                         .await?;
-
-                if !configured_axis_attribute_ids.is_empty() {
-                    let backend = txn.get_database_backend();
-                    let placeholders = (0..configured_axis_attribute_ids.len())
-                        .map(|index| sql_placeholder(backend, index + 3))
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    let query = format!(
-                        "SELECT id FROM product_variant_attribute_values WHERE tenant_id = {tenant_ph} AND variant_id = {variant_ph} AND attribute_id IN ({placeholders})",
-                        tenant_ph = sql_placeholder(backend, 1),
-                        variant_ph = sql_placeholder(backend, 2),
-                    );
-                    let mut params = vec![tenant_id.into(), variant_id.into()];
-                    for aid in configured_axis_attribute_ids {
-                        params.push(aid.into());
-                    }
-                    let existing_vals: Vec<IdRow> = IdRow::find_by_statement(
-                        Statement::from_sql_and_values(backend, &query, params),
-                    )
-                    .all(&txn)
-                    .await?;
-                    for ev in existing_vals {
-                        txn.execute_raw(Statement::from_sql_and_values(
-                            backend,
-                            format!(
-                                "DELETE FROM product_variant_attribute_value_options WHERE tenant_id = {tenant_ph} AND value_id = {value_ph}",
-                                tenant_ph = sql_placeholder(backend, 1),
-                                value_ph = sql_placeholder(backend, 2),
-                            ),
-                            vec![tenant_id.into(), ev.id.into()],
-                        ))
-                        .await?;
-                        txn.execute_raw(Statement::from_sql_and_values(
-                            backend,
-                            format!(
-                                "DELETE FROM product_variant_attribute_values WHERE tenant_id = {tenant_ph} AND id = {value_ph}",
-                                tenant_ph = sql_placeholder(backend, 1),
-                                value_ph = sql_placeholder(backend, 2),
-                            ),
-                            vec![tenant_id.into(), ev.id.into()],
-                        ))
-                        .await?;
-                    }
-                }
-
+                // Full tuple validation guarantees exactly one value for every configured axis.
+                // The existing upsert replaces option links without recreating EAV value IDs.
                 assign_variant_axis_values_in_tx(&txn, tenant_id, variant_id, axis_values).await?;
-
                 title_snapshot.refresh(&txn, tenant_id, product_id).await?;
             }
 
@@ -2120,15 +2106,18 @@ impl CatalogService {
                     &input.attribute_values,
                 )
                 .await?;
-                if product.status == entities::product::ProductStatus::Active {
-                    ProductCatalogSchemaService::validate_product_publish_requirements_in(
-                        &txn,
-                        taxonomy_port.as_ref(),
-                        tenant_id,
-                        product_id,
-                    )
-                    .await?;
-                }
+            }
+            if product.status == entities::product::ProductStatus::Active
+                && (input.axis_values.is_some() || !input.attribute_values.is_empty())
+            {
+                let taxonomy_port = self.taxonomy();
+                ProductCatalogSchemaService::validate_product_publish_requirements_in(
+                    &txn,
+                    taxonomy_port.as_ref(),
+                    tenant_id,
+                    product_id,
+                )
+                .await?;
             }
         }
 
@@ -2294,6 +2283,23 @@ impl CatalogService {
                 "existing Product images require Media hold backfill before image admission".into(),
             )));
         }
+        // Reject an already invalid insertion slot before creating a durable
+        // Media hold. The locked transaction below must still recheck the
+        // current order because another image mutation can race this read.
+        if let Some(position) = input.position {
+            let requested_position = u64::try_from(position).map_err(|_| {
+                CommerceError::Validation("Product image position cannot be negative".to_owned())
+            })?;
+            let image_count = entities::product_image::Entity::find()
+                .filter(entities::product_image::Column::ProductId.eq(product_id))
+                .count(&self.db)
+                .await?;
+            if requested_position > image_count {
+                return Err(CommerceError::Validation(
+                    "Product image position must not exceed the current image count".to_owned(),
+                ));
+            }
+        }
         let media_id = input.media_id;
         self.retain_product_image(tenant_id, actor_id, image_id, media_id)
             .await?;
@@ -2326,8 +2332,8 @@ impl CatalogService {
     /// Stages a retained Product image inside its owner transaction without
     /// committing it.
     ///
-    /// Split from `add_product_image` so a definite rollback can compensate the
-    /// Media hold that was taken before the transaction opened.
+    /// The caller commits the staged rows, event and receipt together.
+    /// Even a definite local rollback does not authorize Media release.
     async fn stage_product_image_addition_in_tx(
         &self,
         tenant_id: Uuid,
@@ -2974,6 +2980,11 @@ fn validate_product_image_input(
             "Product image position cannot be negative".to_owned(),
         ));
     }
+    if alt_text.is_some_and(|alt_text| alt_text.contains('\0')) {
+        return Err(CommerceError::Validation(
+            "Product image alt text must not contain NUL".to_owned(),
+        ));
+    }
     if alt_text.is_some_and(|alt_text| alt_text.chars().count() > 255) {
         return Err(CommerceError::Validation(
             "Product image alt text must contain at most 255 characters".to_owned(),
@@ -3092,23 +3103,25 @@ where
             ));
         }
     };
-    let policies = form
+    let bindings = form
+        .as_ref()
         .into_iter()
-        .flat_map(|form| form.attributes)
+        .flat_map(|form| form.attributes.iter())
         .filter(|binding| !binding.is_disabled)
-        .map(|binding| (binding.attribute_id, binding.variant_axis_policy))
+        .map(|binding| (binding.attribute_id, binding))
         .collect::<HashMap<_, _>>();
 
     let selected_attribute_ids = axes
         .iter()
         .map(|axis| axis.attribute_id)
         .collect::<HashSet<_>>();
-    let missing_required_axes = policies
+    let mut missing_required_axes = bindings
         .iter()
-        .filter(|(_, policy)| policy.as_str() == "required")
+        .filter(|(_, binding)| binding.variant_axis_policy == "required")
         .map(|(attribute_id, _)| *attribute_id)
         .filter(|attribute_id| !selected_attribute_ids.contains(attribute_id))
         .collect::<Vec<_>>();
+    missing_required_axes.sort_unstable();
     if !missing_required_axes.is_empty() {
         return Err(CommerceError::Validation(format!(
             "required variant axes are missing from the configuration: {}",
@@ -3157,9 +3170,13 @@ where
             }
             requested_option_ids.push(*option_id);
         }
-        match policies.get(&axis.attribute_id).map(String::as_str) {
-            Some("allowed" | "required") => {}
-            Some("forbidden") => {
+        match bindings.get(&axis.attribute_id) {
+            Some(binding) if matches!(binding.variant_axis_policy.as_str(), "allowed" | "required") => {
+                validate_axis_selection_rules(
+                    axis.attribute_id, &axis.allowed_option_ids, &binding.validation,
+                )?;
+            }
+            Some(binding) if binding.variant_axis_policy == "forbidden" => {
                 return Err(CommerceError::Validation(format!(
                     "attribute {} is forbidden as a variant axis in the product category",
                     axis.attribute_id
@@ -3249,6 +3266,95 @@ where
         }
     }
 
+    Ok(())
+}
+
+/// A configured axis is a single-select EAV assignment, so each available option
+/// must be admissible individually (not as a multiselect of the whole dictionary).
+fn validate_axis_selection_rules(
+    attribute_id: Uuid,
+    option_ids: &[Uuid],
+    validation: &serde_json::Value,
+) -> CommerceResult<()> {
+    use crate::services::catalog_schema::AttributeValueType;
+    use crate::services::catalog_schema_service::attribute_validation::{
+        parse_product_attribute_validation, validate_attribute_value_rules,
+    };
+
+    let rules = parse_product_attribute_validation(validation)?;
+    for option_id in option_ids {
+        validate_attribute_value_rules(
+            attribute_id,
+            &rules,
+            AttributeValueType::Select,
+            &ProductAttributeValuePatchValue::Select(*option_id),
+        )?;
+    }
+    Ok(())
+}
+
+/// Standalone SKU edits must use the current effective rules, not just the
+/// previously saved axis dictionary (schema rules can change independently).
+async fn validate_variant_axis_assignment_rules_in<C>(
+    conn: &C,
+    taxonomy_port: &dyn crate::ports::ProductTaxonomyPort,
+    tenant_id: Uuid,
+    primary_category_id: Option<Uuid>,
+    axis_values: &[VariantAxisValueInput],
+) -> CommerceResult<()>
+where
+    C: ConnectionTrait + crate::ports::AsTaxonomyConnection,
+{
+    if axis_values.is_empty() {
+        return Ok(());
+    }
+    let category_id = primary_category_id.ok_or_else(|| {
+        CommerceError::Validation("variant axes require a primary structural category".into())
+    })?;
+    let form = ProductCatalogSchemaService::load_effective_form_for_category_in(
+        conn, taxonomy_port, tenant_id, category_id, &[],
+    )
+    .await?;
+    for value in axis_values {
+        let binding = form.attributes.iter().find(|binding| {
+            binding.attribute_id == value.attribute_id
+                && !binding.is_disabled
+                && matches!(binding.variant_axis_policy.as_str(), "allowed" | "required")
+        }).ok_or_else(|| {
+            CommerceError::Validation("variant axis is outside the allowed effective schema".into())
+        })?;
+        validate_axis_selection_rules(
+            value.attribute_id, std::slice::from_ref(&value.option_id), &binding.validation,
+        )?;
+    }
+    Ok(())
+}
+
+/// Called under the Product lock, before mutating any EAV or collaborator rows.
+/// The database unique index remains the final storage guard.
+async fn ensure_variant_combination_available<C: ConnectionTrait>(
+    conn: &C,
+    tenant_id: Uuid,
+    product_id: Uuid,
+    variant_id: Uuid,
+    axis_values: &[VariantAxisValueInput],
+) -> CommerceResult<()> {
+    use entities::product_variant::{Column, Entity};
+    let query = Entity::find()
+        .select_only()
+        .column(Column::Id)
+        .filter(Column::TenantId.eq(tenant_id))
+        .filter(Column::ProductId.eq(product_id))
+        .filter(Column::Id.ne(variant_id));
+    let query = match variant_combination_identity(axis_values) {
+        Some(identity) => query.filter(Column::CombinationIdentity.eq(identity)),
+        None => query.filter(Column::CombinationIdentity.is_null()),
+    };
+    if query.count(conn).await? != 0 {
+        return Err(CommerceError::Validation(
+            "A variant with this axis combination already exists for this product".into(),
+        ));
+    }
     Ok(())
 }
 
@@ -3438,7 +3544,7 @@ pub(crate) async fn assign_variant_axis_values_in_tx(
 
     let backend = txn.get_database_backend();
     let combination_identity = variant_combination_identity(axis_values);
-    txn.execute_raw(Statement::from_sql_and_values(
+    let updated = txn.execute_raw(Statement::from_sql_and_values(
         backend,
         format!(
             "UPDATE product_variants SET combination_identity = {identity_ph} WHERE tenant_id = {tenant_ph} AND id = {variant_ph}",
@@ -3452,7 +3558,11 @@ pub(crate) async fn assign_variant_axis_values_in_tx(
             variant_id.into(),
         ],
     ))
-    .await?;
+    .await
+    .map_err(|error| map_product_unique_violation(error, "", "", None))?;
+    if updated.rows_affected() != 1 {
+        return Err(CommerceError::VariantNotFound(variant_id));
+    }
 
     Ok(())
 }
@@ -3579,6 +3689,43 @@ pub(super) fn validate_variant_axis_tuples(
 mod tests {
     use super::*;
     use rust_decimal::Decimal;
+
+    #[test]
+    fn axis_options_obey_effective_select_rules_individually() {
+        let attribute_id = Uuid::from_u128(1);
+        let first = Uuid::from_u128(2);
+        let second = Uuid::from_u128(3);
+        let validation = serde_json::json!({"options": [first, second], "maxSelections": 1});
+        assert!(validate_axis_selection_rules(attribute_id, &[first, second], &validation).is_ok());
+        assert!(validate_axis_selection_rules(attribute_id, &[Uuid::from_u128(4)], &validation).is_err());
+        assert!(validate_axis_selection_rules(
+            attribute_id, &[first], &serde_json::json!({"minSelections": 2}),
+        ).is_err());
+    }
+
+    #[tokio::test]
+    async fn combination_conflict_is_scoped_to_other_skus_of_the_same_product() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE product_variants (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, product_id TEXT NOT NULL, combination_identity TEXT)",
+        ).await.unwrap();
+        let tenant = Uuid::from_u128(1);
+        let product = Uuid::from_u128(2);
+        let variant = Uuid::from_u128(3);
+        let tuple = [VariantAxisValueInput {
+            attribute_id: Uuid::from_u128(4),
+            option_id: Uuid::from_u128(5),
+        }];
+        db.execute_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Sqlite,
+            "INSERT INTO product_variants (id, tenant_id, product_id, combination_identity) VALUES ($1, $2, $3, $4)",
+            vec![variant.into(), tenant.into(), product.into(), variant_combination_identity(&tuple).into()],
+        )).await.unwrap();
+        assert!(ensure_variant_combination_available(&db, tenant, product, variant, &tuple).await.is_ok());
+        assert!(ensure_variant_combination_available(&db, tenant, product, Uuid::from_u128(6), &tuple).await.is_err());
+        assert!(ensure_variant_combination_available(&db, tenant, Uuid::from_u128(7), Uuid::from_u128(6), &tuple).await.is_ok());
+        assert!(ensure_variant_combination_available(&db, Uuid::from_u128(8), product, Uuid::from_u128(6), &tuple).await.is_ok());
+    }
 
     #[test]
     fn product_image_reorder_skips_only_an_identical_canonical_order() {
@@ -3714,6 +3861,24 @@ mod tests {
             validate_variant_weight(Some(&Decimal::new(-1, 2))),
             Err(CommerceError::Validation(_))
         ));
+    }
+
+    #[test]
+    fn image_alt_text_rejects_nul_before_media_io() {
+        assert!(validate_product_image_input(Some(0), Some("front\0view")).is_err());
+        assert!(validate_product_image_input(Some(0), Some("front view")).is_ok());
+    }
+
+    #[test]
+    fn variant_weight_must_fit_storage_without_rounding() {
+        for weight in ["0", "0.000001", "1.123456000", "99999999999999.999999"] {
+            let weight = weight.parse::<Decimal>().expect("decimal fixture");
+            assert!(validate_variant_weight(Some(&weight)).is_ok(), "{weight}");
+        }
+        for weight in ["0.0000001", "1.1234567", "100000000000000"] {
+            let weight = weight.parse::<Decimal>().expect("decimal fixture");
+            assert!(validate_variant_weight(Some(&weight)).is_err(), "{weight}");
+        }
     }
 
     #[test]

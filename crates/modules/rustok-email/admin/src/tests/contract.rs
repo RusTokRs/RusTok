@@ -1,31 +1,15 @@
-use crate::core::{EmailEdits, EmailField};
-use serde_json::json;
+use crate::core::EmailSettings;
 
 #[test]
-fn smtp_edits_preserve_unrelated_settings_and_the_secret_marker() {
-    let settings = json!({"enabled": true, "smtp": {"port": 25, "password": ""}});
-    let mut edits = EmailEdits::default();
-    edits.set(EmailField::Port, "587".into());
-    assert_eq!(
-        edits.apply(&settings),
-        Ok(json!({"enabled": true, "smtp": {"port": 587, "password": ""}}))
-    );
-    edits.set(EmailField::Port, "0".into());
-    assert_eq!(edits.apply(&settings), Err("email.invalidPort"));
+fn active_email_settings_require_the_canonical_document() {
+    let settings = EmailSettings::parse(r#"{"enabled":true,"provider":"smtp","from":"sender@example.test","reset_base_url":null,"smtp":{"host":"smtp.example.test","port":465,"username":"sender"}}"#).unwrap();
+    assert!(settings.enabled);
+    assert_eq!(settings.smtp.port, 465);
+    assert!(settings.reset_base_url.is_none());
+    assert!(EmailSettings::parse("{}").is_err());
+    assert!(EmailSettings::parse("[]").is_err());
 }
-#[test]
-fn existing_flat_smtp_documents_keep_their_fields() {
-    let settings = json!({"smtp_host": "previous", "smtpPort": 25, "provider": "smtp"});
-    assert_eq!(EmailField::Host.display(&settings), "previous");
-    assert_eq!(EmailField::Port.display(&settings), "25");
-    let mut edits = EmailEdits::default();
-    edits.set(EmailField::Host, "updated".into());
-    edits.set(EmailField::Port, "587".into());
-    assert_eq!(
-        edits.apply(&settings),
-        Ok(json!({"smtp_host":"updated","smtpPort":587,"provider":"smtp"}))
-    );
-}
+
 #[test]
 fn email_owner_copy_is_localized() {
     let en = crate::i18n::t(Some("en"), "email.title", "fallback");

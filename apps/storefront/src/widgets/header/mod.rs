@@ -23,7 +23,7 @@ fn HeaderSearchInput(locale: String) -> impl IntoView {
     // The document host renders without a whole-page WASM runtime. Use native
     // GET controls so choosing a scope and submitting works before hydration too.
     view! {
-        <div class="relative flex items-center flex-1 max-w-[14rem] sm:max-w-xs md:max-w-sm lg:max-w-md mx-2 sm:mx-4">
+        <div class="relative flex min-w-0 w-full items-center lg:flex-1 lg:max-w-md">
             <form method="get" action=search_action_url class="flex items-center w-full rounded-xl border border-border/70 bg-secondary/40 focus-within:border-primary/50 shadow-xs">
                 <select name="source_modules" aria-label=scope_label class="min-w-0 max-w-24 rounded-lg bg-transparent px-2 py-1 text-xs font-semibold text-foreground">
                     {scopes.into_iter().map(|scope| {
@@ -63,6 +63,7 @@ pub fn Header(
     let (home_href, _) = build_header_links(&locale);
     let about_href = format!("{home_href}#about");
     let nav_catalog_href = catalog_href.clone();
+    let nav_menu = crate::shared::local::message(&locale, "nav.menu");
     #[cfg(feature = "ssr")]
     let policy = use_context::<axum::http::request::Parts>().and_then(|parts| {
         parts
@@ -93,7 +94,7 @@ pub fn Header(
     let has_languages = !language_links.is_empty();
     let navigation = if navigation_views.is_empty() {
         view! {
-            <nav class="hidden md:flex items-center gap-1" aria-label="Primary navigation">
+            <nav class="flex flex-wrap items-center gap-1" aria-label=nav_menu.clone()>
                 <a class="rounded-xl px-3.5 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-secondary/70 transition-all duration-200" href=home_href.clone()>{nav_home}</a>
                 {nav_catalog_href.map(|href| view! {
                     <a class="rounded-xl px-3.5 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-secondary/70" href=href>{nav_catalog}</a>
@@ -110,9 +111,9 @@ pub fn Header(
     };
 
     view! {
-        <header class="sticky top-0 z-50 w-full border-b border-border/70 bg-background/85 backdrop-blur-xl shadow-xs transition-all">
-            <div class="container-app flex h-16 w-full items-center justify-between px-4 sm:px-6">
-                <div class="flex items-center gap-8">
+        <header class="lg:sticky lg:top-0 z-50 w-full border-b border-border/70 bg-background/85 backdrop-blur-xl shadow-xs transition-all">
+            <div class="container-app flex min-h-16 w-full flex-wrap items-center justify-between gap-3 px-4 py-2 sm:px-6">
+                <div class="flex min-w-0 shrink-0 items-center">
                     <a class="group flex items-center gap-2.5 transition-transform duration-200 hover:scale-[1.02]" href=home_href>
                         <div class="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-tr from-primary to-orange-500 text-white shadow-md shadow-primary/25 transition-all duration-300 group-hover:shadow-primary/40 group-hover:rotate-3">
                             <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -130,12 +131,23 @@ pub fn Header(
                             </span>
                         </div>
                     </a>
+                </div>
+
+                <input id="storefront-mobile-navigation-toggle" type="checkbox" class="peer sr-only lg:hidden"
+                    aria-controls="storefront-header-navigation" />
+                <label for="storefront-mobile-navigation-toggle"
+                    class="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-border px-3 text-sm font-medium peer-focus-visible:ring-2 peer-focus-visible:ring-ring lg:hidden">
+                    <span aria-hidden="true">"☰"</span>
+                    {nav_menu}
+                </label>
+                <div id="storefront-header-navigation"
+                    class="hidden w-full min-w-0 flex-wrap items-center gap-2 max-lg:max-h-[50svh] max-lg:overflow-y-auto max-lg:peer-checked:flex lg:flex lg:w-auto">
                     {navigation}
                 </div>
 
                 {search_available.then(|| view! { <HeaderSearchInput locale=locale.clone() /> })}
 
-                <div class="flex items-center gap-3">
+                <div class="flex min-w-0 flex-wrap items-center gap-3">
                     <div class="contents" data-storefront-header-actions="true">
                         {action_views}
                     </div>
@@ -176,6 +188,33 @@ pub fn Header(
 mod tests {
     use super::*;
     use crate::shared::context::enabled_modules::EnabledModulesContext;
+
+    #[test]
+    fn ssr_header_renders_native_toggle_and_single_navigation_contribution() {
+        let owner = Owner::new();
+        let html = owner.with(|| {
+            view! {
+                <Header
+                    locale="ru".to_string()
+                    nav_home="Главная".to_string()
+                    nav_catalog="Каталог".to_string()
+                    nav_about="О нас".to_string()
+                    nav_language="Язык".to_string()
+                    cta_primary="Каталог".to_string()
+                    catalog_href=None
+                    search_available=false
+                    navigation_views=vec![view! { <a href="/ru/custom">"Custom"</a> }.into_any()]
+                />
+            }.to_html()
+        });
+        assert!(html.contains("id=\"storefront-mobile-navigation-toggle\""));
+        assert!(html.contains("for=\"storefront-mobile-navigation-toggle\""));
+        assert!(html.contains("aria-controls=\"storefront-header-navigation\""));
+        assert!(html.contains("type=\"checkbox\""));
+        assert!(html.contains("Меню"));
+        assert_eq!(html.matches("href=\"/ru/custom\"").count(), 1);
+        assert!(!html.contains("О нас"));
+    }
 
     #[test]
     fn ssr_search_form_uses_registered_route_and_only_enabled_scopes() {

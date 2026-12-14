@@ -264,6 +264,14 @@ pub fn server_features(
             if matches!(feature.as_str(), "mod-ai" | "ai-translation") && !installed("ai") {
                 return false;
             }
+            // Keep the historical schema in ordinary Cargo defaults, but do
+            // not inherit it into an explicit reviewed manifest without MCP.
+            match feature.as_str() {
+                "marketplace-balance-schema" => return installed("marketplace_balance"),
+                "marketplace-payout-schema" => return installed("marketplace_payout"),
+                "mcp-schema" => return installed("mcp"),
+                _ => {}
+            }
             feature.strip_prefix("mod-").is_none_or(&installed)
         })
         .cloned()

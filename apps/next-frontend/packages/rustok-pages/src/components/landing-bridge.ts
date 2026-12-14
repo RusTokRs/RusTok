@@ -22,6 +22,8 @@ export interface FlyActionDetail {
 export type LandingBridgeError = "buyer_handoff_invalid" | "cart_unavailable";
 
 export interface LandingBridgeHandlers {
+  isProductEnabled(): boolean;
+  openCatalog(): void;
   openCart(): void;
   closeCart(): void;
   toggleCart(): void;
@@ -109,6 +111,25 @@ function belongsToLanding(element: Element, root: HTMLElement): boolean {
   return element.closest(LANDING_ROOT) === root;
 }
 
+const PRODUCT_ACTIONS = new Set(["catalog:open", "add_to_cart", "cart:add", "buy_now"]);
+export const LANDING_ACTION_SELECTOR = "[data-fly-action], [data-fly-host-product-disabled]";
+
+/** Keep the published artifact intact; project the host's capability onto its action controls. */
+export function syncLandingProductActions(root: HTMLElement, productEnabled: boolean): void {
+  for (const control of root.querySelectorAll(LANDING_ACTION_SELECTOR)) {
+    if (!belongsToLanding(control, root)) continue;
+    let action: FlyActionDetail | null = null;
+    const raw = control.getAttribute("data-fly-action");
+    if (raw && !productEnabled) {
+      try { action = JSON.parse(raw); } catch { /* Invalid actions have no host behavior. */ }
+    }
+    control.toggleAttribute(
+      "data-fly-host-product-disabled",
+      action?.kind === "emit_event" && PRODUCT_ACTIONS.has(action.event ?? ""),
+    );
+  }
+}
+
 // Fragment navigation must never fall through to the document's global ID lookup.
 function scrollLandingFragment(root: HTMLElement, href: string): void {
   let id: string;
@@ -135,6 +156,7 @@ export function installLandingBridge(root: HTMLElement, handlers: LandingBridgeH
     // Provider actions belong to their named provider, not to a similarly named host event.
     if (!detail || detail.kind !== "emit_event") return;
     const eventName = detail.event || "";
+    if (PRODUCT_ACTIONS.has(eventName) && !handlers.isProductEnabled()) return;
     const data = detail.payload || {};
 
     if (eventName === "add_to_cart" || eventName === "cart:add" || eventName === "buy_now") {
@@ -145,6 +167,9 @@ export function installLandingBridge(root: HTMLElement, handlers: LandingBridgeH
       }
       handlers.clearError();
       handlers.navigate(href);
+    } else if (eventName === "catalog:open") {
+      handlers.clearError();
+      handlers.openCatalog();
     } else if (eventName === "cart:open" || eventName === "open_cart") {
       handlers.openCart();
     } else if (eventName === "cart:close" || eventName === "close_cart") {

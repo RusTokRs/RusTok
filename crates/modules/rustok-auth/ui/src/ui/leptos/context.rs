@@ -6,7 +6,7 @@ use leptos_use::use_interval_fn;
 
 use super::storage;
 use crate::model::{AuthError, AuthSession, AuthUser, ClientAuthScope, ProtectedRouteStatus};
-use crate::transport::{self, browser_epoch};
+use crate::transport::{self, browser_epoch, now_unix_secs};
 
 pub use browser_epoch::{AUTH_SCOPE_CHANGE_EVENT, AUTH_SCOPE_CHANGE_STORAGE_KEY};
 
@@ -31,6 +31,7 @@ struct ScopeTransition {
     session: RwSignal<Option<AuthSession>>,
     loading: RwSignal<bool>,
     realm: Option<super::realm::RealmTransition>,
+    request_tenant: Option<String>,
     source: String,
     identity_change: bool,
     completed: bool,
@@ -42,6 +43,7 @@ impl ScopeTransition {
     fn is_current(&self) -> bool {
         self.scope.try_get_untracked() == Some(self.started_scope)
             && browser_epoch::matches(&self.stamp)
+            && self.request_tenant.as_deref().is_none_or(storage::matches_request_tenant)
             && self.realm.as_ref().is_some_and(|realm| realm.is_current())
     }
 
@@ -49,12 +51,24 @@ impl ScopeTransition {
         if !self.is_current() {
             return false;
         }
-        let Ok(stamp) = browser_epoch::publish(&self.source, self.identity_change) else {
+        let verified_identity = verified
+            && self.session.try_get_untracked().is_some_and(|session| session.is_some())
+            && self.user.try_get_untracked().is_some_and(|user| user.is_some());
+        let verified_guest = verified
+            && self.session.try_get_untracked() == Some(None)
+            && self.user.try_get_untracked() == Some(None);
+        let Ok(stamp) = browser_epoch::finish(
+            &self.source,
+            self.identity_change,
+            &self.stamp,
+            verified_identity,
+            verified_guest,
+        ) else {
             return false;
         };
         self.stamp = stamp;
-        // Synchronous listeners can dispose the provider. Never publish after
-        // disposal, a changed epoch, or a lost document lease.
+        // The finish stamp is fenced by the browser lock. Same-document
+        // listeners have not yet been called; still check the local owner.
         if !self.is_current() {
             return false;
         }
@@ -88,10 +102,33 @@ impl ScopeTransition {
             self.projection_epoch.try_get_untracked().is_some()
         };
         let ready = verified && saved && epoch_set && browser_epoch::matches(&self.stamp);
+        let mut settled_scope = self.started_scope;
+        settled_scope.finish(ready);
+        let updated = self.scope.try_update(|scope| {
+            if *scope != self.started_scope {
+                return false;
+            }
+            *scope = settled_scope;
+            true
+        }) == Some(true);
+        let loading_set = self.loading.try_update(|loading| *loading = false).is_some();
+        let published = released && saved && epoch_set && updated && loading_set
+            && (!verified || ready)
+            && browser_epoch::notify(&self.source, self.identity_change, &self.stamp).is_ok()
+            && self.scope.try_get_untracked() == Some(settled_scope)
+            && self.request_tenant.as_deref().is_none_or(storage::matches_request_tenant)
+            && browser_epoch::matches(&self.stamp);
+        if !published && browser_epoch::matches(&self.stamp) {
+            // Do not leave a ready epoch after failed local publication. The
+            // operation has settled, but no peer may use this stamp as evidence.
+            storage::clear_session();
+            let _ = self.scope.try_update(|scope| scope.set_verified(false));
+            if let Err(error) = browser_epoch::publish(&self.source, self.identity_change) {
+                tracing::debug!(?error, "failed to fence incomplete auth publication");
+            }
+        }
         self.completed = true;
-        let updated = self.scope.try_update(|scope| scope.finish(ready)).is_some();
-        let _ = self.loading.try_update(|loading| *loading = false);
-        released && saved && epoch_set && updated && (!verified || ready)
+        published
     }
 }
 
@@ -115,20 +152,6 @@ impl Drop for ScopeTransition {
                 }
             }
         }
-    }
-}
-
-fn now_unix_secs() -> i64 {
-    #[cfg(target_arch = "wasm32")]
-    {
-        (js_sys::Date::now() / 1000.0) as i64
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs() as i64)
-            .unwrap_or(0)
     }
 }
 
@@ -159,6 +182,16 @@ fn logout_can_retry(error: &AuthError) -> bool {
     )
 }
 
+// Retain the last verified pair privately while another tab rotates its cookie.
+// This is not a usable credential projection or an authorization decision.
+#[cfg(target_arch = "wasm32")]
+#[derive(Clone)]
+struct ForeignRefresh {
+    session: AuthSession,
+    user: AuthUser,
+    attempted: browser_epoch::Epoch,
+}
+
 #[derive(Clone)]
 pub struct AuthContext {
     // The handles stay private too: rebinding a public projection on one clone must not let
@@ -176,21 +209,53 @@ pub struct AuthContext {
     logout_recovery: RwSignal<Option<LogoutRecovery>>,
     scope: RwSignal<ClientAuthScope>,
     projection_epoch: RwSignal<browser_epoch::Epoch>,
+    #[cfg(target_arch = "wasm32")]
+    foreign_refresh: RwSignal<Option<ForeignRefresh>>,
+    // A foreign logout is presentation-only; never adopt its epoch as a
+    // verified guest or grant access to the browser's ambient cookie.
+    #[cfg(target_arch = "wasm32")]
+    foreign_logout: RwSignal<Option<(String, browser_epoch::Epoch)>>,
+    // Immutable mount-time public tenant, never borrowed from a peer after
+    // waiting for its cookie operation.
+    #[cfg(target_arch = "wasm32")]
+    startup_tenant: Option<String>,
+    request_tenant: Option<String>,
     source: String,
 }
 
 impl AuthContext {
     pub fn new() -> Self {
+        Self::for_request_tenant(None)
+    }
+
+    fn for_request_tenant(request_tenant: Option<String>) -> Self {
+        let binding = request_tenant
+            .as_deref()
+            .map(storage::bind_request_tenant)
+            .transpose();
         let observed_epoch = browser_epoch::read().unwrap_or_default();
         let (mut session, mut user) = storage::load_identity();
-        if !browser_epoch::matches(&observed_epoch) {
+        if binding.is_err() || !browser_epoch::matches(&observed_epoch) {
             session = None;
             user = None;
         }
+        let mut scope = ClientAuthScope::new(!cfg!(target_arch = "wasm32"));
+        if binding.is_err() {
+            // A refused host binding cannot be recovered by a later credential action.
+            scope.abandon();
+        }
+        #[cfg(target_arch = "wasm32")]
+        let startup_tenant = if binding.is_ok() && session.is_none() && user.is_none()
+            && browser_epoch::matches(&observed_epoch)
+        {
+            storage::get_tenant()
+        } else {
+            None
+        };
         let user = RwSignal::new(user);
         let session = RwSignal::new(session);
-        let is_loading = RwSignal::new(cfg!(target_arch = "wasm32"));
-        let error = RwSignal::new(None);
+        let is_loading = RwSignal::new(cfg!(target_arch = "wasm32") && binding.is_ok());
+        let error = RwSignal::new(binding.err().map(|error| error.to_string()));
 
         Self {
             user: user.read_only(),
@@ -203,8 +268,15 @@ impl AuthContext {
             error_state: error,
             reauthentication_generation: RwSignal::new(None),
             logout_recovery: RwSignal::new(None),
-            scope: RwSignal::new(ClientAuthScope::new(!cfg!(target_arch = "wasm32"))),
+            scope: RwSignal::new(scope),
             projection_epoch: RwSignal::new(observed_epoch),
+            #[cfg(target_arch = "wasm32")]
+            foreign_refresh: RwSignal::new(None),
+            #[cfg(target_arch = "wasm32")]
+            foreign_logout: RwSignal::new(None),
+            #[cfg(target_arch = "wasm32")]
+            startup_tenant,
+            request_tenant,
             source: provider_id(),
         }
     }
@@ -216,9 +288,18 @@ impl AuthContext {
             return false;
         };
         let auth = self.clone();
-        let listener = Closure::<dyn FnMut(web_sys::Event)>::new(move |_event| {
+        let listener = Closure::<dyn FnMut(web_sys::Event)>::new(move |event: web_sys::Event| {
+            // Unrelated localStorage writes are not Auth transitions.
+            if let Some(event) = event.dyn_ref::<web_sys::StorageEvent>()
+                && event.key().is_some_and(|key| {
+                    key != AUTH_SCOPE_CHANGE_STORAGE_KEY && key != crate::core::ADMIN_TENANT_KEY
+                })
+            {
+                return;
+            }
             // Read the current storage value, not an asynchronously delivered
-            // event payload. Ignore this provider's own start/end notifications.
+            // event payload. Ignore this provider's own start/end notifications
+            // only while its tenant binding is still valid.
             let current = browser_epoch::read();
             let own = current
                 .as_ref()
@@ -229,18 +310,15 @@ impl AuthContext {
                         .split_once(':')
                         .is_some_and(|(source, _)| source == auth.source)
                 });
-            if own || auth.epoch_is_current() {
+            // Only ignore our synchronous transition notification. A later
+            // storage/focus/pageshow event can expose a changed public tenant
+            // even if the last epoch was written by this very provider.
+            if (own && event.type_() == AUTH_SCOPE_CHANGE_EVENT && auth.request_tenant_is_current())
+                || auth.epoch_is_current()
+            {
                 return;
             }
-            let _ = auth.scope.try_update(|scope| scope.set_verified(false));
-            let _ = auth.user_state.try_update(|user| *user = None);
-            let _ = auth.session_state.try_update(|session| *session = None);
-            let _ = auth.loading_state.try_update(|loading| *loading = false);
-            let _ = auth
-                .error_state
-                .try_update(|error| *error = Some(AuthError::Http(409).to_string()));
-            // Do not adopt the foreign epoch: stale logout/refresh intents
-            // remain inadmissible until explicit sign-in or document reload.
+            auth.observe_foreign_epoch(current);
         });
         let names = [AUTH_SCOPE_CHANGE_EVENT, "storage", "pageshow", "focus"];
         let mut installed = Vec::new();
@@ -283,6 +361,334 @@ impl AuthContext {
         true
     }
 
+    #[cfg(target_arch = "wasm32")]
+    fn cold_start_is_current(&self) -> bool {
+        self.scope.try_get_untracked().is_some_and(|scope| {
+            scope.generation == 0 && !scope.is_ready() && !scope.is_pending()
+        }) && self.is_loading.try_get_untracked() == Some(true)
+            && self.session.try_get_untracked() == Some(None)
+            && self.user.try_get_untracked() == Some(None)
+            && self.request_tenant_is_current()
+            && self.startup_tenant.as_deref().is_some_and(storage::matches_request_tenant)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    async fn restore_cold_start(&self) -> Result<(), AuthError> {
+        if !self.cold_start_is_current() {
+            return Err(AuthError::Http(409));
+        }
+        let initial_epoch = self.projection_epoch.try_get_untracked().ok_or(AuthError::Network)?;
+        let auth = self.clone();
+        transport::browser_lock::with_cold_cookie_lock(initial_epoch.clone(), async move {
+            let current = browser_epoch::read()?;
+            if !auth.cold_start_is_current()
+                || !browser_epoch::cold_admission(&initial_epoch, &current, false)
+                || auth.projection_epoch.try_get_untracked().as_ref() != Some(&initial_epoch)
+            {
+                return Err(AuthError::Http(409));
+            }
+            // Rebase only the unverified mount. This is not adoption of
+            // another tab's identity, and never authorizes a queued command.
+            auth.projection_epoch.try_update(|slot| *slot = current)
+                .ok_or(AuthError::Network)?;
+            if !auth.cold_start_is_current() || !auth.epoch_is_current() {
+                return Err(AuthError::Http(409));
+            }
+            let tenant = auth.startup_tenant.clone().ok_or(AuthError::Http(409))?;
+            auth.refresh_session_for_tenant_locked(Some(tenant)).await
+        }).await
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn observe_foreign_epoch(&self, observed: Result<browser_epoch::Epoch, AuthError>) {
+        if self.cold_start_is_current()
+            && observed.as_ref().is_ok_and(|current| {
+                self.projection_epoch.try_get_untracked().is_some_and(|initial| {
+                    browser_epoch::cold_admission(&initial, current, true)
+                })
+            })
+        {
+            // The mount's one queued restore owns loading and admission.
+            // Do not adopt the notification or launch a second restore.
+            return;
+        }
+        let eligible = |epoch: &browser_epoch::Epoch| {
+            self.projection_epoch.try_get_untracked().is_some_and(|previous| {
+                browser_epoch::same_refresh_chain(&previous, epoch)
+            }) && self.request_tenant_is_current()
+                && !self.logout_is_unconfirmed()
+                && self.foreign_refresh.try_get_untracked().is_some_and(|recovery| {
+                    recovery.is_none_or(|recovery| {
+                        storage::matches_request_tenant(&recovery.session.tenant)
+                    })
+                })
+                && self.scope.try_get_untracked().is_some_and(|scope| {
+                    !scope.is_pending() && scope.generation < u64::MAX - 1
+                })
+        };
+        let Ok(epoch) = observed else {
+            let _ = self.foreign_refresh.try_update(|slot| *slot = None);
+            let _ = self.foreign_logout.try_update(|slot| *slot = None);
+            self.invalidate_foreign_projection();
+            return;
+        };
+        if self.observe_foreign_logout(&epoch) {
+            return;
+        }
+        let _ = self.foreign_logout.try_update(|slot| *slot = None);
+        if !eligible(&epoch) {
+            let _ = self.foreign_refresh.try_update(|slot| *slot = None);
+            self.invalidate_foreign_projection();
+            return;
+        }
+
+        if self.foreign_refresh.try_get_untracked().is_some_and(|slot| slot.is_none()) {
+            let previous = self.scope.try_get_untracked()
+                .filter(|scope| scope.is_ready())
+                .and_then(|_| self.session.try_get_untracked().flatten())
+                .zip(self.user.try_get_untracked().flatten())
+                .filter(|(session, _)| {
+                    storage::matches_request_tenant(&session.tenant)
+                        && crate::core::session_id_from_access_token(&session.token)
+                            .is_some_and(|id| crate::core::canonical_session_id(&id))
+                });
+            let Some((session, user)) = previous else {
+                self.invalidate_foreign_projection();
+                return;
+            };
+            if self.foreign_refresh.try_update(|slot| {
+                *slot = Some(ForeignRefresh { session, user, attempted: None });
+            }).is_none() {
+                return;
+            }
+            self.invalidate_foreign_projection();
+        }
+
+        // Never make a request for a start notification. Read the actual
+        // settled epoch, not the asynchronously delivered event payload.
+        if !browser_epoch::is_settled(&epoch) {
+            return;
+        }
+        let Some(scope) = self.scope.try_get_untracked() else {
+            return;
+        };
+        let scheduled = self.foreign_refresh.try_update(|slot| {
+            let Some(recovery) = slot else { return false; };
+            if recovery.attempted == epoch {
+                return false;
+            }
+            recovery.attempted = epoch.clone();
+            true
+        });
+        if scheduled != Some(true) {
+            return;
+        }
+        let auth = self.clone();
+        spawn_local(async move {
+            if let Err(error) = auth.reconcile_foreign_refresh(scope, epoch.clone()).await {
+                // Transient observation failures may be retried on the next
+                // focus/pageshow. Never replay a definitive refusal or a
+                // superseded recovery against a different browser epoch.
+                if matches!(error, AuthError::Network | AuthError::Http(408 | 429 | 499 | 500..=599))
+                    && auth.foreign_refresh_is_current(scope, &epoch)
+                {
+                    let _ = auth.foreign_refresh.try_update(|slot| {
+                        if let Some(recovery) = slot {
+                            recovery.attempted = None;
+                        }
+                    });
+                }
+                tracing::debug!(?error, "foreign auth refresh remains unconfirmed");
+            }
+        });
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn observe_foreign_logout(&self, epoch: &browser_epoch::Epoch) -> bool {
+        if !self.projection_epoch.try_get_untracked().is_some_and(|previous| {
+            browser_epoch::same_logout_chain(&previous, epoch)
+        }) || !self.request_tenant_is_current()
+            || self.logout_is_unconfirmed()
+            || self.scope.try_get_untracked().is_none_or(|scope| {
+                scope.is_pending() || scope.generation == u64::MAX
+            })
+        {
+            return false;
+        }
+        let tenant = self.foreign_logout.try_get_untracked().flatten()
+            .map(|(tenant, _)| tenant)
+            .or_else(|| {
+                self.foreign_refresh.try_get_untracked().flatten()
+                    .map(|recovery| recovery.session.tenant)
+            })
+            .or_else(|| {
+                self.scope.try_get_untracked().filter(|scope| scope.is_ready())?;
+                let session = self.session.try_get_untracked().flatten()?;
+                self.user.try_get_untracked().flatten()?;
+                crate::core::session_id_from_access_token(&session.token)
+                    .filter(|id| crate::core::canonical_session_id(id))?;
+                Some(session.tenant)
+            });
+        let Some(tenant) = tenant.filter(|tenant| storage::matches_request_tenant(tenant)) else {
+            return false;
+        };
+        let _ = self.foreign_refresh.try_update(|slot| *slot = None);
+        self.invalidate_foreign_projection();
+        let confirmation = if browser_epoch::is_signed_out(epoch) {
+            epoch.clone()
+        } else {
+            None
+        };
+        let next = Some((tenant, confirmation));
+        if self.foreign_logout.try_get_untracked().as_ref() != Some(&next) {
+            let _ = self.foreign_logout.try_update(|slot| *slot = next);
+        }
+        true
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn foreign_refresh_is_current(
+        &self,
+        scope: ClientAuthScope,
+        epoch: &browser_epoch::Epoch,
+    ) -> bool {
+        self.scope.try_get_untracked() == Some(scope)
+            && !scope.is_pending()
+            && !scope.is_ready()
+            && scope.generation < u64::MAX - 1
+            && self.request_tenant_is_current()
+            && !self.logout_is_unconfirmed()
+            && browser_epoch::matches(epoch)
+            && self.projection_epoch.try_get_untracked().is_some_and(|previous| {
+                browser_epoch::same_refresh_chain(&previous, epoch)
+            })
+            && self.foreign_refresh.try_get_untracked().flatten().is_some_and(|recovery| {
+                &recovery.attempted == epoch && storage::matches_request_tenant(&recovery.session.tenant)
+            })
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    async fn reconcile_foreign_refresh(
+        &self,
+        scope: ClientAuthScope,
+        epoch: browser_epoch::Epoch,
+    ) -> Result<(), AuthError> {
+        if !self.foreign_refresh_is_current(scope, &epoch) {
+            return Err(AuthError::Http(409));
+        }
+        let auth = self.clone();
+        transport::browser_lock::with_cookie_lock(async move {
+            if !auth.foreign_refresh_is_current(scope, &epoch) {
+                return Err(AuthError::Http(409));
+            }
+            let previous = auth.foreign_refresh.try_get_untracked().flatten()
+                .ok_or(AuthError::Http(409))?;
+
+            // Another root in this WASM may already own a newer verified
+            // pair. Never overwrite it with an older token or another actor.
+            let (session, user) = match storage::load_identity() {
+                (Some(session), Some(user)) if refresh_matches_identity(
+                    Some(&previous.session), Some(&previous.user), &session, &user,
+                ) => (session, user),
+                (None, None) => (previous.session.clone(), previous.user.clone()),
+                _ => return Err(AuthError::Http(409)),
+            };
+            // For a still usable access token, observe the server without
+            // rotating again. Otherwise two tabs would refresh each other
+            // indefinitely. The epoch is a fence, never authentication.
+            let needs_lineage_proof = auth.projection_epoch.try_get_untracked().is_none_or(|old| {
+                browser_epoch::discovery_changed(&old, &epoch)
+            });
+            let observation = if needs_lineage_proof || session.is_expired(now_unix_secs()) {
+                None
+            } else {
+                Some(transport::fetch_current_user(session.token.clone(), session.tenant.clone()).await)
+            };
+            if !auth.foreign_refresh_is_current(scope, &epoch)
+                || observation.as_ref().is_some_and(|result| {
+                    matches!(result, Ok(Some(observed)) if observed.id != previous.user.id)
+                })
+            {
+                return Err(AuthError::Http(409));
+            }
+            if needs_lineage_proof || session.is_expired(now_unix_secs()) {
+                // A cold discovery did not know the previous session ID.
+                // Only a refresh with our exact expected lineage can prove
+                // that the cookie still belongs to us. A sleeping tab also
+                // needs an actual rotation. Install only an
+                // unverified, exact-lineage input to the normal locked path.
+                // No ambient-cookie recovery without the expected session ID.
+                if auth.session_state.try_update(|slot| *slot = Some(session)).is_none()
+                    || auth.user_state.try_update(|slot| *slot = Some(user)).is_none()
+                    || auth.projection_epoch.try_update(|slot| *slot = epoch.clone()).is_none()
+                    || auth.foreign_refresh.try_update(|slot| *slot = None).is_none()
+                {
+                    return Err(AuthError::Network);
+                }
+                return auth.refresh_session_locked().await;
+            }
+
+            let mut observed = observation.ok_or(AuthError::Http(409))??
+                .ok_or(AuthError::Unauthorized)?;
+            // Current-user transports do not expose the verification flag;
+            // only fresh credentials may lift that restriction.
+            observed.email_verification_required |= user.email_verification_required
+                || previous.user.email_verification_required;
+            if !auth.foreign_refresh_is_current(scope, &epoch)
+                || session.is_expired(now_unix_secs())
+                || !refresh_matches_identity(
+                    Some(&previous.session), Some(&previous.user), &session, &observed,
+                )
+            {
+                return Err(AuthError::Http(409));
+            }
+            storage::publish_identity(&session, &observed, &epoch)?;
+            if auth.session_state.try_update(|slot| *slot = Some(session)).is_none()
+                || auth.user_state.try_update(|slot| *slot = Some(observed)).is_none()
+                || auth.error_state.try_update(|slot| *slot = None).is_none()
+                || auth.foreign_refresh.try_update(|slot| *slot = None).is_none()
+                || auth.projection_epoch.try_update(|slot| *slot = epoch.clone()).is_none()
+                || !browser_epoch::matches(&epoch)
+                || !auth.request_tenant_is_current()
+                || auth.scope.try_get_untracked() != Some(scope)
+            {
+                return Err(AuthError::Network);
+            }
+            auth.scope.try_update(|scope| scope.set_verified(true))
+                .ok_or(AuthError::Network)?;
+            Ok(())
+        }).await
+    }
+
+    #[cfg(any(test, target_arch = "wasm32"))]
+    fn invalidate_foreign_projection(&self) {
+        let error = AuthError::Http(409).to_string();
+        // The same foreign epoch can arrive through custom, storage, focus
+        // and pageshow notifications. Invalidate once, without adopting it.
+        if self.scope.try_get_untracked().is_some_and(|scope| !scope.is_ready())
+            && self.user.try_get_untracked() == Some(None)
+            && self.session.try_get_untracked() == Some(None)
+            && self.is_loading.try_get_untracked() == Some(false)
+            && self.logout_recovery.try_get_untracked().is_some_and(|slot| slot.is_none())
+            && self.error.try_get_untracked().flatten().as_deref() == Some(error.as_str())
+        {
+            return;
+        }
+        let _ = self.scope.try_update(|scope| scope.set_verified(false));
+        let _ = self.user_state.try_update(|user| *user = None);
+        let _ = self.session_state.try_update(|session| *session = None);
+        // A foreign transition retires the original logout target. Never
+        // keep a retry action (or its feedback) alive for a replaced account.
+        let _ = self.logout_recovery.try_update(|slot| *slot = None);
+        let _ = self.reauthentication_generation.try_update(|slot| *slot = None);
+        let _ = self.loading_state.try_update(|loading| *loading = false);
+        let _ = self.error_state.try_update(|slot| *slot = Some(error));
+    }
+
+    fn can_reuse_for_tenant(&self, tenant: Option<&str>) -> bool {
+        tenant.is_none() || self.request_tenant.as_deref() == tenant
+    }
+
     /// Read-only handles are created with the provider's owner and remain stable across clones.
     pub fn user(&self) -> ReadSignal<Option<AuthUser>> {
         self.user
@@ -310,6 +716,8 @@ impl AuthContext {
             .projection_epoch
             .try_get()
             .is_some_and(|epoch| browser_epoch::matches(&epoch))
+            || !self.request_tenant_is_current()
+            || !self.projection_tenant_matches(self.session.try_get())
         {
             scope.set_verified(false);
         }
@@ -347,17 +755,40 @@ impl AuthContext {
         actor_id: &str,
         confirmed_email: &str,
     ) -> bool {
+        self.observe_account_email(expected_scope, actor_id, Some(confirmed_email)).await
+    }
+
+    /// Reconcile a lost confirmation receipt without claiming the mutation
+    /// succeeded. Only the current verified actor's observed mailbox is used.
+    pub async fn refresh_account_email(
+        &self,
+        expected_scope: ClientAuthScope,
+        actor_id: &str,
+    ) -> bool {
+        self.observe_account_email(expected_scope, actor_id, None).await
+    }
+
+    async fn observe_account_email(
+        &self,
+        expected_scope: ClientAuthScope,
+        actor_id: &str,
+        confirmed_email: Option<&str>,
+    ) -> bool {
         let Some((session, _, _)) = self.account_projection(expected_scope, actor_id) else {
             return false;
         };
-        if confirmed_email.trim().is_empty() || !storage::matches_request_tenant(&session.tenant) {
+        if !storage::matches_request_tenant(&session.tenant) {
             return false;
         }
-        let Ok(Some(user)) = transport::fetch_current_user(session.token, session.tenant).await
+        let Ok(Some(user)) = transport::fetch_current_user(session.token.clone(), session.tenant.clone()).await
         else {
             return false;
         };
-        if !mailbox_observation_matches(&user, actor_id, confirmed_email) {
+        if !mailbox_observation_matches(&user, actor_id, confirmed_email)
+            || !storage::matches_request_tenant(&session.tenant)
+            || self.account_projection(expected_scope, actor_id)
+                .is_none_or(|(current, _, _)| current != session)
+        {
             return false;
         }
         self.update_account_projection(expected_scope, actor_id, |current| {
@@ -405,10 +836,34 @@ impl AuthContext {
         &self.source
     }
 
+    fn request_tenant_is_current(&self) -> bool {
+        self.request_tenant
+            .as_deref()
+            .is_none_or(storage::matches_request_tenant)
+    }
+
+    fn check_credential_tenant(&self, tenant: &str) -> Result<(), AuthError> {
+        if self.request_tenant.as_deref().is_some_and(|bound| bound != tenant) {
+            return Err(AuthError::Unauthorized);
+        }
+        Ok(())
+    }
+
+    fn projection_tenant_matches(&self, session: Option<Option<AuthSession>>) -> bool {
+        // The Admin provider may not have a fixed host tenant. Its observed
+        // identity still belongs to exactly one tenant; never treat a changed
+        // public tenant key as an unrelated storage event.
+        session.is_some_and(|session| {
+            session.is_none_or(|session| storage::matches_request_tenant(&session.tenant))
+        })
+    }
+
     fn epoch_is_current(&self) -> bool {
         self.projection_epoch
             .try_get_untracked()
             .is_some_and(|epoch| browser_epoch::matches(&epoch))
+            && self.request_tenant_is_current()
+            && self.projection_tenant_matches(self.session.try_get_untracked())
     }
 
     /// Hold the origin-wide lock across admission, network and publication.
@@ -444,13 +899,41 @@ impl AuthContext {
     }
 
     fn begin_scope_transition(&self, identity_change: bool) -> Result<ScopeTransition, AuthError> {
+        self.begin_transition(identity_change, false, false)
+    }
+
+    fn begin_transition(
+        &self,
+        identity_change: bool,
+        logout: bool,
+        cold: bool,
+    ) -> Result<ScopeTransition, AuthError> {
+        if !self.request_tenant_is_current() {
+            return Err(AuthError::Unauthorized);
+        }
         let previously_current = self.epoch_is_current();
+        let preserve = if previously_current
+            && (cold || (self.session.try_get_untracked().flatten().is_some_and(|session| {
+                crate::core::session_id_from_access_token(&session.token)
+                    .is_some_and(|id| crate::core::canonical_session_id(&id))
+            })
+            && self.user.try_get_untracked().is_some_and(|user| user.is_some())))
+        {
+            self.projection_epoch.try_get_untracked()
+        } else {
+            None
+        };
         let started = self
             .scope
             .try_update(ClientAuthScope::begin)
             .ok_or(AuthError::Network)?;
         if !started {
             return Err(AuthError::Http(409));
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = self.foreign_refresh.try_update(|slot| *slot = None);
+            let _ = self.foreign_logout.try_update(|slot| *slot = None);
         }
         let Some(started_scope) = self.scope.try_get_untracked() else {
             return Err(AuthError::Network);
@@ -468,7 +951,20 @@ impl AuthContext {
                 return Err(error);
             }
         };
-        let stamp = match browser_epoch::publish(&self.source, identity_change) {
+        if identity_change && !logout {
+            // An explicit login/register retires the old account before
+            // publishing its start event. A failed switch is not permission
+            // to silently renew the former actor or retry its logout.
+            if self.user_state.try_update(|slot| *slot = None).is_none()
+                || self.session_state.try_update(|slot| *slot = None).is_none()
+                || self.logout_recovery.try_update(|slot| *slot = None).is_none()
+                || self.reauthentication_generation.try_update(|slot| *slot = None).is_none()
+            {
+                let _ = self.scope.try_update(ClientAuthScope::abandon);
+                return Err(AuthError::Network);
+            }
+        }
+        let stamp = match browser_epoch::begin(&self.source, identity_change, preserve.as_ref(), logout, cold) {
             Ok(stamp) => stamp,
             Err(error) => {
                 // No request has started. A listener may have disposed the owner.
@@ -496,6 +992,7 @@ impl AuthContext {
             session: self.session_state,
             loading: self.loading_state,
             realm: Some(realm),
+            request_tenant: self.request_tenant.clone(),
             source: self.source.clone(),
             identity_change,
             completed: false,
@@ -521,18 +1018,25 @@ impl AuthContext {
         password: String,
         tenant: String,
     ) -> Result<(), AuthError> {
+        self.check_credential_tenant(&tenant)?;
         let transition = self.begin_scope_transition(true)?;
         self.error_state.set(None);
         if !transition.is_current() {
             return Err(AuthError::Network);
         }
-        let result = transport::sign_in_unlocked(email, password, tenant).await;
+        let result = transport::sign_in_unlocked(email, password, tenant.clone()).await;
         if !transition.is_current() {
             return Err(AuthError::Network);
         }
 
         match result {
             Ok((user, session)) => {
+                if session.tenant != tenant || !refresh_matches_identity(None, None, &session, &user) {
+                    let error = AuthError::Http(409);
+                    self.error_state.set(Some(error.to_string()));
+                    // A malformed or foreign receipt cannot verify a scope.
+                    return if transition.complete(false) { Err(error) } else { Err(AuthError::Network) };
+                }
                 self.user_state.set(Some(user));
                 self.session_state.set(Some(session));
                 if transition.complete(true) {
@@ -543,9 +1047,8 @@ impl AuthContext {
                 }
             }
             Err(e) => {
-                self.error_state.set(Some(format!("{}", e)));
-                transition.complete(false);
-                Err(e)
+                self.error_state.set(Some(e.to_string()));
+                if transition.complete(false) { Err(e) } else { Err(AuthError::Network) }
             }
         }
     }
@@ -571,18 +1074,25 @@ impl AuthContext {
         name: Option<String>,
         tenant: String,
     ) -> Result<(), AuthError> {
+        self.check_credential_tenant(&tenant)?;
         let transition = self.begin_scope_transition(true)?;
         self.error_state.set(None);
         if !transition.is_current() {
             return Err(AuthError::Network);
         }
-        let result = transport::sign_up_unlocked(email, password, name, tenant).await;
+        let result = transport::sign_up_unlocked(email, password, name, tenant.clone()).await;
         if !transition.is_current() {
             return Err(AuthError::Network);
         }
 
         match result {
             Ok((user, session)) => {
+                if session.tenant != tenant || !refresh_matches_identity(None, None, &session, &user) {
+                    let error = AuthError::Http(409);
+                    self.error_state.set(Some(error.to_string()));
+                    // A malformed or foreign receipt cannot verify a scope.
+                    return if transition.complete(false) { Err(error) } else { Err(AuthError::Network) };
+                }
                 self.user_state.set(Some(user));
                 self.session_state.set(Some(session));
                 if transition.complete(true) {
@@ -593,9 +1103,8 @@ impl AuthContext {
                 }
             }
             Err(e) => {
-                self.error_state.set(Some(format!("{}", e)));
-                transition.complete(false);
-                Err(e)
+                self.error_state.set(Some(e.to_string()));
+                if transition.complete(false) { Err(e) } else { Err(AuthError::Network) }
             }
         }
     }
@@ -661,7 +1170,7 @@ impl AuthContext {
         F: FnOnce(LogoutTarget) -> Fut,
         Fut: std::future::Future<Output = Result<(), AuthError>>,
     {
-        let transition = self.begin_scope_transition(true)?;
+        let transition = self.begin_transition(true, true, false)?;
         let finished_generation = transition.started_scope.generation.checked_add(1);
         if !transition.is_current() {
             return Err(AuthError::Network);
@@ -801,24 +1310,55 @@ impl AuthContext {
     }
 
     async fn refresh_session_locked(&self) -> Result<(), AuthError> {
+        self.refresh_session_for_tenant_locked(None).await
+    }
+
+    async fn refresh_session_for_tenant_locked(
+        &self,
+        startup_tenant: Option<String>,
+    ) -> Result<(), AuthError> {
         if self.logout_is_unconfirmed() {
             return Err(AuthError::Http(409));
         }
         let expected = self.expected_session_id()?;
-        let transition = self.begin_scope_transition(false)?;
-        if !transition.is_current() {
-            return Err(AuthError::Network);
+        #[cfg(target_arch = "wasm32")]
+        if expected.is_none() && startup_tenant.is_none() {
+            // A guest or invalidated provider must not turn an ordinary
+            // refresh action into discovery of whichever cookie is present.
+            return Err(AuthError::Http(409));
         }
-        let previous_session = self.session.try_get_untracked().flatten();
+        let previous_session = self.session.try_get_untracked().ok_or(AuthError::Network)?;
+        let previous_user = self.user.try_get_untracked().ok_or(AuthError::Network)?;
+        if previous_session.is_some() != previous_user.is_some() {
+            return Err(AuthError::Http(409));
+        }
         let tenant = previous_session
             .as_ref()
             .map(|session| session.tenant.clone())
             .or_else(storage::get_tenant);
+        if startup_tenant.as_ref().is_some_and(|pinned| {
+            expected.is_some() || tenant.as_ref() != Some(pinned) || !storage::matches_request_tenant(pinned)
+        }) {
+            return Err(AuthError::Http(409));
+        }
+        if let Some(tenant) = tenant.as_deref() {
+            self.check_credential_tenant(tenant)?;
+            if !storage::matches_request_tenant(tenant) {
+                return Err(AuthError::Http(409));
+            }
+        }
+        let mut transition = self.begin_transition(false, false, expected.is_none())?;
         let Some(tenant) = tenant else {
             // With no workspace to send, silent restoration cannot proceed.
             return Err(self.settle_failed_refresh(transition, AuthError::Unauthorized));
         };
-        let result = transport::refresh_session_unlocked(tenant, expected).await;
+        // Even an admin provider without a fixed host tenant must fence
+        // this particular refresh to the tenant captured before dispatch.
+        transition.request_tenant = Some(tenant.clone());
+        if !transition.is_current() {
+            return Err(AuthError::Http(409));
+        }
+        let result = transport::refresh_session_unlocked(tenant.clone(), expected).await;
         if !transition.is_current() {
             return Err(AuthError::Network);
         }
@@ -836,8 +1376,7 @@ impl AuthContext {
             }
             Err(error) => return Err(self.settle_failed_refresh(transition, error)),
         };
-        let previous_user = self.user.try_get_untracked().flatten();
-        if !refresh_matches_identity(
+        if new_session.tenant != tenant || !refresh_matches_identity(
             previous_session.as_ref(),
             previous_user.as_ref(),
             &new_session,
@@ -859,9 +1398,9 @@ impl AuthContext {
         }
     }
 
-    /// Restore session state after a page load: revalidate the
-    /// in-memory/SSR-provided session when still usable, otherwise
-    /// attempt cookie refresh before sending a current-user request.
+    /// Revalidate an already observed session when still usable, otherwise
+    /// renew its exact lineage. Browser discovery without an observed session
+    /// is owned exclusively by the mounted provider's cold-start path.
     pub async fn restore_session(&self) -> Result<(), AuthError> {
         let Some(session) = self.session.try_get_untracked() else {
             return Err(AuthError::Network);
@@ -897,18 +1436,19 @@ impl AuthContext {
             return Err(AuthError::Network);
         }
         match result {
-            Ok(Some(user)) => {
-                if self
-                    .user
-                    .try_get_untracked()
-                    .flatten()
-                    .is_some_and(|previous| previous.id != user.id)
-                {
+            Ok(Some(mut user)) => {
+                let previous = self.user.try_get_untracked().flatten();
+                if previous.as_ref().is_some_and(|previous| previous.id != user.id) {
                     self.user_state.set(None);
                     self.session_state.set(None);
                     drop(transition);
                     return Err(AuthError::Http(409));
                 }
+                // Current-user transports do not attest email verification.
+                // A read-only observation cannot lift a credential restriction.
+                user.email_verification_required |= previous
+                    .as_ref()
+                    .is_some_and(|previous| previous.email_verification_required);
                 self.user_state.set(Some(user));
                 if transition.complete(true) {
                     Ok(())
@@ -978,6 +1518,15 @@ impl AuthContext {
                 _ => Unconfirmed,
             };
         }
+        #[cfg(target_arch = "wasm32")]
+        if browser && self.foreign_logout.try_get().flatten().is_some_and(|(tenant, epoch)| {
+            epoch.is_some() && browser_epoch::matches(&epoch)
+                && self.request_tenant_is_current() && storage::matches_request_tenant(&tenant)
+        }) {
+            // A confirmed peer logout may offer sign-in. The scope remains
+            // unverified, so guest operations and stale cookie intents stay blocked.
+            return SignIn;
+        }
         if self.reauthentication_generation.try_get().flatten() == Some(scope.generation) {
             return SignIn;
         }
@@ -997,16 +1546,16 @@ impl AuthContext {
 
     /// Do not hand an unverified or otherwise uncertain session to transport consumers.
     pub fn get_token(&self) -> Option<String> {
-        if !self.client_scope().is_ready()
-            || !self
-                .user
-                .try_get()
-                .flatten()
-                .is_some_and(|user| !user.email_verification_required)
-        {
+        self.get_token_at(now_unix_secs())
+    }
+
+    fn get_token_at(&self, now: i64) -> Option<String> {
+        if !self.client_scope().is_ready() {
             return None;
         }
-        self.session.try_get().flatten().map(|s| s.token)
+        let user = self.user.try_get().flatten()?;
+        let session = self.session.try_get().flatten()?;
+        crate::model::access_session_is_usable(&session, &user, now).then_some(session.token)
     }
 
     pub fn get_tenant(&self) -> Option<String> {
@@ -1017,8 +1566,11 @@ impl AuthContext {
     }
 }
 
-fn mailbox_observation_matches(user: &AuthUser, actor_id: &str, confirmed_email: &str) -> bool {
-    !user.email_verification_required && user.id == actor_id && user.email == confirmed_email
+fn mailbox_observation_matches(user: &AuthUser, actor_id: &str, confirmed_email: Option<&str>) -> bool {
+    !user.email_verification_required
+        && user.id == actor_id
+        && !user.email.trim().is_empty()
+        && confirmed_email.is_none_or(|email| user.email == email)
 }
 
 /// A refresh may update role/permissions, but never silently replace the
@@ -1030,7 +1582,9 @@ fn refresh_matches_identity(
     next_user: &AuthUser,
 ) -> bool {
     match (previous_session, previous_user) {
-        (None, None) => true,
+        (None, None) => !next_user.id.trim().is_empty()
+            && crate::core::session_id_from_access_token(&next_session.token)
+                .is_some_and(|id| crate::core::canonical_session_id(&id)),
         (Some(session), Some(user)) => {
             session.tenant == next_session.tenant
                 && user.id == next_user.id
@@ -1050,29 +1604,29 @@ impl Default for AuthContext {
     }
 }
 
-#[component]
-pub fn AuthProvider(
-    children: Children,
-    #[prop(optional)] tenant_slug: Option<String>,
-) -> impl IntoView {
-    let binding = tenant_slug
-        .as_deref()
-        .map(storage::bind_request_tenant)
-        .transpose();
-    let auth_context = AuthContext::new();
-    if let Err(error) = &binding {
-        auth_context.error_state.set(Some(error.to_string()));
-        auth_context.scope.update(|scope| scope.set_verified(false));
-        auth_context.loading_state.set(false);
+/// Install the canonical lifecycle under the current Leptos Owner.
+/// Hosts composing disjoint roots in one WASM must retain that owner
+/// until every consumer has been disposed.
+pub fn provide_auth_context(tenant_slug: Option<String>) -> AuthContext {
+    if let Some(parent) = use_context::<AuthContext>()
+        && parent.can_reuse_for_tenant(tenant_slug.as_deref())
+    {
+        // The existing owner already supplies the signals, listener and
+        // refresh timer. A nested view must not start a second lifecycle.
+        return parent;
     }
-
+    let auth_context = AuthContext::for_request_tenant(tenant_slug);
     provide_context(auth_context.clone());
 
     #[cfg(target_arch = "wasm32")]
-    let listeners_ready = auth_context.install_epoch_listeners();
+    let binding_ready = auth_context.scope.get_untracked().generation < u64::MAX;
     #[cfg(target_arch = "wasm32")]
-    if !listeners_ready {
-        auth_context.scope.update(|scope| scope.set_verified(false));
+    let listeners_ready = binding_ready && auth_context.install_epoch_listeners();
+    #[cfg(target_arch = "wasm32")]
+    if binding_ready && !listeners_ready {
+        auth_context.scope.update(ClientAuthScope::abandon);
+        auth_context.user_state.set(None);
+        auth_context.session_state.set(None);
         auth_context.loading_state.set(false);
         auth_context
             .error_state
@@ -1080,24 +1634,49 @@ pub fn AuthProvider(
     }
 
     #[cfg(target_arch = "wasm32")]
-    if binding.is_ok() && listeners_ready {
+    if listeners_ready {
         // Credentials are never read from browser storage: restore the
         // session from the server-held HttpOnly cookie (silent
         // refresh), keeping the loading flag up so protected routes
         // do not flash the login form first.
         let auth_for_init = auth_context.clone();
+        let initial_scope = auth_context.scope.get_untracked();
         Effect::new(move |previous: Option<()>| {
             if previous.is_none() {
                 let auth = auth_for_init.clone();
                 spawn_local(async move {
-                    if auth
-                        .loading_state
-                        .try_update(|loading| *loading = true)
-                        .is_none()
+                    // An explicit credential action or foreign event may win
+                    // before this deferred mount task is first polled.
+                    if auth.scope.try_get_untracked() != Some(initial_scope)
+                        || auth.is_loading.try_get_untracked() != Some(true)
                     {
                         return;
                     }
-                    if let Err(err) = auth.restore_session().await {
+                    let empty = auth.session.try_get_untracked() == Some(None)
+                        && auth.user.try_get_untracked() == Some(None);
+                    let result = if empty {
+                        if auth.startup_tenant.is_some() {
+                            auth.restore_cold_start().await
+                        } else if auth.epoch_is_current() && storage::get_tenant().is_none() {
+                            // No tenant was available at mount. Offer explicit
+                            // sign-in without starting ambient-cookie discovery.
+                            let _ = auth.reauthentication_generation.try_update(|slot| {
+                                *slot = Some(initial_scope.generation);
+                            });
+                            Err(AuthError::Unauthorized)
+                        } else {
+                            Err(AuthError::Http(409))
+                        }
+                    } else if auth.epoch_is_current() {
+                        auth.restore_session().await
+                    } else {
+                        auth.invalidate_foreign_projection();
+                        return;
+                    };
+                    if let Err(err) = result {
+                        if auth.scope.try_get_untracked() == Some(initial_scope) {
+                            let _ = auth.error_state.try_update(|slot| *slot = Some(err.to_string()));
+                        }
                         tracing::debug!(
                             ?err,
                             "initial session restore failed or session not present"
@@ -1114,6 +1693,10 @@ pub fn AuthProvider(
                 let auth = auth_for_interval.clone();
                 spawn_local(async move {
                     if auth.logout_is_unconfirmed()
+                        || !auth.epoch_is_current()
+                        || auth.scope.try_get_untracked().is_none_or(|scope| {
+                            scope.is_pending() || scope.generation == u64::MAX
+                        })
                         || auth.session.try_get_untracked().flatten().is_none()
                     {
                         return;
@@ -1132,12 +1715,117 @@ pub fn AuthProvider(
         );
     }
 
+    auth_context
+}
+
+#[component]
+pub fn AuthProvider(
+    children: Children,
+    #[prop(optional)] tenant_slug: Option<String>,
+) -> impl IntoView {
+    provide_auth_context(tenant_slug);
     children()
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disjoint_consumers_reuse_the_explicit_auth_owner() {
+        let root = Owner::new();
+        let auth = root.with(|| provide_auth_context(Some("shop".into())));
+        let first = Owner::new();
+        let second = Owner::new();
+        let a = first.with(|| {
+            provide_context(auth.clone());
+            provide_auth_context(Some("shop".into()))
+        });
+        let b = second.with(|| {
+            provide_context(auth.clone());
+            provide_auth_context(Some("shop".into()))
+        });
+        auth.user_state.set(Some(user()));
+        assert_eq!(a.user().get_untracked(), Some(user()));
+        assert_eq!(b.user().get_untracked(), Some(user()));
+        first.cleanup();
+        assert_eq!(b.user().get_untracked(), Some(user()));
+        second.cleanup();
+        root.cleanup();
+        assert_eq!(auth.user().try_get_untracked(), None);
+    }
+
+    #[test]
+    fn compatible_nested_provider_reuses_owner_without_weakening_tenant_binding() {
+        let owner = Owner::new();
+        owner.with(|| {
+            let auth = AuthContext::for_request_tenant(Some("shop".into()));
+            assert!(auth.can_reuse_for_tenant(None));
+            assert!(auth.can_reuse_for_tenant(Some("shop")));
+            assert!(!auth.can_reuse_for_tenant(Some("other")));
+            assert!(!AuthContext::new().can_reuse_for_tenant(Some("shop")));
+        });
+    }
+
+    #[test]
+    fn duplicate_foreign_notifications_do_not_churn_the_invalidated_scope() {
+        let owner = Owner::new();
+        owner.with(|| {
+            let auth = AuthContext::new();
+            auth.session_state.set(Some(session()));
+            auth.user_state.set(Some(user()));
+            let before = auth.scope.get_untracked();
+            auth.invalidate_foreign_projection();
+            let invalidated = auth.scope.get_untracked();
+            assert_ne!(before, invalidated);
+            assert!(!invalidated.is_ready());
+            assert_eq!(auth.get_token(), None);
+            assert_eq!(auth.user().get_untracked(), None);
+            auth.invalidate_foreign_projection();
+            assert_eq!(auth.scope.get_untracked(), invalidated);
+        });
+    }
+
+    #[test]
+    fn foreign_host_binding_never_exposes_snapshot_or_admits_a_transition() {
+        let owner = Owner::new();
+        owner.with(|| {
+            storage::provide_server_auth_snapshot(storage::ServerAuthSnapshot {
+                session: Some(session()),
+                user: Some(user()),
+            });
+            let auth = AuthContext::for_request_tenant(Some("other-shop".into()));
+            assert_eq!(auth.user().get_untracked(), None);
+            assert_eq!(auth.session().get_untracked(), None);
+            assert_eq!(auth.get_token(), None);
+            assert!(!auth.client_scope().is_ready());
+            assert_eq!(auth.client_scope().generation, u64::MAX);
+            assert!(auth.begin_scope_transition(true).is_err());
+            assert!(auth.begin_scope_transition(false).is_err());
+            assert_eq!(storage::get_tenant().as_deref(), Some("shop"));
+        });
+    }
+
+    #[test]
+    fn bound_provider_rejects_foreign_credential_intents_before_io() {
+        use futures_util::FutureExt;
+        let owner = Owner::new();
+        owner.with(|| {
+            let auth = AuthContext::for_request_tenant(Some("shop".into()));
+            let scope = auth.client_scope_untracked();
+            assert_eq!(
+                auth.sign_in_locked("a@example.test".into(), "password".into(), "other".into())
+                    .now_or_never(),
+                Some(Err(AuthError::Unauthorized))
+            );
+            assert_eq!(
+                auth.sign_up_locked("a@example.test".into(), "password".into(), None, "other".into())
+                    .now_or_never(),
+                Some(Err(AuthError::Unauthorized))
+            );
+            assert_eq!(auth.client_scope_untracked(), scope);
+        });
+    }
 
     #[test]
     fn invalidated_transition_cannot_verify_a_different_scope() {
@@ -1282,23 +1970,29 @@ mod tests {
         assert!(mailbox_observation_matches(
             &observed,
             &observed.id,
-            &observed.email
+            Some(&observed.email)
         ));
         assert!(!mailbox_observation_matches(
             &observed,
             "another-user",
-            &observed.email
+            Some(&observed.email)
         ));
         assert!(!mailbox_observation_matches(
             &observed,
             &observed.id,
-            "different@example.test"
+            Some("different@example.test")
         ));
+        assert!(mailbox_observation_matches(&observed, &observed.id, None));
+        assert!(!mailbox_observation_matches(&observed, "another-user", None));
+        let mut empty = observed.clone();
+        empty.email.clear();
+        assert!(!mailbox_observation_matches(&empty, &empty.id, None));
         observed.email_verification_required = true;
+        assert!(!mailbox_observation_matches(&observed, &observed.id, None));
         assert!(!mailbox_observation_matches(
             &observed,
             &observed.id,
-            &observed.email
+            Some(&observed.email)
         ));
     }
 
@@ -1458,17 +2152,46 @@ mod tests {
 
             let transition = auth.begin_scope_transition(true).unwrap();
             assert_eq!(credentials.get(), (None, None));
+            assert_eq!(auth.user().get_untracked(), None);
+            assert_eq!(auth.session().get_untracked(), None);
             auth.session_state.set(Some(AuthSession {
                 token: "other-access".into(),
                 tenant: "other-shop".into(),
                 ..session()
             }));
+            auth.user_state.set(Some(user()));
             assert_eq!(credentials.get(), (None, None));
             assert!(transition.complete(true));
             assert_eq!(
                 credentials.get(),
                 (Some("other-access".into()), Some("other-shop".into()))
             );
+        });
+    }
+
+    #[test]
+    fn failed_identity_switch_retires_old_pair_and_logout_retry() {
+        let owner = Owner::new();
+        owner.with(|| {
+            let auth = AuthContext::new();
+            auth.session_state.set(Some(logout_session()));
+            auth.user_state.set(Some(user()));
+            let original_scope = auth.client_scope_untracked();
+            let target = auth.observed_logout_target().unwrap();
+            auth.logout_recovery.set(Some(LogoutRecovery {
+                target,
+                retry_scope: Some(original_scope),
+            }));
+            let transition = auth.begin_scope_transition(true).unwrap();
+            assert_eq!(auth.session().get_untracked(), None);
+            assert_eq!(auth.user().get_untracked(), None);
+            assert!(!auth.logout_is_unconfirmed());
+            assert!(transition.complete(false));
+            assert!(!auth.client_scope_untracked().is_ready());
+            assert_ne!(auth.client_scope_untracked(), original_scope);
+            assert_eq!(auth.expected_session_id(), Ok(None));
+            assert!(auth.logout_retry_target(original_scope).is_err());
+            assert_eq!(auth.get_token(), None);
         });
     }
 
@@ -1516,7 +2239,11 @@ mod tests {
             &next,
             &next_user
         ));
-        assert!(refresh_matches_identity(None, None, &next, &next_user));
+        assert!(!refresh_matches_identity(None, None, &next, &next_user));
+        let discovered = logout_session();
+        assert!(refresh_matches_identity(None, None, &discovered, &next_user));
+        next_user.id.clear();
+        assert!(!refresh_matches_identity(None, None, &discovered, &next_user));
     }
 
     #[test]
@@ -1549,6 +2276,28 @@ mod tests {
             assert_eq!(auth.get_token(), None);
             // The tenant remains available to the public verification flow.
             assert_eq!(auth.get_tenant().as_deref(), Some("shop"));
+        });
+    }
+
+    #[test]
+    fn credentials_stop_at_the_refresh_safety_boundary_without_losing_lineage() {
+        let owner = Owner::new();
+        owner.with(|| {
+            let auth = AuthContext::new();
+            let retained = AuthSession {
+                expires_at: 1_000,
+                ..logout_session()
+            };
+            auth.session_state.set(Some(retained.clone()));
+            auth.user_state.set(Some(user()));
+
+            assert_eq!(auth.get_token_at(939), Some(retained.token.clone()));
+            assert_eq!(auth.get_token_at(940), None);
+            assert_eq!(auth.get_token_at(1_000), None);
+            assert_eq!(auth.get_token(), None);
+            assert_eq!(auth.session().get_untracked(), Some(retained));
+            assert!(auth.expected_session_id().unwrap().is_some());
+            assert!(auth.observed_logout_target().is_ok());
         });
     }
 

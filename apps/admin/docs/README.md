@@ -46,6 +46,10 @@ Next.js surfaces or native lifecycle admission.
 
 `apps/admin` must not become the owner of module business logic. If a module provides its own admin UI, that surface remains alongside the module and is connected via a manifest-driven contract.
 
+Unknown host routes and missing module registrations render their localized
+not-found views with HTTP 404 in SSR. A known disabled module remains a distinct
+availability decision; this does not change owner authorization or browser-only routing.
+
 The module route provides the tenant's effective module slugs via
 `UiEnabledModules`. Module pages use the same host policy result to mount
 optional panels. Each owner authorizes its own requests independently.
@@ -60,6 +64,18 @@ a Leptos render/bind adapter. This split is enforced by a quick verifier
 Host-shell messages use Fluent catalogs through the framework-neutral `rustok-ui-i18n` owner.
 `app/providers/locale.rs` is only a Leptos lifecycle adapter for the effective locale signal and
 explicit operator selection persistence; it does not parse catalogs or define fallback semantics.
+Standalone SSR renders the selected locale and theme on the document root and
+uses the same locale for host transport requests. Locale, theme and desktop
+sidebar visibility are independent, allowlisted presentation cookies; a native
+same-origin POST changes only one cookie and redirects to the current local
+document address, preserving its query. The preference endpoint neither
+consumes nor updates Auth credentials. The existing host cookie security
+middleware enforces Secure where required. No inline styles or scripts are
+needed; embedded hydration and CSR retain their existing browser storage.
+Mobile navigation uses a native checkbox, independent of the desktop preference.
+The same sidebar and its module/permission filters are available below the desktop
+breakpoint, including in scriptless documents. The panel is bounded and scrollable.
+Mounted browser verification remains pending.
 
 `/workflows` redirects to the owner-owned overview and templates surface at
 `/modules/workflow`. The host still composes only the workflow detail editor, execution history,
@@ -136,7 +152,7 @@ The host-owned cache health operator page keeps its read model in
 `src/features/cache/transport/`. The page renders the transport result and does not own a raw
 GraphQL request or server-function call.
 
-Dashboard reads and header search respect the host-selected transport (GraphQL for standalone SSR, native for the embedded server). Dashboard resource payloads are scoped to the current verified Auth generation and redact upstream failure text. Header search invalidates on every edit/close and accepts results only for the current request, raw query and verified scope; retired owners and late replies cannot publish stale suggestions. Each rendered result action carries the response generation, Auth scope and original query and checks them again before navigation. Result rows are buttons rather than independent links so a retired action cannot bypass the check through default link navigation. Module navigation validates a complete page with the canonical slug grammar before adding it to the accumulated snapshot. Mounted browser verification remains pending.
+Dashboard reads and header search respect the host-selected transport (GraphQL for standalone SSR, native for the embedded server). Dashboard resource payloads are scoped to the current verified Auth generation and redact upstream failure text. Interactive header search is mounted only when its registered module page is enabled and the verified operator has the owner's effective settings:read permission; standalone scriptless SSR exposes a link to the Search workspace instead of a nonfunctional autocomplete control. In interactive profiles, selection rechecks module availability and uses the target owner's typed UUID selector (product, blog post, page, forum category/topic), otherwise it opens the search playground with the encoded query. Header search invalidates on every edit/close and accepts results only for the current request, raw query and verified scope; retired owners and late replies cannot publish stale suggestions. Each rendered result action carries the response generation, Auth scope and original query and checks them again before navigation. Result rows are buttons rather than independent links so a retired action cannot bypass the check through default link navigation. Module navigation validates a complete page with the canonical slug grammar before adding it to the accumulated snapshot. Mounted browser verification remains pending.
 
 Query-only navigation and Admin route sanitization use the shared Leptos URL builder,
 preserving the existing mount path and fragment when selectors are replaced or removed.
@@ -390,6 +406,18 @@ forwarding metadata. All cookie-bearing responses are private/no-store; local HT
 development does not force `Secure` and never removes an existing attribute.
 Explicit Page Builder preview/intents and cookie-consuming native POST calls
 retain snapshot admission; explicit bearer requests never exchange the cookie.
+The account menu uses a native disclosure in every profile. Standalone logout
+posts the rendered tenant and expected session UUID to the Auth-owned document
+handler. It admits only same-origin document forms, does not exchange the
+refresh cookie in middleware, and clears it with a 303 to sign-in only after
+the Auth owner confirms revocation. Rejected or unconfirmed requests are
+private/no-store, preserve the cookie, and report failure. The form contains
+no bearer or refresh token. Embedded/CSR logout retains the Auth client
+transition and its browser fence. Mounted browser verification remains pending.
+
+The `/api/fn/admin/graphql` relay uses only its explicit request-body token and tenant,
+never exchanges the ambient refresh cookie, and returns private/no-store responses
+without validators even when the upstream response is anonymous.
 Cookie-consuming POST requests must have exactly one `Sec-Fetch-Site: same-origin`
 before the middleware exchanges a refresh credential. Missing, foreign or duplicate
 metadata cannot trigger rotation; handler-specific CSRF validation is still required.

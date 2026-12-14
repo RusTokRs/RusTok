@@ -51,14 +51,33 @@ the schema created by `rustok-migrations`.
   enable/disable outcomes against that observed policy before finalizing.
   The standalone projection still uses seed defaults; it does not certify
   the serving host's active-composition policy.
-  The standalone host does not advertise rollout, so the full apply
-  workflow cannot currently reach that verifier.
+  The standalone executor uses the rollout port selected by its trusted host.
+  The stock CLI currently starts without that binding and blocks apply.
+- Share the host-selected `InstallerDeployment` between CLI and HTTP.
+  Provision the signed operations release and exact package and component
+  bytes outside the candidate role, under trust-controlled local filesystem
+  permissions. The installer verifies those bytes and authenticates the
+  running controller via its dedicated mTLS identity probe before preparation
+  and again before rollout handoff. That probe makes no claim about agent
+  identity, staging, recovery, or role readiness.
+  Preflight and apply project availability from the same port type. Preparation
+  and rollout use the selected provider.
+- The opt-in prepared Core provider verifies a separate supervisor-signed
+  record containing the exact redacted plan, placement, topology, numeric
+  PostgreSQL endpoint and cluster/database identities, staged role digest and
+  retained recovery archive digest, and a restore-rehearsal reference. It
+  verifies the supplied files, holds a database-local read-only advisory
+  reservation against concurrent Core attempts, checks the empty target again
+  on the migration connection, and submits only one first-install rollout to the
+  Modules owner. It does not create a database, perform a restore, or start a
+  role. Its in-memory preparation gate is not automatic crash recovery.
 - Keep SeaORM and database concerns outside the neutral `rustok-installer`
   contracts and outside HTTP hosts.
 
 ## Entry points
 
 - `InstallerPersistenceService`
+- `InstallerDeployment`
 - `SeaOrmInstallerPorts`
 - `SeaOrmInstallerBootstrapPorts`
 - `SeaOrmInstallerApplyPorts`

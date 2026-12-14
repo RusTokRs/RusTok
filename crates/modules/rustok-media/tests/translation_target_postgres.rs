@@ -146,18 +146,30 @@ async fn run_usage_contract(database: &TestDatabase) -> TestResult<()> {
     let foreign = service.upload(png_upload(other_tenant)).await?;
     let usage = service.usage_snapshot(tenant_id).await?;
     assert_eq!(usage.tenant_id, tenant_id);
-    assert_eq!((usage.file_count, usage.total_bytes), (2, first.size + second.size));
+    assert_eq!(
+        (usage.file_count, usage.total_bytes),
+        (2, first.size + second.size)
+    );
     let foreign_usage = service.usage_snapshot(other_tenant).await?;
-    assert_eq!((foreign_usage.file_count, foreign_usage.total_bytes), (1, foreign.size));
+    assert_eq!(
+        (foreign_usage.file_count, foreign_usage.total_bytes),
+        (1, foreign.size)
+    );
 
     service.delete(tenant_id, first.id).await?;
     let remaining = service.usage_snapshot(tenant_id).await?;
-    assert_eq!((remaining.file_count, remaining.total_bytes), (1, second.size));
+    assert_eq!(
+        (remaining.file_count, remaining.total_bytes),
+        (1, second.size)
+    );
     service.delete(tenant_id, second.id).await?;
     let empty = service.usage_snapshot(tenant_id).await?;
     assert_eq!((empty.file_count, empty.total_bytes), (0, 0));
     let foreign_usage = service.usage_snapshot(other_tenant).await?;
-    assert_eq!((foreign_usage.file_count, foreign_usage.total_bytes), (1, foreign.size));
+    assert_eq!(
+        (foreign_usage.file_count, foreign_usage.total_bytes),
+        (1, foreign.size)
+    );
     Ok(())
 }
 
@@ -186,7 +198,9 @@ async fn run_concurrent_upserts(database: &TestDatabase) -> TestResult<()> {
         alt_text: None,
         caption: None,
     };
-    let initial = left.upsert_translation(tenant_id, media.id, input("initial")).await?;
+    let initial = left
+        .upsert_translation(tenant_id, media.id, input("initial"))
+        .await?;
     assert_eq!(initial.revision, 1);
 
     // Both ordinary writers must use the same asset fence as exact apply.
@@ -205,11 +219,14 @@ async fn run_concurrent_upserts(database: &TestDatabase) -> TestResult<()> {
     };
     tokio::pin!(writes);
     assert!(
-        tokio::time::timeout(Duration::from_millis(250), &mut writes).await.is_err(),
+        tokio::time::timeout(Duration::from_millis(250), &mut writes)
+            .await
+            .is_err(),
         "ordinary writes must wait for the asset fence"
     );
     lock.commit().await?;
-    let (left_result, right_result) = tokio::time::timeout(Duration::from_secs(5), &mut writes).await?;
+    let (left_result, right_result) =
+        tokio::time::timeout(Duration::from_secs(5), &mut writes).await?;
     let mut revisions = [left_result?.revision, right_result?.revision];
     revisions.sort_unstable();
     assert_eq!(revisions, [2, 3]);

@@ -1,4 +1,5 @@
 import { graphqlRequest } from '@/lib/graphql';
+import type { ForumTopicMoveCommand, ForumTopicMoveReceipt } from '../core/topic-move';
 import type { RichTextDocument, RichTextView } from '@rustok/richtext';
 import type {
   ForumTopicForkCommand,
@@ -349,34 +350,24 @@ export async function updateForumTopic(
 }
 
 /** Load every owner-visible candidate for admin topic selectors. Never return a partial list. */
+const ADMIN_TOPIC_PAGE_SIZE = 100;
+const ADMIN_TOPIC_LOAD_LIMIT = 5_000;
+
 export async function listForumTopics(
   opts: GqlOpts = {},
   input: { locale?: string } = {}
 ): Promise<ForumTopicSummary[]> {
-  const query = `
-    query ForumTopics($tenantId: UUID!, $locale: String, $after: String, $perPage: Int) {
-      forumTopics(tenantId: $tenantId, locale: $locale, after: $after, perPage: $perPage) {
-        nextCursor
-        items {
-          id
-          locale
-          effectiveLocale
-          title
-          slug
-          categoryId
-          replyCount
-          solutionReplyId
-        }
-      }
-    }
-  `;
-
-  const items = new Map<string, ForumTopicSummary>();
-  const cursors = new Set<string>();
+  const items: ForumTopicSummary[] = [];
+  const seenTopicIds = new Set<string>();
+  const seenCursors = new Set<string>();
   let after: string | null = null;
+
   for (;;) {
     const data: {
-      forumTopics: { items: ForumTopicSummary[]; nextCursor: string | null };
+      forumTopics?: {
+        items?: ForumTopicSummary[];
+        nextCursor?: string | null;
+      } | null;
     } = await graphqlRequest<
       {
         tenantId: string;
@@ -384,34 +375,80 @@ export async function listForumTopics(
         after: string | null;
         perPage: number;
       },
-      { forumTopics: { items: ForumTopicSummary[]; nextCursor: string | null } }
+      {
+        forumTopics?: {
+          items?: ForumTopicSummary[];
+          nextCursor?: string | null;
+        } | null;
+      }
     >(
-      query,
-      { tenantId: opts.tenantId!, locale: input.locale, after, perPage: 100 },
+      `
+        query AdminForumTopics($tenantId: UUID!, $locale: String, $after: String, $perPage: Int) {
+          forumTopics(tenantId: $tenantId, locale: $locale, after: $after, perPage: $perPage) {
+            items {
+              id
+              title
+              slug
+              locale
+              effectiveLocale
+              categoryId
+              replyCount
+              solutionReplyId
+            }
+            nextCursor
+          }
+        }
+      `,
+      {
+        tenantId: opts.tenantId!,
+        locale: input.locale,
+        after,
+        perPage: ADMIN_TOPIC_PAGE_SIZE
+      },
       undefined,
       opts.tenantSlug,
       { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
     );
 
-    const page = data.forumTopics;
-    for (const item of page.items) items.set(item.id, item);
-    if (page.nextCursor === null) return Array.from(items.values());
-    if (
-      !page.nextCursor ||
-      cursors.has(page.nextCursor) ||
-      page.items.length === 0
-    ) {
-      throw new Error('Forum topic pagination did not advance');
+    const page = data?.forumTopics;
+    if (!page || !Array.isArray(page.items)) {
+      throw new Error('Forum topic pagination returned an invalid page.');
     }
-    cursors.add(page.nextCursor);
-    after = page.nextCursor;
+    if (page.items.length > ADMIN_TOPIC_PAGE_SIZE) {
+      throw new Error('Forum topic page exceeded the owner page size.');
+    }
+
+    for (const topic of page.items) {
+      if (!topic || typeof topic.id !== 'string' || !topic.id.trim()) {
+        throw new Error('Forum topic page contains an invalid topic identity.');
+      }
+      if (seenTopicIds.has(topic.id)) {
+        throw new Error('Forum topic pagination contains a duplicate topic.');
+      }
+      seenTopicIds.add(topic.id);
+      items.push(topic);
+    }
+
+    if (items.length > ADMIN_TOPIC_LOAD_LIMIT) {
+      throw new Error(
+        'Forum topic count exceeds the owner limit of ' + ADMIN_TOPIC_LOAD_LIMIT + '.'
+      );
+    }
+
+    const nextCursor = page.nextCursor;
+    if (nextCursor === null) return items;
+    if (
+      typeof nextCursor !== 'string' ||
+      !nextCursor.trim() ||
+      page.items.length === 0 ||
+      seenCursors.has(nextCursor)
+    ) {
+      throw new Error('Forum topic pagination did not advance.');
+    }
+    seenCursors.add(nextCursor);
+    after = nextCursor;
   }
 }
-
-/** Upper bound for admin operations that need a whole thread. Above it the load is refused. */
-const ADMIN_REPLY_LOAD_LIMIT = 5000;
-const ADMIN_REPLY_PAGE_SIZE = 100;
-
 export async function listForumTopicReplies(
   topicId: string,
   opts: GqlOpts = {},
@@ -674,6 +711,64 @@ export async function mergeForumTopics(
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
   return data.mergeForumTopic;
+}
+
+export async function moveForumTopic(
+  command: ForumTopicMoveCommand,
+  opts: GqlOpts = {}
+): Promise<ForumTopicMoveReceipt> {
+  const mutation = `
+    mutation MoveForumTopic(
+      $tenantId: UUID
+      $topicId: UUID!
+      $input: MoveForumTopicGraphqlInput!
+    ) {
+      moveForumTopic(
+        tenantId: $tenantId
+        topicId: $topicId
+        input: $input
+      ) {
+        operationId
+        eventId
+        topicId
+        sourceCategoryId
+        targetCategoryId
+        actorId
+        reason
+        publishedReplyCount
+        movedAt
+      }
+    }
+  `;
+
+  const data = await graphqlRequest<
+    {
+      tenantId?: string | null;
+      topicId: string;
+      input: {
+        operationId: string;
+        targetCategoryId: string;
+        reason: string;
+      };
+    },
+    { moveForumTopic: ForumTopicMoveReceipt }
+  >(
+    mutation,
+    {
+      tenantId: opts.tenantId,
+      topicId: command.topicId,
+      input: {
+        operationId: command.operationId,
+        targetCategoryId: command.targetCategoryId,
+        reason: command.reason
+      }
+    },
+    undefined,
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
+  );
+
+  return data.moveForumTopic;
 }
 
 export async function renameForumTopicSlug(

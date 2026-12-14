@@ -30,6 +30,8 @@ pub enum CheckoutInventoryExecutionError {
     OperationJournal(#[from] CheckoutOperationError),
     #[error("checkout inventory snapshot is invalid: {0}")]
     Snapshot(String),
+    #[error("checkout channel admission before inventory reservation failed with `{code}` (retryable={retryable})")]
+    ChannelAdmission { code: String, retryable: bool },
     #[error(
         "inventory boundary failed for cart line {cart_line_item_id} and reservation {reservation_id}: {code}: {message}"
     )]
@@ -121,9 +123,8 @@ impl CheckoutInventoryReservationExecutor {
         let mut lines = snapshot.cart.line_items.iter().collect::<Vec<_>>();
         lines.sort_by_key(|line| line.id);
         let mut reservations = Vec::new();
-        // Request-local canonical Channel observation. A fully journaled replay needs no new
-        // selection; unresolved/failed owner reads never fall back to a page/global channel.
-        let mut resolved_channel: Option<Option<String>> = None;
+        // Already confirmed reservations are historical facts and are adopted without
+        // re-admission. Each still-planned owner call needs a fresh Channel observation.
 
         for line in lines {
             let Some(variant_id) = line.variant_id else {
@@ -164,31 +165,25 @@ impl CheckoutInventoryReservationExecutor {
                 deadline: self.port_deadline,
                 action: "reserve",
             });
-            if resolved_channel.is_none() {
-                match crate::storefront_channel::resolve_cart_channel(
-                    &self.db,
-                    &port_context,
-                    &snapshot.cart,
-                )
-                .await
-                {
-                    Ok(channel) => resolved_channel = Some(channel),
-                    Err(boundary) => {
-                        // Channel resolution is a commerce-side read; it is not an
-                        // inventory owner boundary and must not touch the reservation journal.
-                        return Err(CheckoutInventoryExecutionError::Boundary {
-                            cart_line_item_id: line.id,
-                            reservation_id: planned.reservation_id,
-                            code: boundary.code,
-                            message: boundary.message,
-                            retryable: boundary.retryable,
-                        });
-                    }
-                }
-            }
-            let port_context = match resolved_channel.as_ref().cloned().flatten() {
+            let resolved_channel = crate::storefront_channel::resolve_cart_channel(
+                &self.db,
+                &port_context,
+                &snapshot.cart,
+            )
+            .await
+            .map_err(|boundary| CheckoutInventoryExecutionError::ChannelAdmission {
+                // This is a Commerce-side read, not an Inventory outcome. Keep
+                // the planned identity and do not record an owner failure.
+                code: boundary.code,
+                retryable: boundary.retryable,
+            })?;
+            let port_context = match resolved_channel {
                 Some(channel) => port_context.with_channel(channel),
-                None => port_context,
+                None => {
+                    let mut context = port_context;
+                    context.channel = None;
+                    context
+                }
             };
             let provider_result = self
                 .reservation_port

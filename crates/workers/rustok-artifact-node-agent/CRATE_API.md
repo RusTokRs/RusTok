@@ -11,7 +11,7 @@ The agent operates under strict architectural isolation boundaries:
 - It executes untrusted Rhai scripts only via an out-of-process sandbox (`rustok-sandbox-transport`) and validates WebAssembly components via `wasm-tools`/wasmtime runtime checks.
 - It supervises side-by-side execution slots (`Slot A` and `Slot B`) enabling zero-downtime traffic switching with retained hot-standby predecessor slots.
 - It runs an out-of-process node watchdog (`NodeWatchdog`) providing automatic, single-attempt rollback upon candidate crashes or probe threshold failures.
-- It coordinates fenced worker generation handoffs (`FencedWorkerGenerationCoordinator`) preventing concurrent job claims during rollouts.
+- It models fenced worker generation handoffs (`FencedWorkerGenerationCoordinator`); the supervisor and rollout owner must enforce them.
 
 ## Public surface
 
@@ -34,9 +34,12 @@ The agent operates under strict architectural isolation boundaries:
 - `DeploymentSlot`: Enum representing node-local execution slots (`SlotA`, `SlotB`).
 - `SlotState`: Lifecycle state of an execution slot (`Empty`, `PreStaged`, `Serving`, `Standby`).
 - `SlotSupervisor`: State machine managing transitions and traffic switching across Slot A and Slot B.
-- `HttpSsrSwitchingCoordinator`: Proxy router coordinator enforcing pre-switch safety, atomic cutover, and bounded rollback.
-- `FencedWorkerGenerationCoordinator`: Multi-generation coordinator guaranteeing mutually exclusive worker execution.
+- `HttpSsrSwitchingCoordinator`: In-memory proxy target model; it does not route requests, admit traffic, or implement production cutover.
+- `FencedWorkerGenerationCoordinator`: Local handoff state; binds the prepared generation and rollback predecessor and rejects reuse of admitted generations. A host must separately enforce these decisions and confirm process drain.
 - `NativeReadinessObserver` (Linux and Windows): Reads the exact supervised native child's loopback readiness under an owner-issued lease. Can send an explicit `ok` as `Healthy` on that same lease; returns the owner receipt without authorizing activation.
+- `ManagedFirstInstall` (Linux and Windows): Owns the exact first-install child and its private pipe, plus an exclusive local launch fence. Can report `Healthy` on a fresh observation, but cannot authorize ingress or write `Active`. The caller must retain the handle and reconcile the rollout before claiming a completed installation.
+- `ManagedNativeDrain` (Linux and Windows): Borrows the exact tracked serving child and its verified snapshot, then returns local evidence only after a successful process exit. Does not grant worker or traffic admission.
+- `NativeDrainReporter`: Sends verified process-exit evidence with a drain-only mTLS identity and validates the returned owner receipt. It does not issue launch or traffic permissions.
 - `NativeCandidatePreflight` (Linux and Windows): A point-in-time result for the verified diagnostic child, returned only after cleanup and a final lease renewal. It is separate from serving readiness and never changes slot, worker, or owner state.
 - `NodeWatchdog`: Active health monitor observing candidate execution windows and triggering recovery on failure.
 - `WatchdogConfig`, `WatchdogStatus`, `WatchdogRecoveryReceipt`: Configuration and outcome receipts for watchdog monitoring.
@@ -87,6 +90,12 @@ Verified via:
   - Pre-switch failure verification (0 recovery attempts consumed).
   - Post-switch recovery and single-attempt rollback limits.
   - Fenced worker generation handoff and symmetric rollback.
+- `NativeReadinessObserver::probe_managed_first_install` claims only the
+  expected Prepared first-install monolith for bounded launch observation.
+  It starts the private, digest-verified image in `native-managed` mode, on
+  IPv4 loopback with auto-migration off, and drains it before returning the
+  actual response state. This method never reports Healthy or Active and
+  refuses replacement assignments.
 - Scoped verification: `cargo test -p rustok-artifact-node-agent`.
 - Scoped linter: `cargo clippy -p rustok-artifact-node-agent --all-targets`.
 - Gatekeeper verification: `python scripts/verify/verify-remediation-gate.py`.

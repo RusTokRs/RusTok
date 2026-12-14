@@ -1,6 +1,7 @@
 //! Typed mTLS transport for durable artifact-node agent and topology operations.
 
 mod client;
+mod installer_identity;
 mod native_server;
 mod reconciliation_server;
 mod server;
@@ -14,6 +15,7 @@ pub mod proto {
 }
 
 pub use client::GrpcArtifactNodeAgent;
+pub use installer_identity::{GrpcInstallerController, InstallerControllerIdentityGrpcService};
 pub use native_server::NativeDistributionAgentGrpcService;
 pub use reconciliation_server::{
     ArtifactNodeReconciliationGrpcService, ModuleArtifactNodeReconciliationAuthenticator,
@@ -29,8 +31,8 @@ pub use tonic::transport::ClientTlsConfig;
 /// Exact external framing revision for the separately deployed node agent.
 pub const ARTIFACT_NODE_AGENT_PROTOCOL_REVISION: u32 = 1;
 
-/// First wire revision of the independently configured native agent service.
-pub const NATIVE_DISTRIBUTION_AGENT_PROTOCOL_REVISION: u32 = 2;
+/// Exact wire revision of the independently configured native agent service.
+pub const NATIVE_DISTRIBUTION_AGENT_PROTOCOL_REVISION: u32 = 3;
 
 /// Node reconciliation bodies contain an immutable assignment and bounded
 /// evidence references, never a CAS payload.

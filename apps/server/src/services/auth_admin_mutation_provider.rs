@@ -119,9 +119,20 @@ where
     let app = oauth_apps::hydrate_exact_translation(db, app, locale.as_str())
         .await
         .map_err(internal_admin_error)?;
+    project_oauth_app_record(db, app, true).await
+}
+
+async fn project_oauth_app_record<C>(
+    db: &C,
+    app: oauth_apps::Model,
+    has_exact_copy: bool,
+) -> Result<OAuthAppMutationRecord, AuthAdminMutationError>
+where
+    C: ConnectionTrait,
+{
     let active_token_count = oauth_tokens::Entity::find()
         .filter(oauth_tokens::Column::AppId.eq(app.id))
-        .filter(oauth_tokens::Column::TenantId.eq(context.tenant_id))
+        .filter(oauth_tokens::Column::TenantId.eq(app.tenant_id))
         .filter(oauth_tokens::Column::TokenKind.eq(oauth_tokens::TOKEN_KIND_REFRESH))
         .filter(oauth_tokens::Column::RevokedAt.is_null())
         .filter(oauth_tokens::Column::ExpiresAt.gt(chrono::Utc::now()))
@@ -135,7 +146,7 @@ where
     let granted_permissions = app.granted_permissions_list();
     let managed_by_manifest = app.managed_by_manifest();
     let is_active = app.is_active();
-    let can_edit = app.can_edit();
+    let can_edit = has_exact_copy && app.can_edit();
     let can_rotate_secret = app.can_rotate_secret();
     let can_revoke = app.can_revoke();
 
@@ -545,7 +556,32 @@ impl ServerAuthAdminMutationProvider {
         context: &AuthAdminMutationContext,
         app: oauth_apps::Model,
     ) -> Result<OAuthAppMutationRecord, AuthAdminMutationError> {
-        build_oauth_app_record(&self.db, context, app).await
+        // Reads can display the tenant/platform fallback without treating it as
+        // editable text in the requested locale. Writes still require exact copy.
+        let locale = context.locale.as_deref().ok_or_else(|| {
+            AuthAdminMutationError::Validation(
+                "auth administration requires a host-resolved effective locale".to_string(),
+            )
+        })?;
+        let locale = oauth_apps::normalize_runtime_copy_locale(locale).map_err(|_| {
+            AuthAdminMutationError::Validation(
+                "auth administration requires a valid effective locale other than und".to_string(),
+            )
+        })?;
+        let tenant = tenants::find_by_id(&self.db, app.tenant_id)
+            .await
+            .map_err(internal_admin_error)?;
+        let translations = oauth_apps::load_translations(&self.db, app.tenant_id, app.id)
+            .await
+            .map_err(internal_admin_error)?;
+        let has_exact_copy = translations.iter().any(|row| row.locale == locale);
+        let app = oauth_apps::hydrate_with_translations_for_locale(
+            app,
+            &translations,
+            Some(&locale),
+            tenant.as_ref().map(|tenant| tenant.default_locale.as_str()),
+        );
+        project_oauth_app_record(&self.db, app, has_exact_copy).await
     }
 }
 

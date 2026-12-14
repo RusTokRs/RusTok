@@ -40,7 +40,7 @@ test("paging contract accepts current initial and continuation request fencing",
 for (const [before, after, diagnostic] of [
   [".map(|data| (requested_key, data))", ".map(|data| (resource_key.get_untracked(), data))", /initial fetch returns request identity/],
   ["let topic_page_key = page_key;", "let topic_page_key = resource_key.get_untracked();", /paging uses the fetched identity/],
-  ["if forum_page_is_current(resource_key, &page_key)", "if true", /read-state availability ignores stale initial results/],
+  ["if !forum_page_is_current(resource_key, &page_key)", "if false", /read-state availability ignores stale initial results/],
 ]) {
   test(`paging guard rejects ${after}`, () => {
     const result = runMutation(before, after);

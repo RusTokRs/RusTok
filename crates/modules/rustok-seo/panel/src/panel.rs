@@ -1,8 +1,18 @@
 use leptos::ev::SubmitEvent;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
+use rustok_auth_ui::{
+    model::ClientAuthScope,
+    ui::leptos::{
+        AuthContext,
+        hooks::{use_auth, use_tenant, use_token},
+    },
+};
 use rustok_seo_targets::SeoTargetSlug;
+use std::{
+    future::{Future, poll_fn},
+    task::Poll,
+};
 
 use crate::components::{
     SeoControlPlaneWidgets, SeoSchemaPreviewCard, SeoSnippetPreviewCard, SeoSummaryTile,
@@ -17,6 +27,46 @@ use crate::model::{
 use crate::transport;
 use rustok_api::normalize_locale_tag;
 
+#[derive(Clone, Copy)]
+struct SeoPanelScope {
+    auth: StoredValue<AuthContext>,
+    mounted: StoredValue<()>,
+}
+
+impl SeoPanelScope {
+    fn new(auth: AuthContext) -> Self {
+        Self {
+            auth: StoredValue::new(auth),
+            mounted: StoredValue::new(()),
+        }
+    }
+
+    fn current(self, expected: ClientAuthScope) -> bool {
+        self.mounted.try_get_value().is_some()
+            && expected.is_ready()
+            && self.auth.try_get_value().is_some_and(|auth| {
+                auth.client_scope_untracked() == expected && untrack(|| auth.is_authenticated())
+            })
+    }
+
+    async fn run<F: Future>(self, expected: ClientAuthScope, future: F) -> Option<F::Output> {
+        let mut future = Box::pin(future);
+        poll_fn(move |cx| {
+            if !self.current(expected) {
+                return Poll::Ready(None);
+            }
+            future.as_mut().poll(cx).map(Some)
+        })
+        .await
+    }
+
+    fn spawn(self, expected: ClientAuthScope, future: impl Future<Output = ()> + 'static) {
+        spawn_local(async move {
+            let _ = self.run(expected, future).await;
+        });
+    }
+}
+
 #[component]
 pub fn SeoEntityPanel(
     target_kind: SeoTargetSlug,
@@ -27,6 +77,8 @@ pub fn SeoEntityPanel(
     #[prop(optional, into)] empty_message: Option<TextProp>,
     #[prop(optional, default = false)] show_control_plane_widgets: bool,
 ) -> impl IntoView {
+    let auth = use_auth();
+    let scope = SeoPanelScope::new(auth.clone());
     let token = use_token();
     let tenant = use_tenant();
     let current_locale = normalized_locale(locale.get_untracked()).unwrap_or_default();
@@ -34,6 +86,7 @@ pub fn SeoEntityPanel(
     let loaded_meta = RwSignal::new(Option::<SeoMetaView>::None);
     let busy_key = RwSignal::new(Option::<String>::None);
     let status_message = RwSignal::new(Option::<String>::None);
+    let active_operation = RwSignal::new(None::<uuid::Uuid>);
 
     let title_locale = locale;
     let title_override = panel_title;
@@ -69,73 +122,101 @@ pub fn SeoEntityPanel(
     });
 
     let load_target_kind = target_kind.clone();
-    let load_meta = Callback::new(move |(entity_id, next_locale): (String, String)| {
-        let target_kind = load_target_kind.clone();
-        let token_value = token.get_untracked();
-        let tenant_value = tenant.get_untracked();
-        busy_key.set(Some("load".to_string()));
-        status_message.set(None);
-        spawn_local(async move {
-            match transport::fetch_seo_meta(
-                token_value,
-                tenant_value,
-                target_kind.clone(),
-                entity_id,
-                Some(next_locale.clone()),
-            )
-            .await
-            {
-                Ok(Some(meta)) => {
-                    form.update(|draft| draft.apply_record(&meta));
-                    loaded_meta.set(Some(meta.clone()));
-                    status_message.set(Some(format!(
-                        "{} {}.",
-                        tr(
-                            Some(next_locale.as_str()),
-                            "Loaded explicit SEO metadata from",
-                            "Загружены явные SEO-метаданные из",
-                        ),
-                        source_label(Some(next_locale.as_str()), meta.source.as_str())
-                    )));
-                }
-                Ok(None) => {
-                    form.update(|draft| {
-                        draft.apply_locale(next_locale.clone());
-                        draft.clear_content();
-                    });
-                    loaded_meta.set(None);
-                    status_message.set(Some(tr(
-                        Some(next_locale.as_str()),
-                        "No explicit SEO record yet. Entity/domain fallback is still active.",
-                        "Явной SEO-записи пока нет. Фоллбек сущности/домена остаётся активным.",
-                    )));
-                }
-                Err(err) => {
-                    loaded_meta.set(None);
-                    form.update(|draft| {
-                        draft.apply_locale(next_locale.clone());
-                        draft.clear_content();
-                    });
-                    status_message.set(Some(err.to_string()));
-                }
+    let load_meta = Callback::new(
+        move |(entity_id, next_locale, auth_generation): (String, String, ClientAuthScope)| {
+            if !scope.current(auth_generation) {
+                return;
             }
-            busy_key.set(None);
-        });
-    });
+            let operation_id = uuid::Uuid::new_v4();
+            active_operation.set(Some(operation_id));
+            let target_kind = load_target_kind.clone();
+            let token_value = token.get_untracked();
+            let tenant_value = tenant.get_untracked();
+            busy_key.set(Some("load".to_string()));
+            status_message.set(None);
+            scope.spawn(auth_generation, async move {
+                let result = transport::fetch_seo_meta(
+                    token_value,
+                    tenant_value,
+                    target_kind,
+                    entity_id,
+                    Some(next_locale.clone()),
+                )
+                .await;
+                if active_operation.get_untracked() != Some(operation_id) {
+                    return;
+                }
+                match result {
+                    Ok(Some(meta)) => {
+                        form.update(|draft| draft.apply_record(&meta));
+                        loaded_meta.set(Some(meta.clone()));
+                        status_message.set(Some(format!(
+                            "{} {}.",
+                            tr(
+                                Some(next_locale.as_str()),
+                                "Loaded explicit SEO metadata from",
+                                "Загружены явные SEO-метаданные из",
+                            ),
+                            source_label(Some(next_locale.as_str()), meta.source.as_str())
+                        )));
+                    }
+                    Ok(None) => {
+                        form.update(|draft| {
+                            draft.apply_locale(next_locale.clone());
+                            draft.clear_content();
+                        });
+                        loaded_meta.set(None);
+                        status_message.set(Some(tr(
+                            Some(next_locale.as_str()),
+                            "No explicit SEO record yet. Entity/domain fallback is still active.",
+                            "Явной SEO-записи пока нет. Фоллбек сущности/домена остаётся активным.",
+                        )));
+                    }
+                    Err(err) => {
+                        loaded_meta.set(None);
+                        form.update(|draft| {
+                            draft.apply_locale(next_locale.clone());
+                            draft.clear_content();
+                        });
+                        status_message.set(Some(err.to_string()));
+                    }
+                }
+                busy_key.set(None);
+                active_operation.set(None);
+            });
+        },
+    );
 
+    let initial_auth = auth.clone();
+    let initial_token = token;
+    let initial_tenant = tenant;
     let initial_locale = locale;
     let initial_target = target_id;
     let load_meta_for_effect = load_meta;
     Effect::new(move |_| {
+        let auth_generation = initial_auth.client_scope();
+        let authenticated = initial_auth.is_authenticated();
+        let _token = initial_token.get();
+        let _tenant = initial_tenant.get();
         let entity_id = initial_target.get().unwrap_or_default();
         let raw_locale = initial_locale.get();
         let next_locale = normalized_locale(raw_locale.clone());
-        form.update(|draft| draft.apply_locale(next_locale.clone().unwrap_or_default()));
-        loaded_meta.set(None);
 
+        // A target, locale, tenant or Auth transition invalidates every older
+        // load/write continuation and removes the previous entity's draft.
+        active_operation.set(None);
+        busy_key.set(None);
+        status_message.set(None);
+        loaded_meta.set(None);
+        form.update(|draft| {
+            draft.apply_locale(next_locale.clone().unwrap_or_default());
+            draft.clear_content();
+        });
+
+        if !auth_generation.is_ready() || !authenticated {
+            return;
+        }
         if entity_id.trim().is_empty() {
-            status_message.set(None);
-            form.update(|draft| draft.clear_content());
             return;
         }
 
@@ -144,7 +225,6 @@ pub fn SeoEntityPanel(
                 Some(raw_locale.as_str()),
                 err.as_str(),
             )));
-            form.update(|draft| draft.clear_content());
             return;
         }
 
@@ -154,11 +234,10 @@ pub fn SeoEntityPanel(
                 "SEO panel is waiting for the host locale.",
                 "SEO-панель ждёт локаль от host-приложения.",
             )));
-            form.update(|draft| draft.clear_content());
             return;
         };
 
-        load_meta_for_effect.run((entity_id, next_locale));
+        load_meta_for_effect.run((entity_id, next_locale, auth_generation));
     });
 
     let completeness = Memo::new(move |_| form.get().completeness_report());
@@ -231,6 +310,9 @@ pub fn SeoEntityPanel(
     let save_target_kind = target_kind.clone();
     let save_meta = Callback::new(move |ev: SubmitEvent| {
         ev.prevent_default();
+        if busy_key.get_untracked().is_some() {
+            return;
+        }
         status_message.set(None);
         let ui_locale = locale.get_untracked();
 
@@ -260,11 +342,21 @@ pub fn SeoEntityPanel(
             }
         };
 
+        let auth_generation = auth.client_scope_untracked();
+        if !scope.current(auth_generation) {
+            return;
+        }
+        let operation_id = uuid::Uuid::new_v4();
+        active_operation.set(Some(operation_id));
         busy_key.set(Some("save".to_string()));
         let token_value = token.get_untracked();
         let tenant_value = tenant.get_untracked();
-        spawn_local(async move {
-            match transport::save_seo_meta(token_value, tenant_value, input).await {
+        scope.spawn(auth_generation, async move {
+            let result = transport::save_seo_meta(token_value, tenant_value, input).await;
+            if active_operation.get_untracked() != Some(operation_id) {
+                return;
+            }
+            match result {
                 Ok(meta) => {
                     form.update(|draft| draft.apply_record(&meta));
                     loaded_meta.set(Some(meta));
@@ -277,12 +369,16 @@ pub fn SeoEntityPanel(
                 Err(err) => status_message.set(Some(err.to_string())),
             }
             busy_key.set(None);
+            active_operation.set(None);
         });
     });
 
     let publish_locale = locale;
     let publish_target_kind = target_kind.clone();
     let publish_revision = Callback::new(move |_| {
+        if busy_key.get_untracked().is_some() {
+            return;
+        }
         status_message.set(None);
         let ui_locale = publish_locale.get_untracked();
         let Some(entity_id) = target_id.get_untracked() else {
@@ -302,20 +398,29 @@ pub fn SeoEntityPanel(
             return;
         }
 
+        let auth_generation = auth.client_scope_untracked();
+        if !scope.current(auth_generation) {
+            return;
+        }
+        let operation_id = uuid::Uuid::new_v4();
+        active_operation.set(Some(operation_id));
         busy_key.set(Some("publish".to_string()));
         let token_value = token.get_untracked();
         let tenant_value = tenant.get_untracked();
         let publish_target_kind = publish_target_kind.clone();
-        spawn_local(async move {
-            match transport::publish_seo_revision(
+        scope.spawn(auth_generation, async move {
+            let result = transport::publish_seo_revision(
                 token_value,
                 tenant_value,
                 publish_target_kind,
                 entity_id,
                 None,
             )
-            .await
-            {
+            .await;
+            if active_operation.get_untracked() != Some(operation_id) {
+                return;
+            }
+            match result {
                 Ok(revision) => {
                     status_message.set(Some(format!(
                         "{} {}.",
@@ -330,11 +435,15 @@ pub fn SeoEntityPanel(
                 Err(err) => status_message.set(Some(err.to_string())),
             }
             busy_key.set(None);
+            active_operation.set(None);
         });
     });
 
     let ai_target_kind = target_kind.clone();
     let generate_ai = Callback::new(move |()| {
+        if busy_key.get_untracked().is_some() {
+            return;
+        }
         let Some(entity_id) = target_id.get_untracked().filter(|id| !id.trim().is_empty()) else {
             return;
         };
@@ -342,18 +451,27 @@ pub fn SeoEntityPanel(
         let token_value = token.get_untracked();
         let tenant_value = tenant.get_untracked();
         let ui_locale = locale.get_untracked();
+        let auth_generation = auth.client_scope_untracked();
+        if !scope.current(auth_generation) {
+            return;
+        }
+        let operation_id = uuid::Uuid::new_v4();
+        active_operation.set(Some(operation_id));
         busy_key.set(Some("ai_generate".to_string()));
         status_message.set(None);
-        spawn_local(async move {
-            match transport::generate_seo_meta(
+        scope.spawn(auth_generation, async move {
+            let result = transport::generate_seo_meta(
                 token_value,
                 tenant_value,
                 ai_target_kind,
                 entity_id,
                 Some(ui_locale.clone()),
             )
-            .await
-            {
+            .await;
+            if active_operation.get_untracked() != Some(operation_id) {
+                return;
+            }
+            match result {
                 Ok(generated) => {
                     form.update(|draft| draft.apply_generated(&generated));
                     status_message.set(Some(tr(
@@ -365,6 +483,7 @@ pub fn SeoEntityPanel(
                 Err(err) => status_message.set(Some(err.to_string())),
             }
             busy_key.set(None);
+            active_operation.set(None);
         });
     });
 
@@ -406,6 +525,10 @@ pub fn SeoEntityPanel(
                     <SeoSnippetPreviewCard form=form locale=locale />
 
                     <form class="space-y-5" on:submit=move |ev| save_meta.run(ev)>
+                        <fieldset
+                            class="space-y-5"
+                            disabled=move || busy_key.get().is_some()
+                        >
                         <div class="grid gap-4 md:grid-cols-2">
                             <label class="block space-y-2">
                                 <span class="text-sm font-medium text-card-foreground">
@@ -568,6 +691,7 @@ pub fn SeoEntityPanel(
                             </div>
                         </div>
 
+                        </fieldset>
                         <div class="flex flex-wrap gap-3">
                             <button
                                 type="submit"
@@ -753,5 +877,31 @@ mod tests {
     fn normalized_locale_rejects_empty_and_invalid_values() {
         assert_eq!(normalized_locale(String::new()), None);
         assert_eq!(normalized_locale("**".to_string()), None);
+    }
+}
+
+
+#[cfg(test)]
+mod auth_scope_tests {
+    use super::{AuthContext, ClientAuthScope, SeoPanelScope};
+    use leptos::prelude::*;
+    use std::{
+        future::poll_fn,
+        task::{Context, Poll, Waker},
+    };
+
+    #[test]
+    fn unverified_panel_scope_does_not_poll_a_request() {
+        let owner = Owner::new();
+        owner.with(|| {
+            let scope = SeoPanelScope::new(AuthContext::default());
+            let request = poll_fn(|_| -> Poll<()> {
+                panic!("unverified SEO panel request was polled");
+            });
+            let mut guarded = Box::pin(scope.run(ClientAuthScope::new(false), request));
+            let mut context = Context::from_waker(Waker::noop());
+
+            assert_eq!(guarded.as_mut().poll(&mut context), Poll::Ready(None));
+        });
     }
 }

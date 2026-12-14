@@ -60,7 +60,7 @@ impl SupplierBridge {
         principal: AuthPrincipalContext,
         pool: &str,
     ) -> Result<i64, SupplierError> {
-        let actor = self
+        let (actor, _) = self
             .0
             .authorize(
                 tenant,
@@ -83,7 +83,7 @@ impl SupplierBridge {
         principal: AuthPrincipalContext,
         invoice_id: &str,
     ) -> Result<SupplierReceipt, SupplierError> {
-        let actor = self
+        let (actor, _) = self
             .0
             .authorize(
                 tenant,
@@ -107,7 +107,7 @@ impl SupplierBridge {
         store_id: &str,
         order: SupplierOrder<'_>,
     ) -> Result<Uuid, SupplierError> {
-        let actor = self
+        let (actor, _) = self
             .0
             .authorize(
                 tenant,
@@ -140,7 +140,7 @@ impl SupplierBridge {
         principal: AuthPrincipalContext,
         id: Uuid,
     ) -> Result<Vec<SupplierKey>, SupplierError> {
-        let actor = self
+        let (actor, _) = self
             .0
             .authorize(
                 tenant,

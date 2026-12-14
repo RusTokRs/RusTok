@@ -1,4 +1,4 @@
-//! Readiness evidence for a supervisor-owned, verified native child on Linux.
+//! Readiness evidence for a supervisor-owned, verified native child on Linux and Windows.
 //! Serving observation is separate from supervised, non-serving diagnostics.
 
 use std::time::Duration;
@@ -26,11 +26,16 @@ use crate::native_lease::{
 };
 
 mod candidate;
+mod managed;
 #[cfg_attr(target_os = "linux", path = "native_readiness/linux.rs")]
 #[cfg_attr(windows, path = "native_readiness/windows.rs")]
 mod platform;
 
 pub use candidate::{NativeCandidatePreflight, NativeCandidateStatus};
+pub use managed::{
+    ManagedFirstInstall, ManagedNativeDrain, ManagedNativeExit, NativeDrainRecordContext,
+    NativeDrainReporter,
+};
 
 const MAX_REPLY_BYTES: usize = 4096;
 
@@ -42,7 +47,7 @@ pub enum NativeServingStatus {
     Unhealthy,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct NativeServingObservation {
     pub claim_id: Uuid,
     pub rollout_id: Uuid,
@@ -63,6 +68,14 @@ pub enum NativeServingHandoff {
 #[serde(deny_unknown_fields)]
 struct AggregateReadiness {
     status: NativeServingStatus,
+    // Development without a monitoring token forwards the already-redacted
+    // host response. Permit its named empty arrays, never diagnostics.
+    #[serde(default, rename = "checks")]
+    _checks: [(); 0],
+    #[serde(default, rename = "modules")]
+    _modules: [(); 0],
+    #[serde(default, rename = "degraded_reasons")]
+    _degraded_reasons: [(); 0],
 }
 
 /// Outside-supervisor operations on an owner-issued Prepared assignment.
@@ -290,7 +303,7 @@ fn healthy_report(
 
 async fn probe(http: &Client, port: u16) -> Result<NativeServingStatus, String> {
     let (code, body) = loopback_reply(http, port, "/health/ready").await?;
-    let AggregateReadiness { status } = serde_json::from_slice(&body)
+    let AggregateReadiness { status, .. } = serde_json::from_slice(&body)
         .map_err(|_| "invalid public native readiness response".to_string())?;
     if (status == NativeServingStatus::Unhealthy) != (code == StatusCode::SERVICE_UNAVAILABLE) {
         return Err("native readiness HTTP status disagrees with its response".into());
@@ -364,4 +377,29 @@ async fn exact_listener(
         return Err("native process changed while verifying its listener".into());
     }
     Ok(ListeningSocket { pid, identity })
+}
+
+#[cfg(test)]
+mod aggregate_tests {
+    use super::*;
+
+    #[test]
+    fn accepts_only_the_aggregate_and_explicitly_empty_diagnostics() {
+        let redacted = br#"{"status":"ok","checks":[],"modules":[],"degraded_reasons":[]}"#;
+        assert_eq!(
+            serde_json::from_slice::<AggregateReadiness>(redacted)
+                .unwrap()
+                .status,
+            NativeServingStatus::Ok
+        );
+        for invalid in [
+            r#"{"status":"ok","checks":[{"name":"test"}]}"#,
+            r#"{"status":"ok","modules":[null]}"#,
+            r#"{"status":"ok","degraded_reasons":["test"]}"#,
+            r#"{"status":"ok","detail":null}"#,
+            r#"{"status":"ok","status":"degraded"}"#,
+        ] {
+            assert!(serde_json::from_str::<AggregateReadiness>(invalid).is_err());
+        }
+    }
 }

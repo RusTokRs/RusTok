@@ -14,6 +14,7 @@
 ### Transport & Resolvers
 - `StorefrontForumBulkReadResult`, `TransportError`: Result and error representations for forum transport.
 - `fetch_storefront_forum`, `fetch_storefront_reply_current_revision`, `fetch_storefront_topic_current_revision`: Forum data query functions.
+- `forum_reactions_enabled_for_tenant` (SSR only): host composition hint from `ForumEngagementMode`, using the canonical settings reader. An unavailable policy is an error; Reactions still authorizes its own requests.
 - `fetch_storefront_quote_content`, `fetch_storefront_quote_content_owner`: Exact-locale historical quote reads through the selected Native Server or GraphQL transport; failures never switch transports.
 - `mark_all_storefront_topics_read`, `mark_storefront_category_read`, `mark_storefront_topic_read`: Read state tracking functions.
 - `resolve_storefront_category_route`, `resolve_storefront_topic_route`: Canonical route resolution functions.
@@ -36,6 +37,7 @@
 - Mark-read commands for topics and categories.
 
 ### Domain Invariants
+- Mounted Forum results and draft actions belong to a verified Auth scope; scoped native reads check the server audience and private GraphQL operations carry verified credentials.
 - Only channel-visible categories and topics are accessible to users.
 - Public quote reads enforce storefront channel/audience visibility; owner quote reads use the current author/moderator audience policy, including policy-admitted archived topics.
 - The Next.js storefront verifies selected quote text against the exact public snapshot before attaching the relation; the Leptos package exposes equivalent APIs but does not yet render a quote-selection action.

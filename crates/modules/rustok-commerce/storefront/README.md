@@ -39,3 +39,8 @@ Leptos storefront UI package for the `rustok-commerce` module.
 
 - See [CRATE_API.md](CRATE_API.md) for full contract specification.
 - See [platform docs](../../../../docs/index.md).
+
+The Leptos checkout route retains the first Order command for the current cart
+across workspace refreshes. A retry after an unconfirmed reply reuses its
+idempotency key while that route remains mounted. Reload or unmount recovery
+remains with the checkout owner; an unconfirmed reply is not a cancellation.

@@ -1,6 +1,9 @@
 pub(crate) mod attribute_lifecycle;
+pub(crate) mod catalog_write;
 pub(crate) mod combinations;
+pub(crate) mod document_write;
 pub(crate) mod initial_catalog;
+pub(crate) mod media_write;
 pub(crate) mod route;
 pub(crate) mod variant_axes;
 pub(crate) mod variant_create;
@@ -2004,6 +2007,15 @@ pub(crate) fn text_or_none(value: String) -> Option<String> {
     normalize_ui_text(value.as_str())
 }
 
+/// Product attaches an existing Media asset, never an external URL or a fabricated ID.
+pub(crate) fn parse_product_media_asset_id(value: &str) -> Result<String, String> {
+    uuid::Uuid::parse_str(value.trim())
+        .ok()
+        .filter(|id| !id.is_nil())
+        .map(|id| id.to_string())
+        .ok_or_else(|| "Enter a valid, non-nil Media asset UUID.".to_string())
+}
+
 /// Parses a quantity typed into an admin form (inventory, image position).
 ///
 /// A typo must never silently become `0`, which would zero live stock or jump an
@@ -2179,6 +2191,21 @@ pub(crate) struct ProductImageViewModel {
     pub position: i32,
     pub is_first: bool,
     pub is_last: bool,
+}
+
+/// Exact translation only: the display fallback is never an edit source.
+pub(crate) fn exact_product_image_alt_text(
+    product: &ProductDetail,
+    image_id: &str,
+    locale: Option<&str>,
+) -> String {
+    let locale = locale.unwrap_or(rustok_api::PLATFORM_FALLBACK_LOCALE);
+    product.images.iter()
+        .find(|image| image.id == image_id)
+        .and_then(|image| image.translations.iter()
+            .find(|translation| translation.locale == locale))
+        .and_then(|translation| translation.alt_text.clone())
+        .unwrap_or_default()
 }
 
 pub(crate) fn build_product_image_view_models(
@@ -4469,6 +4496,15 @@ mod tests {
     }
 
     #[test]
+    fn media_asset_input_accepts_only_existing_asset_identity_syntax() {
+        let id = "550e8400-e29b-41d4-a716-446655440000";
+        assert_eq!(parse_product_media_asset_id(&format!(" {id} ")).unwrap(), id);
+        assert!(parse_product_media_asset_id("").is_err());
+        assert!(parse_product_media_asset_id("https://example.com/image.jpg").is_err());
+        assert!(parse_product_media_asset_id("00000000-0000-0000-0000-000000000000").is_err());
+    }
+
+    #[test]
     fn product_image_view_models_track_ordering_flags() {
         let mut product = product_detail();
         product.images = vec![
@@ -4478,6 +4514,10 @@ mod tests {
                 url: "https://example.com/1.jpg".to_string(),
                 alt_text: Some("Front view".to_string()),
                 position: 0,
+                translations: vec![crate::model::ProductImageTranslation {
+                    locale: "en".into(),
+                    alt_text: Some("Exact English".into()),
+                }],
             },
             crate::model::ProductImage {
                 id: "img-2".to_string(),
@@ -4485,9 +4525,12 @@ mod tests {
                 url: "https://example.com/2.jpg".to_string(),
                 alt_text: None,
                 position: 1,
+                translations: vec![],
             },
         ];
 
+        assert_eq!(exact_product_image_alt_text(&product, "img-1", Some("en")), "Exact English");
+        assert_eq!(exact_product_image_alt_text(&product, "img-1", Some("ru")), "");
         let models = build_product_image_view_models(&product);
         assert_eq!(models.len(), 2);
         assert!(models[0].is_first);

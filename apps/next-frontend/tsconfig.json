@@ -30,6 +30,9 @@
       }
     ],
     "paths": {
+      "@rustok/next-fluent/client": ["./node_modules/@rustok/next-fluent/dist/client"],
+      "lucide-react": ["./node_modules/lucide-react"],
+      "@/shared/ui/shadcn/button": ["./src/shared/ui/base/button"],
       "*": [
         "./*"
       ],

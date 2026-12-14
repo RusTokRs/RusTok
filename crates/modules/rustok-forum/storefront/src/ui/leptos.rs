@@ -1,5 +1,6 @@
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustok_auth_ui::{model::ClientAuthScope, ui::leptos::AuthContext};
 use leptos_ui_routing::read_route_query_value;
 use rustok_api::normalize_locale_tag;
 use rustok_ui_core::UiRouteContext;
@@ -28,7 +29,7 @@ use crate::model::{
     ForumCategoryListItem, ForumReplyDetail, ForumReplyPage, ForumTopicDetail, StorefrontForumData,
     StorefrontForumQuoteTargetKind, StorefrontForumSavedQuoteReference,
 };
-use crate::transport;
+use crate::transport::{self, ForumAuth};
 
 fn forum_storefront_content_lang(locale: &str) -> String {
     normalize_locale_tag(locale).unwrap_or_else(|| "und".to_string())
@@ -77,6 +78,35 @@ fn forum_resource_source(
 
 #[component]
 pub fn ForumView() -> impl IntoView {
+    let auth = use_context::<AuthContext>();
+    let admission = Memo::new({
+        let auth = auth.clone();
+        move |_| {
+            let auth = auth.as_ref()?;
+            let scope = auth.client_scope();
+            if !scope.is_ready() {
+                return None;
+            }
+            let authenticated = auth.is_authenticated();
+            if !authenticated && (auth.user().get().is_some() || auth.session().get().is_some()) {
+                return None;
+            }
+            Some((scope, authenticated))
+        }
+    });
+    move || {
+        let auth = auth.as_ref()?;
+        let (scope, authenticated) = admission.get()?;
+        Some(view! {
+            <ScopedForumView auth=auth.clone() scope=scope authenticated=authenticated />
+        })
+    }
+}
+
+#[component]
+fn ScopedForumView(auth: AuthContext, scope: ClientAuthScope, authenticated: bool) -> impl IntoView {
+    let scope = ForumAuth::new(auth, scope, authenticated);
+    provide_context(scope);
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let selected_category_id = read_route_query_value(&route_context, "category");
     let selected_topic_id = read_route_query_value(&route_context, "topic");
@@ -132,19 +162,34 @@ pub fn ForumView() -> impl IntoView {
         move || resource_key.get(),
         move |requested_key| async move {
             let (category_id, topic_id, locale, _, selection) = requested_key.clone();
-            transport::fetch_storefront_forum(category_id, topic_id, locale, selection)
-                .await
-                .map(|data| (requested_key, data))
+            if !scope.current() {
+                return Err(transport::scope_unavailable());
+            }
+            let result = transport::fetch_storefront_forum_scoped(scope, category_id, topic_id, locale, selection).await;
+            if !scope.current() {
+                return Err(transport::scope_unavailable());
+            }
+            result.map(|data| (requested_key, data))
         },
     );
 
     let on_mark_topic_read = Callback::new(move |topic_id: String| {
+        if !scope.can_write() || mutation_busy.get_untracked() {
+            return;
+        }
         let locale = mutation_locale.clone();
         set_mutation_busy.set(true);
         set_mutation_error.set(None);
         spawn_local(async move {
-            match transport::mark_storefront_topic_read(topic_id, locale).await {
-                Ok(()) => set_refresh_nonce.update(|value| *value += 1),
+            if !scope.can_write() || mutation_busy.try_get_untracked().is_none() {
+                return;
+            }
+            let result = transport::mark_storefront_topic_read_scoped(scope, topic_id, locale).await;
+            if !scope.can_write() || mutation_busy.try_get_untracked().is_none() {
+                return;
+            }
+            match result {
+                Ok(()) => set_refresh_nonce.update(|value| *value = value.saturating_add(1)),
                 Err(error) => set_mutation_error.set(Some(error)),
             }
             set_mutation_busy.set(false);
@@ -152,10 +197,16 @@ pub fn ForumView() -> impl IntoView {
     });
 
     let on_post_submitted = Callback::new(move |_topic_id: String| {
-        set_refresh_nonce.update(|value| *value += 1);
+        if scope.can_write() && refresh_nonce.try_get_untracked().is_some() {
+            set_refresh_nonce.update(|value| *value = value.saturating_add(1));
+        }
     });
     let on_select_category =
-        Callback::new(move |category_id: String| set_category_override.set(Some(category_id)));
+        Callback::new(move |category_id: String| {
+            if scope.current() {
+                set_category_override.set(Some(category_id));
+            }
+        });
 
     view! {
         <section class="overflow-hidden rounded-[2rem] border border-border bg-gradient-to-br from-card via-card to-muted/35 p-8 shadow-sm">
@@ -191,11 +242,16 @@ pub fn ForumView() -> impl IntoView {
                         let load_error_label = load_error_label.clone();
                         let on_mark_topic_read = on_mark_topic_read;
                         Suspend::new(async move {
-                            match forum_resource.await {
+                            let result = forum_resource.await;
+                            if !scope.current() {
+                                return ().into_any();
+                            }
+                            match result {
                                 Ok((page_key, data)) => {
-                                    if forum_page_is_current(resource_key, &page_key) {
-                                        set_read_state_available.set(data.read_state_available);
+                                    if !forum_page_is_current(resource_key, &page_key) {
+                                        return ().into_any();
                                     }
+                                    set_read_state_available.set(scope.can_write() && data.read_state_available);
                                     view! {
                                         <ForumShowcase
                                             resource_key
@@ -234,6 +290,7 @@ fn ForumShowcase(
     on_mark_topic_read: Callback<String>,
     mutation_busy: ReadSignal<bool>,
 ) -> impl IntoView {
+    let scope = expect_context::<ForumAuth>();
     let StorefrontForumData {
         topic_selection,
         categories,
@@ -282,7 +339,7 @@ fn ForumShowcase(
     let topic_page_key = page_key;
     let reply_page_key = topic_page_key.clone();
     let load_more_topics = Callback::new(move |_: ()| {
-        if topics_busy.get() || !forum_page_is_current(resource_key, &topic_page_key) {
+        if !scope.current() || topics_busy.get() || !forum_page_is_current(resource_key, &topic_page_key) {
             return;
         }
         let Some(cursor) = topics_page.get().next_cursor else {
@@ -295,7 +352,12 @@ fn ForumShowcase(
         set_topics_busy.set(true);
         set_topics_error.set(None);
         spawn_local(async move {
+            if !scope.current() || !forum_page_is_current(resource_key, &requested_key) {
+                if scope.current() { let _ = set_topics_busy.try_update(|value| *value = false); }
+                return;
+            }
             let result = transport::fetch_storefront_forum_topic_page(
+                scope,
                 category_id,
                 cursor,
                 locale,
@@ -304,7 +366,7 @@ fn ForumShowcase(
             )
             .await;
             // Fence all source dimensions, not just the selected feed filter.
-            if topics_page.try_get_untracked().is_none() {
+            if !scope.current() || topics_page.try_get_untracked().is_none() {
                 return;
             }
             if !forum_page_is_current(resource_key, &requested_key) {
@@ -319,7 +381,7 @@ fn ForumShowcase(
         });
     });
     let load_more_replies = Callback::new(move |_: ()| {
-        if replies_busy.get() || !forum_page_is_current(resource_key, &reply_page_key) {
+        if !scope.current() || replies_busy.get() || !forum_page_is_current(resource_key, &reply_page_key) {
             return;
         }
         let Some(topic_id) = thread_topic_id.clone() else {
@@ -333,9 +395,13 @@ fn ForumShowcase(
         set_replies_busy.set(true);
         set_replies_error.set(None);
         spawn_local(async move {
+            if !scope.current() || !forum_page_is_current(resource_key, &requested_key) {
+                if scope.current() { let _ = set_replies_busy.try_update(|value| *value = false); }
+                return;
+            }
             let result =
-                transport::fetch_storefront_forum_reply_page(topic_id, cursor, locale).await;
-            if replies_page.try_get_untracked().is_none() {
+                transport::fetch_storefront_forum_reply_page(scope, topic_id, cursor, locale).await;
+            if !scope.current() || replies_page.try_get_untracked().is_none() {
                 return;
             }
             if !forum_page_is_current(resource_key, &requested_key) {
@@ -609,6 +675,8 @@ fn ForumThreadPanel(
     let status_class = topic_status_class(topic.status.as_str());
     // The owner refuses replies into a locked or non-open topic, so the composer
     // affordances are hidden here instead of failing after submit.
+    let scope = expect_context::<ForumAuth>();
+    let composer = use_context::<ComposerSignal>();
     let can_reply = forum_storefront_topic_accepts_reply(topic.status.as_str(), topic.is_locked);
     let reply_label = t(locale.as_deref(), "forum.thread.reply", "Reply");
     let reply_closed_label = t(
@@ -725,7 +793,7 @@ fn ForumThreadPanel(
                             </button>
                         }
                     })}
-                    {can_reply.then(|| {
+                    {(can_reply && scope.can_write()).then(|| {
                         let topic_id = topic_id.clone();
                         let topic_title = topic_title.clone();
                         view! {
@@ -733,8 +801,8 @@ fn ForumThreadPanel(
                                 type="button"
                                 class="inline-flex items-center justify-center rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground shadow-xs transition hover:bg-primary/90"
                                 on:click=move |_| {
-                                    if let Some(composer) = use_context::<ComposerSignal>() {
-                                        composer.update(|c| c.open_reply(topic_id.clone(), topic_title.clone(), None));
+                                    if scope.can_write() && let Some(composer) = composer {
+                                        let _ = composer.try_update(|c| c.open_reply(topic_id.clone(), topic_title.clone(), None));
                                     }
                                 }
                             >
@@ -882,6 +950,8 @@ fn ReplyCard(
     topic_title: String,
     can_reply: bool,
 ) -> impl IntoView {
+    let scope = expect_context::<ForumAuth>();
+    let composer = use_context::<ComposerSignal>();
     let author_id = reply.author_id.clone();
     let status_class = topic_status_class(reply.status.as_str());
     let content = reply.content.clone();
@@ -925,7 +995,7 @@ fn ReplyCard(
                         {reply.effective_locale}
                     </span>
                     <ReportControl is_topic=false target_id=reply_id.clone() />
-                    {can_reply.then(|| {
+                    {(can_reply && scope.can_write()).then(|| {
                         let reply_id = reply_id.clone();
                         let quoted_text = quoted_text.clone();
                         let rendered_document = rendered_document.clone();
@@ -939,7 +1009,10 @@ fn ReplyCard(
                                 class="rounded-lg border border-border px-2 py-0.5 text-xs text-muted-foreground transition hover:bg-muted hover:text-foreground"
                                 title=quote_title.clone()
                                 on:click=move |_| {
-                                    let Some(composer) = use_context::<ComposerSignal>() else {
+                                    if !scope.can_write() {
+                                        return;
+                                    }
+                                    let Some(composer) = composer else {
                                         return;
                                     };
                                     let reply_id = reply_id.clone();
@@ -957,8 +1030,12 @@ fn ReplyCard(
                                     // Verify only the revision captured with the displayed reply.
                                     // A later relation revision, even with identical text, is not its identity.
                                     spawn_local(async move {
+                                        if !scope.can_write() || !quote_source_active.load(std::sync::atomic::Ordering::Acquire) {
+                                            return;
+                                        }
                                         let revision_id = if let Some(revision_id) = rendered_revision_id {
-                                            match transport::fetch_storefront_quote_content(
+                                            match transport::fetch_storefront_quote_content_scoped(
+                                                scope,
                                                 StorefrontForumQuoteTargetKind::Reply,
                                                 reply_id.clone(),
                                                 revision_id,
@@ -972,7 +1049,8 @@ fn ReplyCard(
                                         } else {
                                             None
                                         };
-                                        if quote_source_active.load(std::sync::atomic::Ordering::Acquire)
+                                        if scope.can_write()
+                                            && quote_source_active.load(std::sync::atomic::Ordering::Acquire)
                                             && composer.try_get_untracked().is_some() {
                                             composer.update(|state| state.finish_reply_quote(
                                                 generation,
@@ -1035,6 +1113,7 @@ enum SavedQuoteState {
 
 #[component]
 fn SavedQuoteCard(reference: StorefrontForumSavedQuoteReference) -> impl IntoView {
+    let scope = expect_context::<ForumAuth>();
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let locale = route_context.locale.as_deref();
     let open_label = t(
@@ -1058,7 +1137,7 @@ fn SavedQuoteCard(reference: StorefrontForumSavedQuoteReference) -> impl IntoVie
         "Historical quote unavailable",
     );
     let state = RwSignal::new(SavedQuoteState::Closed);
-    let generation = RwSignal::new(0_u64);
+    let generation = RwSignal::new(uuid::Uuid::new_v4());
 
     view! {
         <div class="rounded-lg border border-border p-3">
@@ -1066,7 +1145,10 @@ fn SavedQuoteCard(reference: StorefrontForumSavedQuoteReference) -> impl IntoVie
                 class="text-xs font-medium text-primary hover:underline"
                 aria-expanded=move || if matches!(state.get(), SavedQuoteState::Closed) { "false" } else { "true" }
                 on:click=move |_| {
-                    let request = generation.get_untracked().wrapping_add(1);
+                    if !scope.current() {
+                        return;
+                    }
+                    let request = uuid::Uuid::new_v4();
                     generation.set(request);
                     if !matches!(state.get_untracked(), SavedQuoteState::Closed) {
                         state.set(SavedQuoteState::Closed);
@@ -1079,8 +1161,11 @@ fn SavedQuoteCard(reference: StorefrontForumSavedQuoteReference) -> impl IntoVie
                     let reference = reference.clone();
                     state.set(SavedQuoteState::Loading);
                     spawn_local(async move {
-                        let result = transport::fetch_storefront_quote_content(
-                            kind, reference.target_id.clone(), revision, reference.locale.clone(),
+                        if !scope.current() || generation.try_get_untracked() != Some(request) {
+                            return;
+                        }
+                        let result = transport::fetch_storefront_quote_content_scoped(
+                            scope, kind, reference.target_id.clone(), revision, reference.locale.clone(),
                         ).await;
                         let next = match result {
                             Ok(Some(snapshot)) => match verified_saved_quote_view(&reference, &snapshot) {
@@ -1092,7 +1177,7 @@ fn SavedQuoteCard(reference: StorefrontForumSavedQuoteReference) -> impl IntoVie
                             Ok(None) | Err(_) => SavedQuoteState::Unavailable,
                         };
                         // Disposed/replaced cards and closed previews cannot consume a late result.
-                        if generation.try_get_untracked() == Some(request) {
+                        if scope.current() && generation.try_get_untracked() == Some(request) {
                             state.try_update(|current| *current = next);
                         }
                     });
@@ -1127,7 +1212,11 @@ fn SavedQuoteCard(reference: StorefrontForumSavedQuoteReference) -> impl IntoVie
 }
 
 #[component]
-fn ReportControl(is_topic: bool, target_id: String) -> impl IntoView {
+fn ReportControl(is_topic: bool, target_id: String) -> AnyView {
+    let scope = expect_context::<ForumAuth>();
+    if !scope.can_write() {
+        return ().into_any();
+    }
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let locale = route_context.locale.clone();
     let report_label = t(locale.as_deref(), "forum.thread.report", "Report");
@@ -1183,7 +1272,7 @@ fn ReportControl(is_topic: bool, target_id: String) -> impl IntoView {
                         class="absolute right-0 z-20 mt-2 w-64 space-y-2 rounded-xl border border-border bg-card p-3 shadow-lg"
                         on:submit=move |event| {
                             event.prevent_default();
-                            if busy.get_untracked() {
+                            if !scope.can_write() || busy.get_untracked() {
                                 return;
                             }
                             let target_id = target_id.clone();
@@ -1193,11 +1282,17 @@ fn ReportControl(is_topic: bool, target_id: String) -> impl IntoView {
                             set_busy.set(true);
                             set_status.set(None);
                             spawn_local(async move {
+                                if !scope.can_write() || busy.try_get_untracked().is_none() {
+                                    return;
+                                }
                                 let result = if is_topic {
-                                    transport::report_storefront_topic(target_id, reason_code, locale).await
+                                    transport::report_storefront_topic(scope, target_id, reason_code, locale).await
                                 } else {
-                                    transport::report_storefront_reply(target_id, reason_code, locale).await
+                                    transport::report_storefront_reply(scope, target_id, reason_code, locale).await
                                 };
+                                if !scope.can_write() || busy.try_get_untracked().is_none() {
+                                    return;
+                                }
                                 match result {
                                     Ok(_) => set_status.set(Some(Ok(()))),
                                     Err(_) => set_status.set(Some(Err(failed_label))),
@@ -1239,7 +1334,7 @@ fn ReportControl(is_topic: bool, target_id: String) -> impl IntoView {
                 }
             })}
         </div>
-    }
+    }.into_any()
 }
 
 /// Thread count shown by the topic feed. Topics are paged by cursor and never counted, so the
@@ -1266,6 +1361,14 @@ mod reactive_feed_tests {
     use super::*;
     use crate::core::ForumTopicFeedMode;
     use crate::model::ForumTopicSelection;
+
+    #[test]
+    fn historical_quote_preview_uses_a_non_repeating_request_identity() {
+        let source = include_str!("leptos.rs");
+        assert!(source.contains("let generation = RwSignal::new(uuid::Uuid::new_v4());"));
+        assert!(source.contains("let request = uuid::Uuid::new_v4();"));
+        assert!(!source.contains("wrapping_add(1)"));
+    }
 
     #[test]
     fn continuation_admission_covers_every_resource_dimension() {

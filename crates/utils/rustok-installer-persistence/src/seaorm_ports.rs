@@ -3,7 +3,8 @@ use rustok_events_module::{EventDeliveryProfile, database_publisher, verify_inst
 use rustok_installer::{
     DatabaseEngine, InstallAdminOutcome, InstallAdminPort, InstallApplyOptions,
     InstallBootstrapPort, InstallDatabasePort, InstallDatabaseReady, InstallDeploymentPort, InstallEventDelivery,
-    InstallDistributionDeployment, InstallDistributionDeploymentRequest, InstallExecutionError,
+    InstallDistributionDeployment, InstallDistributionDeploymentRequest,
+    InstallDistributionPreparation, InstallDistributionPreparationRequest, InstallExecutionError,
     InstallPersistencePort, InstallPlan, InstallReceipt, InstallReceiptRecord, InstallSchemaPort,
     InstallSeedOutcome, InstallSeedPort, InstallSessionRecord, InstallState,
     InstallVerificationOutcome, InstallVerificationPort, SeedExecutionError, SeedExecutionRequest,
@@ -28,7 +29,7 @@ use std::time::Duration;
 use url::Url;
 use uuid::Uuid;
 
-use crate::{InstallerPersistenceService, entities::install_session};
+use crate::{InstallerDeployment, InstallerPersistenceService, entities::install_session};
 
 async fn import_base_distribution(
     runtime: &DatabaseConnection,
@@ -119,16 +120,20 @@ impl SeaOrmInstallerPorts {
 /// defaults used by the typed installer seed profile.
 pub struct SeaOrmInstallerApplyPorts<'a> {
     registry: &'a rustok_core::ModuleRegistry,
+    deployment: InstallerDeployment,
 }
 
 impl<'a> SeaOrmInstallerApplyPorts<'a> {
-    /// The standalone host has no configured owner-controlled rollout adapter.
-    pub fn distribution_deployment_available() -> bool {
-        false
+    pub fn new(registry: &'a rustok_core::ModuleRegistry) -> Self {
+        Self {
+            registry,
+            deployment: InstallerDeployment::default(),
+        }
     }
 
-    pub fn new(registry: &'a rustok_core::ModuleRegistry) -> Self {
-        Self { registry }
+    pub fn with_deployment(mut self, deployment: InstallerDeployment) -> Self {
+        self.deployment = deployment;
+        self
     }
 }
 
@@ -301,17 +306,34 @@ impl InstallVerificationPort<DatabaseConnection> for SeaOrmInstallerApplyPorts<'
 #[async_trait::async_trait]
 impl InstallDeploymentPort<DatabaseConnection> for SeaOrmInstallerApplyPorts<'_> {
     fn supports_distribution_deployment(&self) -> bool {
-        Self::distribution_deployment_available()
+        self.deployment.supports_distribution_deployment()
+    }
+
+    async fn verify_distribution_preparation(
+        &self,
+        request: &InstallDistributionPreparationRequest,
+        database_url: &str,
+    ) -> Result<InstallDistributionPreparation, InstallExecutionError> {
+        self.deployment
+            .verify_distribution_preparation(request, database_url)
+            .await
+    }
+
+    async fn confirm_distribution_target(
+        &self,
+        runtime: &DatabaseConnection,
+        request: &InstallDistributionPreparationRequest,
+        preparation: &InstallDistributionPreparation,
+    ) -> Result<(), InstallExecutionError> {
+        self.deployment.confirm_distribution_target(runtime, request, preparation).await
     }
 
     async fn deploy_distribution(
         &self,
-        _runtime: &DatabaseConnection,
-        _request: InstallDistributionDeploymentRequest,
+        runtime: &DatabaseConnection,
+        request: InstallDistributionDeploymentRequest,
     ) -> Result<InstallDistributionDeployment, InstallExecutionError> {
-        Err(InstallExecutionError::new(
-            "standalone installer apply has no configured distribution deployment adapter",
-        ))
+        self.deployment.deploy_distribution(runtime, request).await
     }
 }
 

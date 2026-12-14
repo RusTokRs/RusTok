@@ -309,7 +309,7 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
         .await
         .map_err(map_lifecycle_error)?;
         if runtime.settings().features.email_verification {
-            spawn_email_verification(&runtime, &self.auth_config, &user, context.locale.as_str());
+            spawn_email_verification(&runtime, &self.auth_config, &user, context.locale.as_str()).await;
         }
         self.token_record(&runtime, user, tokens).await
     }

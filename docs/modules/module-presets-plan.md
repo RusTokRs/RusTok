@@ -12,7 +12,7 @@ language: markdown
 - Decision: [Module presets and installation defaults](../../DECISIONS/2026-12-08-module-presets.md).
 - Original planning baseline (2026-12-08) was `412b3ef775e7d8968d226ff42b8869f5532c54d6`.
 - **0 / 10 full acceptance stages closed** as of 2026-12-12. The catalog, initial preview, four optional AI bindings and a limited additive build queue exist. Both pilot manifests pass server feature selection. HTTP and CLI apply still lack deployment support.
-- **Pilot and next target.** Follow [Core and Digital Case](#current-pilot-and-digital-case): Core (13) and Digital Case (17). DigiSeller is a tenant-toggleable Digital Case adapter, not a third build.
+- **Pilot and next target.** Follow [Core and Digital Case](#current-pilot-and-digital-case): Core (13) and Digital Case (18). DigiSeller is a tenant-toggleable Digital Case adapter, not a third build.
 - **Reducing modules and connectors.** Start with the [execution order](#83-execution-order). The target is zero separately installed first-party modules whose only job is to connect two owners. See the [AI Order worked example](#ai-order-worked-example) for the first source conversion. See also the [Blog, Product and Media conversions](#remaining-ai-pair-conversions).
 - **Distribution follow-up.** Use the [owner-port migration queue](#89-distribution-owner-port-migration) to move cross-module rules and data access to their owners after the connector conversions.
 - **Optional controls in owner editors.** Use the [UI integration acceptance](#810-optional-integrations-in-owner-editors) for AI actions, SEO fields and the Accounting example.
@@ -23,8 +23,8 @@ This is the separate feature plan for functional module sets, initial compositio
 ## Current pilot and Digital Case
 
 [Digital Case](../../modules.digital-case.toml) includes the thirteen Core
-owners plus Digital Keys, Accounting, Media and the DigiSeller adapter
-(17 registered modules). Shared `rustok-storage` is host infrastructure,
+owners plus Digital Keys, Accounting, Flex, Media and the DigiSeller adapter
+(18 registered modules). Shared `rustok-storage` is host infrastructure,
 not an extra module. Attachments that contain redeemable keys must stay
 private and respect the owner's existing disclosure permissions.
 Selecting Media does not by itself implement attachment workflows.
@@ -58,10 +58,17 @@ disposable PostgreSQL acceptance pilot is separate and runs on Linux.
   feature sets. Only Digital Case includes DigiSeller.
 - **Fresh deployment acceptance:** start each target against a separate
   disposable PostgreSQL database; check registry membership after migration
-  and restart, Core auth and Outbox without a broker, and the DigiSeller
-  toggle on the same Digital Case server. The consolidated local PostgreSQL
+  and restart, Core auth and Outbox without a broker, and the Accounting,
+  Flex and DigiSeller switches on the same Digital Case server. The results
+  below predate the addition of Flex. The consolidated local PostgreSQL
   run passed on `cd54fd3ca3`, using the previously built Core and project
   binaries with identical manifest contents.
+  A fresh Linux dev build of both profiles from `ff86482939` also
+  passed the consolidated pilot: 13 and 17 registered modules, restart,
+  DigiSeller toggle, synthetic key issuance and one Accounting posting on
+  replay. Core's separate exact-binary probe passed the loss-and-recovery
+  scenario; aggregate readiness remained degraded. None of these checks
+  invokes stock installer apply.
 
 - [x] **Business flow through the API:** import synthetic keys, issue a unit and
   verify immutable Accounting posting on replay. The two-profile acceptance
@@ -79,8 +86,8 @@ The binary pilot starts already built executables; it does not exercise
 installation from an admitted role bundle.
 
 1. Bind the reviewed manifest and the exact admitted bundle identity during
-   preflight. Keep the server's [deployment port](../../apps/server/src/installer_deployment.rs)
-   unavailable until the existing Modules rollout owner and external
+   preflight. Keep the shared [deployment adapter](../../crates/utils/rustok-installer-persistence/src/distribution_observation.rs)
+   unavailable on stock entrypoints until the existing Modules rollout owner and external
    deployment controller are wired. Apply must not invoke Cargo or publish
    a replacement bundle.
 2. Pre-stage the admitted monolith role and preserve recovery evidence.
@@ -91,6 +98,13 @@ installation from an admitted role bundle.
    start with an honest recovery-required result. Exercise the same
    contract through CLI and HTTP. Then install Digital Case and verify
    its DigiSeller toggle, without treating DigiSeller as a second release.
+
+For the combined acceptance run, also exercise preflight and apply with the
+deployment port absent, disabled and configured. Check rejection before job or
+target mutations, then verify that the configured provider receives the exact
+preparation request and that a failed preparation never reaches schema, seed
+or deployment. Once the real controller is connected, collect the complete
+role observation and installation receipts for each pilot.
 
 Other presets, such as Website/CMS and Commerce, remain catalog selections.
 Expand their end-to-end matrix only after the same installation path works
@@ -139,6 +153,112 @@ to exercise the negative fixtures. No platform deployment or SurrealDB
 runtime was exercised in this check.
 
 ### Dependency isolation before the consolidated run
+
+The migration audit lists schema-only packages and their direct Cargo parents
+separately from the total package and manifest module counts. The pilot gate
+also checks that the Core package graph is a strict subset of Digital Case.
+A migration-only edge is not permission to delete schema: first
+check reverse runtime dependencies, migration descriptors and actual SQL
+references from the owners that remain. Keep the existing full historical
+inventory and only choose a scoped plan for a compatible new installation.
+
+The base inventory excludes Marketplace Seller, Listing, Allocation,
+Commission, Balance and Payout, as well as MCP, Moderation, Navigation, Product
+Relations and Workflow. Seller and Listing retain their original migrations.
+Listing requires Seller at runtime, and Allocation requires Listing; the
+scoped schema features preserve that closure. Retained pilot migrations
+do not reference Seller or Listing tables. Forum and Groups use Moderation
+contracts and register adapters; the host only materializes those adapters
+with the Moderation owner selected. Groups stores decision provenance, not a
+foreign key to the Moderation journal. The owner still uses its original four
+migrations, including their historical ordering after Fulfillment. Comments
+is also excluded from the pilot. Blog alone links its port, not its tables.
+Server Comments enables its original schema for native providers and
+Blog-to-Forum demotion. Embedded Admin enables the schema for its native
+moderation reads. Pages is likewise excluded from the pilot. Its original
+schema and release-safety metadata remain selected by Pages and the embedded
+Leptos storefront, whose SSR route resolver reads page data directly. The
+Pages admin UI uses the backend routes; no UI package was removed. SEO is
+also scoped to its module and both embedded hosts, which use its native
+services. The shared locale widening for `meta_translations` still runs
+under Content even when SEO is omitted. Blog is also scoped: ordinary SEO,
+Search and Forum do not require Blog. The Blog feature and Comments runtime
+retain the original Blog migrations. The latter needs Blog-owned PostgreSQL
+tables for its TCP delegation schedule and audit persistence, even without
+Blog runtime. The original Blog dependency on Taxonomy is unchanged. AI
+is also scoped: opt-in AI retains its six owner migrations together with
+the three original platform AI entries, with their original ownership and
+identifiers. Translation alone does not select AI storage; the AI
+translation provider does. Forum retains its original Standard and Iggy
+plans, including their migration safety descriptors and Content, Taxonomy,
+Flex and Media integrations. The scoped plan without Forum omits only the
+Forum donor branches of two shared field-definition/Flex migrations. The
+user, product and order branches and the historical full plan are unchanged.
+Content is excluded from both pilot hosts. Search previously depended on
+Content tables even without its runtime. The distribution now passes
+registry-derived Content and Product scopes to Search. Tenant rebuild,
+event refresh, the Forum sweeper and Product channel repair skip absent
+sources. Search compares its index with bounded owner pages, including
+drafts, in one read-only snapshot. Metrics use distinct source tenant
+pages from those same owners. An unavailable selected source is an error
+for diagnostics and an unknown bootstrap count for metrics, not zero.
+The Content runtime and SEO still select the original Content migrations,
+including the platform step changing `nodes.status`. Both embedded hosts
+keep the schema via SEO. Commerce/Inventory dependencies are unchanged.
+
+The six historical checkout owners (Cart, Commerce, Fulfillment, Inventory,
+Order and Payment) are absent from both pilots as one schema group, not a
+new module. Commerce reservation triggers and Inventory's repair depend on
+each other; Commerce also owns the historical Order Flex definitions. The
+shared Flex cleanup omits that donor only when the entire checkout group is
+absent. No numbered owner migration was moved or rewritten. Product retains
+the group because native product search still joins inventory; Order, Payment,
+Fulfillment, Moderation, marketplace allocation and both embedded hosts keep
+the historical dependency closure. The Digital Case key and accounting
+issuance path continues to use its own receipts and documents. The Commerce Marketplace Financial extension depends on the Allocation,
+Commission and Balance migration IDs and links the Marketplace aggregate,
+which also pulls Payout. Ordinary Commerce does not enable these edges.
+Keep their schema in runtime dependency order (Seller, Listing, Allocation,
+Commission, Balance, Payout) and retain all six in the historical full plan.
+The Payout migration owns payout, item and receipt tables, with no reverse
+reference from retained migrations. Product Relations owns its table and
+points to Product; it is
+not needed just to read a Product record, but the full Commerce runtime and
+embedded Admin retain its schema. The existing Product SQLite migration
+rebuilds and copies `product_bundle_items`, while Pricing requires the
+Product variants. Therefore Product, Pricing and Product Bundles are
+selected as one historical schema group for genuine catalog consumers:
+checkout, Product Relations and Marketplace Listing. Both pilot plans
+omit the group. The shared Flex migration skips the missing Product donor;
+Index and Digital Keys keep their own stores. No numbered migration from
+the catalog owners was moved or rewritten. Forms also stays out of both
+pilots: only the selected Forms backend needs its submission schema.
+The Page Builder intake capability follows `mod-forms`; reusable Leptos
+form components do not select or require the Forms backend. Customer and
+Region likewise stay out of the pilots. The checkout schema keeps Customer
+for Fulfillment integrity, and the catalog schema keeps Region for Pricing
+integrity. Selecting Customer or Region itself still includes its original
+migrations. Profiles and Social Graph also stay out of the pilot. Auth
+redacts profile data only when Profiles is compiled in, and Index has its
+own journal; Social Graph owns its separate receipts and source state.
+Profiles keeps its real dependency on Social Graph; Social Graph can be
+selected without Profiles. Alloy no longer enters either pilot through the
+shared migrator. Local Alloy selects all its original migrations. Taxonomy
+is retained by catalog, Blog, Forum and Profiles schemas required by their
+references to the taxonomy tables, but neither pilot selects those owners.
+Media and Accounting select their schemas independently. Core selects neither;
+Digital Case explicitly selects both. Digital Key posts through the published
+Accounting port wired by Distribution. Media access is provided via its own
+asset ports; neither migration owner depends on the other. The host and
+embedded installer share the plan for the selected profile. The embedded Leptos storefront retains Navigation schema for its
+existing menu surface. One bounded hash of the omitted owner slugs identifies
+the selected plan in the journal instead of accumulating a marker per owner.
+A separate installer CLI built with
+`--no-default-features` selects the Core plan. Adding
+`--features media-schema,accounting-schema` selects the Digital Case plan; its ordinary Cargo defaults
+continue to use the historical plan. A fresh scoped journal binds its
+identity before applying any owner schema. The host rejects the other
+Standard composition without changing an existing journal.
 
 Manifest membership is not evidence of compile-time isolation. The historical
 migration inventory now selects schema-only features for Comments,
@@ -207,7 +327,9 @@ GraphQL surfaces, authentication bypass for protocol credentials, and
 artifact capability registration are omitted together. Readiness uses the
 same advertised capability set. Alloy then also resolves to migrations
 only in the reduced profiles; regular MCP authoring still enables the Alloy
-runtime.
+runtime. The reduced server talks to the isolated Rhai worker without linking
+the Rhai engine. The pilot checks that the engine stays out of both server
+dependency graphs, including build dependencies.
 
 Flex stays one owner. Historical migration consumers enable only
 `migrations`; the host selects the shared `attached` capability used for
@@ -215,6 +337,56 @@ existing donor fields. Only `mod-flex` selects the standalone server,
 generic Flex API surface and standalone service adapters. The pilot graph
 allows exactly `attached,migrations` when Flex is not selected. None of
 these checks replaces the consolidated PostgreSQL acceptance run.
+
+### Reduced server Cargo dependency inventory
+
+Run `python scripts/verify/verify-digital-keys-pilot.py --dependency-audit TARGET`
+with `x86_64-unknown-linux-gnu` and `x86_64-pc-windows-msvc`. The JSON lists
+resolved package versions and feature sets, including build dependencies but
+excluding the separate node-agent and test graphs. The command exits nonzero
+on forbidden edges, but still prints the inventory. Historical migration
+membership is independent of enabling an optional module runtime.
+
+| Dependency family | Current owner and isolation boundary |
+| --- | --- |
+| Rhai and AI/Alloy integration | Absent from both reduced server graphs. The remote Rhai transport stays, and AI selects its Alloy integration only with the server runtime. |
+| AWS Secrets Manager/SSO, Azure Key Vault, GCP Secret Manager | Absent from both reduced server graphs. AI server selects the secret provider SDKs explicitly; the neutral registry and its local/remote resolvers still work without them. This is separate from S3 object storage. |
+| Digital Key tabular formats | CSV and spreadsheet parsing are owned by Digital Key import. The schema contribution alone adds neither. |
+| Media/image codecs | Media enables resize, AVIF, WebP and other image formats. They are exclusive to Digital Case in this comparison, not to Core. Removing Media from that preset would change the selected owners. |
+| Index Leptos | The Index JSON routes now mount through Axum. The headless server graph excludes Leptos, while embedded and standalone Leptos hosts retain it. |
+| Iggy SDK | Events `profile-control` still selects broker worker/publisher and the Outbox bridge although default delivery runs through Outbox. Keep the mandatory connector contract and put broker-specific runtime code behind the explicit broker selection. |
+| Wasmtime/Cranelift | The host's artifact runtime registers an in-process component executor, independently of the preset's native modules. Separating this requires a reviewed execution/admission boundary, not pretending to support WASM without an executor. |
+| SQLite | Workspace SeaORM and migration features enable it alongside PostgreSQL. Dev/test and compatibility paths still use it. Do not remove it globally to slim down the production server. |
+
+On `ff86482939` plus the local Rhai cleanup, the graphs contained 840/924
+package versions (Core/Digital Case) on Linux and 843/927 on Windows. After
+isolating cloud secrets and AI/Alloy, the same counts are 793/877 and 794/878.
+Before Flex was selected, the 84 Digital Case additions on each target are reachable through the four
+selected owners. On Windows the feature-graph-only comparison resolves 808
+packages for Core + Digital Key + Accounting, 809 with DigiSeller, and 878
+with Media. Keep Media in Digital Case. An isolated `mod-media` comparison
+on both targets shows 69 additions: the Media port crate without gRPC and 68
+packages reachable from Media's image processing libraries. The other domain
+modules and their feature sets are unchanged. The comparison is not runtime
+evidence for a new preset.
+
+Native package validation and the Cargo graph checks do not prove successful
+linking or runtime acceptance. Verify those separately on the exact binaries.
+
+### Headless Index transport boundary
+
+The four `POST /api/fn/index/*` JSON endpoints (bootstrap, trigger-replay,
+cancel-job and retry-job) now mount directly in the server's Axum router.
+The standalone Leptos admin still relays the same contract to its configured
+API origin. CSR uses the bootstrap endpoint for diagnostics and GraphQL for
+commands. Embedded Leptos keeps the generic dispatcher and the registered
+credential-route limits. The UI relay, embedded entry point and Axum
+transport use shared wire types and Index-owned operations; admission,
+tenant scope, permission checks and replay stop remain in force.
+
+The reduced Cargo graphs exclude Leptos and all UI hosts on Linux and
+Windows. Link and test the exact builds separately; the pilot checks the
+authenticated Index snapshot and denies an anonymous request over HTTP.
 
 ### Events transport dependency map
 
@@ -233,6 +405,23 @@ both pilot profiles before starting any server build.
 | Profile changes and recovery | [delivery settings](../../apps/server/src/services/event_delivery_settings_service.rs) → Events retirement and [journal rebind](../../apps/server/src/services/journal_rebind_preflight.rs) | Keep the durable profile and integration state; use the connector for broker-specific operations. Never silently redirect an admitted Iggy route to Outbox. |
 | Broker consumers and diagnostics | [Forum search](../../apps/server/src/services/forum_search_contract_consumer.rs), [Social Graph index](../../apps/server/src/services/social_graph_index_worker.rs), and [DLQ observer](../../apps/server/src/services/event_dlq_duplicate_alert_observer.rs) | Preserve owner handlers and evidence; start broker cursor drivers only for an admitted broker route. Keep SQL queue health separate from Iggy health. |
 | Configuration and admin | [Iggy settings](../../apps/server/src/services/iggy_connector_settings_service.rs), connector control and GraphQL status | Expose neutral Events state in Core; broker settings and readiness are optional adapter operations. |
+
+The dependency audit verifies both feature paths on Linux and Windows.
+`profile-read,outbox-worker` and connector `migrations` resolve without the
+broker SDK; full `profile-control` and connector `iggy,migrations` retain it.
+The full Events adapter resolves 93 additional package versions on Linux and
+98 on Windows compared with its isolated Outbox feature selection. These are
+adapter-graph counts, not expected reductions in the complete server.
+The disposable pilot verifies that a successful login commits exactly one
+`user.logged_in` row to SQL Outbox without a broker.
+
+To use this boundary in the server, separate runtime availability from
+mandatory connector membership and preserve the stored configuration.
+Do not select Outbox from the absence of a driver: deny startup of a database
+pinned to an initialized unretired journal or an unsupported persisted
+profile, and deny switching to a backend the binary cannot run. Keep the
+full server's existing lazy broker startup and reverse-drain safety. Verify
+both deployment modes before changing either stock composition.
 
 The host startup now separates broker-only setup into
 [`event_transport_factory/iggy.rs`](../../apps/server/src/services/event_transport_factory/iggy.rs).
@@ -784,13 +973,14 @@ cargo test -p rustok-server --no-default-features --test platform_composition_bu
   Recheck under owner admission against the exact source, composition, surfaces,
   seed intent and signed bundle. Reject stale, tampered or incompatible choices
   before writes. Test concurrent confirmations and receipt replay.
-- **MP-05. Connect rollout.** The [server adapter](../../apps/server/src/installer_deployment.rs)
-  and [standalone adapter](../../crates/utils/rustok-installer-persistence/src/seaorm_ports.rs)
-  both report deployment unavailable. HTTP apply returns 503 before job creation
-  and [CLI apply](../../crates/utils/rustok-installer-cli/src/lib.rs) rejects
-  execution outside dry-run, including monolith installs. Keep these guards
-  until the deployment controller can apply one admitted role bundle, observe
-  convergence and recover the previous release on failure.
+- **MP-05. Connect rollout.** CLI and HTTP preflight and apply now consume
+  one [host-composed deployment port](../../crates/utils/rustok-installer-persistence/src/distribution_observation.rs).
+  HTTP retains that binding when handing work to the durable job, and the CLI
+  adapter forwards both preparation and rollout. Stock entrypoints still report
+  deployment unavailable. Connect the independently provisioned controller
+  to authenticate tools, verify staging and recovery evidence, submit and
+  observe the admitted Modules rollout, and recover the previous release
+  on failure. Keep the admission guard while any of that wiring is missing.
   A blocked CLI preflight now keeps its redacted report and exits with code 1,
   so shell automation cannot mistake a blocked rollout for admission. A plan
   or dry-run report is still not evidence of installation.
@@ -961,6 +1151,37 @@ of the child port without an owner report. The lease in this test is
 served by the mTLS fixture owner. A separately fenced serving launch,
 worker handoff, and traffic admission are still required.
 
+The explicit `native-managed` server mode gives a future supervisor a portable
+shutdown mechanism: the parent holds the child's stdin pipe open and closes it
+to request the ordinary HTTP and worker drain. EOF is not a receipt. The
+supervisor still needs to confirm a clean exit of the exact tracked process
+before launching another worker-capable process. Do not start this mode as a
+standby beside a worker-capable predecessor; it performs normal host startup.
+It is not wired to stock apply. The retained first-install launch accepts
+an owner-issued Prepared monolith lease and holds the verified child and its
+local launch fence across a fresh `Healthy` report. The disposable
+PostgreSQL test applies the installer schema to a second clean database,
+checks the selected migration inventory, records `Healthy` through mTLS
+while the exact Core process is still live, rejects a duplicate local launch,
+and drains the child. The serving launch takes an explicit composition
+manifest, not the checkout default.
+Modules remains `Activating` and the installer cannot get a completion
+receipt. This path never grants worker/traffic admission or issues
+`Active`; it cannot launch replacements or recovery rollouts.
+New Unix layouts create local storage with owner-only permissions, even
+under a group-writable umask. An existing directory is never chmodded.
+The Core pilot uses a loopback TLS SMTP fixture with a disposable CA. For
+private SMTP relays, `rustok.email.smtp.ca_pem` adds an explicit trust anchor
+without disabling hostname or certificate validation. The pilot can invoke
+the real Modules-assignment test via `--managed-lease-test` and disposable
+`--native-tls-fixture`. Coverage of database/outbox/search/email dependencies
+comes from their concrete host checks, not placeholder module hooks.
+The external native-controller port stays preparation-only for replacement
+and recovery rollouts until the owner has a durable predecessor-drain handoff.
+This rule also applies if a degraded rollout lost its observed head. It does
+not prevent byte staging, and an execution certificate alone cannot resume a
+previous execution lease or advance the assignment.
+
 Linux and Windows use the same native launch, readiness, and lease protocol.
 The OS boundary differs: Linux validates the private executable and socket
 inode via `/proc`; Windows uses a protected, pinned executable and verifies
@@ -1047,7 +1268,7 @@ both checks.
 ### Native selector recheck
 
 The release CLI selects `redis-cache` and `mod-translation` for both pilot
-manifests. Digital Case adds Accounting, Media, Digital Keys and DigiSeller.
+manifests. Digital Case adds Accounting, Flex, Media, Digital Keys and DigiSeller.
 
 ```sh
 for manifest in modules.browser-smoke.toml modules.digital-case.toml
@@ -1105,12 +1326,12 @@ runs. Tenant choices about these integrations are real state.
 | `modules.toml.example` | 67 | 0 | Media off, other three on | 67 |
 | `modules.runtime-local.toml` | 52 | 0 | All four on | 52 |
 | `modules.browser-smoke.toml` | 13 | 0 | None | 13 |
-| `modules.digital-case.toml` | 17 | 0 | None | 17 |
+| `modules.digital-case.toml` | 18 | 0 | None | 18 |
 
 The dedicated Digital Keys build reduced the stock manifest from 71 to 70.
 Retiring the four AI entries reduced it from 70 to 66. All three profiles
-retain their prior defaults, including Media off in the example profile. Digital Case does not include Flex. Run the field
-editing cases in section 8.4 with an explicit additional Flex selection.
+retain their prior defaults, including Media off in the example profile. Digital Case includes Flex
+by default. Disable it independently to verify the journal without fields.
 
 The source comparison uses the [ten preset roots](#2-initial-preset-catalog-owner-source-pending-verification),
 13 required modules, AI when chosen, transitive dependencies and co-requisites.

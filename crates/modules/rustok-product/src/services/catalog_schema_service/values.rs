@@ -19,6 +19,18 @@ const MAX_ATTRIBUTE_VALUE_BATCHES_PER_COMMAND: usize = 128;
 const MAX_ATTRIBUTE_VALUE_PATCHES_PER_COMMAND: usize = 100_000;
 const MAX_ATTRIBUTE_VALUE_OPTION_IDS_PER_COMMAND: usize = 100_000;
 
+/// Match Rust str::trim's Unicode White_Space set in publication SQL.
+/// Only fixed owner column expressions are passed here, never request text.
+fn nonblank_attribute_text_sql(backend: DatabaseBackend, column: &str) -> String {
+    const WHITESPACE: &str = "\u{0009}\u{000a}\u{000b}\u{000c}\u{000d}\u{0020}\u{0085}\u{00a0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}";
+    let trim_function = if backend == DatabaseBackend::Postgres {
+        "btrim"
+    } else {
+        "trim"
+    };
+    format!("NULLIF({trim_function}({column}, '{WHITESPACE}'), '') IS NOT NULL")
+}
+
 /// Validates patch shape and bounds before any ID-based SQL query is constructed.
 fn validate_attribute_value_patch_batch(
     patches: &[ProductAttributeValuePatch],
@@ -611,6 +623,8 @@ impl ProductCatalogSchemaService {
         required_variant_attribute_ids.dedup();
 
         if !required_product_attribute_ids.is_empty() {
+            let localized_text_present =
+                nonblank_attribute_text_sql(conn.get_database_backend(), "pavt.value_text");
             let (placeholders, mut values) =
                 uuid_filter_values(tenant_id, &required_product_attribute_ids);
             let product_placeholder = format!("${}", values.len() + 1);
@@ -641,7 +655,7 @@ impl ProductCatalogSchemaService {
                                 SELECT 1
                                 FROM product_attribute_value_translations pavt
                                 WHERE pavt.value_id = pav.id
-                                  AND NULLIF(TRIM(pavt.value_text), '') IS NOT NULL
+                                  AND {localized_text_present}
                             ) AS has_localized_text
                         FROM product_attributes pa
                         LEFT JOIN product_attribute_values pav
@@ -1150,7 +1164,11 @@ async fn validate_variant_publish_requirements_in<C>(
 where
     C: ConnectionTrait,
 {
+    let localized_text_present =
+        nonblank_attribute_text_sql(conn.get_database_backend(), "pvavt.value_text");
     if !required_attribute_ids.is_empty() {
+        let scalar_text_present =
+            nonblank_attribute_text_sql(conn.get_database_backend(), "pvav.value_text");
         let (placeholders, mut values) = uuid_filter_values(tenant_id, required_attribute_ids);
         let product_placeholder = format!("${}", values.len() + 1);
         values.push(product_id.into());
@@ -1179,10 +1197,10 @@ where
                                   SELECT 1
                                   FROM product_variant_attribute_value_translations pvavt
                                   WHERE pvavt.value_id = pvav.id
-                                    AND NULLIF(TRIM(pvavt.value_text), '') IS NOT NULL
+                                    AND {localized_text_present}
                               )
                               WHEN pa.value_type IN ('text', 'textarea', 'richtext')
-                                  THEN NULLIF(TRIM(pvav.value_text), '') IS NOT NULL
+                                  THEN {scalar_text_present}
                               WHEN pa.value_type = 'integer'
                                   THEN pvav.value_integer IS NOT NULL
                               WHEN pa.value_type = 'decimal'
@@ -1280,7 +1298,7 @@ where
                           FROM product_variant_attribute_value_translations pvavt
                           WHERE pvavt.value_id = pvav.id
                             AND pvavt.locale = required_locales.locale
-                            AND NULLIF(TRIM(pvavt.value_text), '') IS NOT NULL
+                            AND {localized_text_present}
                       )
                     ORDER BY pv.position, pv.id, pa.position, pa.code, required_locales.locale
                     LIMIT 1
@@ -1332,6 +1350,8 @@ where
     }
     attribute_ids.sort();
 
+    let localized_text_present =
+        nonblank_attribute_text_sql(conn.get_database_backend(), "pavt.value_text");
     let (placeholders, mut values) = uuid_filter_values(tenant_id, &attribute_ids);
     let product_placeholder = format!("${}", values.len() + 1);
     values.push(product_id.into());
@@ -1346,7 +1366,7 @@ where
                 WHERE pav.tenant_id = $1
                   AND pav.attribute_id IN ({placeholders})
                   AND pav.product_id = {product_placeholder}
-                  AND NULLIF(TRIM(pavt.value_text), '') IS NOT NULL
+                  AND {localized_text_present}
                 "#
         ),
         values,
@@ -1445,6 +1465,29 @@ mod variant_publish_requirement_tests {
         assert!(!attribute_scope_includes_variant("product"));
         assert!(attribute_scope_includes_variant("variant"));
         assert!(attribute_scope_includes_variant("both"));
+    }
+
+    #[tokio::test]
+    async fn publication_text_presence_matches_unicode_trim() {
+        let db = publish_requirement_database().await;
+        let predicate = nonblank_attribute_text_sql(DatabaseBackend::Sqlite, "input.value_text");
+        for (value, expected) in [
+            ("", false),
+            (" \t\n\r", false),
+            ("\u{00a0}\u{2003}\u{3000}", false),
+            (" \t cotton \u{00a0}", true),
+            ("0", true),
+        ] {
+            let row = db.query_one_raw(Statement::from_sql_and_values(
+                DatabaseBackend::Sqlite,
+                format!("SELECT {predicate} AS present FROM (SELECT $1 AS value_text) input"),
+                [value.into()],
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+            assert_eq!(row.try_get::<bool>("", "present").unwrap(), expected);
+        }
     }
 
     #[tokio::test]

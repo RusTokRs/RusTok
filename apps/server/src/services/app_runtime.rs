@@ -734,6 +734,16 @@ fn registered_auth_rate_limit_paths(
     }
 }
 
+#[cfg(any(feature = "embed-admin", feature = "embed-storefront"))]
+fn registered_leptos_routes() -> impl IntoIterator<Item = (&'static str, axum::http::Method)> {
+    leptos::server_fn::axum::server_fn_paths()
+}
+
+#[cfg(not(any(feature = "embed-admin", feature = "embed-storefront")))]
+fn registered_leptos_routes() -> impl IntoIterator<Item = (&'static str, axum::http::Method)> {
+    std::iter::empty()
+}
+
 const OAUTH_RATE_LIMIT_PREFIXES: &[&str] = &[
     "/api/oauth/token",
     "/api/oauth/revoke",
@@ -793,7 +803,7 @@ fn init_rate_limit_layers(
                 PathRateLimitPolicy {
                     limiter: auth_limiter,
                     paths: registered_auth_rate_limit_paths(
-                        leptos::server_fn::axum::server_fn_paths(),
+                        registered_leptos_routes(),
                         ADMIN_PASSWORD_SERVER_FN_PATH,
                     ),
                 },

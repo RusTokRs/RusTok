@@ -1,4 +1,5 @@
 use leptos::prelude::*;
+use leptos::context::Provider;
 use leptos_router::SsrMode;
 use leptos_router::components::{A, ParentRoute, Redirect, Route, Router, Routes};
 use leptos_router::path;
@@ -25,6 +26,19 @@ fn AdminLogin() -> impl IntoView {
     let locale = crate::app::providers::locale::use_admin_locale();
     let interface_locale = Signal::derive(move || locale.current().as_str().to_owned());
     view! { <Login interface_locale=interface_locale language_toggle=|| view! { <LanguageToggle /> } /> }
+}
+
+#[component]
+fn AuthRouteLocale(children: ChildrenFn) -> impl IntoView {
+    let i18n = crate::app::providers::locale::use_admin_locale();
+    move || {
+        let children = children.clone();
+        let route = rustok_ui_core::UiRouteContext {
+            locale: Some(i18n.current().as_str().to_owned()),
+            ..Default::default()
+        };
+        view! { <Provider value=route>{children()}</Provider> }
+    }
 }
 
 #[component]
@@ -159,7 +173,7 @@ pub fn App() -> impl IntoView {
                                     <ModuleGuard slug="auth"><Profile language_toggle=|| view! { <LanguageToggle /> } /></ModuleGuard>
                                 } />
                                 <Route path=path!("/security") view=|| view! {
-                                    <ModuleGuard slug="auth"><Security /></ModuleGuard>
+                                    <ModuleGuard slug="auth"><AuthRouteLocale><Security /></AuthRouteLocale></ModuleGuard>
                                 } />
                                 <Route path=path!("/modules/iggy-connector") view=|| view! { <Redirect path="/modules/events/connector" /> } />
                                 <Route path=path!("/modules/:module_slug") view=ModuleAdminPage />
@@ -169,13 +183,13 @@ pub fn App() -> impl IntoView {
                                 />
                                 <Route path=path!("/modules") view=Modules />
                                 <Route path=path!("/users") view=|| view! {
-                                    <ModuleGuard slug="auth"><Users /></ModuleGuard>
+                                    <ModuleGuard slug="auth"><AuthRouteLocale><Users /></AuthRouteLocale></ModuleGuard>
                                 } />
                                 <Route path=path!("/users/:id") view=|| view! {
-                                    <ModuleGuard slug="auth"><AdminUserDetails /></ModuleGuard>
+                                    <ModuleGuard slug="auth"><AuthRouteLocale><AdminUserDetails /></AuthRouteLocale></ModuleGuard>
                                 } />
                                 <Route path=path!("/apps") view=|| view! {
-                                    <ModuleGuard slug="auth"><OAuthAppsPage /></ModuleGuard>
+                                    <ModuleGuard slug="auth"><AuthRouteLocale><OAuthAppsPage /></AuthRouteLocale></ModuleGuard>
                                 } />
                                 <Route path=path!("/ai") view=|| view! { <Redirect path="/modules/ai" /> } />
                                 <Route path=path!("/ai/diagnostics") view=|| view! { <Redirect path="/modules/ai/diagnostics" /> } />

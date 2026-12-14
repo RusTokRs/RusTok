@@ -36,6 +36,7 @@ pub mod lifecycle;
 pub mod migrations;
 pub mod module;
 pub mod oauth_app_translation;
+pub mod recovery_email;
 pub mod rest;
 pub mod retention;
 pub mod tenant_admission;
@@ -91,7 +92,7 @@ pub use jwt::{
     decode_email_verification_token, decode_invite_token, decode_password_reset_token,
     encode_access_token, encode_email_verification_token, encode_invite_token,
     encode_oauth_access_token, encode_password_reset_token, issue_direct_access_token,
-    issue_oauth_access_token,
+    issue_oauth_access_token, issue_password_reset_token, issue_email_verification_token,
 };
 pub use jwt_fence::{
     JwtAdmission, JwtAuthorityConfig, JwtClusterObservation, JwtGenerationFence,

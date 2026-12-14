@@ -25,6 +25,8 @@ impl MigrationTrait for Migration {
                 .await?;
         }
 
+        // The Forum-owned donor is absent in scoped installations without Forum.
+        #[cfg(feature = "forum-schema")]
         if !manager
             .has_column("topic_field_definitions", "is_localized")
             .await?
@@ -48,6 +50,7 @@ impl MigrationTrait for Migration {
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        #[cfg(feature = "forum-schema")]
         if manager
             .has_column("topic_field_definitions", "is_localized")
             .await?

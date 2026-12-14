@@ -1858,13 +1858,16 @@ backend preflight.
   and `CasArchivePublisher` in `crates/utils/rustok-build-source` updated to work with media-neutral
   layout. Verified by `crates/modules/rustok-modules/tests/source_object_store_tests.rs` (4 passed),
   `crates/utils/rustok-build-source` (7 passed), and `scripts/verify/verify-module-source-archive.mjs`.
-- [x] Implement single-node side-by-side HTTP/SSR switching and fenced worker
-  generation handoff, plus multi-node canary/wave rollout with predecessor
+- [ ] Wire real single-node HTTP/SSR traffic switching and fenced worker
+  generation handoff, then multi-node canary/wave rollout with predecessor
   capacity retained and both bundles pre-staged before mutation.
-  Implemented `HttpSsrSwitchingCoordinator` in `crates/workers/rustok-artifact-node-agent/src/slot_supervisor.rs`
-  (pre-switch candidate failure consumes 0 recovery attempts with predecessor capacity 100% retained;
-  atomic proxy cutover; post-switch single predecessor recovery). Implemented `FencedWorkerGenerationCoordinator`
-  (active generation claim fencing, candidate authorization, symmetric rollback without duplicate claims).
+  The `HttpSsrSwitchingCoordinator` and `FencedWorkerGenerationCoordinator`
+  in `crates/workers/rustok-artifact-node-agent/src/slot_supervisor.rs` test
+  local decisions, not proxy routing, task-claim enforcement or durable
+  transition receipts. A first-install Core may prove the signed PostgreSQL
+  target and report `Healthy` while it is still running on private loopback;
+  the supervisor must separately admit ingress and background work before
+  publishing `Active`. No predecessor case should fabricate a previous slot.
   Implemented `WaveRolloutCoordinator` in `crates/modules/rustok-modules/src/wave_rollout.rs` (dual pre-staging
   barrier across all nodes before mutation, sequential canary/wave mutation, untouched cohort capacity
   retention, and bounded wave rollback). Status correction (2026-10-21):

@@ -105,6 +105,11 @@ characters before writing.
   channel price must not suppress another SKU's eligible unscoped price.
   Equal minima are ordered by stable SKU and price identities. Mixed eligible
   currencies without a requested currency produce no summary.
+  Product checks Pricing and Inventory response identities against its tenant-filtered request
+  before projecting data or completing write receipts. Foreign SKU/Product identities, duplicate
+  base prices and wrong requested card currencies are provider invariant failures; legitimate
+  missing entries and existing inventory fallback semantics remain unchanged. Focused source
+  regressions are authored, not executed.
 - FBA boundary is published as `ProductCatalogReadPort` / `product.catalog_read.v1`.
   Registry `contracts/product-fba-registry.json`, static matrix,
   no-compile runtime contract smoke, source-locked runtime fallback smoke, and
@@ -115,7 +120,11 @@ characters before writing.
 - Public Product handle lookup tries the requested locale, then the configured fallback
   locale, then other locales in lexicographic locale order (stable Product/translation
   IDs break ties). Tenant, publication and channel visibility checks still apply before
-  selecting a candidate. A tags-only edit with no submitted translations chooses the
+  selecting a candidate. SEO canonical and alternate routes encode handles as query values;
+  legacy /products/{handle} routes decode UTF-8 path segments exactly once without treating
+  a literal plus as a space. Saved handles and historical slug generation are unchanged.
+  Invalid predecessor rows in the Product Translation journal fail closed instead of silently
+  appending a replacement change. Focused regressions are authored, not executed. A tags-only edit with no submitted translations chooses the
   lexicographically first stored Product locale; supplied translation order retains
   precedence. This avoids unspecified database row order on both backends.
 - Product create, update, and attached-value metadata writes normalize authored channel slugs
@@ -202,7 +211,7 @@ and [native transaction contract](./product-lifecycle-collaboration.md#atomicity
 - Values live in typed product/variant attribute value tables; localized labels and text-like values are in translation tables.
 - Product-level values are read and modified through an owner-owned typed read/patch contract: an omitted attribute does not change, `clear` deletes the value, an empty multiselect clears the value, options and effective schema are validated before transactional write, and detached values are preserved and returned with a separate marker.
 - Detached values are displayed in the product admin as a separate review block and are cleared only through the owner-owned `clear_detached_product_attribute_values`; the service verifies that each deleted attribute is indeed outside the current effective schema, build-profile-selected native `#[server]` and GraphQL paths are maintained in parallel.
-- Publish validation is performed in the owner-owned `ProductCatalogSchemaService`: required effective attributes must be filled before the product transitions to `Active`. Product document updates validate the persisted candidate category and translations inside their transaction whenever the resulting status is `Active`; typed product-value patches validate active-product completeness after applying all patches and before committing. Localized text-like values require an explicit non-empty translation row, option attributes require saved option relations, and create-with-publish is rejected for categories with required typed attributes.
+- Publish validation is performed in the owner-owned `ProductCatalogSchemaService`: required effective attributes must be filled before the product transitions to `Active`. Product document updates validate the persisted candidate category and translations inside their transaction whenever the resulting status is `Active`; typed product-value patches validate active-product completeness after applying all patches and before committing. Localized text-like values require an explicit non-empty translation row; whitespace-only text (including Unicode whitespace) does not satisfy publication or required-locale checks. Decimal Product/Variant EAV writes share the exact NUMERIC(20,6) range and scale check with SKU weight, allowing negative attribute values where declared rules permit them. Text EAV writes reject NUL even without custom validation rules. Option attributes require saved option relations, and create-with-publish is rejected for categories with required typed attributes.
 - Product document and typed-value writes acquire the shared tenant-scoped schema advisory fence before reading the effective form, definitions, and options. Schema-policy writers acquire the exclusive side of that fence and validate effective variant-axis policy impacts before committing. This serializes Product writes with Product-owned schema administration.
 - Native Product category reads use the strict Taxonomy owner projection on both pool and transaction connections: missing hierarchy placements and invalid parent scope fail closed rather than becoming synthetic roots. A missing provider returns dependency-unavailable for nonempty or unrestricted category reads; an explicit empty selection remains a no-op.
 - In the co-located native composition, Product writes and Taxonomy hierarchy writers share the same tenant-scoped serialization point on PostgreSQL; SQLite also reserves its single writer before hierarchy reads. Product effective-form inheritance, inherited group-label ancestry, and storefront/admin category subtree filters and facets now consume strict Taxonomy owner snapshots on all supported database engines; they no longer infer parents from Product's `path` projection or the legacy `parent_id` compatibility column. Missing owners, invalid scope/canonical identity, incomplete parent chains and cycles fail closed. Product `path` remains a navigation projection and still needs a reparenting refresh protocol; that remaining projection issue does not affect schema inheritance or category filtering.
@@ -215,7 +224,7 @@ and [native transaction contract](./product-lifecycle-collaboration.md#atomicity
   GraphQL create adapters pass the rule text to the same Product decoder so that integer
   price bounds retain their precision. Product validates both predicates and references when
   creating the category.
-- Virtual category uses a bounded V1 rule contract. All filled predicates are combined with AND: `statuses`, `primary_category_subtree_id`, overlapping range `price_min`/`price_max`, `in_stock` and a list of `attributes` with `eq`/`range` operators. Attribute rules work only with stable option codes and locale-neutral product values; localized and variant-only attributes are rejected on the write-side.
+- Virtual category uses a bounded V1 rule contract. All filled predicates are combined with AND: `statuses`, `primary_category_subtree_id`, overlapping range `price_min`/`price_max`, `in_stock` and a list of `attributes` with `eq`/`range` operators. Attribute rules work only with stable option codes and locale-neutral product values; localized and variant-only attributes are rejected on the write-side. Equality predicates must use the catalog's typed scalar value syntax; attribute and option codes must match the stored identities exactly. Unknown or operator-incompatible rule fields are rejected without changing the flat V1 wire format. Catalog title searches, attribute filter values and virtual category equality values reject embedded NUL before storage access. Regression tests are authored, not executed.
 
 ```json
 {
@@ -275,7 +284,13 @@ Source implementation is not Rust/database/live transport certification.
 
 The target-schema migration removes unused compatibility fields from product,
 translation, option, image, and variant storage and aligns
-`product_variants.weight` with the owner ORM's `NUMERIC(20,6)` type. Inventory
+`product_variants.weight` with the owner ORM's `NUMERIC(20,6)` type. Product create, SKU create and SKU update
+reject negative, out-of-range or inexact weights before storage; trailing
+fractional zeroes do not count against the six-digit scale. Catalog creation,
+translation and nullable text patches, price channel slugs, shipping-profile
+admission and image alt text reject embedded NUL rather than passing it to
+PostgreSQL or owner collaborators. Source regressions have not been executed.
+Inventory
 management and quantity fields remain while current owner-port consumers use
 them. The globally visible storefront page path is backed by a partial
 tenant/status/published ordering index whose live plans are checked at 10k,

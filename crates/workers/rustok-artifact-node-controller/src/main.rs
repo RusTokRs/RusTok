@@ -16,28 +16,44 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         LISTENER_PREFIX,
         MutualTlsListenerConfig::STANDARD_MESSAGE_SIZE_CEILING,
     )?;
-    let mut database_options = ConnectOptions::new(config.database_url);
-    database_options.sqlx_logging(false);
-    database_options.connect_timeout(DATABASE_CONNECT_TIMEOUT);
-    let database = Database::connect(database_options).await?;
-    let modules = ModuleControlPlane::new(database);
     let admission = WorkerAdmission::from_listener(&listener)?;
-    let service = config.agent_authenticator.map(|authenticator| {
-        ArtifactNodeGrpcService::new(
-            Arc::new(modules.artifact_node_agent()),
-            authenticator,
-            admission.clone(),
-        )
-        .into_tonic_service()
-    });
-    let native_service = config.native_agent_authenticator.map(|authenticator| {
-        NativeDistributionAgentGrpcService::new(
-            Arc::new(modules.static_distribution_agent()),
-            authenticator,
-            admission,
-        )
-        .into_tonic_service(listener.max_message_size)
-    });
+    let installer_service = config
+        .installer_identity
+        .map(|identity| identity.into_service(admission.clone()))
+        .transpose()?
+        .map(|service| service.into_tonic_service(listener.max_message_size));
+    let modules = if let Some(url) = config.database_url {
+        let mut options = ConnectOptions::new(url);
+        options.sqlx_logging(false);
+        options.connect_timeout(DATABASE_CONNECT_TIMEOUT);
+        Some(ModuleControlPlane::new(Database::connect(options).await?))
+    } else {
+        None
+    };
+    let service =
+        config
+            .agent_authenticator
+            .zip(modules.as_ref())
+            .map(|(authenticator, modules)| {
+                ArtifactNodeGrpcService::new(
+                    Arc::new(modules.artifact_node_agent()),
+                    authenticator,
+                    admission.clone(),
+                )
+                .into_tonic_service()
+            });
+    let native_service =
+        config
+            .native_agent_authenticator
+            .zip(modules.as_ref())
+            .map(|(authenticator, modules)| {
+                NativeDistributionAgentGrpcService::new(
+                    Arc::new(modules.static_distribution_agent()),
+                    authenticator,
+                    admission,
+                )
+                .into_tonic_service(listener.max_message_size)
+            });
 
     listener
         .server()?
@@ -45,6 +61,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .timeout(listener.request_timeout)
         .add_optional_service(service)
         .add_optional_service(native_service)
+        .add_optional_service(installer_service)
         .serve_with_shutdown(listener.address, shutdown_signal())
         .await?;
     Ok(())

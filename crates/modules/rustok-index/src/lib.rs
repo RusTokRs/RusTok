@@ -17,6 +17,8 @@
 //! secondary-index lifecycle, fail-closed measured partition admission, and the
 //! PostgreSQL execution adapter for structured Index queries.
 
+#[cfg(any(feature = "admin-http", test))]
+pub mod admin_http;
 pub mod application;
 pub mod domain;
 pub mod infrastructure;

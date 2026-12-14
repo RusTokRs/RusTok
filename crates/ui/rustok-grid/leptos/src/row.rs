@@ -50,12 +50,10 @@ pub(crate) fn GridRowView<T: Send + Sync + Clone + 'static>(
             }
             data-selected=move || if is_selected.get() { "true" } else { "false" }
         >
-            {move || {
-                columns
-                    .get()
-                    .into_iter()
-                    .filter(|col| col.visible)
-                    .map(|col| {
+            <For
+                each=move || columns.get().into_iter().filter(|col| col.visible)
+                key=|col| col.id.clone()
+                children=move |col| {
                         let col_id = col.id.as_str().to_string();
                         let is_checkbox = col.is_checkbox();
                         let align_class = match col.align {
@@ -101,9 +99,8 @@ pub(crate) fn GridRowView<T: Send + Sync + Clone + 'static>(
                                 {cell}
                             </td>
                         }
-                    })
-                    .collect_view()
-            }}
+                }
+            />
         </tr>
     }
 }

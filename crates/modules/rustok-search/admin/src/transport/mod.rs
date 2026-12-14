@@ -13,7 +13,7 @@ use crate::model::{
 
 pub type TransportError = native_server_adapter::ApiError;
 
-fn selected_transport_path() -> UiTransportPath {
+pub(crate) fn selected_transport_path() -> UiTransportPath {
     if cfg!(all(target_arch = "wasm32", not(feature = "hydrate"))) {
         UiTransportPath::Graphql
     } else {
@@ -34,6 +34,7 @@ pub async fn fetch_bootstrap(
 }
 
 pub async fn fetch_search_preview(
+    path: UiTransportPath,
     token: Option<String>,
     tenant_slug: Option<String>,
     query: String,
@@ -42,7 +43,7 @@ pub async fn fetch_search_preview(
     preset_key: Option<String>,
     filters: SearchPreviewFilters,
 ) -> Result<SearchPreviewPayload, TransportError> {
-    match selected_transport_path() {
+    match path {
         UiTransportPath::NativeServer => {
             native_server_adapter::fetch_search_preview(
                 token,
@@ -71,11 +72,12 @@ pub async fn fetch_search_preview(
 }
 
 pub async fn fetch_filter_presets(
+    path: UiTransportPath,
     token: Option<String>,
     tenant_slug: Option<String>,
     surface: &str,
 ) -> Result<Vec<SearchFilterPresetPayload>, TransportError> {
-    match selected_transport_path() {
+    match path {
         UiTransportPath::NativeServer => {
             native_server_adapter::fetch_filter_presets(token, tenant_slug, surface).await
         }

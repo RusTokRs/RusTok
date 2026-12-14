@@ -6,8 +6,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use rustok_storage::StorageRuntime;
 use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DatabaseTransaction, Statement, TransactionTrait,
-    Value as SqlValue,
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, Statement, Value as SqlValue,
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;

@@ -16,7 +16,9 @@ import { roleHistoryHref } from '@/shared/lib/rbac-history-route';
 import { useIsModuleEnabled } from '@/shared/hooks/use-enabled-modules';
 import { useDashboardSessionScope, type DashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
 import Link from 'next/link';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useAdminQuery } from '@/shared/hooks/use-admin-query';
+import { useAdminSubmission } from '@/shared/hooks/use-admin-submission';
 import { toast } from 'sonner';
 import { useTranslations } from '@rustok/next-fluent/client';
 import { UserRoleDialog } from './user-role-dialog';
@@ -60,108 +62,105 @@ function UserDetailSession({ userId, scope }: { userId: string; scope: Dashboard
     [tenantSlug, tenantId, sessionId]
   );
 
-  const [user, setUser] = useState<UserDetail | null>(null);
   const [roleDialogOpen, setRoleDialogOpen] = useState(false);
-  const [isLoading, setIsLoading] = useState(true);
   const [isEditing, setIsEditing] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
   const [editName, setEditName] = useState('');
+  const [unconfirmed, setUnconfirmed] = useState(false);
+  const { submitting: isSaving, pending, mounted, submit } = useAdminSubmission();
   useEffect(() => {
     if (!canAssignUserRoles) setRoleDialogOpen(false);
   }, [canAssignUserRoles]);
 
-  useEffect(() => {
-    let active = true;
-    void (async () => {
-      try {
-        const data = await graphqlRequest<{ id: string }, { user: UserDetail | null }>(
-          USER_QUERY,
-          { id: userId },
-          undefined,
-          tenantSlug,
-          opts
-        );
-        if (!active) return;
-        setUser(data.user);
-        setEditName(data.user?.name ?? '');
-      } catch {
-        if (active) toast.error(t('toast.detail.load.error'));
-      } finally {
-        if (active) setIsLoading(false);
-      }
-    })();
-    return () => { active = false; };
-  }, [userId, tenantSlug, opts, t]);
+  const loadUser = useCallback(async () => {
+    const data = await graphqlRequest<{ id: string }, { user: UserDetail | null }>(
+      USER_QUERY, { id: userId }, undefined, tenantSlug, opts
+    );
+    if (data.user && data.user.id.toLowerCase() !== userId.toLowerCase()) {
+      throw new Error('User identity mismatch');
+    }
+    return data.user;
+  }, [userId, tenantSlug, opts]);
+  const { result, reload } = useAdminQuery(loadUser, { retainResultOnReload: false });
+  const user = result.status === 'ready' ? result.data : null;
 
   const handleSave = async () => {
-    if (!user || isSaving || roleDialogOpen) return;
-    setIsSaving(true);
-    try {
-      const trimmedName = editName.trim() || null;
-      const currentName = user.name?.trim() || null;
-      if (trimmedName !== currentName) {
+    if (!user || pending.current || roleDialogOpen) return;
+    const trimmedName = editName.trim();
+    if (trimmedName === (user.name?.trim() ?? '')) {
+      setIsEditing(false);
+      return;
+    }
+    setUnconfirmed(false);
+    await submit(async () => {
+      try {
         const data = await graphqlRequest<object, { updateUser: UserDetail }>(
           UPDATE_USER_MUTATION,
           { id: userId, input: { name: trimmedName } },
-          undefined,
-          tenantSlug,
-          opts
+          undefined, tenantSlug, opts
         );
-        setUser(data.updateUser);
-        setEditName(data.updateUser.name ?? '');
+        if (data.updateUser?.id !== user.id ||
+            data.updateUser.name !== (trimmedName || null)) {
+          throw new Error('User update receipt mismatch');
+        }
+        if (mounted.current) toast.success(t('toast.detail.update.success'));
+      } catch {
+        if (mounted.current) setUnconfirmed(true);
+      } finally {
+        if (mounted.current) {
+          setIsEditing(false);
+          setEditName('');
+          reload();
+        }
       }
-      setIsEditing(false);
-      toast.success(t('toast.detail.update.success'));
-    } catch (err) {
-      toast.error(
-        err instanceof Error ? err.message : t('toast.detail.update.error')
-      );
-    } finally {
-      setIsSaving(false);
-    }
+    });
   };
 
   const handleDisable = async () => {
-    if (!user || isSaving || roleDialogOpen) return;
-    setIsSaving(true);
-    try {
-      const data = await graphqlRequest<
-        { id: string; input: { status: string } },
-        { updateUser: UserDetail }
-      >(
-        UPDATE_USER_MUTATION,
-        { id: userId, input: { status: 'INACTIVE' } },
-        undefined,
-        tenantSlug,
-        opts
-      );
-      setUser(data.updateUser);
-      toast.success(t('toast.detail.deactivate.success'));
-    } catch (err) {
-      toast.error(
-        err instanceof Error ? err.message : t('toast.detail.deactivate.error')
-      );
-    } finally {
-      setIsSaving(false);
-    }
+    if (!user || pending.current || roleDialogOpen) return;
+    setUnconfirmed(false);
+    await submit(async () => {
+      try {
+        const data = await graphqlRequest<
+          { id: string; input: { status: string } },
+          { updateUser: UserDetail }
+        >(
+          UPDATE_USER_MUTATION,
+          { id: userId, input: { status: 'INACTIVE' } },
+          undefined, tenantSlug, opts
+        );
+        if (data.updateUser?.id !== user.id ||
+            data.updateUser.status.toUpperCase() !== 'INACTIVE') {
+          throw new Error('User status receipt mismatch');
+        }
+        if (mounted.current) toast.success(t('toast.detail.deactivate.success'));
+      } catch {
+        if (mounted.current) setUnconfirmed(true);
+      } finally {
+        if (mounted.current) reload();
+      }
+    });
   };
 
-  if (isLoading)
-    return (
-      <p className='text-muted-foreground text-sm'>{t('detail.loading')}</p>
-    );
-  if (!user) return <p className='text-sm text-red-600'>{t('detail.empty')}</p>;
+  const recoveryNotice = unconfirmed
+    ? <p role='alert' className='text-destructive text-sm'>{t('detail.mutationUnconfirmed')}</p>
+    : null;
+  if (result.status === 'loading')
+    return <>{recoveryNotice}<p role='status'>{t('detail.loading')}</p></>;
+  if (result.status === 'error')
+    return <>{recoveryNotice}<p role='alert'>{t('toast.detail.load.error')}</p><Button onClick={reload}>{t('detail.reload')}</Button></>;
+  if (!user) return <>{recoveryNotice}<p role='status'>{t('detail.empty')}</p></>;
   const historyHref = canReadRoleHistory && user.id === userId.toLowerCase() ? roleHistoryHref(user.id) : null;
 
   return (
     <div className='space-y-4'>
+      {recoveryNotice}
       <div className='flex items-center gap-2'>
         <Button variant='outline' size='sm' asChild>
           <Link href='/dashboard/users'>← {t('detail.back')}</Link>
         </Button>
         {!isEditing && (
           <>
-            <Button size='sm' onClick={() => setIsEditing(true)} disabled={isSaving || roleDialogOpen}>
+            <Button size='sm' onClick={() => { setEditName(user.name ?? ''); setUnconfirmed(false); setIsEditing(true); }} disabled={isSaving || roleDialogOpen}>
               {t('detail.edit')}
             </Button>
             {canAssignUserRoles && (
@@ -263,10 +262,9 @@ function UserDetailSession({ userId, scope }: { userId: string; scope: Dashboard
           userId={userId}
           scope={scope}
           onClose={() => setRoleDialogOpen(false)}
-          onAssigned={(receipt) => {
-            setUser((current) => current && current.id.toLowerCase() === receipt.userId.toLowerCase()
-              ? { ...current, role: receipt.role }
-              : current);
+          onAssigned={() => {
+            setRoleDialogOpen(false);
+            reload();
           }}
         />
       )}

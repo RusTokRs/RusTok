@@ -96,6 +96,6 @@ fn selected_write_path_preserves_native_and_ui_without_fallback() {
         );
     }
     assert!(!STOREFRONT_TRANSPORT.contains("fallback_failed"));
-    assert!(STOREFRONT_UI.contains("apply_notification_group_state("));
+    assert!(STOREFRONT_UI.contains("apply_notification_group_state_selected("));
     assert!(STOREFRONT_UI.contains("on_refresh.run(feedback)"));
 }

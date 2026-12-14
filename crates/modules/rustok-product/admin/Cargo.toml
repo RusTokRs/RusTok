@@ -20,7 +20,13 @@ crate-type = ["rlib"]
 
 [features]
 default = []
-hydrate = ["leptos/hydrate", "rustok-auth-ui/hydrate", "rustok-product-relations-admin/hydrate", "rustok-grid-leptos/hydrate"]
+hydrate = [
+  "leptos/hydrate",
+  "rustok-auth-ui/hydrate",
+  "rustok-product-relations-admin/hydrate",
+  "rustok-grid-leptos/hydrate",
+  "rustok-media-admin/hydrate",
+]
 ssr = [
   "leptos/ssr",
   "rustok-auth-ui/ssr",
@@ -31,6 +37,7 @@ ssr = [
   "rustok-api/server",
   "rustok-product-relations-admin/ssr",
   "rustok-grid-leptos/ssr",
+  "rustok-media-admin/ssr",
 ]
 
 [dependencies]
@@ -56,6 +63,7 @@ rustok-product-ports.workspace = true
 rustok-core = { workspace = true, optional = true }
 sea-orm = { workspace = true, optional = true }
 rustok-product-relations-admin = { path = "../../rustok-product-relations/admin", default-features = false }
+rustok-media-admin = { path = "../../rustok-media/admin", default-features = false }
 rustok-seo-targets.workspace = true
 rustok-seo-panel.workspace = true
 serde = { workspace = true, features = ["derive"] }
@@ -67,4 +75,4 @@ tracing.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 leptos = { workspace = true, features = ["csr"] }
-web-sys = { version = "0.3", features = ["Window", "Storage", "Location", "History", "Url", "UrlSearchParams"] }
+web-sys = { version = "0.3", features = ["Window", "Storage", "Location", "History", "Url", "UrlSearchParams", "BroadcastChannel", "MessageEvent"] }

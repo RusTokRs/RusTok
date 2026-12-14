@@ -182,8 +182,8 @@ pub(super) fn render(
             .replace("__DEFAULT_PAGE_SIZE__", &DEFAULT_PAGE_SIZE.to_string())
             .replace("__MAX_PAGE_SIZE__", &MAX_PAGE_SIZE.to_string())
             .replace("__MAX_TITLE_CHARS__", &MAX_TITLE_CHARS.to_string())
-            .replace("__MAX_LOCALIZED_COPIES__", if publication {
-                "rustok_search::projection_source::MAX_SEARCH_PROJECTION_DOCUMENTS_PER_ENTITY"
+            .replace("__MAX_LOCALIZED_COPIES__", if embedded_projections {
+                "rustok_search_ports::MAX_SEARCH_PROJECTION_DOCUMENTS_PER_ENTITY"
             } else { "32" })
     };
     let migration_path = format!("src/migrations/{migration}.rs");
@@ -414,7 +414,7 @@ Store tenant-owned records with localized titles and explicit edit revisions.
 - `src/domain/` validates the owner's locale and title.
 - `src/entities/` and `src/migrations/` own the schema and tenant relations.
 - `src/services/record/` owns commands, queries and the private repository.
-- `src/integrations/search.rs` maps published owner copy to the Search source contract.
+- `src/integrations/search.rs` maps published owner copy to the Search-owned `rustok-search-ports` contract.
 - `src/integrations/index.rs` supplies exact locale copies and owner revisions to relational Index replay and live refresh.
 - `src/integrations/index/publication.rs` supplies the exact published-locale and revision predicate used by Index pagination and counts.
 - `src/integrations/cache.rs` binds the host-selected Cache backend to a revision-scoped published view.

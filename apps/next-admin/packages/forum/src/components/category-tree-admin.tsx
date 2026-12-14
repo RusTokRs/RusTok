@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { useAdminSubmission } from '@/shared/hooks/use-admin-submission';
 import type { AdminCategoryTreeNode, GqlOpts } from '../api/forum';
 import {
   fetchAdminCategoryTree,
@@ -27,6 +28,7 @@ export function CategoryTreeAdmin({
   const [movingCategoryId, setMovingCategoryId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const { mounted, pending, submitting, submit } = useAdminSubmission();
 
   // Dialog State
   const [isDialogOpen, setIsDialogOpen] = useState(false);
@@ -37,19 +39,22 @@ export function CategoryTreeAdmin({
 
   // Reload tree from server
   const loadTree = useCallback(async () => {
+    if (!mounted.current) return;
     setLoading(true);
     setError(null);
     try {
       const data = await fetchAdminCategoryTree(gqlOpts, currentLocale);
+      if (!mounted.current) return;
       setCategories(data);
     } catch (err: unknown) {
+      if (!mounted.current) return;
       setError(
         err instanceof Error ? err.message : 'Failed to load category tree'
       );
     } finally {
-      setLoading(false);
+      if (mounted.current) setLoading(false);
     }
-  }, [gqlOpts, currentLocale]);
+  }, [gqlOpts, currentLocale, mounted]);
 
   useEffect(() => {
     setCategories(initialCategories);
@@ -73,7 +78,7 @@ export function CategoryTreeAdmin({
     siblings: AdminCategoryTreeNode[],
     direction: 'up' | 'down'
   ) => {
-    if (movingCategoryId !== null) return;
+    if (pending.current || movingCategoryId !== null) return;
     const currentIndex = siblings.findIndex((s) => s.id === category.id);
     if (currentIndex === -1) return;
 
@@ -83,38 +88,52 @@ export function CategoryTreeAdmin({
     setMovingCategoryId(category.id);
 
     try {
-      await moveAdminCategory(
-        category.id,
-        {
-          parentId: category.parentId,
-          position: targetIndex
-        },
-        gqlOpts
-      );
-      await loadTree();
+      await submit(async () => {
+        await moveAdminCategory(
+          category.id,
+          {
+            parentId: category.parentId,
+            position: targetIndex
+          },
+          gqlOpts
+        );
+        if (!mounted.current) return;
+        await loadTree();
+      });
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to move category');
+      if (mounted.current) {
+        setError(err instanceof Error ? err.message : 'Failed to move category');
+      }
     } finally {
-      setMovingCategoryId(null);
+      if (mounted.current) setMovingCategoryId(null);
     }
   };
 
   // Handle Archive
   const handleArchive = async (category: AdminCategoryTreeNode) => {
+    if (pending.current || movingCategoryId !== null) return;
     const hasChildren = flatCategories.some((item) => item.parentId === category.id);
     const confirmMsg = hasChildren
       ? `Archive category "${category.name}" and all its subcategories?`
       : `Archive category "${category.name}"?`;
 
     if (!window.confirm(confirmMsg)) return;
+    setMovingCategoryId(category.id);
 
     try {
-      await archiveAdminCategorySubtree(category.id, gqlOpts);
-      await loadTree();
+      await submit(async () => {
+        await archiveAdminCategorySubtree(category.id, gqlOpts);
+        if (!mounted.current) return;
+        await loadTree();
+      });
     } catch (err: unknown) {
-      setError(
-        err instanceof Error ? err.message : 'Failed to archive category'
-      );
+      if (mounted.current) {
+        setError(
+          err instanceof Error ? err.message : 'Failed to archive category'
+        );
+      }
+    } finally {
+      if (mounted.current) setMovingCategoryId(null);
     }
   };
 
@@ -293,7 +312,7 @@ export function CategoryTreeAdmin({
                 <button
                   type='button'
                   title={hasActiveFilter ? 'Clear filter to reorder' : 'Move Up'}
-                  disabled={loading || movingCategoryId !== null || hasActiveFilter || isFirst}
+                  disabled={loading || submitting || movingCategoryId !== null || hasActiveFilter || isFirst}
                   onClick={() => handleMoveSibling(node, siblings, 'up')}
                   className='text-muted-foreground hover:bg-muted rounded px-1.5 py-0.5 text-xs transition disabled:opacity-30'
                 >
@@ -302,7 +321,7 @@ export function CategoryTreeAdmin({
                 <button
                   type='button'
                   title={hasActiveFilter ? 'Clear filter to reorder' : 'Move Down'}
-                  disabled={loading || movingCategoryId !== null || hasActiveFilter || isLast}
+                  disabled={loading || submitting || movingCategoryId !== null || hasActiveFilter || isLast}
                   onClick={() => handleMoveSibling(node, siblings, 'down')}
                   className='text-muted-foreground hover:bg-muted rounded px-1.5 py-0.5 text-xs transition disabled:opacity-30'
                 >
@@ -314,7 +333,7 @@ export function CategoryTreeAdmin({
               {!node.isArchived && (
                 <button
                   type='button'
-                  disabled={loading || movingCategoryId !== null}
+                  disabled={loading || submitting || movingCategoryId !== null}
                   onClick={() => {
                     setSelectedCategory(null);
                     setTargetParent(node);
@@ -327,7 +346,7 @@ export function CategoryTreeAdmin({
               )}
               <button
                 type='button'
-                disabled={loading || movingCategoryId !== null}
+                disabled={loading || submitting || movingCategoryId !== null}
                 onClick={() => {
                   setSelectedCategory(node);
                   setTargetParent(null);
@@ -341,7 +360,7 @@ export function CategoryTreeAdmin({
                 <button
                   type='button'
                   onClick={() => handleArchive(node)}
-                  disabled={loading || movingCategoryId !== null}
+                  disabled={loading || submitting || movingCategoryId !== null}
                   className='border-destructive/30 bg-destructive/5 text-destructive hover:bg-destructive/15 rounded-lg border px-2.5 py-1 text-xs font-medium transition'
                 >
                   Archive
@@ -375,7 +394,7 @@ export function CategoryTreeAdmin({
               setTargetParent(null);
               setIsDialogOpen(true);
             }}
-            disabled={loading || movingCategoryId !== null}
+            disabled={loading || submitting || movingCategoryId !== null}
             className='bg-primary text-primary-foreground rounded-full px-4 py-2 text-xs font-medium shadow-xs transition hover:opacity-95'
           >
             + New Category
@@ -383,7 +402,7 @@ export function CategoryTreeAdmin({
           <button
             type='button'
             onClick={loadTree}
-            disabled={loading || movingCategoryId !== null}
+            disabled={loading || submitting || movingCategoryId !== null}
             className='border-border text-foreground hover:bg-muted rounded-full border px-3.5 py-2 text-xs font-medium transition disabled:opacity-50'
           >
             {loading ? 'Refreshing…' : '↻ Refresh'}

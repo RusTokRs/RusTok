@@ -84,6 +84,10 @@ query ProductAdminProductDetail($tenantId: UUID!, $id: UUID!, $locale: String) {
       url
       altText
       position
+      translations {
+        locale
+        altText
+      }
     }
     brands {
       brandId
@@ -163,6 +167,10 @@ mutation ProductAdminUpdateProduct($idempotencyKey: String!, $id: UUID!, $input:
       url
       altText
       position
+      translations {
+        locale
+        altText
+      }
     }
   }
 }`;
@@ -229,6 +237,10 @@ mutation ProductAdminAddImage($idempotencyKey: String!, $productId: UUID!, $inpu
     url
     altText
     position
+    translations {
+      locale
+      altText
+    }
   }
 }`;
 
@@ -240,6 +252,10 @@ mutation ProductAdminUpdateImage($idempotencyKey: String!, $productId: UUID!, $i
     url
     altText
     position
+    translations {
+      locale
+      altText
+    }
   }
 }`;
 

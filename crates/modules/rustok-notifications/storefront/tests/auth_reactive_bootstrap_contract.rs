@@ -9,9 +9,10 @@ fn bootstrap_source_tracks_reactive_auth_transport_context() {
         "AuthContext::get_token",
         "AuthContext::get_tenant",
         "let transport_context =",
-        "Memo::new(move |_| current_notification_storefront_transport_context())",
-        "move || (refresh_nonce.get(), transport_context.get())",
-        "move |(_, context)| async move { load_inbox_snapshot(context).await }",
+        "let scope = auth.client_scope();",
+        "ScopedNotificationsView auth=auth.clone() scope=scope",
+        "move || refresh_nonce.get()",
+        "load_inbox_snapshot(context.get_value(), auth, scope).await",
     ] {
         assert!(
             STOREFRONT_TRANSPORT.contains(marker) || STOREFRONT_UI.contains(marker),
@@ -46,9 +47,11 @@ fn auth_context_exposes_reactive_read_only_session_projections() {
         let session: ReadSignal<_> = auth.session();
         let auth_for_memo = auth.clone();
         let token = Memo::new(move |_| auth_for_memo.get_token());
-        assert_eq!(token.get().as_deref(), Some("test-access"));
-        assert_eq!(auth.get_tenant().as_deref(), Some("shop"));
-        assert_eq!(session.get().map(|value| value.token), token.get());
+        // A session without a verified user is not usable authorization.
+        assert_eq!(token.get(), None);
+        assert!(!auth.is_authenticated());
+        assert!(auth.get_token().is_none());
+        let _ = session.get();
     });
 }
 
@@ -59,9 +62,9 @@ fn bootstrap_reuses_one_exact_context_snapshot_and_clears_scope_feedback() {
         "context: NotificationStorefrontTransportContext",
         "load_notification_unread_count_selected(context.clone())",
         "load_notification_group_summaries_selected(",
-        "Effect::new(move |_|",
-        "let _ = transport_context.get();",
-        "set_refresh_feedback.set(None);",
+        "notification_scope_is_current(auth, scope)",
+        "auth.client_scope_untracked() == scope",
+        "summary_busy.try_get_untracked().is_some()",
         "let initial_feedback = refresh_feedback.get();",
         "set_refresh_nonce.update",
         "on_refresh.run(feedback)",
@@ -103,4 +106,19 @@ fn auth_reactivity_adds_no_polling_storage_or_identity_rendering() {
     }
     assert!(STOREFRONT_TRANSPORT.contains("execute_selected_transport"));
     assert!(!STOREFRONT_TRANSPORT.contains("fallback_failed"));
+}
+
+#[test]
+fn retired_workspace_cannot_publish_or_navigate() {
+    for marker in [
+        "if !is_current()",
+        "if is_current() && items_request_nonce.get() == request_nonce",
+        "authorize_notification_open_selected(",
+        "apply_notification_group_state_selected(",
+    ] {
+        assert!(STOREFRONT_UI.contains(marker), "missing scope fence: {marker}");
+    }
+    let open = STOREFRONT_UI.split("let open_notification =").nth(1).unwrap();
+    let after_response = open.split(".await;").nth(1).unwrap();
+    assert!(after_response.find("if !is_current()").unwrap() < after_response.find("navigate_to_route(").unwrap());
 }

@@ -71,6 +71,7 @@ fn validate_tenant_locale(locale: &str) -> Result<(), ValidationError> {
 }
 
 fn validate_product_translation_title(title: &str) -> Result<(), ValidationError> {
+    super::validate_no_nul(title)?;
     if title.trim().is_empty() {
         return Err(ValidationError::new("product_translation_title"));
     }
@@ -88,6 +89,7 @@ pub struct ProductBrandInput {
     pub is_primary: bool,
     #[serde(default = "default_brand_role")]
     #[validate(length(min = 1, max = 32, message = "Role must be 1-32 characters"))]
+    #[validate(custom(function = "super::validate_no_nul"))]
     pub role: String,
     #[serde(default)]
     pub position: i32,
@@ -147,16 +149,20 @@ pub struct CreateProductInput {
     #[validate(nested)]
     pub variants: Vec<CreateVariantInput>,
     #[validate(length(max = 100, message = "Seller ID must be max 100 characters"))]
+    #[validate(custom(function = "super::validate_no_nul"))]
     pub seller_id: Option<String>,
     #[validate(length(max = 255, message = "Vendor must be max 255 characters"))]
+    #[validate(custom(function = "super::validate_no_nul"))]
     pub vendor: Option<String>,
     #[validate(length(max = 255, message = "Product type must be max 255 characters"))]
+    #[validate(custom(function = "super::validate_no_nul"))]
     pub product_type: Option<String>,
     #[validate(length(
         min = 1,
         max = 64,
         message = "Shipping profile slug must be 1-64 characters"
     ))]
+    #[validate(custom(function = "super::validate_no_nul"))]
     pub shipping_profile_slug: Option<String>,
     pub primary_category_id: Option<Uuid>,
     #[serde(default)]
@@ -179,11 +185,15 @@ pub struct ProductTranslationInput {
     #[validate(custom(function = "validate_product_translation_title"))]
     pub title: String,
     #[validate(length(max = 255, message = "Handle must be max 255 characters"))]
+    #[validate(custom(function = "super::validate_no_nul"))]
     pub handle: Option<String>,
+    #[validate(custom(function = "super::validate_no_nul"))]
     pub description: Option<String>,
     #[validate(length(max = 255, message = "Meta title must be max 255 characters"))]
+    #[validate(custom(function = "super::validate_no_nul"))]
     pub meta_title: Option<String>,
     #[validate(length(max = 500, message = "Meta description must be max 500 characters"))]
+    #[validate(custom(function = "super::validate_no_nul"))]
     pub meta_description: Option<String>,
 }
 
@@ -389,6 +399,25 @@ mod tests {
     use serde_json::json;
     use uuid::Uuid;
     use validator::Validate;
+
+    #[test]
+    fn product_and_translation_text_rejects_embedded_nul() {
+        for field in ["title", "handle", "description", "meta_title", "meta_description"] {
+            let mut input = json!({"locale": "en", "title": "Product"});
+            input[field] = json!("a\0b");
+            let translation: ProductTranslationInput = serde_json::from_value(input).unwrap();
+            assert!(translation.validate().is_err(), "{field}");
+        }
+        for field in ["seller_id", "vendor", "product_type", "shipping_profile_slug"] {
+            let mut input = json!({
+                "translations": [{"locale": "en", "title": "Product"}],
+                "variants": [],
+            });
+            input[field] = json!("a\0b");
+            let product: CreateProductInput = serde_json::from_value(input).unwrap();
+            assert!(product.validate().is_err(), "{field}");
+        }
+    }
 
     #[test]
     fn product_translation_input_uses_tenant_locale_contract() {

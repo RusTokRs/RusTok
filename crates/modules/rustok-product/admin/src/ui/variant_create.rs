@@ -13,7 +13,7 @@ use crate::model::{ProductDetail, VariantCreateOutcome, VariantDraft};
 use crate::transport::write_journal;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
+use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
 use rustok_ui_leptos::{Alert, AlertVariant, Button, Input, Select, SelectOption};
 
 #[derive(Clone)]
@@ -34,6 +34,7 @@ pub(super) fn ProductVariantCreateSection(
     on_lock_change: Callback<bool>,
     blocked: Signal<bool>,
     parent_busy: Signal<bool>,
+    #[prop(optional)] set_parent_busy: Option<WriteSignal<bool>>,
     before_begin: Callback<(), bool>,
 ) -> impl IntoView {
     let product_id = StoredValue::new(product_id);
@@ -41,6 +42,8 @@ pub(super) fn ProductVariantCreateSection(
     let text = move |key: &'static str| crate::i18n::t(locale.get_value().as_deref(), key, key);
     let token = use_token();
     let tenant = use_tenant();
+    let auth = use_auth();
+    let auth_scope = Signal::derive(move || auth.client_scope());
     let busy = RwSignal::new(false);
     let reload = RwSignal::new(0_u64);
     let error = RwSignal::new(None::<String>);
@@ -190,10 +193,12 @@ pub(super) fn ProductVariantCreateSection(
         };
         let key = key.clone();
         let input = input.clone();
+        let stamp = auth_scope.get_untracked();
         let tok = token.get_untracked();
         let ten = tenant.get_untracked();
         record.set(Some(expected.clone()));
         busy.set(true);
+        if let Some(set_busy) = set_parent_busy { set_busy.set(true); }
         on_lock_change.run(true);
         error.set(None);
         spawn_local(async move {
@@ -209,14 +214,17 @@ pub(super) fn ProductVariantCreateSection(
             // Pending remains durable and can be replayed when its original context returns.
             if busy.try_get_untracked().is_none()
                 || record.try_get_untracked().flatten().as_ref() != Some(&expected)
+                || auth_scope.try_get_untracked() != Some(stamp)
                 || token.try_get_untracked() != Some(tok)
                 || tenant.try_get_untracked() != Some(ten)
             {
                 if busy.try_get_untracked().is_some() {
                     busy.set(false);
+                    if let Some(set_busy) = set_parent_busy { set_busy.set(false); }
                 }
                 return;
             }
+            if let Some(set_busy) = set_parent_busy { set_busy.set(false); }
             if matches!(outcome, VariantCreateOutcome::Unknown) {
                 error.set(Some(text("product-variantCreate-pending")));
             } else {

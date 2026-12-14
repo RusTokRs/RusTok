@@ -24,6 +24,7 @@
 - **`rustok-product`**: Core domain module providing product entities, variants, and validation logic.
 - **`rustok-pricing`**: Deep-links directly to pricing admin panels and renders authoritative pricing previews.
 - **`rustok-seo-panel`**: Integrates product-level SEO metadata editing within the product form.
+- **`rustok-media-admin`**: Reuses its public `MediaImagePicker` to fill an unsubmitted asset UUID; Product retains ownership of admission, durable writes, image relations and translations. Media remains optional at runtime.
 - **`rustok-grid-leptos`**: Standard data grid component rendering the product catalog with sorting and pagination.
 
 ## Minimum Contract Set
@@ -141,3 +142,34 @@ Native JSON endpoints `/api/fn/product/admin/attribute-lifecycle` and
 non-native builds use the same GraphQL command/result, never a post-failure fallback. See
 [ADR §10c](../../../../DECISIONS/2026-09-18-unified-variant-axis-architecture.md#10c-attribute-and-option-definition-lifecycle).
 Source tests are unrun; formatting is not Rust/macro/SQL/mounted-client certification.
+
+## Mounted Product document recovery
+
+The internal `core/document_write.rs` specializes the existing `WriteJournal`
+with a tenant/actor/new-or-Product scope. It freezes the complete `ProductDraft`,
+locale and edit revision, validates the confirmed Product identity, and preserves
+terminal creation identity before navigation. `transport/document_write.rs` uses
+the canonical explicit-key Product lifecycle GraphQL gateway; the editor alone
+settles after authenticating the original attempt. Pending replay is separate
+from new-write admission and remains available when Product GET fails. The
+`document_recovery` marker detects missing storage. Grid status/delete recovery
+publishes confirmed Product IDs through the shared same-origin BroadcastChannel;
+peer editors fence new writes and require a reload. The notification is advisory,
+not a durable lock or server transaction. Product document revision CAS remains
+the authority when messages are missed. No backend API or migration is introduced.
+
+## Mounted catalog status/delete recovery
+
+`core/catalog_write.rs` owns bounded ordered batches and one-way per-item
+settlement, independent of list selection. `transport/catalog_write.rs` uses the
+existing Product lifecycle GraphQL commands with explicit immutable per-item
+keys. The mounted grid persists each terminal response only after verifying the
+original auth scope and predecessor; unknown outcomes stop the suffix. A batch
+is a sequence of independent owner commands, not a transaction. The shared
+journal's detached reads fence new sibling operations in the same tab. Each
+confirmed catalog item also emits a same-origin BroadcastChannel peer notice
+shared with Next.js; open Product editors fence new writes and require reload.
+The notice carries identity only and is advisory, not a durable lock. Product
+document expected-revision CAS remains authoritative if a message is missed.
+Grid status/delete operations still do not perform an optimistic revision update.
+Cross-origin/device coordination and runtime verification remain open.

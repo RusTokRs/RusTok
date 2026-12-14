@@ -692,7 +692,18 @@ fn directory_has_entries(path: &Path) -> Result<bool, InstanceLayoutError> {
 fn create_managed_directories(layout: &InstanceLayout) -> Result<(), InstanceLayoutError> {
     for path in layout.managed_directories() {
         reject_managed_links(layout.root(), &path)?;
-        std::fs::create_dir_all(&path).map_err(|source| io_error(path, source))?;
+        let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        if path == layout.storage() {
+            use std::os::unix::fs::DirBuilderExt;
+            // Match the local storage backend's creation policy regardless
+            // of the installer's umask. Never chmod a pre-existing root.
+            builder.mode(0o700);
+        }
+        builder
+            .create(&path)
+            .map_err(|source| io_error(path, source))?;
     }
     Ok(())
 }
@@ -759,6 +770,27 @@ mod tests {
         InstanceLayout, InstanceLayoutError, InstancePlacement, bind_instance_placement,
         prepare_instance_layout,
     };
+
+    #[cfg(unix)]
+    #[test]
+    fn preparation_creates_private_storage_without_chmod_on_resume() {
+        use std::{fs, os::unix::fs::PermissionsExt};
+
+        let parent = std::env::temp_dir().join(format!("rustok-layout-{}", uuid::Uuid::new_v4()));
+        let layout = InstanceLayout::resolve(InstancePlacement::new("instance"), &parent).unwrap();
+        prepare_instance_layout(&layout).unwrap();
+        assert_eq!(
+            fs::metadata(layout.storage()).unwrap().permissions().mode() & 0o077,
+            0
+        );
+        fs::set_permissions(layout.storage(), fs::Permissions::from_mode(0o750)).unwrap();
+        prepare_instance_layout(&layout).unwrap();
+        assert_eq!(
+            fs::metadata(layout.storage()).unwrap().permissions().mode() & 0o777,
+            0o750
+        );
+        fs::remove_dir_all(parent).unwrap();
+    }
 
     #[test]
     fn relative_root_resolves_against_the_invocation_directory() {

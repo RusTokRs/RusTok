@@ -34,7 +34,7 @@ fn sha256(bytes: &[u8]) -> String {
     format!("sha256:{}", hex::encode(Sha256::digest(bytes)))
 }
 
-fn work(node_id: Uuid, bytes: &[u8]) -> ModuleStaticDistributionAssignmentWorkItem {
+pub(crate) fn work(node_id: Uuid, bytes: &[u8]) -> ModuleStaticDistributionAssignmentWorkItem {
     let claim_id = Uuid::new_v4();
     let lease_expires_at = Utc::now() + chrono::Duration::minutes(5);
     ModuleStaticDistributionAssignmentWorkItem {
@@ -42,6 +42,7 @@ fn work(node_id: Uuid, bytes: &[u8]) -> ModuleStaticDistributionAssignmentWorkIt
         lease_expires_at,
         expected_observation_revision: 0,
         rollout: ModuleStaticDistributionRolloutWorkIdentity {
+            predecessor_rollout_id: None,
             rollout_id: Uuid::new_v4(),
             rollout_revision: 1,
             status: ModuleStaticDistributionRolloutStatus::Preparing,
@@ -381,6 +382,81 @@ async fn controller(
         tls,
         server,
     )
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "requires ephemeral mTLS fixtures"]
+async fn managed_first_install_refuses_a_replacement_before_lease() {
+    use crate::NativeReadinessObserver;
+    use std::collections::BTreeMap;
+
+    let fixture = PathBuf::from(std::env::var_os("RUSTOK_NATIVE_AGENT_TEST_TLS_DIR").unwrap());
+    let layout = InstanceLayout::resolve(
+        InstancePlacement::new(
+            fixture
+                .join(format!("managed-instance-{}", Uuid::new_v4()))
+                .display()
+                .to_string(),
+        ),
+        &fixture,
+    )
+    .unwrap();
+    prepare_instance_layout(&layout).unwrap();
+    let placeholder = layout.config().join("not-read-by-the-rejected-launch.toml");
+    std::fs::write(&placeholder, "[modules]\n").unwrap();
+    let environment = BTreeMap::from([
+        ("RUSTOK_ENV".into(), "fixture".into()),
+        (
+            "RUSTOK_CONFIG_DIR".into(),
+            layout.config().display().to_string(),
+        ),
+        (
+            "RUSTOK_JWT_KEYRING_FILE".into(),
+            placeholder.display().to_string(),
+        ),
+        (
+            "RUSTOK_MODULES_MANIFEST".into(),
+            placeholder.display().to_string(),
+        ),
+        (
+            "RUSTOK_CORE_INSTALL_PREPARATION_FILE".into(),
+            placeholder.display().to_string(),
+        ),
+        (
+            "RUSTOK_CORE_INSTALL_SUPERVISOR_PUBLIC_KEY".into(),
+            "not-used".into(),
+        ),
+        ("DATABASE_URL".into(), "not-used".into()),
+    ]);
+    let node_id = Uuid::new_v4();
+    let mut replacement = work(node_id, b"fixture");
+    replacement.assignment.phase = ModuleReconciliationPhase::Prepared;
+    replacement.rollout.predecessor_rollout_id = Some(Uuid::new_v4());
+    let rollout_id = replacement.rollout.rollout_id;
+    let owner = Arc::new(TestOwner {
+        pending: Mutex::new(VecDeque::from([replacement])),
+        reports: Mutex::new(Vec::new()),
+        reject_lease: Uuid::nil(),
+        stale_receipt: Uuid::nil(),
+        lose_after_first_renewal: Vec::new(),
+        renewals: Mutex::new(HashMap::new()),
+    });
+    let (endpoint, tls, server) = controller(&fixture, node_id, owner.clone(), true).await;
+    let mut observer = NativeReadinessObserver::connect(endpoint, tls, node_id)
+        .await
+        .unwrap();
+    let reserve = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = reserve.local_addr().unwrap().port();
+
+    let denied = observer
+        .probe_managed_first_install(rollout_id, &layout, port, &environment)
+        .await
+        .expect_err("a replacement is outside first-install launch authority");
+    assert!(denied.contains("first-install Prepared"));
+    assert!(owner.renewals.lock().unwrap().is_empty());
+    assert!(owner.reports.lock().unwrap().is_empty());
+    server.abort();
 }
 
 #[cfg(target_os = "linux")]

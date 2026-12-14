@@ -53,6 +53,8 @@ pub enum IconName {
     Eye,
     /// Crossed-out eye (hidden).
     EyeOff,
+    /// Six-dot grip for repositioning an item.
+    GripVertical,
     /// Key.
     Key,
     /// Padlock.
@@ -103,6 +105,9 @@ impl IconName {
             Self::EyeOff => &[
                 "M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94m3.84-1.82A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24",
                 "M1 1l22 22",
+            ],
+            Self::GripVertical => &[
+                "M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01",
             ],
             Self::Key => &[
                 "m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4",

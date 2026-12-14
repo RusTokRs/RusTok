@@ -10,6 +10,7 @@ use crate::{
     DigitalKeyModule,
     dto::{ImportFormat, ImportQuery, Invoice, InvoiceLine, StockQuery},
     error::DigitalKeyError,
+    ports::StockOperation,
     services::{Crypto, Vault, statement},
 };
 
@@ -106,6 +107,107 @@ async fn reveal_requires_a_persisted_disclosure_audit() {
     assert!(matches!(
         vault.reveal_unit(tenant, actor, page.units[0].id).await,
         Err(DigitalKeyError::Storage)
+    ));
+}
+
+#[tokio::test]
+async fn intake_and_delivery_require_complete_persisted_evidence() {
+    let (db, vault, tenant, _) = setup().await;
+    let actor = Uuid::new_v4();
+    let client = Uuid::new_v4();
+    db.execute_unprepared(
+        "CREATE TRIGGER suppress_line BEFORE INSERT ON digital_key_lines BEGIN SELECT RAISE(IGNORE); END",
+    ).await.unwrap();
+    assert!(matches!(
+        vault.submit(tenant, client, invoice("B", 2), None).await,
+        Err(DigitalKeyError::Storage)
+    ));
+    assert!(matches!(
+        vault
+            .receipt_for_external_invoice(tenant, client, "B")
+            .await,
+        Err(DigitalKeyError::NotFound)
+    ));
+    db.execute_unprepared("DROP TRIGGER suppress_line")
+        .await
+        .unwrap();
+    let batch_id = Uuid::new_v4();
+    vault
+        .import(
+            tenant,
+            actor,
+            batch(batch_id, ImportFormat::Csv),
+            Bytes::from_static(b"product_key\nTEST-1\nTEST-2\n"),
+        )
+        .await
+        .unwrap();
+    let id = vault
+        .submit(tenant, client, invoice("B", 2), None)
+        .await
+        .unwrap()
+        .id;
+    vault.approve(tenant, actor, id).await.unwrap();
+    db.execute_unprepared(
+        "CREATE TRIGGER suppress_disclosure BEFORE INSERT ON digital_key_disclosures BEGIN SELECT RAISE(IGNORE); END",
+    ).await.unwrap();
+    assert!(matches!(
+        vault.disclose(tenant, actor, id).await,
+        Err(DigitalKeyError::Storage)
+    ));
+    assert!(matches!(
+        vault.prepare_delivery(tenant, client, id, false).await,
+        Err(DigitalKeyError::Storage)
+    ));
+    assert!(
+        vault
+            .invoice(tenant, id)
+            .await
+            .unwrap()
+            .delivery_started_at
+            .is_none()
+    );
+    assert!(matches!(
+        vault.acknowledge_delivery(tenant, client, id).await,
+        Err(DigitalKeyError::Pending)
+    ));
+    db.execute_unprepared("DROP TRIGGER suppress_disclosure")
+        .await
+        .unwrap();
+    assert_eq!(
+        vault
+            .prepare_delivery(tenant, client, id, false)
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
+    db.execute_unprepared(
+        "DELETE FROM digital_key_units WHERE id=(SELECT id FROM digital_key_units LIMIT 1)",
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        vault.disclose(tenant, actor, id).await,
+        Err(DigitalKeyError::Storage)
+    ));
+    for (operation, document) in [
+        (StockOperation::Issue, id),
+        (StockOperation::Receive, batch_id),
+    ] {
+        assert!(matches!(
+            vault.posting_amounts(tenant, operation, document).await,
+            Err(DigitalKeyError::Storage)
+        ));
+    }
+    let rejected = vault
+        .submit(tenant, client, invoice("C", 1), None)
+        .await
+        .unwrap()
+        .id;
+    vault.reject(tenant, actor, rejected).await.unwrap();
+    assert!(matches!(
+        vault.disclose(tenant, actor, rejected).await,
+        Err(DigitalKeyError::Conflict)
     ));
 }
 
@@ -264,7 +366,12 @@ async fn excel_preserves_text_and_rejects_numbers_and_formulas() {
         )
         .await
         .unwrap();
+    let oversized = format!(
+        r#"<c r="A2" t="inlineStr"><is><t>{}</t></is></c>"#,
+        "x".repeat(1025)
+    );
     for cell in [
+        oversized.as_str(),
         r#"<c r="A2"><v>007301</v></c>"#,
         r#"<c r="A2" t="str"><f>CONCAT("0",7)</f><v>07</v></c>"#,
     ] {
@@ -472,7 +579,6 @@ async fn postgres_competing_invoices_allocate_distinct_keys() {
     assert_eq!((pool.received, pool.sold, pool.available), (2, 2, 0));
     let empty = rows.iter().find(|row| row.pool == "EMPTY").unwrap();
     assert_eq!((empty.received, empty.sold, empty.available), (0, 0, 0));
-    use crate::ports::StockOperation;
     assert_eq!(
         vault
             .posting_amounts(tenant, StockOperation::Receive, batch_id)

@@ -87,8 +87,8 @@ fn render_menu(menu: StorefrontMenu, presentation: MenuPresentation) -> AnyView 
 fn render_header_menu(menu: StorefrontMenu) -> AnyView {
     let label = menu.name;
     view! {
-        <nav class="hidden lg:flex items-center" aria-label=label>
-            <ul class="flex items-center gap-6">
+        <nav class="flex min-w-0 items-center" aria-label=label>
+            <ul class="flex min-w-0 flex-wrap items-start gap-x-6 gap-y-3">
                 {menu.items.into_iter().map(render_header_item).collect_view()}
             </ul>
         </nav>
@@ -114,7 +114,7 @@ fn render_header_item(item: StorefrontMenuItem) -> AnyView {
                 <summary class="cursor-pointer list-none text-sm text-muted-foreground hover:text-foreground transition-colors">
                     {item.title}
                 </summary>
-                <ul class="absolute left-0 z-50 mt-2 min-w-48 space-y-1 rounded-md border border-border bg-popover p-2 shadow-md">
+                <ul class="mt-2 space-y-1 rounded-md border border-border bg-popover p-2 lg:absolute lg:left-0 lg:z-50 lg:min-w-48 lg:shadow-md">
                     {item.children.into_iter().map(render_header_child).collect_view()}
                 </ul>
             </details>

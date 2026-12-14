@@ -14,7 +14,7 @@
   - `updateStorefrontCartLineItemQuantity(graphql, cartId, lineItemId, quantity, tenantSlug?, token?): Promise<Cart | null>`
   - `removeStorefrontCartLineItem(graphql, cartId, lineItemId, tenantSlug?, token?): Promise<Cart | null>`
   - `updateStorefrontCartShipping(graphql, cartId, shippingOptionId, shippingSelections?, tenantSlug?, token?): Promise<Cart | null>`
-  - `completeStorefrontCheckout(graphql, input, tenantSlug?): Promise<CompleteCheckoutResult | null>` — unlike the Cart operations above, it accepts no bearer token.
+  - `completeStorefrontCheckout(graphql, input, idempotencyKey, tenantSlug?, token?): Promise<CompleteCheckoutResult | null>` — the caller supplies the original attempt key; the transport never creates a key or retries on its own.
 - **Types:** `Cart`, `CartLineItem`, `CartAdjustment`, `CartDeliveryGroup`, `CartShippingOptionSummary`, `CompleteStorefrontCheckoutInput`, `OrderSummary`, `PaymentCollectionSummary`.
 
 ---
@@ -28,8 +28,9 @@
 
 ### Context Lifecycle (`CartProvider`)
 - Restores a tenant/actor-scoped local reference through an owner read; a legacy global ID is considered only on initial adoption. Failed reads and inactive references are retained for inspection or explicit local reset, not reinterpreted as empty.
-- Capability, auth readiness/refusal, tenant, actor and locale changes fence Cart asynchronous work, including an interruption and return to the same actor. The committed fence precedes descendant layout effects and is invalidated on unmount. A restore or inspection waits for known same-actor mutations in the same JavaScript realm, including across provider remounts; a revision detects a same-realm mutation that completes during a read. This does not synchronize other tabs or already-rendered provider projections, or fence checkout completion once submitted.
+- Capability, auth readiness/refusal, tenant, actor and locale changes fence Cart asynchronous work, including an interruption and return to the same actor. The committed fence precedes descendant layout effects and is invalidated on unmount. A restore or inspection waits for known same-actor mutations in the same JavaScript realm, including across provider remounts; a revision detects a same-realm mutation that completes during a read. This does not synchronize other tabs or already-rendered provider projections, or cancel an owner command already transmitted.
 - On an explicitly validated first add, Cart may be created; the SKU and `CartPricingExpectation` must come from Product/Pricing. An unresolved persisted mutation marker is not automatically cleared by restore. Unknown outcomes block automatic retry and are exposed to the UI; inspection is a snapshot, not a server receipt or proof of cancellation.
+- `completeCheckout` checks the current Cart reference and committed Auth scope, uses the scoped bearer, and returns a result only to that scope. An explicit retry in the same tab must match the original request digest and reuses its attempt key. Opening another tab, closing this tab, or losing the Cart reference can still require Order-owner inspection.
 - `itemCount` derives from the confirmed cart's line items. The trigger, drawer and checkout distinguish loading, unknown and confirmed states.
 
 ---

@@ -6,6 +6,11 @@ Public surface and contract invariants are documented in [CRATE_API.md](CRATE_AP
 operator commands. It owns terminal-adapter mapping only and delegates plan,
 preflight and seed semantics to `rustok-installer`.
 
+Preflight and apply use the `InstallerDeployment` supplied by trusted
+composition. Fresh-bootstrap hosts can pass it to
+`InstallerCommandProvider::with_deployment` without opening a database. The
+provider owns preparation and rollout through the shared installer port.
+
 ## Commands
 
 Every `install plan`, `install preflight`, and `install apply` invocation
@@ -49,3 +54,35 @@ bundle identity, and executable-composition match before producing a plan.
 The receipt is supply authority for a fresh target, not caller-selected module
 metadata; its owner-ledger import and distributed rollout remain fail-closed
 until their canonical adapters are connected.
+
+
+## Opt-in pre-provisioned Core
+
+The default remains fail-closed. For an independently prepared first install,
+the host may set `RUSTOK_INSTALL_PREPARED_CORE_CONFIG` to an absolute,
+protected JSON file. It contains:
+
+- `controller_endpoint`: the provisioned HTTPS controller origin;
+- `supervisor_public_key` and `preparation`: the independent Ed25519 trust
+  key and signed `CoreInstallPreparation` record from provisioning;
+- `files`: absolute paths for `monolith` and `recovery_backup`;
+- `tools`: the separately signed operations release, its trust key, and
+  absolute package/controller/reconciler/agent paths;
+- `rollout_timeout_secs`: a positive deadline of at most 300 seconds.
+
+Set the dedicated installer mTLS variables under `RUSTOK_INSTALL_CONTROLLER`:
+`_CLIENT_CERT_PEM`, `_CLIENT_KEY_PEM`, `_SERVER_CA_PEM`, and
+`_SERVER_DOMAIN`. Provisioning must already have staged the exact artifact,
+reserved a clean primary PostgreSQL database, and restore-tested the retained
+backup. Sign the exact normalized plan and topology, the existing numeric
+TCP endpoint and catalog identities, and the staged and recovery digests.
+Use authorized credentials that can read `pg_control_system()` on this
+target. Do not use `--create-database`, certificate reuse, or an ambient
+connection shortcut. Plan discovery still works without this configuration.
+
+Apply checks preparation before mutation and rechecks the actual target
+before the first migration. A successful submission creates only the
+desired Modules rollout. The independently managed executor must still
+bring the monolith to health and convergence; without it, apply reports
+recovery required rather than success. Do not replace or retry an outstanding
+owner operation by signing new evidence under the same rollout identity.

@@ -6,10 +6,6 @@ pub(crate) enum ProductAdminLifecycleOperation {
     UpdateProduct,
     ChangeStatus,
     DeleteProduct,
-    AddImage,
-    UpdateImage,
-    DeleteImage,
-    ReorderImages,
 }
 
 impl ProductAdminLifecycleOperation {
@@ -19,10 +15,6 @@ impl ProductAdminLifecycleOperation {
             Self::UpdateProduct => "update-product",
             Self::ChangeStatus => "change-status",
             Self::DeleteProduct => "delete-product",
-            Self::AddImage => "add-image",
-            Self::UpdateImage => "update-image",
-            Self::DeleteImage => "delete-image",
-            Self::ReorderImages => "reorder-images",
         }
     }
 }

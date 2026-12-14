@@ -40,7 +40,7 @@ pub fn MediaImagePicker(on_pick: Callback<String>, disabled: Signal<bool>) -> im
         (stamp.generation, stamp.is_ready(), tenant.get())
     });
     let apply_search = move || {
-        if disabled.get_untracked() {
+        if disabled.get_untracked() || !scope.get_untracked().1 {
             return;
         }
         let term = draft_search.get_untracked().trim().to_owned();
@@ -51,7 +51,7 @@ pub fn MediaImagePicker(on_pick: Callback<String>, disabled: Signal<bool>) -> im
         }
     };
     let change_page = move |next: i32| {
-        if disabled.get_untracked() {
+        if disabled.get_untracked() || !scope.get_untracked().1 {
             return;
         }
         if query.get_untracked().0 == next {
@@ -115,7 +115,7 @@ pub fn MediaImagePicker(on_pick: Callback<String>, disabled: Signal<bool>) -> im
                         aria-label=search_label.get_value()
                         placeholder=search_label.get_value()
                         class="min-w-0 flex-1 rounded-md border px-2 py-1 text-sm"
-                        disabled=move || disabled.get()
+                        disabled=move || disabled.get() || !scope.get().1
                         prop:value=move || draft_search.get()
                         on:input=move |event| draft_search.set(event_target_value(&event))
                         on:keydown=move |event| {
@@ -126,7 +126,7 @@ pub fn MediaImagePicker(on_pick: Callback<String>, disabled: Signal<bool>) -> im
                             }
                         } />
                     <Button variant=ButtonVariant::Outline size=Size::Sm
-                        disabled
+                        disabled=move || disabled.get() || !scope.get().1
                         on_click=Box::new(apply_search)>{apply_label.get_value()}</Button>
                 </div>
                 <Suspense fallback=move || view! { <p role="status">{loading_label.get_value()}</p> }>
@@ -145,8 +145,11 @@ pub fn MediaImagePicker(on_pick: Callback<String>, disabled: Signal<bool>) -> im
                                 <div>
                                     <p role="alert">{error_label.get_value()}</p>
                                     <Button variant=ButtonVariant::Link size=Size::Sm
-                                        disabled
-                                        on_click=Box::new(move || retry.update(|value| *value = value.saturating_add(1)))>
+                                        disabled=move || disabled.get() || !scope.get().1
+                                        on_click=Box::new(move || {
+                                            if disabled.get_untracked() || !scope.get_untracked().1 { return; }
+                                            retry.update(|value| *value = value.saturating_add(1));
+                                        })>
                                         {retry_label.get_value()}
                                     </Button>
                                 </div>
@@ -171,7 +174,7 @@ pub fn MediaImagePicker(on_pick: Callback<String>, disabled: Signal<bool>) -> im
                                             <li class="min-w-0">
                                                 <Button variant=ButtonVariant::Outline size=Size::Sm
                                                     class="h-auto w-full flex-col items-stretch whitespace-normal p-2 text-left"
-                                                    disabled
+                                                    disabled=move || disabled.get() || !scope.get().1
                                                     on_click=Box::new(move || {
                                                         if disabled.get_untracked() || !opened.get_untracked()
                                                             || loaded_query != query.get_untracked()
@@ -190,11 +193,11 @@ pub fn MediaImagePicker(on_pick: Callback<String>, disabled: Signal<bool>) -> im
                                 </ul>
                                 <div class="flex items-center gap-3 text-sm">
                                     <Button variant=ButtonVariant::Link size=Size::Sm
-                                        disabled=move || disabled.get() || current <= 1
+                                        disabled=move || disabled.get() || !scope.get().1 || current <= 1
                                         on_click=Box::new(move || change_page((current - 1).max(1)))>{previous_label}</Button>
                                     <span>{current}</span>
                                     <Button variant=ButtonVariant::Link size=Size::Sm
-                                        disabled=move || disabled.get() || !has_next
+                                        disabled=move || disabled.get() || !scope.get().1 || !has_next
                                         on_click=Box::new(move || if has_next { change_page(current + 1); })>{next_label}</Button>
                                 </div>
                             </div>

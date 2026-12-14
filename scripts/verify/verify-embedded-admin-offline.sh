@@ -19,7 +19,7 @@ cat > "$fixture/bin/cargo" <<'TOOL'
 set -euo pipefail
 test "$CARGO_NET_OFFLINE" = true
 case "$1" in
-  run) grep -Fxq 'candidate modules' "$RUSTOK_MODULES_MANIFEST"; printf 'hydrate,ui-blog,ui-forum\n';;
+  run) grep -Fxq 'candidate modules' "$RUSTOK_MODULES_MANIFEST"; printf 'csr,ui-blog,ui-forum\n';;
   metadata) test "$2:$3" = "--locked:--offline";;
   *) exit 91 ;;
 esac
@@ -47,7 +47,7 @@ if [[ "$*" == --version ]]; then
   echo "trunk 0.21.14"
   exit 0
 fi
-test "$*" = "build --release --no-default-features --features hydrate,ui-blog,ui-forum --offline=true --frozen=true --skip-version-check"
+test "$*" = "build --release --no-default-features --features csr,ui-blog,ui-forum --offline=true --frozen=true --skip-version-check"
 grep -Fxq 'candidate modules' "$RUSTOK_MODULES_MANIFEST"
 mkdir -p dist
 printf '<title>RusToK Admin</title><script src="/admin/test.js"></script>\n' > dist/index.html

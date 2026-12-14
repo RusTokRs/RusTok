@@ -7,6 +7,7 @@ module.exports = {
     "../../crates/ui/rustok-ui/src/**/*.rs",
     "../../crates/ui/rustok-ui/leptos/src/**/*.rs",
     "../../crates/ui/rustok-ui-forms/leptos/src/**/*.rs",
+    "../../crates/ui/rustok-grid/leptos/src/**/*.rs",
     "../../crates/modules/*/storefront/src/**/*.rs",
   ],
   theme: {

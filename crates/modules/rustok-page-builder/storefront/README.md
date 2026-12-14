@@ -17,7 +17,22 @@ Leptos storefront renderer for Page Builder documents with an optional authentic
 The crate consumes `rustok-page-builder`, `fly`, `fly-browser`, and optionally `fly-leptos`. Storefront hosts provide route, locale, and authorization context.
 Published pages use `StaticLandingStorefront` to avoid an `<iframe>`. CSS rule containment has the limitations below; the same published action payload must work on both storefronts.
 
-### Purchase and Cart bridge
+### Catalog, purchase and Cart bridge
+
+A published landing can open the live Product catalog using the Fly custom
+action `{"kind":"emit_event","event":"catalog:open"}`. It takes no payload.
+The host uses its active route locale, not the landing content locale: Next.js
+opens `/[locale]/products` and Leptos opens `/[locale]/modules/products`.
+Product's normal module admission still applies. The built-in Product Showcase
+starter in Pages uses this action; no Product records or offers are embedded
+in the landing artifact.
+
+Both storefronts use the host's effective module projection. When Product is
+unavailable, they hide and ignore the typed catalog and Product buyer actions,
+including on already-published artifacts. No author payload can enable them.
+This is UI composition, not authorization: the Product route and owner still
+make their normal admission decisions. Cart controls, other provider actions
+and ordinary editorial links keep their own contracts.
 
 For an `emit_event` named `add_to_cart`, `cart:add` or `buy_now`, the payload must supply a
 non-nil UUID `variantId` and a root-relative `buyerHref` shaped as
@@ -42,7 +57,10 @@ the landing reports `cart_unavailable`. A Cart owner can broadcast `rustok:cart:
 non-negative safe-integer `count` (or `itemCount`), or `{status: "unknown"}` to invalidate a previous
 observation on a scope/restore change. Counts start unknown (`—`); on install the bridge asks the
 owner for its current observation with `rustok:cart:request-count`, and newly inserted landing
-bodies are synchronized. Neither an event nor an acknowledgement proves a cart mutation.
+bodies are synchronized. The Leptos bridge also retires cached counts on Auth
+or tenant notifications, relevant storage changes and pagehide; focus/pageshow
+reset to unknown and request a fresh owner observation. Without an owner they
+stay unknown. Neither an event nor an acknowledgement proves a cart mutation.
 
 ## Entry points
 

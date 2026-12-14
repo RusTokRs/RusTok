@@ -3,17 +3,17 @@ use std::collections::BTreeMap;
 use super::actor::ActorDetails;
 use leptos::{prelude::*, task::spawn_local};
 use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
-use rustok_ui_leptos::{Button, Input, Select, SelectOption};
+use rustok_ui_leptos::{Button, Checkbox, Input, Select, SelectOption};
 
 use crate::{
     core::{editable, input_value, label, set_edit},
     i18n::t,
-    model::{Field, FieldDefinition, FieldValues, JournalPage},
+    model::{Field, FieldDefinition, FieldValues, JournalPage, Workspace},
     transport::{self, ImportError, Scope},
 };
 
 #[component]
-pub(super) fn PostMovement(locale: String) -> impl IntoView {
+pub(super) fn PostMovement(locale: String, posted: Callback<()>) -> impl IntoView {
     let locale = StoredValue::new(locale);
     let text = move |key, fallback| locale.with_value(|locale| t(locale, key, fallback));
     let auth = use_auth();
@@ -57,11 +57,14 @@ pub(super) fn PostMovement(locale: String) -> impl IntoView {
         busy.set(true);
         result.set(None);
         spawn_local(async move {
-            let posted = transport::post_movement(&scope, &operation, id).await;
+            let outcome = transport::post_movement(&scope, &operation, id).await;
             if generation.try_get_untracked() == Some(stamp)
                 && tenant.try_get_untracked().flatten().as_deref() == Some(scope.tenant.as_str())
             {
-                result.set(Some(posted));
+                result.set(Some(outcome));
+                if outcome.is_ok() {
+                    posted.run(());
+                }
                 busy.set(false);
             }
         });
@@ -108,7 +111,12 @@ pub(super) fn PostMovement(locale: String) -> impl IntoView {
 }
 
 #[component]
-pub(super) fn Accounting(locale: String, flex_enabled: bool) -> impl IntoView {
+pub(super) fn Accounting(
+    locale: String,
+    access: Workspace,
+    revision: RwSignal<u64>,
+) -> impl IntoView {
+    let flex_enabled = access.can_read_fields;
     let locale = StoredValue::new(locale);
     let text = move |key, fallback| locale.with_value(|locale| t(locale, key, fallback));
 
@@ -135,16 +143,19 @@ pub(super) fn Accounting(locale: String, flex_enabled: bool) -> impl IntoView {
     let values = RwSignal::new(FieldValues::new());
     let draft = RwSignal::new(BTreeMap::<String, String>::new());
     let selected = RwSignal::new(None::<String>);
-    let editor = RwSignal::new(Ok::<Option<String>, ()>(None));
+    let editor = RwSignal::new(None::<String>);
     let search = RwSignal::new(String::new());
     let (document_id, set_document_id) = signal(String::new());
     let current_filter = RwSignal::new((None::<String>, None::<String>));
     let field_key = RwSignal::new(String::new());
     let field_label = RwSignal::new(String::new());
     let field_kind = RwSignal::new("text".to_owned());
+    let localized = RwSignal::new(false);
+    let cursors = RwSignal::new(Vec::<String>::new());
     let required = RwSignal::new(false);
 
-    let load = move |cursor: Option<String>, filter: (Option<String>, Option<String>)| {
+    let load = move |history: Vec<String>, filter: (Option<String>, Option<String>)| {
+        let cursor = history.last().cloned();
         let Some(scope) = scope().filter(|_| !busy.get_untracked()) else {
             return;
         };
@@ -159,10 +170,11 @@ pub(super) fn Accounting(locale: String, flex_enabled: bool) -> impl IntoView {
         values.set(FieldValues::new());
         draft.set(BTreeMap::new());
         current_filter.set(filter.clone());
+        cursors.set(history);
         spawn_local(async move {
             let (number, document) = filter;
             let entries = transport::journal(scope.clone(), cursor, number, document).await;
-            let definitions = if flex_enabled {
+            let definitions = if flex_enabled && is_current(request.clone()) {
                 Some(transport::fields(scope).await)
             } else {
                 None
@@ -171,16 +183,22 @@ pub(super) fn Accounting(locale: String, flex_enabled: bool) -> impl IntoView {
                 busy.set(false);
                 match entries {
                     Ok(entries) => page.set(Some(entries)),
-                    Err(error) => {
+                    Err(_) => {
                         page.set(None);
-                        feedback.set(Some(Err(error)));
+                        feedback.set(Some(Err(text(
+                            "digital-keys-error",
+                            "Could not load data.",
+                        ))));
                     }
                 }
                 match definitions {
                     Some(Ok(definitions)) => fields.set(Some(definitions)),
-                    Some(Err(error)) => {
+                    Some(Err(_)) => {
                         fields.set(None);
-                        feedback.set(Some(Err(error)));
+                        feedback.set(Some(Err(text(
+                            "digital-keys-error",
+                            "Could not load data.",
+                        ))));
                     }
                     None => {}
                 }
@@ -199,8 +217,41 @@ pub(super) fn Accounting(locale: String, flex_enabled: bool) -> impl IntoView {
         draft.set(BTreeMap::new());
         feedback.set(None);
         if credential.is_some() && tenant_slug.is_some() {
-            load(None, (None, None));
+            load(Vec::new(), (None, None));
         }
+    });
+    // A confirmed posting refreshes the journal without discarding an open Flex draft.
+    let seen = RwSignal::new(revision.get_untracked());
+    Effect::new(move |_| {
+        let wanted = revision.get();
+        if busy.get() || wanted == seen.get_untracked() {
+            return;
+        }
+        let Some(scope) = scope() else {
+            return;
+        };
+        seen.set(wanted);
+        let request = (
+            generation.get_untracked(),
+            scope.tenant.clone(),
+            scope.token.clone(),
+        );
+        let before = cursors.with_untracked(|history| history.last().cloned());
+        let (number, document) = current_filter.get_untracked();
+        busy.set(true);
+        spawn_local(async move {
+            let entries = transport::journal(scope, before, number, document).await;
+            if is_current(request) {
+                busy.set(false);
+                match entries {
+                    Ok(entries) => page.set(Some(entries)),
+                    Err(_) => feedback.set(Some(Err(text(
+                        "digital-keys-error",
+                        "Could not refresh journal.",
+                    )))),
+                }
+            }
+        });
     });
     let open = move |id: String| {
         let Some(scope) = scope().filter(|_| !busy.get_untracked()) else {
@@ -224,10 +275,13 @@ pub(super) fn Accounting(locale: String, flex_enabled: bool) -> impl IntoView {
             match result {
                 Ok((data, author)) => {
                     values.set(data);
-                    editor.set(Ok(author));
+                    editor.set(author);
                     selected.set(Some(id));
                 }
-                Err(error) => feedback.set(Some(Err(error))),
+                Err(_) => feedback.set(Some(Err(text(
+                    "digital-keys-error",
+                    "Could not load data.",
+                )))),
             }
         });
     };
@@ -246,27 +300,44 @@ pub(super) fn Accounting(locale: String, flex_enabled: bool) -> impl IntoView {
             label: field_label.get_untracked().trim().to_owned(),
             kind: field_kind.get_untracked(),
             required: required.get_untracked(),
+            localized: field_kind.get_untracked() == "text" && localized.get_untracked(),
         };
         busy.set(true);
         feedback.set(None);
         spawn_local(async move {
-            let result = match transport::add_field(scope.clone(), definition).await {
-                Ok(()) => transport::fields(scope).await,
-                Err(error) => Err(error),
-            };
+            let created = transport::add_field(scope.clone(), definition).await;
+            if !is_current(request.clone()) {
+                return;
+            }
+            if created.is_err() {
+                busy.set(false);
+                feedback.set(Some(Err(text(
+                    "digital-keys-error",
+                    "Could not create field.",
+                ))));
+                return;
+            }
+            let result = transport::fields(scope).await;
             if !is_current(request) {
                 return;
             }
             busy.set(false);
+            field_key.set(String::new());
+            field_label.set(String::new());
+            required.set(false);
+            localized.set(false);
             match result {
                 Ok(definitions) => {
                     fields.set(Some(definitions));
-                    field_key.set(String::new());
-                    field_label.set(String::new());
-                    required.set(false);
                     feedback.set(Some(Ok(())));
                 }
-                Err(error) => feedback.set(Some(Err(error))),
+                Err(_) => {
+                    fields.set(None);
+                    feedback.set(Some(Err(text(
+                        "digital-keys-savedRefresh",
+                        "Saved. Refresh the page.",
+                    ))));
+                }
             }
         });
     };
@@ -275,6 +346,9 @@ pub(super) fn Accounting(locale: String, flex_enabled: bool) -> impl IntoView {
         let Some(scope) = scope().filter(|_| !busy.get_untracked()) else {
             return;
         };
+        if !access.can_edit_fields {
+            return;
+        }
         let Some(id) = selected.get_untracked() else {
             return;
         };
@@ -308,25 +382,38 @@ pub(super) fn Accounting(locale: String, flex_enabled: bool) -> impl IntoView {
         feedback.set(None);
         spawn_local(async move {
             let result = transport::write_values(scope.clone(), &id, patch).await;
-            let author = if result.is_ok() {
-                transport::annotation_editor(scope, &id)
-                    .await
-                    .map_err(|_| ())
-            } else {
-                Ok(None)
-            };
+            if !is_current(request.clone()) {
+                return;
+            }
+            if result.is_err() {
+                busy.set(false);
+                feedback.set(Some(Err(text(
+                    "digital-keys-error",
+                    "Could not save changes.",
+                ))));
+                return;
+            }
+            let result = transport::values(scope, &id).await;
             if !is_current(request) {
                 return;
             }
             busy.set(false);
             match result {
-                Ok(data) => {
+                Ok((data, author)) => {
                     values.set(data);
                     editor.set(author);
                     draft.set(BTreeMap::new());
                     feedback.set(Some(Ok(())));
                 }
-                Err(error) => feedback.set(Some(Err(error))),
+                Err(_) => {
+                    selected.set(None);
+                    draft.set(BTreeMap::new());
+                    values.set(FieldValues::new());
+                    feedback.set(Some(Err(text(
+                        "digital-keys-savedRefresh",
+                        "Saved. Refresh the page.",
+                    ))));
+                }
             }
         });
     };
@@ -352,24 +439,23 @@ pub(super) fn Accounting(locale: String, flex_enabled: bool) -> impl IntoView {
                     <form class="flex flex-wrap items-end gap-2" on:submit=move |event: leptos::ev::SubmitEvent| {
                         event.prevent_default();
                         let value = search.get_untracked();
-                        load(None, (rustok_ui_core::normalize_ui_text(&value), document_id.with_untracked(|id| rustok_ui_core::normalize_ui_text(id))));
+                        load(Vec::new(), (rustok_ui_core::normalize_ui_text(&value), document_id.with_untracked(|id| rustok_ui_core::normalize_ui_text(id))));
                     }>
                         <label class="grid gap-1">
                             {text("digital-keys-search", "Journal number")}
-                            <input class="rounded border bg-background p-2" maxlength="64" prop:value=move || search.get()
-                                on:input=move |e| search.set(event_target_value(&e)) />
+                            <Input value=search.read_only() set_value=search.write_only() attr:maxlength="64"/>
                         </label>
                         <label class="grid gap-1">
                             {text("digital-keys-postingDocumentId", "Batch or issue receipt ID")}
                             <Input value=document_id set_value=set_document_id />
                         </label>
-                        <button class="rounded border px-3 py-2" disabled=move || busy.get()>
+                        <Button r#type="submit" disabled=busy>
                             {text("digital-keys-find", "Find")}
-                        </button>
-                        <button type="button" class="rounded border px-3 py-2" disabled=move || busy.get()
-                            on:click=move |_| { search.set(String::new()); set_document_id.set(String::new()); load(None, (None, None)); }>
+                        </Button>
+                        <Button disabled=busy
+                            on_click=Box::new(move || { search.set(String::new()); set_document_id.set(String::new()); load(Vec::new(), (None, None)); })>
                             {text("digital-keys-recent", "Latest")}
-                        </button>
+                        </Button>
                     </form>
                     {move || page.get().map(|page| {
                         let next = page.next_before_id;
@@ -387,14 +473,14 @@ pub(super) fn Accounting(locale: String, flex_enabled: bool) -> impl IntoView {
                                         <span class="font-medium">{row.transaction_number}
                                             {row.is_storno.then(|| format!(" · {}", text("digital-keys-reversal", "Reversal")))}
                                         </span>
-                                        <span class="text-xs text-muted-foreground">{row.posted_at} " " {metadata}</span>
+                                        <span class="text-xs text-muted-foreground">{crate::core::journal_time(&locale.get_value(), &row.posted_at)} " · " {metadata}</span>
                                     };
                                     view! {
                                         <li>
-                                            {if flex_enabled { view! { <button type="button" class="grid w-full gap-1 py-2 text-start hover:bg-muted"
-                                                aria-pressed=move || selected.get().as_deref() == Some(pressed_id.as_str())
-                                                disabled=move || busy.get()
-                                                on:click=move |_| open(id.clone())>{summary}</button> }.into_any()
+                                            {if flex_enabled { view! { <Button class="grid h-auto w-full gap-1 py-2 text-start"
+                                                attr:aria-pressed=move || selected.get().as_deref() == Some(pressed_id.as_str())
+                                                disabled=busy
+                                                on_click=Box::new(move || open(id.clone()))>{summary}</Button> }.into_any()
                                             } else { view! { <div class="grid gap-1 py-2">{summary}</div> }.into_any() }}
                                             <div class="pb-2 text-xs">
                                                 <ActorDetails id=row.initiated_by_user_id locale=locale.get_value() label=text("digital-keys-postedBy", "Posted by") />
@@ -403,11 +489,21 @@ pub(super) fn Accounting(locale: String, flex_enabled: bool) -> impl IntoView {
                                     }
                                 }).collect_view()}
                             </ul>
+                            <Show when=move || !cursors.with(Vec::is_empty)>
+                                <Button disabled=busy on_click=Box::new(move || {
+                                    let mut history = cursors.get_untracked();
+                                    history.pop();
+                                    load(history, current_filter.get_untracked());
+                                })>{text("digital-keys-previous","Previous page")}</Button>
+                            </Show>
                             {next.map(|cursor| view! {
-                                <button type="button" class="rounded border px-3 py-2" disabled=move || busy.get()
-                                    on:click=move |_| load(Some(cursor.clone()), current_filter.get_untracked())>
+                                <Button disabled=busy on_click=Box::new(move || {
+                                    let mut history = cursors.get_untracked();
+                                    history.push(cursor.clone());
+                                    load(history, current_filter.get_untracked());
+                                })>
                                     {text("digital-keys-next", "Next page")}
-                                </button>
+                                </Button>
                             })}
                         }
                     })}
@@ -415,74 +511,79 @@ pub(super) fn Accounting(locale: String, flex_enabled: bool) -> impl IntoView {
                 {flex_enabled.then(|| view! { <section class="space-y-4 rounded-lg border p-4">
                     <h2 class="text-lg font-medium">{text("digital-keys-fields", "Accounting document fields")}</h2>
                     <p class="text-sm text-muted-foreground">{text("digital-keys-help", "These definitions apply to Accounting documents across modules.")}</p>
-                    <Show when=move || fields.get().is_some()>
+                    <Show when=move || access.can_create_fields && fields.get().is_some()>
                         <form on:submit=add>
                             <fieldset class="grid gap-2 border-b pb-4" disabled=move || busy.get()>
                             <label class="grid gap-1">{text("digital-keys-key", "Field key")}
-                                <input class="rounded border bg-background p-2" required maxlength="64" placeholder="supplier_reference"
-                                    prop:value=move || field_key.get() on:input=move |e| field_key.set(event_target_value(&e)) />
+                                <Input required=true attr:maxlength="64" placeholder="supplier_reference" value=field_key.read_only() set_value=field_key.write_only()/>
                             </label>
                             <label class="grid gap-1">{text("digital-keys-label", "Label")}
-                                <input class="rounded border bg-background p-2" required maxlength="128"
-                                    prop:value=move || field_label.get() on:input=move |e| field_label.set(event_target_value(&e)) />
+                                <Input required=true attr:maxlength="128" value=field_label.read_only() set_value=field_label.write_only() />
                             </label>
                             <label class="grid gap-1">{text("digital-keys-type", "Field type")}
-                                <select class="rounded border bg-background p-2" on:change=move |e| field_kind.set(event_target_value(&e))>
-                                    <option value="text">{text("digital-keys-text", "Text")}</option>
-                                    <option value="integer">{text("digital-keys-integer", "Whole number")}</option>
-                                    <option value="boolean">{text("digital-keys-boolean", "Yes or no")}</option>
-                                </select>
+                                <Select value=field_kind.read_only() set_value=field_kind.write_only()
+                                    on_change=Callback::new(move |_| localized.set(false))
+                                    options=vec![
+                                        SelectOption::new("text",text("digital-keys-text","Text")),
+                                        SelectOption::new("integer",text("digital-keys-integer","Whole number")),
+                                        SelectOption::new("boolean",text("digital-keys-boolean","Yes or no")),
+                                    ] />
                             </label>
-                            <label class="flex gap-2"><input type="checkbox" prop:checked=move || required.get()
-                                on:change=move |e| required.set(event_target_checked(&e)) />{text("digital-keys-required", "Required")}</label>
-                            <button class="justify-self-start rounded border px-3 py-2" disabled=move || busy.get()>
+                            <Show when=move || field_kind.get() == "text">
+                                <label class="flex gap-2"><Checkbox checked=localized.read_only() set_checked=localized.write_only()/>
+                                {text("digital-keys-localized","Separate text for each language")}</label>
+                            </Show>
+                            <label class="flex gap-2"><Checkbox checked=required.read_only() set_checked=required.write_only()/>{text("digital-keys-required", "Required")}</label>
+                            <Button class="justify-self-start" r#type="submit" disabled=busy>
                                 {text("digital-keys-add", "Add field")}
-                            </button>
+                            </Button>
                             </fieldset>
                         </form>
                     </Show>
                     <Show when=move || selected.get().is_none()>
-                        <p>{text("digital-keys-open", "Select a posted movement to edit its fields.")}</p>
+                        <p>{text("digital-keys-open", "Select a posted movement to view its fields.")}</p>
                     </Show>
                     <Show when=move || selected.get().is_some() && fields.get().is_some()>
                         <form on:submit=save>
-                            <fieldset class="grid gap-3" disabled=move || busy.get()>
+                            <fieldset class="grid gap-3" disabled=move || busy.get() || !access.can_edit_fields>
                             <h3 class="font-medium">{selected_number}</h3>
-                            {move || match editor.get() {
-                                Ok(author) => view! { <ActorDetails id=author locale=locale.get_value() label=text("digital-keys-annotationsEditedBy", "Annotations last edited by") /> }.into_any(),
-                                Err(()) => view! { <p>{text("digital-keys-annotationActorUnavailable", "Annotation author is temporarily unavailable.")}</p> }.into_any(),
-                            }}
-                            {move || fields.get().unwrap_or_default().into_iter().filter(editable).map(|field| {
+                            {move || view! { <ActorDetails id=editor.get() locale=locale.get_value() label=text("digital-keys-annotationsEditedBy", "Annotations last edited by") /> }}
+                            {move || { values.track(); fields.get().unwrap_or_default().into_iter().filter(editable).map(|field| {
                                 let key = StoredValue::new(field.field_key.clone());
-                                let title = locale.with_value(|locale| label(&field, locale));
+                                let mut title = locale.with_value(|locale| label(&field, locale));
+                                if field.is_localized {
+                                    title = format!("{title} · {} · {}", text("digital-keys-localized","Separate text for each language"), locale.get_value());
+                                }
                                 let current = move || key.with_value(|key| draft.with(|draft| draft.get(key).cloned()).unwrap_or_else(|| values.with(|values| input_value(values.get(key)))));
                                 let change = move |value| draft.update(|draft| { draft.insert(key.get_value(), value); });
                                 let required = field.is_required;
                                 let input = if field.field_type == "boolean" {
                                     view! {
-                                        <select class="rounded border bg-background p-2" prop:value=current required=required
-                                            on:change=move |e| change(event_target_value(&e))>
-                                            <option value="">{text("digital-keys-unset", "Unset")}</option>
-                                            <option value="true">{text("digital-keys-yes", "Yes")}</option>
-                                            <option value="false">{text("digital-keys-no", "No")}</option>
-                                        </select>
+                                        <Select default_value=untrack(current) required=required on_change=Callback::new(change)
+                                            options=vec![
+                                                SelectOption::new("", text("digital-keys-unset","Unset")),
+                                                SelectOption::new("true", text("digital-keys-yes","Yes")),
+                                                SelectOption::new("false", text("digital-keys-no","No")),
+                                            ]/>
                                     }.into_any()
                                 } else {
                                     view! {
-                                        <input class="rounded border bg-background p-2" required=required prop:value=current
-                                            inputmode=if field.field_type == "integer" { "numeric" } else { "text" }
-                                            on:input=move |e| change(event_target_value(&e)) />
+                                        <Input required=required derived_value=Signal::derive(current)
+                                            input_mode=if field.field_type == "integer" { "numeric" } else { "text" }
+                                            on_change=Callback::new(change) />
                                     }.into_any()
                                 };
                                 view! { <label class="grid gap-1">{title}{input}</label> }
-                            }).collect_view()}
+                            }).collect_view() }}
                             <p class="text-sm text-muted-foreground">
-                                {text("digital-keys-unsupported", "This workspace edits shared text, whole number and yes/no fields.")}
+                                {text("digital-keys-unsupported", "Text can vary by language. A missing translation may show a fallback. Only edited fields are saved.")}
                             </p>
-                            <button class="justify-self-start rounded border px-3 py-2"
-                                disabled=move || busy.get() || draft.with(BTreeMap::is_empty)>
-                                {text("digital-keys-save", "Save fields")}
-                            </button>
+                            <Show when=move || access.can_edit_fields>
+                                <Button r#type="submit" class="justify-self-start"
+                                    disabled=Signal::derive(move || busy.get() || draft.with(BTreeMap::is_empty))>
+                                    {text("digital-keys-save", "Save fields")}
+                                </Button>
+                            </Show>
                             </fieldset>
                         </form>
                     </Show>

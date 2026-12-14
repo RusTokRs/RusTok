@@ -6,7 +6,7 @@
   "capability": "rustok-reactions",
   "presentation": "rustok-reactions-storefront::ReactionBar",
   "activation": [
-    "tenant has reactions enabled",
+    "tenant has reactions enabled and the Forum owner resolves Reactions engagement mode",
     "UiRouteContext route segment is forum",
     "route has an explicit non-nil topic UUID",
     "route query has an explicit non-nil reply UUID",
@@ -22,7 +22,7 @@
     "Forum owns reply identity revision lifecycle visibility and producer authorization",
     "Reactions owns catalog actor state aggregates commands GraphQL transport and ReactionBar",
     "storefront host owns only cross-module composition",
-    "Forum owner and Forum storefront packages do not depend on Reactions owner or presentation"
+    "Forum backend uses the optional contract-only Reactions subject-provider API; Forum storefront has no Reactions owner or presentation dependency"
   ],
   "boundedness": [
     "only the one explicitly selected reply is composed",

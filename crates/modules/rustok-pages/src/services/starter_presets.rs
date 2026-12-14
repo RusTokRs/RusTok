@@ -31,7 +31,7 @@ fn page_starters() -> Vec<PageStarterDescriptor> {
         PageStarterDescriptor {
             id: "ecommerce_showcase".to_string(),
             title: "Product Showcase".to_string(),
-            description: "High-impact product launch page with spotlight columns, testimonials, and buy action.".to_string(),
+            description: "Editorial storefront landing with a hero, editable collection highlights, and a link to the live catalog.".to_string(),
             category: "ecommerce".to_string(),
             template_key: "default".to_string(),
         },
@@ -259,64 +259,52 @@ fn build_ecommerce_showcase_doc(title: &str) -> fly::FlyResult<ProjectDocument> 
     let hero = json!({
         "id": "sec-eco-hero",
         "type": "section",
-        "style": { "padding": "80px 24px", "background": "#f8fafc" },
+        "style": { "padding": "clamp(40px, 8vw, 96px) 24px", "background": "#ffcc33", "color": "#171717" },
         "components": [{
             "id": "cont-eco-hero",
             "type": "container",
             "style": { "max-width": "1120px", "margin": "0 auto" },
-            "components": [{
-                "id": "row-eco-hero",
-                "type": "row",
-                "style": { "display": "flex", "gap": "48px", "align-items": "center", "flex-wrap": "wrap" },
-                "components": [
-                    {
-                        "id": "col-eco-text",
-                        "type": "column",
-                        "style": { "flex": "1 1 480px" },
-                        "components": [
-                            { "id": "eco-badge", "type": "text", "tagName": "span", "content": "NEW RELEASE", "style": { "display": "inline-block", "padding": "4px 12px", "background": "#dbeafe", "color": "#1d4ed8", "border-radius": "9999px", "font-size": "12px", "font-weight": "700", "margin-bottom": "16px" } },
-                            { "id": "eco-head", "type": "heading", "tagName": "h1", "content": title, "style": { "font-size": "48px", "line-height": "1.15", "margin": "0 0 16px", "color": "#0f172a" } },
-                            { "id": "eco-body", "type": "text", "content": "Designed with precision craftsmanship and premium sustainable materials.", "style": { "font-size": "18px", "line-height": "1.6", "color": "#475569", "margin": "0 0 32px" } },
-                            { "id": "eco-buy", "type": "button", "tagName": "a", "content": "Shop Collection — $129", "style": { "display": "inline-block", "padding": "14px 32px", "background": "#0f172a", "color": "#ffffff", "border-radius": "10px", "font-weight": "600", "text-decoration": "none" } }
-                        ]
-                    },
-                    {
-                        "id": "col-eco-media",
-                        "type": "column",
-                        "style": { "flex": "1 1 480px" },
-                        "components": [
-                            { "id": "eco-img", "type": "image", "tagName": "img", "attributes": { "src": "/assets/product-showcase.webp", "alt": "Product showcase preview" }, "style": { "width": "100%", "border-radius": "16px", "box-shadow": "0 10px 25px -5px rgba(0,0,0,0.1)" } }
-                        ]
-                    }
-                ]
-            }]
+            "components": [
+                { "id": "eco-badge", "type": "text", "tagName": "span", "content": "THE STOREFRONT", "style": { "font-size": "13px", "font-weight": "700", "letter-spacing": "0.08em" } },
+                { "id": "eco-head", "type": "heading", "tagName": "h1", "content": title, "style": { "font-size": "clamp(36px, 7vw, 72px)", "line-height": "1.06", "margin": "12px 0 16px" } },
+                { "id": "eco-body", "type": "text", "tagName": "p", "content": "Explore the catalog to find products, compare options, and see available offers.", "style": { "font-size": "18px", "line-height": "1.6", "max-width": "36em", "margin": "0 0 24px" } },
+                {
+                    "id": "eco-catalog",
+                    "type": "button",
+                    "tagName": "button",
+                    "attributes": { "type": "button" },
+                    "content": "Browse catalog",
+                    "flyAction": { "kind": "emit_event", "event": "catalog:open" },
+                    "style": { "padding": "12px 24px", "background": "#171717", "color": "#ffffff", "border": "0", "border-radius": "6px", "font-weight": "700", "cursor": "pointer" }
+                }
+            ]
         }]
     });
 
-    let testimonials = json!({
-        "id": "sec-testimonials",
+    let highlights = json!({
+        "id": "sec-eco-highlights",
         "type": "section",
-        "style": { "padding": "80px 24px", "background": "#ffffff" },
+        "style": { "padding": "40px 24px", "background": "#f8fafc" },
         "components": [{
-            "id": "cont-testimonials",
+            "id": "cont-eco-highlights",
             "type": "container",
             "style": { "max-width": "1120px", "margin": "0 auto" },
             "components": [
-                { "id": "test-head", "type": "heading", "content": "Loved by over 10,000 customers", "style": { "text-align": "center", "font-size": "36px", "margin": "0 0 48px", "color": "#0f172a" } },
+                { "id": "eco-highlights-title", "type": "heading", "tagName": "h2", "content": "Explore the shop", "style": { "font-size": "28px", "margin": "0 0 20px", "color": "#171717" } },
                 {
-                    "id": "test-grid",
+                    "id": "eco-highlights-grid",
                     "type": "grid",
-                    "style": { "display": "grid", "grid-template-columns": "repeat(auto-fit, minmax(300px, 1fr))", "gap": "24px" },
+                    "style": { "display": "grid", "grid-template-columns": "repeat(auto-fit, minmax(min(100%, 220px), 1fr))", "gap": "16px" },
                     "components": [
-                        testimonial_card("test-1", "Absolute game changer for our daily workflow. The build quality is unmatched.", "Alex Rivera", "Creative Director"),
-                        testimonial_card("test-2", "Speed, simplicity, and attention to detail. Could not recommend more highly.", "Elena Rostov", "Lead Architect")
+                        feature_card("eco-feature-categories", "Browse by category", "Find products by category or use search to narrow your results."),
+                        feature_card("eco-feature-details", "See product details", "Open a product to compare its options and see any available price.")
                     ]
                 }
             ]
         }]
     });
 
-    wrap_page_document(title, vec![hero, testimonials])
+    wrap_page_document(title, vec![hero, highlights])
 }
 
 fn build_lead_capture_doc(title: &str) -> fly::FlyResult<ProjectDocument> {
@@ -542,27 +530,6 @@ fn feature_card(id: &str, title: &str, body: &str) -> Value {
     })
 }
 
-fn testimonial_card(id: &str, quote: &str, author: &str, role: &str) -> Value {
-    json!({
-        "id": id,
-        "type": "column",
-        "style": { "padding": "28px", "border": "1px solid #e2e8f0", "border-radius": "16px", "background": "#f8fafc" },
-        "components": [
-            { "id": format!("{id}-quote"), "type": "text", "content": format!("“{}”", quote), "style": { "font-style": "italic", "color": "#334155", "line-height": "1.6", "margin": "0 0 16px" } },
-            {
-                "id": format!("{id}-author"),
-                "type": "container",
-                "tagName": "div",
-                "style": { "font-size": "14px", "color": "#64748b" },
-                "components": [
-                    { "id": format!("{id}-author-name"), "type": "text", "tagName": "strong", "content": author, "style": { "font-weight": "700" } },
-                    { "id": format!("{id}-author-role"), "type": "text", "tagName": "span", "content": format!(" — {}", role) }
-                ]
-            }
-        ]
-    })
-}
-
 fn link_card_button(id: &str, label: &str, href: &str) -> Value {
     json!({
         "id": id,
@@ -753,6 +720,17 @@ mod tests {
         assert!(ids.contains(&"lead_capture"));
         assert!(ids.contains(&"link_in_bio"));
         assert!(ids.contains(&"company_contact"));
+    }
+
+    #[test]
+    fn ecommerce_starter_materializes_the_portable_catalog_action() {
+        let doc = build_starter_preset("ecommerce_showcase", "Storefront").unwrap();
+        let materialized = fly::materialize_component_actions(&doc, &Value::Null);
+        let cta = materialized.document.component("eco-catalog").unwrap();
+        assert_eq!(cta.tag_name.as_deref(), Some("button"));
+        let action: Value = serde_json::from_str(&cta.attributes["data-fly-action"]).unwrap();
+        assert_eq!(action["kind"], "emit_event");
+        assert_eq!(action["event"], "catalog:open");
     }
 
     #[test]

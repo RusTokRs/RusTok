@@ -27,6 +27,7 @@
 
 use leptos::prelude::*;
 
+mod column_order;
 pub mod filter_inputs;
 pub mod grid;
 pub mod header;
@@ -71,9 +72,11 @@ pub fn provide_grid_locale(locale: Signal<Option<String>>) {
     provide_context(GridLocale(locale));
 }
 
-/// Read the ambient grid locale, if the host provided one.
+/// Read the grid locale or the effective route locale supplied by the host.
 pub fn use_grid_locale() -> Option<String> {
-    use_context::<GridLocale>().and_then(GridLocale::current)
+    use_context::<GridLocale>()
+        .and_then(GridLocale::current)
+        .or_else(|| use_context::<rustok_ui_core::UiRouteContext>()?.locale)
 }
 
 pub use rustok_grid::{

@@ -3,7 +3,7 @@ use rustok_channel_ports::{
     ChannelPublicModuleReadPort, ChannelPublicModuleSelector, ReadChannelPublicModule,
 };
 use rustok_core::events::EventHandler;
-use rustok_search::projection_source::SOURCE_REINDEX_TARGET_PREFIX;
+use rustok_search_ports::embedded::SOURCE_REINDEX_TARGET_PREFIX;
 use rustok_core::{
     MigrationSource, ModuleEventListenerContext, ModuleEventListenerRegistry,
     ModuleRuntimeExtensions, RusToKModule,

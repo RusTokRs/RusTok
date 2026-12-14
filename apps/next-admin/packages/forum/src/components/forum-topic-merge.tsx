@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useLocale } from '@rustok/next-fluent/client';
 import { useMemo, useState, type FormEvent } from 'react';
+import { useAdminSubmission } from '@/shared/hooks/use-admin-submission';
 import { toast } from 'sonner';
 import {
   mergeForumTopics,
@@ -47,7 +48,7 @@ export function ForumTopicMerge({
   const [reason, setReason] = useState('');
   const [winner, setWinner] = useState<ForumTopicMergeWinner | undefined>();
   const [operationId, setOperationId] = useState(newForumTopicMergeOperationId);
-  const [pending, setPending] = useState(false);
+  const submission = useAdminSubmission();
   const [receipt, setReceipt] = useState<ForumTopicMergeReceipt | null>(null);
 
   const source = useMemo(
@@ -63,6 +64,7 @@ export function ForumTopicMerge({
   );
 
   function commandShapeChanged() {
+    if (submission.pending.current) return;
     setOperationId(newForumTopicMergeOperationId());
     setReceipt(null);
   }
@@ -74,27 +76,29 @@ export function ForumTopicMerge({
       return;
     }
     try {
-      const command = buildForumTopicMergeCommand({
-        operationId,
-        source,
-        target,
-        reason,
-        winner
+      await submission.submit(async () => {
+        const command = buildForumTopicMergeCommand({
+          operationId,
+          source,
+          target,
+          reason,
+          winner
+        });
+        const result = await mergeForumTopics(command, gqlOpts);
+        if (!submission.mounted.current) return;
+        setReceipt(result);
+        toast.success(copy.success);
+        setSourceTopicId('');
+        setTargetTopicId('');
+        setReason('');
+        setWinner(undefined);
+        setOperationId(newForumTopicMergeOperationId());
+        onChanged();
       });
-      setPending(true);
-      const result = await mergeForumTopics(command, gqlOpts);
-      setReceipt(result);
-      toast.success(copy.success);
-      setSourceTopicId('');
-      setTargetTopicId('');
-      setReason('');
-      setWinner(undefined);
-      setOperationId(newForumTopicMergeOperationId());
-      onChanged();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : copy.failure);
-    } finally {
-      setPending(false);
+      if (submission.mounted.current) {
+        toast.error(error instanceof Error ? error.message : copy.failure);
+      }
     }
   }
 
@@ -123,6 +127,7 @@ export function ForumTopicMerge({
             className='grid gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]'
             onSubmit={submit}
           >
+            <fieldset disabled={submission.submitting} className='contents'>
             <div className='space-y-5'>
               <div className='grid gap-5 md:grid-cols-2'>
                 <label className='space-y-2 text-sm font-medium'>
@@ -230,10 +235,11 @@ export function ForumTopicMerge({
               <p className='text-muted-foreground mt-4 text-xs leading-5'>
                 {copy.retryHint}
               </p>
-              <Button className='mt-6 w-full' type='submit' disabled={pending}>
-                {pending ? copy.pending : copy.submit}
+              <Button className='mt-6 w-full' type='submit' disabled={submission.submitting}>
+                {submission.submitting ? copy.pending : copy.submit}
               </Button>
             </aside>
+            </fieldset>
           </form>
         </CardContent>
       </Card>

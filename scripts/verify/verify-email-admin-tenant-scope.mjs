@@ -21,20 +21,17 @@ for (const marker of [
   'auth.user_id.to_string() != expected_actor',
   'has_effective_permission(&auth.permissions, &permission)',
   'Permission::SETTINGS_READ',
-  'Permission::SETTINGS_MANAGE',
-  '.read(auth.tenant_id)',
-  '.write(auth.tenant_id, auth.user_id, settings, revision)'
+  '.read(auth.tenant_id)'
 ]) {
   if (!native.includes(marker)) failures.push(`Email native adapter is missing ${marker}`);
 }
 
-for (const marker of ['Statement::', 'HostSettingsSnapshot', 'query_one_raw']) {
+for (const marker of ['Statement::', 'HostSettingsSnapshot', 'query_one_raw', 'save_email_settings_native', 'Permission::SETTINGS_MANAGE']) {
   if (native.includes(marker)) failures.push(`Email UI adapter bypasses its owner via ${marker}`);
 }
 
 for (const marker of [
   'SettingsService::get_snapshot(&self.0, tenant_id, category::EMAIL)',
-  'SettingsService::update_if_current(',
   'project_email_admin_snapshot(snapshot)'
 ]) {
   if (!server.includes(marker)) failures.push(`Platform Settings adapter is missing ${marker}`);
@@ -45,4 +42,4 @@ if (failures.length > 0) {
   for (const failure of failures) console.error(`✗ ${failure}`);
   process.exit(1);
 }
-console.log('✔ Email admin binds reads and writes to the resolved tenant and Platform Settings owner');
+console.log('✔ Email admin binds read-only deployment projection to the resolved tenant and Platform Settings owner');

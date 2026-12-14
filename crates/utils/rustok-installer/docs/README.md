@@ -155,6 +155,12 @@ thin HTTP adapter; `rustok-cli install plan|preflight|apply|status` and
 standalone apply adapter opens the target database itself, so a requested
 database may be created before a CLI runtime database exists.
 
+CLI and HTTP resolve `rustok_installer_persistence::InstallerDeployment` from
+trusted runtime composition. A configured provider verifies exact preparation
+and carries out the owner-controlled rollout. Unbound stock entrypoints report
+`distribution_deployment_unavailable` before apply can create a job or mutate
+the target. [Rollout integration](./implementation-plan.md#open-results)
+
 ### Iggy first-route installation boundary
 
 The typed InstallPlan records the requested Events delivery in

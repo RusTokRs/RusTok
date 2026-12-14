@@ -46,8 +46,8 @@ requireContains(
 );
 requireContains(
   composition,
-  "useReactions",
-  "Forum reply reaction composition must read the Forum useReactions setting",
+  "rustok_forum_storefront::forum_reactions_enabled_for_tenant",
+  "Forum reply reaction composition must consume the Forum owner engagement policy",
 );
 requireContains(
   composition,
@@ -81,6 +81,9 @@ requireContains(
 );
 
 for (const forbidden of [
+  "LocalResource",
+  "TenantService",
+  "useReactions",
   "forumStorefrontReplyCurrentRevision",
   "GraphqlRequest",
   "reactionSnapshot",
@@ -100,12 +103,24 @@ for (const cargo of [forumCargo, forumStorefrontCargo]) {
     "rustok-reactions-storefront",
     "Forum owner/storefront packages must not depend on Reactions presentation",
   );
-  requireAbsent(
-    cargo,
-    "rustok-reactions =",
-    "Forum owner/storefront packages must not depend on the Reactions owner",
-  );
 }
+// Forum's backend implements the registered Reactions subject provider against
+// its contract-only API. The Forum UI package must remain independent.
+requireAbsent(
+  forumStorefrontCargo,
+  "rustok-reactions =",
+  "Forum storefront must not depend on the Reactions owner",
+);
+requireContains(
+  forumCargo,
+  "rustok-reactions = { workspace = true, default-features = false, optional = true }",
+  "Forum's subject-provider dependency must remain optional and contract-only",
+);
+requireAbsent(
+  forumCargo,
+  "rustok-reactions/server",
+  "Forum must not activate the Reactions runtime",
+);
 requireAbsent(
   forumUi,
   "ReactionBar",

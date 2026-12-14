@@ -1,5 +1,6 @@
 use leptos::prelude::*;
 
+use super::ForumAudience;
 use super::graphql_adapter::ApiError;
 use crate::model::{
     StorefrontForumData, StorefrontForumQuoteContent, StorefrontForumQuoteTargetKind,
@@ -58,6 +59,23 @@ pub(super) fn forum_settings_providers(
     }
 }
 
+/// Host composition hint from the same Forum owner policy used by engagement commands.
+/// Missing settings authority is not evidence that reactions are disabled.
+#[cfg(feature = "ssr")]
+pub async fn forum_reactions_enabled_for_tenant(
+    runtime: &rustok_api::HostRuntimeContext,
+    tenant_id: uuid::Uuid,
+) -> Result<bool, ServerFnError> {
+    let reader = runtime
+        .shared_get::<rustok_api::SharedStaticModuleSettingsReader>()
+        .ok_or_else(|| ServerFnError::new("Forum settings authority is unavailable"))?;
+    let providers = rustok_forum::ForumSettingsProviders::default().with_static_reader(reader);
+    rustok_forum::services::ForumEngagementMode::resolve(&providers, tenant_id)
+        .await
+        .map(|mode| mode.uses_reactions())
+        .map_err(|_| ServerFnError::new("Forum engagement policy is unavailable"))
+}
+
 #[cfg(feature = "ssr")]
 pub(super) fn forum_taxonomy_port(
     runtime: &rustok_api::HostRuntimeContext,
@@ -87,7 +105,7 @@ pub async fn fetch_storefront_forum_server(
     locale: Option<String>,
     selection: crate::model::ForumTopicSelection,
 ) -> Result<StorefrontForumData, ApiError> {
-    storefront_forum_native(selected_category_id, selected_topic_id, locale, selection)
+    storefront_forum_native(selected_category_id, selected_topic_id, locale, selection, None)
         .await
         .map_err(|error| ApiError::ServerFn(error.to_string()))
 }
@@ -107,6 +125,7 @@ async fn storefront_forum_native(
     selected_topic_id: Option<String>,
     locale: Option<String>,
     selection: crate::model::ForumTopicSelection,
+    audience: Option<ForumAudience>,
 ) -> Result<StorefrontForumData, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
@@ -136,6 +155,9 @@ async fn storefront_forum_native(
             .await
             .map_err(ServerFnError::new)?
             .0;
+        if audience.as_ref().is_some_and(|audience| !audience.admits(auth.as_ref(), &tenant)) {
+            return Err(ServerFnError::new("Forum session unavailable"));
+        }
         let request = leptos_axum::extract::<RequestContext>()
             .await
             .map_err(ServerFnError::new)?;
@@ -506,14 +528,60 @@ async fn storefront_forum_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (selected_category_id, selected_topic_id, locale, selection);
+        let _ = (selected_category_id, selected_topic_id, locale, selection, audience);
         Err(ServerFnError::new(
             "forum/storefront-data requires the `ssr` feature",
         ))
     }
 }
 
-#[server(prefix = "/api/fn", endpoint = "forum/storefront-topic-read")]
+pub(crate) async fn fetch_storefront_forum_scoped_server(
+    audience: ForumAudience,
+    selected_category_id: Option<String>,
+    selected_topic_id: Option<String>,
+    locale: Option<String>,
+    selection: crate::model::ForumTopicSelection,
+) -> Result<StorefrontForumData, ApiError> {
+    let result = if audience.is_authenticated() {
+        storefront_forum_authenticated_native(selected_category_id, selected_topic_id, locale, selection, audience).await
+    } else {
+        storefront_forum_native(selected_category_id, selected_topic_id, locale, selection, Some(audience)).await
+    };
+    result.map_err(|error| ApiError::ServerFn(error.to_string()))
+}
+
+#[server(
+    prefix = "/api/fn",
+    endpoint = "forum/storefront-data-authenticated",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
+)]
+async fn storefront_forum_authenticated_native(
+    selected_category_id: Option<String>,
+    selected_topic_id: Option<String>,
+    locale: Option<String>,
+    selection: crate::model::ForumTopicSelection,
+    audience: ForumAudience,
+) -> Result<StorefrontForumData, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        if !audience.is_authenticated() {
+            return Err(ServerFnError::new("Forum session unavailable"));
+        }
+        storefront_forum_native(selected_category_id, selected_topic_id, locale, selection, Some(audience)).await
+    }
+    #[cfg(not(feature = "ssr"))]
+    {
+        let _ = (selected_category_id, selected_topic_id, locale, selection, audience);
+        Err(ServerFnError::new("Forum session unavailable"))
+    }
+}
+
+
+#[server(
+    prefix = "/api/fn",
+    endpoint = "forum/storefront-topic-read",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
+)]
 async fn storefront_topic_mark_read_native(
     topic_id: String,
     locale: Option<String>,
@@ -948,7 +1016,11 @@ pub async fn mark_all_storefront_topics_read_server(
         .map_err(|error| ApiError::ServerFn(error.to_string()))
 }
 
-#[server(prefix = "/api/fn", endpoint = "forum/storefront-category-read")]
+#[server(
+    prefix = "/api/fn",
+    endpoint = "forum/storefront-category-read",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
+)]
 async fn storefront_category_mark_read_native(
     category_id: String,
     cursor: Option<String>,
@@ -1049,7 +1121,11 @@ async fn storefront_category_mark_read_native(
     }
 }
 
-#[server(prefix = "/api/fn", endpoint = "forum/storefront-all-read")]
+#[server(
+    prefix = "/api/fn",
+    endpoint = "forum/storefront-all-read",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
+)]
 async fn storefront_all_topics_mark_read_native(
     cursor: Option<String>,
     limit: Option<u64>,
@@ -1553,7 +1629,7 @@ pub async fn fetch_storefront_quote_content_server(
     revision_id: i64,
     locale: String,
 ) -> Result<Option<StorefrontForumQuoteContent>, ApiError> {
-    storefront_quote_content_native(target_kind, target_id, revision_id, locale)
+    storefront_quote_content_native(target_kind, target_id, revision_id, locale, None)
         .await
         .map_err(|error| ApiError::ServerFn(error.to_string()))
 }
@@ -1909,21 +1985,68 @@ async fn storefront_quote_content_native(
     target_id: String,
     revision_id: i64,
     locale: String,
+    audience: Option<ForumAudience>,
 ) -> Result<Option<StorefrontForumQuoteContent>, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        resolve_quote_content_native(target_kind, target_id, revision_id, locale, false).await
+        resolve_quote_content_native(target_kind, target_id, revision_id, locale, false, audience).await
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (target_kind, target_id, revision_id, locale);
+        let _ = (target_kind, target_id, revision_id, locale, audience);
         Err(ServerFnError::new(
             "forum/storefront-quote-content requires the `ssr` feature",
         ))
     }
 }
 
-#[server(prefix = "/api/fn", endpoint = "forum/storefront-quote-content-owner")]
+pub(crate) async fn fetch_storefront_quote_content_scoped_server(
+    audience: ForumAudience,
+    target_kind: StorefrontForumQuoteTargetKind,
+    target_id: String,
+    revision_id: i64,
+    locale: String,
+) -> Result<Option<StorefrontForumQuoteContent>, ApiError> {
+    let result = if audience.is_authenticated() {
+        storefront_quote_content_authenticated_native(target_kind, target_id, revision_id, locale, audience).await
+    } else {
+        storefront_quote_content_native(target_kind, target_id, revision_id, locale, Some(audience)).await
+    };
+    result.map_err(|error| ApiError::ServerFn(error.to_string()))
+}
+
+#[server(
+    prefix = "/api/fn",
+    endpoint = "forum/storefront-quote-content-authenticated",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
+)]
+async fn storefront_quote_content_authenticated_native(
+    target_kind: StorefrontForumQuoteTargetKind,
+    target_id: String,
+    revision_id: i64,
+    locale: String,
+    audience: ForumAudience,
+) -> Result<Option<StorefrontForumQuoteContent>, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        if !audience.is_authenticated() {
+            return Err(ServerFnError::new("Forum session unavailable"));
+        }
+        storefront_quote_content_native(target_kind, target_id, revision_id, locale, Some(audience)).await
+    }
+    #[cfg(not(feature = "ssr"))]
+    {
+        let _ = (target_kind, target_id, revision_id, locale, audience);
+        Err(ServerFnError::new("Forum session unavailable"))
+    }
+}
+
+
+#[server(
+    prefix = "/api/fn",
+    endpoint = "forum/storefront-quote-content-owner",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
+)]
 async fn storefront_quote_content_owner_native(
     target_kind: StorefrontForumQuoteTargetKind,
     target_id: String,
@@ -1932,7 +2055,7 @@ async fn storefront_quote_content_owner_native(
 ) -> Result<Option<StorefrontForumQuoteContent>, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        resolve_quote_content_native(target_kind, target_id, revision_id, locale, true).await
+        resolve_quote_content_native(target_kind, target_id, revision_id, locale, true, None).await
     }
     #[cfg(not(feature = "ssr"))]
     {
@@ -1950,6 +2073,7 @@ async fn resolve_quote_content_native(
     revision_id: i64,
     locale: String,
     owner_read: bool,
+    audience: Option<ForumAudience>,
 ) -> Result<Option<StorefrontForumQuoteContent>, ServerFnError> {
     use rustok_api::{
         HostRuntimeContext, OptionalAuthContext, Permission, RequestContext, TenantContext,
@@ -1982,6 +2106,9 @@ async fn resolve_quote_content_native(
         .await
         .map_err(ServerFnError::new)?
         .0;
+    if audience.as_ref().is_some_and(|audience| !audience.admits(auth.as_ref(), &tenant)) {
+        return Err(ServerFnError::new("Forum session unavailable"));
+    }
     let request = leptos_axum::extract::<RequestContext>()
         .await
         .map_err(ServerFnError::new)?;
@@ -2106,7 +2233,11 @@ async fn resolve_quote_content_native(
     }))
 }
 
-#[server(prefix = "/api/fn", endpoint = "forum/storefront-report-topic")]
+#[server(
+    prefix = "/api/fn",
+    endpoint = "forum/storefront-report-topic",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
+)]
 async fn storefront_report_topic_native(
     topic_id: String,
     reason_code: String,
@@ -2179,7 +2310,11 @@ async fn storefront_report_topic_native(
     }
 }
 
-#[server(prefix = "/api/fn", endpoint = "forum/storefront-report-reply")]
+#[server(
+    prefix = "/api/fn",
+    endpoint = "forum/storefront-report-reply",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
+)]
 async fn storefront_report_reply_native(
     reply_id: String,
     reason_code: String,

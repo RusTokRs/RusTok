@@ -10,7 +10,7 @@ pub mod transport;
 mod ui;
 
 pub use ui::CartClient;
-pub use ui::leptos::{CartCheckoutHandoffCard, CartHeaderTrigger, CartView};
+pub use ui::leptos::{CartHeaderTrigger, CartView};
 
 #[cfg(test)]
 mod contract_tests;

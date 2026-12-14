@@ -77,6 +77,7 @@ pub fn Form(
     provide_context(form_ctx);
 
     let form_class = class.unwrap_or_default();
+    let mut state = state;
 
     rsx! {
         form {
@@ -99,13 +100,17 @@ pub fn Form(
                 }
                 on_submit.call(());
             },
-            onreset: move |_| {
-                if let Some(cb) = on_reset {
-                    cb.call(());
+            onreset: move |ev| {
+                ev.prevent_default();
+                if state.read().is_submitting {
+                    return;
                 }
                 state.write().reset();
                 if let Some(mut tracker) = dirty_tracker {
                     tracker.write().reset();
+                }
+                if let Some(cb) = on_reset {
+                    cb.call(());
                 }
             },
             {children}

@@ -34,7 +34,7 @@ pub mod state;
 pub use cell::{CellValue, text_contains_ignore_case};
 pub use column::{
     CHECKBOX_COLUMN_ID, ColumnAlign, ColumnId, ColumnWidth, GridColumnDef, PinnedSide,
-    has_filter_row, visible_column_count, visible_columns,
+    apply_column_order, has_filter_row, movable_column_ids, move_column, visible_column_count, visible_columns,
 };
 pub use facet::{
     FacetDomain, FacetValue, GridFacet, MAX_GRID_FACET_VALUES, MAX_GRID_FACETS,
@@ -60,7 +60,7 @@ pub mod prelude {
     pub use crate::cell::{CellValue, text_contains_ignore_case};
     pub use crate::column::{
         CHECKBOX_COLUMN_ID, ColumnAlign, ColumnId, ColumnWidth, GridColumnDef, PinnedSide,
-        has_filter_row, visible_column_count, visible_columns,
+        apply_column_order, has_filter_row, movable_column_ids, move_column, visible_column_count, visible_columns,
     };
     pub use crate::facet::{
         FacetDomain, FacetValue, GridFacet, MAX_GRID_FACET_VALUES, MAX_GRID_FACETS,

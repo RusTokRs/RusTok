@@ -13,7 +13,7 @@ Leptos storefront UI package for the `rustok-search` module.
 - Keeps search-specific storefront UX inside the module package.
 - Participates in the manifest-driven UI composition path through `rustok-module.toml`.
 - Keeps the crate root wiring-only: `src/lib.rs` declares `core`, `transport`, and `ui`, while `src/ui/leptos.rs` owns the Leptos render adapter for `SearchView`.
-- Provides query input, suggestions, filters, and results. Native GET forms and links preserve search scope and support scriptless SSR; CSR additionally updates suggestions as the query is typed.
+- Provides query input, suggestions, filters, and results. Native GET forms use `rustok-forms-leptos::DocumentForm` and shared inputs; forms and links preserve search scope and support scriptless SSR. CSR additionally updates suggestions as the query is typed.
 - Keeps storefront result summary, preset, locale, item, source, score, snippet, and click presentation in framework-agnostic core view-model helpers.
 - Uses native Leptos `#[server]` entry points in parallel with the GraphQL transport.
 - Offers `transport::fetch_search_page` for module-owned consumers such as Blog:

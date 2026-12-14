@@ -3,6 +3,8 @@
  * Licensed under the Business Source License 1.1 with RusTok Additional Use Grant.
  * See the LICENSE file in the project root for full license terms.
  */
+import { catalogBlocksProduct, withProductWriteLock } from './catalog-batch.ts';
+import { publishProductPeerWrite } from './peer-write.ts';
 import type {
   ProductWriteRequests,
   ProductWriteScope,
@@ -117,6 +119,7 @@ export interface ProductJournalDriver {
   read(): string | null;
   write(value: string): void;
   exclusive<T>(work: () => Promise<T>): Promise<T>;
+  admitNew?(): void;
 }
 const uuid =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -776,16 +779,58 @@ export class ProductWriteJournal {
             JSON.stringify(expected.attempt.request) ===
               JSON.stringify((canonical as { request: unknown }).request));
     if (!transition) throw new Error(PRODUCT_RECOVERY_UNAVAILABLE);
+    if (expected === null) this.driver.admitNew?.();
     this.driver.write(text);
     // Read-after-write detects an unsuccessful storage adapter before owner IO.
     if (this.driver.read() !== text)
       throw new Error(PRODUCT_RECOVERY_UNAVAILABLE);
+    if (
+      this.resourceKind !== 'attribute_definition' &&
+      canonical.phase === 'settled' &&
+      canonical.outcome.status === 'confirmed'
+    ) {
+      publishProductPeerWrite(this.scope, canonical.outcome.value.id);
+    }
     return canonical;
   }
 
   exclusive<T>(work: () => Promise<T>): Promise<T> {
     return this.driver.exclusive(work);
   }
+}
+
+/**
+ * Read existing editor intents without attaching their URL markers. Called only
+ * under the common scope lock for new command admission; never for replay.
+ */
+export function pendingEditorWrites(
+  scope: ProductWriteScope,
+  resources: ReadonlySet<string>,
+  exceptKey?: string
+): boolean {
+  const storage = window.localStorage;
+  for (let i = 0; i < storage.length; i++) {
+    const storageKey = storage.key(i);
+    if (!storageKey || storageKey === exceptKey) continue;
+    const kind = (['product', 'product_variant'] as const).find((kind) =>
+      storageKey.startsWith(journalPrefix(kind) + ':'));
+    if (!kind) continue;
+    const parts: unknown = JSON.parse(storageKey.slice(journalPrefix(kind).length + 1));
+    if (!Array.isArray(parts) || parts.length !== 4) throw new Error(PRODUCT_RECOVERY_UNAVAILABLE);
+    const [tenantId, actorId, resource, intent] = parts;
+    if (tenantId !== scope.tenantId || actorId !== scope.actorId || !resources.has(resource)) continue;
+    const detached = new ProductWriteJournal(scope, resource, intent, {
+      read: () => {
+        const raw = storage.getItem(storageKey);
+        if (raw === null) throw new Error(PRODUCT_RECOVERY_UNAVAILABLE);
+        return raw;
+      },
+      write: () => { throw new Error(PRODUCT_RECOVERY_UNAVAILABLE); },
+      exclusive: async () => { throw new Error(PRODUCT_RECOVERY_UNAVAILABLE); }
+    }, kind);
+    if (detached.read()?.phase === 'pending') return true;
+  }
+  return false;
 }
 
 /** No in-memory production fallback: durable admission and Web Locks are mandatory. */
@@ -869,6 +914,13 @@ function browserCatalogWriteJournal(
     `${journalPrefix(kind)}:${JSON.stringify([scope.tenantId, scope.actorId, resource, intent])}`;
   const journal = (intent: string) => {
     const key = storageKey(intent);
+    const verifyDocument = () => {
+      verifySelection();
+      const current = new URL(window.location.href);
+      const markers = current.searchParams.getAll(queryKey);
+      if (current.pathname !== url.pathname || markers.length !== 1 || markers[0] !== intent)
+        throw new Error(PRODUCT_RECOVERY_UNAVAILABLE);
+    };
     return new ProductWriteJournal(
       scope,
       resource,
@@ -881,24 +933,27 @@ function browserCatalogWriteJournal(
           return raw;
         },
         write: (value) => {
-          verifySelection();
+          verifyDocument();
           storage.setItem(key, value);
         },
+        admitNew: () => {
+          if (kind === 'attribute_definition') return;
+          verifyDocument();
+          if (catalogBlocksProduct(scope, resource, storage) ||
+              pendingEditorWrites(scope, new Set([resource]), key))
+            throw new Error(PRODUCT_RECOVERY_UNAVAILABLE);
+        },
         exclusive: async (work) => {
-          return await navigator.locks.request(
-            key,
-            { mode: 'exclusive', ifAvailable: true },
-            async (lock) => {
-              // Check after lock acquisition too: native query changes cannot submit an old page.
-              verifySelection();
-              const current = new URL(window.location.href).searchParams.getAll(
-                queryKey
-              );
-              if (!lock || current.length !== 1 || current[0] !== intent)
-                throw new Error(PRODUCT_RECOVERY_UNAVAILABLE);
-              return work();
-            }
-          );
+          const guarded = async () => {
+            verifyDocument();
+            return work();
+          };
+          if (kind !== 'attribute_definition')
+            return withProductWriteLock(scope, guarded);
+          return navigator.locks.request(key, { mode: 'exclusive', ifAvailable: true }, async (lock) => {
+            if (!lock) throw new Error(PRODUCT_RECOVERY_UNAVAILABLE);
+            return guarded();
+          });
         }
       },
       kind

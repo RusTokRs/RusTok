@@ -16,18 +16,52 @@ rustdoc-args = ["--cfg", "docsrs"]
 workspace = true
 
 [features]
+default = ["accounting-schema", "ai-schema", "alloy-schema", "blog-schema", "catalog-schema", "checkout-schema", "comments-schema", "content-schema", "customer-schema", "forms-schema", "forum-schema", "marketplace-balance-schema", "marketplace-payout-schema", "mcp-schema", "media-schema", "moderation-schema", "navigation-schema", "pages-schema", "product-relations-schema", "profiles-schema", "region-schema", "seo-schema", "taxonomy-schema", "workflow-schema"]
+accounting-schema = ["rustok-migrations/accounting-schema"]
+ai-schema = ["rustok-migrations/ai-schema"]
+alloy-schema = ["rustok-migrations/alloy-schema"]
+blog-schema = ["rustok-migrations/blog-schema"]
+catalog-schema = ["rustok-migrations/catalog-schema"]
+checkout-schema = ["rustok-migrations/checkout-schema"]
+comments-schema = ["rustok-migrations/comments-schema"]
+content-schema = ["rustok-migrations/content-schema"]
+customer-schema = ["rustok-migrations/customer-schema"]
+forms-schema = ["rustok-migrations/forms-schema"]
+forum-schema = ["rustok-migrations/forum-schema"]
+marketplace-seller-schema = ["rustok-migrations/marketplace-seller-schema"]
+marketplace-listing-schema = ["rustok-migrations/marketplace-listing-schema"]
+marketplace-balance-schema = ["rustok-migrations/marketplace-balance-schema"]
+marketplace-payout-schema = ["rustok-migrations/marketplace-payout-schema"]
+mcp-schema = ["rustok-migrations/mcp-schema"]
+media-schema = ["rustok-migrations/media-schema"]
+moderation-schema = ["rustok-migrations/moderation-schema"]
+navigation-schema = ["rustok-migrations/navigation-schema"]
+pages-schema = ["rustok-migrations/pages-schema"]
+product-relations-schema = ["rustok-migrations/product-relations-schema"]
+profiles-schema = ["rustok-migrations/profiles-schema"]
+region-schema = ["rustok-migrations/region-schema"]
+seo-schema = ["rustok-migrations/seo-schema"]
+social-graph-schema = ["rustok-migrations/social-graph-schema"]
+taxonomy-schema = ["rustok-migrations/taxonomy-schema"]
+workflow-schema = ["rustok-migrations/workflow-schema"]
 # Explicit opt-in; the standard installer schema remains the default.
 iggy-schema = ["rustok-migrations/iggy-schema", "rustok-events-module/iggy-publisher"]
 
 [dependencies]
+rustok-api.workspace = true
+hex.workspace = true
+ed25519-dalek.workspace = true
+base64.workspace = true
 chrono.workspace = true
 async-trait.workspace = true
 rustok-core.workspace = true
 rustok-auth.workspace = true
+rustok-artifact-node-transport.workspace = true
 rustok-channel.workspace = true
 rustok-installer.workspace = true
-rustok-migrations = { workspace = true, features = ["composition"] }
+rustok-migrations = { workspace = true, features = ["composition-base"] }
 rustok-modules.workspace = true
+rustok-runtime.workspace = true
 rustok-events-module = { workspace = true, features = ["outbox-publisher"] }
 rustok-rbac.workspace = true
 rustok-tenant.workspace = true
@@ -36,22 +70,15 @@ sea-orm-migration.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+tokio.workspace = true
 url.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-base64.workspace = true
-ed25519-dalek.workspace = true
-hex.workspace = true
-rustok-api.workspace = true
 rustok-test-utils.workspace = true
-tokio.workspace = true
-
+tempfile.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 rustok-artifact-node-agent.workspace = true
-rustok-artifact-node-transport.workspace = true
-rustok-runtime.workspace = true
 rustok-worker-transport.workspace = true
-tempfile.workspace = true
 tonic = { workspace = true, features = ["tls-ring"] }

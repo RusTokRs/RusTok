@@ -19,12 +19,12 @@ pub use schema_diff::{
     compute_schema_state_digest, generate_migration_dry_run_receipt,
 };
 
-#[cfg(feature = "composition")]
+#[cfg(feature = "composition-base")]
 #[path = "."]
 mod composition {
 
     use sea_orm_migration::prelude::{ConnectionTrait, DbErr, MigrationTrait, MigratorTrait};
-    use sea_orm_migration::sea_orm::{DatabaseConnection, DbBackend, EntityTrait, PaginatorTrait};
+    use sea_orm_migration::sea_orm::{ColumnTrait, DatabaseConnection, DbBackend, EntityTrait, PaginatorTrait, QueryFilter, QuerySelect};
     use sea_orm_migration::{Migration, seaql_migrations::Entity as Journal};
 
     use super::execution::{CheckedMigrationPlan, InstallerSchemaPhase};
@@ -35,6 +35,7 @@ mod composition {
     use super::identity::m20250101_000004_create_sessions;
     #[cfg(test)]
     use super::identity::{m20250101_000001_create_tenants, m20250101_000002_create_users};
+    #[cfg(feature = "content-schema")]
     mod m20250201_000001_alter_status_to_enums;
     mod m20250212_000001_create_builds;
     mod m20260211_000001_add_event_versioning;
@@ -42,8 +43,11 @@ mod composition {
     mod m20260315_000001_create_user_field_definitions;
     mod m20260316_000001_create_platform_settings;
     mod m20260317_000001_create_flex_standalone_tables;
+    #[cfg(feature = "ai-schema")]
     mod m20260403_000001_create_ai_control_plane_tables;
+    #[cfg(feature = "ai-schema")]
     mod m20260403_000003_expand_ai_control_plane_for_multiprovider;
+    #[cfg(feature = "ai-schema")]
     mod m20260403_000004_expand_ai_control_plane_for_direct_locale;
     mod m20260403_000006_add_sessions_active_lookup_index;
     mod m20260405_000001_expand_locale_storage_columns;
@@ -113,6 +117,7 @@ mod composition {
     mod m20261203_000002_create_outbox_iggy_cutovers;
     mod m20261203_000003_add_outbox_consumer_routes;
     mod m20261203_000004_create_outbox_consumer_completions;
+    mod m20261213_000900_scrub_legacy_email_settings;
 
     #[cfg(test)]
     mod contract_tests;
@@ -132,55 +137,102 @@ mod composition {
 
     const SQLITE_INCOMPATIBLE_MIGRATIONS: &[&str] = &[
         // Product Relations deliberately has a PostgreSQL-only migration chain.
+        #[cfg(feature = "product-relations-schema")]
         "m20260914_000001_create_product_relations",
+        #[cfg(feature = "product-relations-schema")]
         "m20260921_000002_enforce_product_foreign_keys",
+        #[cfg(feature = "product-relations-schema")]
         "m20261017_000003_enforce_relation_positions",
+        #[cfg(feature = "product-relations-schema")]
         "m20261017_000005_remove_redundant_product_tenant_key",
+        #[cfg(feature = "catalog-schema")]
         "m20260711_000001_product_status_enum",
+        #[cfg(feature = "catalog-schema")]
         "m20260711_000002_enforce_product_tenant_integrity",
+        #[cfg(feature = "catalog-schema")]
         "m20260711_000003_enforce_catalog_value_invariants",
+        #[cfg(feature = "catalog-schema")]
         "m20260711_000004_normalize_product_channel_visibility",
+        #[cfg(feature = "catalog-schema")]
         "m20260725_000001_remove_product_image_media_foreign_key",
+        #[cfg(feature = "catalog-schema")]
         "m20260725_000002_enforce_catalog_category_tree_invariants",
+        #[cfg(feature = "catalog-schema")]
         "m20260725_000003_remove_transitional_catalog_columns",
+        #[cfg(feature = "catalog-schema")]
         "m20260730_000001_add_product_index_revision",
+        #[cfg(feature = "catalog-schema")]
         "m20260730_000002_add_product_variant_index_revision",
         "m20260730_000010_add_channel_index_revision",
+        #[cfg(feature = "catalog-schema")]
         "m20260731_000003_bump_product_index_revision_for_variant_membership",
+        #[cfg(feature = "catalog-schema")]
         "m20260731_000004_add_product_index_tombstones",
         "m20260731_000011_add_channel_index_tombstones",
+        #[cfg(feature = "catalog-schema")]
         "m20260806_000005_add_product_index_locale_refresh_ledger",
+        #[cfg(feature = "catalog-schema")]
         "m20260806_000006_add_product_variant_index_refresh_ledger",
+        #[cfg(feature = "catalog-schema")]
         "m20260806_000007_add_product_index_refresh_relay_cursors",
+        #[cfg(feature = "catalog-schema")]
         "m20260807_000008_add_product_sales_channel_index_relation_snapshots",
+        #[cfg(feature = "catalog-schema")]
         "m20260807_000009_add_product_index_graph_v3_projection_snapshots",
+        #[cfg(feature = "catalog-schema")]
         "m20260807_000010_canonicalize_product_index_graph_projection",
+        #[cfg(feature = "catalog-schema")]
         "m20260807_000011_add_product_sales_channel_relation_freshness",
         "m20260807_000012_add_channel_index_identity_generation",
+        #[cfg(feature = "catalog-schema")]
         "m20260807_000012_add_product_sales_channel_relation_convergence",
+        #[cfg(feature = "catalog-schema")]
         "m20260813_000014_canonicalize_product_metadata_tags",
+        #[cfg(feature = "catalog-schema")]
         "m20260907_000022_add_product_translation_change_journal",
+        #[cfg(feature = "catalog-schema")]
         "m20260908_000023_add_product_variant_translation_change_journal",
+        #[cfg(feature = "catalog-schema")]
         "m20260908_000024_add_product_option_translation_change_journal",
+        #[cfg(feature = "checkout-schema")]
         "m20260909_000008_add_collection_translation_change_journal",
+        #[cfg(feature = "catalog-schema")]
         "m20260909_000025_add_product_image_translation_change_journal",
+        #[cfg(feature = "catalog-schema")]
         "m20260913_000026_add_product_attribute_translation_change_journal",
+        #[cfg(feature = "catalog-schema")]
         "m20260913_000027_add_product_attribute_schema_translation_change_journal",
+        #[cfg(feature = "catalog-schema")]
         "m20260913_000028_add_product_category_form_translation_change_journal",
+        #[cfg(feature = "catalog-schema")]
         "m20260913_000029_add_product_attribute_value_translation_target",
+        #[cfg(feature = "catalog-schema")]
         "m20260913_000030_add_product_variant_attribute_value_translation_target",
+        #[cfg(feature = "catalog-schema")]
         "m20260913_000031_add_product_category_seo_translation_target",
+        #[cfg(feature = "catalog-schema")]
         "m20260918_000033_create_variant_axes_and_invariants",
+        #[cfg(feature = "catalog-schema")]
         "m20260927_000034_normalize_product_translation_locales",
+        #[cfg(feature = "catalog-schema")]
         "m20261109_000040_fix_index_graph_update_trigger",
+        #[cfg(feature = "catalog-schema")]
         "m20261116_000043_order_product_index_refresh_ledger_commits",
+        #[cfg(feature = "catalog-schema")]
         "m20261117_000044_order_product_channel_convergence_commits",
+        #[cfg(feature = "catalog-schema")]
         "m20261125_000045_fix_variant_attribute_translation_delete_revision",
+        #[cfg(feature = "catalog-schema")]
         "m20261125_000046_fix_product_attribute_value_translation_delete_revision",
+        #[cfg(feature = "catalog-schema")]
         "m20261126_000047_add_product_variant_revision",
+        #[cfg(feature = "catalog-schema")]
         "m20261126_000048_bump_product_revision_for_variant_membership",
+        #[cfg(feature = "catalog-schema")]
         "m20261126_000049_fix_variant_combination_identity_revision_updates",
+        #[cfg(feature = "catalog-schema")]
         "m20261202_000050_enforce_product_channel_visibility",
+        #[cfg(feature = "catalog-schema")]
         "m20261203_000051_create_product_index_refresh_causes",
     ];
 
@@ -286,23 +338,173 @@ mod composition {
     }
 
     const IGGY_SCHEMA_BINDING: &str = "m20250101_000000_bind_iggy_installation_schema";
+    const STANDARD_BINDING_PREFIX: &str = "m20250101_000000_bind_standard_scope_";
+
+    /// One normalized binding per executable Standard inventory, not one
+    /// migration per omitted owner. Keep the historical full plan unmarked.
+    fn standard_binding() -> Option<&'static str> {
+        static BINDING: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+        BINDING.get_or_init(|| {
+            use sha2::{Digest, Sha256};
+
+            let mut absent = Vec::new();
+            if !cfg!(feature = "accounting-schema") {
+                absent.push("accounting");
+            }
+            if !cfg!(feature = "ai-schema") {
+                absent.push("ai");
+            }
+            if !cfg!(feature = "alloy-schema") {
+                absent.push("alloy");
+            }
+            if !cfg!(feature = "blog-schema") {
+                absent.push("blog");
+            }
+            if !cfg!(feature = "catalog-schema") {
+                absent.extend(["pricing", "product", "product_bundles"]);
+            }
+            if !cfg!(feature = "checkout-schema") {
+                absent.extend(["cart", "commerce", "fulfillment", "inventory", "order", "payment"]);
+            }
+            if !cfg!(feature = "comments-schema") {
+                absent.push("comments");
+            }
+            if !cfg!(feature = "content-schema") {
+                absent.push("content");
+            }
+            if !cfg!(feature = "customer-schema") {
+                absent.push("customer");
+            }
+            if !cfg!(feature = "forms-schema") {
+                absent.push("forms");
+            }
+            if !cfg!(feature = "forum-schema") {
+                absent.push("forum");
+            }
+            if !cfg!(feature = "marketplace-allocation-schema") {
+                absent.push("marketplace_allocation");
+            }
+            if !cfg!(feature = "marketplace-commission-schema") {
+                absent.push("marketplace_commission");
+            }
+            if !cfg!(feature = "marketplace-balance-schema") {
+                absent.push("marketplace_balance");
+            }
+            if !cfg!(feature = "marketplace-listing-schema") {
+                absent.push("marketplace_listing");
+            }
+            if !cfg!(feature = "marketplace-seller-schema") {
+                absent.push("marketplace_seller");
+            }
+            if !cfg!(feature = "marketplace-payout-schema") {
+                absent.push("marketplace_payout");
+            }
+            if !cfg!(feature = "mcp-schema") {
+                absent.push("mcp");
+            }
+            if !cfg!(feature = "media-schema") {
+                absent.push("media");
+            }
+            if !cfg!(feature = "moderation-schema") {
+                absent.push("moderation");
+            }
+            if !cfg!(feature = "navigation-schema") {
+                absent.push("navigation");
+            }
+            if !cfg!(feature = "pages-schema") {
+                absent.push("pages");
+            }
+            if !cfg!(feature = "product-relations-schema") {
+                absent.push("product_relations");
+            }
+            if !cfg!(feature = "profiles-schema") {
+                absent.push("profiles");
+            }
+            if !cfg!(feature = "region-schema") {
+                absent.push("region");
+            }
+            if !cfg!(feature = "seo-schema") {
+                absent.push("seo");
+            }
+            if !cfg!(feature = "social-graph-schema") {
+                absent.push("social_graph");
+            }
+            if !cfg!(feature = "taxonomy-schema") {
+                absent.push("taxonomy");
+            }
+            if !cfg!(feature = "workflow-schema") {
+                absent.push("workflow");
+            }
+            if absent.is_empty() {
+                return None;
+            }
+            absent.sort_unstable();
+            // Bounded journal identifier even when many more owners opt out.
+            // Only stable owner slugs participate, not local paths or Cargo order.
+            let digest = hex::encode(Sha256::digest(absent.join(",").as_bytes()));
+            Some(format!("{STANDARD_BINDING_PREFIX}{digest}"))
+        }).as_deref()
+    }
+
+    /// Whether the linked Standard inventory requires an explicit scoped marker.
+    pub fn standard_plan_is_scoped() -> bool {
+        standard_binding().is_some()
+    }
 
     async fn journal_schema(db: &DatabaseConnection) -> Result<Option<InstallationSchema>, DbErr> {
         let manager = sea_orm_migration::prelude::SchemaManager::new(db);
         if !manager.has_table("seaql_migrations").await? {
             return Ok(None);
         }
-        if Journal::find_by_id(IGGY_SCHEMA_BINDING)
+        let iggy_bound = Journal::find_by_id(IGGY_SCHEMA_BINDING)
             .one(db)
             .await?
-            .is_some()
-        {
+            .is_some();
+        let markers = Journal::find()
+            .filter(sea_orm_migration::seaql_migrations::Column::Version.starts_with(STANDARD_BINDING_PREFIX))
+            .limit(2)
+            .all(db)
+            .await?;
+        let binding = match markers.as_slice() {
+            [] => None,
+            [one] => Some(one.version.as_str()),
+            _ => return Err(DbErr::Migration("multiple Standard migration composition markers".into())),
+        };
+        if iggy_bound {
+            if binding.is_some() {
+                return Err(DbErr::Migration("conflicting installation schema markers".into()));
+            }
             return Ok(Some(InstallationSchema::Iggy));
         }
-        Ok(Journal::find()
-            .one(db)
-            .await?
-            .map(|_| InstallationSchema::Standard))
+        let has_history = binding.is_some() || Journal::find().one(db).await?.is_some();
+        check_standard_binding(has_history, binding)?;
+        Ok(has_history.then_some(InstallationSchema::Standard))
+    }
+
+    fn check_standard_binding(has_history: bool, binding: Option<&str>) -> Result<(), DbErr> {
+        if has_history && binding != standard_binding() {
+            return Err(DbErr::Migration(
+                "the database is bound to a different Standard migration composition".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Without auto-migration, reject a Standard journal for another compiled
+    /// profile while retaining the existing support for Iggy and empty journals.
+    pub async fn validate_installed_host_journal_binding(
+        db: &DatabaseConnection,
+    ) -> Result<(), DbErr> {
+        if db.get_database_backend() == DbBackend::Postgres {
+            journal_schema(db).await?;
+        }
+        Ok(())
+    }
+
+    /// Check before the host's ordinary migrator can write anything.
+    pub async fn validate_standard_host_journal_binding(db: &DatabaseConnection) -> Result<(), DbErr> {
+        installation_schema(db, Some(InstallationSchema::Standard)).await?;
+        Ok(())
     }
 
     /// Resolve the compiled plan for a database. Explicit schema selection is
@@ -443,9 +645,9 @@ mod composition {
             .inventory()
             .map_err(|error| DbErr::Migration(error.to_string()))?;
         let owner_schema = schema.owner_steps();
-        validate_installer_owner_schema(&inventory, owner_schema)?;
+        validate_installer_owner_schema(&inventory, &owner_schema)?;
         CheckedMigrationPlan::from_inventory(Ok(inventory))?
-            .apply_installer_schema(db, owner_schema, phase)
+            .apply_installer_schema(db, &owner_schema, phase)
             .await
     }
 
@@ -458,10 +660,13 @@ mod composition {
             }
         }
 
-        fn owner_steps(self) -> &'static [&'static str] {
+        fn owner_steps(self) -> Vec<&'static str> {
             match self {
-                Self::Standard => INSTALLER_OWNER_SCHEMA,
-                Self::Iggy => IGGY_INSTALLER_OWNER_SCHEMA,
+                Self::Standard => standard_binding()
+                    .into_iter()
+                    .chain(INSTALLER_OWNER_SCHEMA.iter().copied())
+                    .collect(),
+                Self::Iggy => IGGY_INSTALLER_OWNER_SCHEMA.to_vec(),
             }
         }
 
@@ -509,6 +714,32 @@ mod composition {
         };
         &[IGGY_SCHEMA_BINDING, first, second, third, fourth, fifth]
     };
+
+    struct BindStandardComposition(&'static str);
+    impl sea_orm_migration::MigrationName for BindStandardComposition {
+        fn name(&self) -> &str {
+            self.0
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl MigrationTrait for BindStandardComposition {
+        fn use_transaction(&self) -> Option<bool> {
+            Some(true)
+        }
+
+        async fn up(&self, manager: &sea_orm_migration::SchemaManager) -> Result<(), DbErr> {
+            if Journal::find().count(manager.get_connection()).await? != 0
+                || manager.has_table("tenants").await?
+                || manager.has_table("sys_events").await?
+            {
+                return Err(DbErr::Migration(
+                    "a scoped Standard plan can only be bound to a fresh installation".into(),
+                ));
+            }
+            Ok(())
+        }
+    }
 
     struct BindIggyInstallation;
     impl sea_orm_migration::MigrationName for BindIggyInstallation {
@@ -605,15 +836,17 @@ mod composition {
     ];
 
     fn module_migration_sources(
-        schema: InstallationSchema,
+        _schema: InstallationSchema,
     ) -> Vec<super::ModuleMigrationSource<'static>> {
-        let forum: &'static dyn rustok_core::MigrationSource = match schema {
+        #[cfg(feature = "forum-schema")]
+        let forum: &'static dyn rustok_core::MigrationSource = match _schema {
             InstallationSchema::Standard => &rustok_forum::migrations::ForumMigrationSource,
             InstallationSchema::Iggy => &rustok_forum::migrations::FreshIggyForumMigrationSource,
         };
         vec![
             super::ModuleMigrationSource::new(&rustok_modules::ModulesModule),
             super::ModuleMigrationSource::new(&rustok_tenant::TenantModule),
+            #[cfg(feature = "alloy-schema")]
             super::ModuleMigrationSource::from_source(
                 alloy::migrations::MODULE_SLUG,
                 &alloy::migrations::AlloyMigrationSource,
@@ -625,94 +858,117 @@ mod composition {
             super::ModuleMigrationSource::new(&rustok_auth::AuthModule),
             super::ModuleMigrationSource::new(&rustok_rbac::RbacModule),
             super::ModuleMigrationSource::new(&rustok_channel::ChannelModule),
+            #[cfg(feature = "navigation-schema")]
             super::ModuleMigrationSource::from_source(
                 rustok_navigation::migrations::MODULE_SLUG,
                 &rustok_navigation::migrations::NavigationMigrationSource,
             ),
+            #[cfg(feature = "checkout-schema")]
             super::ModuleMigrationSource::from_source(
                 rustok_cart::migrations::MODULE_SLUG,
                 &rustok_cart::migrations::CartMigrationSource,
             ),
+            #[cfg(feature = "customer-schema")]
             super::ModuleMigrationSource::from_source(
                 rustok_customer::migrations::MODULE_SLUG,
                 &rustok_customer::migrations::CustomerMigrationSource,
             ),
+            #[cfg(feature = "catalog-schema")]
             super::ModuleMigrationSource::from_source(
                 rustok_product::migrations::MODULE_SLUG,
                 &rustok_product::migrations::ProductMigrationSource,
             ),
+            #[cfg(feature = "product-relations-schema")]
             super::ModuleMigrationSource::from_source(
                 rustok_product_relations::migrations::MODULE_SLUG,
                 &rustok_product_relations::migrations::ProductRelationsMigrationSource,
             ),
+            #[cfg(feature = "catalog-schema")]
             super::ModuleMigrationSource::from_source(
                 rustok_product_bundles::migrations::MODULE_SLUG,
                 &rustok_product_bundles::migrations::ProductBundlesMigrationSource,
             ),
+            #[cfg(feature = "region-schema")]
             super::ModuleMigrationSource::from_source(
                 rustok_region::migrations::MODULE_SLUG,
                 &rustok_region::migrations::RegionMigrationSource,
             ),
+            #[cfg(feature = "catalog-schema")]
             super::ModuleMigrationSource::from_source(
                 rustok_pricing::migrations::MODULE_SLUG,
                 &rustok_pricing::migrations::PricingMigrationSource,
             ),
+            #[cfg(feature = "checkout-schema")]
             super::ModuleMigrationSource::from_source(
                 rustok_inventory::migrations::MODULE_SLUG,
                 &rustok_inventory::migrations::InventoryMigrationSource,
             ),
+            #[cfg(feature = "accounting-schema")]
             super::ModuleMigrationSource::from_source(
                 rustok_accounting::migrations::MODULE_SLUG,
                 &rustok_accounting::migrations::AccountingMigrationSource,
             ),
+            #[cfg(feature = "checkout-schema")]
             super::ModuleMigrationSource::from_source(
                 rustok_order::migrations::MODULE_SLUG,
                 &rustok_order::migrations::OrderMigrationSource,
             ),
+            #[cfg(feature = "checkout-schema")]
             super::ModuleMigrationSource::from_source(
                 rustok_payment::migrations::MODULE_SLUG,
                 &rustok_payment::migrations::PaymentMigrationSource,
             ),
+            #[cfg(feature = "checkout-schema")]
             super::ModuleMigrationSource::from_source(
                 rustok_fulfillment::migrations::MODULE_SLUG,
                 &rustok_fulfillment::migrations::FulfillmentMigrationSource,
             ),
+            #[cfg(feature = "checkout-schema")]
             super::ModuleMigrationSource::from_source(
                 rustok_commerce::migrations::MODULE_SLUG,
                 &rustok_commerce::migrations::CommerceMigrationSource,
             ),
+            #[cfg(feature = "marketplace-seller-schema")]
             super::ModuleMigrationSource::from_source(
                 rustok_marketplace_seller::migrations::MODULE_SLUG,
                 &rustok_marketplace_seller::migrations::MarketplaceSellerMigrationSource,
             ),
+            #[cfg(feature = "marketplace-listing-schema")]
             super::ModuleMigrationSource::from_source(
                 rustok_marketplace_listing::migrations::MODULE_SLUG,
                 &rustok_marketplace_listing::migrations::MarketplaceListingMigrationSource,
             ),
+            #[cfg(feature = "marketplace-allocation-schema")]
             super::ModuleMigrationSource::from_source(
                 rustok_marketplace_allocation::migrations::MODULE_SLUG,
                 &rustok_marketplace_allocation::migrations::MarketplaceAllocationMigrationSource,
             ),
+            #[cfg(feature = "marketplace-commission-schema")]
             super::ModuleMigrationSource::from_source(
                 rustok_marketplace_commission::migrations::MODULE_SLUG,
                 &rustok_marketplace_commission::migrations::MarketplaceCommissionMigrationSource,
             ),
+            #[cfg(feature = "marketplace-balance-schema")]
             super::ModuleMigrationSource::from_source(
                 rustok_marketplace_balance::migrations::MODULE_SLUG,
                 &rustok_marketplace_balance::migrations::MarketplaceBalanceMigrationSource,
             ),
+            #[cfg(feature = "marketplace-payout-schema")]
             super::ModuleMigrationSource::from_source(
                 rustok_marketplace_payout::migrations::MODULE_SLUG,
                 &rustok_marketplace_payout::migrations::MarketplacePayoutMigrationSource,
             ),
+            #[cfg(feature = "moderation-schema")]
             super::ModuleMigrationSource::from_source(
                 rustok_moderation::migrations::MODULE_SLUG,
                 &rustok_moderation::migrations::ModerationMigrationSource,
             ),
+            #[cfg(feature = "content-schema")]
             super::ModuleMigrationSource::from_source(
                 rustok_content::migrations::MODULE_SLUG,
                 &rustok_content::migrations::ContentMigrationSource,
             ),
+            #[cfg(feature = "blog-schema")]
             super::ModuleMigrationSource::from_source(
                 rustok_blog::migrations::MODULE_SLUG,
                 &rustok_blog::migrations::BlogMigrationSource,
@@ -721,48 +977,60 @@ mod composition {
                 "digital_key",
                 &rustok_digital_key::migrations::DigitalKeyMigrationSource,
             ),
+            #[cfg(feature = "comments-schema")]
             super::ModuleMigrationSource::from_source(
                 rustok_comments::migrations::MODULE_SLUG,
                 &rustok_comments::migrations::CommentsMigrationSource,
             ),
+            #[cfg(feature = "pages-schema")]
             super::ModuleMigrationSource::from_source(
                 rustok_pages::migrations::MODULE_SLUG,
                 &rustok_pages::migrations::PagesMigrationSource,
             ),
+            #[cfg(feature = "seo-schema")]
             super::ModuleMigrationSource::from_source(
                 rustok_seo::migrations::MODULE_SLUG,
                 &rustok_seo::migrations::SeoMigrationSource,
             ),
+            #[cfg(feature = "forum-schema")]
             super::ModuleMigrationSource::from_source(rustok_forum::migrations::MODULE_SLUG, forum),
             super::ModuleMigrationSource::new(&rustok_index::IndexModule),
             super::ModuleMigrationSource::new(&rustok_search::SearchModule),
+            #[cfg(feature = "taxonomy-schema")]
             super::ModuleMigrationSource::from_source(
                 rustok_taxonomy::migrations::MODULE_SLUG,
                 &rustok_taxonomy::migrations::TaxonomyMigrationSource,
             ),
+            #[cfg(feature = "workflow-schema")]
             super::ModuleMigrationSource::from_source(
                 rustok_workflow::migrations::MODULE_SLUG,
                 &rustok_workflow::migrations::WorkflowMigrationSource,
             ),
+            #[cfg(feature = "media-schema")]
             super::ModuleMigrationSource::from_source(
                 rustok_media::migrations::MODULE_SLUG,
                 &rustok_media::migrations::MediaMigrationSource,
             ),
+            #[cfg(feature = "profiles-schema")]
             super::ModuleMigrationSource::from_source(
                 rustok_profiles::migrations::MODULE_SLUG,
                 &rustok_profiles::migrations::ProfilesMigrationSource,
             ),
+            #[cfg(feature = "social-graph-schema")]
             super::ModuleMigrationSource::from_source(
                 rustok_social_graph::migrations::MODULE_SLUG,
                 &rustok_social_graph::migrations::SocialGraphMigrationSource,
             ),
             super::ModuleMigrationSource::new(&rustok_translation::TranslationModule),
+            #[cfg(feature = "ai-schema")]
             super::ModuleMigrationSource::from_source(
                 rustok_ai::migrations::MODULE_SLUG,
                 &rustok_ai::AiMigrationSource,
             ),
             super::ModuleMigrationSource::new(&rustok_iggy_connector::IggyConnectorModule),
+            #[cfg(feature = "mcp-schema")]
             super::ModuleMigrationSource::new(&rustok_mcp::McpModule),
+            #[cfg(feature = "forms-schema")]
             super::ModuleMigrationSource::from_source(
                 rustok_forms::migrations::MODULE_SLUG,
                 &rustok_forms::migrations::FormsMigrationSource,
@@ -834,6 +1102,7 @@ mod composition {
     fn platform_migrations(schema: InstallationSchema) -> Vec<Box<dyn MigrationTrait>> {
         let mut all = super::identity::migrations();
         all.extend::<Vec<Box<dyn MigrationTrait>>>(vec![
+            #[cfg(feature = "content-schema")]
             Box::new(m20250201_000001_alter_status_to_enums::Migration),
             Box::new(m20250212_000001_create_builds::Migration),
             Box::new(m20260211_000001_add_event_versioning::Migration),
@@ -841,8 +1110,11 @@ mod composition {
             Box::new(m20260315_000001_create_user_field_definitions::Migration),
             Box::new(m20260316_000001_create_platform_settings::Migration),
             Box::new(m20260317_000001_create_flex_standalone_tables::Migration),
+            #[cfg(feature = "ai-schema")]
             Box::new(m20260403_000001_create_ai_control_plane_tables::Migration),
+            #[cfg(feature = "ai-schema")]
             Box::new(m20260403_000003_expand_ai_control_plane_for_multiprovider::Migration),
+            #[cfg(feature = "ai-schema")]
             Box::new(m20260403_000004_expand_ai_control_plane_for_direct_locale::Migration),
             Box::new(m20260403_000006_add_sessions_active_lookup_index::Migration),
             Box::new(m20260405_000001_expand_locale_storage_columns::Migration),
@@ -1022,11 +1294,14 @@ mod composition {
         all.push(Box::new(
             m20261203_000004_create_outbox_consumer_completions::Migration,
         ));
+        all.push(Box::new(m20261213_000900_scrub_legacy_email_settings::Migration));
         all.extend(rustok_iggy::migrations::journal_migrations());
         if schema == InstallationSchema::Iggy {
             all.retain(|step| !IGGY_EXCLUDED_OUTBOX_STEPS.contains(&step.name()));
             all.push(Box::new(BindIggyInstallation));
             all.push(Box::new(IggyOwnerReceipts));
+        } else if let Some(binding) = standard_binding() {
+            all.push(Box::new(BindStandardComposition(binding)));
         }
         all
     }
@@ -1074,9 +1349,13 @@ mod composition {
             );
 
             for migration_name in [
+                #[cfg(feature = "product-relations-schema")]
                 "m20260914_000001_create_product_relations",
+                #[cfg(feature = "product-relations-schema")]
                 "m20260921_000002_enforce_product_foreign_keys",
+                #[cfg(feature = "product-relations-schema")]
                 "m20261017_000003_enforce_relation_positions",
+                #[cfg(feature = "product-relations-schema")]
                 "m20261017_000005_remove_redundant_product_tenant_key",
                 "m20261116_000043_order_product_index_refresh_ledger_commits",
                 "m20261117_000044_order_product_channel_convergence_commits",
@@ -1093,6 +1372,7 @@ mod composition {
                     "PostgreSQL-only migration {migration_name} must not enter SQLite tests"
                 );
             }
+            #[cfg(feature = "catalog-schema")]
             for migration_name in [
                 "m20261017_000036_add_sqlite_tenant_identity_keys",
                 "m20260916_000001_create_bundles",
@@ -1198,6 +1478,7 @@ mod composition {
             );
         }
 
+        #[cfg(feature = "forum-schema")]
         #[test]
         fn forum_schema_only_source_keeps_journal_identity_and_safety() {
             const MIGRATION: &str = "m20261203_000048_retire_forum_outbox_reply_guard";
@@ -1239,50 +1520,86 @@ mod composition {
                 slugs.starts_with(&[
                     "modules",
                     "tenant",
+                    #[cfg(feature = "alloy-schema")]
                     "alloy",
                     "flex",
                     "auth",
                     "rbac",
                     "channel",
+                    #[cfg(feature = "navigation-schema")]
                     "navigation",
+                    #[cfg(feature = "checkout-schema")]
                     "cart",
+                    #[cfg(feature = "customer-schema")]
                     "customer",
+                    #[cfg(feature = "catalog-schema")]
                     "product",
+                    #[cfg(feature = "product-relations-schema")]
                     "product_relations",
+                    #[cfg(feature = "catalog-schema")]
                     "product_bundles",
+                    #[cfg(feature = "region-schema")]
                     "region",
+                    #[cfg(feature = "catalog-schema")]
                     "pricing",
+                    #[cfg(feature = "checkout-schema")]
                     "inventory",
+                    #[cfg(feature = "accounting-schema")]
                     "accounting",
+                    #[cfg(feature = "checkout-schema")]
                     "order",
+                    #[cfg(feature = "checkout-schema")]
                     "payment",
+                    #[cfg(feature = "checkout-schema")]
                     "fulfillment",
+                    #[cfg(feature = "checkout-schema")]
                     "commerce",
+                    #[cfg(feature = "marketplace-seller-schema")]
                     "marketplace_seller",
+                    #[cfg(feature = "marketplace-listing-schema")]
                     "marketplace_listing",
+                    #[cfg(feature = "marketplace-allocation-schema")]
                     "marketplace_allocation",
+                    #[cfg(feature = "marketplace-commission-schema")]
                     "marketplace_commission",
+                    #[cfg(feature = "marketplace-balance-schema")]
                     "marketplace_balance",
+                    #[cfg(feature = "marketplace-payout-schema")]
                     "marketplace_payout",
+                    #[cfg(feature = "moderation-schema")]
                     "moderation",
+                    #[cfg(feature = "content-schema")]
                     "content",
+                    #[cfg(feature = "blog-schema")]
                     "blog",
                     "digital_key",
+                    #[cfg(feature = "comments-schema")]
                     "comments",
+                    #[cfg(feature = "pages-schema")]
                     "pages",
+                    #[cfg(feature = "seo-schema")]
                     "seo",
+                    #[cfg(feature = "forum-schema")]
                     "forum",
                     "index",
                     "search",
+                    #[cfg(feature = "taxonomy-schema")]
                     "taxonomy",
+                    #[cfg(feature = "workflow-schema")]
                     "workflow",
+                    #[cfg(feature = "media-schema")]
                     "media",
+                    #[cfg(feature = "profiles-schema")]
                     "profiles",
+                    #[cfg(feature = "social-graph-schema")]
                     "social_graph",
                     "translation",
+                    #[cfg(feature = "ai-schema")]
                     "ai",
                     "iggy_connector",
+                    #[cfg(feature = "mcp-schema")]
                     "mcp",
+                    #[cfg(feature = "forms-schema")]
                     "forms",
                 ]),
                 "descriptor aggregation must cover every module crate whose migrations are included in the server migrator"
@@ -1338,6 +1655,7 @@ mod composition {
             }
         }
 
+        #[cfg(feature = "alloy-schema")]
         #[test]
         fn composed_alloy_migrations_keep_the_owner_and_executable_identities() {
             use super::super::MigrationOwner;
@@ -1381,10 +1699,12 @@ mod composition {
             );
         }
 
+        #[cfg(any(feature = "media-schema", feature = "profiles-schema"))]
         #[test]
         fn composed_media_and_profiles_schema_preserves_history_without_runtime() {
             use super::super::MigrationOwner;
 
+            #[cfg(feature = "media-schema")]
             let media: &[(&str, &[&str])] = &[
                 (
                     "m20260722_000001_create_media_lifecycle",
@@ -1399,6 +1719,7 @@ mod composition {
                 ("m20260924_000005_add_media_asset_reference_holds", &[]),
                 ("m20261208_000006_order_media_translation_changes", &[]),
             ];
+            #[cfg(feature = "profiles-schema")]
             let profiles: &[(&str, &[&str])] = &[
                 ("m20260326_000001_create_profiles_tables", &[]),
                 ("m20260330_000002_create_profile_tags", &[]),
@@ -1422,7 +1743,12 @@ mod composition {
                 inventories.push(super::InstallationSchema::Iggy.inventory().unwrap());
             }
             for inventory in inventories {
-                for (slug, history) in [("media", media), ("profiles", profiles)] {
+                for (slug, history) in [
+                    #[cfg(feature = "media-schema")]
+                    ("media", media),
+                    #[cfg(feature = "profiles-schema")]
+                    ("profiles", profiles),
+                ] {
                     let owner = MigrationOwner::Module { slug: slug.into() };
                     let actual: Vec<_> = inventory
                         .entries()
@@ -1440,6 +1766,23 @@ mod composition {
             }
         }
 
+        #[test]
+        fn ai_platform_history_matches_the_selected_schema() {
+            let names = Migrator::inventory().unwrap();
+            for legacy in [
+                "m20260403_000001_create_ai_control_plane_tables",
+                "m20260403_000003_expand_ai_control_plane_for_multiprovider",
+                "m20260403_000004_expand_ai_control_plane_for_direct_locale",
+            ] {
+                assert_eq!(
+                    names.migrations().iter().any(|migration| migration == legacy),
+                    cfg!(feature = "ai-schema"),
+                    "unexpected scope for {legacy}"
+                );
+            }
+        }
+
+        #[cfg(feature = "ai-schema")]
         #[test]
         fn composed_ai_migrations_keep_the_owner_and_executable_identities() {
             use super::super::MigrationOwner;
@@ -1483,6 +1826,7 @@ mod composition {
             );
         }
 
+        #[cfg(feature = "taxonomy-schema")]
         #[test]
         fn migrator_keeps_taxonomy_owner_migrations_in_canonical_order() {
             let names = Migrator::migrations()
@@ -1519,8 +1863,11 @@ mod composition {
 
             for trigger in [
                 "m20260716_000001_create_flex_field_definition_cache_generation",
+                #[cfg(feature = "catalog-schema")]
                 "m20260716_000002_add_product_field_cache_generation_trigger",
+                #[cfg(feature = "checkout-schema")]
                 "m20260716_000003_add_order_field_cache_generation_trigger",
+                #[cfg(feature = "forum-schema")]
                 "m20260716_000004_add_topic_field_cache_generation_trigger",
             ] {
                 let trigger_index = names
@@ -1712,6 +2059,7 @@ mod composition {
             }
         }
 
+        #[cfg(feature = "product-relations-schema")]
         #[test]
         fn migrator_includes_product_relation_and_bundle_migrations() {
             let names = Migrator::migrations()
@@ -1777,6 +2125,7 @@ mod composition {
             );
         }
 
+        #[cfg(feature = "product-relations-schema")]
         #[test]
         fn migrator_collects_product_family_migration_sources() {
             let sources = super::module_migration_sources(super::InstallationSchema::Standard);
@@ -1788,6 +2137,121 @@ mod composition {
             }
         }
 
+        #[test]
+        fn standard_journal_binding_rejects_other_optional_owners() {
+            let expected = super::standard_binding();
+            let different = expected.is_none().then_some("m20250101_000000_bind_standard_scope_fixture_mismatch");
+            assert!(super::check_standard_binding(false, None).is_ok());
+            assert!(super::check_standard_binding(true, expected).is_ok());
+            assert!(super::check_standard_binding(true, different).is_err());
+
+            let inventory = Migrator::inventory().expect("valid Standard inventory");
+            let bindings: Vec<_> = inventory.migrations().iter()
+                .filter(|name| name.starts_with(super::STANDARD_BINDING_PREFIX))
+                .map(String::as_str)
+                .collect();
+            assert_eq!(bindings, expected.into_iter().collect::<Vec<_>>());
+            if let Some(binding) = expected {
+                assert_eq!(inventory.migrations()[0], binding);
+                assert_eq!(super::InstallationSchema::Standard.owner_steps()[0], binding);
+            }
+            let has_workflow = inventory.entries().iter().any(|entry| {
+                matches!(&entry.owner, crate::MigrationOwner::Module { slug } if slug == "workflow")
+            });
+            assert_eq!(has_workflow, cfg!(feature = "workflow-schema"));
+            let has_navigation = inventory.entries().iter().any(|entry| {
+                matches!(&entry.owner, crate::MigrationOwner::Module { slug } if slug == "navigation")
+            });
+            assert_eq!(has_navigation, cfg!(feature = "navigation-schema"));
+            let has_product_relations = inventory.entries().iter().any(|entry| {
+                matches!(&entry.owner, crate::MigrationOwner::Module { slug } if slug == "product_relations")
+            });
+            assert_eq!(has_product_relations, cfg!(feature = "product-relations-schema"));
+            let has_payout = inventory.entries().iter().any(|entry| {
+                matches!(&entry.owner, crate::MigrationOwner::Module { slug } if slug == "marketplace_payout")
+            });
+            assert_eq!(has_payout, cfg!(feature = "marketplace-payout-schema"));
+            for (owner, enabled) in [
+                ("ai", cfg!(feature = "ai-schema")),
+                ("content", cfg!(feature = "content-schema")),
+                ("customer", cfg!(feature = "customer-schema")),
+                ("region", cfg!(feature = "region-schema")),
+                ("profiles", cfg!(feature = "profiles-schema")),
+                ("social_graph", cfg!(feature = "social-graph-schema")),
+                ("accounting", cfg!(feature = "accounting-schema")),
+                ("media", cfg!(feature = "media-schema")),
+                ("alloy", cfg!(feature = "alloy-schema")),
+                ("taxonomy", cfg!(feature = "taxonomy-schema")),
+                ("forms", cfg!(feature = "forms-schema")),
+                ("forum", cfg!(feature = "forum-schema")),
+                ("pricing", cfg!(feature = "catalog-schema")),
+                ("product", cfg!(feature = "catalog-schema")),
+                ("product_bundles", cfg!(feature = "catalog-schema")),
+                ("cart", cfg!(feature = "checkout-schema")),
+                ("commerce", cfg!(feature = "checkout-schema")),
+                ("fulfillment", cfg!(feature = "checkout-schema")),
+                ("inventory", cfg!(feature = "checkout-schema")),
+                ("order", cfg!(feature = "checkout-schema")),
+                ("payment", cfg!(feature = "checkout-schema")),
+                ("moderation", cfg!(feature = "moderation-schema")),
+                ("seo", cfg!(feature = "seo-schema")),
+                ("marketplace_seller", cfg!(feature = "marketplace-seller-schema")),
+                ("marketplace_listing", cfg!(feature = "marketplace-listing-schema")),
+                ("marketplace_allocation", cfg!(feature = "marketplace-allocation-schema")),
+                ("marketplace_commission", cfg!(feature = "marketplace-commission-schema")),
+                ("marketplace_balance", cfg!(feature = "marketplace-balance-schema")),
+            ] {
+                let present = inventory.entries().iter().any(|entry| {
+                    matches!(&entry.owner, crate::MigrationOwner::Module { slug } if slug == owner)
+                });
+                assert_eq!(present, enabled, "wrong schema membership for {owner}");
+            }
+            if let Some(binding) = expected {
+                assert_eq!(binding.len(), super::STANDARD_BINDING_PREFIX.len() + 64);
+            }
+        }
+
+        #[tokio::test]
+        async fn mcp_journal_marker_cannot_be_reinterpreted_as_another_standard_plan() {
+            let db = sea_orm_migration::sea_orm::Database::connect("sqlite::memory:")
+                .await
+                .unwrap();
+            db.execute_unprepared(
+                "CREATE TABLE seaql_migrations(version TEXT PRIMARY KEY, applied_at BIGINT NOT NULL)",
+            )
+            .await
+            .unwrap();
+            assert_eq!(super::journal_schema(&db).await.unwrap(), None);
+            let insert = |version| format!("INSERT INTO seaql_migrations VALUES ('{version}', 1)");
+            let legacy = "m20250101_000001_create_tenants";
+            let expected = super::standard_binding();
+            let foreign = if expected.is_some() { legacy } else { "m20250101_000000_bind_standard_scope_fixture_mismatch" };
+            db.execute_unprepared(&insert(foreign)).await.unwrap();
+            assert!(super::journal_schema(&db).await.is_err());
+            db.execute_unprepared("DELETE FROM seaql_migrations").await.unwrap();
+            db.execute_unprepared(&insert(expected.unwrap_or(legacy))).await.unwrap();
+            assert_eq!(
+                super::journal_schema(&db).await.unwrap(),
+                Some(super::InstallationSchema::Standard)
+            );
+            db.execute_unprepared(&insert("m20250101_000000_bind_standard_scope_unknown")).await.unwrap();
+            assert!(super::journal_schema(&db).await.is_err());
+        }
+
+        #[cfg(not(feature = "mcp-schema"))]
+        #[test]
+        fn migrator_without_mcp_does_not_register_mcp_schema() {
+            let inventory = Migrator::inventory().expect("valid base migration inventory");
+            assert!(
+                inventory.entries().iter().all(|entry| {
+                    entry.owner != crate::MigrationOwner::Module { slug: "mcp".to_owned() }
+                        && entry.migration != "m20260319_000001_create_mcp_management_tables"
+                        && entry.migration != "m20260320_000001_create_mcp_scaffold_drafts"
+                })
+            );
+        }
+
+        #[cfg(feature = "mcp-schema")]
         #[test]
         fn migrator_retains_mcp_names_and_order_from_the_owner() {
             const MANAGEMENT: &str = "m20260319_000001_create_mcp_management_tables";
@@ -1828,6 +2292,7 @@ mod composition {
             );
         }
 
+        #[cfg(feature = "catalog-schema")]
         #[test]
         fn migrator_orders_taxonomy_before_product_tags() {
             let names: Vec<String> = Migrator::migrations()
@@ -1894,26 +2359,32 @@ mod composition {
                     "m20260325_000004_create_channel_oauth_apps",
                     "m20260308_000001_create_oauth_apps",
                 ),
+                #[cfg(feature = "catalog-schema")]
                 (
                     "m20250130_000015_create_commerce_prices",
                     "m20250130_000014_create_commerce_variants",
                 ),
+                #[cfg(feature = "checkout-schema")]
                 (
                     "m20250130_000016_create_commerce_inventory",
                     "m20250130_000014_create_commerce_variants",
                 ),
+                #[cfg(feature = "checkout-schema")]
                 (
                     "m20250130_000017_create_commerce_collections",
                     "m20250130_000012_create_commerce_products",
                 ),
+                #[cfg(feature = "checkout-schema")]
                 (
                     "m20250130_000018_create_commerce_categories",
                     "m20250130_000012_create_commerce_products",
                 ),
+                #[cfg(feature = "blog-schema")]
                 (
                     "m20261029_000001_create_blog_schema",
                     "m20260329_000001_create_taxonomy_tables",
                 ),
+                #[cfg(feature = "forum-schema")]
                 (
                     "m20260329_000005_create_forum_topic_tags",
                     "m20260329_000001_create_taxonomy_tables",
@@ -1994,17 +2465,32 @@ mod composition {
                 .map(|migration| migration.name().to_string())
                 .collect();
 
-            assert!(
-                names.contains(&"m20261029_000001_create_blog_schema".to_string()),
-                "server migrator must include blog post tables"
+            for migration in [
+                "m20250130_000005_create_nodes",
+                "m20250130_000008_create_meta",
+                "m20250201_000001_alter_status_to_enums",
+            ] {
+                assert_eq!(
+                    names.iter().any(|name| name == migration),
+                    cfg!(feature = "content-schema"),
+                    "unexpected scope for {migration}"
+                );
+            }
+
+            assert_eq!(
+                names.iter().any(|name| name == "m20261029_000001_create_blog_schema"),
+                cfg!(feature = "blog-schema"),
+                "Blog tables must match the selected schema scope"
             );
-            assert!(
-                names.contains(&"m20260328_000001_create_pages_tables".to_string()),
-                "server migrator must include pages tables"
+            assert_eq!(
+                names.iter().any(|name| name == "m20260328_000001_create_pages_tables"),
+                cfg!(feature = "pages-schema"),
+                "Pages tables must match the selected schema scope"
             );
-            assert!(
-                names.contains(&"m20260328_000001_create_comments_tables".to_string()),
-                "server migrator must include comments tables"
+            assert_eq!(
+                names.iter().any(|name| name == "m20260328_000001_create_comments_tables"),
+                cfg!(feature = "comments-schema"),
+                "Comments tables must match the selected schema scope"
             );
         }
 
@@ -2019,9 +2505,10 @@ mod composition {
                 names.contains(&"m20260317_000001_create_flex_standalone_tables".to_string()),
                 "server migrator must include flex standalone tables migration"
             );
-            assert!(
-                names.contains(&"m20260316_000004_create_topic_field_definitions".to_string()),
-                "server migrator must include topic field definitions migration"
+            assert_eq!(
+                names.iter().any(|name| name == "m20260316_000004_create_topic_field_definitions"),
+                cfg!(feature = "forum-schema"),
+                "Topic field definitions must match the selected schema scope"
             );
             assert!(
                 names.contains(&"m20260405_000001_expand_locale_storage_columns".to_string()),
@@ -2057,7 +2544,7 @@ mod composition {
             let error = super::sort_migrations_by_dependencies(
                 &mut migrations,
                 &[MigrationDescriptor::new(
-                    "m20260329_000001_create_product_tags",
+                    "m20260308_000001_create_oauth_apps",
                     vec!["m20990101_000001_missing"],
                 )],
             )
@@ -2076,12 +2563,12 @@ mod composition {
                 &mut migrations,
                 &[
                     MigrationDescriptor::new(
-                        "m20260329_000001_create_product_tags",
-                        vec!["m20260329_000001_create_taxonomy_tables"],
+                        "m20260308_000001_create_oauth_apps",
+                        vec!["m20250101_000001_create_tenants"],
                     ),
                     MigrationDescriptor::new(
-                        "m20260329_000001_create_taxonomy_tables",
-                        vec!["m20260329_000001_create_product_tags"],
+                        "m20250101_000001_create_tenants",
+                        vec!["m20260308_000001_create_oauth_apps"],
                     ),
                 ],
             )
@@ -2119,5 +2606,5 @@ mod composition {
     }
 }
 
-#[cfg(feature = "composition")]
+#[cfg(feature = "composition-base")]
 pub use composition::*;

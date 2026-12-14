@@ -140,9 +140,12 @@ pub fn render_storefront_page_with_context(
 // 'none', unlike a style attribute on the wrapper. Authored CSS is scoped separately below.
 const LANDING_CONTAINMENT_CSS: &str = "section[data-rustok-page-builder-storefront],section[data-rustok-page-builder-inline-storefront]{isolation:isolate;contain:style layout}\n";
 
+const LANDING_CAPABILITY_CSS: &str =
+    "[data-fly-page-body] [data-fly-host-product-disabled]{display:none!important}";
+
 fn storefront_scoped_css(css: &str) -> String {
     format!(
-        "{LANDING_CONTAINMENT_CSS}{}",
+        "{LANDING_CONTAINMENT_CSS}{}\n{LANDING_CAPABILITY_CSS}",
         scope_landing_css(css, LANDING_SCOPE_SELECTOR)
     )
 }
@@ -155,7 +158,9 @@ fn storefront_csp_nonce() -> Option<String> {
 fn LandingBridgeFeedback() -> impl IntoView {
     let route = use_context::<UiRouteContext>().unwrap_or_default();
     let messages = core::landing_bridge_messages(route.locale.as_deref());
+    let catalog_href = route.module_route_base("products");
     view! {
+        <span data-fly-host-catalog-href=catalog_href hidden></span>
         <p data-fly-bridge-error="buyer_handoff_invalid" role="alert" hidden>{messages.buyer_handoff_error}</p>
         <p data-fly-bridge-error="cart_unavailable" role="alert" hidden>{messages.cart_unavailable}</p>
     }

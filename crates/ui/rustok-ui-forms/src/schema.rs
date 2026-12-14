@@ -9,6 +9,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::dirty::DirtyTracker;
 use crate::error::FieldError;
 use crate::field::{FieldDescriptor, FieldKind};
 use crate::validation::rules;
@@ -21,6 +22,34 @@ pub struct DynamicFormPayload {
     pub values: HashMap<String, String>,
     /// Ordered selected option values, keyed by multiple-select field name.
     pub selections: HashMap<String, Vec<String>>,
+}
+
+impl DynamicFormPayload {
+    /// Compare current scalar values and ordered selections with this initial snapshot.
+    ///
+    /// An absent selection and an empty selection are equivalent. Scalar absence remains
+    /// distinct from an explicitly supplied empty string. No field values are copied
+    /// into the resulting tracker, only changed field names.
+    pub fn dirty_fields(
+        &self,
+        values: &HashMap<String, String>,
+        selections: &HashMap<String, Vec<String>>,
+    ) -> DirtyTracker {
+        let mut dirty = DirtyTracker::new();
+        for name in self.values.keys().chain(values.keys()) {
+            if self.values.get(name) != values.get(name) {
+                dirty.mark(name.as_str());
+            }
+        }
+        for name in self.selections.keys().chain(selections.keys()) {
+            let before = self.selections.get(name).map(Vec::as_slice).unwrap_or_default();
+            let after = selections.get(name).map(Vec::as_slice).unwrap_or_default();
+            if before != after {
+                dirty.mark(name.as_str());
+            }
+        }
+        dirty
+    }
 }
 
 /// Declarative schema holding the collection of all fields in a form.
@@ -98,6 +127,28 @@ impl FormSchema {
     pub fn with_fields<I: IntoIterator<Item = FieldDescriptor>>(mut self, fields: I) -> Self {
         self.fields.extend(fields);
         self
+    }
+
+    /// Fill missing scalar values with schema defaults without overwriting caller data.
+    ///
+    /// Multiple selections remain typed and retain their supplied order. The returned
+    /// payload is the initial snapshot for a mounted dynamic form and its reset action.
+    pub fn initial_dynamic_payload(&self, mut payload: DynamicFormPayload) -> DynamicFormPayload {
+        for field in &self.fields {
+            if field.is_multiple_select() {
+                continue;
+            }
+            payload.values.entry(field.name.clone()).or_insert_with(|| {
+                field.default_value.clone().unwrap_or_else(|| {
+                    if matches!(field.kind, FieldKind::Checkbox | FieldKind::Switch) {
+                        "false".to_string()
+                    } else {
+                        String::new()
+                    }
+                })
+            });
+        }
+        payload
     }
 
     /// Find a field descriptor by name.
@@ -483,5 +534,60 @@ mod tests {
         let errors = schema.validate_json(&json);
         assert_eq!(errors.len(), 1);
         assert_eq!(errors[0].field, "email");
+    }
+}
+
+#[cfg(test)]
+mod initial_payload_tests {
+    use super::*;
+
+    #[test]
+    fn dirty_fields_reconcile_changes_and_reversions() {
+        let initial = DynamicFormPayload {
+            values: HashMap::from([("title".into(), "Saved".into()), ("empty".into(), "".into())]),
+            selections: HashMap::from([("tags".into(), vec!["a".into(), "b".into()])]),
+        };
+        let mut current = initial.clone();
+        current.values.insert("title".into(), "Edited".into());
+        current.selections.insert("tags".into(), vec!["b".into(), "a".into()]);
+        assert_eq!(
+            initial.dirty_fields(&current.values, &current.selections).dirty_fields(),
+            vec!["tags", "title"]
+        );
+
+        current.values.insert("title".into(), "Saved".into());
+        current.selections.insert("tags".into(), vec!["a".into(), "b".into()]);
+        current.selections.insert("unused".into(), Vec::new());
+        assert!(initial.dirty_fields(&current.values, &current.selections).is_empty());
+
+        current.values.remove("empty");
+        current.values.insert("new".into(), "".into());
+        current.selections.remove("tags");
+        assert_eq!(
+            initial.dirty_fields(&current.values, &current.selections).dirty_fields(),
+            vec!["empty", "new", "tags"]
+        );
+    }
+
+    #[test]
+    fn initial_payload_preserves_saved_scalars_and_ordered_selections() {
+        let schema = FormSchema::new("edit")
+            .with_field(FieldDescriptor::new("title", FieldKind::Text))
+            .with_field(FieldDescriptor::new("enabled", FieldKind::Checkbox))
+            .with_field(FieldDescriptor::new("notes", FieldKind::Textarea));
+        let initial = schema.initial_dynamic_payload(DynamicFormPayload {
+            values: HashMap::from([("title".into(), "Saved title".into())]),
+            selections: HashMap::from([("tags".into(), vec!["b".into(), "a".into()])]),
+        });
+        assert_eq!(initial.values["title"], "Saved title");
+        assert_eq!(initial.values["enabled"], "false");
+        assert_eq!(initial.values["notes"], "");
+        assert_eq!(initial.selections["tags"], vec!["b", "a"]);
+        let mut edited = initial.clone();
+        edited.values.insert("title".into(), "Changed".into());
+        edited.selections.clear();
+        assert_ne!(edited, initial);
+        assert_eq!(initial.values["title"], "Saved title");
+        assert_eq!(initial.selections["tags"], vec!["b", "a"]);
     }
 }

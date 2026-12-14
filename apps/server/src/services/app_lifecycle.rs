@@ -799,6 +799,15 @@ pub(crate) fn additional_runtime_worker_snapshots(
                 MarketplaceFinancialWorkerHandle::is_finished,
             ),
         },
+        RuntimeWorkerSnapshot {
+            name: "auth_recovery_email_recovery",
+            required: local && ctx.runtime_worker_required::<
+                crate::services::email::RecoveryEmailWorkerHandle,
+            >(),
+            finished: ctx.shared_map::<crate::services::email::RecoveryEmailWorkerHandle, _>(
+                crate::services::email::RecoveryEmailWorkerHandle::is_finished,
+            ),
+        },
         #[cfg(feature = "mod-product")]
         RuntimeWorkerSnapshot {
             name: "product_media_release",
@@ -854,7 +863,25 @@ where
 
 /// The caller owns the host worker startup reservation. The registration lock
 /// keeps the prepared consumer and relay from publishing after shutdown.
-async fn start_event_delivery_workers(ctx: &ServerRuntimeContext, stop: &StopHandle) -> Result<()> {
+/// Bind a domain acceptance handler to the same dispatcher and selected
+/// delivery-worker startup used by the host. No backend-specific test path.
+#[cfg(test)]
+pub(crate) async fn start_events_acceptance_delivery(
+    ctx: &ServerRuntimeContext,
+    handler: impl rustok_core::events::EventHandler,
+) -> Result<()> {
+    let runtime = ctx.shared_get::<std::sync::Arc<EventRuntime>>()
+        .ok_or_else(|| Error::Message("EventRuntime not initialized".into()))?;
+    let mut dispatcher = rustok_core::events::EventDispatcher::new(runtime.listener_bus.clone());
+    dispatcher.register(handler);
+    let running = dispatcher.start_with_contract_delivery()?;
+    ctx.shared_insert(
+        crate::services::module_event_dispatcher::ModuleEventDispatcherHandle::for_acceptance(running),
+    );
+    start_event_delivery_workers(ctx, &StopHandle::ensure(ctx)).await
+}
+
+pub(super) async fn start_event_delivery_workers(ctx: &ServerRuntimeContext, stop: &StopHandle) -> Result<()> {
     let runtime = ctx
         .shared_get::<std::sync::Arc<EventRuntime>>()
         .ok_or_else(|| Error::Message("EventRuntime not initialized".to_string()))?;
@@ -1657,6 +1684,17 @@ async fn drain_runtime_workers(
         }
     };
 
+    // The Core Auth recovery worker is started through the dispatcher gate.
+    let auth_recovery_email_drain = async {
+        if let Some(worker) =
+            crate::services::module_event_dispatcher::take_dispatcher_started_worker_for_shutdown::<
+                crate::services::email::RecoveryEmailWorkerHandle,
+            >(runtime_ctx)
+            && !await_module_worker_shutdown("Auth recovery email recovery", worker.into_task()).await
+        {
+            failures.record("Auth recovery email recovery");
+        }
+    };
     // Auth sends are request-spawned, not startup-owned. Their registry retains
     // task ownership after HTTP callers discard JoinHandles, and closes new
     // admission while allowing a bounded grace period for accepted sends.
@@ -2207,6 +2245,7 @@ async fn drain_runtime_workers(
         owner_receipt_retention_drain,
         auth_retention_drain,
         auth_email_drain,
+        auth_recovery_email_drain,
         installer_job_drain,
         reaper_drain,
         seo_drain,
@@ -2487,15 +2526,6 @@ fn drain_runtime_worker_tasks(
 /// Drain module-owned workers after broadcasting the shutdown signal. The
 /// timeout mirrors host worker drains; durable recovery state survives a
 /// process exit even if a provider or database call is still blocked.
-#[cfg(any(
-    test,
-    feature = "mod-order",
-    feature = "commerce-marketplace-financial",
-    feature = "mod-payment",
-    feature = "mod-product",
-    feature = "mod-notifications",
-    feature = "mod-forum"
-))]
 fn await_module_worker_shutdown(
     worker: &'static str,
     task: JoinHandle<()>,
@@ -2503,15 +2533,6 @@ fn await_module_worker_shutdown(
     await_module_worker_shutdown_with_timeout(worker, task, Duration::from_secs(5))
 }
 
-#[cfg(any(
-    test,
-    feature = "mod-order",
-    feature = "commerce-marketplace-financial",
-    feature = "mod-payment",
-    feature = "mod-product",
-    feature = "mod-notifications",
-    feature = "mod-forum"
-))]
 fn await_module_worker_shutdown_with_timeout(
     worker: &'static str,
     task: JoinHandle<()>,
@@ -2599,6 +2620,8 @@ fn auth_retention_removed_artifacts(
         || purge.invite_consumptions > 0
         || purge.invites > 0
         || purge.email_change_requests > 0
+        || purge.recovery_email_intents > 0
+        || purge.recovery_email_cancelled > 0
         || purge.oauth_tokens > 0
         || purge.oauth_authorization_codes > 0
 }
@@ -2634,6 +2657,8 @@ async fn auth_retention_loop(
                     invite_consumptions = purge.invite_consumptions,
                     invites = purge.invites,
                     email_change_requests = purge.email_change_requests,
+                    recovery_email_intents = purge.recovery_email_intents,
+                    recovery_email_cancelled = purge.recovery_email_cancelled,
                     oauth_tokens = purge.oauth_tokens,
                     oauth_authorization_codes = purge.oauth_authorization_codes,
                     "Purged expired auth artifacts past retention"
@@ -3316,6 +3341,23 @@ mod tests {
         assert!(snapshot().required);
     }
 
+    #[test]
+    fn elected_auth_recovery_email_worker_remains_required_without_binding_or_handle() {
+        use crate::services::email::RecoveryEmailWorkerHandle;
+        use crate::common::settings::RuntimeHostMode;
+        let mut settings = RustokSettings::default();
+        settings.runtime.host_mode = RuntimeHostMode::Full;
+        let ctx = ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), settings);
+        let snapshot = || super::additional_runtime_worker_snapshots(&ctx)
+            .into_iter()
+            .find(|worker| worker.name == "auth_recovery_email_recovery")
+            .unwrap();
+        assert!(!snapshot().required);
+        ctx.require_runtime_worker::<RecoveryEmailWorkerHandle>();
+        assert!(snapshot().required);
+        assert_eq!(snapshot().finished, None);
+    }
+
     #[tokio::test]
     async fn additional_workers_respect_host_modes_and_auth_retention_config() {
         use super::additional_runtime_worker_snapshots;
@@ -3348,6 +3390,7 @@ mod tests {
                         | "comments_schedule_audit_handoff"
                         | "paid_order_create_label"
                         | "marketplace_financial_recovery"
+                        | "auth_recovery_email_recovery"
                         | "event_forwarder"
                 );
                 let required = match worker.name {

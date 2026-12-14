@@ -676,7 +676,7 @@ this promotes the module or checkout to production-ready. Draft KV driver, reten
     - Search projection: a page locale without a landing of its own is served a fallback
       locale landing but is indexed with the page titles only, and it stays indexed even when
       no fallback locale of the tenant has a landing. Resolving that needs the tenant default
-      locale in `SearchProjectionSource`. Owner: `rustok-pages`, `rustok-core` (port).
+      locale in `SearchProjectionSource`. Owner: `rustok-pages`, `rustok-search-ports` (port).
     - The sitemap scan reads and verifies the bound landing artifact of every candidate, one
       owner read per page, to list its image. Add a batched owner read if sitemap generation
       time matters. Owner: `rustok-pages`.

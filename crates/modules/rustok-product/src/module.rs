@@ -85,6 +85,9 @@ impl RusToKModule for ProductModule {
                 ))
             },
         )?;
+        extensions.insert(rustok_search_ports::embedded::ProductSearchConsistencyPort(
+            std::sync::Arc::new(crate::search_consistency::SearchConsistencyReader),
+        ));
         extensions.insert(ProductRuntimeSelected);
         Ok(())
     }

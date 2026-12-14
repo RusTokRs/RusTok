@@ -223,6 +223,26 @@ fn batch(format: &str, pool: &str, currency: &str, unit_cost: &str) -> String {
 }
 
 #[tokio::test]
+async fn workspace_access_follows_stock_permissions_without_accounting() {
+    let matrix = Matrix::new(Database::connect("sqlite::memory:").await.unwrap(), false).await;
+    let path = "/api/digital-keys/workspace";
+    matrix
+        .get(Caller::Magento, path, StatusCode::FORBIDDEN)
+        .await;
+    for (caller, allowed) in [(Caller::ReadOnly, false), (Caller::MaskedOperator, true)] {
+        let access = matrix.get(caller, path, StatusCode::OK).await;
+        assert_eq!(
+            access,
+            json!({
+                "can_reveal":false, "can_receive":allowed, "can_decide":allowed, "can_post":false,
+                "can_read_journal":false, "can_read_fields":false, "can_create_fields":false,
+                "can_edit_fields":false
+            })
+        );
+    }
+}
+
+#[tokio::test]
 async fn downloaded_templates_can_be_imported_through_the_owner_route() {
     for (format, mime) in [
         ("csv", "text/csv; charset=utf-8"),

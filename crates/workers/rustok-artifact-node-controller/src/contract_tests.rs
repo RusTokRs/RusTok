@@ -45,7 +45,10 @@ fn controller_config_debug_redacts_database_url() {
         StaticModuleArtifactNodeAgentAuthenticator::new(vec![(fp, identity)]).unwrap();
 
     let config = ArtifactNodeControllerConfig {
-        database_url: "postgres://secret_admin:very_secret_pass@10.0.0.1:5432/rustok".to_string(),
+        database_url: Some(
+            "postgres://secret_admin:very_secret_pass@10.0.0.1:5432/rustok".to_string(),
+        ),
+        installer_identity: None,
         agent_authenticator: Some(authenticator),
         native_agent_authenticator: None,
     };

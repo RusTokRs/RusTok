@@ -76,7 +76,7 @@ Reviewed through `main@5c283707cef13da9a99c665e3cf1b3c2ebddba78`.
 | Blog manifest settings | `use_reactions` and `comments_mode` in `tenant_modules.settings` | Blog owns reaction/comment-surface intent; `rustok-modules` owns static lifecycle/persistence | Live runtime consumers; intent never implies provider availability |
 | Blog reaction selection | `use_reactions` plus Blog reaction-subject provider | Blog owns subject/presentation intent; Reactions owns state | Runtime intent gate is live; provider/effective availability remains separate from stored intent |
 | Blog comment selection | `comments_mode = disabled \| read_only \| open`, read through `SharedStaticModuleSettingsReader`; optional `CommentsThreadPort` | Blog owns public-surface intent; Comments owns comment state | Live: disabled hides the public surface, read-only serves approved comments but denies creates, and open enables normal public reads/writes |
-| Email generic settings | `platform_settings.email` | Generic server path while Email runtime reads bootstrap config | **Gap:** saved value is not authoritative; historical secret material may exist |
+| Email transport configuration | Deployment YAML/environment and `ServerRuntimeContext` | Host composition; Email owns transport | Read-only non-secret active projection through generic `email` reads; tenant writes rejected. Historical rows are scrubbed by a platform-owned migration; execution and rotation remain operator obligations. Deployment edits require restart. |
 | Nested manifest schema vocabulary | Owner validator supports `properties`/`items`; canonical `rustok-module.toml` declarations | Host manifest adapter | Resolved: `deny_unknown_fields` on `ModuleSettingSpec`, strict `snake_case` guardrails, and canonical `properties` migration |
 | Cross-module capability graph | `blog -> comments` lifecycle edge removed; `commerce -> fulfillment` remains tracked separately | Module composition | Blog comment access is optional at lifecycle/runtime composition; Blog consumes the neutral Comments/Profiles API contracts while hosts compose provider implementations |
 | Digital/physical fulfillment requirement | Product publishes a typed requirement; Cart/Order snapshot it; Commerce skips shipping/Fulfillment for digital lines and limits Fulfillment to physical plans | Product owns product kind; Cart/Order own immutable line snapshots; Fulfillment owns shipping execution | Implemented through Product/Cart/Order typed snapshots and checkout plan validation; remaining work is owner-port parity outside the typed checkout path |
@@ -402,8 +402,11 @@ Never localize schema keys, enum tokens, URLs, secret handles, or policy identif
 | Clear | Explicit command; empty string is not a magic preserve/delete instruction |
 | Export/event/log | Never include bytes; redact sensitive identifiers where necessary |
 
-Historical `platform_settings.email` secret material must be scrubbed and affected
-credentials rotated during cutover.
+The platform settings migration `m20261213_000900_scrub_legacy_email_settings`
+clears obsolete email JSON without restoring secrets on rollback. Stop legacy
+writers before applying it, rotate affected SMTP credentials, and protect
+historical backups, replicas and WAL. Applying this migration does not rotate
+credentials or physically erase retained copies.
 
 ## API and Admin contract
 
@@ -447,7 +450,7 @@ Owners must document:
 | --- | --- | --- |
 | P0 | Re-enable may validate retained settings against incomplete schema evidence | The lifecycle claim runs schema preflight and reports `SettingsMigrationRequired`, but the host still needs exact release-bound schema evidence when package manifests are absent |
 | P0 | Static N/N+1 schema evidence and an atomic rollout fence are absent | Resolve exact schemas through the owner and guard all writes atomically against static rollout transitions |
-| P0 | Generic email settings can diverge from runtime and historically hold secrets | Email-owned typed settings, secret handles, data scrub/rotation, `snake_case` cutover |
+| P0 | Historical generic email settings may hold secrets | Tenant writes and runtime divergence removed at source; scrub migration implemented, execution and credential rotation remain |
 | P0 | Platform settings event is published after save on a best-effort path | Resolved: Owner transaction and Events `publish_in_tx` in `SettingsService::update` |
 | P0 | Unknown manifest schema keywords are ignored; live SEO metadata uses unsupported nested-shape names | Resolved: `deny_unknown_fields` on `ModuleSettingSpec`, strict `snake_case` guardrails, SEO manifest migration, and negative tests |
 | P1 | `platform_settings.schema_version` is decorative | Resolved: Monotonically increment `schema_version` on every platform settings update in `SettingsService::update` |
@@ -530,3 +533,13 @@ A setting is complete only when all applicable cells are answered:
 - [`rustok-module.toml` contract](../modules/manifest.md)
 - [`rustok-modules` owner documentation](../../crates/modules/rustok-modules/docs/README.md)
 - [Module release and rollback plan](../modules/module-release-rollback-plan.md)
+
+### Auth recovery email deployment cutover
+
+`rustok.email.durable_auth_recovery_enabled` (default `false`) is a deployment
+restart-only selector, not a tenant policy. Environment override:
+`RUSTOK_EMAIL_DURABLE_AUTH_RECOVERY_ENABLED`. Use a consistent value across
+Auth-serving and recovery-worker hosts sharing a deployment. Registry-only
+hosts do not select the binding. Production activation requires the accepted
+[Auth recovery delivery ADR](../../DECISIONS/2026-12-13-auth-recovery-email-delivery.md)
+and the [Email acceptance procedure](../../crates/modules/rustok-email/docs/implementation-plan.md#deployment-cutover-rehearsal-and-acceptance-source-only).

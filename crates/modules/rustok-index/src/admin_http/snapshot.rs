@@ -1,23 +1,25 @@
 use std::collections::BTreeMap;
 
-use rustok_api::{HostRuntimeContext, TenantContext};
-use rustok_core::RusToKModule;
-use rustok_index::{
+use crate::{
     IndexSchema, IndexSchemaSourceCatalog, PostgresIndexQueryAdmissionCatalog, SchemaRef,
     SharedIndexQueryRuntime, SharedIndexReplayRuntime, SharedIndexSchemaRegistry,
     SharedIndexSourceRegistry,
 };
+use rustok_core::RusToKModule;
+use rustok_runtime::HostRuntimeContext;
 use sea_orm::{
     ConnectionTrait, DatabaseTransaction, DbBackend, DbErr, QueryResult, Statement,
     TransactionTrait,
 };
 use uuid::Uuid;
 
-use crate::model::*;
+use rustok_index_ports::admin_http::*;
+
+use super::IndexAdminTenant;
 
 pub(super) async fn read(
     host: &HostRuntimeContext,
-    tenant: TenantContext,
+    tenant: IndexAdminTenant,
     can_manage: bool,
 ) -> Result<IndexAdminBootstrap, DbErr> {
     let db = host.db_clone();
@@ -80,7 +82,7 @@ pub(super) async fn read(
         .await?.ok_or_else(invalid_snapshot)?.try_get("", "partitioned")?;
     transaction.commit().await?;
 
-    let module = rustok_index::IndexModule;
+    let module = crate::IndexModule;
     let replay_available = host.shared_get::<SharedIndexReplayRuntime>().is_some();
     Ok(IndexAdminBootstrap {
         tenant: IndexTenantSnapshot {
@@ -162,11 +164,11 @@ async fn schema_snapshot(
     for row in rows {
         let version: i32 = row.try_get("", "schema_version")?;
         let reference = SchemaRef {
-            module: rustok_index::ModuleName::new(row.try_get::<String>("", "module_name")?)
+            module: crate::ModuleName::new(row.try_get::<String>("", "module_name")?)
                 .map_err(|_| invalid_snapshot())?,
-            entity: rustok_index::EntityName::new(row.try_get::<String>("", "entity_name")?)
+            entity: crate::EntityName::new(row.try_get::<String>("", "entity_name")?)
                 .map_err(|_| invalid_snapshot())?,
-            version: rustok_index::SchemaVersion::new(
+            version: crate::SchemaVersion::new(
                 u32::try_from(version).map_err(|_| invalid_snapshot())?,
             ),
         };

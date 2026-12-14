@@ -70,6 +70,9 @@ impl CheckoutOrderStageError {
             Self::Boundary {
                 code, retryable, ..
             } => Some((code.as_str(), *retryable)),
+            Self::Inventory(CheckoutInventoryExecutionError::ChannelAdmission {
+                code, retryable,
+            }) => Some((code.as_str(), *retryable)),
             Self::Creation(error) => error.bounded_failure(),
             Self::Confirmation(error) => error.bounded_failure(),
             _ => None,

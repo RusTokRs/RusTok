@@ -108,6 +108,8 @@ pub trait ProductPricingPort: Send + Sync {
     ) -> Result<(), CommerceError>;
 
     /// Loads unscoped base prices for variants for admin or storefront catalog detail projections.
+    /// Return only requested variant IDs, with distinct nonnil price IDs and at most one base
+    /// row per SKU/currency. No base price for a requested SKU is a legitimate empty result.
     async fn load_catalog_base_prices_for_variants(
         &self,
         conn: PricingConnection<'_>,
@@ -120,7 +122,8 @@ pub trait ProductPricingPort: Send + Sync {
     /// each SKU and currency, unscoped rows are the only fallback. The minimum
     /// is selected across those eligible SKU prices, with stable SKU/price ID
     /// ordering for ties. Without a requested currency, a price is returned
-    /// only if the eligible rows use one currency.
+    /// only if the eligible rows use one currency. Return only mapped Product identities
+    /// and honor an explicit requested currency; an absent summary is legitimate.
     async fn load_storefront_list_prices(
         &self,
         conn: PricingConnection<'_>,

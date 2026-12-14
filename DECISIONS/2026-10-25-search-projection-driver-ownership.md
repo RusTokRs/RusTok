@@ -18,7 +18,7 @@ rebuilds the whole tenant".
 
 The capability it implemented is not Forum-specific: every projecting module
 (Blog, Pages, Docs, Forum, and the integration modules) publishes documents
-through the same `SearchProjectionSource` trait from `rustok-core`, and every one
+through the same `SearchProjectionSource` trait (then in `rustok-core`), and every one
 of them needs the same transactional scope replacement. Keeping one module's copy
 made the other sources second-class, forced Search to know a module name, and
 made a second writer for any new module the only way to add one.

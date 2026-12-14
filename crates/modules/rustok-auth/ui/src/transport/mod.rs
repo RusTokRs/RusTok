@@ -5,7 +5,7 @@ mod cookie_adapter;
 mod graphql_adapter;
 mod native_server_adapter;
 #[cfg(feature = "ssr")]
-pub(crate) use native_server_adapter::cookie_request_is_secure;
+pub(crate) use native_server_adapter::{cookie_request_is_secure, revoke_cookie_session};
 
 use rustok_ui_transport::UiTransportPath;
 use serde::{Deserialize, Serialize};
@@ -189,7 +189,7 @@ fn get_graphql_url() -> String {
     format!("{}/api/graphql", get_api_url())
 }
 
-fn now_unix_secs() -> i64 {
+pub(crate) fn now_unix_secs() -> i64 {
     #[cfg(target_arch = "wasm32")]
     {
         (js_sys::Date::now() / 1000.0) as i64

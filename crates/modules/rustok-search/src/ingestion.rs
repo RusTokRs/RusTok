@@ -19,7 +19,7 @@ use tracing::Instrument;
 use crate::SearchProjectionSource;
 use crate::forum_inbox::{ForumProjectionInbox, ForumProjectionScope};
 use crate::projection_driver::SearchProjectionDriver;
-use crate::projector::SearchProjector;
+use crate::projector::{SearchNativeProjectionScopes, SearchProjector};
 
 const FORUM_INBOX_EVENT_BATCH: usize = 64;
 const FORUM_INBOX_OPPORTUNISTIC_BATCH: usize = 8;
@@ -75,6 +75,15 @@ impl SearchIngestionHandler {
             docs_driver: build_projection_driver(&db, docs_source),
             additional_drivers: BTreeMap::new(),
         }
+    }
+
+    pub(crate) fn with_native_scopes(
+        mut self,
+        db: &DatabaseConnection,
+        scopes: SearchNativeProjectionScopes,
+    ) -> Self {
+        self.projector = SearchProjector::with_native_scopes(db.clone(), scopes);
+        self
     }
 
     pub(crate) fn with_additional_projection_sources(

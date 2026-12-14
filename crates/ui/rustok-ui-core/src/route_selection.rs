@@ -40,6 +40,19 @@ pub enum AdminQueryKey {
     Page,
     PerPage,
     Query,
+    EntityTypes,
+    SourceModules,
+    Statuses,
+    CategoryIds,
+    AttributeCode,
+    AttributeValues,
+    AttributeMin,
+    AttributeMax,
+    SortAttributeCode,
+    RankingProfile,
+    PresetKey,
+    SortDesc,
+    RunPreview,
 }
 
 impl AdminQueryKey {
@@ -81,6 +94,19 @@ impl AdminQueryKey {
             Self::Page => "page",
             Self::PerPage => "per_page",
             Self::Query => "q",
+            Self::EntityTypes => "entity_types",
+            Self::SourceModules => "source_modules",
+            Self::Statuses => "statuses",
+            Self::CategoryIds => "category_ids",
+            Self::AttributeCode => "attribute_code",
+            Self::AttributeValues => "attribute_values",
+            Self::AttributeMin => "attribute_min",
+            Self::AttributeMax => "attribute_max",
+            Self::SortAttributeCode => "sort_attribute_code",
+            Self::RankingProfile => "ranking_profile",
+            Self::PresetKey => "preset",
+            Self::SortDesc => "sort_desc",
+            Self::RunPreview => "run_preview",
         }
     }
 
@@ -122,6 +148,19 @@ impl AdminQueryKey {
             "page" => Some(Self::Page),
             "per_page" => Some(Self::PerPage),
             "q" => Some(Self::Query),
+            "entity_types" => Some(Self::EntityTypes),
+            "source_modules" => Some(Self::SourceModules),
+            "statuses" => Some(Self::Statuses),
+            "category_ids" => Some(Self::CategoryIds),
+            "attribute_code" => Some(Self::AttributeCode),
+            "attribute_values" => Some(Self::AttributeValues),
+            "attribute_min" => Some(Self::AttributeMin),
+            "attribute_max" => Some(Self::AttributeMax),
+            "sort_attribute_code" => Some(Self::SortAttributeCode),
+            "ranking_profile" => Some(Self::RankingProfile),
+            "preset" => Some(Self::PresetKey),
+            "sort_desc" => Some(Self::SortDesc),
+            "run_preview" => Some(Self::RunPreview),
             _ => None,
         }
     }
@@ -226,7 +265,25 @@ const SEO_ROUTE_KEYS: &[AdminQueryKey] = &[
     AdminQueryKey::Locale,
     AdminQueryKey::Tab,
 ];
-const SEARCH_ROUTE_KEYS: &[AdminQueryKey] = &[AdminQueryKey::Query, AdminQueryKey::Page];
+/// The Search owner consumes these typed URL fields in both admin profiles.
+pub const SEARCH_ROUTE_KEYS: &[AdminQueryKey] = &[
+    AdminQueryKey::Query,
+    AdminQueryKey::ChannelId,
+    AdminQueryKey::EntityTypes,
+    AdminQueryKey::SourceModules,
+    AdminQueryKey::Statuses,
+    AdminQueryKey::CategoryIds,
+    AdminQueryKey::AttributeCode,
+    AdminQueryKey::AttributeValues,
+    AdminQueryKey::AttributeMin,
+    AdminQueryKey::AttributeMax,
+    AdminQueryKey::SortAttributeCode,
+    AdminQueryKey::RankingProfile,
+    AdminQueryKey::PresetKey,
+    AdminQueryKey::SortDesc,
+    AdminQueryKey::RunPreview,
+    AdminQueryKey::Page,
+];
 
 const RBAC_ROUTE_KEYS: &[AdminQueryKey] = &[AdminQueryKey::HistoryUserId];
 
@@ -390,6 +447,27 @@ mod tests {
             .iter()
             .map(|(key, value)| (key.to_string(), value.to_string()))
             .collect()
+    }
+
+    #[test]
+    fn search_preview_retains_typed_filters_and_excludes_foreign_selection() {
+        let source = query(&[
+            ("q", " boots "), ("channel_id", "channel"), ("category_ids", "one,two"),
+            ("attribute_code", "size"), ("attribute_min", "1"),
+            ("ranking_profile", "catalog"), ("preset", "winter"),
+            ("sort_desc", "true"), ("run_preview", "1"), ("order_id", "foreign"),
+        ]);
+        let selected = sanitize_admin_route_query(Some("search"), Some("playground"), &source);
+        assert_eq!(selected.get("q").map(String::as_str), Some("boots"));
+        assert_eq!(selected.len(), source.len() - 1);
+        assert!(!selected.contains_key("order_id"));
+        for key in super::SEARCH_ROUTE_KEYS {
+            assert_eq!(AdminQueryKey::parse(key.as_str()), Some(*key));
+        }
+        let other = sanitize_admin_route_query(Some("product"), None, &selected);
+        assert!(!other.contains_key("run_preview"));
+        assert!(!other.contains_key("category_ids"));
+        assert!(!other.contains_key("preset"));
     }
 
     #[test]

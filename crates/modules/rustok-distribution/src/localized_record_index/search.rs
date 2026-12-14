@@ -11,9 +11,11 @@ use rustok_api::{
     },
 };
 use rustok_core::{Error, ModuleRuntimeExtensions, Result};
-use rustok_search::projection_source::{
-    MAX_SEARCH_PROJECTION_PAGE_SIZE, SearchProjectionDocument, SearchProjectionPage,
+use rustok_search_ports::embedded::{
     SearchProjectionSource, SearchProjectionSourceFactory, register_search_projection_source,
+};
+use rustok_search_ports::{
+    MAX_SEARCH_PROJECTION_PAGE_SIZE, SearchProjectionDocument, SearchProjectionPage,
 };
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;

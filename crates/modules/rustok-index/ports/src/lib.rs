@@ -3,6 +3,7 @@
 //! Domain owners publish typed schema and records and implement bounded replay reads.
 //! The trusted Index host owns registration, authorization, query execution and storage.
 
+pub mod admin_http;
 mod error;
 mod identifiers;
 mod mutation;
