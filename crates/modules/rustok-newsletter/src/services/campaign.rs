@@ -1,8 +1,8 @@
 use crate::model::{CampaignStatus, NewsletterApiError};
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait, ModelTrait,
-    QueryFilter, QueryOrder, QuerySelect,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, DbErr, EntityTrait,
+    QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
 };
 use tracing::instrument;
 use uuid::Uuid;
@@ -104,6 +104,7 @@ impl CampaignService {
         }
 
         let now = Utc::now();
+        let expected_status = campaign.status.clone();
         let mut active_model: campaign::ActiveModel = campaign.into();
 
         if let Some(title) = input.title {
@@ -152,8 +153,8 @@ impl CampaignService {
         }
 
         active_model.updated_at = Set(now.into());
-        let result = active_model.update(&self.db).await?;
-        self.to_response(result)
+        self.save_in_status(tenant_id, expected_status, active_model)
+            .await
     }
 
     /// Schedule a draft campaign for delivery.
@@ -187,12 +188,13 @@ impl CampaignService {
         }
 
         let now = Utc::now();
+        let expected_status = campaign.status.clone();
         let mut active_model: campaign::ActiveModel = campaign.into();
         active_model.status = Set("scheduled".to_string());
         active_model.scheduled_at = Set(Some(input.scheduled_at.into()));
         active_model.updated_at = Set(now.into());
-        let result = active_model.update(&self.db).await?;
-        self.to_response(result)
+        self.save_in_status(tenant_id, expected_status, active_model)
+            .await
     }
 
     /// Cancel a draft or scheduled campaign.
@@ -219,11 +221,12 @@ impl CampaignService {
         }
 
         let now = Utc::now();
+        let expected_status = campaign.status.clone();
         let mut active_model: campaign::ActiveModel = campaign.into();
         active_model.status = Set("cancelled".to_string());
         active_model.updated_at = Set(now.into());
-        let result = active_model.update(&self.db).await?;
-        self.to_response(result)
+        self.save_in_status(tenant_id, expected_status, active_model)
+            .await
     }
 
     /// List campaigns with pagination and filtering.
@@ -302,17 +305,58 @@ impl CampaignService {
         let campaign = self.find_campaign(tenant_id, campaign_id).await?;
         let status = parse_status(&campaign.status)?;
 
-        if !CampaignLifecycle::is_terminal(status) && status != CampaignStatus::Draft {
+        if !matches!(status, CampaignStatus::Draft | CampaignStatus::Cancelled) {
             return Err(NewsletterError::validation(
                 "Only draft or cancelled campaigns can be deleted",
             ));
         }
 
-        campaign.delete(&self.db).await?;
-        Ok(())
+        self.delete_in_status(tenant_id, campaign_id, campaign.status)
+            .await
     }
 
     // --- private helpers ---
+
+    // Keep status admission in the write predicate. PostgreSQL returns the
+    // updated row directly; the transaction also protects SQLite's readback.
+    async fn save_in_status(
+        &self,
+        tenant_id: Uuid,
+        expected_status: String,
+        active_model: campaign::ActiveModel,
+    ) -> NewsletterResult<CampaignResponse> {
+        let transaction = self.db.begin().await?;
+        let updated = Campaign::update(active_model)
+            .validate()?
+            .filter(campaign::Column::TenantId.eq(tenant_id))
+            .filter(campaign::Column::Status.eq(expected_status))
+            .exec(&transaction)
+            .await
+            .map_err(|error| match error {
+                DbErr::RecordNotUpdated => campaign_state_changed(),
+                other => NewsletterError::from(other),
+            })?;
+        let response = self.to_response(updated)?;
+        transaction.commit().await?;
+        Ok(response)
+    }
+
+    async fn delete_in_status(
+        &self,
+        tenant_id: Uuid,
+        campaign_id: Uuid,
+        expected_status: String,
+    ) -> NewsletterResult<()> {
+        let result = Campaign::delete_by_id(campaign_id)
+            .filter(campaign::Column::TenantId.eq(tenant_id))
+            .filter(campaign::Column::Status.eq(expected_status))
+            .exec(&self.db)
+            .await?;
+        if result.rows_affected != 1 {
+            return Err(campaign_state_changed());
+        }
+        Ok(())
+    }
 
     async fn find_campaign(
         &self,
@@ -359,6 +403,10 @@ impl CampaignService {
     }
 }
 
+fn campaign_state_changed() -> NewsletterError {
+    NewsletterError::conflict("Campaign changed before the operation could be applied; reload it")
+}
+
 fn parse_status(value: &str) -> NewsletterResult<CampaignStatus> {
     value
         .parse()
@@ -385,4 +433,134 @@ fn validate_campaign_input(title: &str, subject: &str) -> NewsletterResult<()> {
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sea_orm::{Database, DatabaseConnection};
+    use sea_orm_migration::{MigrationTrait, SchemaManager};
+
+    async fn campaign_lifecycle_fixture(db: DatabaseConnection) {
+        crate::migrations::CreateNewsletterTables
+            .up(&SchemaManager::new(&db))
+            .await
+            .unwrap();
+        let service = CampaignService::new(db.clone());
+        let tenant = Uuid::new_v4();
+        let draft = service
+            .create(
+                tenant,
+                CreateCampaignInput {
+                    title: "Original".into(),
+                    subject: "Subject".into(),
+                    preheader: None,
+                    content_sources: vec![],
+                    segment_id: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        let stale_draft = service.find_campaign(tenant, draft.id).await.unwrap();
+        let scheduled_at = Utc::now() + chrono::Duration::hours(1);
+        let scheduled = service
+            .schedule(tenant, draft.id, ScheduleCampaignInput { scheduled_at })
+            .await
+            .unwrap();
+        assert_eq!(scheduled.status, CampaignStatus::Scheduled);
+
+        let mut stale_edit: campaign::ActiveModel = stale_draft.clone().into();
+        stale_edit.title = Set("Stale edit".into());
+        assert!(matches!(
+            service
+                .save_in_status(tenant, stale_draft.status.clone(), stale_edit)
+                .await,
+            Err(NewsletterError::Conflict(_))
+        ));
+        assert!(matches!(
+            service
+                .delete_in_status(tenant, draft.id, stale_draft.status.clone())
+                .await,
+            Err(NewsletterError::Conflict(_))
+        ));
+
+        let current = service.find_campaign(tenant, draft.id).await.unwrap();
+        let mut wrong_tenant: campaign::ActiveModel = current.clone().into();
+        wrong_tenant.title = Set("Foreign write".into());
+        assert!(matches!(
+            service
+                .save_in_status(Uuid::new_v4(), current.status.clone(), wrong_tenant)
+                .await,
+            Err(NewsletterError::Conflict(_))
+        ));
+        assert!(matches!(
+            service
+                .delete_in_status(Uuid::new_v4(), draft.id, current.status)
+                .await,
+            Err(NewsletterError::Conflict(_))
+        ));
+        assert_eq!(
+            service.get(tenant, draft.id).await.unwrap().title,
+            "Original"
+        );
+
+        service.cancel(tenant, draft.id).await.unwrap();
+        let mut stale_schedule: campaign::ActiveModel = stale_draft.clone().into();
+        stale_schedule.status = Set("scheduled".into());
+        assert!(matches!(
+            service
+                .save_in_status(tenant, stale_draft.status, stale_schedule)
+                .await,
+            Err(NewsletterError::Conflict(_))
+        ));
+        assert_eq!(
+            service.get(tenant, draft.id).await.unwrap().status,
+            CampaignStatus::Cancelled
+        );
+        service.delete(tenant, draft.id).await.unwrap();
+        assert!(matches!(
+            service.get(tenant, draft.id).await,
+            Err(NewsletterError::NotFound(_))
+        ));
+
+        let sent = service
+            .create(
+                tenant,
+                CreateCampaignInput {
+                    title: "Sent history".into(),
+                    subject: "Subject".into(),
+                    preheader: None,
+                    content_sources: vec![],
+                    segment_id: None,
+                },
+            )
+            .await
+            .unwrap();
+        let row = service.find_campaign(tenant, sent.id).await.unwrap();
+        let mut model: campaign::ActiveModel = row.into();
+        model.status = Set("sent".into());
+        model.update(&db).await.unwrap();
+        assert!(matches!(
+            service.delete(tenant, sent.id).await,
+            Err(NewsletterError::Validation(_))
+        ));
+        assert_eq!(
+            service.get(tenant, sent.id).await.unwrap().status,
+            CampaignStatus::Sent
+        );
+    }
+
+    #[tokio::test]
+    async fn stale_campaign_writes_are_rejected_on_sqlite() {
+        campaign_lifecycle_fixture(Database::connect("sqlite::memory:").await.unwrap()).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a fresh disposable PostgreSQL database"]
+    async fn stale_campaign_writes_are_rejected_on_postgres() {
+        let url = std::env::var("NEWSLETTER_TEST_DATABASE_URL")
+            .expect("set NEWSLETTER_TEST_DATABASE_URL to a fresh disposable database");
+        campaign_lifecycle_fixture(Database::connect(url).await.unwrap()).await;
+    }
 }

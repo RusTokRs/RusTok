@@ -40,6 +40,9 @@
 
 ### Domain Invariants
 - Campaign lifecycle transitions: Only `Draft` is editable; `Draft` -> `Scheduled` -> `Sending` -> `Sent`; `Draft`/`Scheduled` -> `Cancelled`. `Sent` and `Cancelled` are terminal.
+- Campaign updates, schedule/cancel transitions and deletions check the observed
+  status and tenant at write time. A stale transition returns a conflict instead
+  of writing over the newer state. Only draft and cancelled campaigns can be deleted.
 - Subscriber lifecycle transitions: `Pending` -> `Active` -> `Unsubscribed` / `Suppressed`. Same state is not a valid transition.
 - Tenant isolation: All subscriber, list, campaign, and dispatch records are strictly partitioned by `tenant_id`.
 - Email format & uniqueness: Emails must be valid format and unique per tenant. Duplicate active subscriptions return conflict / idempotent existing ID.
