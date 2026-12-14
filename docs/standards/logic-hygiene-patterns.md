@@ -5001,8 +5001,15 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-UNNECESSARY-TASK-SPAWN: detects a qualified Tokio spawn call immediately awaited; panic, cancellation, task-local state and scheduling semantics must be reviewed before removing the task.
 - P-RUST-UNBOUNDED-TASK-FANOUT: detects a qualified Tokio spawn result pushed directly into a collection inside a loop. It does not prove missing admission, unbounded input or actual concurrency; bounded workloads may match.
 
-Async mutex guard lifetimes, general generic abstraction cost, Deref intent and
-error type erasure across owner boundaries remain owner-review topics.
+- P-RUST-ASYNC-MUTEX-OVERUSE: detects a single tail expression inspecting len/is_empty directly on lock().await of an explicitly typed Tokio Mutex parameter, or the corresponding immediate qualified Tokio Mutex::lock UFCS expression in an async body. It does not resolve aliases, other callers, lock contention, or general guard lifetimes.
+- P-RUST-BOOLEAN-PARAMETER-TRAP: detects adjacent literal boolean arguments at a direct path or method call. It does not prove an API is confusing or resolve argument semantics.
+- P-RUST-STRINGLY-TYPED-API: detects private Rust free functions whose single tail match dispatches an immutable borrowed str parameter over at least three distinct string literals and a wildcard, without guards. Parsing and protocol boundaries may legitimately match.
+- P-RUST-ERROR-TYPE-ERASURE: detects map_err with a single untyped closure binding immediately converted through its argument-free to_string method. It does not resolve the receiver or determine whether presentation-boundary conversion is appropriate.
+- P-RUST-ALLOCATING-TELEMETRY-HOTPATH: detects qualified log/tracing level macros in repeated loop regions with a literal format string and a direct nested format! argument. Structured macro fields, aliases, event enablement and actual hotness are outside this detector.
+
+General async mutex guard lifetimes, generic abstraction cost, Deref intent,
+Default domain invariants, dynamic dispatch hotness, CPU-bound workload cost,
+and error type erasure across owner boundaries remain owner-review topics.
 
 The catalog patterns concerning cache-line false sharing, actual struct padding,
 zero-copy retention, generic code bloat, and workload-dependent allocation

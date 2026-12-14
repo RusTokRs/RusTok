@@ -52,6 +52,119 @@ impl RustPatternVisitor<'_> {
         });
     }
 
+    fn check_boolean_arguments(&mut self, args: &Punctuated<Expr, Token![,]>) {
+        let mut previous = false;
+        for argument in args {
+            let boolean = matches!(strip_parens(argument), Expr::Lit(value) if matches!(&value.lit, Lit::Bool(_)));
+            if previous && boolean {
+                self.add(
+                    argument.span().start().line,
+                    RUST_BOOLEAN_PARAMETER_TRAP,
+                    "Adjacent Positional Boolean Literals",
+                    Severity::Medium,
+                    "Adjacent boolean literals at a call site hide the meaning of multiple operation modes.",
+                    "Review the API contract; use named options or domain enums when the flags express independent choices or mutually exclusive modes. Keep obvious predicates when the call is already clear.",
+                );
+                return;
+            }
+            previous = boolean;
+        }
+    }
+
+    fn check_async_mutex(&mut self, signature: &Signature, block: &syn::Block) {
+        if signature.asyncness.is_none() {
+            return;
+        }
+        let Some(inspection) = tail_inspection(block) else {
+            return;
+        };
+        let Expr::Await(awaited) = strip_parens(&inspection.receiver) else {
+            return;
+        };
+        let Expr::MethodCall(lock) = strip_parens(&awaited.base) else {
+            return;
+        };
+        if lock.method != "lock" || !lock.args.is_empty() || lock.turbofish.is_some() {
+            return;
+        }
+        let Expr::Path(receiver) = strip_parens(&lock.receiver) else {
+            return;
+        };
+        if receiver.qself.is_some() {
+            return;
+        }
+        let typed_mutex = signature.inputs.iter().any(|argument| {
+            let FnArg::Typed(argument) = argument else {
+                return false;
+            };
+            let Some(binding) = plain_binding(&argument.pat) else {
+                return false;
+            };
+            receiver.path.is_ident(binding) && tokio_mutex_type(&argument.ty)
+        });
+        if typed_mutex {
+            self.report_short_async_lock(inspection.span().start().line);
+        }
+    }
+
+    fn report_short_async_lock(&mut self, line: usize) {
+        self.add(
+            line,
+            RUST_ASYNC_MUTEX_OVERUSE,
+            "Async Mutex Used for Immediate Scalar Inspection",
+            Severity::Medium,
+            "An explicitly spelled Tokio Mutex guard is acquired and immediately inspected with len or is_empty. No suspension is visible between acquisition and this inspection; other lock users and contention are unknown.",
+            "Review whether a short synchronous critical section is appropriate for the entire shared resource. Preserve async locking when another user needs to await while holding a guard, or contention makes blocking unsuitable.",
+        );
+    }
+
+    fn check_string_dispatch(&mut self, signature: &Signature, block: &syn::Block) {
+        let [syn::Stmt::Expr(Expr::Match(dispatch), None)] = block.stmts.as_slice() else {
+            return;
+        };
+        let Expr::Path(receiver) = strip_parens(&dispatch.expr) else {
+            return;
+        };
+        if receiver.qself.is_some() || !signature.inputs.iter().any(|argument| {
+            let FnArg::Typed(argument) = argument else {
+                return false;
+            };
+            let Some(binding) = plain_binding(&argument.pat) else {
+                return false;
+            };
+            receiver.path.is_ident(binding) && borrowed_str(&argument.ty)
+        }) {
+            return;
+        }
+        let mut alternatives = BTreeSet::new();
+        let mut fallback = false;
+        for arm in &dispatch.arms {
+            if arm.guard.is_some() || !arm.attrs.is_empty() {
+                return;
+            }
+            match &arm.pat {
+                syn::Pat::Lit(value) => {
+                    let Lit::Str(value) = &value.lit else {
+                        return;
+                    };
+                    alternatives.insert(value.value());
+                }
+                syn::Pat::Wild(_) => fallback = true,
+                _ => return,
+            }
+        }
+        if fallback && alternatives.len() >= 3 {
+            self.add(
+                dispatch.span().start().line,
+                RUST_STRINGLY_TYPED_API,
+                "String Parameter Dispatches Finite Alternatives",
+                Severity::Medium,
+                "A private function dispatches a borrowed string parameter across at least three literal alternatives and a wildcard. This may encode a finite domain or operation mode as unvalidated text.",
+                "Consider an enum or validated newtype for a genuine closed domain. Keep string matching at parsing, protocol, command, and external input boundaries.",
+            );
+        }
+    }
+
     fn check_borrowed_conversion(&mut self, call: &ExprMethodCall) {
         if !call.args.is_empty() {
             return;
@@ -261,6 +374,10 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         let async_context = self.async_context;
         self.loop_depth = 0;
         self.async_context = item.sig.asyncness.is_some();
+        self.check_async_mutex(&item.sig, &item.block);
+        if matches!(&item.vis, syn::Visibility::Inherited) && item.sig.abi.is_none() {
+            self.check_string_dispatch(&item.sig, &item.block);
+        }
         if matches!(&item.vis, syn::Visibility::Inherited)
             && item.sig.abi.is_none()
             && item.sig.asyncness.is_none()
@@ -302,6 +419,7 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         let async_context = self.async_context;
         self.loop_depth = 0;
         self.async_context = item.sig.asyncness.is_some();
+        self.check_async_mutex(&item.sig, &item.block);
         visit::visit_impl_item_fn(self, item);
         self.loop_depth = loop_depth;
         self.async_context = async_context;
@@ -519,6 +637,9 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         let async_context = self.async_context;
         self.loop_depth = 0;
         self.async_context = item.sig.asyncness.is_some();
+        if let Some(block) = &item.default {
+            self.check_async_mutex(&item.sig, block);
+        }
         visit::visit_trait_item_fn(self, item);
         self.loop_depth = loop_depth;
         self.async_context = async_context;
@@ -550,6 +671,28 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
 
     fn visit_expr_method_call(&mut self, item: &'ast ExprMethodCall) {
         let method = item.method.to_string();
+        self.check_boolean_arguments(&item.args);
+        if method == "map_err" && item.args.len() == 1
+            && item.args.first().is_some_and(stringifying_error)
+        {
+            self.add(
+                item.span().start().line,
+                RUST_ERROR_TYPE_ERASURE,
+                "Error Mapped Directly to String",
+                Severity::Medium,
+                "map_err converts its error directly to text. For a Result this discards the structured error value and its source chain; the owning boundary is not resolved.",
+                "Preserve the typed error or attach context with an error type that retains the source. Convert to text at a deliberate presentation or protocol boundary.",
+            );
+        }
+        if self.async_context && scalar_inspection(item)
+            && let Expr::Await(awaited) = strip_parens(&item.receiver)
+            && let Expr::Call(lock) = strip_parens(&awaited.base)
+            && matches!(lock.func.as_ref(), Expr::Path(function) if function.qself.is_none()
+                && path_matches(&function.path, &["tokio::sync::Mutex::lock"]))
+            && lock.args.len() == 1
+        {
+            self.report_short_async_lock(item.span().start().line);
+        }
         if self.loop_depth > 0
             && method == "push"
             && item.args.len() == 1
@@ -571,7 +714,7 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
             self.report_reference_counting(item.receiver.span().start().line, owner);
         }
         if let Expr::MethodCall(inner) = strip_parens(&item.receiver) {
-            if is_read_only_borrow_method(&method) {
+            if item.args.is_empty() && item.turbofish.is_none() && is_read_only_borrow_method(&method) {
                 self.check_borrowed_conversion(inner);
             }
             if item.args.is_empty()
@@ -666,6 +809,9 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     }
 
     fn visit_expr_call(&mut self, item: &'ast ExprCall) {
+        if matches!(strip_parens(&item.func), Expr::Path(_)) {
+            self.check_boolean_arguments(&item.args);
+        }
         if let Expr::Path(function) = item.func.as_ref() {
             let path = &function.path;
             if self.async_context && function.qself.is_none() && is_executor_block_on(path) {
@@ -882,6 +1028,29 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         visit::visit_type_path(self, item);
     }
 
+    fn visit_macro(&mut self, item: &'ast syn::Macro) {
+        if self.loop_depth > 0
+            && path_matches(&item.path, &[
+                "tracing::trace", "tracing::debug", "tracing::info", "tracing::warn", "tracing::error",
+                "log::trace", "log::debug", "log::info", "log::warn", "log::error",
+            ])
+            && let Ok(args) = item.parse_body_with(Punctuated::<Expr, Token![,]>::parse_terminated)
+            && matches!(args.first(), Some(Expr::Lit(value)) if matches!(&value.lit, Lit::Str(_)))
+            && args.iter().skip(1).any(|arg| matches!(strip_parens(arg), Expr::Macro(value)
+                if path_matches(&value.mac.path, &["format", "std::format", "alloc::format"])))
+        {
+            self.add(
+                item.span().start().line,
+                RUST_ALLOCATING_TELEMETRY_HOTPATH,
+                "Temporary Formatted String in Loop Telemetry",
+                Severity::Medium,
+                "A qualified log or tracing macro in a repeated loop region receives a nested format! argument. Formatting may allocate a temporary String whenever the event is enabled and evaluated.",
+                "Prefer direct formatting arguments, structured fields, or lazy format_args! when equivalent. Measure event frequency and preserve required audit and error context.",
+            );
+        }
+        visit::visit_macro(self, item);
+    }
+
     fn visit_expr_unsafe(&mut self, item: &'ast syn::ExprUnsafe) {
         let line = item.span().start().line;
         if !self.has_nearby_safety_comment(line) {
@@ -896,6 +1065,55 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         }
         visit::visit_expr_unsafe(self, item);
     }
+}
+
+fn scalar_inspection(call: &ExprMethodCall) -> bool {
+    call.args.is_empty()
+        && call.turbofish.is_none()
+        && matches!(call.method.to_string().as_str(), "len" | "is_empty")
+}
+
+fn tail_inspection(block: &syn::Block) -> Option<&ExprMethodCall> {
+    let [syn::Stmt::Expr(expression, None)] = block.stmts.as_slice() else {
+        return None;
+    };
+    let Expr::MethodCall(call) = strip_parens(expression) else {
+        return None;
+    };
+    scalar_inspection(call).then_some(call)
+}
+
+fn tokio_mutex_type(ty: &Type) -> bool {
+    let ty = match ty {
+        Type::Reference(reference) => reference.elem.as_ref(),
+        _ => ty,
+    };
+    matches!(ty, Type::Path(path) if path.qself.is_none()
+        && path_matches(&path.path, &["tokio::sync::Mutex"]))
+}
+
+fn borrowed_str(ty: &Type) -> bool {
+    matches!(ty, Type::Reference(reference) if reference.mutability.is_none()
+        && matches!(reference.elem.as_ref(), Type::Path(path)
+            if path.qself.is_none() && path.path.is_ident("str")))
+}
+
+fn stringifying_error(expr: &Expr) -> bool {
+    let Expr::Closure(closure) = strip_parens(expr) else {
+        return false;
+    };
+    if closure.inputs.len() != 1 || closure.asyncness.is_some() {
+        return false;
+    }
+    let Some(binding) = closure.inputs.first().and_then(plain_binding) else {
+        return false;
+    };
+    let Expr::MethodCall(call) = strip_parens(&closure.body) else {
+        return false;
+    };
+    call.method == "to_string" && call.args.is_empty() && call.turbofish.is_none()
+        && matches!(strip_parens(&call.receiver), Expr::Path(path)
+            if path.qself.is_none() && path.path.is_ident(binding))
 }
 
 fn path_matches(path: &Path, candidates: &[&str]) -> bool {

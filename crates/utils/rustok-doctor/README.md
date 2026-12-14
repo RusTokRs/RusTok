@@ -37,6 +37,8 @@ Native source review also covers locally read-only Rc/Arc ownership, nested owni
 
 Additional native candidates cover large SmallVec inline storage, repeated positive-capacity scratch-buffer construction, literal range Vec growth, qualified synchronous executor entry inside async bodies, immediately awaited Tokio tasks, and task handles accumulated in loops. They do not establish actual allocations, runtime bounds, or task cancellation equivalence.
 
+Native API and synchronization review also covers adjacent positional boolean literals, direct map_err-to-string closures, private borrowed-string dispatch over finite literal alternatives, immediate scalar inspection through explicitly spelled Tokio Mutex guards, and nested format! arguments in qualified log/tracing macros inside loops. These source candidates do not establish domain intent, cross-caller lock semantics, or measured telemetry cost.
+
 Use `--only-new` with a Git base to gate new source findings and keep the
 ordinary diff report available for reviewing existing findings.
 
@@ -63,6 +65,7 @@ only. Run a fresh capture from the exact working tree when gating changes.
 Owner-aware data flow, dependency policy, API compatibility, and evidence from
 runtime or mutation tests remain separate verification steps. The local ownership
 checks do not resolve aliases, macro uses, caller contracts, or escaping borrows;
-actual stack and cache behavior remain outside the AST scanner. Async mutex
-critical-section behavior, general generic abstraction cost, Deref intent, and
-error type erasure across owner boundaries remain owner-review topics.
+actual stack and cache behavior remain outside the AST scanner. General async
+mutex guard lifetimes, generic abstraction cost, Deref intent, Default domain
+invariants, dynamic dispatch hotness, CPU-bound workload cost, and error type
+erasure across owner boundaries remain owner-review topics.

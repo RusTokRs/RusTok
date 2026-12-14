@@ -90,7 +90,17 @@ fn coverage_reports_the_repository_catalog_and_detects_missing_documentation() {
     ] {
         assert_eq!(report["patterns"][rule], "source", "{rule}");
     }
-    assert_eq!(report["patterns"]["P-RUST-ASYNC-MUTEX-OVERUSE"], "owner_review");
+    for rule in [
+        "P-RUST-ASYNC-MUTEX-OVERUSE",
+        "P-RUST-BOOLEAN-PARAMETER-TRAP",
+        "P-RUST-STRINGLY-TYPED-API",
+        "P-RUST-ERROR-TYPE-ERASURE",
+        "P-RUST-ALLOCATING-TELEMETRY-HOTPATH",
+    ] {
+        assert_eq!(report["patterns"][rule], "source", "{rule}");
+    }
+    assert_eq!(report["patterns"]["P-RUST-DEFAULT-INVALID-STATE"], "owner_review");
+    assert_eq!(report["patterns"]["P-RUST-DEREF-ABUSE"], "owner_review");
     assert_eq!(report["patterns"]["P-RUST-FALSE-SHARING"], "owner_review");
     assert_eq!(report["patterns"]["P-RUST-STRUCT-LAYOUT-PADDING"], "owner_review");
     let total: u64 = ["source_rules", "compiler_rules", "owner_review"]

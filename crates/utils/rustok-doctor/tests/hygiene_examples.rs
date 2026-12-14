@@ -1990,3 +1990,76 @@ fn custom_methods(value: Custom) {
         assert_eq!(actual, expected_lines, "{rule}");
     }
 }
+
+#[test]
+fn ast_rust_engineering_reviews_api_and_async_mutex_candidates() {
+    let source = r#"
+fn dispatch(mode: &str) -> u8 {
+    match mode { // finite dispatch candidate
+        "read" => 1,
+        "write" => 2,
+        "delete" => 3,
+        _ => 0,
+    }
+}
+fn parse(value: &str) -> u8 {
+    match value { "yes" => 1, "no" => 2, _ => 0 }
+}
+pub fn external(mode: &str) -> u8 {
+    match mode { "read" => 1, "write" => 2, "delete" => 3, _ => 0 }
+}
+async fn count(state: &tokio::sync::Mutex<Vec<u8>>) -> usize {
+    state.lock().await.len() // short lock candidate
+}
+async fn other(state: &custom::Mutex<Vec<u8>>) -> usize {
+    state.lock().await.len()
+}
+async fn retain(state: &tokio::sync::Mutex<Vec<u8>>) {
+    let guard = state.lock().await;
+    use_guard(&guard).await;
+}
+async fn direct(state: &tokio::sync::Mutex<Vec<u8>>) -> bool {
+    tokio::sync::Mutex::lock(state).await.is_empty()
+}
+fn calls() {
+    execute(true, false);
+    config.set(false, true);
+    execute(true, 3, false);
+    execute(true);
+    let erased = load().map_err(|error| error.to_string());
+    let retained = load().map_err(|error| DomainError::from(error));
+    let unrelated = load().map_err(|error| other.to_string());
+    let custom = value.clone().as_str(1);
+    for item in items {
+        tracing::info!("{}", format!("item {item}"));
+        log::debug!("{}", format!("item {item}"));
+        tracing::info!("item {item}");
+        custom::info!("{}", format!("item {item}"));
+        let delayed = || { tracing::info!("{}", format!("item {item}")); };
+    }
+    tracing::info!("{}", format!("outside loop"));
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/api.rs"), source);
+    for (rule, expected) in [
+        ("P-RUST-STRINGLY-TYPED-API", &["match mode { // finite dispatch candidate"][..]),
+        ("P-RUST-ASYNC-MUTEX-OVERUSE", &["state.lock().await.len() // short lock candidate", "tokio::sync::Mutex::lock(state).await.is_empty()"][..]),
+        ("P-RUST-BOOLEAN-PARAMETER-TRAP", &["execute(true, false);", "config.set(false, true);"][..]),
+        ("P-RUST-ERROR-TYPE-ERASURE", &["let erased ="][..]),
+        ("P-RUST-ALLOCATING-TELEMETRY-HOTPATH", &["tracing::info!(\"{}\", format!(\"item {item}\"));", "log::debug!(\"{}\", format!(\"item {item}\"));"][..]),
+        ("P-RUST-UNNECESSARY-CLONE", &[][..]),
+    ] {
+        let expected_lines: Vec<_> = source.lines().enumerate()
+            .filter(|(_, line)| expected.iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+            .map(|(index, _)| index + 1)
+            .collect();
+        let mut actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+            .map(|finding| {
+                assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+                assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+                finding.line
+            }).collect();
+        actual.sort_unstable();
+        assert_eq!(actual, expected_lines, "{rule}");
+    }
+}
