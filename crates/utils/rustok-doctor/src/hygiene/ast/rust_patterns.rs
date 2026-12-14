@@ -1,0 +1,562 @@
+use super::{is_test_item, AstFinding, Severity};
+use crate::catalog::rule::*;
+use std::collections::BTreeSet;
+
+use syn::spanned::Spanned;
+use syn::visit::{self, Visit};
+use syn::{
+    BinOp, Expr, ExprCall, ExprForLoop, ExprIf, ExprLoop, ExprMethodCall, ExprPath, ExprWhile,
+    GenericArgument, Lit, Member, Path, PathArguments, Type, TypePath, UnOp,
+};
+
+pub(super) fn scan(file: &syn::File, source: &str) -> Vec<AstFinding> {
+    let mut visitor = RustPatternVisitor {
+        source_lines: source.lines().collect(),
+        ..RustPatternVisitor::default()
+    };
+    visitor.visit_file(file);
+    visitor.findings
+}
+
+#[derive(Default)]
+struct RustPatternVisitor<'a> {
+    findings: Vec<AstFinding>,
+    reported: BTreeSet<(usize, &'static str)>,
+    source_lines: Vec<&'a str>,
+    loop_depth: usize,
+}
+
+impl RustPatternVisitor<'_> {
+    fn add(
+        &mut self,
+        line: usize,
+        pattern_id: crate::catalog::Rule,
+        rule_name: &'static str,
+        severity: Severity,
+        message: impl Into<String>,
+        suggested_fix: impl Into<String>,
+    ) {
+        if line == 0 || !self.reported.insert((line, pattern_id.id())) {
+            return;
+        }
+        self.findings.push(AstFinding {
+            line,
+            pattern_id,
+            rule_name,
+            severity,
+            message: message.into(),
+            suggested_fix: suggested_fix.into(),
+        });
+    }
+
+    fn check_borrowed_conversion(&mut self, expression: &Expr) {
+        let Expr::Reference(reference) = strip_parens(expression) else {
+            return;
+        };
+        let Expr::MethodCall(call) = strip_parens(&reference.expr) else {
+            return;
+        };
+
+        match call.method.to_string().as_str() {
+            "clone" => self.add(
+                call.span().start().line,
+                RUST_UNNECESSARY_CLONE,
+                "Owned Clone Immediately Borrowed",
+                Severity::Medium,
+                "A cloned value is immediately borrowed. This may allocate and copy an owned value only to pass a reference; receiver types and aliasing requirements are not resolved, so verify the callee contract. Rc/Arc clones are shallow reference-count operations and may be intentional.",
+                "If the callee only reads the original value and no independent snapshot is required, pass a borrow of the original. Keep the clone when it is needed to break an aliasing conflict, create a snapshot, or transfer independent ownership.",
+            ),
+            "to_owned" | "to_vec" => self.add(
+                call.span().start().line,
+                RUST_UNNECESSARY_OWNED_CONVERSION,
+                "Owned Conversion Immediately Borrowed",
+                Severity::Medium,
+                "An owned conversion is immediately borrowed for a call. This can allocate or copy data without extending its useful lifetime; verify that the original borrowed representation satisfies the callee contract.",
+                "Pass the original borrowed value when the callee only reads it and does not retain it. Keep the conversion when the callee needs owned data or a distinct snapshot.",
+            ),
+            _ => {}
+        }
+    }
+
+    fn check_string_format_append(&mut self, call: &ExprMethodCall) {
+        if call.method != "push_str" || !call.args.iter().any(is_borrowed_format_macro) {
+            return;
+        }
+        self.add(
+            call.span().start().line,
+            RUST_STRING_FORMAT_ALLOCATION,
+            "Temporary format! Allocation Appended to String",
+            Severity::Medium,
+            "push_str receives a borrowed format! result, which allocates a temporary String before copying its bytes into the destination.",
+            "Append directly with write! using std::fmt::Write, or push_str/push individual fragments. Keep format! when the newly allocated String is itself the required result.",
+        );
+    }
+
+    fn check_boxed_collection(&mut self, call: &ExprCall) {
+        let Expr::Path(function) = call.func.as_ref() else {
+            return;
+        };
+        if !is_box_new(&function.path) {
+            return;
+        }
+        let Some(value) = call.args.first() else {
+            return;
+        };
+        if !is_heap_collection_constructor(value) {
+            return;
+        }
+        self.add(
+            call.span().start().line,
+            RUST_UNNECESSARY_BOXING,
+            "Box Adds Indirection Around an Already Heap-Backed Collection",
+            Severity::Medium,
+            "Box::new directly wraps a Vec/String constructor. The collection already owns heap storage, so this can add an outer allocation and pointer indirection. Confirm that stable address, recursive layout, or an explicit API boundary does not require the Box.",
+            "Prefer the Vec or String directly unless the outer allocation is required for recursive types, pinning/address stability, dynamic dispatch, or a deliberate representation contract.",
+        );
+    }
+
+    fn has_nearby_safety_comment(&self, line: usize) -> bool {
+        if self
+            .source_lines
+            .get(line.saturating_sub(1))
+            .is_some_and(|source_line| source_line.contains("SAFETY:"))
+        {
+            return true;
+        }
+        let start = line.saturating_sub(4);
+        let end = line.saturating_sub(1).min(self.source_lines.len());
+        for source_line in self.source_lines[start..end].iter().rev() {
+            let trimmed = source_line.trim();
+            if source_line.contains("SAFETY:") {
+                return true;
+            }
+            if !trimmed.is_empty()
+                && !trimmed.starts_with("//")
+                && !trimmed.starts_with("/*")
+                && !trimmed.starts_with('*')
+            {
+                break;
+            }
+        }
+        false
+    }
+}
+
+impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
+    fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
+        let name = item.ident.to_string();
+        if is_test_item(&item.attrs) || name == "test" || name == "tests" {
+            return;
+        }
+        visit::visit_item_mod(self, item);
+    }
+
+    fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+        if is_test_item(&item.attrs) {
+            return;
+        }
+        let loop_depth = self.loop_depth;
+        self.loop_depth = 0;
+        visit::visit_item_fn(self, item);
+        self.loop_depth = loop_depth;
+    }
+
+    fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
+        if is_test_item(&item.attrs) {
+            return;
+        }
+        let loop_depth = self.loop_depth;
+        self.loop_depth = 0;
+        visit::visit_impl_item_fn(self, item);
+        self.loop_depth = loop_depth;
+    }
+
+    fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+        if is_test_item(&item.attrs) {
+            return;
+        }
+        visit::visit_item_impl(self, item);
+    }
+
+    fn visit_expr_for_loop(&mut self, item: &'ast ExprForLoop) {
+        self.loop_depth += 1;
+        visit::visit_expr_for_loop(self, item);
+        self.loop_depth -= 1;
+    }
+
+    fn visit_expr_while(&mut self, item: &'ast ExprWhile) {
+        self.loop_depth += 1;
+        visit::visit_expr_while(self, item);
+        self.loop_depth -= 1;
+    }
+
+    fn visit_expr_loop(&mut self, item: &'ast ExprLoop) {
+        self.loop_depth += 1;
+        visit::visit_expr_loop(self, item);
+        self.loop_depth -= 1;
+    }
+
+    fn visit_expr_reference(&mut self, item: &'ast syn::ExprReference) {
+        self.check_borrowed_conversion(&Expr::Reference(item.clone()));
+        visit::visit_expr_reference(self, item);
+    }
+
+    fn visit_expr_method_call(&mut self, item: &'ast ExprMethodCall) {
+        let method = item.method.to_string();
+
+        if self.loop_depth > 0 && method == "remove" && item.args.first().is_some_and(is_zero) {
+            self.add(
+                item.span().start().line,
+                RUST_VEC_FRONT_REMOVE,
+                "Front Removal Inside a Loop",
+                Severity::Medium,
+                "A remove(0) call occurs inside a loop. For Vec and other shifting collections, repeated front removal moves the remaining elements on every iteration and can become quadratic. Receiver types are not resolved.",
+                "For queue behavior use VecDeque::pop_front; for batch consumption use drain or a cursor over the existing Vec. Confirm the receiver type and required ordering before changing it.",
+            );
+        }
+
+        if matches!(
+            method.as_str(),
+            "assume_init" | "assume_init_read" | "assume_init_ref" | "assume_init_mut" | "assume_init_drop"
+        ) {
+            self.add(
+                item.span().start().line,
+                RUST_MAYBEUNINIT_PROOF,
+                "MaybeUninit Assume-Initialized Operation",
+                Severity::High,
+                format!("The unsafe '{method}' operation requires proof that the value or selected elements are initialized and valid for their target type on every path."),
+                "Track initialization state across success, error, and panic paths; ensure only initialized elements are read or dropped, and call assume_init only after the complete validity invariant is established.",
+            );
+        }
+
+        if matches!(method.as_str(), "get_unchecked_mut" | "map_unchecked_mut") {
+            self.add(
+                item.span().start().line,
+                RUST_PIN_UNSAFE_PROJECTION,
+                "Unchecked Pin Projection",
+                Severity::High,
+                format!("The '{method}' operation can violate pinning guarantees if a structurally pinned field is moved or exposed with an invalid lifetime."),
+                "Prefer safe pin projection or a reviewed projection abstraction. For manual projection, document structural pinning, movable fields, and Drop invariants and verify every unsafe precondition.",
+            );
+        }
+
+        if method == "push_str" {
+            self.check_string_format_append(item);
+        }
+
+        visit::visit_expr_method_call(self, item);
+    }
+
+    fn visit_expr_call(&mut self, item: &'ast ExprCall) {
+        if let Expr::Path(function) = item.func.as_ref() {
+            let path = &function.path;
+            let last = path.segments.last().map(|segment| segment.ident.to_string());
+
+            if matches!(last.as_deref(), Some("transmute" | "transmute_copy")) {
+                self.add(
+                    item.span().start().line,
+                    RUST_TRANSMUTE_OVERUSE,
+                    "Raw Bit Reinterpretation",
+                    Severity::High,
+                    format!("A call to '{}' bypasses ordinary conversion and target-type validity checks. Verify size, alignment, provenance, aliasing, lifetime, and that every target bit pattern is valid.", last.as_deref().unwrap_or("transmute")),
+                    "Prefer From/Into, TryFrom/TryInto, byte-order-aware parsing, or a representation-checked abstraction. Keep transmute only with a complete local safety proof.",
+                );
+            }
+
+            if last.as_deref() == Some("zeroed") {
+                self.add(
+                    item.span().start().line,
+                    RUST_ZEROED_INVALID_TYPE,
+                    "Zero-Initialized Rust Value",
+                    Severity::High,
+                    "A zeroed() constructor is called. An all-zero bit pattern is not valid for every Rust type, including references, NonZero values, and many enums; the result type is not resolved.",
+                    "Use a valid constructor or explicit MaybeUninit field initialization. Prove that the exact target type admits the all-zero representation before constructing it.",
+                );
+            }
+
+            if matches!(
+                last.as_deref(),
+                Some("assume_init" | "assume_init_read" | "assume_init_ref" | "assume_init_mut" | "assume_init_drop")
+            ) {
+                self.add(
+                    item.span().start().line,
+                    RUST_MAYBEUNINIT_PROOF,
+                    "MaybeUninit Assume-Initialized Operation",
+                    Severity::High,
+                    "An assume_init operation is called. It is sound only after every required field and non-padding byte contains a valid initialized value on every path.",
+                    "Track exactly which elements are initialized and ensure cleanup drops only initialized elements. Prefer safe constructors unless the performance benefit justifies the unsafe proof.",
+                );
+            }
+
+            if last.as_deref() == Some("new_unchecked")
+                && path.segments.iter().any(|segment| segment.ident == "Pin")
+            {
+                self.add(
+                    item.span().start().line,
+                    RUST_PIN_UNSAFE_PROJECTION,
+                    "Unchecked Pin Construction",
+                    Severity::High,
+                    "Pin::new_unchecked is used. The caller must prove that the pointee will remain at a stable address for the entire pinned lifetime and that the pinning contract is upheld.",
+                    "Prefer Pin::new for Unpin values or a safe pinning constructor. If new_unchecked is required, document and enforce the address-stability invariant for the full lifetime.",
+                );
+            }
+
+            if path.segments.iter().any(|segment| segment.ident == "LinkedList") {
+                self.add(
+                    item.span().start().line,
+                    RUST_LINKEDLIST_LOCALITY,
+                    "LinkedList Constructor",
+                    Severity::Medium,
+                    "A LinkedList constructor is used. Per-node allocation and pointer chasing often make it slower and less cache-friendly than Vec or VecDeque for ordinary sequence and queue workloads.",
+                    "Prefer Vec for contiguous sequences or VecDeque for queue/deque operations unless measured workloads require node splicing or another linked-list-specific property.",
+                );
+            }
+
+            self.check_boxed_collection(item);
+        }
+
+        visit::visit_expr_call(self, item);
+    }
+
+    fn visit_expr_binary(&mut self, item: &'ast syn::ExprBinary) {
+        if matches!(&item.op, BinOp::AddAssign(_)) && is_borrowed_format_macro(&item.right) {
+            self.add(
+                item.span().start().line,
+                RUST_STRING_FORMAT_ALLOCATION,
+                "Temporary format! Allocation Appended to String",
+                Severity::Medium,
+                "String += &format!(...) allocates a temporary String before copying it into the destination.",
+                "Append directly with write! using std::fmt::Write, or push_str/push individual fragments. Keep format! when the new String is itself required.",
+            );
+        }
+        visit::visit_expr_binary(self, item);
+    }
+
+    fn visit_expr_if(&mut self, item: &'ast ExprIf) {
+        if let Some(receiver) = negated_contains_key_receiver(&item.cond) {
+            let mut collector = InsertCollector {
+                receiver: receiver.clone(),
+                found: false,
+            };
+            collector.visit_block(&item.then_branch);
+            if collector.found {
+                self.add(
+                    item.span().start().line,
+                    RUST_HASHMAP_DOUBLE_LOOKUP,
+                    "contains_key Followed by insert",
+                    Severity::Medium,
+                    format!("The same receiver '{receiver}' is checked with !contains_key(...) and then inserted into in the branch. This hashes/probes the key twice and is a candidate for the entry API."),
+                    "Use entry(key).or_insert_with(...) or the appropriate Entry match when it preserves the current branch and evaluation semantics. Keep the separate operations when the intervening behavior is intentional.",
+                );
+            }
+        }
+        visit::visit_expr_if(self, item);
+    }
+
+    fn visit_type_path(&mut self, item: &'ast TypePath) {
+        let Some(last) = item.path.segments.last() else {
+            visit::visit_type_path(self, item);
+            return;
+        };
+        let name = last.ident.to_string();
+
+        if name == "LinkedList" {
+            self.add(
+                item.span().start().line,
+                RUST_LINKEDLIST_LOCALITY,
+                "LinkedList Type",
+                Severity::Medium,
+                "A LinkedList type is used. Per-node allocation and pointer chasing often make it slower and less cache-friendly than Vec or VecDeque for ordinary sequence and queue workloads.",
+                "Prefer Vec for contiguous sequences or VecDeque for queue/deque operations unless measured workloads require node splicing or another linked-list-specific property.",
+            );
+        }
+
+        if let Some(inner) = first_type_argument(&last.arguments) {
+            let inner_name = simple_type_name(inner);
+            let redundant = (name == "Box" && matches!(inner_name.as_deref(), Some("Vec" | "String")))
+                || (name == "Vec" && inner_name.as_deref() == Some("Box"));
+            if redundant {
+                self.add(
+                    item.span().start().line,
+                    RUST_UNNECESSARY_BOXING,
+                    "Redundant Collection Heap Indirection",
+                    Severity::Medium,
+                    format!("The type uses {name}<{}>, adding a heap indirection around a collection or boxing every element. Confirm that recursive layout, stable address, dynamic dispatch, or an explicit API contract does not require it.", inner_name.as_deref().unwrap_or("unknown")),
+                    "Prefer Vec<T> or String directly where their existing heap allocation is sufficient. For Vec<Box<T>>, keep per-element boxes only when independently sized or address-stable elements are required.",
+                );
+            }
+        }
+
+        visit::visit_type_path(self, item);
+    }
+
+    fn visit_expr_unsafe(&mut self, item: &'ast syn::ExprUnsafe) {
+        let line = item.span().start().line;
+        if !self.has_nearby_safety_comment(line) {
+            self.add(
+                line,
+                RUST_UNSAFE_BLOCK_INVARIANT,
+                "Unsafe Block Without Nearby SAFETY Rationale",
+                Severity::Medium,
+                "An unsafe block has no nearby SAFETY: comment in the surrounding source lines. This is an auditability candidate, not proof that the operation is unsound.",
+                "Add a concise // SAFETY: explanation immediately adjacent to the block that states the exact validity, alignment, aliasing, initialization, lifetime, or thread-safety invariant being relied upon.",
+            );
+        }
+        visit::visit_expr_unsafe(self, item);
+    }
+}
+
+#[derive(Default)]
+struct InsertCollector {
+    receiver: String,
+    found: bool,
+}
+
+impl<'ast> Visit<'ast> for InsertCollector {
+    fn visit_expr_method_call(&mut self, item: &'ast ExprMethodCall) {
+        if item.method == "insert"
+            && expr_identity(&item.receiver).as_deref() == Some(self.receiver.as_str())
+        {
+            self.found = true;
+        }
+        visit::visit_expr_method_call(self, item);
+    }
+
+    fn visit_expr_closure(&mut self, _item: &'ast syn::ExprClosure) {}
+
+    fn visit_expr_async(&mut self, _item: &'ast syn::ExprAsync) {}
+
+    fn visit_item_fn(&mut self, _item: &'ast syn::ItemFn) {}
+
+    fn visit_impl_item_fn(&mut self, _item: &'ast syn::ImplItemFn) {}
+}
+
+fn negated_contains_key_receiver(expression: &Expr) -> Option<String> {
+    match strip_parens(expression) {
+        Expr::Unary(unary) if matches!(&unary.op, UnOp::Not(_)) => {
+            let Expr::MethodCall(call) = strip_parens(&unary.expr) else {
+                return None;
+            };
+            (call.method == "contains_key")
+                .then(|| expr_identity(&call.receiver))
+                .flatten()
+        }
+        _ => None,
+    }
+}
+
+fn expr_identity(expression: &Expr) -> Option<String> {
+    match strip_parens(expression) {
+        Expr::Path(ExprPath { path, .. }) => Some(
+            path.segments
+                .iter()
+                .map(|segment| segment.ident.to_string())
+                .collect::<Vec<_>>()
+                .join("::"),
+        ),
+        Expr::Field(field) => {
+            let base = expr_identity(&field.base)?;
+            let member = match &field.member {
+                Member::Named(ident) => ident.to_string(),
+                Member::Unnamed(index) => index.index.to_string(),
+            };
+            Some(format!("{base}.{member}"))
+        }
+        Expr::Reference(reference) => expr_identity(&reference.expr),
+        Expr::Unary(unary) if matches!(&unary.op, UnOp::Deref(_)) => {
+            expr_identity(&unary.expr)
+        }
+        Expr::MethodCall(call)
+            if matches!(
+                call.method.to_string().as_str(),
+                "as_ref" | "as_mut" | "borrow" | "deref"
+            ) =>
+        {
+            expr_identity(&call.receiver)
+        }
+        _ => None,
+    }
+}
+
+fn is_zero(expression: &Expr) -> bool {
+    match strip_parens(expression) {
+        Expr::Lit(literal) => match &literal.lit {
+            Lit::Int(value) => value.base10_parse::<u64>().ok() == Some(0),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn is_borrowed_format_macro(expression: &Expr) -> bool {
+    let Expr::Reference(reference) = strip_parens(expression) else {
+        return false;
+    };
+    matches!(
+        strip_parens(&reference.expr),
+        Expr::Macro(mac) if mac.path.segments.last().is_some_and(|segment| segment.ident == "format")
+    )
+}
+
+fn strip_parens(mut expression: &Expr) -> &Expr {
+    loop {
+        expression = match expression {
+            Expr::Paren(paren) => &paren.expr,
+            Expr::Group(group) => &group.expr,
+            _ => return expression,
+        };
+    }
+}
+
+fn is_box_new(path: &Path) -> bool {
+    let mut segments = path.segments.iter().rev();
+    matches!(
+        (segments.next(), segments.next()),
+        (Some(last), Some(owner)) if last.ident == "new" && owner.ident == "Box"
+    )
+}
+
+fn is_heap_collection_constructor(expression: &Expr) -> bool {
+    match strip_parens(expression) {
+        Expr::Macro(mac) => mac.path.segments.last().is_some_and(|segment| segment.ident == "vec"),
+        Expr::Call(call) => {
+            let Expr::Path(function) = call.func.as_ref() else {
+                return false;
+            };
+            let mut segments = function.path.segments.iter().rev();
+            let Some(method) = segments.next() else {
+                return false;
+            };
+            let Some(owner) = segments.next() else {
+                return false;
+            };
+            matches!(owner.ident.to_string().as_str(), "Vec" | "String")
+                && matches!(
+                    method.ident.to_string().as_str(),
+                    "new" | "with_capacity" | "from" | "from_iter"
+                )
+        }
+        Expr::MethodCall(call) => matches!(
+            call.method.to_string().as_str(),
+            "to_vec" | "to_owned"
+        ),
+        _ => false,
+    }
+}
+
+fn first_type_argument(arguments: &PathArguments) -> Option<&Type> {
+    let PathArguments::AngleBracketed(arguments) = arguments else {
+        return None;
+    };
+    arguments.args.iter().find_map(|argument| match argument {
+        GenericArgument::Type(ty) => Some(ty),
+        _ => None,
+    })
+}
+
+fn simple_type_name(ty: &Type) -> Option<String> {
+    let Type::Path(path) = ty else {
+        return None;
+    };
+    path.path.segments.last().map(|segment| segment.ident.to_string())
+}
