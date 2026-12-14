@@ -68,6 +68,7 @@ pub struct BuyerAxisOptionView {
     pub value: String,
     pub label: String,
     pub disabled: bool,
+    pub image_url: Option<String>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BuyerAxisView {
@@ -78,7 +79,6 @@ pub struct BuyerAxisView {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BuyerView {
-    pub axes: Vec<BuyerAxisView>,
     pub currencies: Vec<String>,
     pub selected_sku: Option<String>,
     pub price: Option<String>,
@@ -560,7 +560,6 @@ pub fn build_view(
         currencies.sort();
     }
     BuyerView {
-        axes: axis_views(product, &input.values),
         currencies,
         selected_sku: variant.and_then(|variant| variant.sku.clone()),
         price: price.map(|price| {
@@ -590,29 +589,39 @@ pub fn axis_views(
     product: &ProductDetail,
     values: &BTreeMap<String, String>,
 ) -> Vec<BuyerAxisView> {
+    // The storefront projection already resolves authorized public delivery
+    // URLs. Look up by Product attachment identity, never by Media asset ID.
+    let gallery: BTreeMap<_, _> = product.images.iter().filter_map(|image| {
+        let attachment = image.id.as_deref()?;
+        let url = image.url.trim();
+        (!url.is_empty()).then_some((attachment, url))
+    }).collect();
     let mut axes = product.variant_axes.iter().collect::<Vec<_>>();
     axes.sort_by_key(|axis| (axis.position, &axis.attribute_id));
     axes.into_iter()
         .map(|axis| {
-            let available = product
-                .variants
-                .iter()
-                .filter(|variant| {
-                    variant.axis_values.iter().all(|value| {
-                        value.attribute_id == axis.attribute_id
-                            || values
-                                .get(&value.attribute_id)
-                                .is_none_or(|picked| picked == &value.option_id)
-                    })
+            // Presence means enabled. A missing or divergent attachment stays
+            // None even when a later compatible SKU has a photo.
+            let mut candidates = BTreeMap::<&str, Option<&str>>::new();
+            for variant in product.variants.iter().filter(|variant| {
+                variant.axis_values.iter().all(|value| {
+                    value.attribute_id == axis.attribute_id
+                        || values
+                            .get(&value.attribute_id)
+                            .is_none_or(|picked| picked == &value.option_id)
                 })
-                .flat_map(|variant| {
-                    variant
-                        .axis_values
-                        .iter()
-                        .filter(|value| value.attribute_id == axis.attribute_id)
-                        .map(|value| value.option_id.as_str())
-                })
-                .collect::<BTreeSet<_>>();
+            }) {
+                for value in variant.axis_values.iter().filter(|value| value.attribute_id == axis.attribute_id) {
+                    let attachment = variant.image_id.as_deref();
+                    candidates.entry(value.option_id.as_str())
+                        .and_modify(|current| {
+                            if *current != attachment {
+                                *current = None;
+                            }
+                        })
+                        .or_insert(attachment);
+                }
+            }
             let mut options = axis.allowed_values.iter().collect::<Vec<_>>();
             options.sort_by_key(|option| (option.position, &option.option_id));
             BuyerAxisView {
@@ -624,7 +633,13 @@ pub fn axis_views(
                     .map(|option| BuyerAxisOptionView {
                         value: option.option_id.clone(),
                         label: option.value.clone(),
-                        disabled: !available.contains(option.option_id.as_str()),
+                        disabled: !candidates.contains_key(option.option_id.as_str()),
+                        image_url: candidates
+                            .get(option.option_id.as_str())
+                            .copied()
+                            .flatten()
+                            .and_then(|id| gallery.get(id).copied())
+                            .map(str::to_owned),
                     })
                     .collect(),
             }
@@ -890,6 +905,50 @@ mod tests {
         serde_json::from_value(serde_json::json!({"id": id(1), "status": "published", "tags": [], "translations": [],
             "variantAxes": [axis(10,11,12), axis(20,21,22)], "variants": [variant(3,11,21), variant(4,12,22)] })).unwrap()
     }
+    #[test]
+    fn axis_swatch_requires_all_compatible_skus_to_share_a_deliverable_attachment() {
+        let mut product = product();
+        let photo = |attachment, media, url: &str| crate::model::ProductImage {
+            id: Some(id(attachment)),
+            media_id: id(media),
+            url: url.to_owned(),
+            alt_text: None,
+            position: 0,
+        };
+        product.images = vec![
+            photo(90, 100, "/photo-a.webp"),
+            photo(91, 101, "/photo-b.webp"),
+            photo(92, 102, "  "),
+        ];
+        product.variants[0].image_id = Some(id(90));
+        let mut second = product.variants[0].clone();
+        second.id = id(5);
+        second.axis_values[1].option_id = id(22);
+        second.combination_identity = Some(format!("{}:{};{}:{}", id(10), id(11), id(20), id(22)));
+        product.variants.push(second);
+        let choice = |product: &ProductDetail, other: Option<u32>, option: u32| {
+            let selection = other.map(|value| BTreeMap::from([(id(20), id(value))])).unwrap_or_default();
+            axis_views(product, &selection).into_iter()
+                .find(|axis| axis.attribute_id == id(10)).unwrap().options.into_iter()
+                .find(|entry| entry.value == id(option)).unwrap()
+        };
+
+        assert_eq!(choice(&product, None, 11).image_url.as_deref(), Some("/photo-a.webp"));
+        product.variants[2].image_id = Some(id(91));
+        assert!(choice(&product, None, 11).image_url.is_none());
+        assert_eq!(choice(&product, Some(21), 11).image_url.as_deref(), Some("/photo-a.webp"));
+        assert_eq!(choice(&product, Some(22), 11).image_url.as_deref(), Some("/photo-b.webp"));
+        let disabled = choice(&product, Some(21), 12);
+        assert!(disabled.disabled && disabled.image_url.is_none());
+
+        for attachment in [None, Some(id(92)), Some(id(100))] {
+            product.variants[2].image_id = attachment;
+            let text_only = choice(&product, Some(22), 11);
+            assert!(!text_only.disabled && text_only.image_url.is_none());
+            assert!(choice(&product, None, 11).image_url.is_none());
+        }
+    }
+
     #[test]
     fn share_links_keep_only_portable_product_and_variant_identity() {
         let product = product();

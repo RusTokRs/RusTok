@@ -35,8 +35,10 @@ Next.js storefront client package for the `rustok-product` module (`crates/modul
   equal positions retain the owner's attachment order. Thumbnail radios and previous/next
   controls navigate the same gallery. A shared button opens a native, viewport-sized modal with independent image navigation, Escape dismissal, and an original-resolution link. The same original link remains the fallback when a modal cannot open.
 - The buyer displays short option axes as keyboard-native text swatches, with the shared native
-  select retained for longer lists. These controls use the same canonical SKU selection and do
-  not imply a variant image or color when Product has not supplied one.
+  select retained for longer lists. A choice shows a 32px attachment thumbnail beside its text
+  only when all compatible SKU tuples share that exact deliverable Product attachment. Disabled,
+  missing, conflicting or undeliverable attachments remain text-only; the product cover is not
+  substituted. This visual preview does not change SKU selection or quote behavior.
 - Catalog cards link to the pinned Product identity and carry the explicit display
   currency into the buyer route. They do not copy a SKU or quote selectors from
   another product, and the prices on the grid remain catalog snapshots.

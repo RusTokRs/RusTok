@@ -46,7 +46,9 @@ wires Cart SSR and the optional buyer assets explicitly.
   excluded. The original link is usable without the asset, and a read-only
   copy field is provided if Clipboard access is unavailable. Variant
   options are labeled controls backed by the Product owner's existing axis and
-  quote state. A SKU can point to an attachment in that product’s gallery. The
+  quote state. A swatch shows a thumbnail only when every SKU compatible with
+  the other selected options uses the same available Product photo attachment.
+  Missing photos and ambiguous combinations keep the text-only label. A SKU can point to an attachment in that product’s gallery. The
   initial SSR selection and later exact SKU changes select that photo (or the
   product cover when none is assigned); shoppers can then browse thumbnails
   independently. Page Builder purchase links continue to use the existing SKU

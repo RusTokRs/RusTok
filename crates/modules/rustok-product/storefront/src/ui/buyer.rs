@@ -45,6 +45,10 @@ pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl In
     let base = StoredValue::new(base);
     let snapshot = StoredValue::new(snapshot);
     let input = RwSignal::new(initial);
+    let selected_axes = Memo::new(move |_| input.with(|input| input.values.clone()));
+    let buyer_axes = Memo::new(move |_| {
+        snapshot.with_value(|snapshot| buyer::axis_views(&snapshot.product, &selected_axes.get()))
+    });
     let buyer_section = NodeRef::<leptos::html::Section>::new();
     #[cfg(target_arch = "wasm32")]
     {
@@ -313,7 +317,7 @@ pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl In
             {move || (!interactive.get()).then(|| view! { <Alert>{labels.get_value().javascript}</Alert> })}
             <div class="space-y-3">
                 <For each=move || snapshot.with_value(|snapshot| snapshot.product.variant_axes.clone()) key=|axis| axis.attribute_id.clone()
-                    children=move |axis| view! { <BuyerAxisControl snapshot input generation attribute_id=axis.attribute_id label=axis.name locked sync_share_link /> } />
+                    children=move |axis| view! { <BuyerAxisControl snapshot input generation attribute_id=axis.attribute_id label=axis.name locked sync_share_link buyer_axes /> } />
             </div>
             <div class="grid gap-3 sm:grid-cols-2">
                 <div class="space-y-2" on:change=move |event| {
@@ -414,15 +418,14 @@ fn BuyerAxisControl(
     label: String,
     locked: Signal<bool>,
     sync_share_link: Callback<()>,
+    buyer_axes: Memo<Vec<buyer::BuyerAxisView>>,
 ) -> impl IntoView {
     let group_id = format!("product-axis-{attribute_id}");
     let attribute_id = StoredValue::new(attribute_id);
     let axis_view = Memo::new(move |_| {
-        snapshot.with_value(|snapshot| {
-            buyer::axis_views(&snapshot.product, &input.get().values)
-                .into_iter()
-                .find(|axis| axis.attribute_id == attribute_id.get_value())
-        })
+        buyer_axes.with(|axes| axes.iter()
+            .find(|axis| axis.attribute_id == attribute_id.get_value())
+            .cloned())
     });
     let clear_label = StoredValue::new(
         snapshot.with_value(|snapshot| buyer::labels(snapshot.route.locale.as_deref()).not_selected),
@@ -448,6 +451,7 @@ fn BuyerAxisControl(
                     children=move |(id, label)| {
                         let checked_id = id.clone();
                         let disabled_id = id.clone();
+                        let photo_id = id.clone();
                         let disabled = Signal::derive(move || {
                             locked.get() || (!disabled_id.is_empty() && axis_view.with(|axis| {
                                 axis.as_ref().and_then(|axis| {
@@ -477,7 +481,20 @@ fn BuyerAxisControl(
                                         sync_share_link.run(());
                                     }
                                 })
-                            >{label}</Button>
+                            >
+                                {move || axis_view.with(|axis| {
+                                    axis.as_ref().and_then(|axis| axis.options.iter()
+                                        .find(|option| option.value == photo_id))
+                                        .and_then(|option| option.image_url.clone())
+                                }).map(|url| view! {
+                                    <img
+                                        src=url alt="" aria-hidden="true"
+                                        width="32" height="32" loading="lazy"
+                                        class="size-8 shrink-0 rounded border border-border bg-background object-contain"
+                                    />
+                                })}
+                                <span class="min-w-0">{label}</span>
+                            </Button>
                         }
                     }
                 />

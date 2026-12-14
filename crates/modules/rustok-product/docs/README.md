@@ -23,6 +23,15 @@ Displaying a photo uses the existing Product-authorized Media delivery URL.
 The viewer does not require Cart, Pricing, SEO, or Page Builder to be enabled
 and does not create a separate image endpoint.
 
+## Variant image swatches
+
+On the storefront, an eligible option button can show a thumbnail from the
+Product gallery. The option uses an image only when every SKU compatible
+with the other selected options points to the same deliverable attachment.
+A missing or ambiguous assignment remains a text option. The thumbnail
+never substitutes the Product cover and does not change which combinations
+are available or how the buyer selects and prices a SKU.
+
 ## Product share links
 
 The storefront shares Product identity, not the current browser address or

@@ -139,6 +139,34 @@ test("sparse tuples stay partial or unavailable; no first SKU or Cartesian subst
   assert.equal(selection(catalog).variant.id, id(3));
 });
 
+test("variant swatches use one exact deliverable attachment shared by all compatible tuples", () => {
+  const catalog = product();
+  const attachment = (number, url) => ({ id: id(number), mediaId: id(88), url, position: 0 });
+  catalog.images = [
+    attachment(40, "/media/blue.jpg"),
+    attachment(41, "/media/blue.jpg"),
+    attachment(42, " "),
+  ];
+  const blueSmall = { ...variant(3, 11, 21), imageId: id(40) };
+  const blueLarge = { ...variant(4, 11, 22), imageId: id(40) };
+  const redLarge = { ...variant(5, 12, 22), imageId: id(40) };
+  catalog.variants = [blueSmall, blueLarge, redLarge];
+
+  const choice = (option, values = {}) =>
+    buyer.buyerAxisViews(catalog, values)[0].options.find((value) => value.optionId === id(option));
+  assert.equal(choice(11).thumbnailUrl, "/media/blue.jpg");
+  assert.equal(choice(11, { [id(10)]: id(12), [id(20)]: id(21) }).thumbnailUrl, "/media/blue.jpg");
+  assert.equal(choice(12, { [id(20)]: id(21) }).disabled, true);
+  assert.equal(choice(12, { [id(20)]: id(21) }).thumbnailUrl, null);
+
+  for (const imageId of [id(41), null, id(42), id(99)]) {
+    blueLarge.imageId = imageId;
+    assert.equal(choice(11).thumbnailUrl, null);
+    assert.equal(choice(11).disabled, false);
+    assert.equal(choice(11, { [id(20)]: id(21) }).thumbnailUrl, "/media/blue.jpg");
+  }
+});
+
 test("projection refuses malformed tuples, duplicate UUIDs, unknown policies and oversized catalogs", () => {
   for (const mutate of [
     (p) => p.variants.push({ ...p.variants[0] }),

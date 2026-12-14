@@ -511,7 +511,12 @@ function ProductBuyerInteraction({
 
         const currentValue = selection.values[axis.attributeId] ?? "";
         const choices = [
-          { optionId: "", value: messages("buyerNotSelected"), disabled: false },
+          {
+            optionId: "",
+            value: messages("buyerNotSelected"),
+            disabled: false,
+            thumbnailUrl: null,
+          },
           ...axis.options,
         ];
         return (
@@ -534,9 +539,21 @@ function ProductBuyerInteraction({
                     />
                     <Label
                       htmlFor={id}
-                      className="min-h-9 max-w-full cursor-pointer break-words rounded-md border border-border px-3 py-1.5 hover:border-primary peer-checked:border-primary peer-checked:bg-primary/10 peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-disabled:cursor-not-allowed peer-disabled:opacity-50"
+                      className="inline-flex min-h-9 max-w-full cursor-pointer items-center gap-2 break-words rounded-md border border-border px-3 py-1.5 hover:border-primary peer-checked:border-primary peer-checked:bg-primary/10 peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-disabled:cursor-not-allowed peer-disabled:opacity-50"
                     >
-                      {choice.value}
+                      {choice.thumbnailUrl && (
+                        // Product owns and resolves this attachment URL, including tenant CDNs.
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={choice.thumbnailUrl}
+                          alt=""
+                          loading="lazy"
+                          width={32}
+                          height={32}
+                          className="size-8 shrink-0 rounded object-contain"
+                        />
+                      )}
+                      <span className="min-w-0 break-words">{choice.value}</span>
                     </Label>
                   </div>
                 );
