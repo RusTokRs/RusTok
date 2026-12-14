@@ -1747,7 +1747,6 @@ fn run(value: String) {
     assert_eq!(lines, [3, 4]);
 }
 
-
 #[test]
 fn ast_rust_engineering_reports_packed_structs_and_unions_only() {
     let source = r#"
@@ -1792,7 +1791,64 @@ struct TestOnlyPacked {
         findings
             .iter()
             .filter(|finding| finding.pattern_id == "P-RUST-PACKED-LAYOUT-MISUSE")
-            .all(|finding| finding.confidence == rustok_doctor::Confidence::Heuristic
-                && finding.evidence == rustok_doctor::Evidence::Ast)
+            .all(
+                |finding| finding.confidence == rustok_doctor::Confidence::Heuristic
+                    && finding.evidence == rustok_doctor::Evidence::Ast
+            )
     );
+}
+
+#[test]
+fn ast_rust_engineering_reviews_explicit_temporary_vec_collects() {
+    let source = r#"
+fn run(items: &[u32]) {
+    let count = items.iter().collect::<Vec<_>>().len();
+    let empty = items.iter().collect::<std::vec::Vec<_>>().is_empty();
+    let iter = items.iter().collect::<Vec<_>>().into_iter();
+    let materialized = items.iter().collect::<Vec<_>>();
+    let map = items.iter().collect::<HashSet<_>>().len();
+    let custom = items.iter().collect().len();
+    let slice = items.iter().collect::<Vec<_>>().as_slice();
+    let direct = items.iter().count();
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/collection.rs"), source);
+    let lines: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-INTERMEDIATE-COLLECT")
+        .map(|finding| finding.line)
+        .collect();
+    assert_eq!(lines, [3, 4, 5]);
+}
+
+#[test]
+fn ast_rust_engineering_tracks_only_repeated_loop_regions() {
+    let source = r#"
+fn run(items: &mut Vec<u32>) {
+    items.shrink_to_fit();
+    for _ in { items.shrink_to_fit(); 0..2 } {
+        items.shrink_to_fit();
+        let later = || { items.shrink_to_fit(); items.remove(0); };
+        let future = async { items.shrink_to_fit(); items.remove(0); };
+        fn nested(items: &mut Vec<u32>) { items.shrink_to_fit(); items.remove(0); }
+        let repeated = || { for _ in 0..2 { items.shrink_to_fit(); } };
+        items.remove(0);
+    }
+    while { items.shrink_to_fit(); false } {}
+    items.shrink_to_fit();
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/buffers.rs"), source);
+    let shrinks: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-REPEATED-SHRINK-TO-FIT")
+        .map(|finding| finding.line)
+        .collect();
+    assert_eq!(shrinks, [5, 9, 12]);
+    let removals: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-VEC-FRONT-REMOVE")
+        .map(|finding| finding.line)
+        .collect();
+    assert_eq!(removals, [10]);
 }

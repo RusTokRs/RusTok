@@ -51,24 +51,7 @@ impl RustPatternVisitor<'_> {
         });
     }
 
-    fn check_borrowed_conversion(&mut self, expression: &Expr) {
-        let conversion = match strip_parens(expression) {
-            Expr::Reference(reference) => match strip_parens(&reference.expr) {
-                Expr::MethodCall(call) => Some(call),
-                _ => None,
-            },
-            Expr::MethodCall(view) if is_read_only_borrow_method(&view.method.to_string()) => {
-                match strip_parens(&view.receiver) {
-                    Expr::MethodCall(call) => Some(call),
-                    _ => None,
-                }
-            }
-            _ => None,
-        };
-        let Some(call) = conversion else {
-            return;
-        };
-
+    fn check_borrowed_conversion(&mut self, call: &ExprMethodCall) {
         match call.method.to_string().as_str() {
             "clone" => self.add(
                 call.span().start().line,
@@ -248,9 +231,7 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     }
 
     fn visit_item_struct(&mut self, item: &'ast syn::ItemStruct) {
-        if let Some(line) = packed_repr_line(&item.attrs)
-            .filter(|_| !is_test_item(&item.attrs))
-        {
+        if let Some(line) = packed_repr_line(&item.attrs).filter(|_| !is_test_item(&item.attrs)) {
             self.add(
                 line,
                 RUST_PACKED_LAYOUT_MISUSE,
@@ -264,9 +245,7 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     }
 
     fn visit_item_union(&mut self, item: &'ast syn::ItemUnion) {
-        if let Some(line) = packed_repr_line(&item.attrs)
-            .filter(|_| !is_test_item(&item.attrs))
-        {
+        if let Some(line) = packed_repr_line(&item.attrs).filter(|_| !is_test_item(&item.attrs)) {
             self.add(
                 line,
                 RUST_PACKED_LAYOUT_MISUSE,
@@ -280,9 +259,39 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     }
 
     fn visit_expr_for_loop(&mut self, item: &'ast ExprForLoop) {
+        for attribute in &item.attrs {
+            self.visit_attribute(attribute);
+        }
+        self.visit_pat(&item.pat);
+        // The iterable expression is evaluated once per entry to this loop.
+        self.visit_expr(&item.expr);
         self.loop_depth += 1;
-        visit::visit_expr_for_loop(self, item);
+        self.visit_block(&item.body);
         self.loop_depth -= 1;
+    }
+
+    fn visit_expr_closure(&mut self, item: &'ast syn::ExprClosure) {
+        let loop_depth = self.loop_depth;
+        self.loop_depth = 0;
+        visit::visit_expr_closure(self, item);
+        self.loop_depth = loop_depth;
+    }
+
+    fn visit_expr_async(&mut self, item: &'ast syn::ExprAsync) {
+        let loop_depth = self.loop_depth;
+        self.loop_depth = 0;
+        visit::visit_expr_async(self, item);
+        self.loop_depth = loop_depth;
+    }
+
+    fn visit_trait_item_fn(&mut self, item: &'ast syn::TraitItemFn) {
+        if is_test_item(&item.attrs) {
+            return;
+        }
+        let loop_depth = self.loop_depth;
+        self.loop_depth = 0;
+        visit::visit_trait_item_fn(self, item);
+        self.loop_depth = loop_depth;
     }
 
     fn visit_expr_while(&mut self, item: &'ast ExprWhile) {
@@ -303,13 +312,43 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     }
 
     fn visit_expr_reference(&mut self, item: &'ast syn::ExprReference) {
-        self.check_borrowed_conversion(&Expr::Reference(item.clone()));
+        if let Expr::MethodCall(call) = strip_parens(&item.expr) {
+            self.check_borrowed_conversion(call);
+        }
         visit::visit_expr_reference(self, item);
     }
 
     fn visit_expr_method_call(&mut self, item: &'ast ExprMethodCall) {
-        self.check_borrowed_conversion(&Expr::MethodCall(item.clone()));
         let method = item.method.to_string();
+        if let Expr::MethodCall(inner) = strip_parens(&item.receiver) {
+            if is_read_only_borrow_method(&method) {
+                self.check_borrowed_conversion(inner);
+            }
+            if item.args.is_empty()
+                && matches!(method.as_str(), "into_iter" | "len" | "is_empty")
+                && is_explicit_vec_collect(inner)
+            {
+                self.add(
+                    inner.span().start().line,
+                    RUST_INTERMEDIATE_COLLECT,
+                    "Temporary Vec Collected Before Immediate Consumption",
+                    Severity::Medium,
+                    "An explicit collect::<Vec<_>>() is immediately consumed or inspected without a named collection. Materialization can allocate and retain elements that an iterator consumer could process directly.",
+                    "Consider using the original iterator or a direct iterator consumer. Preserve evaluation order, eager execution, destructor timing, and ownership semantics; retain the Vec when those properties are intentional.",
+                );
+            }
+        }
+
+        if self.loop_depth > 0 && method == "shrink_to_fit" && item.args.is_empty() {
+            self.add(
+                item.span().start().line,
+                RUST_REPEATED_SHRINK_TO_FIT,
+                "Collection Shrink Inside a Loop",
+                Severity::Medium,
+                "A shrink_to_fit() call occurs inside a repeatedly evaluated loop region. Shrinking a reusable collection may cause allocation churn or copying; the receiver type and actual capacity changes are not resolved.",
+                "Keep capacity for repeated use where memory bounds permit. Shrink at an explicit lifecycle boundary unless releasing memory during each iteration is intentional and justified.",
+            );
+        }
 
         if self.loop_depth > 0 && method == "remove" && item.args.first().is_some_and(is_zero) {
             self.add(
@@ -661,6 +700,19 @@ fn packed_repr_line(attributes: &[syn::Attribute]) -> Option<usize> {
             })
             .then(|| attribute.span().start().line)
     })
+}
+
+fn is_explicit_vec_collect(call: &ExprMethodCall) -> bool {
+    if call.method != "collect" || !call.args.is_empty() {
+        return false;
+    }
+    let Some(arguments) = &call.turbofish else {
+        return false;
+    };
+    matches!(
+        arguments.args.first(),
+        Some(GenericArgument::Type(ty)) if simple_type_name(ty).as_deref() == Some("Vec")
+    )
 }
 
 fn is_read_only_borrow_method(method: &str) -> bool {
