@@ -20,6 +20,7 @@ product-list-facetsTruncated = More values are available than shown.
 product-list-facetsUnbounded = Enter a value in the filter field above.
 product-list-facetsUnselected = [ ]
 product-list-firstPage = Back to the first page
+product-list-reset-search-and-filters = Reset search and filters
 product-list-previousPage = Previous page
 product-list-nextPage = Next page
 product-list-pageEmpty = No products on this page.

@@ -89,6 +89,7 @@ Catalog-empty = Aucun produit ne correspond à vos critères.
 Catalog-unavailable = Le catalogue est temporairement indisponible. Réessayez plus tard.
 Catalog-filtersUnavailable = Certains filtres ou leurs totaux sont temporairement indisponibles.
 Catalog-resetFilters = Réinitialiser les filtres
+Catalog-recoverEmptyResults = Effacer la recherche et les filtres
 Catalog-inStock = En stock
 Catalog-outOfStock = Rupture de stock
 Catalog-bundleBadge = Lot

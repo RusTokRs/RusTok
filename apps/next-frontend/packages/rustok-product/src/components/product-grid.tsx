@@ -10,6 +10,7 @@
 
 import Link from "@/shared/locale/shopper-navigation";
 import { ChevronLeft, ChevronRight, PackageOpen } from "lucide-react";
+import { Button } from "@/shared/ui/base/button";
 import { forLocale } from "@rustok/next-fluent/server";
 import type {
   ProductCatalogFacet,
@@ -20,7 +21,7 @@ import {
   catalogPageHref,
   catalogPageTargets,
   catalogSortOptions,
-  resetCatalogFilters,
+  recoverEmptyCatalogHref,
   type CatalogQuery,
 } from "../catalog/pagination";
 import { ProductCard } from "./product-card";
@@ -70,19 +71,21 @@ export async function ProductGrid({
   const { previous, next } = catalogPageTargets(
     currentPage, perPage, total, hasNext, products.length === 0,
   );
-  const previousHref = pagination && previous !== null
-    ? catalogPageHref(pagination.path, pagination.query, previous)
-    : null;
   const nextHref = pagination && next !== null
     ? catalogPageHref(pagination.path, pagination.query, next)
     : null;
-  const resetHref = pagination
-    ? resetCatalogFilters(pagination.path, pagination.query)
-    : showFilters ? `/${locale}/products` : `/${locale}`;
-  const hasFilters = Boolean(currentSearch || currentCategory)
-    || currentAttributeFilters.length > 0
-    || currentSortBy !== "published_at"
-    || currentSortDirection !== "desc";
+  const recoveryHref = pagination && showFilters && total === 0 && products.length === 0 &&
+    (currentSearch.trim() || currentAttributeFilters.length > 0)
+    ? recoverEmptyCatalogHref(pagination.path, {
+        categoryId: currentCategory,
+        currencyCode,
+        sortBy: currentSortBy,
+        sortDirection: currentSortDirection,
+      })
+    : null;
+  const previousHref = pagination && previous !== null && !recoveryHref
+    ? catalogPageHref(pagination.path, pagination.query, previous)
+    : null;
   const activeSort = catalogSortOptions.find(
     ({ by, direction }) => by === currentSortBy && direction === currentSortDirection,
   ) ?? catalogSortOptions[0];
@@ -157,13 +160,10 @@ export async function ProductGrid({
               <Link href={previousHref} className="mt-4 text-sm underline">
                 {t("firstPage")}
               </Link>
-            ) : hasFilters && (
-              <Link
-                href={resetHref}
-                className="mt-4 inline-flex h-9 items-center justify-center rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground shadow-xs hover:bg-primary/90 transition"
-              >
-                {t("resetFilters")}
-              </Link>
+            ) : recoveryHref && (
+              <Button asChild variant="outline" size="sm" className="mt-4 h-auto whitespace-normal">
+                <Link href={recoveryHref} prefetch={false}>{t("recoverEmptyResults")}</Link>
+              </Button>
             )}
           </div>
         ) : (

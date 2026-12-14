@@ -93,6 +93,7 @@ pub fn ProductView() -> impl IntoView {
     let category_decoration = StoredValue::new(use_context::<CatalogCategoryDecoration>());
     let facet_controls = catalog_input.clone();
     let support_controls = catalog_input.clone();
+    let results_controls = StoredValue::new(catalog_input.clone());
     let catalog_options_resource = Resource::new_blocking(
         {
             let options_locale = options_locale.clone();
@@ -354,7 +355,9 @@ pub fn ProductView() -> impl IntoView {
                             let load_error = shell.load_error.clone();
                             Suspend::new(async move {
                                 match resource.await {
-                                    Ok(data) => view! { <CatalogRail catalog=data.products /> }.into_any(),
+                                    Ok(data) => view! {
+                                        <CatalogRail catalog=data.products controls=results_controls.get_value() />
+                                    }.into_any(),
                                     Err(err) => view! { <ProductTransportErrorMessage context=load_error error=err /> }.into_any(),
                                 }
                             })
@@ -1063,7 +1066,7 @@ fn CatalogSortMenu(route_context: UiRouteContext, catalog_base: String) -> impl 
 }
 
 #[component]
-fn CatalogRail(catalog: ProductList) -> impl IntoView {
+fn CatalogRail(catalog: ProductList, controls: crate::catalog_controls::CatalogListInput) -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let locale = route_context.locale.clone();
     let route_segment = resolve_route_segment(route_context.route_segment.as_deref());
@@ -1087,6 +1090,7 @@ fn CatalogRail(catalog: ProductList) -> impl IntoView {
         previous.map(|target| catalog_page_href(&route_context, &module_route_base, target));
     let next = next.map(|target| catalog_page_href(&route_context, &module_route_base, target));
     let pagination = catalog_pagination_labels(locale.as_deref());
+    let reset_filters = crate::core::catalog_zero_match_reset_href(&module_route_base, &controls, catalog.total);
 
     let results_title = view_model.title;
     let total_label = view_model.total_label;
@@ -1101,6 +1105,7 @@ fn CatalogRail(catalog: ProductList) -> impl IntoView {
     };
 
     if view_model.show_empty_state {
+        let previous = if reset_filters.is_some() { None } else { previous };
         let empty_message = if previous.is_some() {
             pagination.empty_page
         } else {
@@ -1112,6 +1117,11 @@ fn CatalogRail(catalog: ProductList) -> impl IntoView {
                 <article class="space-y-2 rounded-3xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
                     <p>{empty_message}</p>
                     {previous.map(|href| view! { <a class="underline" href=href>{pagination.first_page}</a> })}
+                    {reset_filters.map(|href| view! {
+                        <a href=href class=button_classes(ButtonVariant::Outline, Size::Sm, Some("h-auto whitespace-normal"))>
+                            {t(locale.as_deref(), "product-list-reset-search-and-filters", "Reset search and filters")}
+                        </a>
+                    })}
                 </article>
             </div>
         }.into_any();

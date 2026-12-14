@@ -8,6 +8,8 @@
  * You may not remove or alter this copyright notice or license header.
  */
 
+import { parsePricingUuid } from "@rustok/pricing-frontend/core";
+
 const MAX_CATALOG_PAGE = 2_147_483_647;
 export const newestPublishedCatalogSort = {
   sortBy: "published_at",
@@ -105,6 +107,27 @@ export function catalogPageHref(path: string, query: CatalogQuery, page: number)
   if (page > 1) params.set("page", String(page));
   else params.delete("page");
   return catalogHref(path, params);
+}
+
+/** Recover an empty filtered result without leaving its category or currency context. */
+export function recoverEmptyCatalogHref(path: string, context: {
+  categoryId: string;
+  currencyCode?: string;
+  sortBy: string;
+  sortDirection: string;
+}): string {
+  let categoryId: string | undefined;
+  try {
+    if (context.categoryId) categoryId = parsePricingUuid(context.categoryId);
+  } catch {
+    // A malformed selection cannot provide the scope for a new catalog URL.
+  }
+  return catalogHref(path, storefrontCatalogContext({
+    category_id: categoryId,
+    currency: context.currencyCode,
+    sort_by: context.sortBy,
+    sort_direction: context.sortDirection,
+  }));
 }
 
 // Clearing discovery controls must not discard currency or other unrelated route context.

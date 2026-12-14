@@ -105,8 +105,13 @@ wires Cart SSR and the optional buyer assets explicitly.
   only after the Product list succeeds; it never owns the category heading,
   results, filters, or routes. The rail passes the URL page
   to both native and GraphQL list reads (12 rows per page), while facet counts ignore pagination.
-  Page links preserve the query. An empty later page links back to page one.
-  Storefront core owns the localized navigation and empty-page labels.
+  Page links preserve the query. An empty later page with matching products
+  links back to page one without changing filters. When the owner reports zero
+  matches for a search or attribute filter, the recovery link clears those
+  filters and the page but keeps the category, currency and selected sorting.
+  An empty unfiltered category, failed read or embedded Shop preview does not
+  offer this recovery. Storefront core owns the localized navigation and
+  empty-page labels.
 - Keep storefront route/query state normalization, selected-product view-model
   composition, pricing/seller formatting, pricing-context sanitization/defaulting,
   and pricing deep-link construction in framework-agnostic `src/core.rs`, so

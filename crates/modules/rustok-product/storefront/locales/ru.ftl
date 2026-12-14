@@ -20,6 +20,7 @@ product-list-facetsTruncated = Доступны и другие значения
 product-list-facetsUnbounded = Укажите значение в поле фильтра выше.
 product-list-facetsUnselected = [ ]
 product-list-firstPage = На первую страницу
+product-list-reset-search-and-filters = Сбросить поиск и фильтры
 product-list-previousPage = Предыдущая страница
 product-list-nextPage = Следующая страница
 product-list-pageEmpty = На этой странице нет товаров.

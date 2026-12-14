@@ -89,6 +89,7 @@ Catalog-empty = Товары по заданным критериям не на�
 Catalog-unavailable = Каталог временно недоступен. Попробуйте позже.
 Catalog-filtersUnavailable = Некоторые фильтры каталога или счётчики товаров временно недоступны.
 Catalog-resetFilters = Сбросить фильтры
+Catalog-recoverEmptyResults = Сбросить поиск и фильтры
 Catalog-inStock = В наличии
 Catalog-outOfStock = Нет в наличии
 Catalog-bundleBadge = Комплект

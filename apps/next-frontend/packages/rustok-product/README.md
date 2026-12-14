@@ -86,6 +86,10 @@ Next.js storefront client package for the `rustok-product` module (`crates/modul
   not an omitted response field. Catalog pagination changes only the URL page, falls back to
   page one for malformed values, and provides a way back from empty later pages. A grid used
   as an embedded preview does not produce links to another route's pagination.
+  When catalog search or attribute filters return zero matches, the empty-state
+  link clears them and restarts at page one, keeping the section, currency and
+  sorting. A later page that went empty still links to the first page of the
+  same result set; embedded Shop previews do not show catalog recovery controls.
   The full catalog shows the result range even on a single page. Resetting filters
   clears paging and discovery controls without removing the display currency.
   The results toolbar offers all four owner-supported date orders; selecting one

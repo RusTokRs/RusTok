@@ -24,7 +24,7 @@ import {
 } from "./api/products.ts";
 import {
   catalogPageHref, catalogPageTargets, newestPublishedCatalogHref, newestPublishedCatalogSort,
-  normalizeCatalogSort, parseCatalogPage, storefrontCatalogReturnHref,
+  normalizeCatalogSort, parseCatalogPage, recoverEmptyCatalogHref, storefrontCatalogReturnHref,
 } from "./catalog/pagination.ts";
 import {
   buildProductSpecificationLabels,
@@ -33,6 +33,28 @@ import {
 } from "./catalog/specifications.ts";
 
 import { productShareUrl } from "./catalog/share.ts";
+
+test("empty catalog recovery preserves only the category, currency, and sort", () => {
+  const category = "aaaaaaaa-1111-4444-abcd-111111111111";
+  assert.equal(
+    recoverEmptyCatalogHref("/ru/products", {
+      categoryId: category.toUpperCase(),
+      currencyCode: "eur",
+      sortBy: "created_at",
+      sortDirection: "asc",
+    }),
+    `/ru/products?category_id=${category}&sort_by=created_at&sort_direction=asc&currency=EUR`,
+  );
+  assert.equal(
+    recoverEmptyCatalogHref("/products", {
+      categoryId: "00000000-0000-0000-0000-000000000000",
+      currencyCode: "not a currency",
+      sortBy: "invalid",
+      sortDirection: "invalid",
+    }),
+    "/products",
+  );
+});
 
 test("Product share links carry only the public identity and an exact SKU", () => {
   const origin = "https://store.example.com";

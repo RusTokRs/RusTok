@@ -1031,6 +1031,28 @@ pub fn catalog_page_href(route: &UiRouteContext, base: &str, page: u64) -> Strin
     format!("{base}?{}", encode_ui_query_pairs(&pairs))
 }
 
+/// Recover from a confirmed zero-match catalog, not a failed read or an
+/// out-of-range page. Only normalized catalog scope and ordering survive.
+pub(crate) fn catalog_zero_match_reset_href(
+    catalog_base: &str,
+    controls: &CatalogListInput,
+    total: u64,
+) -> Option<String> {
+    let has_attribute_filter = controls.attribute_filters.iter()
+        .any(|filter| rustok_grid::facet_panel::split_selection(filter).is_some());
+    if total != 0 || (controls.search.is_none() && !has_attribute_filter) {
+        return None;
+    }
+    let category_id = controls.category_id.as_deref().and_then(catalog_category_option_id)
+        .map(|id| id.to_string());
+    Some(apply_ui_query_pairs(catalog_base, &[
+        ("category_id", category_id),
+        ("currency", controls.currency_code.clone()),
+        ("sort_by", controls.sort_by.clone()),
+        ("sort_direction", controls.sort_direction.clone()),
+    ]))
+}
+
 pub(crate) struct CatalogPaginationLabels {
     pub first_page: String,
     pub empty_page: String,
@@ -1679,6 +1701,32 @@ mod tests {
             (Some(1), None)
         );
         assert_eq!(catalog_page_targets(1, 12, 0, false, true), (None, None));
+    }
+
+    #[test]
+    fn zero_match_recovery_preserves_category_currency_and_valid_sort_only() {
+        use crate::catalog_controls::build_catalog_list_input;
+
+        let category = "aaaaaaaa-1111-4444-abcd-111111111111";
+        let input = build_catalog_list_input(
+            Some("boots".into()), Some(category.to_ascii_uppercase()), Some("created_at".into()),
+            Some("asc".into()), Some("color=red".into()),
+        ).with_currency_code(Some("eur".into()));
+
+        for base in ["/ru/modules/products", "/modules/products"] {
+            assert_eq!(catalog_zero_match_reset_href(base, &input, 0),
+                Some(format!("{base}?category_id={category}&currency=EUR&sort_by=created_at&sort_direction=asc")));
+            assert!(catalog_zero_match_reset_href(base, &input, 21).is_none());
+        }
+        let unconstrained = CatalogListInput { search: None, attribute_filters: Vec::new(), ..input.clone() };
+        assert!(catalog_zero_match_reset_href("/modules/products", &unconstrained, 0).is_none());
+        let facet_only = CatalogListInput { search: None, ..input };
+        assert!(catalog_zero_match_reset_href("/modules/products", &facet_only, 0).is_some());
+
+        let no_effective_filters = build_catalog_list_input(
+            Some("  ".into()), None, Some("invalid".into()), None, Some("invalid".into()),
+        );
+        assert!(catalog_zero_match_reset_href("/modules/products", &no_effective_filters, 0).is_none());
     }
 
     #[test]

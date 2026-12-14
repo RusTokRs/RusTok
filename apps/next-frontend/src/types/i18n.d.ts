@@ -258,6 +258,8 @@ export type AppMessageKey =
   | 'Catalog.previousPage'
   | 'Catalog-recentlyPublished'
   | 'Catalog.recentlyPublished'
+  | 'Catalog-recoverEmptyResults'
+  | 'Catalog.recoverEmptyResults'
   | 'Catalog-resetFilters'
   | 'Catalog.resetFilters'
   | 'Catalog-saleBadge'
@@ -1326,6 +1328,8 @@ export interface AppMessageArgs {
   'Catalog.previousPage'?: Record<string, never>;
   'Catalog-recentlyPublished'?: Record<string, never>;
   'Catalog.recentlyPublished'?: Record<string, never>;
+  'Catalog-recoverEmptyResults'?: Record<string, never>;
+  'Catalog.recoverEmptyResults'?: Record<string, never>;
   'Catalog-resetFilters'?: Record<string, never>;
   'Catalog.resetFilters'?: Record<string, never>;
   'Catalog-saleBadge'?: Record<string, never>;
@@ -2395,6 +2399,8 @@ export interface AppMessages {
   'Catalog.previousPage': Record<string, never>;
   'Catalog-recentlyPublished': Record<string, never>;
   'Catalog.recentlyPublished': Record<string, never>;
+  'Catalog-recoverEmptyResults': Record<string, never>;
+  'Catalog.recoverEmptyResults': Record<string, never>;
   'Catalog-resetFilters': Record<string, never>;
   'Catalog.resetFilters': Record<string, never>;
   'Catalog-saleBadge': Record<string, never>;
