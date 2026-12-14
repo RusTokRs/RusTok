@@ -12,6 +12,9 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { PublishedCategoryLayout } from "@rustok/pages-frontend";
 import { forLocale, getTranslations } from "@rustok/next-fluent/server";
+import { cleanStorefrontHref } from "@/shared/locale/public-path";
+import { readStorefrontLocaleMode } from "@/shared/locale/read-storefront-mode";
+import { localizedPath } from "@/shared/seo/site";
 import { storefrontGraphql } from "@/shared/lib/graphql.server";
 import { getStorefrontTenantSlug } from "@/shared/api/modules";
 import { buildRequestSeoMetadata } from "@/shared/seo/request-site.server";
@@ -19,6 +22,7 @@ import { resolveSeoPageContextForRoute } from "@/shared/seo/runtime";
 import {
   buildCatalogFacetCodes,
   CatalogCategoryHeader,
+  CatalogReadUnavailable,
   fetchStorefrontCatalogFacets,
   loadStorefrontCatalog,
   normalizeCatalogSort,
@@ -94,6 +98,10 @@ export default async function ProductsCatalogPage({
     tenantSlug,
   );
   const catalogText = await getTranslations("Catalog");
+  const catalogPath = localizedPath(locale, "/products");
+  const retryPath = products.status === "rejected" && await readStorefrontLocaleMode() === "shopper"
+    ? cleanStorefrontHref(catalogPath, locale)
+    : catalogPath;
   const options = searchOptions.status === "fulfilled" ? searchOptions.value : null;
 
   // Facets describe the whole filtered catalog, so they are requested once per page render with
@@ -140,7 +148,7 @@ export default async function ProductsCatalogPage({
               perPage={products.value.perPage}
               hasNext={products.value.hasNext}
               locale={locale}
-              pagination={{ path: `/${encodeURIComponent(locale)}/products`, query }}
+              pagination={{ path: catalogPath, query }}
               categoryOptions={options?.categoryOptions}
               attributeOptions={options?.attributeOptions}
               currentSearch={search}
@@ -153,7 +161,7 @@ export default async function ProductsCatalogPage({
             />
           </>
         ) : (
-          <p role="alert">{catalogText("unavailable")}</p>
+          <CatalogReadUnavailable locale={locale} path={retryPath} page={page} controls={filter} />
         )}
       </div>
     </main>

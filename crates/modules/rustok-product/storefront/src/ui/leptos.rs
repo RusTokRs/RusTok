@@ -143,6 +143,14 @@ pub fn ProductView() -> impl IntoView {
 
     let breadcrumb_route = StoredValue::new(route_context.clone());
     let page = parse_catalog_page(route_context.query_value("page"));
+    let catalog_retry = StoredValue::new(
+        (route_input.product_id.is_none() && route_input.handle.is_none()).then(|| {
+            (
+                crate::core::catalog_list_retry_href(&facet_route_base, &catalog_input, page),
+                t(route_input.locale.as_deref(), "product-shop-retry", "Try again"),
+            )
+        }),
+    );
     let resource = Resource::new_blocking(
         move || (fetch_request.clone(), catalog_input.clone(), page),
         move |(request, controls, page)| async move {
@@ -359,7 +367,19 @@ pub fn ProductView() -> impl IntoView {
                                         <CatalogRail catalog=data.products controls=results_controls.get_value()
                                             catalog_options=catalog_options_resource catalog_facets=catalog_facets_resource />
                                     }.into_any(),
-                                    Err(err) => view! { <ProductTransportErrorMessage context=load_error error=err /> }.into_any(),
+                                    Err(err) => if let Some((href, label)) = catalog_retry.get_value() {
+                                        view! {
+                                            <div class="space-y-2">
+                                                <ProductTransportErrorMessage context=load_error error=err />
+                                                <a href=href rel="external"
+                                                    class=button_classes(ButtonVariant::Outline, Size::Sm, None)>
+                                                    {label}
+                                                </a>
+                                            </div>
+                                        }.into_any()
+                                    } else {
+                                        view! { <ProductTransportErrorMessage context=load_error error=err /> }.into_any()
+                                    },
                                 }
                             })
                         }}

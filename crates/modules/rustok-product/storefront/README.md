@@ -110,8 +110,10 @@ wires Cart SSR and the optional buyer assets explicitly.
   attribute filters, display currency and sorting. Each active attribute
   selection also has a separate action above the results; removing one keeps
   the search and the other selections.
-  An empty later page with matching products
-  links back to page one without changing filters. When the owner reports zero
+  When the regular catalog read fails, a document link retries the same
+  page with the admitted category, search, filters, currency, and order.
+  A failed read never becomes an empty result. An empty later page with
+  matching products links back to page one without changing filters. When the owner reports zero
   matches for a search or attribute filter, the recovery link clears those
   filters and the page but keeps the category, currency and selected sorting.
   An empty unfiltered category, failed read or embedded Shop preview does not

@@ -81,7 +81,9 @@ Next.js storefront client package for the `rustok-product` module (`crates/modul
   Oversized attribute selections are dropped rather than exceeding the buyer
   URL budget.
 - Catalog rows and optional search options load independently. Missing or incomplete GraphQL
-  responses are not empty results. When optional filters or counts fail, the catalog warns
+  responses are not empty results. On a failed catalog read, the retry link reloads
+  the same storefront view with the search, filters, category, currency, sort and
+  page intact. When optional filters or counts fail, the catalog warns
   without hiding published rows. The detail read treats explicit null as a missing product,
   not an omitted response field. Catalog pagination changes only the URL page, falls back to
   page one for malformed values, and provides a way back from empty later pages. A grid used

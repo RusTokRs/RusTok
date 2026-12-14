@@ -1031,6 +1031,22 @@ pub fn catalog_page_href(route: &UiRouteContext, base: &str, page: u64) -> Strin
     format!("{base}?{}", encode_ui_query_pairs(&pairs))
 }
 
+/// Reissue only the failed list request's normalized discovery state on the
+/// host's mounted catalog path, never the raw route query or buyer selectors.
+pub(crate) fn catalog_list_retry_href(
+    catalog_base: &str,
+    controls: &CatalogListInput,
+    page: u64,
+) -> String {
+    let mut canonical = controls.clone();
+    canonical.category_id = controls.category_id.as_deref().and_then(catalog_category_option_id)
+        .map(|id| id.to_string());
+    let mut filters = std::mem::take(&mut canonical.attribute_filters);
+    filters.retain(|entry| rustok_grid::facet_panel::split_selection(entry).is_some());
+    let href = build_catalog_query_with_filters(catalog_base, &canonical, filters);
+    apply_ui_query_pairs(&href, &[("page", (2..=MAX_CATALOG_PAGE).contains(&page).then(|| page.to_string()))])
+}
+
 /// Recover from a confirmed zero-match catalog, not a failed read or an
 /// out-of-range page. Only normalized catalog scope and ordering survive.
 pub(crate) fn catalog_zero_match_reset_href(
@@ -1774,6 +1790,26 @@ mod tests {
             (Some(1), None)
         );
         assert_eq!(catalog_page_targets(1, 12, 0, false, true), (None, None));
+    }
+
+    #[test]
+    fn catalog_list_retry_rebuilds_only_admitted_catalog_controls_and_page() {
+        use crate::catalog_controls::build_catalog_list_input;
+
+        let controls = build_catalog_list_input(
+            Some(" winter boots ".into()), Some("AAAAAAAA-1111-4444-ABCD-111111111111".into()),
+            Some("created_at".into()), Some("asc".into()), Some("color=blue;size=m".into()),
+        ).with_currency_code(Some("eur".into()));
+        for base in ["/ru/modules/products", "/modules/products"] {
+            let expected = format!(
+                "{base}?search=winter+boots&category_id=aaaaaaaa-1111-4444-abcd-111111111111&sort_by=created_at&sort_direction=asc&attribute_filters=color%3Dblue%3Bsize%3Dm&currency=EUR"
+            );
+            assert_eq!(catalog_list_retry_href(base, &controls, 4), format!("{expected}&page=4"));
+            assert_eq!(catalog_list_retry_href(base, &controls, 1), expected);
+            assert_eq!(catalog_list_retry_href(base, &controls, MAX_CATALOG_PAGE + 1), expected);
+        }
+        assert_eq!(catalog_list_retry_href("/modules/products", &CatalogListInput::default(), 1),
+            "/modules/products");
     }
 
     #[test]

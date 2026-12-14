@@ -142,10 +142,12 @@ export function clearCatalogSearchHref(path: string, context: CatalogRecoveryCon
   return catalogAppliedAttributesHref(path, context, attributeFilters);
 }
 
-/** Start on the first page with clean scoped discovery controls. */
-export function catalogAppliedAttributesHref(path: string, context: CatalogRecoveryContext, attributeFilters: string, search?: string): string {
+/** Keep clean scoped discovery controls; omit page to start a fresh result set. */
+export function catalogAppliedAttributesHref(path: string, context: CatalogRecoveryContext, attributeFilters: string, search?: string, page = 1): string {
   const params = catalogRecoveryParams(context, search);
   if (attributeFilters) params.set("attribute_filters", attributeFilters);
+  const selectedPage = parseCatalogPage(String(page));
+  if (selectedPage > 1) params.set("page", String(selectedPage));
   return catalogHref(path, params);
 }
 

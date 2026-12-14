@@ -93,6 +93,7 @@ export {
   type ProductDetailViewProps,
 } from "./components/product-detail-view";
 export { ProductFilters } from "./components/product-filters";
+export { CatalogReadUnavailable } from "./components/catalog-read-unavailable";
 export { ProductGrid } from "./components/product-grid";
 
 // Register module in storefront slot: home:afterHero

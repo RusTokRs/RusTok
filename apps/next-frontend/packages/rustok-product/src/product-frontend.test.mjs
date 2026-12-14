@@ -35,6 +35,33 @@ import {
 import { appliedCatalogAttributeChips, serializeAttributeFilters, toggleAttributeFilter } from "./catalog/facets.ts";
 import { productShareUrl } from "./catalog/share.ts";
 
+test("catalog retry preserves the requested bounded page and normalized controls", () => {
+  const category = "aaaaaaaa-1111-4444-abcd-111111111111";
+  const context = {
+    categoryId: category.toUpperCase(),
+    currencyCode: "eur",
+    sortBy: "created_at",
+    sortDirection: "asc",
+  };
+  const attrs = "color=blue;size=m";
+  for (const path of ["/ru/products", "/products"]) {
+    const href = catalogAppliedAttributesHref(path, context, attrs, "winter boots", 4);
+    const url = new URL(href, "https://shop.example");
+    assert.equal(url.pathname, path);
+    assert.deepEqual(Object.fromEntries(url.searchParams), {
+      search: "winter boots",
+      category_id: category,
+      sort_by: "created_at",
+      sort_direction: "asc",
+      currency: "EUR",
+      attribute_filters: attrs,
+      page: "4",
+    });
+    assert.equal(catalogAppliedAttributesHref(path, context, attrs, "winter boots", 2_147_483_648),
+                 catalogAppliedAttributesHref(path, context, attrs, "winter boots"));
+  }
+});
+
 test("applied attribute chips use unique labels and remove only one semantic pair", () => {
   const filters = [" Color = red ", "color=red", "color=Red", "size=m", "stale=x"];
   const options = [{ value: "size", label: "Размер" }];
