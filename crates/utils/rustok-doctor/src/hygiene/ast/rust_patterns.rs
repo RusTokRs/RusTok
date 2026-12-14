@@ -600,7 +600,11 @@ fn receiver_mentions_pin(expression: &Expr) -> bool {
         Expr::Unary(unary) => receiver_mentions_pin(&unary.expr),
         Expr::MethodCall(call) => receiver_mentions_pin(&call.receiver),
         Expr::Call(call) => match call.func.as_ref() {
-            Expr::Path(function) => function.path.segments.iter().any(|segment| segment.ident == "Pin"),
+            Expr::Path(function) => function
+                .path
+                .segments
+                .iter()
+                .any(|segment| segment.ident == "Pin"),
             _ => false,
         },
         _ => false,

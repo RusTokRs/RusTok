@@ -1706,8 +1706,10 @@ where
         findings
             .iter()
             .filter(|finding| finding.pattern_id == "P-RUST-ZERO-COPY-OPPORTUNITY")
-            .all(|finding| finding.confidence == rustok_doctor::Confidence::Heuristic
-                && finding.evidence == rustok_doctor::Evidence::Ast)
+            .all(
+                |finding| finding.confidence == rustok_doctor::Confidence::Heuristic
+                    && finding.evidence == rustok_doctor::Evidence::Ast
+            )
     );
 }
 

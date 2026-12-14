@@ -1,7 +1,7 @@
 use crate::catalog::{Rule, rule::*};
 
-mod suppressions;
 mod rust_patterns;
+mod suppressions;
 
 use std::collections::BTreeSet;
 
