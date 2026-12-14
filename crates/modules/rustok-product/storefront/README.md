@@ -134,6 +134,10 @@ cycles read the current owner generations rather than a memoized admission cycle
 Browser quote display, selection feedback and late add success are fenced by the
 verified quote context as well as input, auth, Cart policy and route changes;
 server admission remains independent. The host returns the effective selection URL, retaining the current Cart reference and
-the selected handle (including catalog auto-selection) rather than reusing a stale snapshot. Locked
+the selected handle (including catalog auto-selection) rather than reusing a stale snapshot.
+  A confirmed add for the current buyer cycle opens the Cart owner's drawer
+  when mounted. A separate notice can reopen that drawer without another
+  mutation. An obsolete input, retired scope or unconfirmed response cannot
+  trigger it. Locked
 native/WASM builds and mounted capability, actor, navigation, in-flight and
 real-service evidence are still required before release. See the [shared storefront continuation](../../../../docs/modules/page-builder-backlog.md#storefront-and-identity-continuation-2026-11-13--open).

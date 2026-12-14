@@ -25,6 +25,9 @@ Next.js storefront client package for the `rustok-product` module (`crates/modul
   Cart leaves the current URL reference untouched. Before sending a line add, Cart rechecks the
   confirmed Product selection and route, including after creating a new cart. Navigation can
   stop that unsent line add, not a request that was already transmitted.
+  After the Cart owner confirms the add, the drawer opens. The separate success
+  notice and reopen control are scoped to the same buyer selection, Cart owner,
+  and confirmed cart, and do not reuse the add button as a success indicator.
 - SEO-ready metadata generation and responsive media gallery with aspect-ratio containment.
 - Catalog cards link to the pinned Product identity and carry the explicit display
   currency into the buyer route. They do not copy a SKU or quote selectors from

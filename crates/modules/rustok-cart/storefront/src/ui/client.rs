@@ -86,6 +86,7 @@ pub fn CartClient(
         persist_selection,
     );
     let drawer = DrawerVisibility::new();
+    let controller = controller.with_drawer_opener(Callback::new(move |_| drawer.set(true)));
     if !super::bridge::install(controller, drawer, source) {
         capability.fail_closed();
     }

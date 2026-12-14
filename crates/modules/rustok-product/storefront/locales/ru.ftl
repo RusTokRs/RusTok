@@ -83,6 +83,7 @@ product-buyer-reset = Сбросить выбор
 product-buyer-useCartContext = Запросить цену в контексте корзины
 product-buyer-ordinary = Запросить обычную цену
 product-buyer-selectionLink = Ссылка на этот выбор
+product-buyer-openCart = Открыть корзину
 product-buyer-inspectCart = Проверить и обновить корзину
 product-buyer-resetCart = Сбросить локальную ссылку (корзина не удаляется)
 product-buyer-observation = Цена получена

@@ -84,6 +84,7 @@ product-buyer-reset = Reset selection
 product-buyer-useCartContext = Quote using the cart context
 product-buyer-ordinary = Request an ordinary quote
 product-buyer-selectionLink = Link to this selection
+product-buyer-openCart = Open shopping cart
 product-buyer-inspectCart = Inspect and refresh cart
 product-buyer-resetCart = Forget the local cart reference (does not delete the cart)
 product-buyer-observation = Price observed at

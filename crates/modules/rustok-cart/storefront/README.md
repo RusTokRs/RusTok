@@ -53,6 +53,11 @@ external invalidation still requires a full reload. Source regressions remain un
 
 ## Product buyer lifecycle
 
+A mounted `CartClient` supplies its drawer opener on the shared controller.
+`open_confirmed_drawer` opens only a current, confirmed, nonempty Cart; it
+does not issue a new read or write. Consumers without the mounted drawer can
+still handle the outcome of their own Cart operation.
+
 `CartClient` mounts a single Cart-owned controller, modal and landing bridge; the host injects
 that controller into Product with its current tenant, locale, module capability and guarded URL
 callbacks. The Product selection callback returns the actual host-merged URL, or `None` if it
