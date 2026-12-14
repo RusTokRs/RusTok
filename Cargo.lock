@@ -16496,6 +16496,7 @@ dependencies = [
  "rustok-core",
  "rustok-events",
  "rustok-events-module",
+ "rustok-media-ports",
  "rustok-outbox",
  "rustok-outbox-storage",
  "rustok-pricing-ports",

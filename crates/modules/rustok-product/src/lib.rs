@@ -50,6 +50,8 @@ mod locale_replay_port;
 #[cfg(feature = "server")]
 pub use locale_replay_port::PostgresProductLocaleReplay;
 #[cfg(feature = "server")]
+pub mod media_presentation;
+#[cfg(feature = "server")]
 mod media_reference;
 #[cfg(feature = "migrations")]
 pub mod migrations;

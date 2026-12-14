@@ -62,6 +62,7 @@ product-selected-attributes = Характеристики
 product-selected-galleryTitle = Фотографии товара
 product-selected-galleryImage = Фото
 product-selected-galleryEmpty = Нет фотографии товара
+product-selected-galleryEnlarge = Открыть фото в полном размере (новая вкладка)
 product-selected-purchase = Варианты товара и покупка
 product-selected-description = Описание товара
 product-selected-bundle = Комплект

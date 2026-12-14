@@ -210,6 +210,7 @@ test('image mutations retain their exact request/key through reload recovery', a
         scope: testScope,
         input: {
           mediaId: '00000000-0000-4000-8000-000000000002',
+          position: 0, // Attaching as cover must survive exact-request recovery.
           altText: 'Front view',
           locale: 'en'
         }

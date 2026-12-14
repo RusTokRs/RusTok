@@ -460,45 +460,81 @@ function ProductBuyerInteraction({
       className="space-y-5 border-t border-border pt-5"
       aria-busy={status === "pending"}
     >
-      {axes.map((axis) => (
-        <div key={axis.attributeId} className="space-y-2">
-          <Label
-            htmlFor={`axis-${axis.attributeId}`}
-            className="text-sm font-medium"
-          >
-            {axis.name}
-          </Label>
-          <NativeSelect
-            id={`axis-${axis.attributeId}`}
-            name={`axis.${axis.attributeId}`}
-            value={selection.values[axis.attributeId] ?? ""}
-            disabled={cartState.isUpdating}
-            onChange={(event) =>
-              setInput(
-                updateBuyerInput(input, {
-                  selection: pickBuyerAxis(
-                    product,
-                    selection.values,
-                    axis.attributeId,
-                    event.target.value,
-                  ),
-                }),
-              )
-            }
-          >
-            <option value="">{messages("buyerNotSelected")}</option>
-            {axis.options.map((value) => (
-              <option
-                key={value.optionId}
-                value={value.optionId}
-                disabled={value.disabled}
+      {axes.map((axis) => {
+        const chooseAxisValue = (value: string) =>
+          setInput(
+            updateBuyerInput(input, {
+              selection: pickBuyerAxis(product, selection.values, axis.attributeId, value),
+            }),
+          );
+
+        if (axis.options.length > 12) {
+          return (
+            <div key={axis.attributeId} className="space-y-2">
+              <Label
+                htmlFor={`axis-${axis.attributeId}`}
+                className="text-sm font-medium"
               >
-                {value.value}
-              </option>
-            ))}
-          </NativeSelect>
-        </div>
-      ))}
+                {axis.name}
+              </Label>
+              <NativeSelect
+                id={`axis-${axis.attributeId}`}
+                name={`axis.${axis.attributeId}`}
+                value={selection.values[axis.attributeId] ?? ""}
+                disabled={cartState.isUpdating}
+                onChange={(event) => chooseAxisValue(event.target.value)}
+              >
+                <option value="">{messages("buyerNotSelected")}</option>
+                {axis.options.map((value) => (
+                  <option
+                    key={value.optionId}
+                    value={value.optionId}
+                    disabled={value.disabled}
+                  >
+                    {value.value}
+                  </option>
+                ))}
+              </NativeSelect>
+            </div>
+          );
+        }
+
+        const currentValue = selection.values[axis.attributeId] ?? "";
+        const choices = [
+          { optionId: "", value: messages("buyerNotSelected"), disabled: false },
+          ...axis.options,
+        ];
+        return (
+          <fieldset key={axis.attributeId} disabled={cartState.isUpdating} className="min-w-0">
+            <legend className="mb-2 text-sm font-medium">{axis.name}</legend>
+            <div className="flex flex-wrap gap-2">
+              {choices.map((choice) => {
+                const id = `axis-${axis.attributeId}-${choice.optionId || "clear"}`;
+                return (
+                  <div key={choice.optionId} className="min-w-0">
+                    <input
+                      id={id}
+                      className="peer sr-only"
+                      name={`axis.${axis.attributeId}`}
+                      type="radio"
+                      value={choice.optionId}
+                      checked={currentValue === choice.optionId}
+                      disabled={choice.disabled}
+                      onChange={() => chooseAxisValue(choice.optionId)}
+                    />
+                    <Label
+                      htmlFor={id}
+                      className="min-h-9 max-w-full cursor-pointer break-words rounded-md border border-border px-3 py-1.5 hover:border-primary peer-checked:border-primary peer-checked:bg-primary/10 peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-disabled:cursor-not-allowed peer-disabled:opacity-50"
+                    >
+                      {choice.value}
+                    </Label>
+                  </div>
+                );
+              })}
+            </div>
+          </fieldset>
+        );
+      })}
       {selection.variant && (
         <p className="text-sm">
           {messages("sku")}:{" "}

@@ -28,7 +28,12 @@ Next.js storefront client package for the `rustok-product` module (`crates/modul
   After the Cart owner confirms the add, the drawer opens. The separate success
   notice and reopen control are scoped to the same buyer selection, Cart owner,
   and confirmed cart, and do not reuse the add button as a success indicator.
-- SEO-ready metadata generation and responsive media gallery with aspect-ratio containment.
+- SEO-ready metadata and a responsive media gallery. Featured Product media starts selected;
+  equal positions retain the owner's attachment order. Thumbnail radios and previous/next
+  controls navigate the same gallery. A shared button opens the full-size image in a new tab.
+- The buyer displays short option axes as keyboard-native text swatches, with the shared native
+  select retained for longer lists. These controls use the same canonical SKU selection and do
+  not imply a variant image or color when Product has not supplied one.
 - Catalog cards link to the pinned Product identity and carry the explicit display
   currency into the buyer route. They do not copy a SKU or quote selectors from
   another product, and the prices on the grid remain catalog snapshots.

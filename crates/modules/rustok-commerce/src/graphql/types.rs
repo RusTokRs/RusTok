@@ -183,9 +183,11 @@ pub struct GqlPrice {
 }
 
 #[derive(SimpleObject)]
+#[graphql(complex)]
 pub struct GqlProductImage {
     pub id: Uuid,
     pub media_id: Uuid,
+    #[graphql(skip)]
     pub url: String,
     pub alt_text: Option<String>,
     pub position: i32,
@@ -200,8 +202,10 @@ pub struct GqlProductImageTranslation {
 
 /// Storefront catalog-card image summary owned by the Product module.
 #[derive(SimpleObject)]
+#[graphql(complex)]
 pub struct GqlProductListImage {
     pub media_id: Uuid,
+    #[graphql(skip)]
     pub url: String,
     pub alt_text: Option<String>,
     pub position: i32,

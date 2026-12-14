@@ -264,8 +264,24 @@ pub struct SelectedProductAttributeViewModel {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SelectedProductImageViewModel {
     pub url: String,
+    pub enlarge_href: Option<String>,
     pub alt_text: String,
     pub is_primary: bool,
+}
+
+// An image source is not automatically safe to expose as a navigation target.
+fn gallery_enlarge_href(source: &str) -> Option<String> {
+    let source = source.trim();
+    if source.chars().any(|ch| ch.is_control() || ch == '\\') {
+        return None;
+    }
+    let root_relative = source.starts_with('/') && !source.starts_with("//");
+    let web_url = ["https://", "http://"].into_iter().any(|scheme| {
+        source.strip_prefix(scheme).is_some_and(|rest| {
+            rest.split(['/', '?', '#']).next().is_some_and(|host| !host.is_empty())
+        })
+    });
+    (root_relative || web_url).then(|| source.to_owned())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -409,12 +425,19 @@ pub fn build_selected_product_view_model(
                 .collect(),
         })
         .collect::<Vec<_>>();
-    let gallery = product
+    let mut ordered_images = product
         .images
         .iter()
+        .filter(|image| !image.url.trim().is_empty())
+        .collect::<Vec<_>>();
+    // Stable ties retain Product's upstream attachment order, not Media identity.
+    ordered_images.sort_by_key(|image| image.position);
+    let gallery = ordered_images
+        .into_iter()
         .enumerate()
         .map(|(index, image)| SelectedProductImageViewModel {
             url: image.url.clone(),
+            enlarge_href: gallery_enlarge_href(&image.url),
             alt_text: image
                 .alt_text
                 .clone()
@@ -886,6 +909,7 @@ pub fn build_catalog_rail_view_model(
             image_url: product
                 .primary_image
                 .as_ref()
+                .filter(|image| !image.url.trim().is_empty())
                 .map(|image| image.url.clone()),
             image_alt: product
                 .primary_image
@@ -1564,6 +1588,10 @@ mod tests {
             view_model.gallery[0].alt_text,
             "Trail boot side view".to_string()
         );
+        assert_eq!(
+            view_model.gallery[0].enlarge_href.as_deref(),
+            Some(view_model.gallery[0].url.as_str())
+        );
         assert!(view_model.gallery[0].is_primary);
         assert!(!view_model.gallery[1].is_primary);
         assert_eq!(view_model.gallery[1].alt_text, "Trail boot 2".to_string());
@@ -1668,4 +1696,14 @@ mod tests {
             "Failed to load storefront product data: product transport fallback failed: native_server=server function unavailable; graphql=network unavailable"
         );
     }
+    #[test]
+    fn gallery_links_only_allow_root_relative_or_web_sources() {
+        for source in ["/api/media/example", "https://cdn.example/image.webp", "http://localhost/photo"] {
+            assert_eq!(gallery_enlarge_href(source).as_deref(), Some(source));
+        }
+        for source in ["", "//external.example/image", "javascript:alert(1)", "https://", "data:image/png;base64,abc"] {
+            assert_eq!(gallery_enlarge_href(source), None);
+        }
+    }
+
 }

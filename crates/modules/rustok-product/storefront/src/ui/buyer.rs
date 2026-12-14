@@ -2,7 +2,7 @@
 
 use crate::core::buyer::{self, BuyerInput, BuyerQuoteCycle, ProductBuyerSnapshot};
 use leptos::prelude::*;
-use rustok_ui::{ButtonVariant, SelectOption};
+use rustok_ui::{ButtonVariant, SelectOption, Size};
 use rustok_ui_leptos::{Alert, Button, Input, Label, Select};
 
 #[component]
@@ -343,49 +343,74 @@ fn BuyerAxisControl(
     label: String,
     locked: Signal<bool>,
 ) -> impl IntoView {
+    let group_id = format!("product-axis-{attribute_id}");
     let attribute_id = StoredValue::new(attribute_id);
-    let (value, set_value) = signal(
-        input
-            .get_untracked()
-            .values
-            .get(&attribute_id.get_value())
-            .cloned()
-            .unwrap_or_default(),
-    );
-    Effect::new(move |_| {
-        let next = input
-            .get()
-            .values
-            .get(&attribute_id.get_value())
-            .cloned()
-            .unwrap_or_default();
-        if value.get_untracked() != next {
-            set_value.set(next);
-        }
-    });
-    let options = Signal::derive(move || {
+    let axis_view = Memo::new(move |_| {
         snapshot.with_value(|snapshot| {
-            let mut options = vec![SelectOption::new(
-                "",
-                buyer::labels(snapshot.route.locale.as_deref()).not_selected,
-            )];
-            if let Some(axis) = buyer::axis_views(&snapshot.product, &input.get().values)
+            buyer::axis_views(&snapshot.product, &input.get().values)
                 .into_iter()
                 .find(|axis| axis.attribute_id == attribute_id.get_value())
-            {
-                options.extend(axis.options.into_iter().map(|option| SelectOption {
-                    value: option.value,
-                    label: option.label,
-                    disabled: option.disabled,
-                }));
-            }
-            options
         })
     });
-    view! { <div on:change=move |event| {
-        let next = snapshot.with_value(|snapshot| buyer::pick_axis(&snapshot.product, &input.get_untracked(), &attribute_id.get_value(), &event_target_value(&event)));
-        if let Ok(next) = next { change_input(input, generation, next); }
-    }><Label>{label}<Select id=format!("product-axis-{}", attribute_id.get_value()) options value set_value disabled=locked /></Label></div> }
+    let clear_label = StoredValue::new(
+        snapshot.with_value(|snapshot| buyer::labels(snapshot.route.locale.as_deref()).not_selected),
+    );
+    let choices = Signal::derive(move || {
+        let mut choices = vec![(String::new(), clear_label.get_value())];
+        axis_view.with(|axis| {
+            if let Some(axis) = axis {
+                choices.extend(
+                    axis.options.iter().map(|option| (option.value.clone(), option.label.clone())),
+                );
+            }
+        });
+        choices
+    });
+    view! {
+        <fieldset id=group_id class="min-w-0">
+            <legend class="mb-2 text-sm font-medium text-foreground">{label}</legend>
+            <div class="flex flex-wrap gap-2">
+                <For
+                    each=move || choices.get()
+                    key=|(id, _)| id.clone()
+                    children=move |(id, label)| {
+                        let checked_id = id.clone();
+                        let disabled_id = id.clone();
+                        let disabled = Signal::derive(move || {
+                            locked.get() || (!disabled_id.is_empty() && axis_view.with(|axis| {
+                                axis.as_ref().and_then(|axis| {
+                                    axis.options.iter().find(|option| option.value == disabled_id)
+                                }).is_none_or(|option| option.disabled)
+                            }))
+                        });
+                        view! {
+                            <Button
+                                size=Size::Sm
+                                variant=ButtonVariant::Outline
+                                class="h-auto! min-h-10 max-w-full whitespace-normal! break-words text-start aria-pressed:border-primary aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+                                attr:aria-pressed=move || axis_view.with(|axis| {
+                                    axis.as_ref().is_some_and(|axis| axis.value == checked_id).to_string()
+                                })
+                                disabled=disabled
+                                on_click=Box::new(move || {
+                                    let current = input.get_untracked();
+                                    if current.values.get(&attribute_id.get_value()).map_or("", String::as_str) == id {
+                                        return;
+                                    }
+                                    let next = snapshot.with_value(|snapshot| {
+                                        buyer::pick_axis(&snapshot.product, &current, &attribute_id.get_value(), &id)
+                                    });
+                                    if let Ok(next) = next {
+                                        change_input(input, generation, next);
+                                    }
+                                })
+                            >{label}</Button>
+                        }
+                    }
+                />
+            </div>
+        </fieldset>
+    }
 }
 
 #[cfg(target_arch = "wasm32")]

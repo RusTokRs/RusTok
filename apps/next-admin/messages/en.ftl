@@ -1906,3 +1906,8 @@ email-stateEnabled = Enabled
 email-stateDisabled = Disabled
 
 email-notAvailable = Unavailable
+
+product-mediaGallery-hint = The first image is the cover in the catalog and on the product page.
+product-mediaGallery-cover = Cover
+product-mediaGallery-makeCover = Set as cover
+product-mediaGallery-attachAsCover = Attach as the cover

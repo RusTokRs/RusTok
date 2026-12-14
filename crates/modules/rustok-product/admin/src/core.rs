@@ -710,6 +710,9 @@ pub(crate) struct ProductMediaPanelCopy {
     pub remove: String,
     pub move_up: String,
     pub move_down: String,
+    pub cover: String,
+    pub make_cover: String,
+    pub attach_as_cover: String,
 }
 
 pub(crate) fn build_product_media_panel_copy(locale: Option<&str>) -> ProductMediaPanelCopy {
@@ -718,7 +721,7 @@ pub(crate) fn build_product_media_panel_copy(locale: Option<&str>) -> ProductMed
         subtitle: t(
             locale,
             "product.media.subtitle",
-            "Product images and visual assets.",
+            "The first image is the cover in the catalog and on the product page.",
         ),
         add: t(locale, "product.media.add", "Add image"),
         media_id: t(locale, "product.media.mediaId", "Media ID"),
@@ -728,6 +731,9 @@ pub(crate) fn build_product_media_panel_copy(locale: Option<&str>) -> ProductMed
         remove: t(locale, "product.media.remove", "Remove"),
         move_up: t(locale, "product.media.moveUp", "Move up"),
         move_down: t(locale, "product.media.moveDown", "Move down"),
+        cover: t(locale, "product.media.cover", "Cover"),
+        make_cover: t(locale, "product.media.makeCover", "Set as cover"),
+        attach_as_cover: t(locale, "product.media.attachAsCover", "Attach as the cover"),
     }
 }
 

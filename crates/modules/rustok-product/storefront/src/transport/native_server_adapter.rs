@@ -428,6 +428,50 @@ pub(super) fn product_read_context(
     context
 }
 
+/// Enrich the scoped Product snapshot with Media delivery URLs. Keep the
+/// Product request budget, limit parallel provider calls and never send a
+/// storage key or the old synthetic URL to the browser.
+#[cfg(feature = "ssr")]
+pub(super) async fn resolve_image_urls<'a>(
+    scope: &ProductBuyerScope,
+    locale: &str,
+    images: impl IntoIterator<Item = (uuid::Uuid, &'a mut String)>,
+) {
+    use rustok_product::media_presentation::{
+        MediaPublicImageProvider, resolve_product_image_url,
+    };
+
+    let provider = scope.host.shared_get::<MediaPublicImageProvider>();
+    let context = product_read_context(scope, locale.to_owned(), scope.request.channel_slug.clone());
+    let mut targets = Vec::new();
+    let mut requests = Vec::new();
+    for (media_id, url) in images {
+        requests.push((media_id, std::mem::take(url)));
+        targets.push(url);
+    }
+    let mut pending = requests.into_iter().enumerate();
+    let mut jobs = tokio::task::JoinSet::new();
+    loop {
+        while jobs.len() < 16 {
+            let Some((index, (media_id, url))) = pending.next() else { break; };
+            let provider = provider.clone();
+            let context = context.clone();
+            jobs.spawn(async move {
+                let resolved = resolve_product_image_url(provider.as_ref(), context, media_id, &url).await;
+                (index, resolved)
+            });
+        }
+        match tokio::time::timeout_at(scope.deadline, jobs.join_next()).await {
+            Ok(Some(Ok((index, Some(url))))) => *targets[index] = url,
+            Ok(Some(Ok((_, None)))) => {}
+            Ok(Some(Err(error))) => {
+                tracing::debug!(cancelled = error.is_cancelled(), "Product image lookup did not complete");
+            }
+            _ => break,
+        }
+    }
+}
+
 /// Admission, schema, projection and quote reads share one request budget, including remote
 /// selected providers. Dropping a timed-out future does not certify database cancellation.
 #[cfg(feature = "ssr")]
@@ -497,21 +541,27 @@ async fn storefront_product_detail_native(
         };
         let scope = product_buyer_scope("storefront_product_detail").await?;
         let locale = scope.locale(locale.as_deref());
-        product_read_call(
+        let mut product = product_read_call(
             &scope,
             product_read_port(&scope).read_storefront_product_projection(
                 product_read_context(&scope, locale.clone(), scope.request.channel_slug.clone()),
                 rustok_product::StorefrontProductProjectionRequest {
                     subject,
-                    locale: Some(locale),
+                    locale: Some(locale.clone()),
                     fallback_locale: Some(scope.tenant.default_locale.clone()),
                     public_channel_slug: scope.request.channel_slug.clone(),
                 },
             ),
         )
         .await
-        .map_err(map_product_port_error)
-        .map(|product| product.map(map_product_detail))
+        .map_err(map_product_port_error)?;
+        if let Some(product) = product.as_mut() {
+            resolve_image_urls(
+                &scope, &locale,
+                product.images.iter_mut().map(|image| (image.media_id, &mut image.url)),
+            ).await;
+        }
+        Ok(product.map(map_product_detail))
     }
     #[cfg(not(feature = "ssr"))]
     {

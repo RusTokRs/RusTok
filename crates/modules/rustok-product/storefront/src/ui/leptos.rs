@@ -15,6 +15,7 @@ use crate::model::{ProductDetail, ProductList};
 use crate::transport;
 use leptos::prelude::*;
 use leptos_ui_routing::read_route_query_value;
+use rustok_ui::{ButtonVariant, Size, button_classes};
 use rustok_ui_core::{UiRouteContext, apply_ui_query_pairs};
 use rustok_ui_leptos::{Card, CardContent};
 
@@ -530,25 +531,19 @@ fn ProductGallery(
 ) -> impl IntoView {
     const FRAME: &str = "aspect-square min-w-0 items-center justify-center overflow-hidden rounded-xl border border-border bg-muted/30 p-4 sm:p-6";
     let locale = locale.as_deref();
+    let enlarge_label = t(locale, "product.selected.galleryEnlarge", "Open full-size photo (new tab)");
     if images.is_empty() {
         let empty = crate::i18n::t(locale, "product.selected.galleryEmpty", "No product photo");
         return view! {
             <div class=format!("flex flex-col gap-3 text-sm text-muted-foreground {FRAME}")>
-                <svg aria-hidden="true" class="size-12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-                    <rect x="3" y="4" width="18" height="16" rx="2" />
-                    <path d="m3 16 5-5 4 4 3-3 6 6" />
-                </svg>
+                <rustok_ui_leptos::Icon name=rustok_ui_leptos::IconName::Package class="size-12" />
                 <span>{empty}</span>
             </div>
         }.into_any();
     }
-    if images.len() == 1 {
-        let image = &images[0];
-        let (url, alt) = (image.url.clone(), image.alt_text.clone());
+    if let [image] = images.as_slice() {
         return view! {
-            <div class=format!("flex {FRAME}")>
-                <img src=url alt=alt class="h-full w-full object-contain" />
-            </div>
+            <ProductGalleryImage image=image.clone() frame=format!("flex {FRAME}") enlarge_label />
         }.into_any();
     }
 
@@ -561,23 +556,54 @@ fn ProductGallery(
             <legend class="sr-only">{title}</legend>
             {images.into_iter().enumerate().map(|(index, image)| {
                 let id = format!("{group}-{index}");
-                let label = format!("{image_label} {}", index + 1);
-                let loading = if index == 0 { "eager" } else { "lazy" };
+                let label = format!("{image_label} {}: {}", index + 1, image.alt_text);
+                let thumb_url = image.url.clone();
+                let featured = image.is_primary;
+                let enlarge_label = enlarge_label.clone();
                 view! {
                     <div class="contents">
-                        <input id=id.clone() name=group.clone() type="radio" class="peer sr-only" checked=index == 0 />
-                        <div class=format!("col-span-full row-start-1 hidden peer-checked:flex {FRAME}")>
-                            <img src=image.url.clone() alt=image.alt_text loading=loading class="h-full w-full object-contain" />
-                        </div>
+                        <input id=id.clone() name=group.clone() type="radio" class="peer sr-only" checked=featured />
+                        <ProductGalleryImage image frame=format!("col-span-full row-start-1 hidden peer-checked:flex {FRAME}") enlarge_label />
                         <label for=id class="flex aspect-square min-w-0 cursor-pointer items-center justify-center overflow-hidden rounded-lg border border-border bg-card p-1.5 hover:border-primary peer-checked:border-primary peer-checked:ring-1 peer-checked:ring-primary peer-focus-visible:ring-2 peer-focus-visible:ring-ring">
                             <span class="sr-only">{label}</span>
-                            <img src=image.url alt="" loading="lazy" class="h-full w-full object-contain" />
+                            <img src=thumb_url alt="" loading="lazy" class="h-full w-full object-contain" />
                         </label>
                     </div>
                 }
             }).collect_view()}
         </fieldset>
     }.into_any()
+}
+
+#[component]
+fn ProductGalleryImage(
+    image: crate::core::SelectedProductImageViewModel,
+    frame: String,
+    enlarge_label: String,
+) -> impl IntoView {
+    view! {
+        <figure class=format!("relative {frame}")>
+            <img
+                src=image.url
+                alt=image.alt_text
+                loading=if image.is_primary { "eager" } else { "lazy" }
+                attr:fetchpriority=if image.is_primary { "high" } else { "auto" }
+                class="h-full w-full object-contain"
+            />
+            {image.enlarge_href.map(|href| view! {
+                <a
+                    href=href
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label=enlarge_label.clone()
+                    title=enlarge_label
+                    class=button_classes(ButtonVariant::Outline, Size::Sm, Some("absolute end-3 bottom-3"))
+                >
+                    <rustok_ui_leptos::Icon name=rustok_ui_leptos::IconName::Search />
+                </a>
+            })}
+        </figure>
+    }
 }
 
 #[component]

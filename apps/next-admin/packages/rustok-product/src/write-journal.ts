@@ -278,7 +278,11 @@ export class ProductWriteJournal {
         value.id === this.resource &&
         only(value, ['id', 'scope', 'input']) &&
         object(input) &&
-        only(input, ['mediaId', 'altText', 'locale']) &&
+        only(input, ['mediaId', 'position', 'altText', 'locale']) &&
+        (input.position === undefined ||
+          (Number.isInteger(input.position) &&
+            (input.position as number) >= 0 &&
+            (input.position as number) <= 2147483647)) &&
         typeof input.mediaId === 'string' &&
         uuid.test(input.mediaId) &&
         optionalText(input.altText) &&

@@ -373,3 +373,12 @@ storage format and same-origin Web Lock described in the Next package README.
 The reference composition is not expanded.
 Rust regressions and source guards are authored; compilation, tests, browser
 replay and gatekeeper remain unexecuted.
+
+### Product gallery cover
+
+The Product editor labels the first attachment as the cover. “Set as cover”
+moves an existing attachment to the front using the existing full-order write.
+“Attach as the cover” inserts the new Media reference at position zero.
+Both operations replay the exact saved Product write; the remaining images keep
+their relative order. The catalog thumbnail and the first image on the product
+page read that same persisted order.

@@ -63,6 +63,7 @@ product-selected-attributes = Specifications
 product-selected-galleryTitle = Product photos
 product-selected-galleryImage = Image
 product-selected-galleryEmpty = No product photo
+product-selected-galleryEnlarge = Open full-size photo (new tab)
 product-selected-purchase = Product options and purchase
 product-selected-description = Product description
 product-selected-bundle = Bundle

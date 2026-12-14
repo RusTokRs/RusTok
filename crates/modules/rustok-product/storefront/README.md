@@ -33,8 +33,12 @@ wires Cart SSR and the optional buyer assets explicitly.
   Product detail places the owner-ordered photo gallery beside the existing
   buyer panel on wide screens and stacks them on small screens. Thumbnail
   selection uses native labeled radios in both web hosts and does not depend
-  on buyer hydration or modify the Product/Cart request state. Page Builder
-  purchase links continue to use the existing SKU and quantity handoff.
+  on buyer hydration or modify the Product/Cart request state. The first photo
+  in Product's order loads eagerly; other main images are lazy. Full-size photo
+  links are available for safe web or root-relative media sources. Variant
+  options are labeled controls backed by the Product owner's existing axis and
+  quote state. The gallery belongs to the product, not an individual SKU;
+  Page Builder purchase links continue to use the existing SKU and quantity handoff.
   The GraphQL adapter distinguishes a missing response field from an explicit null
   product. It decodes camelCase search options separately from the native payload.
   On wider screens, search and facets sit beside the results in a two-column layout;

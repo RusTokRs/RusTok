@@ -1896,3 +1896,8 @@ email-stateEnabled = Включено
 email-stateDisabled = Выключено
 
 email-notAvailable = Недоступно
+
+product-mediaGallery-hint = Первое изображение показывается как обложка в каталоге и на странице товара.
+product-mediaGallery-cover = Обложка
+product-mediaGallery-makeCover = Сделать обложкой
+product-mediaGallery-attachAsCover = Добавить как обложку

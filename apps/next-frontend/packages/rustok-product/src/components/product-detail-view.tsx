@@ -10,9 +10,10 @@
 
 "use client";
 
-import { useId, useMemo } from "react";
+import { useId, useMemo, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Package } from "lucide-react";
+import { ArrowLeft, ChevronLeft, ChevronRight, Maximize2, Package } from "lucide-react";
+import { Button } from "@/shared/ui/base/button";
 import { useTranslations } from "@rustok/next-fluent/client";
 import {
   ProductBuyerPanel,
@@ -28,7 +29,7 @@ import type { StorefrontProductImage } from "../api/types";
 export type ProductDetailViewProps = ProductBuyerPanelProps;
 
 function ProductGallery({
-  images,
+  images: ownerImages,
   title,
 }: {
   images: StorefrontProductImage[];
@@ -36,19 +37,18 @@ function ProductGallery({
 }) {
   const t = useTranslations("Product");
   const group = useId();
-  const renderImage = (image: StorefrontProductImage, index: number) => (
-    // The Product owner resolves the source and alt text in the storefront locale.
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
-      src={image.url}
-      alt={image.altText?.trim() || (index === 0 ? title : t("galleryImage", { number: index + 1 }))}
-      loading={index === 0 ? "eager" : "lazy"}
-      className="h-full w-full object-contain"
-    />
+  // Stable sorting preserves Product's attachment ordering when positions tie.
+  const images = useMemo(
+    () => ownerImages.filter((image) => image.url.trim()).sort((left, right) => left.position - right.position),
+    [ownerImages],
   );
+  // One Media asset can back more than one Product attachment (with different alt text).
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const activeIndex = selectedIndex < images.length ? selectedIndex : 0;
+  const active = images[activeIndex];
   const frame = "aspect-square min-w-0 items-center justify-center overflow-hidden rounded-xl border border-border bg-muted/30 p-4 sm:p-6";
 
-  if (images.length === 0) {
+  if (!active) {
     return (
       <div className={`flex flex-col gap-3 text-sm text-muted-foreground ${frame}`}>
         <Package aria-hidden="true" className="size-12" />
@@ -56,33 +56,90 @@ function ProductGallery({
       </div>
     );
   }
-  if (images.length === 1) {
-    return <div className={`flex ${frame}`}>{renderImage(images[0], 0)}</div>;
-  }
+
+  // The owner orders the published media, including the featured item first.
+  const move = (offset: number) => {
+    const target = (activeIndex + offset + images.length) % images.length;
+    setSelectedIndex(target);
+  };
+  const canOpenImage =
+    active.url.startsWith("https://") ||
+    active.url.startsWith("http://") ||
+    (active.url.startsWith("/") &&
+      !active.url.startsWith("//") &&
+      !active.url.includes(String.fromCharCode(92)) &&
+      !/[\r\n\t]/.test(active.url));
 
   return (
-    <fieldset className="grid min-w-0 grid-cols-4 gap-2 sm:grid-cols-6">
-      <legend className="sr-only">{t("galleryTitle")}</legend>
-      {images.map((image, index) => {
-        const id = `${group}-${index}`;
-        return (
-          <div key={id} className="contents">
-            <input id={id} className="peer sr-only" name={group} type="radio" defaultChecked={index === 0} />
-            <div className={`col-span-full row-start-1 hidden peer-checked:flex ${frame}`}>
-              {renderImage(image, index)}
-            </div>
-            <label
-              htmlFor={id}
-              className="flex aspect-square min-w-0 cursor-pointer items-center justify-center overflow-hidden rounded-lg border border-border bg-card p-1.5 hover:border-primary peer-checked:border-primary peer-checked:ring-1 peer-checked:ring-primary peer-focus-visible:ring-2 peer-focus-visible:ring-ring"
-            >
-              <span className="sr-only">{t("galleryImage", { number: index + 1 })}</span>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={image.url} alt="" loading="lazy" className="h-full w-full object-contain" />
-            </label>
+    <section aria-label={t("galleryTitle")} className={images.length > 1 ? "grid min-w-0 gap-3 sm:grid-cols-[4.25rem_minmax(0,1fr)]" : "min-w-0"}>
+      <div className="relative min-w-0 sm:col-start-2">
+        <div className={`flex ${frame}`}>
+          {/* The Product owner resolves each image URL and localized alt text. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={active.url}
+            alt={active.altText?.trim() || (activeIndex === 0 ? title : t("galleryImage", { number: activeIndex + 1 }))}
+            loading="eager"
+            fetchPriority={activeIndex === 0 ? "high" : "auto"}
+            className="h-full w-full object-contain"
+          />
+        </div>
+        {canOpenImage && (
+          <Button asChild variant="outline" size="icon" className="absolute end-2 top-2">
+            <a href={active.url} target="_blank" rel="noopener noreferrer" aria-label={t("galleryOpenImage")}>
+              <Maximize2 aria-hidden="true" />
+            </a>
+          </Button>
+        )}
+        {images.length > 1 && (
+          <div className="mt-2 flex items-center justify-center gap-3">
+            <Button type="button" variant="outline" size="icon" aria-label={t("galleryPrevious")} onClick={() => move(-1)}>
+              <ChevronLeft aria-hidden="true" className="rtl:rotate-180" />
+            </Button>
+            <span aria-live="polite" aria-atomic="true" className="min-w-14 text-center text-sm tabular-nums text-muted-foreground">
+              {activeIndex + 1} / {images.length}
+            </span>
+            <Button type="button" variant="outline" size="icon" aria-label={t("galleryNext")} onClick={() => move(1)}>
+              <ChevronRight aria-hidden="true" className="rtl:rotate-180" />
+            </Button>
           </div>
-        );
-      })}
-    </fieldset>
+        )}
+      </div>
+
+      {images.length > 1 && (
+        <fieldset className="min-w-0 sm:col-start-1 sm:row-start-1">
+          <legend className="sr-only">{t("galleryTitle")}</legend>
+          <div className="flex gap-2 overflow-auto p-1 sm:max-h-[min(55vw,28rem)] sm:flex-col">
+            {images.map((image, index) => {
+              const id = `${group}-${index}`;
+              return (
+                <div key={id} className="shrink-0">
+                  <input
+                    id={id}
+                    className="peer sr-only"
+                    name={group}
+                    type="radio"
+                    checked={activeIndex === index}
+                    onChange={() => setSelectedIndex(index)}
+                  />
+                  <label
+                    htmlFor={id}
+                    className="flex size-14 cursor-pointer items-center justify-center overflow-hidden rounded-lg border border-border bg-card p-1 hover:border-primary peer-checked:border-primary peer-checked:ring-1 peer-checked:ring-primary peer-focus-visible:ring-2 peer-focus-visible:ring-ring"
+                  >
+                    <span className="sr-only">
+                      {t("galleryImage", { number: index + 1 })}
+                      {image.altText?.trim() && `: ${image.altText.trim()}`}
+                    </span>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={image.url} alt="" loading="lazy" className="h-full w-full object-contain" />
+                  </label>
+                </div>
+              );
+            })}
+          </div>
+        </fieldset>
+      )}
+    </section>
   );
 }
 

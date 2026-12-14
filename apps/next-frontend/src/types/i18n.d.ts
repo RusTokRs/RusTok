@@ -854,6 +854,12 @@ export type AppMessageKey =
   | 'Product.galleryEmpty'
   | 'Product-galleryImage'
   | 'Product.galleryImage'
+  | 'Product-galleryNext'
+  | 'Product.galleryNext'
+  | 'Product-galleryOpenImage'
+  | 'Product.galleryOpenImage'
+  | 'Product-galleryPrevious'
+  | 'Product.galleryPrevious'
   | 'Product-galleryTitle'
   | 'Product.galleryTitle'
   | 'Product-pricingUnavailable'
@@ -1846,6 +1852,12 @@ export interface AppMessageArgs {
   'Product.galleryEmpty'?: Record<string, never>;
   'Product-galleryImage': { 'number': string | number | Date };
   'Product.galleryImage': { 'number': string | number | Date };
+  'Product-galleryNext'?: Record<string, never>;
+  'Product.galleryNext'?: Record<string, never>;
+  'Product-galleryOpenImage'?: Record<string, never>;
+  'Product.galleryOpenImage'?: Record<string, never>;
+  'Product-galleryPrevious'?: Record<string, never>;
+  'Product.galleryPrevious'?: Record<string, never>;
   'Product-galleryTitle'?: Record<string, never>;
   'Product.galleryTitle'?: Record<string, never>;
   'Product-pricingUnavailable'?: Record<string, never>;
@@ -2839,6 +2851,12 @@ export interface AppMessages {
   'Product.galleryEmpty': Record<string, never>;
   'Product-galleryImage': { 'number': string | number | Date };
   'Product.galleryImage': { 'number': string | number | Date };
+  'Product-galleryNext': Record<string, never>;
+  'Product.galleryNext': Record<string, never>;
+  'Product-galleryOpenImage': Record<string, never>;
+  'Product.galleryOpenImage': Record<string, never>;
+  'Product-galleryPrevious': Record<string, never>;
+  'Product.galleryPrevious': Record<string, never>;
   'Product-galleryTitle': Record<string, never>;
   'Product.galleryTitle': Record<string, never>;
   'Product-pricingUnavailable': Record<string, never>;
