@@ -35,9 +35,6 @@ fn features(args: &[OsString]) -> Result<Vec<String>, Box<dyn Error>> {
         return reviewed_server_features(
             &std::fs::read_to_string(server_cargo)?,
             installed,
-            manifest.modules.iter().filter_map(|(slug, spec)| {
-                (spec.automatic_connector == Some(true)).then_some(slug.as_str())
-            }),
             server.embed_admin.unwrap_or(false),
             server.embed_storefront.unwrap_or(false),
         );
@@ -55,27 +52,17 @@ fn server_features(
     content: &str,
     installed: impl Fn(&str) -> bool,
 ) -> Result<Vec<String>, Box<dyn Error>> {
-    server_features_with_connectors(content, installed, std::iter::empty())
+    reviewed_server_features(content, installed, false, false)
 }
 
-#[cfg(test)]
-fn server_features_with_connectors<'a>(
+fn reviewed_server_features(
     content: &str,
     installed: impl Fn(&str) -> bool,
-    connectors: impl IntoIterator<Item = &'a str>,
-) -> Result<Vec<String>, Box<dyn Error>> {
-    reviewed_server_features(content, installed, connectors, false, false)
-}
-
-fn reviewed_server_features<'a>(
-    content: &str,
-    installed: impl Fn(&str) -> bool,
-    connectors: impl IntoIterator<Item = &'a str>,
     embed_admin: bool,
     embed_storefront: bool,
 ) -> Result<Vec<String>, Box<dyn Error>> {
     let graph = native_build::ServerFeatureGraph::from_cargo_toml(content)?;
-    let roots = graph.composition_roots(&installed, connectors, embed_admin, embed_storefront)?;
+    let roots = graph.composition_roots(&installed, embed_admin, embed_storefront)?;
     let effective = graph.effective_module_slugs(&roots)?;
     let unexpected = native_build::unexpected_module_features(&effective, installed);
     if !unexpected.is_empty() {
@@ -94,10 +81,18 @@ mod tests {
 
     #[test]
     fn shipped_ai_pairs_select_only_their_owners() {
-        let manifest = rustok_manifest::parse_modules_manifest(include_str!("../../../../../modules.toml")).unwrap();
+        let manifest =
+            rustok_manifest::parse_modules_manifest(include_str!("../../../../../modules.toml"))
+                .unwrap();
         let server = include_str!("../../../../../apps/server/Cargo.toml");
         let graph = native_build::ServerFeatureGraph::from_cargo_toml(server).unwrap();
-        let roots = reviewed_server_features(server, |slug| manifest.modules.contains_key(slug), std::iter::empty(), false, false).unwrap();
+        let roots = reviewed_server_features(
+            server,
+            |slug| manifest.modules.contains_key(slug),
+            false,
+            false,
+        )
+        .unwrap();
         let modules = graph.effective_module_slugs(&roots).unwrap();
         for owner in ["order", "blog", "product", "media"] {
             let pair = format!("ai_{owner}_connector");
@@ -115,14 +110,7 @@ mod tests {
         let cargo = include_str!("../../../../../apps/server/Cargo.toml");
         let graph = native_build::ServerFeatureGraph::from_cargo_toml(cargo).unwrap();
         let plan = |manifest: &rustok_manifest::ModulesManifest| {
-            let roots = server_features_with_connectors(
-                cargo,
-                |slug| manifest.modules.contains_key(slug),
-                manifest.modules.iter().filter_map(|(slug, spec)| {
-                    (spec.automatic_connector == Some(true)).then_some(slug.as_str())
-                }),
-            )
-            .unwrap();
+            let roots = server_features(cargo, |slug| manifest.modules.contains_key(slug)).unwrap();
             graph.effective_module_slugs(&roots).unwrap()
         };
 
@@ -176,6 +164,7 @@ mod tests {
             ("modules.toml", Some(true)),
             ("modules.toml.example", Some(false)),
             ("modules.runtime-local.toml", Some(true)),
+            ("modules.marketplace.toml", Some(true)),
             ("modules.digital-case.toml", None),
             ("modules.browser-smoke.toml", None),
         ] {
@@ -208,7 +197,7 @@ mod tests {
 
     #[test]
     fn release_omits_reviewed_order_dependents_without_changing_other_roots() {
-        use std::collections::{BTreeMap, BTreeSet};
+        use std::collections::BTreeSet;
 
         let shipped = rustok_manifest::parse_modules_manifest(include_str!(
             "../../../../../modules.marketplace.toml"
@@ -216,22 +205,8 @@ mod tests {
         .unwrap();
         let cargo = include_str!("../../../../../apps/server/Cargo.toml");
         let graph = native_build::ServerFeatureGraph::from_cargo_toml(cargo).unwrap();
-        let connector_dependencies: BTreeMap<_, _> = shipped
-            .modules
-            .iter()
-            .filter(|(_, spec)| spec.automatic_connector == Some(true))
-            .map(|(slug, spec)| (slug.clone(), spec.depends_on.clone().unwrap()))
-            .collect();
         let selected_modules = |manifest: &rustok_manifest::ModulesManifest| {
-            let roots = server_features_with_connectors(
-                cargo,
-                |slug| manifest.modules.contains_key(slug),
-                connector_dependencies
-                    .keys()
-                    .filter(|slug| manifest.modules.contains_key(*slug))
-                    .map(String::as_str),
-            )
-            .unwrap();
+            let roots = server_features(cargo, |slug| manifest.modules.contains_key(slug)).unwrap();
             graph.effective_module_slugs(&roots).unwrap()
         };
 
@@ -252,11 +227,6 @@ mod tests {
         for slug in dependents {
             assert!(reduced.modules.remove(slug).is_some());
         }
-        let installed = reduced.modules.keys().cloned().collect();
-        let delta =
-            rustok_manifest::connectors::reconcile(&connector_dependencies, &installed).unwrap();
-        assert!(delta.remove.is_empty() && delta.add.is_empty());
-        assert!(connector_dependencies.is_empty());
         assert!(reduced.settings.as_ref().unwrap().integration_defaults["ai.order_status"]);
         if let Some(defaults) = reduced
             .settings
@@ -276,12 +246,7 @@ mod tests {
             expected
         );
         assert!(selected.difference(&full).next().is_none());
-        for slug in [
-            "ai",
-            "product",
-            "marketplace_seller",
-            "marketplace_listing",
-        ] {
+        for slug in ["ai", "product", "marketplace_seller", "marketplace_listing"] {
             assert!(selected.contains(slug), "retained root {slug}");
         }
         for slug in expected {
@@ -294,16 +259,24 @@ mod tests {
         use std::collections::BTreeSet;
 
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-        let args = |filename: &str| [
-            OsString::from("server"),
-            root.join(filename).into_os_string(),
-            root.join("apps/server/Cargo.toml").into_os_string(),
-        ];
+        let args = |filename: &str| {
+            [
+                OsString::from("server"),
+                root.join(filename).into_os_string(),
+                root.join("apps/server/Cargo.toml").into_os_string(),
+            ]
+        };
         let case_path = "modules.digital-case.toml";
         let case = load_modules_manifest(&root.join(case_path)).unwrap();
         let core_path = "modules.browser-smoke.toml";
         let core = load_modules_manifest(&root.join(core_path)).unwrap();
-        let added = ["accounting", "digital_key", "digiseller_connector", "flex", "media"];
+        let added = [
+            "accounting",
+            "digital_key",
+            "digiseller_connector",
+            "flex",
+            "media",
+        ];
         assert_eq!(core.modules.len(), 13);
         assert_eq!(case.modules.len(), 18);
         for (slug, spec) in &core.modules {
@@ -329,31 +302,18 @@ mod tests {
         assert_eq!(
             features(&args(case_path)).unwrap(),
             [
-                "redis-cache", "mod-accounting", "mod-translation", "mod-flex", "mod-media",
-                "mod-digital_key", "mod-digiseller_connector",
+                "redis-cache",
+                "mod-accounting",
+                "mod-translation",
+                "mod-flex",
+                "mod-media",
+                "mod-digital_key",
+                "mod-digiseller_connector",
             ]
         );
-        assert!(!native_build::supports_native_membership_candidate("digital_key"));
-    }
-
-    #[test]
-    fn release_selects_only_reviewed_connector_features() {
-        let cargo = r#"
-[features]
-default = ["mod-blog", "mod-forum", "mod-forms", "mod-tax"]
-mod-blog = []
-mod-forum = []
-mod-forms = []
-mod-tax = []
-mod-ai_media_connector = ["mod-media"]
-mod-media = []
-"#;
-        let installed = |slug: &str| matches!(slug, "ai_media_connector" | "media");
-        assert_eq!(
-            server_features_with_connectors(cargo, installed, ["ai_media_connector"]).unwrap(),
-            ["mod-ai_media_connector"]
-        );
-        assert!(server_features_with_connectors(cargo, |_| false, ["ai_media_connector"]).is_err());
+        assert!(!native_build::supports_native_membership_candidate(
+            "digital_key"
+        ));
     }
 
     #[test]

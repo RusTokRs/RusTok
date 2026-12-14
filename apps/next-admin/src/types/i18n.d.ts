@@ -1280,8 +1280,6 @@ export type AppMessageKey =
   | 'modules.badge.core'
   | 'modules-badge-extension'
   | 'modules.badge.extension'
-  | 'modules-dependency-added_connectors'
-  | 'modules.dependency.added_connectors'
   | 'modules-dependency-close'
   | 'modules.dependency.close'
   | 'modules-dependency-confirm'
@@ -1302,8 +1300,6 @@ export type AppMessageKey =
   | 'modules.dependency.preview'
   | 'modules-dependency-queued'
   | 'modules.dependency.queued'
-  | 'modules-dependency-removed_connectors'
-  | 'modules.dependency.removed_connectors'
   | 'modules-dependency-retained'
   | 'modules.dependency.retained'
   | 'modules-dependency-uninstall'
@@ -4944,8 +4940,6 @@ export interface AppMessageArgs {
   'modules.badge.core'?: Record<string, never>;
   'modules-badge-extension'?: Record<string, never>;
   'modules.badge.extension'?: Record<string, never>;
-  'modules-dependency-added_connectors'?: Record<string, never>;
-  'modules.dependency.added_connectors'?: Record<string, never>;
   'modules-dependency-close'?: Record<string, never>;
   'modules.dependency.close'?: Record<string, never>;
   'modules-dependency-confirm'?: Record<string, never>;
@@ -4966,8 +4960,6 @@ export interface AppMessageArgs {
   'modules.dependency.preview'?: Record<string, never>;
   'modules-dependency-queued'?: Record<string, never>;
   'modules.dependency.queued'?: Record<string, never>;
-  'modules-dependency-removed_connectors'?: Record<string, never>;
-  'modules.dependency.removed_connectors'?: Record<string, never>;
   'modules-dependency-retained'?: Record<string, never>;
   'modules.dependency.retained'?: Record<string, never>;
   'modules-dependency-uninstall'?: Record<string, never>;
@@ -8609,8 +8601,6 @@ export interface AppMessages {
   'modules.badge.core': Record<string, never>;
   'modules-badge-extension': Record<string, never>;
   'modules.badge.extension': Record<string, never>;
-  'modules-dependency-added_connectors': Record<string, never>;
-  'modules.dependency.added_connectors': Record<string, never>;
   'modules-dependency-close': Record<string, never>;
   'modules.dependency.close': Record<string, never>;
   'modules-dependency-confirm': Record<string, never>;
@@ -8631,8 +8621,6 @@ export interface AppMessages {
   'modules.dependency.preview': Record<string, never>;
   'modules-dependency-queued': Record<string, never>;
   'modules.dependency.queued': Record<string, never>;
-  'modules-dependency-removed_connectors': Record<string, never>;
-  'modules.dependency.removed_connectors': Record<string, never>;
   'modules-dependency-retained': Record<string, never>;
   'modules.dependency.retained': Record<string, never>;
   'modules-dependency-uninstall': Record<string, never>;

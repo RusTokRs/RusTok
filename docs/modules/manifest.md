@@ -24,7 +24,8 @@ remain separate checks. See [AI and Order](../../DECISIONS/2026-12-12-ai-order-s
 and [the composition example](../architecture/overview.md#runtime-composition).
 
 Use an optional binding when its only role is to connect selected owners.
-Preserve existing connector identities until their reviewed cutover.
+Retired internal connector entries are rejected in active compositions. Reviewed cutover of
+an existing installation preserves its tenant intent and history.
 A contract or deployment profile described in the [unified plan](../research/fluid-backend-architecture-unified-plan.md#contract-first-delivery)
 does not introduce a manifest key. Use only fields accepted by the parser
 and the owner of the relevant extension point.
@@ -38,7 +39,6 @@ The root manifest captures:
 - List of platform modules included in the build;
 - Source of each module: `path`, `git`, `crates-io`/`registry`;
 - Coarse-grained dependencies through `depends_on`;
-- Optional, reviewed native connector membership through `automatic_connector = true`; the two owners are still its ordinary `depends_on` entries.
 - `runtime = "module" | "extension"`: `module` is the default and is
   materialized into `ModuleRegistry`; `extension` is a catalogued capability
   contribution that is composed through the generic runtime/transport extension
@@ -241,10 +241,7 @@ hand-maintained inside `rustok-cli`.
 In both admin clients, `moduleDependencyPreview` is read-only and requires
 the same operator privileges as the corresponding mutation. Install follows
 required dependencies transitively and names the missing modules before
-confirmation. Reviewed automatic connectors are shown separately when added to
-the build; they are not dependencies of the installed owner. Uninstall lists
-automatic connector removals separately from blocking dependents and retained
-dependencies. Installation or removal does not rewrite tenant activation
+confirmation. Uninstall lists blocking dependents and retained dependencies. Installation or removal does not rewrite tenant activation
 overrides or publish data. When ordinary dependencies do not block the request,
 preview also runs the exact write-side validation on a copy, including deployment
 co-requisites and compiled-registry constraints. Preview never promises that a

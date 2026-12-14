@@ -87,25 +87,6 @@ The command:
     no automatic rollback approval for the unverified identity.
 - After applying the complete plan, runs `cargo xtask module lint <slug>` and then `cargo xtask module validate <slug>`, unless `--skip-validate` is explicitly supplied. A failure returns a non-zero result and starts recovery.
 
-### Native module connector
-
-```bash
-cargo xtask scaffold example_connector --connector blog,media --dry-run
-```
-
-`--connector <a>,<b>` generates a normal Optional native module, with no UI,
-schema, migrations, or standalone service. Both owners must already exist as
-distinct path modules. The generator records the same owners in
-`rustok-module.toml`, `modules.toml`, and the Rust runtime dependency descriptor.
-The generated opt-in server and distribution features select the optional owner
-features; Core owners are already part of the platform. Default features and
-owner crates are unchanged.
-
-This is a scaffold, not an implemented integration. Add the typed bridge
-against both owners' public contracts and verify it before publishing an
-operational capability. Use `--dry-run` to see the source and registration plan
-without writing; omit it to apply the plan through the normal scaffold transaction.
-
 **Verification and remaining limitations:** The generator builds a complete
 source/registration plan before writing. `--dry-run` prints unified diffs for
 all planned files, including complete content for newly created files. Updates
@@ -511,8 +492,8 @@ Use `--no-bootstrap` to only prepare env files, or `--dry-run` to inspect the ac
 
 - `cargo xtask validate-manifest` validates the central composition contract for every module declared in `modules.toml`.
   It expands local Cargo feature groups before checking the default server.
-  An automatic connector can retain its tenant preference while a compiled
-  owner is disabled. Ordinary consumers still require their dependency closure.
+  Ordinary consumers require their dependency closure. Optional owner bindings
+  do not create another module or Cargo feature.
   The host UI and central documentation checks use the union of the stock,
   browser smoke, Digital Case, runtime-local and example package declarations.
   Conflicting declarations fail validation. This inventory never changes

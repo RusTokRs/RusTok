@@ -215,7 +215,6 @@ pub enum ModulePresetReason {
     Explicit,
     Dependency(String),
     CoRequisite(String),
-    AutomaticConnector(Vec<String>),
 }
 
 #[derive(Clone, Debug, Error, PartialEq, Eq)]

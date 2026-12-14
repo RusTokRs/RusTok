@@ -9,7 +9,7 @@ pub struct ModulesManifest {
     pub app: String,
     #[serde(default)]
     pub build: Option<BuildConfig>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::deserialize_composition_modules")]
     pub modules: BTreeMap<String, ModuleSpec>,
     #[serde(default)]
     pub settings: Option<Settings>,
@@ -77,9 +77,6 @@ pub struct ModuleSpec {
     pub path: Option<String>,
     #[serde(default)]
     pub required: bool,
-    /// Reviewed stateless native connector, included only with both owners.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub automatic_connector: Option<bool>,
     #[serde(default)]
     pub version: Option<String>,
     #[serde(default)]

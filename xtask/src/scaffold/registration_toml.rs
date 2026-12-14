@@ -12,35 +12,9 @@ pub(super) const MIGRATIONS: &str = "crates/utils/rustok-migrations/Cargo.toml";
 pub(super) const UDEPS_NORMAL: &[&str] =
     &["package", "metadata", "cargo-udeps", "ignore", "normal"];
 
-pub(super) fn connector_feature_dependencies(
-    opts: &ScaffoldOptions,
-    manifest: &rustok_manifest::ModulesManifest,
-) -> Result<Vec<String>> {
-    let mut features = Vec::new();
-    for slug in opts.connector_dependencies() {
-        let owner = manifest
-            .modules
-            .get(slug)
-            .with_context(|| format!("Connector owner '{slug}' is not in modules.toml"))?;
-        anyhow::ensure!(
-            owner.source == "path" && owner.path.is_some(),
-            "Connector owner '{slug}' must be an existing path module"
-        );
-        if !owner.required {
-            features.push(format!("mod-{slug}"));
-        }
-    }
-    Ok(features)
-}
-
-pub(super) fn module_feature_edges(
-    opts: &ScaffoldOptions,
-    relative: &str,
-    connector_features: &[String],
-) -> Vec<String> {
+pub(super) fn module_feature_edges(opts: &ScaffoldOptions, relative: &str) -> Vec<String> {
     let name = opts.crate_name();
     let mut edges = vec![format!("dep:{name}")];
-    edges.extend_from_slice(connector_features);
     if relative == SERVER {
         edges.push(format!("rustok-distribution/mod-{}", opts.slug));
         if opts.has_graphql() {
@@ -56,8 +30,6 @@ pub(super) fn module_feature_edges(
 pub(super) fn register(root: &Path, workspace_root: &Path, opts: &ScaffoldOptions) -> Result<()> {
     let name = opts.crate_name();
     let module_path = format!("crates/modules/{name}");
-    let manifest = rustok_manifest::load_modules_manifest(root.join("modules.toml"))?;
-    let connector_features = connector_feature_dependencies(opts, &manifest)?;
     edit(root, "modules.toml", |editor| {
         let manifest = rustok_manifest::parse_modules_manifest(editor.source)?;
         anyhow::ensure!(
@@ -82,14 +54,6 @@ pub(super) fn register(root: &Path, workspace_root: &Path, opts: &ScaffoldOption
         ]
         .into_iter()
         .collect();
-        if !opts.connector_dependencies().is_empty() {
-            let owners = opts
-                .connector_dependencies()
-                .iter()
-                .map(String::as_str)
-                .collect::<toml_edit::Array>();
-            entry.insert("depends_on", Value::Array(owners));
-        }
         entry.fmt();
         let entry = Value::InlineTable(entry);
         let modules = editor.get(&["modules"]).and_then(Item::as_table);
@@ -193,16 +157,7 @@ pub(super) fn register(root: &Path, workspace_root: &Path, opts: &ScaffoldOption
         let feature = format!("mod-{}", opts.slug);
         for relative in [SERVER, DISTRIBUTION] {
             edit(root, relative, |editor| {
-                for owner_feature in &connector_features {
-                    anyhow::ensure!(
-                        editor
-                            .get(&["features", owner_feature.as_str()])
-                            .and_then(Item::as_array)
-                            .is_some(),
-                        "Connector requires missing feature '{owner_feature}' in {relative}"
-                    );
-                }
-                let edges = module_feature_edges(opts, relative, &connector_features);
+                let edges = module_feature_edges(opts, relative);
                 if relative == SERVER && editor.get(UDEPS_NORMAL).is_some() {
                     let ignore = editor.strings(UDEPS_NORMAL)?;
                     let count = ignore.iter().filter(|dep| **dep == name).count();

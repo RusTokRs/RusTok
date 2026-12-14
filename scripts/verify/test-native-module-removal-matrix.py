@@ -17,7 +17,7 @@ class RemovalMatrixTests(unittest.TestCase):
         self.manifest = tomllib.loads(self.baseline)
         self.dependencies, _ = AUDIT["catalog_contract"](self.manifest)
 
-    def test_blog_and_forum_keep_taxonomy_and_remove_automatic_dependents(self):
+    def test_blog_and_forum_removal_keeps_taxonomy(self):
         for pilot, expected in (("blog", {"blog"}), ("forum", {"forum"})):
             removed = AUDIT["removal_closure"](pilot, self.dependencies)
             self.assertEqual(removed, expected)
@@ -34,7 +34,7 @@ class RemovalMatrixTests(unittest.TestCase):
             <= AUDIT["removal_closure"]("pricing", self.dependencies)
         )
 
-    def test_media_fixture_removes_real_dependents_but_preserves_other_connectors(self):
+    def test_media_fixture_removes_real_dependents_and_preserves_other_owners(self):
         self.assertNotIn("ai_order_connector", self.manifest["modules"])
         removed = AUDIT["removal_closure"]("media", self.dependencies)
         self.assertEqual(removed, {"media", "profiles", "forum"})
