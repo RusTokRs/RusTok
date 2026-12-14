@@ -194,5 +194,15 @@ test("rejects a PostgreSQL fixture that skips the Taxonomy owner migrations", ()
     ),
   );
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /must apply Search and Taxonomy owner migrations/);
+  assert.match(result.stderr, /must apply Search, Taxonomy and Blog owner migrations/);
+});
+
+test("rejects a PostgreSQL fixture that skips the Blog owner migrations", () => {
+  const result = rejects((root) =>
+    rewrite(root, postgresTestPath, (source) =>
+      source.replace(".chain(BlogMigrationSource.migrations())", ""),
+    ),
+  );
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /must apply Search, Taxonomy and Blog owner migrations/);
 });

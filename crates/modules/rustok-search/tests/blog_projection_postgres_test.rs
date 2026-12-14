@@ -17,7 +17,7 @@ use std::io;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use rustok_blog::BlogSearchProjectionSource;
+use rustok_blog::{BlogSearchProjectionSource, migrations::BlogMigrationSource};
 use rustok_core::{MigrationSource, events::EventHandler};
 use rustok_events::{ContractEventEnvelope, DomainEvent, EventEnvelope};
 use rustok_profiles_ports::{
@@ -87,10 +87,16 @@ impl PostgresSearchTestDb {
                 .migrations()
                 .into_iter()
                 .chain(TaxonomyModule.migrations())
+                .chain(BlogMigrationSource.migrations())
             {
                 migration.up(&manager).await?;
             }
-            create_blog_projection_source_tables(&db).await
+            // A sentinel account makes any regression to a users-table join observable.
+            db.execute_unprepared(
+                "CREATE TABLE users (id UUID PRIMARY KEY, tenant_id UUID NOT NULL, name TEXT NOT NULL)",
+            )
+            .await?;
+            Ok::<(), sea_orm::DbErr>(())
         }
         .await;
 
@@ -939,72 +945,6 @@ fn envelope(
     Ok(ContractEventEnvelope::new(tenant_id, actor_id, event)?.into_root_envelope()?)
 }
 
-async fn create_blog_projection_source_tables(
-    db: &DatabaseConnection,
-) -> Result<(), sea_orm::DbErr> {
-    // The fixture seeds the Blog rows read by the owner projection. Taxonomy uses its migrations.
-    db.execute_unprepared(
-        r#"
-        CREATE TABLE users (
-            id UUID PRIMARY KEY,
-            tenant_id UUID NOT NULL,
-            name TEXT NOT NULL
-        );
-
-        CREATE TABLE blog_posts (
-            id UUID PRIMARY KEY,
-            tenant_id UUID NOT NULL,
-            author_id UUID NOT NULL,
-            category_id UUID NULL,
-            status TEXT NOT NULL,
-            slug TEXT NOT NULL,
-            metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
-            featured_image_url TEXT NULL,
-            published_at TIMESTAMPTZ NULL,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-            archived_at TIMESTAMPTZ NULL,
-            scheduled_at TIMESTAMPTZ NULL,
-            is_pinned BOOLEAN NOT NULL DEFAULT FALSE,
-            pinned_at TIMESTAMPTZ NULL,
-            comment_count INTEGER NOT NULL DEFAULT 0,
-            version INTEGER NOT NULL DEFAULT 1
-        );
-
-        CREATE TABLE blog_post_translations (
-            id UUID PRIMARY KEY,
-            post_id UUID NOT NULL,
-            locale TEXT NOT NULL,
-            title TEXT NOT NULL,
-            excerpt TEXT NULL,
-            seo_title TEXT NULL,
-            seo_description TEXT NULL,
-            body TEXT NOT NULL,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        );
-
-        CREATE TABLE blog_post_channel_visibility (
-            id UUID PRIMARY KEY,
-            tenant_id UUID NOT NULL,
-            post_id UUID NOT NULL,
-            channel_slug TEXT NOT NULL,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        );
-
-        CREATE TABLE blog_post_tags (
-            post_id UUID NOT NULL,
-            tag_id UUID NOT NULL,
-            tenant_id UUID NOT NULL,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-            PRIMARY KEY (post_id, tag_id)
-        );
-        "#,
-    )
-    .await?;
-    Ok(())
-}
-
 async fn insert_blog_post(
     db: &DatabaseConnection,
     tenant_id: Uuid,
@@ -1026,6 +966,10 @@ async fn insert_blog_post(
         r#"
         INSERT INTO users (id, tenant_id, name)
         VALUES ('{author_id}', '{tenant_id}', 'Search Author')
+        ON CONFLICT (id) DO NOTHING;
+
+        INSERT INTO blog_categories (id, tenant_id)
+        VALUES ('{category_id}', '{tenant_id}')
         ON CONFLICT (id) DO NOTHING;
 
         INSERT INTO blog_posts (

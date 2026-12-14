@@ -165,9 +165,9 @@ for (const marker of [
 }
 
 // --- PostgreSQL lifecycle harness ------------------------------------------------
-// Require both owner migration lists to be applied in the fixture schema.
-if (!/for\s+migration\s+in\s+SearchModule\s*\.migrations\(\)\s*\.into_iter\(\)\s*\.chain\(TaxonomyModule\.migrations\(\)\)\s*\{\s*migration\.up\(&manager\)\.await\?;/.test(postgresTest)) {
-  failures.push(`${postgresTestPath}: the fixture must apply Search and Taxonomy owner migrations`);
+// Apply the real owner migrations in dependency order; do not mirror their DDL.
+if (!/for\s+migration\s+in\s+SearchModule\s*\.migrations\(\)\s*\.into_iter\(\)\s*\.chain\(TaxonomyModule\.migrations\(\)\)\s*\.chain\(BlogMigrationSource\.migrations\(\)\)\s*\{\s*migration\.up\(&manager\)\.await\?;/.test(postgresTest)) {
+  failures.push(`${postgresTestPath}: the fixture must apply Search, Taxonomy and Blog owner migrations`);
 }
 for (const marker of [
   "RUSTOK_SEARCH_TEST_DATABASE_URL",
@@ -189,14 +189,21 @@ for (const marker of [
   "Published body",
   "INSERT INTO taxonomy_terms",
   "INSERT INTO taxonomy_term_translations",
-  "CREATE TABLE blog_post_tags",
+  "INSERT INTO blog_post_tags",
   "blog_module_disable_cleans_scope_and_enable_rebuilds_it",
   "targeted_reindex_removes_stale_document_when_source_post_is_missing",
   "assert!(\n        !handler.handles(&created_event.event),",
 ]) {
   requireMarker(postgresTest, marker, postgresTestPath);
 }
-for (const marker of ["LEFT JOIN users", "users u", "CREATE TABLE taxonomy_terms", "CREATE TABLE taxonomy_term_translations"]) {
+for (const marker of [
+  "LEFT JOIN users",
+  "users u",
+  "CREATE TABLE taxonomy_terms",
+  "CREATE TABLE taxonomy_term_translations",
+  "CREATE TABLE blog_posts",
+  "CREATE TABLE blog_post_tags",
+]) {
   rejectMarker(postgresTest, marker, postgresTestPath);
 }
 
