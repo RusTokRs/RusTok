@@ -45,13 +45,17 @@ wires Cart SSR and the optional buyer assets explicitly.
   compact thumbnails run vertically beside the large photo on wide screens and
   scroll horizontally beneath it on narrow ones. The current thumbnail uses the
   storefront accent. Selection uses native labeled radios and does not depend
-  on buyer hydration or modify the Product/Cart request state. The first photo
-  in Product's order loads eagerly; other main images are lazy. Full-size photo
-  links keep a direct safe media link as the no-JavaScript fallback. When the
-  standalone gallery asset is available, that control opens a viewport-sized
-  native dialog from the active SKU or thumbnail photo. Previous/next controls
-  and arrows wrap only within the dialog; Escape closes it and focus returns
-  to the opener. The dialog does not change buyer or thumbnail selection.
+  on buyer hydration or modify the Product/Cart request state. With the Product
+  detail asset, on-photo arrow buttons wrap through multiple photos in the
+  same order as the thumbnails, announce the selected position, and keep the
+  thumbnail visible without scrolling the page. The thumbnails work without
+  JavaScript. The initial photo loads eagerly; other main images are lazy.
+  Full-size photo links keep a direct safe media link as the no-JavaScript
+  fallback. When the standalone gallery asset is available, that control opens
+  a viewport-sized native dialog from the active SKU or thumbnail photo.
+  Inside the dialog, previous/next buttons and arrow keys wrap through photos;
+  Escape closes it and focus returns to the opener. The dialog does not change
+  buyer or thumbnail selection.
   The Product detail asset is independent of Cart and the Product buyer WASM.
   The copy action shares a same-origin Product identity link with an optional
   exact SKU; pricing, quantity, search, Cart and other session selectors are

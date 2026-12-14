@@ -2,6 +2,64 @@
 // action, and progressive information tabs. Never changes buyer or Cart state.
 const galleries = new WeakMap();
 
+const inlineGalleries = new WeakSet();
+
+function enhanceInlineGallery(root) {
+    if (inlineGalleries.has(root)) return;
+    const rail = root.querySelector("[data-product-gallery-rail]");
+    const controls = root.querySelector("[data-product-gallery-inline-controls]");
+    if (!rail || !controls) return;
+    const previous = controls.querySelector("[data-product-gallery-inline-prev]");
+    const next = controls.querySelector("[data-product-gallery-inline-next]");
+    const status = controls.querySelector("[data-product-gallery-inline-position]");
+    const radios = Array.from(rail.querySelectorAll("input[data-product-gallery-radio]"));
+    if (!previous || !next || radios.length < 2) return;
+
+    function reveal(radio) {
+        const label = radio.labels?.[0];
+        if (!label || !rail.contains(label)) return;
+        const outer = rail.getBoundingClientRect();
+        const inner = label.getBoundingClientRect();
+        const left = outer.left + rail.clientLeft;
+        const top = outer.top + rail.clientTop;
+        const right = left + rail.clientWidth;
+        const bottom = top + rail.clientHeight;
+        // Adjust only this scroll container: scrollIntoView could also move
+        // the storefront document. Physical deltas work for RTL scrollLeft.
+        if (inner.left < left) rail.scrollLeft += inner.left - left;
+        else if (inner.right > right) rail.scrollLeft += inner.right - right;
+        if (inner.top < top) rail.scrollTop += inner.top - top;
+        else if (inner.bottom > bottom) rail.scrollTop += inner.bottom - bottom;
+    }
+
+    function move(step) {
+        const current = radios.findIndex((radio) => radio.checked);
+        const origin = current < 0 ? (step > 0 ? radios.length - 1 : 0) : current;
+        const target = radios[(origin + step + radios.length) % radios.length];
+        // The visible inline photo is the native radio projection. Keep
+        // existing buyer/lightbox handoffs without creating selection state.
+        target.click();
+    }
+
+    function announce(radio) {
+        const position = radio.nextElementSibling?.dataset.productGalleryPosition;
+        if (status && position && status.textContent !== position) status.textContent = position;
+    }
+
+    previous.addEventListener("click", () => move(-1));
+    next.addEventListener("click", () => move(1));
+    rail.addEventListener("change", (event) => {
+        if (!radios.includes(event.target) || !event.target.checked) return;
+        reveal(event.target);
+        announce(event.target);
+    });
+    inlineGalleries.add(root);
+    const active = radios.find((radio) => radio.checked);
+    if (active) announce(active);
+    controls.hidden = false;
+    if (active) reveal(active);
+}
+
 function enhance(root) {
     if (galleries.has(root)) return galleries.get(root);
     const dialog = root.querySelector("[data-product-gallery-lightbox]");
@@ -374,6 +432,9 @@ if (!document.getElementById("app")) {
                 const root = node.closest(detailTabRoots);
                 if (root) enhanceDetailTabs(root);
                 else for (const nested of node.querySelectorAll(detailTabRoots)) enhanceDetailTabs(nested);
+                const gallery = node.closest("[data-product-gallery]");
+                if (gallery) enhanceInlineGallery(gallery);
+                else for (const nested of node.querySelectorAll("[data-product-gallery]")) enhanceInlineGallery(nested);
             }
         }
     });
@@ -384,8 +445,9 @@ window.addEventListener("hashchange", () => {
 });
 
 const dialogAvailable = typeof HTMLDialogElement !== "undefined";
-if (dialogAvailable) {
-    for (const root of document.querySelectorAll("[data-product-gallery]")) enhance(root);
+for (const root of document.querySelectorAll("[data-product-gallery]")) {
+    enhanceInlineGallery(root);
+    if (dialogAvailable) enhance(root);
 }
 for (const root of document.querySelectorAll("[data-product-share]")) enhanceShare(root);
 
@@ -394,7 +456,10 @@ document.addEventListener("focusin", (event) => {
     const tabs = event.target.closest(detailTabRoots);
     if (tabs) enhanceDetailTabs(tabs);
     const gallery = event.target.closest("[data-product-gallery]");
-    if (dialogAvailable && gallery) enhance(gallery);
+    if (gallery) {
+        enhanceInlineGallery(gallery);
+        if (dialogAvailable) enhance(gallery);
+    }
     const share = event.target.closest("[data-product-share]");
     if (share) enhanceShare(share);
 });

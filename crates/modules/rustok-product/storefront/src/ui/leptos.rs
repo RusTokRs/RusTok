@@ -907,6 +907,10 @@ fn ProductGallery(
 
     let title = crate::i18n::t(locale, "product.selected.galleryTitle", "Product photos");
     let image_label = crate::i18n::t(locale, "product.selected.galleryImage", "Image");
+    use rustok_ui_leptos::{Button, Icon, IconName};
+    let previous = t(locale, "product.selected.galleryPrevious", "Previous photo");
+    let next = t(locale, "product.selected.galleryNext", "Next photo");
+    const INLINE_ARROW: &str = "pointer-events-auto size-10 shrink-0 rounded-full bg-card/95";
     let group = format!("product-gallery-{product_id}");
     // The rail stays static: its overflow clips the thumbnails, not the
     // absolute photo whose containing block is the outer fieldset. The grid
@@ -915,11 +919,11 @@ fn ProductGallery(
     // the existing SKU/lightbox bridge. Place it in-flow with its label so
     // native keyboard selection can scroll the correct thumbnail into view.
     view! {
-        <div data-product-gallery=can_enlarge.then_some("true") data-product-gallery-label=open_label>
+        <div data-product-gallery="true" data-product-gallery-label=open_label>
         <fieldset class="relative grid min-w-0 grid-cols-1 gap-2 md:grid-cols-[5rem_minmax(0,1fr)]">
             <legend class="sr-only">{title}</legend>
             <div aria-hidden="true" class="pointer-events-none col-start-1 row-start-1 aspect-square w-full md:col-start-2"></div>
-            <div class="col-start-1 row-start-2 flex min-h-0 min-w-0 gap-2 overflow-x-auto overflow-y-hidden p-1 md:row-start-1 md:flex-col md:overflow-x-hidden md:overflow-y-auto md:[contain:size]">
+            <div data-product-gallery-rail="true" class="col-start-1 row-start-2 flex min-h-0 min-w-0 gap-2 overflow-x-auto overflow-y-hidden p-1 md:row-start-1 md:flex-col md:overflow-x-hidden md:overflow-y-auto md:[contain:size]">
                 {images.into_iter().enumerate().map(|(index, image)| {
                     let id = crate::core::gallery_radio_id(&product_id, index);
                     let label = format!("{image_label} {}: {}", index + 1, image.alt_text);
@@ -929,7 +933,7 @@ fn ProductGallery(
                     let position = gallery_position(locale, index + 1, count);
                     view! {
                         <div class="grid shrink-0">
-                            <input id=id.clone() name=group.clone() type="radio"
+                            <input id=id.clone() name=group.clone() type="radio" data-product-gallery-radio="true"
                                 class="peer col-start-1 row-start-1 size-px self-center justify-self-center opacity-0" checked=featured />
                             <ProductGalleryImage image
                                 frame=format!("absolute inset-x-0 top-0 hidden peer-checked:flex bg-card md:start-22 {FRAME}")
@@ -941,6 +945,20 @@ fn ProductGallery(
                         </div>
                     }
                 }).collect_view()}
+            </div>
+            <div data-product-gallery-inline-controls="true" hidden
+                class="pointer-events-none absolute inset-x-0 top-0 z-10 aspect-square md:start-22">
+                <p data-product-gallery-inline-position="true" role="status" aria-live="polite" aria-atomic="true" class="sr-only"></p>
+                <div class="absolute inset-x-0 top-1/2 flex -translate-y-1/2 items-center justify-between px-2 sm:px-3">
+                    <Button variant=ButtonVariant::Outline size=Size::Icon class=INLINE_ARROW
+                        aria_label=previous attr:data-product-gallery-inline-prev="true">
+                        <Icon name=IconName::ChevronLeft size=20 class="rtl:rotate-180" />
+                    </Button>
+                    <Button variant=ButtonVariant::Outline size=Size::Icon class=INLINE_ARROW
+                        aria_label=next attr:data-product-gallery-inline-next="true">
+                        <Icon name=IconName::ChevronRight size=20 class="rtl:rotate-180" />
+                    </Button>
+                </div>
             </div>
         </fieldset>
         {can_enlarge.then(|| view! {
