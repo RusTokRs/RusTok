@@ -176,7 +176,7 @@ test("home composition shows a retryable policy error when its own read fails", 
   const translations = Object.assign(() => "", { raw: () => [] });
   const { api } = await load("../[locale]/page.tsx", {
     react: { cache: (fn) => fn },
-    "next/link": { default: () => null },
+    "@/shared/locale/shopper-navigation": { default: () => null },
     "@rustok/pages-frontend": { fetchPublishedHomePage: () => assert.fail("home read without policy") },
     "lucide-react": {},
     "@rustok/next-fluent/server": { getTranslations: async () => translations },
@@ -221,7 +221,7 @@ test("home routes use the assigned publication only when Pages is effective", as
     let ownerReads = 0;
     const { api } = await load("../[locale]/page.tsx", {
       react: { cache: (fn) => fn },
-      "next/link": { default: () => null },
+      "@/shared/locale/shopper-navigation": { default: () => null },
       "@rustok/pages-frontend": {
         fetchPublishedHomePage: async (locale, tenant) => {
           assert.deepEqual([locale, tenant], ["en", "demo"]);

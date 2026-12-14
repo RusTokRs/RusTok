@@ -11,7 +11,7 @@
 "use client";
 
 import { useEffect, useId, useRef } from "react";
-import Link from "next/link";
+import Link from "@/shared/locale/shopper-navigation";
 import { useTranslations } from "@rustok/next-fluent";
 import { ArrowRight, Loader2, Minus, Package, Plus, ShoppingBag, Trash2, X } from "lucide-react";
 import { useCart } from "../context/cart-context";

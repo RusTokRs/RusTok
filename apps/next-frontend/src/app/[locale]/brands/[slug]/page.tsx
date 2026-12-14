@@ -7,7 +7,7 @@
  */
 
 import type { Metadata } from 'next';
-import Link from 'next/link';
+import Link from '@/shared/locale/shopper-navigation';
 import { BrandLogo } from '@/features/brands/components/brand-logo';
 import { notFound } from 'next/navigation';
 import { getTranslations } from '@rustok/next-fluent/server';

@@ -399,12 +399,14 @@ export function buyerLiveSearch(
   path: string,
   expectedSearch: string,
   location: { pathname: string; search: string },
+  publicPath?: string,
 ): URLSearchParams | null {
   try {
     // Compare segments, not decoded full paths: %2F must not become a delimiter.
     const segments = (value: string) =>
       JSON.stringify(value.split("/").map(decodeURIComponent));
-    if (segments(location.pathname) !== segments(path)) return null;
+    const visible = segments(location.pathname);
+    if (visible !== segments(path) && (!publicPath || visible !== segments(publicPath))) return null;
   } catch {
     return null;
   }
@@ -466,8 +468,9 @@ export function buyerHistoryTarget(
     quantityText: string;
     cartReference: string | null | undefined;
   },
+  publicPath?: string,
 ): { href: string; search: string; hash: string } | null {
-  const live = buyerLiveSearch(path, expectedSearch, location);
+  const live = buyerLiveSearch(path, expectedSearch, location, publicPath);
   if (!live) return null;
   if (draft.cartReference === null) live.delete("cart_id");
   else if (draft.cartReference !== undefined)

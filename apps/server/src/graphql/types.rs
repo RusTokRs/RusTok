@@ -44,6 +44,7 @@ pub struct EnabledSiteLanguage {
 #[derive(SimpleObject)]
 pub struct SiteLanguageSelection {
     pub default_locale: String,
+    pub hide_locale_prefix: bool,
     pub enabled_languages: Vec<EnabledSiteLanguage>,
 }
 
@@ -71,8 +72,23 @@ impl Tenant {
                     "Site language selection is temporarily unavailable",
                 )
             })?;
+        let hide_locale_prefix = match TenantService::new(db.clone())
+            .find_tenant_module(self.id, "channel")
+            .await
+        {
+            Ok(module) => module
+                .filter(|record| record.enabled != Some(false))
+                .is_some_and(|record| rustok_api::request::hide_storefront_locale_prefix(&record.settings)),
+            Err(_) => {
+                // Keep the known language projection usable and fall back to
+                // the existing prefixed URLs if the optional setting cannot be read.
+                tracing::warn!("Site URL policy unavailable; keeping language prefixes");
+                false
+            }
+        };
         Ok(SiteLanguageSelection {
             default_locale: policy.default_locale.into_inner(),
+            hide_locale_prefix,
             enabled_languages: policy
                 .locales
                 .into_iter()

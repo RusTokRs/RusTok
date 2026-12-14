@@ -8,6 +8,9 @@ trust_level = "core"
 ui_classification = "admin_only"
 recommended_admin_surfaces = ["leptos-admin"]
 
+[settings]
+hide_storefront_locale_prefix = { type = "boolean", default = false, description = "Use shorter addresses across the site storefronts. Keep explicit language URLs available for search results and shared links." }
+
 [crate]
 entry_type = "ChannelModule"
 

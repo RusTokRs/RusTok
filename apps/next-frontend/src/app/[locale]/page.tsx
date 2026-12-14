@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { cache, type ReactNode } from "react";
 import { fetchPublishedHomePage, PageBuilderContent } from "@rustok/pages-frontend";
-import Link from "next/link";
+import Link from "@/shared/locale/shopper-navigation";
 import { CheckCircle2, Rocket, Sparkles } from "lucide-react";
 import { getTranslations } from "@rustok/next-fluent/server";
 

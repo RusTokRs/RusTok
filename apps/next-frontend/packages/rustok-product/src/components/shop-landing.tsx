@@ -9,16 +9,17 @@
  */
 
 import type { ReactNode } from "react";
-import Link from "next/link";
+import Link from "@/shared/locale/shopper-navigation";
 import { forLocale } from "@rustok/next-fluent/server";
 import { localizedPath } from "@/shared/seo/site";
 import { Button } from "@/shared/ui/base/button";
 
 /** Commerce overview heading and catalog navigation remain owner content. */
-export async function ShopLanding({ locale, decoration, languages = [] }: {
+export async function ShopLanding({ locale, decoration, languages = [], explicitLanguageNavigation = false }: {
   locale: string;
   decoration?: ReactNode;
   languages?: readonly { locale: string; href: string }[];
+  explicitLanguageNavigation?: boolean;
 }) {
   const catalog = await forLocale(locale, "Catalog");
   const storefront = await forLocale(locale, "Storefront");
@@ -38,6 +39,8 @@ export async function ShopLanding({ locale, decoration, languages = [] }: {
                 <li key={language.locale}>
                   {language.locale === locale ? (
                     <span aria-current="page" lang={language.locale} className="font-semibold">{name}</span>
+                  ) : explicitLanguageNavigation ? (
+                    <a href={language.href} hrefLang={language.locale} lang={language.locale} className="underline">{name}</a>
                   ) : (
                     <Link href={language.href} hrefLang={language.locale} lang={language.locale} className="underline">
                       {name}

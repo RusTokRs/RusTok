@@ -17,6 +17,8 @@ import { ShopLanding } from "@rustok/product-frontend";
 import { getStorefrontTenantSlug } from "@/shared/api/modules";
 import { buildSeoMetadata } from "@/shared/seo/metadata";
 import { resolveSeoPageContextForRoute } from "@/shared/seo/runtime";
+import { readStorefrontLocaleMode } from "@/shared/locale/read-storefront-mode";
+import { cleanStorefrontHref, storefrontLanguageHref } from "@/shared/locale/public-path";
 import { DEFAULT_SHOP_SEGMENT, resolveShopRoute, shopHref } from "./routes";
 
 export async function buildShopMetadata(locale: string, segment: string): Promise<Metadata> {
@@ -48,9 +50,14 @@ export async function buildShopMetadata(locale: string, segment: string): Promis
 
 export async function renderShop(locale: string, segment: string) {
   const tenantSlug = getStorefrontTenantSlug();
-  const route = await resolveShopRoute(tenantSlug, locale, segment);
+  const [route, localeMode] = await Promise.all([
+    resolveShopRoute(tenantSlug, locale, segment),
+    readStorefrontLocaleMode(),
+  ]);
   if (!route) notFound();
-  if (segment !== route.canonical) redirect(route.href);
+  if (segment !== route.canonical) {
+    redirect(localeMode === "shopper" ? cleanStorefrontHref(route.href, locale) : route.href);
+  }
 
   return (
     <main className="rustok-page-wrapper min-h-screen bg-background">
@@ -58,8 +65,11 @@ export async function renderShop(locale: string, segment: string) {
         locale={locale}
         languages={Array.from(route.routes, ([language, path]) => ({
           locale: language,
-          href: shopHref(language, path),
+          href: localeMode
+            ? storefrontLanguageHref(shopHref(language, path))
+            : shopHref(language, path),
         }))}
+        explicitLanguageNavigation={localeMode !== null}
         decoration={
           <Suspense fallback={null}>
             <PublishedSectionHome section="SHOP" locale={locale} tenantSlug={tenantSlug} />

@@ -97,3 +97,16 @@ session or an unbound module-list meta tag. See [app docs](./docs/README.md).
 
 - [App docs](./docs/README.md)
 - [Platform docs index](../../docs/index.md)
+
+
+## Optional locale-free shopper addresses
+
+Set the Channels module's `hide_storefront_locale_prefix` switch to use bare
+storefront document URLs for shoppers. Bare URLs use the admitted
+`rustok-storefront-locale` preference, or the site's default language.
+The language picker uses a same-origin localized link to update that preference;
+shop URLs still use the Commerce-owned per-language segments. Bare document
+responses are private and never emit revalidation validators. Explicit localized
+URLs remain available to visitors without a shopper preference and to search
+engines; they remain the canonical identities. Public assets and RSS are not
+subject to shopper preference redirects.

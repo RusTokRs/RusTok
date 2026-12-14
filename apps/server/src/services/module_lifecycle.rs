@@ -435,8 +435,15 @@ async fn validate_shop_url_settings(
                 .and_then(serde_json::Value::as_object)
                 .is_some_and(|urls| !urls.is_empty())
         {
+            let context = rustok_api::PortContext::new(
+                _tenant_id.to_string(),
+                rustok_api::PortActor::service("rustok-server.shop-url-validation"),
+                rustok_api::PLATFORM_FALLBACK_LOCALE,
+                format!("shop-url-validation:{_tenant_id}"),
+            )
+            .with_deadline(std::time::Duration::from_secs(2));
             let policy = TenantService::new(_db.clone())
-                .read_locale_policy(_tenant_id)
+                .read_locale_policy(context)
                 .await
                 .map_err(|_| UpdateModuleSettingsError::Policy("Site languages are unavailable".to_owned()))?;
             let locales = policy.locales.into_iter().map(|entry| entry.locale.into_inner()).collect::<Vec<_>>();

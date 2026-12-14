@@ -589,7 +589,10 @@ fn SelectedProductCard(product: Option<ProductDetail>, category: Option<UiBreadc
     let share_variant = initial_input.as_ref()
         .and_then(|input| crate::core::buyer::share_variant_id(&product, &input.values));
     let share_href = crate::core::buyer::public_product_share_href(
-        &related_base, &product.id, share_variant,
+        &route_context.canonical_module_route_base(
+            &resolve_route_segment(route_context.route_segment.as_deref()),
+        ),
+        &product.id, share_variant,
     );
     let bundle_label = crate::i18n::t(locale.as_deref(), "product.selected.bundle", "Bundle");
     let purchase_label = crate::i18n::t(

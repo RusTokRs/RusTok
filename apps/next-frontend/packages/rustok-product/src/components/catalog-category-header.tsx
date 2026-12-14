@@ -9,7 +9,7 @@
  */
 
 import type { ReactNode } from "react";
-import Link from "next/link";
+import Link from "@/shared/locale/shopper-navigation";
 import { ChevronRight } from "lucide-react";
 import { forLocale } from "@rustok/next-fluent/server";
 import { parsePricingUuid } from "@rustok/pricing-frontend/core";

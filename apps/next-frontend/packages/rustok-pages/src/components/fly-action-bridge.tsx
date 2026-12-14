@@ -14,7 +14,8 @@
 import "./fly-actions.js";
 
 import { useLayoutEffect, useRef, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useStorefrontRouter as useRouter } from "@/shared/locale/shopper-navigation";
+import { useParams } from "next/navigation";
 import { useTranslations } from "@rustok/next-fluent";
 import { useCart } from "@rustok/cart-frontend";
 import { useStorefrontModuleEnabled } from "@/shared/lib/enabled-modules-context";

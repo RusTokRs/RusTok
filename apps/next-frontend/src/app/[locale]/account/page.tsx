@@ -10,7 +10,7 @@
 
 import type { Metadata } from 'next';
 import { cookies } from 'next/headers';
-import Link from 'next/link';
+import Link from '@/shared/locale/shopper-navigation';
 import { getTranslations, setRequestLocale } from '@rustok/next-fluent/server';
 import { storefrontGraphql } from '@/shared/lib/graphql';
 import { getStorefrontTenantSlug } from '@/shared/api/modules';

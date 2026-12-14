@@ -396,6 +396,7 @@ pub fn build_selected_product_empty_view_model(
 fn product_breadcrumb_route(route: &UiRouteContext) -> UiRouteContext {
     UiRouteContext {
         locale: route.locale.as_deref().and_then(rustok_ui_i18n::normalize_locale_tag),
+        hide_storefront_locale_prefix: route.hide_storefront_locale_prefix,
         route_segment: Some(resolve_route_segment(route.route_segment.as_deref())),
         ..Default::default()
     }
@@ -504,7 +505,7 @@ pub(super) fn build_product_breadcrumbs(
     let mut crumbs = vec![
         UiBreadcrumb {
             label: t(locale, "product.selected.breadcrumbHome", "Home"),
-            href: Some(locale.map_or_else(|| "/".to_owned(), |locale| format!("/{locale}"))),
+            href: Some(route.storefront_home_path()),
             is_current: false,
         },
         UiBreadcrumb {

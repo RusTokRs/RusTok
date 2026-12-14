@@ -8,7 +8,7 @@
  * You may not remove or alter this copyright notice or license header.
  */
 
-import Link from "next/link";
+import Link from "@/shared/locale/shopper-navigation";
 import { ChevronLeft, ChevronRight, PackageOpen } from "lucide-react";
 import { forLocale } from "@rustok/next-fluent/server";
 import type {

@@ -13,8 +13,9 @@
 import { useTransition } from "react";
 import { useTranslations } from "@rustok/next-fluent/client";
 import { Input, NativeSelect } from "@rustok/ui-controls";
-import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import Link from "@/shared/locale/shopper-navigation";
+import { useStorefrontRouter as useRouter } from "@/shared/locale/shopper-navigation";
+import { useSearchParams } from "next/navigation";
 import {
   ListFilter,
   RotateCcw,

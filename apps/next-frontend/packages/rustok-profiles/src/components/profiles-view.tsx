@@ -11,7 +11,7 @@
 'use client';
 
 import React, { useEffect, useState, useTransition } from 'react';
-import { useRouter } from 'next/navigation';
+import { useStorefrontRouter as useRouter } from "@/shared/locale/shopper-navigation";
 import type { storefrontGraphql } from '@/shared/lib/graphql';
 import type { ProfilesStorefrontPage } from '../types';
 import { loadProfilesStorefrontPage } from '../api';

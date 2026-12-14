@@ -14,7 +14,7 @@ import {
   useState,
 } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
-import Link from "next/link";
+import Link from "@/shared/locale/shopper-navigation";
 import { useTranslations } from "@rustok/next-fluent";
 import {
   pricingContextQuery,
@@ -62,6 +62,8 @@ export interface ProductBuyerPanelProps {
   token?: string | null;
   graphql: ProductGraphqlExecutor;
   path: string;
+  /** The same localized Product path rendered without its locale for a trusted shopper request. */
+  publicPath?: string;
   initialSearch: string;
   initialRoute: BuyerRoute | null;
   initialError?: BuyerErrorCode | null;
@@ -106,6 +108,7 @@ function ProductBuyerInteraction({
   token,
   graphql,
   path,
+  publicPath,
   initialSearch,
   initialRoute,
   initialQuote = null,
@@ -174,8 +177,8 @@ function ProductBuyerInteraction({
     input.revision,
   ]);
   const confirmationScope = useMemo(
-    () => ({ scope, path, readKey, retry }),
-    [scope, path, readKey, retry],
+    () => ({ scope, path, publicPath, readKey, retry }),
+    [scope, path, publicPath, readKey, retry],
   );
   const liveConfirmation = useRef<typeof confirmationScope | null>(null);
   // Track committed Product input, not speculative renders. Cart enablement and
@@ -315,6 +318,7 @@ function ProductBuyerInteraction({
         location,
         product.id,
         linkDraft,
+        publicPath,
       );
       try {
         if (target && target.search !== location.search)
@@ -328,7 +332,7 @@ function ProductBuyerInteraction({
     save();
     window.addEventListener("hashchange", save);
     return () => window.removeEventListener("hashchange", save);
-  }, [scope, path, product.id, linkDraft, pathname, search]);
+  }, [scope, path, publicPath, product.id, linkDraft, pathname, search]);
 
   useEffect(() => {
     if (
@@ -438,7 +442,7 @@ function ProductBuyerInteraction({
     let routeRefused = false;
     const isSelectionCurrent = () => {
       if (liveConfirmation.current !== confirmationScope) return false;
-      routeRefused = !buyerLiveSearch(path, approvedSearch, window.location);
+      routeRefused = !buyerLiveSearch(path, approvedSearch, window.location, publicPath);
       return !routeRefused;
     };
     const accepted = await cartState.addItem(

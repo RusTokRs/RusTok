@@ -14,10 +14,11 @@ import {
   settingsChoices,
   mergeSettingsJson,
   redactSettingsKeys,
-  submitSettingsJson
+  submitSettingsJson,
+  parseSettingsObject
 } from './module-settings-json';
 import { toast } from 'sonner';
-import { useTranslations } from '@rustok/next-fluent/client';
+import { useLocale, useTranslations } from '@rustok/next-fluent/client';
 
 import { Badge } from '@/shared/ui/shadcn/badge';
 import { Button } from '@/shared/ui/shadcn/button';
@@ -31,6 +32,7 @@ import {
 } from '@/shared/ui/shadcn/dialog';
 import { Input } from '@/shared/ui/shadcn/input';
 import { Label } from '@/shared/ui/shadcn/label';
+import { Switch } from '@/shared/ui/shadcn/switch';
 import { Textarea } from '@/shared/ui/shadcn/textarea';
 import {
   Select,
@@ -118,6 +120,7 @@ export function ModuleSettingsDialog({
   settingsExtension
 }: ModuleSettingsDialogProps) {
   const t = useTranslations('modules');
+  const locale = useLocale();
   const homeSettingLabels = {
     pages: "settings.websiteHomepage",
     commerce: "settings.shopHomepage",
@@ -150,6 +153,15 @@ export function ModuleSettingsDialog({
   }));
   const visibilityChanged = draft.visibility !== visibility;
   const settingsText = draft.scope === draftScope ? draft.text : initialText;
+  const localePrefixKey = 'hide_storefront_locale_prefix';
+  const localePrefixSetting = moduleSlug === 'channel' &&
+    visibleSchema.some((field) => field.key === localePrefixKey && field.type === 'boolean');
+  let hideLocalePrefix: boolean | undefined;
+  if (localePrefixSetting) {
+    try { hideLocalePrefix = parseSettingsObject(settingsText)[localePrefixKey] === true; }
+    catch { /* A malformed draft is not safe to mutate from the switch. */ }
+  }
+
   function setSettingsText(text: string) {
     try {
       text = redactSettingsKeys(text, hiddenKeys);
@@ -399,6 +411,22 @@ export function ModuleSettingsDialog({
                   </div>
                 )
               )}
+            {localePrefixSetting && (
+              <div className='flex items-center justify-between gap-3'>
+                <Label htmlFor='hide-storefront-locale-prefix'>
+                  {locale.startsWith('ru') ? 'Скрывать код языка в адресах витрины' : 'Hide language codes in storefront URLs'}
+                </Label>
+                <Switch
+                  id='hide-storefront-locale-prefix'
+                  checked={hideLocalePrefix === true}
+                  disabled={hideLocalePrefix === undefined || isSaving || lockedDraft}
+                  onCheckedChange={(value) => {
+                    setSettingsText(mergeSettingsJson(settingsText, { [localePrefixKey]: value }));
+                    setJsonError(null);
+                  }}
+                />
+              </div>
+            )}
             {settingsStringInputs(
               settingsText,
               visibleSchema,

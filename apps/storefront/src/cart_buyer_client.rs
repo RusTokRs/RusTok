@@ -232,6 +232,7 @@ pub(crate) fn start(
     let locale = host
         .get_attribute("data-locale")
         .filter(|value| !value.is_empty());
+    let hide_storefront_locale_prefix = host.get_attribute("data-hide-locale-prefix").as_deref() == Some("true");
     let path = window.location().pathname()?;
     let query = window.location().search()?;
     let query =
@@ -270,6 +271,8 @@ pub(crate) fn start(
                     && host.get_attribute("data-tenant") == expected_tenant.try_get_value()
                     && host.get_attribute("data-locale")
                         == expected_locale.try_get_value().flatten()
+                    && (host.get_attribute("data-hide-locale-prefix").as_deref() == Some("true"))
+                        == hide_storefront_locale_prefix
             }) == Some(true);
             markers_current
                 && navigation_call("current", None)
@@ -324,11 +327,13 @@ pub(crate) fn start(
             }
         });
         // CartClient gates the action on its live Cart capability and confirmed snapshot.
-        let checkout_route = rustok_ui_core::UiRouteContext {
+        let cart_route_context = rustok_ui_core::UiRouteContext {
             locale: locale.clone(),
+            hide_storefront_locale_prefix,
             ..Default::default()
-        }
-        .module_route_base("commerce");
+        };
+        let checkout_route = cart_route_context.module_route_base("commerce");
+        provide_context(cart_route_context);
         view! {
             <rustok_auth_ui::ui::leptos::AuthProvider tenant_slug=tenant.clone()>
                 <rustok_cart_storefront::CartClient cart_id locale tenant_slug=tenant

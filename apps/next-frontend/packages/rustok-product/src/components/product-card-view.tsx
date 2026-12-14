@@ -8,7 +8,7 @@
  * You may not remove or alter this copyright notice or license header.
  */
 
-import Link from "next/link";
+import Link from "@/shared/locale/shopper-navigation";
 import { Package } from "lucide-react";
 import type { StorefrontProductListItem } from "../api/types";
 import { storefrontProductHref } from "../api/products";

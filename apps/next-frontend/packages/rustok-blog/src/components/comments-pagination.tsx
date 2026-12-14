@@ -10,7 +10,7 @@
 
 import { getTranslations } from '@rustok/next-fluent/server';
 import React from 'react';
-import Link from 'next/link';
+import Link from '@/shared/locale/shopper-navigation';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { commentsPageNavigation } from '../utils/comments-pagination';
 

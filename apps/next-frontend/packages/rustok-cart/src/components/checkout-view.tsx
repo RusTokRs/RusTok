@@ -11,7 +11,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import Link from "next/link";
+import Link from "@/shared/locale/shopper-navigation";
 import { useTranslations } from "@rustok/next-fluent";
 import { CheckoutReceipt } from "@rustok/order-frontend";
 import { useStorefrontModuleEnabled } from "@/shared/lib/enabled-modules-context";

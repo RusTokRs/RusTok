@@ -15,7 +15,8 @@ fn HeaderSearchInput(locale: String) -> impl IntoView {
     let enabled = crate::shared::context::enabled_modules::use_enabled_modules().get_untracked();
     let scopes = available_search_scopes(&enabled);
     let default_scope = admitted_default_scope(route_segment, &scopes);
-    let (_, search_action_url) = build_header_links(&locale);
+    let search_action_url = route_context.as_ref().map(|route| route.module_route_base("search"))
+        .unwrap_or_else(|| build_header_links(&locale).1);
     let scope_label = crate::shared::local::message(&locale, "header.search.scope");
     let search_label = crate::shared::local::message(&locale, "header.search.submit");
     let placeholder = crate::shared::local::message(&locale, "header.search.placeholder");
@@ -61,6 +62,8 @@ pub fn Header(
     #[prop(optional)] action_views: Vec<AnyView>,
 ) -> impl IntoView {
     let (home_href, _) = build_header_links(&locale);
+    #[cfg(feature = "ssr")]
+    let home_href = if crate::locale_urls::bare_navigation() { "/".to_string() } else { home_href };
     let about_href = format!("{home_href}#about");
     let nav_catalog_href = catalog_href.clone();
     let nav_menu = crate::shared::local::message(&locale, "nav.menu");
@@ -86,6 +89,12 @@ pub fn Header(
             #[cfg(feature = "ssr")]
             let href = shop_links.as_ref().and_then(|routes| routes.language_path(&link.locale))
                 .map(str::to_owned).unwrap_or(link.href);
+            #[cfg(feature = "ssr")]
+            let href = if crate::locale_urls::current().is_some() {
+                rustok_ui_core::apply_ui_query_pairs(
+                    &href, &[(crate::locale_urls::PICKER_QUERY, Some("1".to_string()))],
+                )
+            } else { href };
             #[cfg(not(feature = "ssr"))]
             let href = link.href;
             view! {

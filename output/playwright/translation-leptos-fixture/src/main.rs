@@ -7,6 +7,7 @@ use rustok_ui_core::UiRouteContext;
 #[component]
 fn TranslationFixture() -> impl IntoView {
     provide_context(UiRouteContext {
+        hide_storefront_locale_prefix: false,
         locale: Some("en".to_string()),
         route_segment: Some("translation".to_string()),
         subpath: None,

@@ -1,6 +1,6 @@
 'use client';
 
-import Link from 'next/link';
+import Link from '@/shared/locale/shopper-navigation';
 import { Home, Search } from 'lucide-react';
 import { Button } from '@/shared/ui/base/button';
 

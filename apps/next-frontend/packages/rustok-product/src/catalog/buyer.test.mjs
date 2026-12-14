@@ -169,6 +169,16 @@ test("variant swatches use one exact deliverable attachment shared by all compat
   }
 });
 
+test("an admitted clean buyer path still requires the exact Product and current selectors", () => {
+  const path = "/ru/products/cup";
+  const clean = "/products/cup";
+  const search = "?product_id=" + id(1) + "&variant_id=" + id(3);
+  assert.equal(buyer.buyerLiveSearch(path, search, { pathname: clean, search }), null);
+  assert.ok(buyer.buyerLiveSearch(path, search, { pathname: clean, search }, clean));
+  assert.equal(buyer.buyerLiveSearch(path, search, { pathname: "/products/another", search }, clean), null);
+  assert.equal(buyer.buyerLiveSearch(path, search, { pathname: clean, search: search.replace(id(3), id(4)) }, clean), null);
+});
+
 test("quantity steps honor request bounds and recover invalid manual input only via plus", () => {
   const step = buyer.buyerQuantityStep;
   assert.equal(step("1", -1), null);
