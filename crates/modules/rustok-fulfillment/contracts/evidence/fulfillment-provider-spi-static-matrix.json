@@ -5,7 +5,7 @@
   "status": "static_matrix_locked",
   "generated_from": "crates/modules/rustok-fulfillment/contracts/fulfillment-fba-registry.json",
   "runner": "scripts/verify/verify-ecommerce-provider-spi-evidence.mjs",
-  "contract_version": "fulfillment.shipping_selection.v1+provider_spi.v1",
+  "contract_id": "fulfillment.shipping_selection",
   "provider_spi_status": "manual_baseline_locked",
   "default_provider_id": "manual",
   "operation_cases": [

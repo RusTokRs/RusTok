@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { matchesEcommerceProviderContract } from './lib/ecommerce-fba-contract.mjs';
 
 const defaultModules = ['payment', 'fulfillment'];
 const defaultRoot = new URL('../../', import.meta.url);
@@ -209,8 +210,8 @@ const verifyProviderSpiEvidence = ({
   if (evidence.runner !== 'scripts/verify/verify-ecommerce-provider-spi-evidence.mjs') {
     fail(`${module} provider SPI evidence runner drift`);
   }
-  if (evidence.contract_version !== registry.contract_version) {
-    fail(`${module} provider SPI contract version drift`);
+  if (!matchesEcommerceProviderContract(module, registry, evidence)) {
+    fail(`${module} provider SPI contract identity drift`);
   }
   if (evidence.provider_spi_status !== providerSpi.status) fail(`${module} provider SPI status drift`);
   if (evidence.default_provider_id !== providerSpi.default_provider_id) fail(`${module} default provider drift`);

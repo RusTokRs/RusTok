@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
 
 import {
@@ -470,4 +470,45 @@ test('verifyEcommerceProviderSpiEvidence rejects live webhook audit assertion dr
     },
   });
   expectVerifierError(root, 'payment live adapter evidence webhook assertions drift');
+});
+
+test('Fulfillment provider SPI evidence rejects retired and duplicate contract identities', () => {
+  const rootPath = mkdtempSync(join(tmpdir(), 'rustok-fulfillment-spi-identity-'));
+  const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
+  const modulePath = 'crates/modules/rustok-fulfillment';
+  const commercePath = 'crates/modules/rustok-commerce';
+  const evidencePath = `${modulePath}/contracts/evidence/fulfillment-provider-spi-static-matrix.json`;
+  const link = (path) => {
+    const target = join(rootPath, path);
+    mkdirSync(target.slice(0, target.lastIndexOf(sep)), { recursive: true });
+    symlinkSync(join(repoRoot, path), target);
+  };
+  try {
+    link(`${commercePath}/src`);
+    link(`${modulePath}/src`);
+    link(`${modulePath}/contracts/fulfillment-fba-registry.json`);
+    for (const name of ['runtime-smoke', 'live-adapter-contract', 'live-adapter-evidence']) {
+      link(`${modulePath}/contracts/evidence/fulfillment-provider-spi-${name}.json`);
+    }
+    const evidence = JSON.parse(readFileSync(join(repoRoot, evidencePath), 'utf8'));
+    const root = pathToFileURL(rootPath + sep);
+    const verify = () => verifyEcommerceProviderSpiEvidence({ root, modules: ['fulfillment'] });
+    const write = (fixture) => writeFileSync(join(rootPath, evidencePath), JSON.stringify(fixture));
+    write(evidence);
+    assert.doesNotThrow(verify);
+
+    const retiredId = `${evidence.contract_id}.v1+provider_spi.v1`;
+    for (const fixture of [
+      { ...evidence, contract_version: retiredId },
+      { ...evidence, contract_id: retiredId },
+    ]) {
+      write(fixture);
+      assert.throws(verify, {
+        name: 'EcommerceProviderSpiEvidenceError',
+        message: 'fulfillment provider SPI contract identity drift',
+      });
+    }
+  } finally {
+    rmSync(rootPath, { recursive: true, force: true });
+  }
 });
