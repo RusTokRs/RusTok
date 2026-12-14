@@ -1,3 +1,4 @@
+import { isCurrentProductCatalogContract } from './lib/product-fba-contract.mjs';
 import fs from 'node:fs';
 
 // Dir-aware read: for a directory (a Rust module split into submodules),
@@ -42,7 +43,7 @@ if (registry.consumer_profile !== 'ai_product_generation_context') fail('consume
 const dependency = registry.provider_dependencies?.[0];
 if (!dependency) fail('missing product provider dependency');
 if (dependency.module !== 'product' || dependency.registry !== providerPath) fail('provider dependency identity drift');
-if (dependency.contract_version !== provider.contract_version || dependency.port !== 'ProductCatalogReadPort') fail('provider contract/port drift');
+if (![dependency, provider].every(isCurrentProductCatalogContract) || dependency.port !== 'ProductCatalogReadPort') fail('provider contract/port drift');
 sameSet(dependency.consuming_tasks ?? [], ['product_attributes'], 'product catalog read consuming tasks');
 const productBridge = read('crates/modules/rustok-distribution/src/ai_product.rs');
 const aiProductContract = read('crates/modules/rustok-ai/src/ports/product_catalog.rs');

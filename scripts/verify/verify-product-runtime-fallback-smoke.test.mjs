@@ -58,7 +58,7 @@ const missingReadmeMarker = copyFixture();
 const readmePath = path.join(missingReadmeMarker, 'crates/modules/rustok-product/README.md');
 fs.writeFileSync(
   readmePath,
-  fs.readFileSync(readmePath, 'utf8').replace('ProductCatalogReadPort` / `product.catalog_read.v1`', 'ProductCatalogReadPort drift'),
+  fs.readFileSync(readmePath, 'utf8').replace('ProductCatalogReadPort` / `product.catalog_read`', 'ProductCatalogReadPort drift'),
 );
 const readmeResult = run(missingReadmeMarker);
 assert(readmeResult.status !== 0, 'expected missing product README marker to fail');
@@ -110,7 +110,7 @@ const missingManifestMarker = copyFixture();
 const manifestPath = path.join(missingManifestMarker, 'crates/modules/rustok-product/rustok-module.toml');
 fs.writeFileSync(
   manifestPath,
-  fs.readFileSync(manifestPath, 'utf8').replace('contract_version = "product.catalog_read.v1"', 'contract_version = "product.catalog_read.drift"'),
+  fs.readFileSync(manifestPath, 'utf8').replace('contract_id = "product.catalog_read"', 'contract_id = "product.catalog_read.drift"'),
 );
 const manifestResult = run(missingManifestMarker);
 assert(manifestResult.status !== 0, 'expected product module manifest FBA drift to fail');

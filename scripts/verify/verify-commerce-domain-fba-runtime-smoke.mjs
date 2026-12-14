@@ -1,3 +1,4 @@
+import { isCurrentProductCatalogContract, productCatalogContractId } from './lib/product-fba-contract.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -371,7 +372,10 @@ export function verifyCommerceDomainFbaRuntimeSmoke({ root = defaultRoot, module
     if (!traceEntry) fail(`${module} invocation trace entry missing`);
     if (traceEntry.provider_registry !== registryPath) fail(`${module} invocation trace provider registry drift`);
     if (traceEntry.runtime_contract_smoke !== smokePath) fail(`${module} invocation trace smoke path drift`);
-    if (traceEntry.contract_version !== registry.contract_version) fail(`${module} invocation trace contract version drift`);
+    const contractId = module === 'product' ? productCatalogContractId : registry.contract_version;
+    if (traceEntry.contract_id !== contractId || Object.hasOwn(traceEntry, 'contract_version')) {
+      fail(`${module} invocation trace contract identity drift`);
+    }
     if (!sameSet(traceEntry.ports, registry.ports.map((entry) => entry.name))) fail(`${module} invocation trace port drift`);
     if (!sameSet(traceEntry.operations, registry.ports.flatMap((entry) => entry.operations))) {
       fail(`${module} invocation trace operation drift`);
@@ -388,7 +392,11 @@ export function verifyCommerceDomainFbaRuntimeSmoke({ root = defaultRoot, module
     if (smoke.status !== 'executable_no_compile') fail(`${module} runtime smoke status drift`);
     if (smoke.generated_from !== registryPath) fail(`${module} runtime smoke source drift`);
     if (smoke.runner !== 'scripts/verify/verify-commerce-domain-fba-runtime-smoke.mjs') fail(`${module} runtime smoke runner drift`);
-    if (smoke.contract_version !== registry.contract_version) fail(`${module} runtime smoke contract version drift`);
+    if (module === 'product'
+      ? ![registry, smoke].every(isCurrentProductCatalogContract)
+      : smoke.contract_version !== contractId) {
+      fail(`${module} runtime smoke contract identity drift`);
+    }
     if (registry.evidence?.runtime_contract_smoke !== smokePath) fail(`${module} registry runtime evidence path drift`);
     if (registry.evidence?.runtime_contract_smoke_runner !== smoke.runner) fail(`${module} registry runtime runner drift`);
     if (registry.contract_tests.status !== 'planned_cases_locked') fail(`${module} contract test status drift`);
@@ -407,6 +415,7 @@ export function verifyCommerceDomainFbaRuntimeSmoke({ root = defaultRoot, module
       fail(`${module} invocation trace degraded mode does not mirror planned fallback smoke`);
     }
     if (runtimeFallbackSmoke) {
+      if (!isCurrentProductCatalogContract(runtimeFallbackSmoke)) fail(`${module} runtime fallback smoke contract identity drift`);
       if (runtimeFallbackSmoke.status !== 'no_compile_executable_runtime_fallback_smoke') {
         fail(`${module} runtime fallback smoke status drift`);
       }
@@ -433,7 +442,9 @@ export function verifyCommerceDomainFbaRuntimeSmoke({ root = defaultRoot, module
       const commerceProvider = commerceRegistry.providers.find((provider) => provider.module === module);
       if (!commerceProvider) fail(`${module} invocation trace missing from commerce consumer registry`);
       if (commerceProvider.registry !== registryPath) fail(`${module} commerce registry provider path drift`);
-      if (commerceProvider.contract_version !== registry.contract_version) fail(`${module} commerce registry contract version drift`);
+      if (commerceProvider.contract_id !== contractId || Object.hasOwn(commerceProvider, 'contract_version')) {
+        fail(`${module} commerce registry contract identity drift`);
+      }
       if (!sameSet(commerceProvider.ports, traceEntry.ports)) fail(`${module} commerce registry port drift`);
       if (!sameSet(commerceProvider.fallback_profiles, traceEntry.consumer_fallback_profiles)) {
         fail(`${module} commerce registry fallback profile drift`);

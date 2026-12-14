@@ -1,3 +1,4 @@
+import { isCurrentProductCatalogContract, productCatalogContractId } from './lib/product-fba-contract.mjs';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { reExportedNames, requirePortSurface } from './lib/rust-public-surface.mjs';
@@ -305,7 +306,13 @@ export function verifyEcommerceFbaRegistries({
 
     if (!manifest.includes('[fba.provider]')) fail(`${module} manifest lacks [fba.provider]`);
     if (!manifest.includes(`registry = "contracts/${module}-fba-registry.json"`)) fail(`${module} manifest registry path drift`);
-    if (!manifest.includes(`contract_version = "${registry.contract_version}"`)) fail(`${module} manifest contract version drift`);
+    if (module === 'product') {
+      if (!isCurrentProductCatalogContract(registry) ||
+          !manifest.includes(`contract_id = "${productCatalogContractId}"`) ||
+          /^[ \t]*contract_version\s*=/m.test(manifest)) fail('product manifest/provider contract identity drift');
+    } else if (!manifest.includes(`contract_version = "${registry.contract_version}"`)) {
+      fail(`${module} manifest contract version drift`);
+    }
     if (!manifest.includes('context = "rustok_api::ports::PortContext"')) fail(`${module} manifest context drift`);
     if (!manifest.includes('error = "rustok_api::ports::PortError"')) fail(`${module} manifest error drift`);
     if (!hasWorkspaceApiDependency(cargo)) fail(`${module} Cargo.toml lacks rustok-api dependency`);
@@ -425,8 +432,9 @@ export function verifyEcommerceFbaRegistries({
     const provider = providerRegistries.get(module);
     const consumer = commerceRegistry.providers.find((entry) => entry.module === module);
     if (!consumer) fail(`commerce FBA registry lacks provider ${module}`);
-    if (consumer.contract_version !== provider.contract_version) {
-      fail(`commerce provider ${module} contract version drift`);
+    const contractId = module === 'product' ? productCatalogContractId : provider.contract_version;
+    if (consumer.contract_id !== contractId || Object.hasOwn(consumer, 'contract_version')) {
+      fail(`commerce provider ${module} contract identity drift`);
     }
     if (consumer.registry !== `crates/modules/rustok-${module}/contracts/${module}-fba-registry.json`) {
       fail(`commerce provider ${module} registry path drift`);

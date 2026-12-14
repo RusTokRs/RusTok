@@ -21,7 +21,7 @@ for complete tenant, locale, and persistence validation.
 - FFA status: `not_started` (no standalone support-adapter UI).
 - FBA status: `boundary_ready` (`no_ui_boundary`).
 - Structural shape: `no_ui_boundary`
-- `ProductCatalogReadPort` / `product.catalog_read.v1` provides
+- `ProductCatalogReadPort` / `product.catalog_read` provides
   `read_product_projection`. Degraded behavior is `generate_from_prompt_only`,
   `skip_catalog_enrichment`, and `require_operator_review`.
 - Evidence: `crates/modules/rustok-ai-product/contracts/ai-product-fba-registry.json`,

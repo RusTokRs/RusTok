@@ -108,4 +108,31 @@ fs.writeFileSync(
 );
 expectFailure(missingLookupHelper, /commerce fba\.rs missing typed lookup helper/);
 
+for (const [file, select, pattern] of [
+  ['crates/modules/rustok-product/contracts/product-fba-registry.json', (value) => value, /product runtime smoke contract identity drift/],
+  ['crates/modules/rustok-product/contracts/evidence/product-runtime-contract-smoke.json', (value) => value, /product runtime smoke contract identity drift/],
+  ['crates/modules/rustok-product/contracts/evidence/product-runtime-fallback-smoke.json', (value) => value, /product runtime fallback smoke contract identity drift/],
+  ['crates/modules/rustok-commerce/contracts/commerce-fba-registry.json',
+    (value) => value.providers.find((entry) => entry.module === 'product'), /product commerce registry contract identity drift/],
+  ['crates/modules/rustok-commerce/contracts/evidence/commerce-domain-provider-invocation-trace.json',
+    (value) => value.modules.find((entry) => entry.provider_module === 'product'), /product invocation trace contract identity drift/],
+]) {
+  const root = fixture();
+  try {
+    const filePath = path.join(root, file);
+    const value = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    const entry = select(value);
+    entry.contract_version = `${entry.contract_id}.v1`;
+    fs.writeFileSync(filePath, JSON.stringify(value));
+    expectFailure(root, pattern);
+
+    entry.contract_id = entry.contract_version;
+    delete entry.contract_version;
+    fs.writeFileSync(filePath, JSON.stringify(value));
+    expectFailure(root, pattern);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
 console.log('commerce-domain FBA runtime smoke fixture regressions passed');

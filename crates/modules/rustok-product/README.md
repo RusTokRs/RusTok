@@ -403,7 +403,7 @@ tenant/locale data before retrying a refused migration.
   empty state, and rail presentation state in the framework-agnostic storefront
   core so Leptos remains a host-context/render adapter over native + GraphQL
   transport parity.
-- Publish the owner `ProductCatalogReadPort` / `product.catalog_read.v1`
+- Publish the owner `ProductCatalogReadPort` / `product.catalog_read`
   boundary for catalog-read consumers. The in-process `CatalogService`
   implementation has live PostgreSQL execution evidence. The composed
   `rustok-ai` consumer has live unavailable/deadline degraded-path evidence;

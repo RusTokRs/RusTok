@@ -1,3 +1,4 @@
+import { isCurrentProductCatalogContract } from './lib/product-fba-contract.mjs';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -39,8 +40,10 @@ export function verifyEcommerceFbaContractEvidence({
     if (evidence.runner !== 'scripts/verify/verify-ecommerce-fba-contract-evidence.mjs') {
       fail(`${module} evidence runner drift`);
     }
-    if (evidence.contract_version !== registry.contract_version) {
-      fail(`${module} evidence contract_version drift`);
+    if (module === 'product'
+      ? ![registry, evidence].every(isCurrentProductCatalogContract)
+      : evidence.contract_version !== registry.contract_version) {
+      fail(`${module} evidence contract identity drift`);
     }
     if (!sameSet(evidence.profiles, registry.contract_tests.profiles)) {
       fail(`${module} evidence profile drift`);

@@ -88,7 +88,7 @@ const createFixtureRoot = ({
     providers: [
       {
         module: moduleSlug,
-        contract_version: registry.contract_version,
+        contract_id: registry.contract_version,
         registry: 'crates/modules/rustok-pricing/contracts/pricing-fba-registry.json',
         ports: ['PricingReadPort'],
         profiles: ['checkout_pricing_projection'],
@@ -543,7 +543,7 @@ const createOrderFixtureRoot = ({ withImplMetadata = false, withOwnerImpl = fals
     providers: [
       {
         module: 'order',
-        contract_version: registry.contract_version,
+        contract_id: registry.contract_version,
         registry: 'crates/modules/rustok-order/contracts/order-fba-registry.json',
         ports: ['CheckoutCompletionPort'],
         profiles: ['checkout_completion_orchestration'],

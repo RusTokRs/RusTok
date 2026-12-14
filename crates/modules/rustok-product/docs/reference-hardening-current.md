@@ -126,7 +126,7 @@ The Product read contract exposes `ProductFulfillmentRequirement` derived from `
 Product still does not own digital file/download delivery or publish an immutable physical shipping-profile compatibility snapshot; its current Shipping Profile port validates an active slug and the read contract returns that slug. The canonical cross-owner matrix is in [`docs/architecture/settings.md`](../../../../docs/architecture/settings.md).
 ## FBA status
 
-`ProductCatalogReadPort / product.catalog_read.v1` remains `boundary_ready`.
+`ProductCatalogReadPort / product.catalog_read` remains `boundary_ready`.
 The substantial gRPC/provider/consumer source work and maintainer attestations do not by themselves
 promote Product to `transport_verified`. The registry's retained separate-process/runtime evidence
 requirements remain authoritative.
