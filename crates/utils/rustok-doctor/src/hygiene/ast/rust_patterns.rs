@@ -118,6 +118,17 @@ impl RustPatternVisitor<'_> {
         );
     }
 
+    fn report_immediate_assume_init(&mut self, line: usize) {
+        self.add(
+            line,
+            RUST_MAYBEUNINIT_PROOF,
+            "Fresh Uninitialized Storage Assumed Initialized",
+            Severity::High,
+            "A conventional MaybeUninit::uninit constructor is immediately followed by an assume_init operation, with no intervening initialization visible. A target that requires initialized bytes cannot satisfy this contract.",
+            "Initialize the value using a safe constructor, or prove complete validity before assuming initialization. Do not infer that a zero-sized or otherwise special target makes unrelated types valid.",
+        );
+    }
+
     fn report_intermediate_collect(&mut self, line: usize) {
         self.add(
             line,
@@ -591,6 +602,16 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
 
     fn visit_block(&mut self, block: &'ast syn::Block) {
         for pair in block.stmts.windows(2) {
+            if let Some(line) = repeated_zero_fill(pair) {
+                self.add(
+                    line,
+                    RUST_REDUNDANT_ZERO_FILL,
+                    "Immediate Repeated Byte Buffer Initialization",
+                    Severity::Medium,
+                    "A mutable local byte array initialized to zero is immediately filled with zero again, with no intervening operation.",
+                    "Keep one safe initialization. The optimizer may already eliminate the redundant store; do not introduce uninitialized storage merely to avoid zeroing.",
+                );
+            }
             if let (Some(first), Some(second)) = (sort_statement(&pair[0]), sort_statement(&pair[1]))
                 && first.method == second.method
                 && local_path_name(&first.receiver).is_some()
@@ -646,6 +667,30 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
             }
         }
         visit::visit_block(self, block);
+    }
+
+    fn visit_stmt(&mut self, statement: &'ast syn::Stmt) {
+        let discarded = match statement {
+            syn::Stmt::Expr(expression, Some(_)) => Some(expression),
+            syn::Stmt::Local(local) if local.attrs.is_empty() && matches!(&local.pat, syn::Pat::Wild(_)) =>
+                local.init.as_ref().map(|init| init.expr.as_ref()),
+            _ => None,
+        };
+        if let Some(expression) = discarded
+            && let Expr::Call(call) = strip_parens(expression)
+            && call.attrs.is_empty()
+            && raw_owner_call(call, "into_raw").is_some()
+        {
+            self.add(
+                call.span().start().line,
+                RUST_DISCARDED_RAW_OWNER,
+                "Raw Owning Pointer Discarded",
+                Severity::High,
+                "A conventional Box/Rc/Arc into_raw result is discarded without retaining the returned pointer. The transferred ownership or strong reference is not reclaimed by this expression.",
+                "Keep the original owner or retain and transfer the raw pointer under an explicit ownership contract. Recover exactly the ownership that was transferred, with the matching allocator and API; do not fabricate a pointer or reclaim it twice.",
+            );
+        }
+        visit::visit_stmt(self, statement);
     }
 
     fn visit_local(&mut self, local: &'ast syn::Local) {
@@ -854,6 +899,12 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     fn visit_expr_method_call(&mut self, item: &'ast ExprMethodCall) {
         let method = item.method.to_string();
         self.check_boolean_arguments(&item.args);
+        if item.args.is_empty() && item.turbofish.is_none()
+            && matches!(method.as_str(), "assume_init" | "assume_init_read" | "assume_init_ref" | "assume_init_mut" | "assume_init_drop")
+            && fresh_uninitialized(&item.receiver)
+        {
+            self.report_immediate_assume_init(item.span().start().line);
+        }
         if method == "filter" && item.args.len() == 1 && item.turbofish.is_none()
             && let Expr::MethodCall(clone) = strip_parens(&item.receiver)
             && clone.method == "cloned" && clone.args.is_empty() && clone.turbofish.is_none()
@@ -1134,6 +1185,53 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
             }
             if function.qself.is_none() && item.args.len() == 1 {
                 if let Some(argument) = item.args.first() {
+                    if path_matches(path, &["std::mem::forget", "core::mem::forget"])
+                        && let Expr::Call(constructor) = strip_parens(argument)
+                        && let Expr::Path(owner) = constructor.func.as_ref()
+                        && owner.qself.is_none() && constructor.args.len() == 1
+                        && matches!(known_path(&owner.path, true), Some("Box" | "Rc" | "Arc"))
+                    {
+                        self.add(
+                            item.span().start().line,
+                            RUST_FORGOTTEN_FRESH_OWNER,
+                            "Fresh Owning Value Forgotten",
+                            Severity::Medium,
+                            "A freshly constructed Box/Rc/Arc is immediately passed to mem::forget. Its destructor or reference-count release will not run.",
+                            "Use normal ownership and destruction unless a deliberate process-lifetime leak is part of the contract. For FFI transfer, make ownership and the matching release operation explicit.",
+                        );
+                    }
+                    if path_matches(path, &["ManuallyDrop::into_inner", "std::mem::ManuallyDrop::into_inner", "core::mem::ManuallyDrop::into_inner"])
+                        && single_argument_call(argument, &["ManuallyDrop::new", "std::mem::ManuallyDrop::new", "core::mem::ManuallyDrop::new"])
+                    {
+                        self.add(
+                            item.span().start().line,
+                            RUST_REDUNDANT_MANUALLYDROP,
+                            "ManuallyDrop Immediately Consumed",
+                            Severity::Medium,
+                            "ManuallyDrop::new is immediately consumed through into_inner, without an intervening operation that requires manual destruction control.",
+                            "Consider using the original value directly, preserving type constraints and intentional destructor timing.",
+                        );
+                    }
+                    if let Some(owner) = raw_owner_call(item, "from_raw")
+                        && let Expr::Call(inner) = strip_parens(argument)
+                        && raw_owner_call(inner, "into_raw") == Some(owner)
+                    {
+                        self.add(
+                            item.span().start().line,
+                            RUST_RAW_OWNER_ROUND_TRIP,
+                            "Immediate Raw Ownership Round Trip",
+                            Severity::Medium,
+                            format!("A conventional {owner}::into_raw result is immediately passed to the same owner's from_raw with no intervening pointer operation."),
+                            "Consider retaining the original owner, provided types, allocator and ownership constraints are unchanged. Do not remove raw ownership boundaries that serve an explicit FFI or representation contract.",
+                        );
+                    }
+                    if path_matches(path, &[
+                        "MaybeUninit::assume_init", "std::mem::MaybeUninit::assume_init", "core::mem::MaybeUninit::assume_init",
+                        "MaybeUninit::assume_init_read", "std::mem::MaybeUninit::assume_init_read", "core::mem::MaybeUninit::assume_init_read",
+                    ]) && fresh_uninitialized(argument)
+                    {
+                        self.report_immediate_assume_init(item.span().start().line);
+                    }
                     if path_matches(path, &["RefCell::into_inner", "std::cell::RefCell::into_inner", "core::cell::RefCell::into_inner"])
                         && single_argument_call(argument, &["RefCell::new", "std::cell::RefCell::new", "core::cell::RefCell::new"])
                     {
@@ -1429,8 +1527,20 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     }
 
     fn visit_expr_unsafe(&mut self, item: &'ast syn::ExprUnsafe) {
+        if is_test_item(&item.attrs) {
+            return;
+        }
         let line = item.span().start().line;
-        if !self.has_nearby_safety_comment(line) {
+        if trivial_unsafe_block(&item.block) {
+            self.add(
+                line,
+                RUST_REDUNDANT_UNSAFE_BLOCK,
+                "Unsafe Block Contains Only Literal or No Statements",
+                Severity::Medium,
+                "An unsafe block is empty or contains only an ordinary literal expression. No unsafe operation is visible in this narrow syntax.",
+                "Remove the unnecessary unsafe wrapper while preserving the block's expression and scope. Do not apply this rule to unresolved calls or macro expansions.",
+            );
+        } else if !self.has_nearby_safety_comment(line) {
             self.add(
                 line,
                 RUST_UNSAFE_BLOCK_INVARIANT,
@@ -1442,6 +1552,70 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         }
         visit::visit_expr_unsafe(self, item);
     }
+}
+
+fn raw_owner_call(call: &ExprCall, operation: &str) -> Option<&'static str> {
+    let Expr::Path(function) = call.func.as_ref() else {
+        return None;
+    };
+    if function.qself.is_some() || call.args.len() != 1
+        || function.path.segments.last()?.ident != operation
+    {
+        return None;
+    }
+    let owner = function.path.segments.iter()
+        .take(function.path.segments.len().checked_sub(1)?)
+        .map(|segment| segment.ident.to_string())
+        .collect::<Vec<_>>().join("::");
+    match owner.as_str() {
+        "Box" | "std::boxed::Box" | "alloc::boxed::Box" => Some("Box"),
+        "Rc" | "std::rc::Rc" | "alloc::rc::Rc" => Some("Rc"),
+        "Arc" | "std::sync::Arc" | "alloc::sync::Arc" => Some("Arc"),
+        _ => None,
+    }
+}
+
+fn fresh_uninitialized(expression: &Expr) -> bool {
+    matches!(strip_parens(expression), Expr::Call(call) if call.args.is_empty()
+        && matches!(call.func.as_ref(), Expr::Path(function) if function.qself.is_none()
+            && path_matches(&function.path, &["MaybeUninit::uninit", "std::mem::MaybeUninit::uninit", "core::mem::MaybeUninit::uninit"])))
+}
+
+fn repeated_zero_fill(pair: &[syn::Stmt]) -> Option<usize> {
+    let [syn::Stmt::Local(local), syn::Stmt::Expr(Expr::MethodCall(fill), Some(_))] = pair else {
+        return None;
+    };
+    if !local.attrs.is_empty() || !fill.attrs.is_empty()
+        || fill.method != "fill" || fill.args.len() != 1 || fill.turbofish.is_some()
+        || !fill.args.first().is_some_and(is_zero)
+    {
+        return None;
+    }
+    let syn::Pat::Ident(binding) = &local.pat else {
+        return None;
+    };
+    if binding.mutability.is_none() || binding.by_ref.is_some() || binding.subpat.is_some()
+        || local_path_name(&fill.receiver) != Some(&binding.ident)
+    {
+        return None;
+    }
+    let Expr::Repeat(repeat) = strip_parens(&local.init.as_ref()?.expr) else {
+        return None;
+    };
+    if !repeat.attrs.is_empty() || literal_length(&repeat.len)? == 0
+        || !matches!(strip_parens(&repeat.expr), Expr::Lit(literal)
+            if matches!(&literal.lit, Lit::Int(number) if number.suffix() == "u8"
+                && number.base10_parse::<u8>().ok() == Some(0)))
+    {
+        return None;
+    }
+    Some(fill.span().start().line)
+}
+
+fn trivial_unsafe_block(block: &syn::Block) -> bool {
+    block.stmts.is_empty()
+        || matches!(block.stmts.as_slice(), [syn::Stmt::Expr(Expr::Lit(literal), _)]
+            if literal.attrs.is_empty())
 }
 
 fn collect_duplicate_bounds(

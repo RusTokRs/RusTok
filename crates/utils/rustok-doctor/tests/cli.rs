@@ -98,6 +98,18 @@ fn coverage_reports_the_repository_catalog_and_detects_missing_documentation() {
     ] {
         assert_eq!(report["patterns"][rule], "source", "{rule}");
     }
+    for rule in [
+        "P-RUST-REDUNDANT-ZERO-FILL",
+        "P-RUST-DISCARDED-RAW-OWNER",
+        "P-RUST-FORGOTTEN-FRESH-OWNER",
+        "P-RUST-REDUNDANT-MANUALLYDROP",
+        "P-RUST-RAW-OWNER-ROUND-TRIP",
+        "P-RUST-REDUNDANT-UNSAFE-BLOCK",
+    ] {
+        assert_eq!(report["patterns"][rule], "source", "{rule}");
+    }
+    assert_eq!(report["patterns"]["P-RUST-RAW-POINTER-ALIASING"], "owner_review");
+    assert_eq!(report["patterns"]["P-RUST-UNBOUNDED-RAW-LIFETIME"], "owner_review");
     assert_eq!(report["patterns"]["P-RUST-LOCK-CONTENTION"], "owner_review");
     for rule in [
         "P-RUST-LARGE-STACK-ALLOCATION",

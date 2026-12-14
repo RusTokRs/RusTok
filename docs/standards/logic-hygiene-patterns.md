@@ -5031,6 +5031,36 @@ runtime behavior. These patterns are not blanket bans.
 - **Canonical review:** track exactly which elements are initialized, ensure cleanup drops only initialized elements, and call assume_init only after the proof is complete. Prefer safe constructors and initialized buffers unless the performance benefit is measured and the proof is maintainable.
 - **Evidence:** [Rustonomicon — uninitialized memory](https://doc.rust-lang.org/nomicon/uninitialized.html).
 
+### P-RUST-DISCARDED-RAW-OWNER — Preserve transferred raw ownership
+
+- **Category:** Memory and resource lifecycle. **Failure:** discarding the result of an owning into_raw operation loses the explicit ownership handle or strong reference, and automatic cleanup no longer runs.
+- **Canonical review:** keep the safe owner or document an explicit ownership transfer and matching release operation. Never reconstruct ownership more than once.
+
+### P-RUST-FORGOTTEN-FRESH-OWNER — Avoid immediately forgetting fresh owners
+
+- **Category:** Resource lifecycle. **Failure:** passing a fresh Box, Rc or Arc to mem::forget skips normal destruction or reference-count release.
+- **Canonical review:** retain normal ownership unless a deliberate lifetime leak or transfer is part of the contract.
+
+### P-RUST-REDUNDANT-MANUALLYDROP — Avoid immediate manual-destruction wrapper round trips
+
+- **Category:** Ownership and destruction. **Failure:** wrapping and immediately unwrapping ManuallyDrop does not use its destructor-control behavior.
+- **Canonical review:** keep the original value where type and destruction semantics permit.
+
+### P-RUST-RAW-OWNER-ROUND-TRIP — Avoid unnecessary raw ownership boundaries
+
+- **Category:** Unsafe ownership. **Failure:** immediately converting an owner into raw form and reconstructing the same kind of owner adds an unsafe boundary without visible pointer use.
+- **Canonical review:** retain the safe owner when equivalent. Review type, allocator and ownership constraints before removing an explicit boundary.
+
+### P-RUST-REDUNDANT-ZERO-FILL — Avoid duplicate safe buffer initialization
+
+- **Category:** Memory traffic. **Failure:** zero-filling a freshly zero-initialized byte array with no intervening operation can repeat initialization work.
+- **Canonical review:** keep one safe initialization; measure generated code and never replace safe initialization with unproven uninitialized storage.
+
+### P-RUST-REDUNDANT-UNSAFE-BLOCK — Keep unsafe scope tied to actual operations
+
+- **Category:** Unsafe auditability. **Failure:** empty or literal-only unsafe blocks introduce a misleading safety boundary.
+- **Canonical review:** remove the unsafe marker where no unsafe operation is needed; retain narrow, justified unsafe scopes.
+
 ### P-RUST-RAW-POINTER-ALIASING — Preserve aliasing and exclusivity when using raw pointers
 
 - **Category:** Unsafe memory model. **Failure:** raw-pointer code can create overlapping mutable references, mutate through a shared reference, or retain pointers across reallocation or destruction. The compiler may optimize under Rust's reference aliasing guarantees.
@@ -5128,6 +5158,14 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-SORT-FOR-EXTREMUM: detects the last three block statements forming a mutable explicitly typed Vec binding, its direct sort, and a tail into_iter().next()/next_back() expression. Does not infer tie or drop behavior.
 - P-RUST-JSON-ROUND-TRIP: detects direct qualified serde_json from_value(to_value(...)?) and from_str/from_slice with borrowed matching serializer results using ?. Does not resolve schema or validation requirements.
 - P-RUST-STRING-REBUILD-IN-LOOP: detects repeated local assignment of format!("{}{}", same_binding, suffix). Does not resolve destination type, formatting effects or actual allocations.
+
+- P-RUST-DISCARDED-RAW-OWNER: detects a conventional Box/Rc/Arc::into_raw call in a semicolon expression or attribute-free let _ initializer. Does not follow stored or transferred pointers.
+- P-RUST-FORGOTTEN-FRESH-OWNER: detects qualified std/core mem::forget of a direct conventional Box/Rc/Arc::new call. Intentional leaks are still review candidates.
+- P-RUST-REDUNDANT-MANUALLYDROP: detects immediate conventional ManuallyDrop::into_inner(ManuallyDrop::new(...)).
+- P-RUST-RAW-OWNER-ROUND-TRIP: detects immediate conventional matching owner-family from_raw(into_raw(...)); does not prove allocator or generic type equivalence.
+- P-RUST-REDUNDANT-ZERO-FILL: detects an adjacent zero fill on a mutable local initialized with [0u8; positive literal]. Actual generated stores are not measured.
+- P-RUST-REDUNDANT-UNSAFE-BLOCK: detects empty or literal-only unsafe blocks; skips test-only blocks and does not infer safety of calls or macros. Replaces missing-rationale findings in this narrow case.
+- P-RUST-MAYBEUNINIT-PROOF additionally distinguishes direct conventional uninit followed by assume_init-family methods or direct assume_init/assume_init_read UFCS; target validity is unresolved.
 
 General async mutex guard lifetimes, generic abstraction cost, Deref intent,
 Default domain invariants, dynamic dispatch hotness, CPU-bound workload cost,

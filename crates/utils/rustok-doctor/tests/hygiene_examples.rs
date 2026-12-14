@@ -2337,3 +2337,77 @@ fn conversions() {
         assert_eq!(actual, expected_lines, "{rule}");
     }
 }
+
+#[test]
+fn ast_rust_engineering_reviews_raw_ownership_and_initialization() {
+    let source = r#"
+fn ownership() {
+    Box::into_raw(value); // discarded
+    let _ = std::sync::Arc::into_raw(shared);
+    let retained = Box::into_raw(value);
+    custom::Box::into_raw(value);
+    std::mem::forget(Box::new(value));
+    core::mem::forget(std::rc::Rc::new(value));
+    custom::forget(Box::new(value));
+    std::mem::forget(existing);
+    let value = std::mem::ManuallyDrop::into_inner(core::mem::ManuallyDrop::new(value));
+    let manual = ManuallyDrop::new(value);
+    let retained = ManuallyDrop::into_inner(manual);
+    let custom = custom::ManuallyDrop::into_inner(ManuallyDrop::new(value));
+    let recovered = unsafe { Box::from_raw(alloc::boxed::Box::into_raw(value)) };
+    let reconstructed = unsafe { Arc::from_raw(retained) };
+    let other = unsafe { custom::Box::from_raw(Box::into_raw(value)) };
+}
+fn memory() {
+    let mut bytes = [0u8; 128];
+    bytes.fill(0); // duplicate
+    let mut needed = [0u8; 128];
+    use_buffer(&mut needed);
+    needed.fill(0);
+    let mut nonzero = [1u8; 128];
+    nonzero.fill(0);
+    let mut unknown = [0u8; LENGTH];
+    unknown.fill(0);
+    let immediate = unsafe { std::mem::MaybeUninit::<u32>::uninit().assume_init() };
+    let direct = unsafe { core::mem::MaybeUninit::assume_init(MaybeUninit::<u32>::uninit()) };
+    let initialized = unsafe { MaybeUninit::new(42u32).assume_init() };
+    let literal = unsafe { 42u32 };
+    unsafe {} // empty
+    unsafe { operation() };
+}
+#[cfg(test)]
+fn fixture() { Box::into_raw(value); }
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/raw_memory.rs"), source);
+    for (rule, expected) in [
+        ("P-RUST-DISCARDED-RAW-OWNER", &["Box::into_raw(value); // discarded", "let _ = std::sync::Arc::into_raw"][..]),
+        ("P-RUST-FORGOTTEN-FRESH-OWNER", &["std::mem::forget(Box::new", "core::mem::forget(std::rc::Rc::new"][..]),
+        ("P-RUST-REDUNDANT-MANUALLYDROP", &["let value = std::mem::ManuallyDrop::into_inner"][..]),
+        ("P-RUST-RAW-OWNER-ROUND-TRIP", &["let recovered ="][..]),
+        ("P-RUST-REDUNDANT-ZERO-FILL", &["bytes.fill(0); // duplicate"][..]),
+        ("P-RUST-REDUNDANT-UNSAFE-BLOCK", &["let literal =", "unsafe {} // empty"][..]),
+    ] {
+        let expected_lines: Vec<_> = source.lines().enumerate()
+            .filter(|(_, line)| expected.iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+            .map(|(index, _)| index + 1)
+            .collect();
+        let mut actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+            .map(|finding| {
+                assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+                assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+                finding.line
+            }).collect();
+        actual.sort_unstable();
+        assert_eq!(actual, expected_lines, "{rule}");
+    }
+    let immediate: Vec<_> = findings.iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-MAYBEUNINIT-PROOF"
+            && finding.rule_name == "Fresh Uninitialized Storage Assumed Initialized")
+        .map(|finding| finding.line)
+        .collect();
+    let expected: Vec<_> = source.lines().enumerate()
+        .filter(|(_, line)| line.trim_start().starts_with("let immediate =")
+            || line.trim_start().starts_with("let direct ="))
+        .map(|(index, _)| index + 1).collect();
+    assert_eq!(immediate, expected);
+}
