@@ -870,6 +870,8 @@ export type AppMessageKey =
   | 'Product.pricingUnavailable'
   | 'Product-pricingUnpriced'
   | 'Product.pricingUnpriced'
+  | 'Product-productAccessories'
+  | 'Product.productAccessories'
   | 'Product-purchaseTitle'
   | 'Product.purchaseTitle'
   | 'Product-quantity'
@@ -1874,6 +1876,8 @@ export interface AppMessageArgs {
   'Product.pricingUnavailable'?: Record<string, never>;
   'Product-pricingUnpriced'?: Record<string, never>;
   'Product.pricingUnpriced'?: Record<string, never>;
+  'Product-productAccessories'?: Record<string, never>;
+  'Product.productAccessories'?: Record<string, never>;
   'Product-purchaseTitle'?: Record<string, never>;
   'Product.purchaseTitle'?: Record<string, never>;
   'Product-quantity'?: Record<string, never>;
@@ -2879,6 +2883,8 @@ export interface AppMessages {
   'Product.pricingUnavailable': Record<string, never>;
   'Product-pricingUnpriced': Record<string, never>;
   'Product.pricingUnpriced': Record<string, never>;
+  'Product-productAccessories': Record<string, never>;
+  'Product.productAccessories': Record<string, never>;
   'Product-purchaseTitle': Record<string, never>;
   'Product.purchaseTitle': Record<string, never>;
   'Product-quantity': Record<string, never>;

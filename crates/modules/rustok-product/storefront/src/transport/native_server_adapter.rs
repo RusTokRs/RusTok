@@ -123,6 +123,7 @@ pub(super) fn map_product_detail(value: rustok_product::dto::ProductResponse) ->
     let attributes = map_product_attributes(value.storefront_attributes);
     ProductDetail {
         related_products: Vec::new(),
+        accessories: Vec::new(),
         id: value.id.to_string(),
         status: value.status.to_string(),
         seller_id: value.seller_id,
@@ -525,27 +526,28 @@ pub(super) fn map_product_port_error(error: rustok_api::PortError) -> ServerFnEr
 }
 
 #[cfg(feature = "ssr")]
-async fn read_related_products_for_detail(
+async fn read_recommendations_for_detail(
     scope: &ProductBuyerScope,
     product_id: uuid::Uuid,
     locale: &str,
-) -> Vec<rustok_product_relations_storefront::RelatedProduct> {
+) -> rustok_product_relations_storefront::ProductRecommendations {
+    use rustok_product_relations::storefront::ProductRecommendations;
     use rustok_product_relations_storefront::{RelatedProduct, RelatedProductImage};
 
     let result = tokio::time::timeout_at(scope.deadline, async {
         use rustok_api::module_policy::SharedModuleEffectivePolicyReader;
 
         let Some(reader) = scope.host.shared_get::<SharedModuleEffectivePolicyReader>() else {
-            return Vec::new();
+            return ProductRecommendations::default();
         };
         let Ok(policy) = reader.0.resolve(scope.tenant.id).await else {
-            return Vec::new();
+            return ProductRecommendations::default();
         };
         const REQUIRED_MODULES: [&str; 2] = ["product", "product_relations"];
         if !REQUIRED_MODULES.into_iter().all(|slug| {
             policy.decisions.iter().any(|decision| decision.module_slug == slug && decision.enabled)
         }) {
-            return Vec::new();
+            return ProductRecommendations::default();
         }
         if let Some(channel_id) = scope.request.channel_id {
             let channels = rustok_channel::ChannelService::new(scope.host.db_clone());
@@ -554,11 +556,11 @@ async fn read_related_products_for_detail(
                     .await
                     .unwrap_or(false)
                 {
-                    return Vec::new();
+                    return ProductRecommendations::default();
                 }
             }
         }
-        match rustok_product_relations::storefront::read_related_products(
+        match rustok_product_relations::storefront::read_product_recommendations(
             scope.host.db_clone(),
             product_read_port(scope),
             product_read_context(scope, locale.to_owned(), scope.request.channel_slug.clone()),
@@ -568,19 +570,19 @@ async fn read_related_products_for_detail(
             Ok(products) => products,
             Err(error) => {
                 tracing::debug!(kind = ?error.kind, "Related products projection unavailable");
-                Vec::new()
+                ProductRecommendations::default()
             }
         }
     }).await;
-    let mut products = result.unwrap_or_default();
+    let mut recommendations = result.unwrap_or_default();
     resolve_image_urls(
         scope,
         locale,
-        products.iter_mut().filter_map(|product| {
+        recommendations.related.iter_mut().chain(&mut recommendations.accessories).filter_map(|product| {
             product.image.as_mut().map(|image| (image.media_id, &mut image.url))
         }),
     ).await;
-    products.into_iter().map(|product| RelatedProduct {
+    let map_card = |product: rustok_product_relations::storefront::RelatedProduct| RelatedProduct {
         id: product.id,
         title: product.title,
         handle: product.handle,
@@ -590,7 +592,11 @@ async fn read_related_products_for_detail(
             alt_text: image.alt_text,
             position: image.position,
         }),
-    }).collect()
+    };
+    rustok_product_relations_storefront::ProductRecommendations {
+        related: recommendations.related.into_iter().map(map_card).collect(),
+        accessories: recommendations.accessories.into_iter().map(map_card).collect(),
+    }
 }
 
 #[server(prefix = "/api/fn", endpoint = "product/storefront-data", client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient)]
@@ -629,15 +635,16 @@ async fn storefront_product_detail_native(
         .map_err(map_product_port_error)?;
         let Some(mut product) = product else { return Ok(None); };
         let product_id = product.id;
-        let (_, related_products) = tokio::join!(
+        let (_, recommendations) = tokio::join!(
             resolve_image_urls(
                 &scope, &locale,
                 product.images.iter_mut().map(|image| (image.media_id, &mut image.url)),
             ),
-            read_related_products_for_detail(&scope, product_id, &locale),
+            read_recommendations_for_detail(&scope, product_id, &locale),
         );
         let mut detail = map_product_detail(product);
-        detail.related_products = related_products;
+        detail.related_products = recommendations.related;
+        detail.accessories = recommendations.accessories;
         Ok(Some(detail))
     }
     #[cfg(not(feature = "ssr"))]

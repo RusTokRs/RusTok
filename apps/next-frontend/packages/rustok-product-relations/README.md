@@ -6,3 +6,6 @@ Product and Product Relations availability before querying the ordered owner car
 Empty, disabled and unavailable recommendations do not interfere with viewing or buying
 the primary Product. Cards reuse the Product presentation and canonical route, pass only
 the validated currency context, and show no price because this projection owns no price.
+
+Product detail displays **Accessories** separately from **Related products**.
+Both read the merchant’s saved group order; an empty group does not render.

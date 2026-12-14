@@ -1539,6 +1539,7 @@ mod tests {
     fn selected_product_view_model_is_built_without_ui_runtime() {
         let mut product = ProductDetail {
             related_products: Vec::new(),
+            accessories: Vec::new(),
             // Attributes are owner-formatted; the view model only phrases the boolean pair.
             id: "product-1".to_string(),
             status: "published".to_string(),
@@ -1681,6 +1682,7 @@ mod tests {
     fn storefront_attributes_are_dropped_when_the_owner_sent_none() {
         let mut product = ProductDetail {
             related_products: Vec::new(),
+            accessories: Vec::new(),
             id: "product-2".to_string(),
             status: "published".to_string(),
             seller_id: None,

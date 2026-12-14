@@ -9,14 +9,18 @@ import { ProductCard } from "@rustok/product-frontend";
 import { fetchEnabledModules } from "@/shared/api/modules";
 import { storefrontGraphql } from "@/shared/lib/graphql";
 
-const RELATED_PRODUCTS_QUERY = `
-  query StorefrontRelatedProducts($productId: UUID!, $locale: String) {
-    storefrontRelatedProducts(productId: $productId, locale: $locale) {
-      id
-      title
-      handle
-      image { mediaId url altText position }
+const RECOMMENDATIONS_QUERY = `
+  query StorefrontProductRecommendations($productId: UUID!, $locale: String) {
+    storefrontProductRecommendations(productId: $productId, locale: $locale) {
+      related { ...RecommendationCard }
+      accessories { ...RecommendationCard }
     }
+  }
+  fragment RecommendationCard on GqlStorefrontRelatedProduct {
+    id
+    title
+    handle
+    image { mediaId url altText position }
   }
 `;
 
@@ -32,42 +36,21 @@ type RelatedProduct = {
   } | null;
 };
 
-export async function RelatedProductsSection({
-  productId, locale, tenantSlug, currencyCode,
-}: {
-  productId: string;
+type Recommendations = { related: RelatedProduct[]; accessories: RelatedProduct[] };
+
+function RecommendationRail({ id, title, items, locale, currencyCode }: {
+  id: string;
+  title: string;
+  items: RelatedProduct[];
   locale: string;
-  tenantSlug: string | null;
   currencyCode?: string | null;
 }) {
-  let related: RelatedProduct[] | undefined;
-  try {
-    const enabled = await fetchEnabledModules(tenantSlug);
-    if (!enabled.includes("product") || !enabled.includes("product_relations")) {
-      return null;
-    }
-
-    const result = await storefrontGraphql<{ storefrontRelatedProducts?: RelatedProduct[] }>({
-      query: RELATED_PRODUCTS_QUERY,
-      variables: { productId, locale },
-      tenant: tenantSlug ?? undefined,
-    });
-    if (result.errors?.length) return null;
-    related = result.data?.storefrontRelatedProducts;
-  } catch {
-    // This merchandising surface must not take down the Product buyer.
-    return null;
-  }
-  if (!Array.isArray(related) || related.length === 0) return null;
-
-  const t = await forLocale(locale, "Product");
+  if (!Array.isArray(items) || items.length === 0) return null;
   return (
-    <section aria-labelledby="related-products-title" className="space-y-4 border-t border-border pt-6">
-      <h2 id="related-products-title" className="text-xl font-semibold text-foreground">
-        {t("relatedProducts")}
-      </h2>
+    <section aria-labelledby={id} className="space-y-4 border-t border-border pt-6">
+      <h2 id={id} className="text-xl font-semibold text-foreground">{title}</h2>
       <ul className="grid list-none grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4">
-        {related.map(({ id, title, handle, image }) => (
+        {items.map(({ id, title, handle, image }) => (
           <li key={id} className="min-w-0">
             <ProductCard
               product={{ id, title, handle, primaryImage: image }}
@@ -79,5 +62,45 @@ export async function RelatedProductsSection({
         ))}
       </ul>
     </section>
+  );
+}
+
+export async function RelatedProductsSection({
+  productId, locale, tenantSlug, currencyCode,
+}: {
+  productId: string;
+  locale: string;
+  tenantSlug: string | null;
+  currencyCode?: string | null;
+}) {
+  let recommendations: Recommendations | undefined;
+  try {
+    const enabled = await fetchEnabledModules(tenantSlug);
+    if (!enabled.includes("product") || !enabled.includes("product_relations")) {
+      return null;
+    }
+    const result = await storefrontGraphql<{ storefrontProductRecommendations?: Recommendations }>({
+      query: RECOMMENDATIONS_QUERY,
+      variables: { productId, locale },
+      tenant: tenantSlug ?? undefined,
+    });
+    if (result.errors?.length) return null;
+    recommendations = result.data?.storefrontProductRecommendations;
+  } catch {
+    // This merchandising surface must not take down the Product buyer.
+    return null;
+  }
+  if (!recommendations || (!recommendations.related?.length && !recommendations.accessories?.length)) {
+    return null;
+  }
+
+  const t = await forLocale(locale, "Product");
+  return (
+    <div className="space-y-6">
+      <RecommendationRail id="product-accessories-title" title={t("productAccessories")}
+        items={recommendations.accessories} locale={locale} currencyCode={currencyCode} />
+      <RecommendationRail id="related-products-title" title={t("relatedProducts")}
+        items={recommendations.related} locale={locale} currencyCode={currencyCode} />
+    </div>
   );
 }

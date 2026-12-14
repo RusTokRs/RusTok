@@ -1,7 +1,8 @@
-//! Bounded public recommendations from the merchant-managed Related group.
+//! Bounded public recommendations from merchant-managed Related and Accessory groups.
 //! Relations owns candidate selection and order. Product alone decides what
 //! the storefront may see for the current tenant, channel and locale.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -30,6 +31,12 @@ pub struct RelatedProduct {
     pub title: String,
     pub handle: String,
     pub image: Option<StorefrontProductListImage>,
+}
+
+#[derive(Debug, Default)]
+pub struct ProductRecommendations {
+    pub related: Vec<RelatedProduct>,
+    pub accessories: Vec<RelatedProduct>,
 }
 
 fn timeout_error() -> PortError {
@@ -85,8 +92,34 @@ async fn read_published(
     Ok(result)
 }
 
-/// Requires a storefront-admitted caller. This never calls the administrative
-/// Product projection or returns relation metadata, timestamps, or prices.
+async fn read_candidates(
+    db: &DatabaseConnection,
+    tenant_id: Uuid,
+    product_id: Uuid,
+    relation_type: RelationType,
+) -> Result<Vec<Uuid>, PortError> {
+    Entity::find()
+        .select_only()
+        .column(Column::RelatedProductId)
+        .filter(Column::TenantId.eq(tenant_id))
+        .filter(Column::ProductId.eq(product_id))
+        .filter(Column::RelationType.eq(relation_type.as_str()))
+        .order_by_asc(Column::Position)
+        .order_by_asc(Column::Id)
+        .limit(MAX_CANDIDATES)
+        .into_tuple::<Uuid>()
+        .all(db)
+        .await
+        .map_err(|_| PortError::unavailable(
+            "product_relations.read_failed", "Related products are temporarily unavailable",
+        ))
+}
+
+fn ordered_cards(ids: &[Uuid], cards: &HashMap<Uuid, RelatedProduct>) -> Vec<RelatedProduct> {
+    ids.iter().filter_map(|id| cards.get(id)).take(MAX_CARDS).cloned().collect()
+}
+
+/// Existing public Related-only projection; does not read accessory edges.
 pub async fn read_related_products(
     db: DatabaseConnection,
     catalog: Arc<dyn ProductCatalogReadPort>,
@@ -94,6 +127,30 @@ pub async fn read_related_products(
     product_id: Uuid,
     fallback_locale: String,
 ) -> Result<Vec<RelatedProduct>, PortError> {
+    read_recommendations(db, catalog, context, product_id, fallback_locale, false)
+        .await.map(|result| result.related)
+}
+
+/// Requires a storefront-admitted caller. Reads both curated groups under one
+/// budget, sharing the source check and target lookups without mixing ranks.
+pub async fn read_product_recommendations(
+    db: DatabaseConnection,
+    catalog: Arc<dyn ProductCatalogReadPort>,
+    context: PortContext,
+    product_id: Uuid,
+    fallback_locale: String,
+) -> Result<ProductRecommendations, PortError> {
+    read_recommendations(db, catalog, context, product_id, fallback_locale, true).await
+}
+
+async fn read_recommendations(
+    db: DatabaseConnection,
+    catalog: Arc<dyn ProductCatalogReadPort>,
+    context: PortContext,
+    product_id: Uuid,
+    fallback_locale: String,
+    include_accessories: bool,
+) -> Result<ProductRecommendations, PortError> {
     let tenant_id = Uuid::parse_str(&context.tenant_id).ok()
         .filter(|id| !id.is_nil())
         .ok_or_else(|| PortError::forbidden("product_relations.tenant_invalid", "Related products are unavailable"))?;
@@ -103,36 +160,26 @@ pub async fn read_related_products(
     let budget = context.deadline_ms.map(Duration::from_millis).unwrap_or(TIMEOUT).min(TIMEOUT);
     let deadline = Instant::now() + budget;
     timeout_at(deadline, async {
-        let candidates = Entity::find()
-            .select_only()
-            .column(Column::RelatedProductId)
-            .filter(Column::TenantId.eq(tenant_id))
-            .filter(Column::ProductId.eq(product_id))
-            .filter(Column::RelationType.eq(RelationType::Related.as_str()))
-            .order_by_asc(Column::Position)
-            .order_by_asc(Column::Id)
-            .limit(MAX_CANDIDATES)
-            .into_tuple::<Uuid>()
-            .all(&db)
-            .await
-            .map_err(|_| PortError::unavailable(
-                "product_relations.read_failed", "Related products are temporarily unavailable",
-            ))?;
-        if candidates.is_empty()
+        let related = read_candidates(&db, tenant_id, product_id, RelationType::Related).await?;
+        let accessories = if include_accessories {
+            read_candidates(&db, tenant_id, product_id, RelationType::Accessory).await?
+        } else {
+            Vec::new()
+        };
+        if (related.is_empty() && accessories.is_empty())
             || read_published(catalog.as_ref(), &context, deadline, tenant_id, product_id, &fallback_locale).await?.is_none()
         {
-            return Ok(Vec::new());
+            return Ok(ProductRecommendations::default());
         }
 
-        let mut candidates = candidates.into_iter().enumerate();
+        let mut seen = HashSet::new();
+        let mut targets = related.iter().chain(&accessories).copied()
+            .filter(|id| !id.is_nil() && *id != product_id && seen.insert(*id));
         let mut reads = JoinSet::new();
-        let mut results = Vec::new();
+        let mut cards = HashMap::new();
         loop {
             while reads.len() < MAX_PARALLEL {
-                let Some((position, id)) = candidates.next() else { break; };
-                if id == product_id || id.is_nil() {
-                    continue;
-                }
+                let Some(id) = targets.next() else { break; };
                 let catalog = catalog.clone();
                 let context = context.clone();
                 let fallback_locale = fallback_locale.clone();
@@ -140,19 +187,21 @@ pub async fn read_related_products(
                     let product = read_published(
                         catalog.as_ref(), &context, deadline, tenant_id, id, &fallback_locale,
                     ).await?;
-                    Ok::<_, PortError>((position, product.and_then(to_card)))
+                    Ok::<_, PortError>(product.and_then(to_card))
                 });
             }
             let Some(result) = reads.join_next().await else { break; };
-            let (position, card) = result.map_err(|_| PortError::unavailable(
+            let card = result.map_err(|_| PortError::unavailable(
                 "product_relations.read_interrupted", "Related products are temporarily unavailable",
             ))??;
             if let Some(card) = card {
-                results.push((position, card));
+                cards.insert(card.id, card);
             }
         }
-        results.sort_by_key(|(position, _)| *position);
-        Ok(results.into_iter().take(MAX_CARDS).map(|(_, card)| card).collect())
+        Ok(ProductRecommendations {
+            related: ordered_cards(&related, &cards),
+            accessories: ordered_cards(&accessories, &cards),
+        })
     }).await.map_err(|_| timeout_error())?
 }
 
@@ -205,4 +254,20 @@ mod tests {
         assert_eq!(card.handle, "trail-shoe");
         assert_eq!(card.image.unwrap().url, "/cover");
     }
+    #[test]
+    fn accessories_and_related_keep_their_own_order() {
+        let tenant = Uuid::new_v4();
+        let first = Uuid::from_u128(1);
+        let second = Uuid::from_u128(2);
+        let third = Uuid::from_u128(3);
+        let unavailable = Uuid::from_u128(9);
+        let cards = [first, second, third].into_iter()
+            .map(|id| (id, to_card(projection(tenant, id)).unwrap()))
+            .collect();
+        let related = ordered_cards(&[first, unavailable, second], &cards);
+        let accessories = ordered_cards(&[third, second], &cards);
+        assert_eq!(related.iter().map(|card| card.id).collect::<Vec<_>>(), vec![first, second]);
+        assert_eq!(accessories.iter().map(|card| card.id).collect::<Vec<_>>(), vec![third, second]);
+    }
+
 }

@@ -30,8 +30,8 @@ For detailed architecture and implementation notes, see [`docs/`](docs/).
 ### Storefront related products
 
 The Product detail embeds this module’s storefront presentation on Next.js and
-Leptos. It shows the directed **Related** group authored in Product Relations,
-in the saved order. Only Product-authorized public records for the current
+Leptos. It shows the directed **Accessory** and **Related** groups authored in Product Relations,
+each in its own saved order. Only Product-authorized public records for the current
 tenant, locale and channel qualify. The block has no prices, does not depend on
 Cart, and is hidden when the module is disabled or there are no visible links.
 

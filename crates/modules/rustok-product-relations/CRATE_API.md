@@ -113,12 +113,15 @@ Deliberate public modules and exports:
 ## Storefront read projection
 
 `storefront::read_related_products` receives an admitted storefront context and
-the deployment-selected Product read port. It reads at most 12 ordered Related
-candidates and returns at most eight public cards, with a shared two-second
-read budget and at most four concurrent target reads. Product admits the source
+the deployment-selected Product read port. The compatibility query only reads Related.
+`storefront::read_product_recommendations` reads Related and Accessory in a single
+two-second budget, with at most 12 candidates and eight public cards per group and
+up to four concurrent target reads shared by both groups. Each group keeps its
+own order. A target authored in both groups is read once. Product admits the source
 and each target; relation metadata, costs and unpublished records never enter
 this projection. A failed owner call propagates a typed error, not a fabricated
 or unscoped fallback. Commerce GraphQL exposes the projection as
+`storefrontProductRecommendations(productId:, locale:)` and keeps the Related-only
 `storefrontRelatedProducts(productId:, locale:)` without weakening the private
 administration query. Native SSR and GraphQL resolve an optional public image
 through the existing Product and Media presentation contract.

@@ -26,6 +26,19 @@ pub struct RelatedProduct {
     pub image: Option<RelatedProductImage>,
 }
 
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ProductRecommendations {
+    pub related: Vec<RelatedProduct>,
+    pub accessories: Vec<RelatedProduct>,
+}
+
+#[derive(Clone, Copy, Default)]
+pub enum RecommendationKind {
+    #[default]
+    Related,
+    Accessories,
+}
+
 /// Product supplies the canonical route for each related card.
 #[derive(Clone, Debug)]
 pub struct RelatedProductLink {
@@ -34,15 +47,19 @@ pub struct RelatedProductLink {
 }
 
 #[component]
-pub fn RelatedProducts(items: Vec<RelatedProductLink>, locale: Option<String>) -> impl IntoView {
+pub fn RelatedProducts(
+    items: Vec<RelatedProductLink>,
+    locale: Option<String>,
+    #[prop(default = RecommendationKind::Related)] kind: RecommendationKind,
+) -> impl IntoView {
     if items.is_empty() {
         return ().into_any();
     }
-    let heading = i18n::t(
-        locale.as_deref(),
-        "product-relations-storefront-heading",
-        "Related products",
-    );
+    let (key, fallback) = match kind {
+        RecommendationKind::Related => ("product-relations-storefront-heading", "Related products"),
+        RecommendationKind::Accessories => ("product-relations-storefront-accessories", "Accessories"),
+    };
+    let heading = i18n::t(locale.as_deref(), key, fallback);
     view! {
         <section class="min-w-0 space-y-3" aria-label=heading.clone()>
             <h4 class="text-lg font-semibold text-foreground">{heading}</h4>

@@ -431,10 +431,17 @@ fn SelectedProductCard(product: Option<ProductDetail>) -> impl IntoView {
         .into_any();
     };
 
+    let related_base = route_context.module_route_base(
+        &resolve_route_segment(route_context.route_segment.as_deref()),
+    );
+    let related_currency = crate::core::buyer::route_input(&route_context)
+        .ok()
+        .and_then(|input| input.currency_code);
     let related_links = crate::core::related_product_links(
-        &route_context.module_route_base(&resolve_route_segment(route_context.route_segment.as_deref())),
-        crate::core::buyer::route_input(&route_context).ok().and_then(|input| input.currency_code),
-        std::mem::take(&mut product.related_products),
+        &related_base, related_currency.clone(), std::mem::take(&mut product.related_products),
+    );
+    let accessory_links = crate::core::related_product_links(
+        &related_base, related_currency, std::mem::take(&mut product.accessories),
     );
     let view_model = build_selected_product_view_model(&product, locale.as_deref());
     #[cfg(feature = "ssr")]
@@ -551,6 +558,10 @@ fn SelectedProductCard(product: Option<ProductDetail>) -> impl IntoView {
                     })}
                 </div>
             })}
+            <rustok_product_relations_storefront::RelatedProducts
+                items=accessory_links locale=locale.clone()
+                kind=rustok_product_relations_storefront::RecommendationKind::Accessories
+            />
             <rustok_product_relations_storefront::RelatedProducts items=related_links locale=locale.clone() />
         </article>
     }.into_any()

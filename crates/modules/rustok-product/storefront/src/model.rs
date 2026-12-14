@@ -115,6 +115,8 @@ pub struct ProductListPrice {
 pub struct ProductDetail {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub related_products: Vec<rustok_product_relations_storefront::RelatedProduct>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accessories: Vec<rustok_product_relations_storefront::RelatedProduct>,
     pub id: String,
     pub status: String,
     #[serde(rename = "sellerId", default)]
