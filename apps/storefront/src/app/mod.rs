@@ -165,15 +165,21 @@ pub fn StorefrontRouteNotFound(locale: String) -> impl IntoView {
     }
 }
 
-/// Optional published section owner with a host-provided default body.
+/// Optional published section owner with a host-provided default body and Shop slots.
+#[cfg(feature = "ssr")]
 #[derive(Clone)]
 pub(crate) struct StorefrontSectionDecoration(
-    pub std::sync::Arc<dyn Fn(Option<ChildrenFn>) -> AnyView + Send + Sync>,
+    pub std::sync::Arc<
+        dyn Fn(Option<ChildrenFn>, Option<rustok_pages_storefront::ShopCatalogSlotRenderer>) -> AnyView
+            + Send
+            + Sync,
+    >,
 );
 
 #[component]
 fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl IntoView {
     let enabled_modules = use_enabled_modules().get_untracked();
+    #[cfg(feature = "ssr")]
     let section_owner = use_context::<StorefrontSectionDecoration>();
     #[cfg(all(feature = "ssr", feature = "ui-commerce"))]
     if route_segment == "shop" {
@@ -189,7 +195,25 @@ fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl In
                     }.into_any()
                 });
                 let decoration = Some(match section_owner {
-                    Some(render) => (render.0)(Some(fallback)),
+                    Some(render) => {
+                        use rustok_pages_storefront::ShopCatalogSlot;
+                        let slot_locale = locale.clone();
+                        let slot_catalog = catalog_href.clone();
+                        let shop_slot: rustok_pages_storefront::ShopCatalogSlotRenderer =
+                            std::sync::Arc::new(move |kind| match kind {
+                                ShopCatalogSlot::Categories => view! {
+                                    <rustok_product_storefront::ShopCatalogCategories locale=slot_locale.clone()
+                                        catalog_href=slot_catalog.clone() />
+                                }.into_any(),
+                                ShopCatalogSlot::NewProducts => view! {
+                                    <rustok_product_storefront::ShopNewProducts locale=slot_locale.clone()
+                                        catalog_href=slot_catalog.clone() />
+                                }.into_any(),
+                                // The published legacy overview uses the same two staged sections.
+                                ShopCatalogSlot::Overview => ().into_any(),
+                            });
+                        (render.0)(Some(fallback), Some(shop_slot))
+                    }
                     None => fallback(),
                 });
                 view! {
@@ -202,7 +226,10 @@ fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl In
         };
         return view! { <StorefrontLayout locale body /> }.into_any();
     }
-    let decoration = section_owner.map(|render| (render.0)(None));
+    #[cfg(feature = "ssr")]
+    let decoration = section_owner.map(|render| (render.0)(None, None));
+    #[cfg(not(feature = "ssr"))]
+    let decoration: Option<AnyView> = None;
     let body = match page_for_route_segment(route_segment.as_str(), Some(&enabled_modules)) {
         StorefrontPageLookup::Found(page) => {
             if page.full_width {

@@ -466,9 +466,8 @@ pub async fn dispatch_pages_browser_intent_with_store(
     // Public dispatch has already verified the palette and edit capability.
     // A restored draft may predate this built-in registry contribution.
     if crate::contribution_browser_intent::pages_intent_uses_shop_catalog(&envelope) {
-        crate::contributions::install_pages_shop_catalog_block(
-            &mut controller,
-            crate::i18n::t(Some(&snapshot.default_locale), "pages-builder-shop-catalog-block", "Live catalog (Shop homepage)"),
+        crate::contributions::install_pages_shop_catalog_blocks(
+            &mut controller, Some(&snapshot.default_locale),
         )?;
     }
 

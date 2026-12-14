@@ -23,7 +23,7 @@ mod ui;
 mod contract_tests;
 
 pub use css_scope::{LANDING_SCOPE_SELECTOR, scope_landing_css};
-pub use rustok_page_builder::shop_catalog_slot::may_contain_shop_catalog_slot;
+pub use rustok_page_builder::shop_catalog_slot::ShopCatalogSlot;
 pub use localized_route::{
     LocalizedPageBuilderStorefront, StorefrontLocalizedRouteOutput,
     render_storefront_localized_request, render_storefront_localized_slug,
@@ -253,6 +253,12 @@ pub fn PageBuilderStorefront(
 /// Cart requests require an acknowledging host consumer; this asset never performs a Cart mutation.
 pub const FLY_STOREFRONT_BRIDGE_JS: &str = include_str!("../assets/fly-storefront-bridge.js");
 
+/// Trusted, already rendered Product sections staged in a published Shop.
+pub struct ShopCatalogSources {
+    pub locale: String,
+    pub sections: Vec<(ShopCatalogSlot, AnyView)>,
+}
+
 /// Renders a pre-compiled, verified static landing artifact (SSR HTML and scoped CSS)
 /// into a read-only storefront surface without an iframe.
 ///
@@ -266,8 +272,7 @@ pub fn StaticLandingStorefront(
     #[prop(optional)] content_locale: Option<String>,
     #[prop(optional)] page_id: Option<String>,
     #[prop(optional)] class: Option<String>,
-    /// Trusted, already-rendered content staged for the published Shop slot.
-    #[prop(optional_no_strip)] shop_catalog: Option<(AnyView, String)>,
+    #[prop(optional_no_strip)] shop_catalog: Option<ShopCatalogSources>,
 ) -> impl IntoView {
     let class = class.unwrap_or_else(|| "rustok-page-builder-storefront".to_string());
     let page_id = page_id.unwrap_or_default();
@@ -276,7 +281,7 @@ pub fn StaticLandingStorefront(
     let style_nonce = storefront_csp_nonce();
     let runtime_nonce = style_nonce.clone();
     let bridge_nonce = style_nonce.clone();
-    let shop_catalog = if bridge_nonce.is_some() { shop_catalog } else { None };
+    let shop_catalog = shop_catalog.filter(|catalog| bridge_nonce.is_some() && !catalog.sections.is_empty());
     let published_shop = shop_catalog.is_some().then_some("true");
     view! {
         <section
@@ -288,8 +293,12 @@ pub fn StaticLandingStorefront(
         >
             <style data-fly-project-styles="true" nonce=style_nonce>{scoped_css}</style>
             <div data-fly-page-body="true" lang=content_locale inner_html=html></div>
-            {shop_catalog.map(|(catalog, locale)| view! {
-                <div data-rustok-shop-catalog-source="v1" lang=locale hidden>{catalog}</div>
+            {shop_catalog.map(|catalog| view! {
+                <div data-rustok-shop-catalog-staging="true" class="space-y-6" hidden>
+                    {catalog.sections.into_iter().map(|(kind, body)| view! {
+                        <div data-rustok-shop-catalog-source=kind.marker() lang=catalog.locale.clone()>{body}</div>
+                    }).collect_view()}
+                </div>
             })}
             <LandingBridgeFeedback />
             {has_actions.then(|| view! {

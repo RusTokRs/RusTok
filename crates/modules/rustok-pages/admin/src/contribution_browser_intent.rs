@@ -1,7 +1,7 @@
 use crate::browser_intent::{self, PagesBrowserIntentError, PagesBrowserIntentResponse};
 use crate::builder::PagesBuilderSaveSnapshot;
 use crate::contributions::{
-    PAGES_SHOP_CATALOG_BLOCK_ID, build_pages_admin_contribution_registry_with_shop_catalog,
+    PAGES_SHOP_CATALOG_BLOCK_IDS, build_pages_admin_contribution_registry_with_shop_catalog,
     pages_admin_contribution_policy,
 };
 use fly_browser::BrowserIntentEnvelope;
@@ -41,7 +41,7 @@ fn palette_block_access(admit_shop_catalog: bool) -> PaletteBlockAccess {
 }
 
 pub fn pages_intent_uses_shop_catalog(envelope: &BrowserIntentEnvelope) -> bool {
-    matches!(browser_palette_block_id(envelope), Ok(Some(id)) if id == PAGES_SHOP_CATALOG_BLOCK_ID)
+    matches!(browser_palette_block_id(envelope), Ok(Some(id)) if PAGES_SHOP_CATALOG_BLOCK_IDS.contains(&id))
 }
 
 pub async fn dispatch_pages_browser_intent(
@@ -168,19 +168,23 @@ mod tests {
 
     #[test]
     fn shop_catalog_insert_and_drop_require_admission() {
-        let block_id = PAGES_SHOP_CATALOG_BLOCK_ID;
-        for intent in [
-            envelope("insert_block", json!({ "block_id": block_id })),
-            envelope("begin_palette_drag", json!({ "block_id": block_id })),
-            envelope("drop", json!({
-                "source": { "kind": "block", "block_id": block_id },
-                "target_component_id": "root",
-                "position": "inside",
-            })),
-        ] {
-            assert!(pages_intent_uses_shop_catalog(&intent));
-            assert!(preflight_pages_intent(intent.clone(), CapabilityState::full()).is_err());
-            assert!(preflight_pages_intent_with_shop_catalog(intent, CapabilityState::full(), true).is_ok());
+        for &block_id in PAGES_SHOP_CATALOG_BLOCK_IDS {
+            for intent in [
+                envelope("insert_block", json!({ "block_id": block_id })),
+                envelope("begin_palette_drag", json!({ "block_id": block_id })),
+                envelope("drop", json!({
+                    "source": { "kind": "block", "block_id": block_id },
+                    "target_component_id": "root",
+                    "position": "inside",
+                })),
+            ] {
+                assert!(pages_intent_uses_shop_catalog(&intent));
+                assert!(preflight_pages_intent(intent.clone(), CapabilityState::full()).is_err());
+                assert!(
+                    preflight_pages_intent_with_shop_catalog(intent, CapabilityState::full(), true)
+                        .is_ok()
+                );
+            }
         }
     }
 

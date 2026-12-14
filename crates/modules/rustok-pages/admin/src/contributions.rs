@@ -92,26 +92,36 @@ pub fn pages_shop_catalog_modules_enabled<'a>(modules: impl IntoIterator<Item = 
     commerce && product
 }
 
-pub(crate) fn install_pages_shop_catalog_block(
-    controller: &mut AdminCanvasController, label: String,
+pub(crate) fn install_pages_shop_catalog_blocks(
+    controller: &mut AdminCanvasController,
+    locale: Option<&str>,
 ) -> Result<(), AdminCanvasError> {
+    use rustok_page_builder::shop_catalog_slot::ShopCatalogSlot;
+
     controller.install_contribution_registries(|registries| {
-        let block = fly::BlockDefinition {
-            id: PAGES_SHOP_CATALOG_BLOCK_ID.to_string(),
-            label,
-            category: "commerce".to_string(),
-            component: rustok_page_builder::shop_catalog_slot::shop_catalog_slot_component(None),
-        };
-        // Older drafts need the block installed before executing an admitted
-        // intent. The same named definition may already exist in newer ones.
-        if let Some(existing) = registries.blocks.get(&block.id) {
-            return if existing.component == block.component {
-                Ok(())
-            } else {
-                Err("Pages Shop catalog block conflicts with the active registry".to_string())
+        for (slot, id) in ShopCatalogSlot::ALL.into_iter().zip(PAGES_SHOP_CATALOG_BLOCK_IDS) {
+            let (message, fallback) = match slot {
+                ShopCatalogSlot::Overview => ("pages-builder-shop-catalog-block", "Live catalog (Shop homepage)"),
+                ShopCatalogSlot::Categories => ("pages-builder-shop-catalog-categories", "Categories (Shop homepage)"),
+                ShopCatalogSlot::NewProducts => ("pages-builder-shop-catalog-new-products", "New arrivals (Shop homepage)"),
             };
+            let block = fly::BlockDefinition {
+                id: (*id).to_string(),
+                label: crate::i18n::t(locale, message, fallback),
+                category: "commerce".to_string(),
+                component: slot.component(None),
+            };
+            // Existing drafts may already have an equivalent production definition.
+            // Never silently replace a different definition using the same ID.
+            if let Some(existing) = registries.blocks.get(id) {
+                if existing.component != block.component {
+                    return Err("Pages Shop catalog block conflicts with the active registry".to_string());
+                }
+            } else {
+                registries.blocks.register(block).map_err(|error| error.to_string())?;
+            }
         }
-        registries.blocks.register(block).map_err(|error| error.to_string())
+        Ok(())
     })
 }
 
@@ -164,21 +174,22 @@ mod tests {
         let mut controller = AdminCanvasController::new("home", "rev-1", serde_json::json!({
             "pages": [{ "id": "home", "component": { "id": "root", "type": "wrapper" } }],
         })).unwrap();
-        install_pages_shop_catalog_block(&mut controller, "Live catalog".to_owned()).unwrap();
-        let block = controller.palette_block(PAGES_SHOP_CATALOG_BLOCK_ID).unwrap();
-        assert_eq!(block.component, rustok_page_builder::shop_catalog_slot::shop_catalog_slot_component(None));
-        let insert = controller.insert_palette_block_intent(PAGES_SHOP_CATALOG_BLOCK_ID).unwrap();
-        controller.dispatch(insert).unwrap();
-        let mut marked = 0;
+        use rustok_page_builder::shop_catalog_slot::{ShopCatalogSlot, SHOP_CATALOG_SLOT_ATTRIBUTE};
+        install_pages_shop_catalog_blocks(&mut controller, Some("en")).unwrap();
+        for (slot, id) in ShopCatalogSlot::ALL.into_iter().zip(PAGES_SHOP_CATALOG_BLOCK_IDS) {
+            let block = controller.palette_block(id).unwrap();
+            assert_eq!(block.component, slot.component(None));
+            let insert = controller.insert_palette_block_intent(id).unwrap();
+            controller.dispatch(insert).unwrap();
+        }
+        let mut markers = std::collections::BTreeSet::new();
         controller.editor().document().project().visit_components(|component, _, _| {
-            use rustok_page_builder::shop_catalog_slot::{SHOP_CATALOG_SLOT_ATTRIBUTE, SHOP_CATALOG_SLOT_VERSION};
-            if component.attributes.get(SHOP_CATALOG_SLOT_ATTRIBUTE).and_then(serde_json::Value::as_str)
-                == Some(SHOP_CATALOG_SLOT_VERSION)
-            {
-                marked += 1;
+            if let Some(marker) = component.attributes.get(SHOP_CATALOG_SLOT_ATTRIBUTE).and_then(serde_json::Value::as_str) {
+                markers.insert(marker.to_owned());
             }
         });
-        assert_eq!(marked, 1);
+        assert_eq!(markers, ShopCatalogSlot::ALL.into_iter()
+            .map(|slot| slot.marker().to_owned()).collect::<std::collections::BTreeSet<_>>());
     }
 
     #[test]

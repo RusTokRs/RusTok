@@ -755,6 +755,29 @@ mod tests {
     }
 
     #[test]
+    fn reviewed_static_shop_markup_preserves_each_catalog_marker() {
+        use rustok_page_builder::{
+            sanitize_static_landing_project, shop_catalog_slot::ShopCatalogSlot,
+            static_landing::StaticLandingCompiler,
+        };
+
+        let mut nodes = vec![json!({"id":"heading","type":"heading","tagName":"h1","content":"Store"})];
+        nodes.extend(ShopCatalogSlot::ALL.into_iter().map(|slot| {
+            json!(slot.component(Some(format!("catalog-{}", slot.marker()))))
+        }));
+        let document = wrap_page_document("Store", nodes).unwrap();
+        let project = GrapesJsCodec::encode_value(&document).unwrap();
+        let sanitized = sanitize_static_landing_project(&project).unwrap();
+        let artifact = StaticLandingCompiler::default()
+            .compile_publish(sanitized.project_data()).unwrap();
+        let html = &artifact.pages[0].body_html;
+        for slot in ShopCatalogSlot::ALL {
+            let token = format!("data-rustok-shop-catalog=\"{}\"", slot.marker());
+            assert_eq!(html.matches(token.as_str()).count(), 1, "{html}");
+        }
+    }
+
+    #[test]
     fn each_starter_preset_validates_as_valid_fly_document() {
         let registries = RegistrySet::with_builtins();
         for starter in page_starters() {

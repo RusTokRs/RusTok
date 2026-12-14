@@ -95,8 +95,17 @@ pub async fn fetch_buyer_quote(
 pub async fn fetch_catalog_search_options(
     locale: String,
 ) -> Result<ProductCatalogSearchOptions, ApiError> {
-    storefront_catalog_search_options_native(locale)
+    storefront_catalog_search_options_native(locale, None)
         .await
+        .map_err(ApiError::from)
+}
+
+pub(super) async fn fetch_shop_categories(
+    locale: String,
+) -> Result<Vec<crate::model::ProductCatalogCategoryOption>, ApiError> {
+    storefront_catalog_search_options_native(locale, Some(true))
+        .await
+        .map(|options| options.category_options)
         .map_err(ApiError::from)
 }
 
@@ -276,6 +285,7 @@ fn filterable_attribute_options(
 )]
 async fn storefront_catalog_search_options_native(
     locale: String,
+    #[server(default)] categories_only: Option<bool>,
 ) -> Result<ProductCatalogSearchOptions, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
@@ -291,11 +301,15 @@ async fn storefront_catalog_search_options_native(
                 .await
                 .map_err(map_product_port_error)?,
         );
-        let attribute_options = filterable_attribute_options(
-            product_read_call(&scope, service.list_attributes(context))
-                .await
-                .map_err(map_product_port_error)?,
-        );
+        let attribute_options = if categories_only.unwrap_or(false) {
+            Vec::new()
+        } else {
+            filterable_attribute_options(
+                product_read_call(&scope, service.list_attributes(context))
+                    .await
+                    .map_err(map_product_port_error)?,
+            )
+        };
 
         Ok(ProductCatalogSearchOptions {
             category_options,
@@ -304,7 +318,7 @@ async fn storefront_catalog_search_options_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = locale;
+        let _ = (locale, categories_only);
         Err(ServerFnError::new(
             "product/storefront/catalog-search-options requires the `ssr` feature",
         ))

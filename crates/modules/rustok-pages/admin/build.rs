@@ -61,8 +61,12 @@ fn main() {
     assert!(
         shop_catalog.surface == "admin"
             && shop_catalog.provider == normalized.owner_provider
-            && shop_catalog.blocks.len() == 1,
-        "Pages Shop catalog block must be a single Pages-owned admin block"
+            && shop_catalog.blocks.iter().map(String::as_str).eq([
+                "rustok.pages.shop_catalog",
+                "rustok.pages.shop_categories",
+                "rustok.pages.shop_new_products",
+            ]),
+        "Pages Shop catalog blocks must declare overall, categories and new products in order"
     );
     if landing.surface != "admin" || metadata.surface != "admin" {
         panic!(
@@ -155,7 +159,7 @@ fn main() {
         &metadata.required_capabilities,
     );
     push_str_const(&mut generated, "PAGES_SHOP_CATALOG_CONTRIBUTION_ID", &shop_catalog.id);
-    push_str_const(&mut generated, "PAGES_SHOP_CATALOG_BLOCK_ID", &shop_catalog.blocks[0]);
+    push_str_slice_const(&mut generated, "PAGES_SHOP_CATALOG_BLOCK_IDS", &shop_catalog.blocks);
     push_str_slice_const(&mut generated, "PAGES_LANDING_BLOCK_IDS", &landing.blocks);
     generated.push_str(&format!(
         "pub const GENERATED_PAGES_CONTRIBUTION_MANIFEST_JSON: &str = {manifest_json:?};\n"

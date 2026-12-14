@@ -23,7 +23,10 @@ mod ui;
 
 pub use builder::PublishedLandingBody;
 #[cfg(feature = "ssr")]
-pub use builder::{PublishedStorefrontCategoryLayout, PublishedStorefrontSectionHome};
+pub use builder::{
+    PublishedStorefrontCategoryLayout, PublishedStorefrontSectionHome, ShopCatalogSlot,
+    ShopCatalogSlotRenderer,
+};
 #[cfg(feature = "ssr")]
 pub use rustok_pages::{StorefrontSection, storefront_section_routes::StorefrontSectionLocaleRoute};
 #[cfg(feature = "ssr")]

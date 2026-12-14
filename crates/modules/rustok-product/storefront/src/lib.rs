@@ -21,7 +21,7 @@ pub use model::{
     ProductCatalogSearchOption, ProductCatalogSearchOptions,
 };
 pub use transport::{fetch_catalog_facets, fetch_catalog_search_options};
-pub use ui::leptos::{CatalogCategoryDecoration, CatalogFacetFilters, ProductView, ShopCatalogPreview};
+pub use ui::leptos::{CatalogCategoryDecoration, CatalogFacetFilters, ProductView, ShopCatalogCategories, ShopCatalogPreview, ShopNewProducts};
 
 #[cfg(target_arch = "wasm32")]
 pub use ui::buyer::mount_product_buyer;

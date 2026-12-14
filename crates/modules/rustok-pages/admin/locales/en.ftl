@@ -415,3 +415,5 @@ pages-homepages-clear-default = Use built-in layout
 
 pages-builder-shop-catalog-block = Live catalog (Shop homepage)
 pages-builder-shop-catalog-install-error = Could not load the Shop catalog block. Reload the editor.
+pages-builder-shop-catalog-categories = Categories (Shop homepage)
+pages-builder-shop-catalog-new-products = New arrivals (Shop homepage)

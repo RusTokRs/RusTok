@@ -2,7 +2,7 @@ use crate::access::{pages_can_restore_body_revision, pages_editor_capability_pol
 use crate::browser_intent::{mark_stale_draft_conflict, pages_browser_draft_store};
 use crate::builder::{self, PagesBuilderFacade, PagesBuilderSaveSnapshot};
 use crate::contributions::{
-    build_pages_admin_contribution_registry_with_shop_catalog, install_pages_shop_catalog_block,
+    build_pages_admin_contribution_registry_with_shop_catalog, install_pages_shop_catalog_blocks,
     pages_admin_contribution_policy, pages_shop_catalog_modules_enabled,
 };
 use crate::core;
@@ -2114,8 +2114,7 @@ fn PagesFlyBuilder(
         Ok(mut controller) => {
             if shop_catalog {
                 let ui = use_context::<UiRouteContext>().unwrap_or_default().locale;
-                let label = t(ui.as_deref(), "pages-builder-shop-catalog-block", "Live catalog (Shop homepage)");
-                if let Err(error) = install_pages_shop_catalog_block(&mut controller, label) {
+                if let Err(error) = install_pages_shop_catalog_blocks(&mut controller, ui.as_deref()) {
                     tracing::error!(%error, "failed to install the Pages Shop catalog block");
                     return view! {
                         <p role="alert">{t(ui.as_deref(), "pages-builder-shop-catalog-install-error", "Could not load the Shop catalog block. Reload the editor.")}</p>

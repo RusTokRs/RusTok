@@ -1,6 +1,6 @@
 use crate::model::PublishedLanding;
 use leptos::prelude::*;
-use rustok_page_builder_storefront::StaticLandingStorefront;
+use rustok_page_builder_storefront::{ShopCatalogSources, StaticLandingStorefront};
 
 const PUBLISHED_LANDING_CLASS: &str = "rustok-pages-storefront__builder-body";
 
@@ -13,7 +13,7 @@ const PUBLISHED_LANDING_CLASS: &str = "rustok-pages-storefront__builder-body";
 pub fn PublishedLandingBody(
     landing: PublishedLanding,
     #[prop(optional)] class: Option<String>,
-    #[prop(optional_no_strip)] shop_catalog: Option<(AnyView, String)>,
+    #[prop(optional_no_strip)] shop_catalog: Option<ShopCatalogSources>,
 ) -> impl IntoView {
     let class = class.unwrap_or_else(|| PUBLISHED_LANDING_CLASS.to_string());
     view! {
@@ -45,6 +45,12 @@ pub fn PublishedStorefrontCategoryLayout(locale: String) -> impl IntoView {
     }
 }
 
+#[cfg(feature = "ssr")]
+pub use rustok_page_builder_storefront::ShopCatalogSlot;
+
+#[cfg(feature = "ssr")]
+pub type ShopCatalogSlotRenderer = std::sync::Arc<dyn Fn(ShopCatalogSlot) -> AnyView + Send + Sync>;
+
 /// Render the Pages-owned artifact, leaving the surrounding section owned by
 /// its normal module. This is only a trusted document SSR read.
 #[cfg(feature = "ssr")]
@@ -53,6 +59,7 @@ pub fn PublishedStorefrontSectionHome(
     locale: String,
     section: rustok_pages::StorefrontSection,
     #[prop(optional_no_strip)] fallback: Option<ChildrenFn>,
+    #[prop(optional_no_strip)] shop_slot: Option<ShopCatalogSlotRenderer>,
 ) -> impl IntoView {
     let can_mount_shop_catalog = section == rustok_pages::StorefrontSection::Shop
         && use_context::<rustok_ui_core::UiCspNonce>().is_some();
@@ -61,15 +68,24 @@ pub fn PublishedStorefrontSectionHome(
             {move || {
                 let locale = locale.clone();
                 let fallback = fallback.clone();
+                let shop_slot = shop_slot.clone();
                 Suspend::new(async move {
                     match crate::transport::read_published_storefront_section_home(&locale, section).await {
                         Ok(Some(landing)) => {
-                            // This cheap prefilter only decides whether to read the Product
-                            // preview. The existing browser bridge verifies the actual element.
-                            let shop_catalog = (can_mount_shop_catalog
-                                && rustok_page_builder_storefront::may_contain_shop_catalog_slot(&landing.html))
-                                .then(|| fallback.as_ref().map(|render| (render(), locale.clone())))
-                                .flatten();
+                            // Stage each optional data part at most once. A legacy candidate
+                            // needs both parts, but the browser decides actual DOM precedence.
+                            let shop_catalog = shop_slot.as_ref().filter(|_| can_mount_shop_catalog)
+                                .and_then(|render| {
+                                    let overview = ShopCatalogSlot::Overview.may_occur_in(&landing.html);
+                                    let sections = ShopCatalogSlot::ALL.into_iter()
+                                        .filter(|kind| *kind != ShopCatalogSlot::Overview
+                                            && (overview || kind.may_occur_in(&landing.html)))
+                                        .map(|kind| (kind, render(kind)))
+                                        .collect::<Vec<_>>();
+                                    (!sections.is_empty()).then(|| ShopCatalogSources {
+                                        locale: locale.clone(), sections,
+                                    })
+                                });
                             view! { <PublishedLandingBody landing shop_catalog /> }.into_any()
                         }
                         Ok(None) => fallback.as_ref().map_or_else(|| ().into_any(), |render| render()),

@@ -411,3 +411,5 @@ pages-homepages-clear-default = Использовать стандартный 
 
 pages-builder-shop-catalog-block = Живой каталог (главная магазина)
 pages-builder-shop-catalog-install-error = Не удалось загрузить блок каталога. Перезагрузите редактор.
+pages-builder-shop-catalog-categories = Категории (главная магазина)
+pages-builder-shop-catalog-new-products = Новинки (главная магазина)

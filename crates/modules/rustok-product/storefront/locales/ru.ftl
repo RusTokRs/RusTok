@@ -132,3 +132,5 @@ product-shop-categories-error = Не удалось загрузить кате�
 product-shop-products-error = Не удалось загрузить товары.
 product-shop-retry = Повторить
 product-shop-loading = Загрузка каталога…
+
+product-shop-new-products = Новинки

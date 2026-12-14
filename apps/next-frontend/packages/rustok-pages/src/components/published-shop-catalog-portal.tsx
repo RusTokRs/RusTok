@@ -10,42 +10,65 @@
 
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import {
+  SHOP_CATALOG_ATTRIBUTE, SHOP_CATALOG_MARKERS,
+  type PublishedShopCatalogSlots,
+} from "./shop-catalog-slots";
 
-const CATALOG_SLOT = 'div[data-rustok-shop-catalog="v1"]';
 const LANDING_BODY = '.fly-page-body[data-fly-page-body="true"]';
+const SELECTOR = `div[${SHOP_CATALOG_ATTRIBUTE}]`;
+type Targets = Partial<Record<keyof typeof SHOP_CATALOG_MARKERS, HTMLDivElement>>;
 
-export function PublishedShopCatalogPortal({ locale, children }: { locale: string; children: ReactNode }) {
+function firstEmptyTargets(body: HTMLDivElement): Targets {
+  const targets: Targets = {};
+  for (const node of body.querySelectorAll(SELECTOR)) {
+    if (!(node instanceof HTMLDivElement) || node.closest(LANDING_BODY) !== body ||
+        node.childElementCount !== 0 || node.textContent?.trim()) continue;
+    switch (node.getAttribute(SHOP_CATALOG_ATTRIBUTE)) {
+      case SHOP_CATALOG_MARKERS.combined: targets.combined ??= node; break;
+      case SHOP_CATALOG_MARKERS.categories: targets.categories ??= node; break;
+      case SHOP_CATALOG_MARKERS.newProducts: targets.newProducts ??= node; break;
+    }
+  }
+  return targets;
+}
+
+export function PublishedShopCatalogPortal({ locale, allowCombined, categories, newProducts }: PublishedShopCatalogSlots) {
   const anchor = useRef<HTMLSpanElement>(null);
-  const [target, setTarget] = useState<HTMLDivElement | null>(null);
+  const [targets, setTargets] = useState<Targets>({});
 
   useEffect(() => {
-    // The anchor comes directly after the host-owned body. Authored IDs cannot
-    // change the lookup or send it into another artifact or host element.
+    // The host body immediately precedes this anchor. Authored IDs or
+    // matches in another landing cannot redirect the portals.
     const body = anchor.current?.previousElementSibling;
     if (!(body instanceof HTMLDivElement) || !body.matches(LANDING_BODY)) return;
-    const slot = Array.from(body.querySelectorAll(CATALOG_SLOT)).find(
-      (node): node is HTMLDivElement =>
-        node instanceof HTMLDivElement && node.closest(LANDING_BODY) === body
-        && node.childElementCount === 0 && !node.textContent?.trim(),
-    );
-    if (!slot) return;
-
     const frame = window.requestAnimationFrame(() => {
-      if (anchor.current?.previousElementSibling === body && slot.isConnected && body.contains(slot)
-          && slot.matches(CATALOG_SLOT) && slot.childElementCount === 0 && !slot.textContent?.trim()) {
-        setTarget(slot);
+      if (anchor.current?.previousElementSibling === body && body.isConnected) {
+        setTargets(firstEmptyTargets(body));
       }
     });
-    // React removes only the portal's own nodes on artifact replacement/unmount.
+    // The artifact-hash key unmounts React's portal nodes on replacement.
     return () => window.cancelAnimationFrame(frame);
   }, []);
 
+  const dedicated = Boolean(targets.categories || targets.newProducts);
   return (
     <>
       <span ref={anchor} hidden aria-hidden="true" />
-      {target ? createPortal(<div lang={locale}>{children}</div>, target) : null}
+      {dedicated ? (
+        <>
+          {targets.categories && categories
+            ? createPortal(<div lang={locale}>{categories}</div>, targets.categories)
+            : null}
+          {targets.newProducts && newProducts
+            ? createPortal(<div lang={locale}>{newProducts}</div>, targets.newProducts)
+            : null}
+        </>
+      ) : allowCombined && targets.combined ? (
+        createPortal(<div lang={locale} className="space-y-8 border-t border-border pt-6">{categories}{newProducts}</div>, targets.combined)
+      ) : null}
     </>
   );
 }

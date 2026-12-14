@@ -53,9 +53,30 @@ async fn fetch_catalog_list(
     ).await
 }
 
+pub(crate) async fn fetch_shop_categories(
+    locale: String,
+) -> TransportResult<Vec<crate::model::ProductCatalogCategoryOption>> {
+    let native_locale = locale.clone();
+    execute_selected_transport(
+        "product",
+        selected_transport_path(),
+        move || native_server_adapter::fetch_shop_categories(native_locale),
+        move || async move {
+            let context = graphql_error_safety::GraphqlCallContext::fetch_catalog_search_options(&locale);
+            graphql_adapter::fetch_shop_categories(locale)
+                .await.map_err(|error| context.map_error(error))
+        },
+    ).await
+}
+
 pub(crate) async fn fetch_shop_catalog(locale: String) -> TransportResult<ProductList> {
     let request = FetchRequest { locale: Some(locale), ..Default::default() };
-    fetch_catalog_list(&request, CatalogListInput::default(), 1, crate::core::SHOP_PREVIEW_LIMIT).await
+    let newest = CatalogListInput {
+        sort_by: Some("published_at".to_owned()),
+        sort_direction: Some("desc".to_owned()),
+        ..Default::default()
+    };
+    fetch_catalog_list(&request, newest, 1, crate::core::SHOP_PREVIEW_LIMIT).await
 }
 
 pub async fn fetch_products(

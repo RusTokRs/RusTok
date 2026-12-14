@@ -44,19 +44,43 @@
     var modules = enabledModules();
     if (!modules.has("pages") || !modules.has("commerce") || !modules.has("product")) return;
     var bodies = host.querySelectorAll(":scope > [data-fly-page-body='true']");
-    var sources = host.querySelectorAll(":scope > div[data-rustok-shop-catalog-source='v1'][hidden]");
-    if (bodies.length !== 1 || sources.length !== 1) return;
+    var stagingNodes = host.querySelectorAll(":scope > div[data-rustok-shop-catalog-staging='true'][hidden]");
+    if (bodies.length !== 1 || stagingNodes.length !== 1) return;
     var body = bodies[0];
-    var source = sources[0];
-    var slots = body.querySelectorAll("div[data-rustok-shop-catalog='v1']");
-    for (var i = 0; i < slots.length; i++) {
-      var slot = slots[i];
-      if (landingRoot(slot) !== body || slot.closest("[data-rustok-page-builder-storefront]") !== host) continue;
-      if (slot.children.length || slot.textContent.trim()) continue;
-      // Move a host-rendered node; no HTML, routes or catalog data are parsed from the marker.
-      slot.appendChild(source);
-      source.hidden = false;
+    var staging = stagingNodes[0];
+
+    function firstEmptySlot(kind) {
+      var slots = body.querySelectorAll("div[data-rustok-shop-catalog='" + kind + "']");
+      for (var i = 0; i < slots.length; i++) {
+        var slot = slots[i];
+        if (landingRoot(slot) !== body || slot.closest("[data-rustok-page-builder-storefront]") !== host) continue;
+        if (slot.children.length || slot.textContent.trim()) continue;
+        return slot;
+      }
+      return null;
+    }
+
+    function sourceFor(kind) {
+      var sources = staging.querySelectorAll(":scope > div[data-rustok-shop-catalog-source='" + kind + "']");
+      return sources.length === 1 ? sources[0] : null;
+    }
+
+    // Decide precedence from actual empty elements, not the server's text prefilter.
+    var categories = firstEmptySlot("categories-v1");
+    var newProducts = firstEmptySlot("new-products-v1");
+    var categorySource = sourceFor("categories-v1");
+    var productsSource = sourceFor("new-products-v1");
+    if (categories || newProducts) {
+      // Move existing host-rendered nodes only. A dedicated slot always suppresses overview.
+      if (categories && categorySource) categories.appendChild(categorySource);
+      if (newProducts && productsSource) newProducts.appendChild(productsSource);
       return;
+    }
+
+    var overview = firstEmptySlot("v1");
+    if (overview && categorySource && productsSource) {
+      overview.appendChild(staging);
+      staging.hidden = false;
     }
   }
 

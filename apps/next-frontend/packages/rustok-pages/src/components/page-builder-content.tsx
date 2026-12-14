@@ -8,7 +8,7 @@
  * You may not remove or alter this copyright notice or license header.
  */
 
-import type { ReactNode } from "react";
+import type { PublishedShopCatalogSlots } from "./shop-catalog-slots";
 import { PublishedShopCatalogPortal } from "./published-shop-catalog-portal";
 import { FlyActionBridge } from "./fly-action-bridge";
 import { scopeLandingCss } from "./css-scope";
@@ -35,7 +35,7 @@ export interface PageBuilderContentProps {
   /** Request-local CSP nonce issued by the storefront proxy. */
   nonce?: string;
   /** Optional host-provided Product content for the published Shop artifact. */
-  shopCatalog?: { content: ReactNode; locale: string } | null;
+  shopCatalog?: PublishedShopCatalogSlots | null;
 }
 
 export function PageBuilderContent({
@@ -66,7 +66,7 @@ export function PageBuilderContent({
         dangerouslySetInnerHTML={{ __html: html }}
       />
       {shopCatalog ? (
-        <PublishedShopCatalogPortal locale={shopCatalog.locale}>{shopCatalog.content}</PublishedShopCatalogPortal>
+        <PublishedShopCatalogPortal {...shopCatalog} />
       ) : null}
       <FlyActionBridge />
     </div>

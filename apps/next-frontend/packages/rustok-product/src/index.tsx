@@ -83,7 +83,7 @@ export { normalizeCatalogSort, parseCatalogPage } from "./catalog/pagination";
 
 export { CatalogSection } from "./components/catalog-section";
 export { ShopLanding } from "./components/shop-landing";
-export { ShopCatalog, ShopOverviewUnavailable } from "./components/shop-catalog";
+export { ShopCatalog, ShopCatalogCategories, ShopCatalogNewProducts, ShopOverviewUnavailable } from "./components/shop-catalog";
 export { CatalogCategoryHeader } from "./components/catalog-category-header";
 export { ProductCard } from "./components/product-card";
 export { SameBrandProductsSection } from "./components/same-brand-products-section";

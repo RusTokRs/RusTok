@@ -83,21 +83,21 @@ catalog admission. They do not synthesize promotions, prices, stock or products.
 An unavailable publication or catalog read is distinct from a successful empty
 response.
 
-Use the **Product Showcase** starter or add **Live catalog (Shop homepage)**
-from the Page Builder Commerce palette to an existing draft. The palette block
-is offered only when Commerce and Product are enabled; the browser-intent
-endpoint verifies module availability again when inserting it. The movable
-container publishes only an inert, versioned slot, not a copy of prices,
-stock, or product records. After
-reviewed publication and assignment to Shop, both storefronts mount the same
-Product-owned categories and card preview at the first supported slot, with
-current channel, Web target and locale admission. Other sections and old
-published pages without the marker are unchanged. The Shop catalog link works
-even if JavaScript is unavailable; inline placement uses the storefront bridge.
+Use **Product Showcase** or the Page Builder Commerce palette for a composed
+Shop homepage. The palette offers separate **Categories** and **New arrivals**
+blocks plus the original combined **Live catalog**. Commerce and Product must
+be enabled; the browser-intent endpoint verifies module availability before an
+insert or drop. Published artifacts carry only inert, versioned slots, not
+a copy of prices, stock, or product records.
 
-The editor canvas does not fetch the live catalog. Multiple independently
-configured catalog sections, category selection within a slot and mounting on
-non-Shop landings are not enabled by this contract.
+After reviewed publication and assignment to Shop, each dedicated slot mounts
+its current Product projection for the admitted channel, Web target and
+locale. Only the first usable slot of each kind mounts. If either dedicated slot
+is present, the combined block is skipped to avoid duplication; older layouts
+with just a combined block continue to show both parts. Other section routes
+are unchanged. The catalog link works even if JavaScript is unavailable; inline
+placement uses the storefront bridge. The editor canvas does not fetch live
+buyer data.
 
 ### Built-in section navigation
 

@@ -103,15 +103,15 @@ from that channel; a reserved section default can opt a target back into its
 native path. Changes to the index do not change article, feed, topic or category
 addresses. Mobile targets do not see or apply Web aliases.
 
-The **Product Showcase** starter contains a movable live-catalog container.
-For an existing draft, insert **Live catalog (Shop homepage)** from the
-Page Builder Commerce palette when Commerce and Product are enabled. Publish
-the resulting page and assign it to Shop to display the current
-Product categories and recent products inside the composition. Reviewed
-publish preserves the inert slot; it does not freeze catalog data. Existing
-drafts and published pages are not rewritten. Only one slot is mounted and
-only for an admitted Shop homepage; the editor does not hydrate live catalog
-data in its canvas.
+The **Product Showcase** starter contains the combined live-catalog container.
+When Commerce and Product are enabled, a draft can instead use the separate
+**Categories (Shop homepage)** and **New arrivals (Shop homepage)** blocks
+from the Commerce palette. Publish and assign the page to Shop to load current
+Product data inside the layout. A dedicated slot takes precedence over the
+old combined container; duplicates of a slot are ignored after the first.
+Reviewed publish preserves inert markers, not a catalog snapshot. Existing
+drafts and publications are not rewritten, and the editor canvas does not
+fetch live storefront data.
 
 An additive Channel migration copies prior module homepage selections to the
 then-default active channel per tenant. It never replaces an existing profile

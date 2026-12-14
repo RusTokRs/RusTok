@@ -130,6 +130,15 @@ unsaved canvas edits, live runtime data, and remote media are not shown.
 It never saves the assignment or publishes; use **Save layout assignment**
 separately. The preview does not lock the page or catalog for a future save.
 
+## Shop homepage catalog blocks
+
+The Page Builder Commerce palette offers **Categories**, **New arrivals**, and
+the original combined **Live catalog**. Commerce and Product must be effectively
+enabled for the tenant, including at the authenticated insert/drop intent. Each
+block is a movable editor container without live buyer data. Publish the page and
+assign it to Shop to activate these blocks on either storefront. Dedicated
+blocks take precedence over the combined block.
+
 ## Shared symbol review list
 
 The interactive symbol catalog shows affected saved pages after a successful save
@@ -278,13 +287,6 @@ Save writes only that symbol through the existing revision-checked catalog
 mutation; it neither changes the layout's slot order nor republishes pages.
 Use **Return to JSON** to see the last valid document, or Undo in Fly to repair
 an invalid edit before saving.
-
-In the Page Builder Commerce palette, **Live catalog (Shop homepage)** inserts
-the same editable container as the Product Showcase starter. Commerce and
-Product must be effectively enabled for the tenant. The authenticated browser
-intent rechecks the module decision for inserts and drops. The editor shows the
-layout container, not live buyer data. Publish and assign the layout to Shop to
-activate the first slot on either storefront.
 
 The standalone SSR workbench also offers **Edit shared section text**. Open a
 locale and symbol, then choose a plain-text or heading layer. **Preview without
