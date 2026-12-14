@@ -44,9 +44,13 @@ Content reads fail explicitly if the host has no content registry.
 
 Tests through the registered port use SQLite, a policy fixture and a content
 provider fixture. No installed deployment, live grant issuance or remote
-profile was verified. Consumers must supply trusted tenant-bound grants;
-full deadline/idempotency semantics are not established. No fallback provider
-exists.
+profile was verified. Consumers must supply trusted tenant-bound grants.
+Draft creation requires the caller to retain a single key across retries.
+It uses the platform's owner-operation receipt in the same transaction as
+the draft insert. Authorization and module policy are checked before any
+replay. No database effect is retained when receipt completion fails and
+the transaction rolls back. Schedule/cancel do not replay outcomes and
+the port does not enforce a deadline. No fallback provider exists.
 
 ## Release and Data Rollback Readiness
 

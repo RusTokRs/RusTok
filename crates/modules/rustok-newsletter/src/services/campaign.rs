@@ -32,6 +32,16 @@ impl CampaignService {
         tenant_id: Uuid,
         input: CreateCampaignInput,
     ) -> NewsletterResult<CampaignResponse> {
+        let model = Self::prepare_draft(tenant_id, input)?;
+        let result = model.insert(&self.db).await?;
+        tracing::Span::current().record("campaign_id", tracing::field::display(result.id));
+        self.to_response(result)
+    }
+
+    pub(crate) fn prepare_draft(
+        tenant_id: Uuid,
+        input: CreateCampaignInput,
+    ) -> NewsletterResult<campaign::ActiveModel> {
         if tenant_id.is_nil() {
             return Err(NewsletterError::validation("Tenant ID must not be nil"));
         }
@@ -56,7 +66,7 @@ impl CampaignService {
         let now = Utc::now();
         let content_sources: Vec<String> = input.content_sources;
 
-        let model = campaign::ActiveModel {
+        Ok(campaign::ActiveModel {
             id: Set(Uuid::now_v7()),
             tenant_id: Set(tenant_id),
             title: Set(input.title),
@@ -72,11 +82,7 @@ impl CampaignService {
             created_by: Set(None),
             created_at: Set(now.into()),
             updated_at: Set(now.into()),
-        };
-
-        let result = model.insert(&self.db).await?;
-        tracing::Span::current().record("campaign_id", tracing::field::display(result.id));
-        self.to_response(result)
+        })
     }
 
     /// Update a draft campaign.

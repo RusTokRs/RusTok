@@ -7,7 +7,8 @@ use rustok_api::{
     HostRuntimeContext, Permission, PortActorKind, PortContext, PortError,
     has_effective_permission, module_policy::SharedModuleEffectivePolicyReader,
 };
-use sea_orm::DatabaseConnection;
+use rustok_outbox_storage::idempotency::{self, Admission, OwnerOperationScope};
+use sea_orm::{ActiveModelTrait, DatabaseConnection, TransactionTrait};
 use uuid::Uuid;
 
 use crate::dto::{CreateCampaignInput, ScheduleCampaignInput, SubscribeInput};
@@ -62,7 +63,8 @@ pub trait NewsletterSubscriberPort: Send + Sync {
 /// each operation. Caller-supplied claims and service actors are not supported.
 #[async_trait]
 pub trait NewsletterCampaignPort: Send + Sync {
-    /// Create a new draft campaign.
+    /// Create a new draft campaign. This operation requires a non-empty
+    /// idempotency key. Retries of the same request return the original ID.
     async fn create_campaign(
         &self,
         context: PortContext,
@@ -242,8 +244,12 @@ struct CampaignPortImpl {
 }
 
 impl CampaignPortImpl {
-    async fn admit(&self, context: &PortContext, required: Permission) -> Result<Uuid, PortError> {
-        let tenant_id = admit_campaign(context, required)?;
+    async fn admit(
+        &self,
+        context: &PortContext,
+        required: Permission,
+    ) -> Result<(Uuid, Uuid), PortError> {
+        let (tenant_id, user_id) = admit_campaign(context, required)?;
         let policy = self.policy.0.resolve(tenant_id).await.map_err(|_| {
             PortError::unavailable(
                 "newsletter.policy_unavailable",
@@ -260,7 +266,96 @@ impl CampaignPortImpl {
                 "Newsletter is not enabled for this tenant",
             ));
         }
-        Ok(tenant_id)
+        Ok((tenant_id, user_id))
+    }
+
+    async fn create_once(
+        &self,
+        tenant_id: Uuid,
+        actor_id: Uuid,
+        caller_key: &str,
+        input: CreateCampaignInput,
+    ) -> Result<Uuid, PortError> {
+        // Validate before reserving a receipt. On a replay the new draft model
+        // is discarded; only the original, committed receipt ID is returned.
+        let draft = CampaignService::prepare_draft(tenant_id, input.clone())
+            .map_err(map_newsletter_error)?;
+        const OWNER: &str = "newsletter";
+        const OPERATION: &str = "create_campaign";
+        let key = idempotency::scoped_caller_idempotency_key(
+            OWNER, tenant_id, actor_id, OPERATION, None, caller_key,
+        );
+        let lease = match idempotency::admit(
+            &self.db,
+            OwnerOperationScope::Tenant(tenant_id),
+            OWNER,
+            &key,
+            OPERATION,
+            &input,
+        )
+        .await?
+        {
+            Admission::Run(lease) => lease,
+            Admission::Replay(value) => {
+                return serde_json::from_value::<Uuid>(value)
+                    .ok()
+                    .filter(|id| !id.is_nil())
+                    .ok_or_else(|| {
+                        PortError::invariant_violation(
+                            "newsletter.invalid_create_receipt",
+                            "Campaign creation receipt has an invalid ID",
+                        )
+                    });
+            }
+            Admission::ReplayError(error) => return Err(error),
+        };
+
+        let unknown = || {
+            PortError::unavailable(
+                "newsletter.create_outcome_unknown",
+                "Campaign creation not confirmed; retry with the same key",
+            )
+        };
+        let tx = match self.db.begin().await {
+            Ok(tx) => tx,
+            Err(_) => {
+                tracing::warn!("Newsletter draft transaction could not start");
+                let retryable = unknown();
+                idempotency::release_retryable(&self.db, lease, &retryable).await?;
+                return Err(retryable);
+            }
+        };
+        let result = async {
+            idempotency::lock_current(&tx, lease).await?;
+            let created = draft.insert(&tx).await.map_err(|_| {
+                tracing::warn!("Newsletter draft insert failed");
+                unknown()
+            })?;
+            idempotency::complete(&tx, lease, &created.id).await?;
+            Ok::<_, PortError>(created.id)
+        }
+        .await;
+        match result {
+            Ok(id) => {
+                // A failed commit response does not prove rollback. Retain the
+                // fenced lease; a later retry either replays or reclaims it.
+                tx.commit().await.map_err(|_| {
+                    tracing::warn!("Newsletter draft commit was not confirmed");
+                    unknown()
+                })?;
+                Ok(id)
+            }
+            Err(error) => {
+                tx.rollback().await.map_err(|_| {
+                    tracing::warn!("Newsletter draft rollback was not confirmed");
+                    unknown()
+                })?;
+                if error.retryable {
+                    idempotency::release_retryable(&self.db, lease, &error).await?;
+                }
+                Err(error)
+            }
+        }
     }
 }
 
@@ -273,8 +368,24 @@ impl NewsletterCampaignPort for CampaignPortImpl {
         subject: String,
         content_sources: Vec<ContentSourceSlug>,
     ) -> Result<Uuid, PortError> {
-        let tenant_id = self.admit(&context, Permission::NEWSLETTER_CREATE).await?;
-        let service = CampaignService::new(self.db.clone());
+        let (tenant_id, actor_id) = self.admit(&context, Permission::NEWSLETTER_CREATE).await?;
+        let key = context
+            .idempotency_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|key| !key.is_empty())
+            .ok_or_else(|| {
+                PortError::validation(
+                    "port.idempotency_key_required",
+                    "Campaign creation requires a non-empty idempotency key",
+                )
+            })?;
+        if key.len() > 191 {
+            return Err(PortError::validation(
+                "newsletter.invalid_idempotency_key",
+                "Campaign creation idempotency key exceeds 191 bytes",
+            ));
+        }
         let input = CreateCampaignInput {
             title,
             subject,
@@ -285,11 +396,7 @@ impl NewsletterCampaignPort for CampaignPortImpl {
                 .collect(),
             segment_id: None,
         };
-        let response = service
-            .create(tenant_id, input)
-            .await
-            .map_err(map_newsletter_error)?;
-        Ok(response.id)
+        self.create_once(tenant_id, actor_id, key, input).await
     }
 
     async fn schedule_campaign(
@@ -298,7 +405,7 @@ impl NewsletterCampaignPort for CampaignPortImpl {
         campaign_id: Uuid,
         scheduled_at: chrono::DateTime<chrono::Utc>,
     ) -> Result<(), PortError> {
-        let tenant_id = self.admit(&context, Permission::NEWSLETTER_UPDATE).await?;
+        let (tenant_id, _) = self.admit(&context, Permission::NEWSLETTER_UPDATE).await?;
         if campaign_id.is_nil() {
             return Err(PortError::validation(
                 "newsletter.invalid_id",
@@ -319,7 +426,7 @@ impl NewsletterCampaignPort for CampaignPortImpl {
         context: PortContext,
         campaign_id: Uuid,
     ) -> Result<(), PortError> {
-        let tenant_id = self.admit(&context, Permission::NEWSLETTER_UPDATE).await?;
+        let (tenant_id, _) = self.admit(&context, Permission::NEWSLETTER_UPDATE).await?;
         if campaign_id.is_nil() {
             return Err(PortError::validation(
                 "newsletter.invalid_id",
@@ -339,7 +446,7 @@ impl NewsletterCampaignPort for CampaignPortImpl {
         context: PortContext,
         campaign_id: Uuid,
     ) -> Result<Vec<NewsletterContentItem>, PortError> {
-        let tenant_id = self.admit(&context, Permission::NEWSLETTER_READ).await?;
+        let (tenant_id, _) = self.admit(&context, Permission::NEWSLETTER_READ).await?;
         if campaign_id.is_nil() {
             return Err(PortError::validation(
                 "newsletter.invalid_id",
@@ -384,7 +491,7 @@ impl NewsletterCampaignPort for CampaignPortImpl {
     }
 }
 
-fn admit_campaign(context: &PortContext, required: Permission) -> Result<Uuid, PortError> {
+fn admit_campaign(context: &PortContext, required: Permission) -> Result<(Uuid, Uuid), PortError> {
     let tenant_id = Uuid::parse_str(&context.tenant_id)
         .ok()
         .filter(|tenant_id| !tenant_id.is_nil())
@@ -394,22 +501,25 @@ fn admit_campaign(context: &PortContext, required: Permission) -> Result<Uuid, P
                 "Port context tenant must be a non-nil UUID",
             )
         })?;
-    let valid_user = context.actor.kind == PortActorKind::User
-        && Uuid::parse_str(&context.actor.id).is_ok_and(|id| !id.is_nil());
-    let granted = valid_user
-        && context
-            .claims
-            .iter()
-            .filter_map(|claim| claim.parse::<Permission>().ok())
-            .any(|grant| has_effective_permission(&[grant], &required));
-
-    if !granted {
-        return Err(PortError::forbidden(
+    let denied = || {
+        PortError::forbidden(
             "newsletter.campaign_permission_denied",
             "Campaign access requires an authenticated user with the required permission",
-        ));
+        )
+    };
+    let user_id = Uuid::parse_str(&context.actor.id)
+        .ok()
+        .filter(|id| context.actor.kind == PortActorKind::User && !id.is_nil())
+        .ok_or_else(denied)?;
+    if !context
+        .claims
+        .iter()
+        .filter_map(|claim| claim.parse::<Permission>().ok())
+        .any(|grant| has_effective_permission(&[grant], &required))
+    {
+        return Err(denied());
     }
-    Ok(tenant_id)
+    Ok((tenant_id, user_id))
 }
 
 fn map_newsletter_error(error: crate::NewsletterError) -> PortError {
@@ -531,6 +641,7 @@ mod campaign_port_tests {
             "en",
             "newsletter-test",
         )
+        .with_idempotency_key(Uuid::new_v4().to_string())
     }
 
     #[test]
@@ -540,7 +651,8 @@ mod campaign_port_tests {
             admit_campaign(
                 &context(tenant_id.to_string()).with_claim(Permission::NEWSLETTER_READ.to_string()),
                 Permission::NEWSLETTER_READ,
-            ),
+            )
+            .map(|(tenant, _)| tenant),
             Ok(tenant_id)
         );
     }
@@ -714,13 +826,8 @@ mod campaign_port_tests {
 
     #[tokio::test]
     async fn host_campaign_port_preserves_tenant_and_fails_closed() {
-        use sea_orm_migration::{MigrationTrait, SchemaManager};
-
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
-        crate::migrations::CreateNewsletterTables
-            .up(&SchemaManager::new(&db))
-            .await
-            .unwrap();
+        init_schema(&db).await;
         let tenant = Uuid::new_v4();
         let blocked = Uuid::new_v4();
         let runtime = host(db.clone()).with_shared_value(SharedModuleEffectivePolicyReader(
@@ -790,6 +897,171 @@ mod campaign_port_tests {
         assert_eq!(
             service.get(tenant, id).await.unwrap().status,
             crate::CampaignStatus::Cancelled
+        );
+    }
+
+    async fn init_schema(db: &DatabaseConnection) {
+        use sea_orm_migration::{MigrationTrait, SchemaManager};
+        let schema = SchemaManager::new(db);
+        crate::migrations::CreateNewsletterTables
+            .up(&schema)
+            .await
+            .unwrap();
+        rustok_outbox_storage::SysEventsMigration
+            .up(&schema)
+            .await
+            .unwrap();
+    }
+
+    async fn exercise_draft_replay(db: DatabaseConnection) {
+        use sea_orm::{EntityTrait, PaginatorTrait};
+        init_schema(&db).await;
+        let tenant = Uuid::new_v4();
+        let runtime = host(db.clone()).with_shared_value(SharedModuleEffectivePolicyReader(
+            Arc::new(TestPolicy {
+                blocked: None,
+                unavailable: false,
+            }),
+        ));
+        let ctx = context(tenant.to_string()).with_claim(Permission::NEWSLETTER_CREATE.to_string());
+        let port = campaign_port_from_host(&runtime).unwrap();
+
+        let mut without_key = ctx.clone();
+        without_key.idempotency_key = None;
+        assert_eq!(
+            port.create_campaign(without_key, "Draft".into(), "Subject".into(), vec![])
+                .await
+                .unwrap_err()
+                .code,
+            "port.idempotency_key_required",
+        );
+        let id = port
+            .create_campaign(ctx.clone(), "Draft".into(), "Subject".into(), vec![])
+            .await
+            .unwrap();
+        let second_port = campaign_port_from_host(&runtime).unwrap();
+        assert_eq!(
+            second_port
+                .create_campaign(ctx.clone(), "Draft".into(), "Subject".into(), vec![])
+                .await
+                .unwrap(),
+            id,
+        );
+        assert_eq!(
+            second_port
+                .create_campaign(ctx.clone(), "Different".into(), "Subject".into(), vec![])
+                .await
+                .unwrap_err()
+                .kind,
+            PortErrorKind::Conflict,
+        );
+        assert_eq!(
+            crate::entities::campaign::Entity::find()
+                .count(&db)
+                .await
+                .unwrap(),
+            1
+        );
+
+        let mut no_grant = ctx.clone();
+        no_grant.claims.clear();
+        assert_eq!(
+            second_port
+                .create_campaign(no_grant, "Draft".into(), "Subject".into(), vec![])
+                .await
+                .unwrap_err()
+                .kind,
+            PortErrorKind::Forbidden,
+        );
+        let mut other_actor = ctx.clone();
+        other_actor.actor = PortActor::user(Uuid::new_v4().to_string());
+        assert_ne!(
+            second_port
+                .create_campaign(other_actor, "Draft".into(), "Subject".into(), vec![])
+                .await
+                .unwrap(),
+            id,
+        );
+        let mut other_tenant = ctx;
+        other_tenant.tenant_id = Uuid::new_v4().to_string();
+        assert_ne!(
+            second_port
+                .create_campaign(other_tenant, "Draft".into(), "Subject".into(), vec![])
+                .await
+                .unwrap(),
+            id,
+        );
+        assert_eq!(
+            crate::entities::campaign::Entity::find()
+                .count(&db)
+                .await
+                .unwrap(),
+            3
+        );
+    }
+
+    #[tokio::test]
+    async fn draft_creation_replays_on_sqlite() {
+        exercise_draft_replay(sea_orm::Database::connect("sqlite::memory:").await.unwrap()).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a fresh disposable PostgreSQL database"]
+    async fn draft_creation_replays_on_postgres() {
+        let url = std::env::var("NEWSLETTER_TEST_DATABASE_URL")
+            .expect("set NEWSLETTER_TEST_DATABASE_URL to a fresh disposable database");
+        exercise_draft_replay(sea_orm::Database::connect(url).await.unwrap()).await;
+    }
+
+    #[tokio::test]
+    async fn draft_insert_rolls_back_if_receipt_cannot_be_completed() {
+        use sea_orm::{ConnectionTrait, EntityTrait, PaginatorTrait};
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        init_schema(&db).await;
+        db.execute_unprepared(
+            "CREATE TRIGGER deny_receipt_completion
+             BEFORE UPDATE OF status ON owner_operation_receipts
+             WHEN NEW.status = 'completed'
+             BEGIN SELECT RAISE(ABORT, 'fixture forbids receipt completion'); END",
+        )
+        .await
+        .unwrap();
+
+        let runtime = host(db.clone()).with_shared_value(SharedModuleEffectivePolicyReader(
+            Arc::new(TestPolicy {
+                blocked: None,
+                unavailable: false,
+            }),
+        ));
+        let port = campaign_port_from_host(&runtime).unwrap();
+        let ctx = context(Uuid::new_v4().to_string())
+            .with_claim(Permission::NEWSLETTER_CREATE.to_string());
+        assert!(
+            port.create_campaign(ctx.clone(), "Draft".into(), "Subject".into(), vec![])
+                .await
+                .unwrap_err()
+                .retryable
+        );
+        assert_eq!(
+            crate::entities::campaign::Entity::find()
+                .count(&db)
+                .await
+                .unwrap(),
+            0
+        );
+
+        db.execute_unprepared("DROP TRIGGER deny_receipt_completion")
+            .await
+            .unwrap();
+        port.create_campaign(ctx, "Draft".into(), "Subject".into(), vec![])
+            .await
+            .unwrap();
+        assert_eq!(
+            crate::entities::campaign::Entity::find()
+                .count(&db)
+                .await
+                .unwrap(),
+            1
         );
     }
 }
