@@ -4930,7 +4930,7 @@ runtime behavior. These patterns are not blanket bans.
 
 ### P-RUST-MAYBEUNINIT-PROOF — Prove complete initialization before assume_init
 
-- **Category:** Unsafe initialization. **Failure:** calling `assume_init` before every byte and every field contains a valid initialized value, including on all error and panic paths, is undefined behavior.
+- **Category:** Unsafe initialization. **Failure:** calling `assume_init` before every field and every non-padding byte required by `T` contains a valid initialized value, including on all error and panic paths, is undefined behavior.
 - **Canonical review:** track exactly which elements are initialized, ensure cleanup drops only initialized elements, and call assume_init only after the proof is complete. Prefer safe constructors and initialized buffers unless the performance benefit is measured and the proof is maintainable.
 - **Evidence:** [Rustonomicon — uninitialized memory](https://doc.rust-lang.org/nomicon/uninitialized.html).
 
