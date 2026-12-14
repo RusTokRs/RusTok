@@ -10,9 +10,9 @@
 
 "use client";
 
-import { useCallback, useId, useMemo, useState } from "react";
+import { useCallback, useId, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, ChevronLeft, ChevronRight, Maximize2, Package } from "lucide-react";
+import { ArrowLeft, ChevronLeft, ChevronRight, ExternalLink, Maximize2, Package, X } from "lucide-react";
 import { Button } from "@/shared/ui/base/button";
 import { useTranslations } from "@rustok/next-fluent/client";
 import {
@@ -28,6 +28,17 @@ import type { StorefrontProductImage, StorefrontProductVariant } from "../api/ty
 
 export type ProductDetailViewProps = ProductBuyerPanelProps;
 
+function isOriginalImageLink(url: string): boolean {
+  return (
+    url.startsWith("https://") ||
+    url.startsWith("http://") ||
+    (url.startsWith("/") &&
+      !url.startsWith("//") &&
+      !url.includes(String.fromCharCode(92)) &&
+      !/[\r\n\t]/.test(url))
+  );
+}
+
 function ProductGallery({
   images: ownerImages,
   title,
@@ -39,6 +50,10 @@ function ProductGallery({
 }) {
   const t = useTranslations("Product");
   const group = useId();
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const triggerRef = useRef<HTMLAnchorElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const [lightboxImageId, setLightboxImageId] = useState<string | null>(null);
   // Stable sorting preserves Product's attachment ordering when positions tie.
   const images = useMemo(
     () => ownerImages.filter((image) => image.url.trim()).sort((left, right) => left.position - right.position),
@@ -67,13 +82,17 @@ function ProductGallery({
     const target = (activeIndex + offset + images.length) % images.length;
     setManualImageId(images[target].id);
   };
-  const canOpenImage =
-    active.url.startsWith("https://") ||
-    active.url.startsWith("http://") ||
-    (active.url.startsWith("/") &&
-      !active.url.startsWith("//") &&
-      !active.url.includes(String.fromCharCode(92)) &&
-      !/[\r\n\t]/.test(active.url));
+  const lightboxIndex = Math.max(
+    0,
+    images.findIndex((image) => image.id === lightboxImageId),
+  );
+  const lightboxImage = lightboxImageId === null ? null : images[lightboxIndex];
+  const moveLightbox = (offset: number) => {
+    const target = (lightboxIndex + offset + images.length) % images.length;
+    setLightboxImageId(images[target].id);
+  };
+  const imageAlt = (image: StorefrontProductImage, index: number) =>
+    image.altText?.trim() || (index === 0 ? title : t("galleryImage", { number: index + 1 }));
 
   return (
     <section aria-label={t("galleryTitle")} className={images.length > 1 ? "grid min-w-0 gap-3 sm:grid-cols-[4.25rem_minmax(0,1fr)]" : "min-w-0"}>
@@ -83,15 +102,36 @@ function ProductGallery({
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={active.url}
-            alt={active.altText?.trim() || (activeIndex === 0 ? title : t("galleryImage", { number: activeIndex + 1 }))}
+            alt={imageAlt(active, activeIndex)}
             loading="eager"
             fetchPriority={activeIndex === 0 ? "high" : "auto"}
             className="h-full w-full object-contain"
           />
         </div>
-        {canOpenImage && (
+        {isOriginalImageLink(active.url) && (
           <Button asChild variant="outline" size="icon" className="absolute end-2 top-2">
-            <a href={active.url} target="_blank" rel="noopener noreferrer" aria-label={t("galleryOpenImage")}>
+            <a
+              ref={triggerRef}
+              href={active.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={t("galleryEnlarge")}
+              aria-haspopup="dialog"
+              onClick={(event) => {
+                if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                const dialog = dialogRef.current;
+                if (!dialog || typeof dialog.showModal !== "function") return;
+                try {
+                  dialog.showModal();
+                } catch {
+                  // Modified clicks and browsers without modal support retain the original link.
+                  return;
+                }
+                event.preventDefault();
+                setLightboxImageId(active.id);
+                closeRef.current?.focus();
+              }}
+            >
               <Maximize2 aria-hidden="true" />
             </a>
           </Button>
@@ -144,6 +184,75 @@ function ProductGallery({
           </div>
         </fieldset>
       )}
+      <dialog
+        ref={dialogRef}
+        aria-labelledby={group + "-lightbox-title"}
+        className="fixed inset-0 m-0 h-dvh max-h-none w-dvw max-w-none overscroll-contain border-0 bg-background p-0 text-foreground backdrop:bg-black/80"
+        onClose={(event) => {
+          if (event.currentTarget.open) return;
+          setLightboxImageId(null);
+          triggerRef.current?.focus({ preventScroll: true });
+        }}
+        onKeyDown={(event) => {
+          if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey ||
+              images.length < 2 || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+          event.preventDefault();
+          const direction = window.getComputedStyle(event.currentTarget).direction === "rtl" ? -1 : 1;
+          moveLightbox((event.key === "ArrowRight" ? 1 : -1) * direction);
+        }}
+      >
+        <div className="flex h-full min-h-0 flex-col overscroll-contain">
+          <header className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-3">
+            <h2 id={group + "-lightbox-title"} className="min-w-0 truncate font-semibold">
+              {t("galleryTitle")}: {title}
+            </h2>
+            <Button
+              ref={closeRef}
+              type="button"
+              variant="outline"
+              size="icon"
+              aria-label={t("galleryClose")}
+              onClick={() => dialogRef.current?.close()}
+            >
+              <X aria-hidden="true" />
+            </Button>
+          </header>
+          {lightboxImage && (
+            <>
+              <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden p-3 sm:p-5">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={lightboxImage.url}
+                  alt={imageAlt(lightboxImage, lightboxIndex)}
+                  className="h-full w-full object-contain"
+                />
+              </div>
+              <footer className="flex shrink-0 flex-wrap items-center justify-center gap-2 border-t border-border px-3 py-3">
+                {images.length > 1 && (
+                  <Button type="button" variant="outline" size="icon" aria-label={t("galleryPrevious")} onClick={() => moveLightbox(-1)}>
+                    <ChevronLeft aria-hidden="true" className="rtl:rotate-180" />
+                  </Button>
+                )}
+                <span aria-live="polite" aria-atomic="true" className="px-2 text-sm tabular-nums text-muted-foreground">
+                  {t("galleryPosition", { number: lightboxIndex + 1, total: images.length })}
+                </span>
+                {images.length > 1 && (
+                  <Button type="button" variant="outline" size="icon" aria-label={t("galleryNext")} onClick={() => moveLightbox(1)}>
+                    <ChevronRight aria-hidden="true" className="rtl:rotate-180" />
+                  </Button>
+                )}
+                {isOriginalImageLink(lightboxImage.url) && (
+                  <Button asChild variant="outline" size="icon">
+                    <a href={lightboxImage.url} target="_blank" rel="noopener noreferrer" aria-label={t("galleryOpenImage")}>
+                      <ExternalLink aria-hidden="true" />
+                    </a>
+                  </Button>
+                )}
+              </footer>
+            </>
+          )}
+        </div>
+      </dialog>
     </section>
   );
 }

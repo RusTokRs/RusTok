@@ -35,7 +35,12 @@ wires Cart SSR and the optional buyer assets explicitly.
   selection uses native labeled radios in both web hosts and does not depend
   on buyer hydration or modify the Product/Cart request state. The first photo
   in Product's order loads eagerly; other main images are lazy. Full-size photo
-  links are available for safe web or root-relative media sources. Variant
+  links keep a direct safe media link as the no-JavaScript fallback. When the
+  standalone gallery asset is available, that control opens a viewport-sized
+  native dialog from the active SKU or thumbnail photo. Previous/next controls
+  and arrows wrap only within the dialog; Escape closes it and focus returns
+  to the opener. The dialog does not change buyer or thumbnail selection.
+  The asset is independent of Cart and the Product buyer WASM. Variant
   options are labeled controls backed by the Product owner's existing axis and
   quote state. A SKU can point to an attachment in that product’s gallery. The
   initial SSR selection and later exact SKU changes select that photo (or the

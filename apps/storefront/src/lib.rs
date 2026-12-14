@@ -330,6 +330,18 @@ fn render_document(
     } else {
         String::new()
     };
+    let product_gallery_bootstrap = if enabled_modules.iter().any(|module| module == "product")
+        && app_html.contains(r#"data-product-gallery="true""#)
+    {
+        csp_nonce.map(|nonce| {
+            format!(
+                r#"<script nonce="{}" type="module" src="/assets/product-gallery.js"></script>"#,
+                nonce.as_str()
+            )
+        }).unwrap_or_default()
+    } else {
+        String::new()
+    };
     format!(
         r#"<!DOCTYPE html>
 <html lang="{locale}">
@@ -344,6 +356,7 @@ fn render_document(
   <div id="app">{app_html}</div>
   {comment_bootstrap}
   {buyer_bootstrap}
+  {product_gallery_bootstrap}
 </body>
 </html>"#,
         locale = rustok_core::html_escape(locale),
@@ -352,6 +365,7 @@ fn render_document(
         app_html = app_html,
         comment_bootstrap = comment_bootstrap,
         buyer_bootstrap = buyer_bootstrap,
+        product_gallery_bootstrap = product_gallery_bootstrap,
     )
 }
 
@@ -1182,6 +1196,17 @@ async fn app_css_handler() -> impl axum::response::IntoResponse {
     )
 }
 
+#[cfg(feature = "ssr")]
+async fn product_gallery_handler(headers: axum::http::HeaderMap) -> axum::response::Response {
+    rustok_web::embedded_asset_response(
+        &headers,
+        rustok_product_storefront::PRODUCT_GALLERY_BOOTSTRAP,
+        "text/javascript; charset=utf-8",
+        "public, max-age=0, must-revalidate",
+        "static Product gallery asset",
+    )
+}
+
 #[cfg(all(feature = "ssr", feature = "ui-blog"))]
 fn with_blog_feed_routes(router: Router, runtime: &rustok_api::HostRuntimeContext) -> Router {
     let rss_runtime = runtime.clone();
@@ -1334,7 +1359,9 @@ pub fn router(runtime: rustok_api::HostRuntimeContext) -> Router {
     if let Err(error) = any_spawner::Executor::init_tokio() {
         tracing::debug!(%error, "any_spawner executor already initialized");
     }
-    let public_resources = Router::new().route("/assets/app.css", get(app_css_handler));
+    let public_resources = Router::new()
+        .route("/assets/app.css", get(app_css_handler))
+        .route("/assets/product-gallery.js", get(product_gallery_handler));
     #[cfg(feature = "ui-blog")]
     let public_resources = with_blog_feed_routes(public_resources, &runtime);
     let public_resources = public_resources.layer(from_fn_with_state(
@@ -1614,6 +1641,18 @@ mod tests {
         let no_nonce = super::render_document("en", "Title", "", markers.into(), None, &both);
         assert!(!no_nonce.contains("/assets/product-buyer-bootstrap.js"));
         assert!(!no_nonce.contains("/assets/blog-comment-bootstrap.js"));
+
+        let gallery = r#"<div data-product-gallery="true"></div>"#;
+        let product = ["product".into()];
+        let gallery_html = super::render_document(
+            "en", "Title", "", gallery.into(), Some(&nonce), &product,
+        );
+        assert!(gallery_html.contains("/assets/product-gallery.js"));
+        assert!(!gallery_html.contains("/assets/product-buyer-bootstrap.js"));
+        assert!(!super::render_document("en", "Title", "", gallery.into(), Some(&nonce), &[])
+            .contains("/assets/product-gallery.js"));
+        assert!(!super::render_document("en", "Title", "", gallery.into(), None, &product)
+            .contains("/assets/product-gallery.js"));
     }
 
     #[test]

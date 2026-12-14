@@ -13,6 +13,16 @@
   shared table; rollback removes donor triggers even if the singleton table is absent;
 - `ProductModule`, `CatalogService`, module-owned admin UI package `rustok-product/admin` and module-owned storefront UI package `rustok-product/storefront`.
 
+## Product photo viewer
+
+The Product storefront owns the full-size photo viewer on both web hosts.
+Opening it starts at the displayed photo (whether selected manually or by
+SKU). Previous/next and keyboard navigation stay inside the viewer; they do
+not select a SKU, change the gallery selection, or write buyer state.
+Displaying a photo uses the existing Product-authorized Media delivery URL.
+The viewer does not require Cart, Pricing, SEO, or Page Builder to be enabled
+and does not create a separate image endpoint.
+
 ## Public SEO cover
 
 The first Product gallery attachment (position, then attachment ID) is the

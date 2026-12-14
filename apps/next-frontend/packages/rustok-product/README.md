@@ -30,7 +30,7 @@ Next.js storefront client package for the `rustok-product` module (`crates/modul
   and confirmed cart, and do not reuse the add button as a success indicator.
 - SEO-ready metadata and a responsive media gallery. Featured Product media starts selected;
   equal positions retain the owner's attachment order. Thumbnail radios and previous/next
-  controls navigate the same gallery. A shared button opens the full-size image in a new tab.
+  controls navigate the same gallery. A shared button opens a native, viewport-sized modal with independent image navigation, Escape dismissal, and an original-resolution link. The same original link remains the fallback when a modal cannot open.
 - The buyer displays short option axes as keyboard-native text swatches, with the shared native
   select retained for longer lists. These controls use the same canonical SKU selection and do
   not imply a variant image or color when Product has not supplied one.

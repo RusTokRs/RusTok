@@ -852,14 +852,20 @@ export type AppMessageKey =
   | 'Product.description'
   | 'Product-details'
   | 'Product.details'
+  | 'Product-galleryClose'
+  | 'Product.galleryClose'
   | 'Product-galleryEmpty'
   | 'Product.galleryEmpty'
+  | 'Product-galleryEnlarge'
+  | 'Product.galleryEnlarge'
   | 'Product-galleryImage'
   | 'Product.galleryImage'
   | 'Product-galleryNext'
   | 'Product.galleryNext'
   | 'Product-galleryOpenImage'
   | 'Product.galleryOpenImage'
+  | 'Product-galleryPosition'
+  | 'Product.galleryPosition'
   | 'Product-galleryPrevious'
   | 'Product.galleryPrevious'
   | 'Product-galleryTitle'
@@ -1858,14 +1864,20 @@ export interface AppMessageArgs {
   'Product.description'?: Record<string, never>;
   'Product-details'?: Record<string, never>;
   'Product.details'?: Record<string, never>;
+  'Product-galleryClose'?: Record<string, never>;
+  'Product.galleryClose'?: Record<string, never>;
   'Product-galleryEmpty'?: Record<string, never>;
   'Product.galleryEmpty'?: Record<string, never>;
+  'Product-galleryEnlarge'?: Record<string, never>;
+  'Product.galleryEnlarge'?: Record<string, never>;
   'Product-galleryImage': { 'number': string | number | Date };
   'Product.galleryImage': { 'number': string | number | Date };
   'Product-galleryNext'?: Record<string, never>;
   'Product.galleryNext'?: Record<string, never>;
   'Product-galleryOpenImage'?: Record<string, never>;
   'Product.galleryOpenImage'?: Record<string, never>;
+  'Product-galleryPosition': { 'number': string | number | Date; 'total': string | number | Date };
+  'Product.galleryPosition': { 'number': string | number | Date; 'total': string | number | Date };
   'Product-galleryPrevious'?: Record<string, never>;
   'Product.galleryPrevious'?: Record<string, never>;
   'Product-galleryTitle'?: Record<string, never>;
@@ -2865,14 +2877,20 @@ export interface AppMessages {
   'Product.description': Record<string, never>;
   'Product-details': Record<string, never>;
   'Product.details': Record<string, never>;
+  'Product-galleryClose': Record<string, never>;
+  'Product.galleryClose': Record<string, never>;
   'Product-galleryEmpty': Record<string, never>;
   'Product.galleryEmpty': Record<string, never>;
+  'Product-galleryEnlarge': Record<string, never>;
+  'Product.galleryEnlarge': Record<string, never>;
   'Product-galleryImage': { 'number': string | number | Date };
   'Product.galleryImage': { 'number': string | number | Date };
   'Product-galleryNext': Record<string, never>;
   'Product.galleryNext': Record<string, never>;
   'Product-galleryOpenImage': Record<string, never>;
   'Product.galleryOpenImage': Record<string, never>;
+  'Product-galleryPosition': { 'number': string | number | Date; 'total': string | number | Date };
+  'Product.galleryPosition': { 'number': string | number | Date; 'total': string | number | Date };
   'Product-galleryPrevious': Record<string, never>;
   'Product.galleryPrevious': Record<string, never>;
   'Product-galleryTitle': Record<string, never>;

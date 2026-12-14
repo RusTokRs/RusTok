@@ -588,9 +588,20 @@ fn ProductGallery(
             </div>
         }.into_any();
     }
+    let can_enlarge = images.iter().any(|image| image.enlarge_href.is_some());
+    let dialog_id = format!("product-photo-dialog-{product_id}");
+    let open_label = t(locale, "product.selected.galleryOpen", "Enlarge photo");
+    let count = images.len();
+    let dialog_locale = locale.map(str::to_owned);
     if let [image] = images.as_slice() {
+        let position = gallery_position(locale, 1, count);
         return view! {
-            <ProductGalleryImage image=image.clone() frame=format!("flex {FRAME}") eager=true enlarge_label />
+            <div data-product-gallery=can_enlarge.then_some("true") data-product-gallery-label=open_label>
+                <ProductGalleryImage image=image.clone() frame=format!("flex {FRAME}") eager=true enlarge_label position />
+                {can_enlarge.then(|| view! {
+                    <ProductGalleryDialog id=dialog_id locale=dialog_locale multiple=false />
+                })}
+            </div>
         }.into_any();
     }
 
@@ -600,6 +611,7 @@ fn ProductGallery(
     // Native radios work in the SSR host before any buyer assets load. Each radio,
     // full image and thumbnail label are siblings so the peer selectors stay local.
     view! {
+        <div data-product-gallery=can_enlarge.then_some("true") data-product-gallery-label=open_label>
         <fieldset class="grid min-w-0 grid-cols-4 gap-2 sm:grid-cols-6">
             <legend class="sr-only">{title}</legend>
             {images.into_iter().enumerate().map(|(index, image)| {
@@ -608,10 +620,11 @@ fn ProductGallery(
                 let thumb_url = image.url.clone();
                 let featured = selected == index;
                 let enlarge_label = enlarge_label.clone();
+                let position = gallery_position(locale, index + 1, count);
                 view! {
                     <div class="contents">
                         <input id=id.clone() name=group.clone() type="radio" class="peer sr-only" checked=featured />
-                        <ProductGalleryImage image frame=format!("col-span-full row-start-1 hidden peer-checked:flex {FRAME}") eager=featured enlarge_label />
+                        <ProductGalleryImage image frame=format!("col-span-full row-start-1 hidden peer-checked:flex {FRAME}") eager=featured enlarge_label position />
                         <label for=id class="flex aspect-square min-w-0 cursor-pointer items-center justify-center overflow-hidden rounded-lg border border-border bg-card p-1.5 hover:border-primary peer-checked:border-primary peer-checked:ring-1 peer-checked:ring-primary peer-focus-visible:ring-2 peer-focus-visible:ring-ring">
                             <span class="sr-only">{label}</span>
                             <img src=thumb_url alt="" loading="lazy" class="h-full w-full object-contain" />
@@ -620,6 +633,10 @@ fn ProductGallery(
                 }
             }).collect_view()}
         </fieldset>
+        {can_enlarge.then(|| view! {
+            <ProductGalleryDialog id=dialog_id locale=dialog_locale multiple=true />
+        })}
+        </div>
     }.into_any()
 }
 
@@ -629,9 +646,10 @@ fn ProductGalleryImage(
     frame: String,
     eager: bool,
     enlarge_label: String,
+    position: String,
 ) -> impl IntoView {
     view! {
-        <figure class=format!("relative {frame}")>
+        <figure data-product-gallery-frame="true" data-product-gallery-position=position class=format!("relative {frame}")>
             <img
                 src=image.url
                 alt=image.alt_text
@@ -641,6 +659,7 @@ fn ProductGalleryImage(
             />
             {image.enlarge_href.map(|href| view! {
                 <a
+                    data-product-gallery-open="true"
                     href=href
                     target="_blank"
                     rel="noopener noreferrer"
@@ -652,6 +671,70 @@ fn ProductGalleryImage(
                 </a>
             })}
         </figure>
+    }
+}
+
+fn gallery_position(locale: Option<&str>, index: usize, count: usize) -> String {
+    let mut args = rustok_ui_i18n::FluentArgs::new();
+    args.set("index", index.to_string());
+    args.set("count", count.to_string());
+    crate::i18n::format(
+        locale,
+        "product-selected-galleryPosition",
+        Some(&args),
+        &format!("Photo {index} of {count}"),
+    )
+}
+
+#[component]
+fn ProductGalleryDialog(id: String, locale: Option<String>, multiple: bool) -> impl IntoView {
+    use rustok_ui_leptos::{Button, Icon, IconName};
+
+    let locale = locale.as_deref();
+    let title = t(locale, "product.selected.galleryTitle", "Product photos");
+    let title_id = format!("{id}-title");
+    let close = t(locale, "product.selected.galleryClose", "Close photo viewer");
+    let previous = t(locale, "product.selected.galleryPrevious", "Previous photo");
+    let next = t(locale, "product.selected.galleryNext", "Next photo");
+    let original = t(locale, "product.selected.galleryOriginal", "Open original in new tab");
+    view! {
+        <dialog
+            id=id
+            data-product-gallery-lightbox="true"
+            aria-labelledby=title_id.clone()
+            class="fixed inset-0 m-0 h-dvh max-h-none w-dvw max-w-none overflow-hidden overscroll-contain border-0 bg-background p-0 text-foreground backdrop:bg-black/80 [&:not([open])]:hidden"
+        >
+            <div class="flex h-full min-h-0 flex-col gap-2">
+                <header class="flex min-w-0 items-center justify-between gap-2 border-b border-border px-3 py-2 sm:px-5">
+                    <h2 id=title_id class="min-w-0 truncate font-semibold">{title}</h2>
+                    <Button variant=ButtonVariant::Outline size=Size::Sm aria_label=close attr:data-lightbox-close="true">
+                        <Icon name=IconName::X size=20 />
+                    </Button>
+                </header>
+                <div class="flex min-h-0 flex-1 items-center justify-center overflow-hidden px-2 sm:px-4">
+                    <img data-lightbox-image="true" alt="" class="h-full w-full object-contain" />
+                </div>
+                <footer class="flex shrink-0 flex-wrap items-center justify-center gap-2 border-t border-border px-3 py-2">
+                    {multiple.then(|| view! {
+                        <Button variant=ButtonVariant::Outline size=Size::Sm aria_label=previous attr:data-lightbox-prev="true">
+                            <Icon name=IconName::ChevronLeft size=20 class="rtl:rotate-180" />
+                        </Button>
+                    })}
+                    <p data-lightbox-position="true" role="status" aria-live="polite" aria-atomic="true" class="min-w-24 text-center text-sm tabular-nums text-muted-foreground"></p>
+                    {multiple.then(|| view! {
+                        <Button variant=ButtonVariant::Outline size=Size::Sm aria_label=next attr:data-lightbox-next="true">
+                            <Icon name=IconName::ChevronRight size=20 class="rtl:rotate-180" />
+                        </Button>
+                    })}
+                    <span hidden>
+                        <a data-lightbox-original="true" target="_blank" rel="noopener noreferrer"
+                            class=button_classes(ButtonVariant::Ghost, Size::Sm, None)>
+                            {original}
+                        </a>
+                    </span>
+                </footer>
+            </div>
+        </dialog>
     }
 }
 

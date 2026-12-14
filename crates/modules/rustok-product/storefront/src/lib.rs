@@ -26,3 +26,6 @@ pub use ui::leptos::ProductView;
 
 #[cfg(target_arch = "wasm32")]
 pub use ui::buyer::mount_product_buyer;
+
+#[cfg(feature = "ssr")]
+pub const PRODUCT_GALLERY_BOOTSTRAP: &[u8] = include_bytes!("../assets/product-gallery.js");
