@@ -857,6 +857,13 @@ fn catalog_facet_to_grid(facet: &ProductCatalogFacet) -> GridFacet {
 const MAX_CATALOG_PAGE: u64 = i32::MAX as u64;
 pub const CATALOG_PER_PAGE: u64 = 12;
 pub(crate) const SHOP_PREVIEW_LIMIT: u64 = 8;
+pub(crate) fn is_shop_preview_limit(limit: u64) -> bool {
+    matches!(limit, 4 | SHOP_PREVIEW_LIMIT | 12)
+}
+
+pub(crate) fn normalize_shop_preview_limit(limit: u64) -> u64 {
+    if is_shop_preview_limit(limit) { limit } else { SHOP_PREVIEW_LIMIT }
+}
 
 pub fn parse_catalog_page(raw: Option<&str>) -> u64 {
     raw.filter(|value| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))

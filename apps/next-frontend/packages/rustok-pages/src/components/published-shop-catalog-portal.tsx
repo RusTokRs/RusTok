@@ -13,23 +13,29 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
-  SHOP_CATALOG_ATTRIBUTE, SHOP_CATALOG_MARKERS,
-  type PublishedShopCatalogSlots,
+  SHOP_CATALOG_ATTRIBUTE, SHOP_CATALOG_MARKERS, SHOP_NEW_PRODUCT_SLOTS,
+  type PublishedShopCatalogSlots, type ShopNewProductCount,
 } from "./shop-catalog-slots";
 
 const LANDING_BODY = '.fly-page-body[data-fly-page-body="true"]';
 const SELECTOR = `div[${SHOP_CATALOG_ATTRIBUTE}]`;
-type Targets = Partial<Record<keyof typeof SHOP_CATALOG_MARKERS, HTMLDivElement>>;
+type Targets = Partial<Record<keyof typeof SHOP_CATALOG_MARKERS, HTMLDivElement>> & {
+  newProducts?: { node: HTMLDivElement; count: ShopNewProductCount };
+};
 
 function firstEmptyTargets(body: HTMLDivElement): Targets {
   const targets: Targets = {};
   for (const node of body.querySelectorAll(SELECTOR)) {
     if (!(node instanceof HTMLDivElement) || node.closest(LANDING_BODY) !== body ||
         node.childElementCount !== 0 || node.textContent?.trim()) continue;
-    switch (node.getAttribute(SHOP_CATALOG_ATTRIBUTE)) {
+    const marker = node.getAttribute(SHOP_CATALOG_ATTRIBUTE);
+    switch (marker) {
       case SHOP_CATALOG_MARKERS.combined: targets.combined ??= node; break;
       case SHOP_CATALOG_MARKERS.categories: targets.categories ??= node; break;
-      case SHOP_CATALOG_MARKERS.newProducts: targets.newProducts ??= node; break;
+      default: {
+        const arrival = SHOP_NEW_PRODUCT_SLOTS.find((slot) => slot.marker === marker);
+        if (arrival) targets.newProducts ??= { node, count: arrival.count };
+      }
     }
   }
   return targets;
@@ -53,7 +59,8 @@ export function PublishedShopCatalogPortal({ locale, allowCombined, categories, 
     return () => window.cancelAnimationFrame(frame);
   }, []);
 
-  const dedicated = Boolean(targets.categories || targets.newProducts);
+  const arrivals = targets.newProducts;
+  const dedicated = Boolean(targets.categories || arrivals);
   return (
     <>
       <span ref={anchor} hidden aria-hidden="true" />
@@ -62,12 +69,12 @@ export function PublishedShopCatalogPortal({ locale, allowCombined, categories, 
           {targets.categories && categories
             ? createPortal(<div lang={locale}>{categories}</div>, targets.categories)
             : null}
-          {targets.newProducts && newProducts
-            ? createPortal(<div lang={locale}>{newProducts}</div>, targets.newProducts)
+          {arrivals && newProducts[arrivals.count]
+            ? createPortal(<div lang={locale}>{newProducts[arrivals.count]}</div>, arrivals.node)
             : null}
         </>
       ) : allowCombined && targets.combined ? (
-        createPortal(<div lang={locale} className="space-y-8 border-t border-border pt-6">{categories}{newProducts}</div>, targets.combined)
+        createPortal(<div lang={locale} className="space-y-8 border-t border-border pt-6">{categories}{newProducts[8]}</div>, targets.combined)
       ) : null}
     </>
   );

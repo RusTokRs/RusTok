@@ -88,7 +88,9 @@ Shop homepage. The palette offers separate **Categories** and **New arrivals**
 blocks plus the original combined **Live catalog**. Commerce and Product must
 be enabled; the browser-intent endpoint verifies module availability before an
 insert or drop. Published artifacts carry only inert, versioned slots, not
-a copy of prices, stock, or product records.
+a copy of prices, stock, or product records. The classic Page Builder inspector
+sets a New arrivals block to 4, 8, or 12 cards, with 8 as the default. Save and
+publish the page to apply the count; the combined block always keeps 8.
 
 After reviewed publication and assignment to Shop, each dedicated slot mounts
 its current Product projection for the admitted channel, Web target and

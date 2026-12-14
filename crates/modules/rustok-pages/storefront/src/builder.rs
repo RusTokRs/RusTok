@@ -49,7 +49,8 @@ pub fn PublishedStorefrontCategoryLayout(locale: String) -> impl IntoView {
 pub use rustok_page_builder_storefront::ShopCatalogSlot;
 
 #[cfg(feature = "ssr")]
-pub type ShopCatalogSlotRenderer = std::sync::Arc<dyn Fn(ShopCatalogSlot) -> AnyView + Send + Sync>;
+pub type ShopCatalogSlotRenderer =
+    std::sync::Arc<dyn Fn(Vec<ShopCatalogSlot>) -> Vec<(ShopCatalogSlot, AnyView)> + Send + Sync>;
 
 /// Render the Pages-owned artifact, leaving the surrounding section owned by
 /// its normal module. This is only a trusted document SSR read.
@@ -77,13 +78,14 @@ pub fn PublishedStorefrontSectionHome(
                             let shop_catalog = shop_slot.as_ref().filter(|_| can_mount_shop_catalog)
                                 .and_then(|render| {
                                     let overview = ShopCatalogSlot::Overview.may_occur_in(&landing.html);
-                                    let sections = ShopCatalogSlot::ALL.into_iter()
+                                    let slots = ShopCatalogSlot::ALL.into_iter()
                                         .filter(|kind| *kind != ShopCatalogSlot::Overview
-                                            && (overview || kind.may_occur_in(&landing.html)))
-                                        .map(|kind| (kind, render(kind)))
+                                            && (kind.may_occur_in(&landing.html)
+                                                || (overview && matches!(kind, ShopCatalogSlot::Categories | ShopCatalogSlot::NewProducts))))
                                         .collect::<Vec<_>>();
-                                    (!sections.is_empty()).then(|| ShopCatalogSources {
-                                        locale: locale.clone(), sections,
+                                    (!slots.is_empty()).then(|| ShopCatalogSources {
+                                        locale: locale.clone(),
+                                        sections: render(slots),
                                     })
                                 });
                             view! { <PublishedLandingBody landing shop_catalog /> }.into_any()

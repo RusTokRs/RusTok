@@ -99,11 +99,11 @@ pub(crate) fn install_pages_shop_catalog_blocks(
     use rustok_page_builder::shop_catalog_slot::ShopCatalogSlot;
 
     controller.install_contribution_registries(|registries| {
-        for (slot, id) in ShopCatalogSlot::ALL.into_iter().zip(PAGES_SHOP_CATALOG_BLOCK_IDS) {
+        for (slot, id) in ShopCatalogSlot::PALETTE.into_iter().zip(PAGES_SHOP_CATALOG_BLOCK_IDS) {
             let (message, fallback) = match slot {
                 ShopCatalogSlot::Overview => ("pages-builder-shop-catalog-block", "Live catalog (Shop homepage)"),
                 ShopCatalogSlot::Categories => ("pages-builder-shop-catalog-categories", "Categories (Shop homepage)"),
-                ShopCatalogSlot::NewProducts => ("pages-builder-shop-catalog-new-products", "New arrivals (Shop homepage)"),
+                ShopCatalogSlot::NewProducts | ShopCatalogSlot::NewProductsCompact | ShopCatalogSlot::NewProductsExtended => ("pages-builder-shop-catalog-new-products", "New arrivals (Shop homepage)"),
             };
             let block = fly::BlockDefinition {
                 id: (*id).to_string(),
@@ -176,7 +176,7 @@ mod tests {
         })).unwrap();
         use rustok_page_builder::shop_catalog_slot::{ShopCatalogSlot, SHOP_CATALOG_SLOT_ATTRIBUTE};
         install_pages_shop_catalog_blocks(&mut controller, Some("en")).unwrap();
-        for (slot, id) in ShopCatalogSlot::ALL.into_iter().zip(PAGES_SHOP_CATALOG_BLOCK_IDS) {
+        for (slot, id) in ShopCatalogSlot::PALETTE.into_iter().zip(PAGES_SHOP_CATALOG_BLOCK_IDS) {
             let block = controller.palette_block(id).unwrap();
             assert_eq!(block.component, slot.component(None));
             let insert = controller.insert_palette_block_intent(id).unwrap();
@@ -188,7 +188,7 @@ mod tests {
                 markers.insert(marker.to_owned());
             }
         });
-        assert_eq!(markers, ShopCatalogSlot::ALL.into_iter()
+        assert_eq!(markers, ShopCatalogSlot::PALETTE.into_iter()
             .map(|slot| slot.marker().to_owned()).collect::<std::collections::BTreeSet<_>>());
     }
 

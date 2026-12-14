@@ -1313,12 +1313,32 @@ pub fn ShopCatalogCategories(locale: String, catalog_href: String) -> impl IntoV
     }
 }
 
+/// One bounded Product owner read shared by the variants staged for this landing.
+#[derive(Clone, Copy)]
+pub struct ShopNewProductsSource(Resource<transport::TransportResult<ProductList>>);
+
+impl ShopNewProductsSource {
+    pub fn new(locale: String, limit: u64) -> Self {
+        let limit = crate::core::normalize_shop_preview_limit(limit);
+        Self(Resource::new_blocking(
+            move || (locale.clone(), limit),
+            |(locale, limit)| transport::fetch_shop_catalog(locale, limit),
+        ))
+    }
+}
+
 /// Newest published cards, without category, detail or quote reads.
 #[component]
-pub fn ShopNewProducts(locale: String, catalog_href: String) -> impl IntoView {
+pub fn ShopNewProducts(
+    locale: String,
+    catalog_href: String,
+    #[prop(default = crate::core::SHOP_PREVIEW_LIMIT)] limit: u64,
+    #[prop(optional_no_strip)] source: Option<ShopNewProductsSource>,
+) -> impl IntoView {
+    let limit = crate::core::normalize_shop_preview_limit(limit);
+    let products = source.unwrap_or_else(|| ShopNewProductsSource::new(locale.clone(), limit)).0;
     let locale = StoredValue::new(locale);
     let catalog_href = StoredValue::new(catalog_href);
-    let products = Resource::new_blocking(move || locale.get_value(), transport::fetch_shop_catalog);
     let loading = move || locale.with_value(|locale| t(Some(locale), "product-shop-loading", "Loading catalog…"));
     view! {
         <Suspense fallback=move || view! { <p role="status" class="text-sm text-muted-foreground">{loading()}</p> }>
@@ -1326,7 +1346,7 @@ pub fn ShopNewProducts(locale: String, catalog_href: String) -> impl IntoView {
                 let locale = locale.get_value();
                 match products.await {
                     Ok(mut catalog) => {
-                        catalog.items.truncate(crate::core::SHOP_PREVIEW_LIMIT as usize);
+                        catalog.items.truncate(limit as usize);
                         let view_model = catalog_href.with_value(|href| build_catalog_rail_view_model(
                             href, &catalog.items, catalog.total, Some(&locale),
                             build_product_catalog_rail_labels(Some(&locale)),

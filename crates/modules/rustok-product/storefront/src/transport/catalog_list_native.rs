@@ -95,7 +95,7 @@ async fn storefront_catalog_list_native(
         use rustok_product::StorefrontProductListQuery;
 
         let per_page = per_page.unwrap_or(crate::core::CATALOG_PER_PAGE);
-        if !matches!(per_page, crate::core::CATALOG_PER_PAGE | crate::core::SHOP_PREVIEW_LIMIT) {
+        if per_page != crate::core::CATALOG_PER_PAGE && !crate::core::is_shop_preview_limit(per_page) {
             return Err(ServerFnError::new("Unsupported storefront catalog page size"));
         }
         let scope =

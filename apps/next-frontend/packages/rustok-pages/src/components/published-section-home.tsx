@@ -14,7 +14,7 @@ import { getRequestCspNonce } from "@/shared/security/nonce";
 import { fetchPublishedSectionHome, type StorefrontSection } from "../api/pages";
 import { PageBuilderContent } from "./page-builder-content";
 import {
-  SHOP_CATALOG_ATTRIBUTE, SHOP_CATALOG_MARKERS,
+  SHOP_CATALOG_ATTRIBUTE, SHOP_CATALOG_MARKERS, SHOP_NEW_PRODUCT_SLOTS,
   type PublishedShopCatalogSlots, type ShopCatalogBlocks,
 } from "./shop-catalog-slots";
 
@@ -33,8 +33,17 @@ function catalogSlots(html: string, locale: string, content: ShopCatalogBlocks):
   const has = (value: string) => markup.includes(`${SHOP_CATALOG_ATTRIBUTE}="${value}"`);
   const allowCombined = has(SHOP_CATALOG_MARKERS.combined);
   const categories = allowCombined || has(SHOP_CATALOG_MARKERS.categories) ? content.categories : null;
-  const newProducts = allowCombined || has(SHOP_CATALOG_MARKERS.newProducts) ? content.newProducts : null;
-  return categories || newProducts ? { locale, allowCombined, categories, newProducts } : null;
+  const candidates = SHOP_NEW_PRODUCT_SLOTS.filter(({ marker, count }) =>
+    has(marker) || (allowCombined && count === 8),
+  );
+  const largest = candidates.at(-1)?.count;
+  const newProducts: PublishedShopCatalogSlots["newProducts"] = {};
+  if (largest && content.newProducts) {
+    for (const { count } of candidates) newProducts[count] = content.newProducts(count, largest);
+  }
+  return categories || Object.keys(newProducts).length
+    ? { locale, allowCombined, categories, newProducts }
+    : null;
 }
 
 /** Optional Pages-owned publication for an admitted module's base overview. */

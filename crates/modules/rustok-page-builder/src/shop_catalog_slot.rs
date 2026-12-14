@@ -2,7 +2,7 @@
 //!
 //! Fly preserves these inert markers as part of the reviewed, immutable
 //! artifact. Only the storefront's admitted Shop renderer can provide the
-//! Product view. Markers cannot choose credentials, URLs, catalog settings or
+//! Product view. Markers cannot choose credentials, URLs, catalog scope or
 //! any executable behavior.
 
 pub const SHOP_CATALOG_SLOT_ATTRIBUTE: &str = "data-rustok-shop-catalog";
@@ -14,28 +14,46 @@ pub enum ShopCatalogSlot {
     Overview,
     Categories,
     NewProducts,
+    NewProductsCompact,
+    NewProductsExtended,
 }
 
 impl ShopCatalogSlot {
-    pub const ALL: [Self; 3] = [Self::Overview, Self::Categories, Self::NewProducts];
+    pub const PALETTE: [Self; 3] = [Self::Overview, Self::Categories, Self::NewProducts];
+    pub const ARRIVALS: [Self; 3] = [Self::NewProductsCompact, Self::NewProducts, Self::NewProductsExtended];
+    pub const ALL: [Self; 5] = [
+        Self::Overview, Self::Categories, Self::NewProductsCompact,
+        Self::NewProducts, Self::NewProductsExtended,
+    ];
+
+    pub const fn product_count(self) -> Option<u64> {
+        match self {
+            Self::NewProductsCompact => Some(4),
+            Self::NewProducts => Some(8),
+            Self::NewProductsExtended => Some(12),
+            Self::Overview | Self::Categories => None,
+        }
+    }
+
+    /// Closed, versioned options. Unknown values do not mount any content.
+    pub fn from_marker(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.marker() == value)
+    }
 
     pub const fn marker(self) -> &'static str {
         match self {
             Self::Overview => SHOP_CATALOG_SLOT_VERSION,
             Self::Categories => "categories-v1",
             Self::NewProducts => "new-products-v1",
+            Self::NewProductsCompact => "new-products-4-v1",
+            Self::NewProductsExtended => "new-products-12-v1",
         }
     }
 
     /// Cheap SSR guard, not HTML parsing or admission. The browser renderer
     /// still matches an actual empty div within its own published artifact.
     pub fn may_occur_in(self, html: &str) -> bool {
-        let attr = match self {
-            Self::Overview => "data-rustok-shop-catalog=\"v1\"",
-            Self::Categories => "data-rustok-shop-catalog=\"categories-v1\"",
-            Self::NewProducts => "data-rustok-shop-catalog=\"new-products-v1\"",
-        };
-        html.contains(attr)
+        html.contains(&format!(r#"{SHOP_CATALOG_SLOT_ATTRIBUTE}="{}""#, self.marker()))
     }
 
     /// Single authored node used by the Pages editor palette and the starter.
@@ -43,7 +61,9 @@ impl ShopCatalogSlot {
         let name = match self {
             Self::Overview => "Live Product catalog",
             Self::Categories => "Shop categories",
-            Self::NewProducts => "Shop new arrivals",
+            Self::NewProducts | Self::NewProductsCompact | Self::NewProductsExtended => {
+                "Shop new arrivals"
+            }
         };
         fly::ComponentNode::Object(Box::new(fly::ComponentObject {
             id,
@@ -75,6 +95,14 @@ pub fn may_contain_shop_catalog_slot(html: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arrival_options_keep_the_legacy_eight_and_reject_unrecognized_counts() {
+        assert_eq!(ShopCatalogSlot::ARRIVALS.map(ShopCatalogSlot::product_count), [Some(4), Some(8), Some(12)]);
+        assert_eq!(ShopCatalogSlot::from_marker("new-products-v1"), Some(ShopCatalogSlot::NewProducts));
+        assert_eq!(ShopCatalogSlot::from_marker("new-products-50-v1"), None);
+        assert_eq!(ShopCatalogSlot::Overview.product_count(), None);
+    }
 
     #[test]
     fn slot_prefilters_are_versioned_and_distinct() {

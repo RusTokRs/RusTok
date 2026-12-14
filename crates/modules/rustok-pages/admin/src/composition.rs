@@ -2120,6 +2120,10 @@ fn PagesFlyBuilder(
                         <p role="alert">{t(ui.as_deref(), "pages-builder-shop-catalog-install-error", "Could not load the Shop catalog block. Reload the editor.")}</p>
                     }.into_any();
                 }
+                #[cfg(not(target_arch = "wasm32"))]
+                provide_context(rustok_page_builder_admin::editor::SsrInspectorPropertySection(
+                    Arc::new(crate::shop_catalog_settings::shop_new_products_settings),
+                ));
             }
             let page_id = page.id.clone();
             let locale_query = rustok_ui_core::encode_ui_query_pairs(&[(core::DOCUMENT_LOCALE_QUERY_KEY, &document_locale)]);

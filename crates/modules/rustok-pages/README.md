@@ -108,8 +108,10 @@ When Commerce and Product are enabled, a draft can instead use the separate
 **Categories (Shop homepage)** and **New arrivals (Shop homepage)** blocks
 from the Commerce palette. Publish and assign the page to Shop to load current
 Product data inside the layout. A dedicated slot takes precedence over the
-old combined container; duplicates of a slot are ignored after the first.
-Reviewed publish preserves inert markers, not a catalog snapshot. Existing
+old combined container; duplicates of a slot are ignored after the first,
+regardless of the configured count. In the classic inspector, set **New arrivals**
+to 4, 8 (default), or 12 products and save and publish the page. The old combined
+container remains at 8. Reviewed publish preserves inert markers, not a catalog snapshot. Existing
 drafts and publications are not rewritten, and the editor canvas does not
 fetch live storefront data.
 

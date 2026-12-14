@@ -417,3 +417,7 @@ pages-builder-shop-catalog-block = Live catalog (Shop homepage)
 pages-builder-shop-catalog-install-error = Could not load the Shop catalog block. Reload the editor.
 pages-builder-shop-catalog-categories = Categories (Shop homepage)
 pages-builder-shop-catalog-new-products = New arrivals (Shop homepage)
+pages-builder-shop-new-products-settings = New arrivals settings
+pages-builder-shop-new-products-count = Maximum number of products
+pages-builder-shop-new-products-count-help = Applies after publishing the Shop homepage. If there are several New arrivals blocks, the first eligible block is shown.
+pages-builder-shop-new-products-apply = Apply count

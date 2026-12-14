@@ -216,5 +216,8 @@ up to eight structural roots from the admitted catalog directory and up to
 eight published list cards, using the same grid presentation as the catalog.
 Category entrances open the normal catalog with `category_id`, so category
 descendants follow the same Product rules. The preview does not fetch a selected
-detail, quotes, or facets. Catalog and category retrieval errors are independent,
+detail, quotes, or facets. A published dedicated New arrivals slot can show up
+to 4, 8, or 12 cards. Variants staged for the same landing share one bounded
+catalog request; the native and legacy combined previews still show up to eight.
+Catalog and category retrieval errors are independent,
 and only a successful empty list shows the empty catalog message.

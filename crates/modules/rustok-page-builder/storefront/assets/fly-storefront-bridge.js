@@ -49,8 +49,11 @@
     var body = bodies[0];
     var staging = stagingNodes[0];
 
-    function firstEmptySlot(kind) {
-      var slots = body.querySelectorAll("div[data-rustok-shop-catalog='" + kind + "']");
+    function firstEmptySlot(kinds) {
+      var selector = kinds.map(function (kind) {
+        return "div[data-rustok-shop-catalog='" + kind + "']";
+      }).join(",");
+      var slots = body.querySelectorAll(selector);
       for (var i = 0; i < slots.length; i++) {
         var slot = slots[i];
         if (landingRoot(slot) !== body || slot.closest("[data-rustok-page-builder-storefront]") !== host) continue;
@@ -66,19 +69,21 @@
     }
 
     // Decide precedence from actual empty elements, not the server's text prefilter.
-    var categories = firstEmptySlot("categories-v1");
-    var newProducts = firstEmptySlot("new-products-v1");
+    var categories = firstEmptySlot(["categories-v1"]);
+    var newProducts = firstEmptySlot(["new-products-4-v1", "new-products-v1", "new-products-12-v1"]);
     var categorySource = sourceFor("categories-v1");
-    var productsSource = sourceFor("new-products-v1");
     if (categories || newProducts) {
       // Move existing host-rendered nodes only. A dedicated slot always suppresses overview.
       if (categories && categorySource) categories.appendChild(categorySource);
-      if (newProducts && productsSource) newProducts.appendChild(productsSource);
+      var arrivalSource = newProducts && sourceFor(newProducts.getAttribute("data-rustok-shop-catalog"));
+      if (arrivalSource) newProducts.appendChild(arrivalSource);
       return;
     }
 
-    var overview = firstEmptySlot("v1");
+    var overview = firstEmptySlot(["v1"]);
+    var productsSource = sourceFor("new-products-v1");
     if (overview && categorySource && productsSource) {
+      staging.replaceChildren(categorySource, productsSource);
       overview.appendChild(staging);
       staging.hidden = false;
     }

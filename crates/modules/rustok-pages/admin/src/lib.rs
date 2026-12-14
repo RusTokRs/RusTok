@@ -38,6 +38,8 @@ mod native_layout_assignment;
 mod native_symbol_text;
 mod preview;
 mod rollback_control;
+#[cfg(not(target_arch = "wasm32"))]
+mod shop_catalog_settings;
 mod standalone_metadata;
 mod starter_admin;
 mod starter_editor;

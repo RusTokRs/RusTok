@@ -89,6 +89,8 @@ pub use ssr_assets::{
 };
 pub(crate) use ssr_drop::SsrDropRequest;
 pub(crate) use ssr_inspector::SsrInspectorPanel;
+#[cfg(not(target_arch = "wasm32"))]
+pub use ssr_inspector::SsrInspectorPropertySection;
 pub(crate) use ssr_internal_link::{
     SsrInternalPageLinkPanel, SsrInternalPageLinkRemoveRequest, SsrInternalPageLinkRequest,
 };
