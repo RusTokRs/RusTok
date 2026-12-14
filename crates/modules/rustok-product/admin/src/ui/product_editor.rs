@@ -1,4 +1,6 @@
 use leptos::prelude::*;
+use std::cell::RefCell;
+use std::rc::Rc;
 use leptos::task::spawn_local;
 use leptos_router::hooks::use_navigate;
 use leptos_ui_routing::mounted_href;
@@ -146,6 +148,25 @@ pub fn ProductEditorPage(
             locale: document_locale.get_value()?,
         })
     });
+    let peer_write_conflict = RwSignal::new(false);
+    let peer_write_channel = Rc::new(RefCell::new(
+        None::<crate::transport::peer_write::ProductPeerWriteChannel>
+    ));
+    let peer_channel_for_effect = Rc::clone(&peer_write_channel);
+    Effect::new(move |_| {
+        let Some(scope) = document_scope.get() else { return; };
+        let Some(product_id) = scope.product_id.clone() else { return; };
+        peer_channel_for_effect.borrow_mut().take();
+        let conflict = peer_write_conflict;
+        *peer_channel_for_effect.borrow_mut() = Some(
+            crate::transport::peer_write::ProductPeerWriteChannel::new(
+                scope.tenant_id, scope.actor_id, product_id,
+                move || conflict.set(true),
+            )
+        );
+    });
+    let peer_channel_for_cleanup = Rc::clone(&peer_write_channel);
+    on_cleanup(move || { peer_channel_for_cleanup.borrow_mut().take(); });
     Effect::new(move |_| {
         let Some(scope) = document_scope.get() else { return; };
         match write_journal::load::<DocumentWritePhase>(&scope) {
@@ -193,6 +214,14 @@ pub fn ProductEditorPage(
     // Product state in edit mode
     let (loaded_product, set_loaded_product) = signal(Option::<ProductDetail>::None);
     let product_write_blocked = move || {
+        if peer_write_conflict.get_untracked() {
+            set_error_msg.set(Some(if is_ru {
+                "Товар изменён в другой вкладке или клиенте. Перезагрузите его перед новыми изменениями."
+            } else {
+                "This Product changed in another tab or client. Reload it before making new changes."
+            }.into()));
+            return true;
+        }
         if catalog_conflict.get_untracked() {
             set_error_msg.set(Some(if is_ru {
                 "Для товара есть незавершённая операция каталога. Сначала восстановите её в списке товаров."
@@ -1239,7 +1268,7 @@ pub fn ProductEditorPage(
                     <button
                         type="button"
                         class="h-9 px-3.5 rounded-xl border border-border bg-background text-xs font-medium text-foreground hover:bg-accent transition disabled:opacity-50"
-                        disabled=move || is_busy.get() || document_locked.get() || media_locked.get() || axes_locked.get() || variant_locked.get() || (is_editing && loaded_product.get().is_none())
+                        disabled=move || peer_write_conflict.get() || is_busy.get() || document_locked.get() || media_locked.get() || axes_locked.get() || variant_locked.get() || (is_editing && loaded_product.get().is_none())
                         on:click=move |_| save_product_cb_draft(Some("DRAFT"))
                     >
                         {if is_ru { "Сохранить документ как черновик" } else { "Save document as Draft" }}
@@ -1273,6 +1302,14 @@ pub fn ProductEditorPage(
                 </div>
             </Show>
 
+            <Show when=move || peer_write_conflict.get()>
+                <div role="alert" class="rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive flex items-center justify-between">
+                    <span>{if is_ru { "Товар изменён в другой вкладке или клиенте. Новые записи заблокированы до перезагрузки актуальной версии." } else { "This Product changed in another tab or client. New writes are blocked until the current Product is reloaded." }}</span>
+                    <button type="button" class="text-xs font-bold underline" on:click=move |_| { let _ = write_journal::reload_owner_document(); }>
+                        {if is_ru { "Перезагрузить товар" } else { "Reload Product" }}
+                    </button>
+                </div>
+            </Show>
             <Show when=move || catalog_conflict.get()>
                 <p role="alert" class="text-sm text-destructive">
                     {if is_ru { "В каталоге есть незавершённая операция для этого товара либо недоступно её восстановление. Вернитесь в каталог." } else { "A catalog operation for this Product is unresolved or its recovery is unavailable. Return to the catalog." }}
@@ -1379,7 +1416,7 @@ pub fn ProductEditorPage(
                         let refresh_product_id = pid.clone();
                         view! {
                             <ProductVariantAxesSection product_id=pid locale=locale.clone() record=axes_record storage_error=axes_storage_error
-                                blocked=Signal::derive(move || document_locked.get() || media_locked.get() || variant_locked.get() || variant_mutation_locked.get() || loaded_product.get().and_then(|product| product.primary_category_id).unwrap_or_default() != primary_category_id.get())
+                                blocked=Signal::derive(move || peer_write_conflict.get() || document_locked.get() || media_locked.get() || variant_locked.get() || variant_mutation_locked.get() || loaded_product.get().and_then(|product| product.primary_category_id).unwrap_or_default() != primary_category_id.get())
                                 parent_busy=Signal::derive(move || is_busy.get())
                                 set_parent_busy=set_is_busy
                                 before_begin=Callback::new(move |_| !product_write_blocked())
@@ -1392,7 +1429,7 @@ pub fn ProductEditorPage(
             {current_edit_id.clone().filter(|_| is_editing).map(|pid| view! {
                 <ProductVariantCreateSection product_id=pid locale=locale.clone()
                     product=Signal::derive(move || loaded_product.get()) record=variant_record storage_error=variant_storage_error
-                    blocked=Signal::derive(move || document_locked.get() || media_locked.get() || axes_locked.get() || variant_mutation_locked.get() || loaded_product.get().and_then(|product| product.primary_category_id).unwrap_or_default() != primary_category_id.get())
+                    blocked=Signal::derive(move || peer_write_conflict.get() || document_locked.get() || media_locked.get() || axes_locked.get() || variant_mutation_locked.get() || loaded_product.get().and_then(|product| product.primary_category_id).unwrap_or_default() != primary_category_id.get())
                     parent_busy=Signal::derive(move || is_busy.get())
                     set_parent_busy=set_is_busy
                     before_begin=Callback::new(move |_| !product_write_blocked())
@@ -1411,7 +1448,7 @@ pub fn ProductEditorPage(
                     storage_error=variant_mutation_storage_error
                     parent_busy=Signal::derive(move || is_busy.get())
                     set_parent_busy=set_is_busy
-                    blocked=Signal::derive(move || document_locked.get() || media_locked.get() || axes_locked.get() || variant_locked.get() || loaded_product.get().and_then(|product| product.primary_category_id).unwrap_or_default() != primary_category_id.get())
+                    blocked=Signal::derive(move || peer_write_conflict.get() || document_locked.get() || media_locked.get() || axes_locked.get() || variant_locked.get() || loaded_product.get().and_then(|product| product.primary_category_id).unwrap_or_default() != primary_category_id.get())
                     before_begin=Callback::new(move |_| !product_write_blocked())
                     on_lock_change=Callback::new(move |locked| set_variant_mutation_locked.set(locked))
                     on_update_saved=on_variant_update_saved
@@ -1441,7 +1478,7 @@ pub fn ProductEditorPage(
                         token=token tenant=tenant bootstrap=panel_bootstrap
                         busy=is_busy set_busy=set_is_busy set_error=set_error_msg
                         record=media_record recovery_error=media_storage_error
-                        blocked=Signal::derive(move || document_locked.get() || media_refresh_required.get() || axes_locked.get() || variant_locked.get() || variant_mutation_locked.get())
+                        blocked=Signal::derive(move || peer_write_conflict.get() || document_locked.get() || media_refresh_required.get() || axes_locked.get() || variant_locked.get() || variant_mutation_locked.get())
                         before_begin=Callback::new(move |_| !media_refresh_required.get_untracked() && !product_write_blocked())
                         on_media_mutated=on_media_mutated
                     />
@@ -1449,7 +1486,7 @@ pub fn ProductEditorPage(
             })}
 
             // Recovery is deliberately outside the locked document fieldset.
-            <fieldset class="contents" disabled=move || is_busy.get() || document_locked.get() || media_locked.get() || axes_locked.get() || variant_locked.get() || variant_mutation_locked.get() || (is_editing && loaded_product.get().is_none())>
+            <fieldset class="contents" disabled=move || is_busy.get() || peer_write_conflict.get() || document_locked.get() || media_locked.get() || axes_locked.get() || variant_locked.get() || variant_mutation_locked.get() || (is_editing && loaded_product.get().is_none())>
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
                 // Left Column (2 cols)
                 <div class="lg:col-span-2 flex flex-col gap-6">
@@ -1618,7 +1655,7 @@ pub fn ProductEditorPage(
                                 </p>
                                 <button type="button"
                                     class="h-9 px-3 rounded-xl border border-border text-foreground disabled:opacity-50"
-                                    disabled=move || is_busy.get() || document_locked.get() || media_locked.get() || axes_locked.get() || variant_locked.get() || variant_mutation_locked.get() || variant_target_id.get().is_none()
+                                    disabled=move || peer_write_conflict.get() || is_busy.get() || document_locked.get() || media_locked.get() || axes_locked.get() || variant_locked.get() || variant_mutation_locked.get() || variant_target_id.get().is_none()
                                     on:click=save_variant>
                                     {if is_ru { "Сохранить только этот вариант" } else { "Save only this variant" }}
                                 </button>
@@ -1904,7 +1941,7 @@ pub fn ProductEditorPage(
                                 locale=locale.clone()
                                 effective_form=effective_form_resource
                                 editor_state=attribute_editor_state
-                                owner_busy=Signal::derive(move || is_busy.get() || document_locked.get() || axes_locked.get() || variant_locked.get())
+                                owner_busy=Signal::derive(move || peer_write_conflict.get() || is_busy.get() || document_locked.get() || axes_locked.get() || variant_locked.get())
                                 owner_refresh_nonce=refresh_nonce
                                 on_saved=Callback::new(move |_| set_refresh_nonce.update(|n| *n += 1))
                             />

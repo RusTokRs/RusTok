@@ -45,6 +45,9 @@ impl JournalScope for CatalogWriteScope {
     fn for_locale(&self, locale: String) -> Self {
         Self { locale, ..self.clone() }
     }
+    fn peer_identity(&self, product_id: &str) -> Option<(String, String)> {
+        valid_uuid(product_id).then(|| (self.tenant_id.clone(), self.actor_id.clone()))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -138,6 +141,13 @@ impl JournalState for CatalogWritePhase {
     fn ready() -> Self { Self::Ready }
     fn is_ready(&self) -> bool { matches!(self, Self::Ready) }
     fn is_terminal(&self) -> bool { !self.is_ready() && !self.is_pending() }
+    fn is_confirmed(&self) -> bool {
+        self.items().iter().any(|item| item.state == CatalogItemState::Confirmed)
+    }
+    fn confirmed_product_ids(&self, _scope: &Self::Scope) -> Vec<String> {
+        self.items().iter().filter(|item| item.state == CatalogItemState::Confirmed)
+            .map(|item| item.product_id.clone()).collect()
+    }
     fn valid(&self) -> bool {
         if self.is_ready() { return true; }
         let items = self.items();
