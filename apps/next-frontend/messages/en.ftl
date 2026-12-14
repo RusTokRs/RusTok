@@ -98,6 +98,12 @@ Product-details = Details & Specifications
 Product-shipping = Delivery & Returns
 Product-bundleIncludes = Items included in this bundle
 Product-backToCatalog = Back to catalog
+Product-galleryTitle = Product photos
+Product-galleryImage = Image { $number }
+Product-galleryEmpty = No product photo
+Product-purchaseTitle = Product options and purchase
+Product-untitled = Untitled product
+Product-bundleBadge = Bundle
 
 Cart-title = Shopping Cart
 Cart-empty = Your cart is empty

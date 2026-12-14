@@ -98,6 +98,12 @@ Product-details = Détails et caractéristiques
 Product-shipping = Livraison et retours
 Product-bundleIncludes = Articles inclus dans ce lot
 Product-backToCatalog = Retour au catalogue
+Product-galleryTitle = Photos du produit
+Product-galleryImage = Image { $number }
+Product-galleryEmpty = Aucune photo du produit
+Product-purchaseTitle = Options et achat du produit
+Product-untitled = Produit sans titre
+Product-bundleBadge = Lot
 
 Cart-title = Panier
 Cart-empty = Votre panier est vide

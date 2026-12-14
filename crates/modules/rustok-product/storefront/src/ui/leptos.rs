@@ -451,81 +451,135 @@ fn SelectedProductCard(product: Option<ProductDetail>) -> impl IntoView {
             .iter()
             .any(|t| t.eq_ignore_ascii_case("bundle"));
 
+    let gallery_id = format!("product-gallery-{}", product.id);
+    let bundle_label = crate::i18n::t(locale.as_deref(), "product.selected.bundle", "Bundle");
+    let purchase_label = crate::i18n::t(
+        locale.as_deref(),
+        "product.selected.purchase",
+        "Product options and purchase",
+    );
+    let description_label = crate::i18n::t(
+        locale.as_deref(),
+        "product.selected.description",
+        "Product description",
+    );
+
     view! {
-        <article class="rounded-3xl border border-border bg-background p-8">
-            {if is_bundle {
-                view! {
-                    <div class="mb-3 inline-flex items-center gap-1.5 rounded-full bg-primary/10 border border-primary/20 px-3 py-1 text-xs font-semibold text-primary">
-                        <span>"✨ "</span>
-                        <span>{if locale.as_deref() == Some("ru") { "Комплект товаров" } else { "Curated Bundle" }}</span>
+        <article class="min-w-0 space-y-6 rounded-xl border border-border bg-background p-4 sm:p-6">
+            <div class="grid min-w-0 gap-5 lg:grid-cols-2 lg:gap-x-8">
+                <header class="min-w-0 space-y-2 lg:col-start-2 lg:row-start-1">
+                    <div class="flex flex-wrap items-center gap-2 text-xs font-medium text-muted-foreground">
+                        {view_model.metadata_items.into_iter().map(|item| view! {
+                            <span>{item}</span>
+                        }).collect_view()}
+                        {is_bundle.then(|| view! {
+                            <span class="rounded bg-secondary px-2 py-1 text-xs font-medium text-secondary-foreground">
+                                {bundle_label}
+                            </span>
+                        })}
                     </div>
-                }.into_any()
-            } else {
-                view! { <span class="hidden" /> }.into_any()
-            }}
-            {if view_model.gallery.is_empty() {
-                view! { <span class="hidden" /> }.into_any()
-            } else {
-                let primary = view_model.gallery[0].clone();
-                let thumbs = view_model.gallery.iter().skip(1).cloned().collect::<Vec<_>>();
-                view! {
-                    <div class="mt-5 grid gap-3 md:grid-cols-[2fr_1fr]">
-                        <div class="flex aspect-4/3 w-full items-center justify-center overflow-hidden rounded-2xl border border-border bg-muted/30">
-                            <img class="h-full w-full object-cover" src=primary.url alt=primary.alt_text />
-                        </div>
-                        <div class="grid grid-cols-3 gap-3 md:grid-cols-2">
-                            {thumbs.into_iter().map(|image| view! {
-                                <div class="flex aspect-square w-full items-center justify-center overflow-hidden rounded-xl border border-border bg-muted/30">
-                                    <img class="h-full w-full object-cover" src=image.url alt=image.alt_text loading="lazy" />
-                                </div>
-                            }).collect_view()}
-                        </div>
-                    </div>
-                }.into_any()
-            }}
-            <div class="mt-5 flex flex-wrap items-center gap-2 text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">
-                {view_model.metadata_items.into_iter().map(|item| view! {
-                    <span>{item}</span>
-                }).collect_view()}
+                    <h3 class="break-words text-2xl font-bold text-foreground sm:text-3xl">{view_model.title}</h3>
+                    <p class="break-words text-xs font-medium text-muted-foreground">{view_model.seller_boundary}</p>
+                </header>
+                <div class="min-w-0 lg:col-start-1 lg:row-span-2 lg:row-start-1">
+                    <ProductGallery images=view_model.gallery group=gallery_id locale=locale.clone() />
+                </div>
+                <div class="min-w-0 space-y-3 self-start rounded-xl border border-border bg-card p-4 sm:p-6 lg:col-start-2 lg:row-start-2">
+                    <h4 class="text-lg font-semibold text-foreground">{purchase_label}</h4>
+                    {match buyer {
+                        Some(snapshot) => view! { <super::buyer::ProductBuyerIsland snapshot /> }.into_any(),
+                        None => {
+                            let loc = locale.as_deref();
+                            let msg = crate::core::buyer::error_message(crate::core::buyer::BuyerError::Projection, loc);
+                            let labels = crate::core::buyer::labels(loc);
+                            let href = crate::core::buyer::reset_href(&route_context);
+                            view! {
+                                <rustok_ui_leptos::Alert>{msg}</rustok_ui_leptos::Alert>
+                                <a class="text-sm underline" href=href>{labels.reset}</a>
+                            }.into_any()
+                        }
+                    }}
+                </div>
             </div>
-            <p class="mt-3 text-xs font-medium text-muted-foreground">{view_model.seller_boundary}</p>
-            <h3 class="mt-4 text-3xl font-semibold text-foreground">{view_model.title}</h3>
-            <p class="mt-4 text-sm leading-7 text-muted-foreground">{view_model.description}</p>
-            {if view_model.attributes.is_empty() {
-                view! { <span class="hidden" /> }.into_any()
-            } else {
-                let attributes = view_model.attributes.clone();
-                let attributes_label = view_model.attributes_label.clone();
-                view! {
-                    <section class="mt-8">
-                        <h4 class="text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-                            {attributes_label}
-                        </h4>
-                        <dl class="mt-3 divide-y divide-border overflow-hidden rounded-2xl border border-border">
-                            {attributes.into_iter().map(|attribute| view! {
-                                <div class="flex flex-col gap-1 px-4 py-3 text-sm sm:flex-row sm:items-baseline sm:gap-6">
-                                    <dt class="min-w-40 font-medium text-foreground">{attribute.label}</dt>
-                                    <dd class="text-muted-foreground">{attribute.values.join(" · ")}</dd>
+
+            <div class="space-y-6 rounded-xl border border-border bg-card p-4 sm:p-6">
+                <section class="space-y-3">
+                    <h4 class="text-lg font-semibold text-foreground">{description_label}</h4>
+                    <p class="whitespace-pre-line break-words text-sm leading-7 text-muted-foreground">{view_model.description}</p>
+                </section>
+                {(!view_model.attributes.is_empty()).then(|| view! {
+                    <section class="space-y-3">
+                        <h4 class="text-lg font-semibold text-foreground">{view_model.attributes_label}</h4>
+                        <dl class="divide-y divide-border rounded-lg border border-border">
+                            {view_model.attributes.into_iter().map(|attribute| view! {
+                                <div class="grid min-w-0 gap-1 px-4 py-3 text-sm sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] sm:gap-4">
+                                    <dt class="break-words font-medium text-foreground">{attribute.label}</dt>
+                                    <dd class="break-words text-muted-foreground">{attribute.values.join(" · ")}</dd>
                                 </div>
                             }).collect_view()}
                         </dl>
                     </section>
-                }.into_any()
-            }}
-            {match buyer {
-                Some(snapshot) => view! { <super::buyer::ProductBuyerIsland snapshot /> }.into_any(),
-                None => {
-                    let loc = locale.as_deref();
-                    let msg = crate::core::buyer::error_message(crate::core::buyer::BuyerError::Projection, loc);
-                    let labels = crate::core::buyer::labels(loc);
-                    let href = crate::core::buyer::reset_href(&route_context);
-                    view! {
-                        <rustok_ui_leptos::Alert>{msg}</rustok_ui_leptos::Alert>
-                        <a class="text-sm underline" href=href>{labels.reset}</a>
-                    }.into_any()
-                }
-            }}
+                })}
+            </div>
         </article>
+    }.into_any()
+}
+
+#[component]
+fn ProductGallery(
+    images: Vec<crate::core::SelectedProductImageViewModel>,
+    group: String,
+    locale: Option<String>,
+) -> impl IntoView {
+    const FRAME: &str = "aspect-square min-w-0 items-center justify-center overflow-hidden rounded-xl border border-border bg-muted/30 p-4 sm:p-6";
+    let locale = locale.as_deref();
+    if images.is_empty() {
+        let empty = crate::i18n::t(locale, "product.selected.galleryEmpty", "No product photo");
+        return view! {
+            <div class=format!("flex flex-col gap-3 text-sm text-muted-foreground {FRAME}")>
+                <svg aria-hidden="true" class="size-12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                    <rect x="3" y="4" width="18" height="16" rx="2" />
+                    <path d="m3 16 5-5 4 4 3-3 6 6" />
+                </svg>
+                <span>{empty}</span>
+            </div>
+        }.into_any();
+    }
+    if images.len() == 1 {
+        let image = &images[0];
+        let (url, alt) = (image.url.clone(), image.alt_text.clone());
+        return view! {
+            <div class=format!("flex {FRAME}")>
+                <img src=url alt=alt class="h-full w-full object-contain" />
+            </div>
+        }.into_any();
+    }
+
+    let title = crate::i18n::t(locale, "product.selected.galleryTitle", "Product photos");
+    let image_label = crate::i18n::t(locale, "product.selected.galleryImage", "Image");
+    // Native radios work in the SSR host before any buyer assets load. Each radio,
+    // full image and thumbnail label are siblings so the peer selectors stay local.
+    view! {
+        <fieldset class="grid min-w-0 grid-cols-4 gap-2 sm:grid-cols-6">
+            <legend class="sr-only">{title}</legend>
+            {images.into_iter().enumerate().map(|(index, image)| {
+                let id = format!("{group}-{index}");
+                let label = format!("{image_label} {}", index + 1);
+                let loading = if index == 0 { "eager" } else { "lazy" };
+                view! {
+                    <div class="contents">
+                        <input id=id.clone() name=group.clone() type="radio" class="peer sr-only" checked=index == 0 />
+                        <div class=format!("col-span-full row-start-1 hidden peer-checked:flex {FRAME}")>
+                            <img src=image.url.clone() alt=image.alt_text loading=loading class="h-full w-full object-contain" />
+                        </div>
+                        <label for=id class="flex aspect-square min-w-0 cursor-pointer items-center justify-center overflow-hidden rounded-lg border border-border bg-card p-1.5 hover:border-primary peer-checked:border-primary peer-checked:ring-1 peer-checked:ring-primary peer-focus-visible:ring-2 peer-focus-visible:ring-ring">
+                            <span class="sr-only">{label}</span>
+                            <img src=image.url alt="" loading="lazy" class="h-full w-full object-contain" />
+                        </label>
+                    </div>
+                }
+            }).collect_view()}
+        </fieldset>
     }.into_any()
 }
 

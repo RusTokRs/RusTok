@@ -98,6 +98,12 @@ Product-details = Характеристики
 Product-shipping = Доставка и возврат
 Product-bundleIncludes = Состав этого комплекта
 Product-backToCatalog = Назад в каталог
+Product-galleryTitle = Фотографии товара
+Product-galleryImage = Фото { $number }
+Product-galleryEmpty = Нет фотографии товара
+Product-purchaseTitle = Варианты товара и покупка
+Product-untitled = Товар без названия
+Product-bundleBadge = Комплект
 
 Cart-title = Корзина покупок
 Cart-empty = Ваша корзина пуста

@@ -24,6 +24,11 @@ wires Cart SSR and the optional buyer assets explicitly.
   catalog grid continues to show the published results from the selected transport.
   Cards use the shared Leptos UI primitives; the published Page Builder Product
   Showcase can open this route via the host's locale-aware `catalog:open` action.
+  Product detail places the owner-ordered photo gallery beside the existing
+  buyer panel on wide screens and stacks them on small screens. Thumbnail
+  selection uses native labeled radios in both web hosts and does not depend
+  on buyer hydration or modify the Product/Cart request state. Page Builder
+  purchase links continue to use the existing SKU and quantity handoff.
   The GraphQL adapter distinguishes a missing response field from an explicit null
   product. It decodes camelCase search options separately from the native payload.
   Facet failures leave the already loaded category options usable. The rail passes the URL page
