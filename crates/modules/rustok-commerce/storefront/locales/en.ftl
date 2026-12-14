@@ -88,3 +88,5 @@ commerce-checkout-ownerShipping = Shipping
 commerce-checkout-ownerTotal = Total
 commerce-checkout-ownerDeliveryRequired = Choose a confirmed shipping method for each delivery group.
 commerce-checkout-unconfirmed = The order result is unconfirmed. Check your orders or retry this same checkout.
+
+commerce-checkout-deliveryCountryUnconfirmed = The new delivery country has not been confirmed. Check the updated cart before trying again.

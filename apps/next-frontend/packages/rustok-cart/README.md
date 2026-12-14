@@ -15,6 +15,9 @@ Frontend module package for the Storefront Shopping Cart in RusToK Next.js.
   Checkout does not collect payment details or send a fabricated method in metadata.
   If Payment is enabled, the receipt reports the owner's payment state without
   claiming an external card charge or a store return policy.
+- Changing the delivery country is explicit. Cart resolves the country and region in
+  its existing currency, clears the old delivery rates, and returns the updated owner
+  snapshot before checkout can use the new country. It does not switch currency for the cart.
 - Delivery choices use the exact shipping profile and seller. A platform group and seller group
   can share the same profile. Changing a rate preserves other confirmed active rates, not an
   expired selection or an ambiguous duplicate group.

@@ -294,6 +294,14 @@ export type AppMessageKey =
   | 'Checkout.contactSection'
   | 'Checkout-country'
   | 'Checkout.country'
+  | 'Checkout-deliveryCountryApply'
+  | 'Checkout.deliveryCountryApply'
+  | 'Checkout-deliveryCountryApplyHint'
+  | 'Checkout.deliveryCountryApplyHint'
+  | 'Checkout-deliveryCountryCode'
+  | 'Checkout.deliveryCountryCode'
+  | 'Checkout-deliveryCountryUnconfirmed'
+  | 'Checkout.deliveryCountryUnconfirmed'
   | 'Checkout-deliveryGroupsUnavailable'
   | 'Checkout.deliveryGroupsUnavailable'
   | 'Checkout-deliveryNoOptions'
@@ -1278,6 +1286,14 @@ export interface AppMessageArgs {
   'Checkout.contactSection'?: Record<string, never>;
   'Checkout-country'?: Record<string, never>;
   'Checkout.country'?: Record<string, never>;
+  'Checkout-deliveryCountryApply'?: Record<string, never>;
+  'Checkout.deliveryCountryApply'?: Record<string, never>;
+  'Checkout-deliveryCountryApplyHint'?: Record<string, never>;
+  'Checkout.deliveryCountryApplyHint'?: Record<string, never>;
+  'Checkout-deliveryCountryCode'?: Record<string, never>;
+  'Checkout.deliveryCountryCode'?: Record<string, never>;
+  'Checkout-deliveryCountryUnconfirmed'?: Record<string, never>;
+  'Checkout.deliveryCountryUnconfirmed'?: Record<string, never>;
   'Checkout-deliveryGroupsUnavailable'?: Record<string, never>;
   'Checkout.deliveryGroupsUnavailable'?: Record<string, never>;
   'Checkout-deliveryNoOptions'?: Record<string, never>;
@@ -2263,6 +2279,14 @@ export interface AppMessages {
   'Checkout.contactSection': Record<string, never>;
   'Checkout-country': Record<string, never>;
   'Checkout.country': Record<string, never>;
+  'Checkout-deliveryCountryApply': Record<string, never>;
+  'Checkout.deliveryCountryApply': Record<string, never>;
+  'Checkout-deliveryCountryApplyHint': Record<string, never>;
+  'Checkout.deliveryCountryApplyHint': Record<string, never>;
+  'Checkout-deliveryCountryCode': Record<string, never>;
+  'Checkout.deliveryCountryCode': Record<string, never>;
+  'Checkout-deliveryCountryUnconfirmed': Record<string, never>;
+  'Checkout.deliveryCountryUnconfirmed': Record<string, never>;
   'Checkout-deliveryGroupsUnavailable': Record<string, never>;
   'Checkout.deliveryGroupsUnavailable': Record<string, never>;
   'Checkout-deliveryNoOptions': Record<string, never>;

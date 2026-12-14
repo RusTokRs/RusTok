@@ -73,6 +73,11 @@ export function isActiveCart(cart: Pick<Cart, "status">): boolean {
   return cart.status === "active";
 }
 
+export function normalizeDeliveryCountry(value: string): string | null {
+  const country = value.trim();
+  return /^[a-z]{2}$/i.test(country) ? country.toUpperCase() : null;
+}
+
 export function checkoutDeliveryGroupKey(group: CartDeliveryGroup): string {
   // Cart's public selector matches both parts exactly, including a null seller for a platform group.
   return JSON.stringify([group.shippingProfileSlug.trim(), group.sellerId?.trim() || null]);

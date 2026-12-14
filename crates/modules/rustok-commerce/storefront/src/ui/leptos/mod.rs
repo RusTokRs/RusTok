@@ -5,7 +5,7 @@ use rustok_fulfillment_storefront::core::{
     SelectShippingOptionRequest as FulfillmentSelectShippingOptionRequest,
     confirmed_shipping_option, delivery_groups_addressable,
 };
-use rustok_fulfillment_storefront::FulfillmentShippingSelectionPanel;
+use rustok_fulfillment_storefront::{FulfillmentDeliveryCountry, FulfillmentShippingSelectionPanel};
 use rustok_order_storefront::transport::CompleteCheckoutRequest;
 use rustok_order_storefront::{OrderCheckoutCompleteButton, OrderCheckoutReceipt};
 use rustok_payment_storefront::transport::PaymentCollectionCreateRequest;
@@ -92,7 +92,7 @@ pub fn CommerceView() -> impl IntoView {
                 crate::model::StorefrontCheckoutCart,
                 FulfillmentSelectShippingOptionRequest,
             )| {
-                if action_busy.get_untracked() {
+                if action_busy.get_untracked() || checkout_attempt.get_value().is_some() {
                     return;
                 }
                 let action_error_label = action_error_label.clone();
@@ -120,6 +120,43 @@ pub fn CommerceView() -> impl IntoView {
                 });
             },
         )
+    };
+
+    let on_change_delivery_country = {
+        let unconfirmed = t(
+            selected_locale.as_deref(),
+            "commerce-checkout-deliveryCountryUnconfirmed",
+            "The new delivery country has not been confirmed. Check the updated cart before trying again.",
+        );
+        let pending_order = t(
+            selected_locale.as_deref(),
+            "commerce-checkout-unconfirmed",
+            "The order result is unconfirmed. Check your orders or retry this same checkout.",
+        );
+        Callback::new(move |(cart_id, country, tenant): (String, String, Option<String>)| {
+            if action_busy.get_untracked() || completion.get_untracked().is_some() {
+                return;
+            }
+            if checkout_attempt.get_value().is_some() {
+                set_action_error.set(Some(pending_order.clone()));
+                return;
+            }
+            let unconfirmed = unconfirmed.clone();
+            set_action_busy.set(true);
+            set_action_error.set(None);
+            spawn_local(async move {
+                let result = rustok_fulfillment_storefront::transport::change_delivery_country(
+                    cart_id, country, tenant,
+                ).await;
+                if result.is_err() {
+                    set_action_error.set(Some(unconfirmed));
+                }
+                // Read the persisted country, totals and applicable rates; do not paint a
+                // successful client selection or retry a command based on its local input.
+                set_refresh_nonce.update(|value| *value += 1);
+                set_action_busy.set(false);
+            });
+        })
     };
 
     let on_complete_checkout = {
@@ -204,6 +241,7 @@ pub fn CommerceView() -> impl IntoView {
                                                 busy=action_busy
                                                 on_create_payment_collection
                                                 on_select_shipping_option
+                                                on_change_delivery_country
                                                 on_complete_checkout
                                             />
                                         }.into_any(),
@@ -228,6 +266,7 @@ fn CommerceShowcase(
         crate::model::StorefrontCheckoutCart,
         FulfillmentSelectShippingOptionRequest,
     )>,
+    on_change_delivery_country: Callback<(String, String, Option<String>)>,
     on_complete_checkout: Callback<CompleteCheckoutRequest>,
 ) -> impl IntoView {
     view! {
@@ -236,10 +275,12 @@ fn CommerceShowcase(
             <div class="space-y-6">
                 <CheckoutWorkspace
                     selected_cart_id=data.selected_cart_id
+                    tenant_slug=data.tenant_slug
                     checkout=data.checkout
                     busy
                     on_create_payment_collection
                     on_select_shipping_option
+                    on_change_delivery_country
                     on_complete_checkout
                 />
                 <SurfaceRail />
@@ -282,6 +323,7 @@ fn ContextCard(data: StorefrontCommerceData) -> impl IntoView {
 #[component]
 fn CheckoutWorkspace(
     selected_cart_id: Option<String>,
+    tenant_slug: Option<String>,
     checkout: Option<StorefrontCheckoutWorkspace>,
     busy: ReadSignal<bool>,
     on_create_payment_collection: Callback<PaymentCollectionCreateRequest>,
@@ -289,6 +331,7 @@ fn CheckoutWorkspace(
         crate::model::StorefrontCheckoutCart,
         FulfillmentSelectShippingOptionRequest,
     )>,
+    on_change_delivery_country: Callback<(String, String, Option<String>)>,
     on_complete_checkout: Callback<CompleteCheckoutRequest>,
 ) -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
@@ -345,6 +388,19 @@ fn CheckoutWorkspace(
                                 {t(locale.as_deref(), "commerce.checkout.subtitle", "This workspace keeps only the aggregate steps that still span cart, payment, order, and fulfillment boundaries.")}
                             </p>
                         </div>
+                        {(cart.status == "active" && cart.line_item_count > 0).then(|| view! {
+                            <FulfillmentDeliveryCountry
+                                current_country=cart.country_code.clone()
+                                busy
+                                on_change_country={
+                                    let id = cart.id.clone();
+                                    let tenant = tenant_slug.clone();
+                                    Callback::new(move |country| {
+                                        on_change_delivery_country.run((id.clone(), country, tenant.clone()))
+                                    })
+                                }
+                            />
+                        })}
                         <FulfillmentShippingSelectionPanel
                             delivery_groups
                             labels=core::build_fulfillment_shipping_selection_labels(locale.as_deref())

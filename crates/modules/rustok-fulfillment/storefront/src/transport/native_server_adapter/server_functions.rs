@@ -3,7 +3,7 @@ use leptos::prelude::*;
 use uuid::Uuid;
 
 #[cfg(feature = "ssr")]
-use super::super::build_shipping_selection_updates;
+use super::super::{build_shipping_selection_updates, ShippingSelectionUpdate};
 use super::super::{SelectShippingOptionRequest, ShippingSelectionTransportError};
 
 #[cfg(feature = "ssr")]
@@ -124,88 +124,112 @@ async fn storefront_fulfillment_select_shipping_option_native(
 ) -> Result<(), ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        use leptos::prelude::expect_context;
-        use rustok_api::HostRuntimeContext;
-        use rustok_commerce::storefront_checkout_runtime::{
-            self, StorefrontShippingSelectionCommand, StorefrontShippingSelectionUpdateInput,
-        };
-        use rustok_core::events::TransactionalEventBus;
-
-        let runtime_ctx = expect_context::<HostRuntimeContext>();
-        let event_bus = runtime_ctx
-            .shared_get::<TransactionalEventBus>()
-            .ok_or_else(|| map_runtime_dependency_error("TransactionalEventBus"))?;
-        let shipping_option_read_runtime = runtime_ctx
-            .shared_get::<rustok_commerce::graphql_runtime::CommerceShippingOptionReadRuntime>()
-            .ok_or_else(|| map_runtime_dependency_error("CommerceShippingOptionReadRuntime"))?;
-        let runtime =
-            storefront_checkout_runtime::StorefrontCheckoutRuntime::with_shipping_option_read_port(
-                runtime_ctx.db_clone(),
-                event_bus,
-                shipping_option_read_runtime.shipping_option_read_port(),
-            );
-        let runtime = match runtime_ctx.shared_get::<rustok_product::ProductCatalogReadRuntime>() {
-            Some(product) => runtime.with_product_catalog_read_runtime(product),
-            None => runtime,
-        };
-        let tenant = leptos_axum::extract::<rustok_api::TenantContext>()
-            .await
-            .map_err(map_tenant_context_error)?;
-        let tenant_id = tenant.id;
-        if tenant_id.is_nil() {
-            return Err(ServerFnError::new("tenant_id must not be a nil UUID"));
-        }
-        let auth = leptos_axum::extract::<rustok_api::OptionalAuthContext>()
-            .await
-            .map_err(|error| map_auth_context_error(tenant_id, error))?;
-        let request_context = match leptos_axum::extract::<rustok_api::RequestContext>().await {
-            Ok(request_context) => Some(request_context),
-            Err(error) => {
-                record_optional_request_context_error(tenant_id, error);
-                None
-            }
-        };
-        let cart_id = Uuid::parse_str(request.cart_id.trim())
-            .map_err(|_| ServerFnError::new("cart_id must be a valid UUID"))?;
-        if cart_id.is_nil() {
-            return Err(ServerFnError::new("cart_id must not be a nil UUID"));
-        }
-
-        let shipping_selections = build_shipping_selection_updates(&request)
-            .map_err(|error| ServerFnError::new(error.message().to_string()))?
-            .into_iter()
-            .map(|selection| {
-                Ok(StorefrontShippingSelectionUpdateInput {
-                    shipping_profile_slug: selection.shipping_profile_slug,
-                    seller_id: selection.seller_id,
-                    selected_shipping_option_id: parse_optional_uuid(
-                        selection.selected_shipping_option_id,
-                        "selected_shipping_option_id",
-                    )?,
-                })
-            })
-            .collect::<Result<Vec<_>, ServerFnError>>()?;
-
-        storefront_checkout_runtime::select_storefront_shipping_option(
-            &runtime,
-            &tenant,
-            request_context.as_ref(),
-            auth,
-            StorefrontShippingSelectionCommand {
-                cart_id,
-                shipping_selections,
-            },
-        )
-        .await
-        .map_err(|error| map_owner_runtime_error(request_context.as_ref(), tenant_id, error))
+        let shipping = build_shipping_selection_updates(&request)
+            .map_err(|error| ServerFnError::new(error.message().to_string()))?;
+        persist_delivery_context(request.cart_id, shipping, None).await
     }
     #[cfg(not(feature = "ssr"))]
     {
         let _ = request;
-        Err(ServerFnError::new(
-            "fulfillment/select-shipping-option requires the `ssr` feature",
-        ))
+        Err(ServerFnError::new("Shipping selection requires the ssr feature"))
     }
+}
+
+#[server(prefix = "/api/fn", endpoint = "fulfillment/change-delivery-country")]
+pub async fn change_delivery_country_native(
+    cart_id: String,
+    country_code: String,
+) -> Result<(), ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        persist_delivery_context(cart_id, Vec::new(), Some(country_code)).await
+    }
+    #[cfg(not(feature = "ssr"))]
+    {
+        let _ = (cart_id, country_code);
+        Err(ServerFnError::new("Changing the delivery country requires the ssr feature"))
+    }
+}
+
+#[cfg(feature = "ssr")]
+async fn persist_delivery_context(
+    cart_id: String,
+    shipping: Vec<ShippingSelectionUpdate>,
+    delivery_country: Option<String>,
+) -> Result<(), ServerFnError> {
+    use leptos::prelude::expect_context;
+    use rustok_api::HostRuntimeContext;
+    use rustok_commerce::storefront_checkout_runtime::{
+        self, StorefrontShippingSelectionCommand, StorefrontShippingSelectionUpdateInput,
+    };
+    use rustok_core::events::TransactionalEventBus;
+
+    let runtime_ctx = expect_context::<HostRuntimeContext>();
+    let event_bus = runtime_ctx
+        .shared_get::<TransactionalEventBus>()
+        .ok_or_else(|| map_runtime_dependency_error("TransactionalEventBus"))?;
+    let shipping_option_read_runtime = runtime_ctx
+        .shared_get::<rustok_commerce::graphql_runtime::CommerceShippingOptionReadRuntime>()
+        .ok_or_else(|| map_runtime_dependency_error("CommerceShippingOptionReadRuntime"))?;
+    let runtime =
+        storefront_checkout_runtime::StorefrontCheckoutRuntime::with_shipping_option_read_port(
+            runtime_ctx.db_clone(),
+            event_bus,
+            shipping_option_read_runtime.shipping_option_read_port(),
+        );
+    let runtime = match runtime_ctx.shared_get::<rustok_product::ProductCatalogReadRuntime>() {
+        Some(product) => runtime.with_product_catalog_read_runtime(product),
+        None => runtime,
+    };
+    let tenant = leptos_axum::extract::<rustok_api::TenantContext>()
+        .await
+        .map_err(map_tenant_context_error)?;
+    let tenant_id = tenant.id;
+    if tenant_id.is_nil() {
+        return Err(ServerFnError::new("tenant_id must not be a nil UUID"));
+    }
+    let auth = leptos_axum::extract::<rustok_api::OptionalAuthContext>()
+        .await
+        .map_err(|error| map_auth_context_error(tenant_id, error))?;
+    let request_context = match leptos_axum::extract::<rustok_api::RequestContext>().await {
+        Ok(request_context) => Some(request_context),
+        Err(error) => {
+            record_optional_request_context_error(tenant_id, error);
+            None
+        }
+    };
+    let cart_id = Uuid::parse_str(cart_id.trim())
+        .map_err(|_| ServerFnError::new("cart_id must be a valid UUID"))?;
+    if cart_id.is_nil() {
+        return Err(ServerFnError::new("cart_id must not be a nil UUID"));
+    }
+
+    let shipping_selections = shipping.into_iter()
+        .map(|selection| {
+            Ok(StorefrontShippingSelectionUpdateInput {
+                shipping_profile_slug: selection.shipping_profile_slug,
+                seller_id: selection.seller_id,
+                selected_shipping_option_id: parse_optional_uuid(
+                    selection.selected_shipping_option_id,
+                    "selected_shipping_option_id",
+                )?,
+            })
+        })
+        .collect::<Result<Vec<_>, ServerFnError>>()?;
+
+    storefront_checkout_runtime::select_storefront_shipping_option(
+        &runtime,
+        &tenant,
+        request_context.as_ref(),
+        auth,
+        StorefrontShippingSelectionCommand {
+            cart_id,
+            delivery_country,
+            shipping_selections,
+        },
+    )
+    .await
+    .map_err(|error| map_owner_runtime_error(request_context.as_ref(), tenant_id, error))
 }
 
 #[cfg(feature = "ssr")]

@@ -17,6 +17,8 @@ import type {
   StorefrontShippingSelectionInput,
 } from "./types";
 
+import { normalizeDeliveryCountry } from "../core";
+
 export type CartGraphqlExecutor = typeof storefrontGraphql;
 
 const CART_FIELDS = `
@@ -314,37 +316,27 @@ const UPDATE_STOREFRONT_CART_SHIPPING_MUTATION = `
   }
 `;
 
-export async function updateStorefrontCartShipping(
+type CartContextUpdate = {
+  countryCode?: string;
+  regionId?: string | null;
+  selectedShippingOptionId?: string | null;
+  shippingSelections?: StorefrontShippingSelectionInput[];
+};
+
+async function updateStorefrontCartContext(
   graphql: CartGraphqlExecutor,
   cartId: string,
-  shippingOptionId: string | undefined,
-  shippingSelections?: StorefrontShippingSelectionInput[],
+  input: CartContextUpdate,
   tenantSlug?: string | null,
   token?: string | null,
 ): Promise<Cart | null> {
   try {
     const response = await graphql<
-      {
-        updateStorefrontCartContext: { cart: Cart };
-      },
-      {
-        cartId: string;
-        input: {
-          selectedShippingOptionId?: string;
-          shippingSelections?: StorefrontShippingSelectionInput[];
-        };
-      }
+      { updateStorefrontCartContext: { cart: Cart } },
+      { cartId: string; input: CartContextUpdate }
     >({
       query: UPDATE_STOREFRONT_CART_SHIPPING_MUTATION,
-      variables: {
-        cartId,
-        input: {
-          ...(shippingOptionId ? { selectedShippingOptionId: shippingOptionId } : {}),
-          ...(shippingSelections && shippingSelections.length > 0
-            ? { shippingSelections }
-            : {}),
-        },
-      },
+      variables: { cartId, input },
       tenant: tenantSlug ?? undefined,
       token: token ?? undefined,
     });
@@ -352,9 +344,39 @@ export async function updateStorefrontCartShipping(
     assertCartResponse(response);
     return response.data?.updateStorefrontCartContext.cart ?? null;
   } catch (error) {
-    console.error("Failed to update storefront cart shipping option:", error);
+    console.error("Failed to update storefront cart delivery context:", error);
     return null;
   }
+}
+
+export function updateStorefrontCartShipping(
+  graphql: CartGraphqlExecutor,
+  cartId: string,
+  shippingOptionId: string | undefined,
+  shippingSelections?: StorefrontShippingSelectionInput[],
+  tenantSlug?: string | null,
+  token?: string | null,
+): Promise<Cart | null> {
+  return updateStorefrontCartContext(graphql, cartId, {
+    ...(shippingOptionId ? { selectedShippingOptionId: shippingOptionId } : {}),
+    ...(shippingSelections !== undefined ? { shippingSelections } : {}),
+  }, tenantSlug, token);
+}
+
+export async function updateStorefrontCartCountry(
+  graphql: CartGraphqlExecutor,
+  cartId: string,
+  rawCountry: string,
+  tenantSlug?: string | null,
+  token?: string | null,
+): Promise<Cart | null> {
+  const countryCode = normalizeDeliveryCountry(rawCountry);
+  if (!countryCode) return null;
+  // Resolve region by this country and retire both the legacy and grouped rates in one write.
+  const cart = await updateStorefrontCartContext(graphql, cartId, {
+    countryCode, regionId: null, selectedShippingOptionId: null, shippingSelections: [],
+  }, tenantSlug, token);
+  return cart?.countryCode === countryCode ? cart : null;
 }
 
 const COMPLETE_STOREFRONT_CHECKOUT_MUTATION = `

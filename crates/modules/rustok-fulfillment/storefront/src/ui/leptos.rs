@@ -48,6 +48,52 @@ pub fn FulfillmentShippingHandoffNotice(message: String) -> impl IntoView {
 }
 
 #[component]
+pub fn FulfillmentDeliveryCountry(
+    current_country: Option<String>,
+    busy: ReadSignal<bool>,
+    on_change_country: Callback<String>,
+) -> impl IntoView {
+    let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
+    let locale = locale.as_deref();
+    let t = |key, fallback| crate::i18n::t(locale, key, fallback);
+    let label = t("fulfillment-delivery-countryCode", "Delivery country (2-letter code)");
+    let action = t("fulfillment-delivery-countryApply", "Update delivery");
+    let hint = t("fulfillment-delivery-countryHint", "For example, US. Changing the country resets the selected shipping rates.");
+    let current_country = current_country.and_then(|value| crate::core::normalize_delivery_country(&value));
+    let confirmed = StoredValue::new(current_country.clone());
+    let (draft, set_draft) = signal(current_country.unwrap_or_default());
+    let requested = Signal::derive(move || {
+        crate::core::normalize_delivery_country(&draft.get())
+            .filter(|country| Some(country) != confirmed.get_value().as_ref())
+    });
+    view! {
+        <div class="mt-6 space-y-2 rounded-xl border border-border p-4">
+            <label for="checkout-delivery-country" class="block text-sm font-semibold">{label}</label>
+            <div class="flex flex-wrap items-center gap-2">
+                <input id="checkout-delivery-country" name="countryCode" autocomplete="country"
+                    maxlength="2" autocapitalize="characters" aria-describedby="checkout-delivery-country-hint"
+                    class="w-20 rounded-xl border border-input bg-background px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-ring"
+                    prop:value=move || draft.get()
+                    disabled=move || busy.get()
+                    on:input=move |event| set_draft.set(event_target_value(&event).to_ascii_uppercase())
+                />
+                <button type="button" class="rounded-lg border border-border px-3 py-2 text-sm font-medium hover:bg-accent disabled:opacity-50"
+                    disabled=move || busy.get() || requested.get().is_none()
+                    on:click=move |_| {
+                        if !busy.get_untracked() {
+                            if let Some(country) = requested.get_untracked() {
+                                on_change_country.run(country);
+                            }
+                        }
+                    }
+                >{action}</button>
+            </div>
+            <p id="checkout-delivery-country-hint" class="text-xs text-muted-foreground">{hint}</p>
+        </div>
+    }
+}
+
+#[component]
 pub fn FulfillmentShippingSelectionPanel(
     delivery_groups: Vec<StorefrontDeliveryGroup>,
     labels: ShippingSelectionLabels,

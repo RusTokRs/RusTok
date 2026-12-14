@@ -47,6 +47,39 @@ struct StorefrontShippingSelectionInput {
     selected_shipping_option_id: Option<Uuid>,
 }
 
+pub(super) async fn change_delivery_country(
+    cart_id: String,
+    country_code: String,
+    tenant: Option<String>,
+) -> Result<(), ShippingSelectionTransportError> {
+    let id = parse_required_uuid(&cart_id, "cart_id")?;
+    let variables = serde_json::json!({
+        "cartId": id,
+        "input": {
+            "countryCode": country_code.clone(),
+            "regionId": null,
+            "selectedShippingOptionId": null,
+            "shippingSelections": [],
+        },
+    });
+    let query = "mutation ChangeDeliveryCountry($cartId: UUID!, $input: UpdateStorefrontCartContextInput!) { updateStorefrontCartContext(cartId: $cartId, input: $input) { cart { id countryCode } } }";
+    let data: serde_json::Value = execute(
+        &graphql_url(),
+        GraphqlRequest::new(query, Some(variables)),
+        None,
+        tenant.or_else(configured_tenant_slug),
+        None,
+    ).await.map_err(|_| ShippingSelectionTransportError::Graphql("Delivery country is unconfirmed".into()))?;
+    let cart = &data["updateStorefrontCartContext"]["cart"];
+    if cart["id"].as_str().and_then(|raw| Uuid::parse_str(raw).ok()) == Some(id)
+        && cart["countryCode"].as_str() == Some(country_code.as_str())
+    {
+        Ok(())
+    } else {
+        Err(ShippingSelectionTransportError::Graphql("Delivery country is unconfirmed".into()))
+    }
+}
+
 pub(super) async fn select_shipping_option(
     request: SelectShippingOptionRequest,
 ) -> Result<(), ShippingSelectionTransportError> {

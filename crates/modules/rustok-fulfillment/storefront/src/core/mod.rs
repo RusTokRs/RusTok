@@ -63,6 +63,12 @@ impl SelectShippingOptionRequest {
     }
 }
 
+pub fn normalize_delivery_country(value: &str) -> Option<String> {
+    let value = value.trim();
+    (value.len() == 2 && value.bytes().all(|byte| byte.is_ascii_alphabetic()))
+        .then(|| value.to_ascii_uppercase())
+}
+
 pub fn delivery_group_key(group: &StorefrontDeliveryGroup) -> String {
     delivery_group_key_raw(&group.shipping_profile_slug, group.seller_id.as_deref())
 }

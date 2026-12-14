@@ -33,6 +33,7 @@ import {
   checkoutDeliveryGroupsAddressable,
   checkoutShippingSelections,
   confirmedCheckoutShippingOption,
+  normalizeDeliveryCountry,
 } from "../core";
 
 function hasPositiveAmount(value: string): boolean {
@@ -55,22 +56,22 @@ export function CheckoutView({
   const orderEnabled = useStorefrontModuleEnabled("order");
   const productEnabled = useStorefrontModuleEnabled("product");
   const paymentEnabled = useStorefrontModuleEnabled("payment");
-  const { enabled, cart, isLoading, isUpdating, actionError, openCart, checkoutIdentity, completeCheckout, selectShippingOption } = useCart();
+  const { enabled, cart, isLoading, isUpdating, actionError, openCart, checkoutIdentity, completeCheckout, selectShippingOption, changeDeliveryCountry } = useCart();
   const uncertain = !enabled || actionError === "auth" || actionError === "restore" || actionError === "unconfirmed";
   const cartReferenceMatches = checkoutCartReferenceMatches(expectedCartReference, cart?.id);
   const continueHref = productEnabled ? `/${encodeURIComponent(locale)}/products` : `/${encodeURIComponent(locale)}`;
 
-  const initialFormData = (): CustomerShippingAddress => ({
+  const initialFormData = (): Omit<CustomerShippingAddress, "countryCode"> => ({
     fullName: "",
     email: cart?.email || "",
     phone: "",
-    countryCode: cart?.countryCode || (isRu ? "RU" : "US"),
     city: "",
     streetAddress: "",
     postalCode: "",
     notes: "",
   });
   const [formData, setFormData] = useState(initialFormData);
+  const [countryDraft, setCountryDraft] = useState<string | null>(null);
   const [formIdentity, setFormIdentity] = useState(checkoutIdentity);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -84,6 +85,7 @@ export function CheckoutView({
   if (formIdentity !== checkoutIdentity) {
     setFormIdentity(checkoutIdentity);
     setFormData(initialFormData());
+    setCountryDraft(null);
     setUnconfirmedInput(null);
     setCompletedOrder(null);
     setErrorMessage(null);
@@ -92,19 +94,28 @@ export function CheckoutView({
   const deliveryGroups = cart?.deliveryGroups;
   const groupsAddressable = !!deliveryGroups && checkoutDeliveryGroupsAddressable(deliveryGroups);
   const shippingSelections = deliveryGroups ? checkoutShippingSelections(deliveryGroups) : null;
-  const countryMatches = !cart?.countryCode || formData.countryCode === cart.countryCode;
+  const countryInput = countryDraft ?? cart?.countryCode ?? "";
+  const countryCode = normalizeDeliveryCountry(countryInput);
+  const countryMatches = countryCode !== null
+    ? countryCode === cart?.countryCode
+    : !countryInput && !cart?.countryCode && deliveryGroups?.length === 0;
   const deliveryReady = countryMatches && !!deliveryGroups &&
     shippingSelections !== null && shippingSelections.length === deliveryGroups.length;
   const currencyCode = cart?.currencyCode ?? "";
-  const deliveryMessage = !countryMatches ? "Update the cart delivery country before checking out."
-    : deliveryGroups === undefined ? "Delivery options could not be confirmed."
-      : "Choose a confirmed shipping method for each delivery group.";
-  const deliveryMessageRu = !countryMatches ? "Укажите страну доставки в корзине перед оформлением."
-    : deliveryGroups === undefined ? "Не удалось подтвердить варианты доставки."
-      : "Выберите подтверждённый способ доставки для каждой группы.";
-  const deliveryError = deliveryGroups && !groupsAddressable
-    ? checkoutText("deliveryGroupsUnavailable")
-    : isRu ? deliveryMessageRu : deliveryMessage;
+  const deliveryError = !countryMatches ? checkoutText("deliveryCountryApplyHint")
+    : deliveryGroups && !groupsAddressable ? checkoutText("deliveryGroupsUnavailable")
+    : deliveryGroups === undefined
+      ? (isRu ? "Не удалось подтвердить варианты доставки." : "Delivery options could not be confirmed.")
+      : (isRu ? "Выберите подтверждённый способ доставки для каждой группы." : "Choose a confirmed shipping method for each delivery group.");
+
+  const applyCountry = async () => {
+    if (!countryCode || countryMatches || !cartReferenceMatches || uncertain || isLoading ||
+        isUpdating || submitting.current || unconfirmedInput) return;
+    setErrorMessage(null);
+    if (!(await changeDeliveryCountry(countryCode))) {
+      setErrorMessage(checkoutText("deliveryCountryUnconfirmed"));
+    }
+  };
 
   const handleInputChange = (
     e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>,
@@ -114,7 +125,8 @@ export function CheckoutView({
   };
 
   const handleShippingOptionChange = async (groupKey: string, optionId: string) => {
-    if (!cartReferenceMatches || uncertain || isLoading || isUpdating || !deliveryGroups || !countryMatches) return;
+    if (!cartReferenceMatches || uncertain || isLoading || isUpdating || !deliveryGroups || !countryMatches ||
+        submitting.current || unconfirmedInput) return;
     const selections = checkoutShippingSelections(deliveryGroups, { groupKey, optionId });
     if (!selections) return;
     // Full replacement: keep only currently available, confirmed selections in other groups.
@@ -200,7 +212,7 @@ export function CheckoutView({
           phone: formData.phone.trim(),
         },
         shippingAddress: {
-          countryCode: formData.countryCode,
+          countryCode: countryCode ?? undefined,
           city: formData.city.trim(),
           streetAddress: formData.streetAddress.trim(),
           postalCode: formData.postalCode.trim(),
@@ -211,7 +223,7 @@ export function CheckoutView({
       const input = unconfirmedInput ?? {
         cartId: cart.id,
         shippingSelections: shippingSelections?.length ? shippingSelections : undefined,
-        countryCode: formData.countryCode,
+        countryCode: countryCode ?? undefined,
         locale,
         createFulfillment: true,
         metadata: checkoutMetadata,
@@ -463,31 +475,30 @@ export function CheckoutView({
 
             <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
-                <label className="mb-1.5 block text-xs font-semibold text-foreground">
-                  {isRu ? "Страна" : "Country"}
+                <label htmlFor="checkout-delivery-country" className="mb-1.5 block text-xs font-semibold text-foreground">
+                  {checkoutText("deliveryCountryCode")}
                 </label>
-                <select
-                  name="countryCode"
-                  value={formData.countryCode}
-                  onChange={handleInputChange}
-                  className="w-full rounded-xl border border-input bg-background px-3.5 py-2.5 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
-                >
-                  <option value="RU">
-                    {isRu ? "Россия (RU)" : "Russian Federation (RU)"}
-                  </option>
-                  <option value="BY">
-                    {isRu ? "Беларусь (BY)" : "Belarus (BY)"}
-                  </option>
-                  <option value="KZ">
-                    {isRu ? "Казахстан (KZ)" : "Kazakhstan (KZ)"}
-                  </option>
-                  <option value="US">
-                    {isRu ? "США (US)" : "United States (US)"}
-                  </option>
-                  <option value="DE">
-                    {isRu ? "Германия (DE)" : "Germany (DE)"}
-                  </option>
-                </select>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    id="checkout-delivery-country"
+                    name="countryCode"
+                    autoComplete="country"
+                    autoCapitalize="characters"
+                    maxLength={2}
+                    value={countryInput}
+                    onChange={(event) => setCountryDraft(event.target.value)}
+                    aria-describedby="checkout-delivery-country-hint"
+                    className="min-w-16 w-20 rounded-xl border border-input bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+                  />
+                  <button type="button" onClick={() => void applyCountry()}
+                    disabled={!countryCode || countryMatches || isUpdating}
+                    className="rounded-lg border border-border px-3 py-2 text-sm font-medium hover:bg-accent disabled:opacity-50">
+                    {checkoutText("deliveryCountryApply")}
+                  </button>
+                </div>
+                <p id="checkout-delivery-country-hint" className="mt-1 text-xs text-muted-foreground">
+                  {checkoutText("deliveryCountryApplyHint")}
+                </p>
               </div>
 
               <div>

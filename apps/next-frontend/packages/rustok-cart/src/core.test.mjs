@@ -22,6 +22,7 @@ const cartCore = loadTypeScriptCore(
     "cartReferenceFromSearch",
     "checkoutCartReferenceMatches",
     "checkoutCartHref",
+    "normalizeDeliveryCountry",
     "checkoutDeliveryGroupKey",
     "checkoutShippingSelections",
     "adoptBuyerCart",
@@ -46,6 +47,13 @@ test("checkout navigation binds the active owner reference, not foreign or malfo
   assert.equal(cartCore.checkoutCartReferenceMatches([id(1), id(1)], id(1)), false);
   assert.equal(cartCore.checkoutCartReferenceMatches(id(1), undefined), false);
   assert.equal(cartCore.checkoutCartReferenceMatches("invalid", id(1)), false);
+});
+
+test("the country edit accepts only a normalized two-letter code", () => {
+  assert.equal(cartCore.normalizeDeliveryCountry(" us "), "US");
+  for (const invalid of ["", "USA", "R1", "ß", "🇷🇺", "U S"]) {
+    assert.equal(cartCore.normalizeDeliveryCountry(invalid), null);
+  }
 });
 
 test("shipping is selected by exact profile and seller and stale rates are not resubmitted", () => {

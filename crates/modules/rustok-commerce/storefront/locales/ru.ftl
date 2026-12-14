@@ -88,3 +88,5 @@ commerce-checkout-ownerShipping = Доставка
 commerce-checkout-ownerTotal = Итого
 commerce-checkout-ownerDeliveryRequired = Выберите подтверждённый способ доставки для каждой группы.
 commerce-checkout-unconfirmed = Результат оформления не подтверждён. Проверьте заказы или повторите ту же отправку.
+
+commerce-checkout-deliveryCountryUnconfirmed = Новая страна доставки не подтверждена. Проверьте корзину, прежде чем повторять действие.
