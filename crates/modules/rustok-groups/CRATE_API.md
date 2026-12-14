@@ -21,7 +21,7 @@
   - `GroupApplicationService` & `GroupApplicationPolicyHistoryService`: Application submission, policy CAS, and review workflows.
   - `GroupGovernanceService`: Local role management and ownership transfers.
 - **Provider & Capability Contracts**:
-  - `GroupCapabilityDescriptor`: Declares supported ports, access fallback (`deny`), and protocol version.
+  - `GroupCapabilityDescriptor`: Declares supported ports, access fallback (`deny`), and the `groups.access` contract ID.
   - Registers `GroupsModerationSubjectAdapterFactory` for moderation subsystem integration.
   - Registers `GroupsNotificationSourceProviderFactory` for notification dispatch.
 
