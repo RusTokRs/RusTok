@@ -118,6 +118,17 @@ impl RustPatternVisitor<'_> {
         );
     }
 
+    fn report_blocking_task_cancellation(&mut self, line: usize) {
+        self.add(
+            line,
+            RUST_BLOCKING_TASK_CANCELLATION,
+            "Blocking Task Cancellation Boundary",
+            Severity::High,
+            "A qualified Tokio spawn_blocking handle is immediately aborted or passed by value into a timeout. Once the closure has started, cancelling the handle or timing out its waiter does not stop the closure.",
+            "Preserve ownership and observation of task completion, use cooperative cancellation when supported, and reconcile any side effects. Do not treat timeout as proof the blocking work stopped.",
+        );
+    }
+
     fn report_redundant_refcell(&mut self, line: usize) {
         self.add(
             line,
@@ -457,6 +468,40 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         if is_test_item(&item.attrs) {
             return;
         }
+        if let Some((None, path, _)) = &item.trait_
+            && path_matches(path, &["Drop", "std::ops::Drop", "core::ops::Drop"])
+        {
+            for member in &item.items {
+                let syn::ImplItem::Fn(method) = member else {
+                    continue;
+                };
+                if method.sig.ident != "drop" || is_test_item(&method.attrs) {
+                    continue;
+                }
+                let mut risks = DropRisks::default();
+                risks.visit_block(&method.block);
+                for line in risks.blocking {
+                    self.add(
+                        line,
+                        RUST_DROP_BLOCKING,
+                        "Blocking Operation in Destructor",
+                        Severity::High,
+                        "A destructor directly calls a qualified blocking operation. This can stall shutdown or an executor worker; the actual blocking duration is unknown.",
+                        "Move fallible or blocking work into an explicit close or shutdown operation. Keep Drop a short best-effort fallback.",
+                    );
+                }
+                for line in risks.panicking {
+                    self.add(
+                        line,
+                        RUST_DROP_PANIC,
+                        "Explicit Panic in Destructor",
+                        Severity::High,
+                        "A destructor contains an explicit panic or assertion macro, or a qualified panic_any call. A panic during an existing unwind can abort the process.",
+                        "Return failures from explicit cleanup and keep destructor cleanup non-panicking. Preserve invariant checks through a suitable non-panicking failure path.",
+                    );
+                }
+            }
+        }
         visit::visit_item_impl(self, item);
     }
 
@@ -774,6 +819,35 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     fn visit_expr_method_call(&mut self, item: &'ast ExprMethodCall) {
         let method = item.method.to_string();
         self.check_boolean_arguments(&item.args);
+        if method == "abort" && item.args.is_empty() && item.turbofish.is_none()
+            && is_blocking_spawn(&item.receiver)
+        {
+            self.report_blocking_task_cancellation(item.span().start().line);
+        }
+        if method == "ok" && item.args.is_empty() && item.turbofish.is_none()
+            && qualified_fallible_io(&item.receiver)
+        {
+            self.add(
+                item.span().start().line,
+                RUST_IO_ERROR_DISCARDED,
+                "I/O Error Converted Directly to Option",
+                Severity::Medium,
+                "A qualified standard filesystem operation is immediately converted to Option with ok(). Distinct I/O failures become indistinguishable from absence.",
+                "Preserve the Result or handle the expected error kind explicitly, propagating other failures. Keep intentional best-effort reads only under an explicit owner contract.",
+            );
+        }
+        if method == "unwrap_or" && item.args.len() == 1 && item.turbofish.is_none()
+            && item.args.first().is_some_and(eager_allocating_fallback)
+        {
+            self.add(
+                item.span().start().line,
+                RUST_EAGER_FALLBACK_ALLOCATION,
+                "Eager Allocating Fallback",
+                Severity::Medium,
+                "An unwrap_or call receives a visible allocating fallback expression. Rust evaluates this argument even if the original value is present or successful.",
+                "Consider unwrap_or_else with the appropriate Option or Result closure when allocation is required only on fallback. Preserve evaluation order, side effects and destructor timing.",
+            );
+        }
         if method == "unwrap_or_else" && item.args.len() == 1
             && item.args.first().is_some_and(direct_poison_extractor)
             && single_argument_call(&item.receiver, &["std::sync::Mutex::lock", "std::sync::RwLock::read", "std::sync::RwLock::write"])
@@ -948,6 +1022,12 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         }
         if let Expr::Path(function) = item.func.as_ref() {
             let path = &function.path;
+            if function.qself.is_none() && item.args.len() == 2
+                && path_matches(path, &["tokio::time::timeout", "tokio::time::timeout_at"])
+                && item.args.iter().nth(1).is_some_and(is_blocking_spawn)
+            {
+                self.report_blocking_task_cancellation(item.span().start().line);
+            }
             if function.qself.is_none() && item.args.is_empty()
                 && path_matches(path, &[
                     "tokio::sync::mpsc::unbounded_channel",
@@ -1334,6 +1414,111 @@ fn identity_primitive_from<'a>(path: &Path, expression: &'a Expr) -> Option<&'a 
     let std = format!("std::primitive::{primitive}::from");
     let core = format!("core::primitive::{primitive}::from");
     path_matches(path, &[bare.as_str(), std.as_str(), core.as_str()]).then_some(primitive)
+}
+
+#[derive(Default)]
+struct DropRisks {
+    blocking: Vec<usize>,
+    panicking: Vec<usize>,
+}
+
+impl<'ast> Visit<'ast> for DropRisks {
+    // A nested item, closure or future is not necessarily executed by Drop.
+    fn visit_item(&mut self, _: &'ast syn::Item) {}
+    fn visit_expr_closure(&mut self, _: &'ast syn::ExprClosure) {}
+    fn visit_expr_async(&mut self, _: &'ast syn::ExprAsync) {}
+
+    fn visit_local(&mut self, local: &'ast syn::Local) {
+        if !is_test_item(&local.attrs) {
+            visit::visit_local(self, local);
+        }
+    }
+
+    fn visit_expr_call(&mut self, call: &'ast ExprCall) {
+        if !is_test_item(&call.attrs)
+            && let Expr::Path(function) = call.func.as_ref()
+            && function.qself.is_none()
+        {
+            let path = &function.path;
+            if is_executor_block_on(path) || blocking_filesystem_path(path)
+                || path_matches(path, &[
+                    "std::thread::sleep", "std::thread::park", "std::thread::park_timeout",
+                    "std::thread::JoinHandle::join",
+                    "std::sync::Mutex::lock", "std::sync::RwLock::read", "std::sync::RwLock::write",
+                ])
+            {
+                self.blocking.push(call.span().start().line);
+            }
+            if path_matches(path, &["std::panic::panic_any"]) {
+                self.panicking.push(call.span().start().line);
+            }
+        }
+        if !is_test_item(&call.attrs) {
+            visit::visit_expr_call(self, call);
+        }
+    }
+
+    fn visit_macro(&mut self, item: &'ast syn::Macro) {
+        if let Some(last) = item.path.segments.last()
+            && (item.path.segments.len() == 1
+                || path_matches(&item.path, &[
+                    "std::panic", "core::panic", "std::assert", "core::assert",
+                    "std::assert_eq", "core::assert_eq", "std::assert_ne", "core::assert_ne",
+                    "std::debug_assert", "core::debug_assert",
+                    "std::debug_assert_eq", "core::debug_assert_eq",
+                    "std::debug_assert_ne", "core::debug_assert_ne",
+                    "std::todo", "core::todo", "std::unimplemented", "core::unimplemented",
+                    "std::unreachable", "core::unreachable",
+                ]))
+            && super::panic_macro(&last.ident.to_string()).is_some()
+        {
+            self.panicking.push(item.span().start().line);
+        }
+    }
+
+    fn visit_expr_macro(&mut self, item: &'ast syn::ExprMacro) {
+        if !is_test_item(&item.attrs) {
+            visit::visit_expr_macro(self, item);
+        }
+    }
+
+    fn visit_stmt_macro(&mut self, item: &'ast syn::StmtMacro) {
+        if !is_test_item(&item.attrs) {
+            visit::visit_stmt_macro(self, item);
+        }
+    }
+}
+
+fn blocking_filesystem_path(path: &Path) -> bool {
+    path_matches(path, &[
+        "std::fs::read", "std::fs::read_to_string", "std::fs::write",
+        "std::fs::File::open", "std::fs::File::create", "std::fs::File::sync_all",
+        "std::fs::File::sync_data", "std::fs::metadata", "std::fs::symlink_metadata",
+        "std::fs::read_dir", "std::fs::remove_file", "std::fs::remove_dir",
+        "std::fs::remove_dir_all", "std::fs::create_dir", "std::fs::create_dir_all",
+        "std::fs::copy", "std::fs::rename", "std::fs::canonicalize",
+    ])
+}
+
+fn qualified_fallible_io(expression: &Expr) -> bool {
+    matches!(strip_parens(expression), Expr::Call(call)
+        if matches!(call.func.as_ref(), Expr::Path(function)
+            if function.qself.is_none() && blocking_filesystem_path(&function.path)))
+}
+
+fn is_blocking_spawn(expression: &Expr) -> bool {
+    single_argument_call(expression, &["tokio::task::spawn_blocking"])
+        || matches!(strip_parens(expression), Expr::Call(call)
+            if call.args.len() == 2
+                && matches!(call.func.as_ref(), Expr::Path(function)
+                    if function.qself.is_none() && path_matches(&function.path, &["tokio::runtime::Handle::spawn_blocking"])))
+}
+
+fn eager_allocating_fallback(expression: &Expr) -> bool {
+    fresh_buffer(expression).is_some()
+        || matches!(strip_parens(expression), Expr::Macro(mac)
+            if path_matches(&mac.mac.path, &["format", "std::format", "alloc::format"])
+                && !mac.mac.tokens.is_empty())
 }
 
 fn direct_poison_extractor(expression: &Expr) -> bool {

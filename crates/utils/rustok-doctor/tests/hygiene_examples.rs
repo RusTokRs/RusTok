@@ -2187,3 +2187,76 @@ fn synchronous() { while pending() { std::hint::spin_loop(); } }
         assert_eq!(actual, expected_lines, "{rule}");
     }
 }
+
+#[test]
+fn ast_rust_engineering_reviews_drop_cancellation_and_fallbacks() {
+    let source = r#"
+impl std::ops::Drop for Resource {
+    fn drop(&mut self) {
+        std::thread::sleep(duration);
+        std::fs::write(path, data);
+        futures::executor::block_on(close());
+        assert!(ready);
+        std::panic::panic_any(error);
+        let delayed = || { std::thread::sleep(duration); panic!("later"); };
+        fn nested() { std::thread::sleep(duration); panic!("later"); }
+        let future = async { std::thread::sleep(duration); };
+        custom::sleep(duration);
+        custom::panic!("custom");
+        #[cfg(test)]
+        std::thread::sleep(test_duration);
+        #[cfg(test)]
+        panic!("test only");
+    }
+}
+impl custom::Drop for Other {
+    fn drop(&mut self) { std::thread::sleep(duration); panic!("custom trait"); }
+}
+fn normal() { std::thread::sleep(duration); panic!("not a destructor"); }
+#[cfg(test)]
+impl Drop for Fixture {
+    fn drop(&mut self) { std::thread::sleep(duration); panic!("fixture"); }
+}
+async fn jobs() {
+    tokio::time::timeout(duration, tokio::task::spawn_blocking(work)).await;
+    tokio::task::spawn_blocking(work).abort();
+    tokio::time::timeout_at(deadline, tokio::runtime::Handle::spawn_blocking(&handle, work)).await;
+    let mut handle = tokio::task::spawn_blocking(work);
+    tokio::time::timeout(duration, &mut handle).await;
+    tokio::time::timeout(duration, tokio::spawn(future)).await;
+    custom::timeout(duration, tokio::task::spawn_blocking(work)).await;
+}
+fn fallbacks() {
+    let absent = std::fs::read_to_string(path).ok();
+    let ignored = std::fs::File::open(path).ok();
+    let kept = std::fs::read_to_string(path)?;
+    let custom = custom::fs::read(path).ok();
+    let eager = option.unwrap_or(Vec::with_capacity(64));
+    let eager_text = result.unwrap_or(format!("fallback {value}"));
+    let lazy = option.unwrap_or_else(|| Vec::with_capacity(64));
+    let cheap = option.unwrap_or(Vec::with_capacity(0));
+    let ordinary = option.unwrap_or(0);
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/lifecycle.rs"), source);
+    for (rule, expected) in [
+        ("P-RUST-DROP-BLOCKING", &["std::thread::sleep(duration);", "std::fs::write(path, data);", "futures::executor::block_on(close());"][..]),
+        ("P-RUST-DROP-PANIC", &["assert!(ready);", "std::panic::panic_any(error);"][..]),
+        ("P-RUST-BLOCKING-TASK-CANCELLATION", &["tokio::time::timeout(duration, tokio::task::spawn_blocking", "tokio::task::spawn_blocking(work).abort()", "tokio::time::timeout_at(deadline, tokio::runtime::Handle::spawn_blocking"][..]),
+        ("P-RUST-IO-ERROR-DISCARDED", &["let absent =", "let ignored ="][..]),
+        ("P-RUST-EAGER-FALLBACK-ALLOCATION", &["let eager =", "let eager_text ="][..]),
+    ] {
+        let expected_lines: Vec<_> = source.lines().enumerate()
+            .filter(|(_, line)| expected.iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+            .map(|(index, _)| index + 1)
+            .collect();
+        let mut actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+            .map(|finding| {
+                assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+                assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+                finding.line
+            }).collect();
+        actual.sort_unstable();
+        assert_eq!(actual, expected_lines, "{rule}");
+    }
+}

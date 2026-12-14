@@ -4566,7 +4566,7 @@ References: [Rust Reference — function unwinding](https://doc.rust-lang.org/re
 - **Category:** Task lifecycle. **Logic dimensions:** cancellation, side-effect completeness, and ownership.
 - **Failure:** once a spawn_blocking closure has started, aborting its JoinHandle does not stop the closure. A timeout around the handle can stop waiting while the blocking operation continues and commits external side effects.
 - **Canonical remediation:** use cooperative cancellation inside the closure, make the side effect idempotent or explicitly owned, and supervise completion during shutdown. Do not report an operation as cancelled merely because its waiter timed out.
-- **Doctor detection:** not implemented. A reliable detector needs data-flow tracking from spawn_blocking through handle storage, timeout/abort, and result ownership; a text match would be too noisy.
+- **Doctor detection:** a heuristic AST review candidate recognizes immediate abort() of a qualified Tokio spawn_blocking handle or passing that handle by value directly to qualified timeout/timeout_at. Stored handles, borrowed handles, closure cooperation and side-effect ownership require data-flow and owner review.
 - **Regression:** delay a started blocking closure, time out its waiter, and verify the owner still observes or reconciles the eventual side effect.
 
 Reference: [Tokio spawn_blocking](https://docs.rs/tokio/latest/tokio/task/fn.spawn_blocking.html).
@@ -4641,12 +4641,29 @@ Reference: [Serde field attributes](https://serde.rs/field-attrs.html).
 - **Category:** Resource lifecycle. **Logic dimensions:** lifecycle and failure-path completeness.
 - **Failure:** Drop cannot be async. Blocking I/O, thread::sleep, JoinHandle::join, block_on, or indefinite lock waits in a destructor can stall an executor or shutdown path. Panicking in Drop during an existing unwind can abort the process.
 - **Canonical remediation:** provide explicit close/shutdown methods that return a result and can be awaited. Keep Drop as a short, best-effort, non-blocking fallback that does not panic.
-- **Doctor detection:** not implemented. A safe detector must distinguish genuinely blocking calls from bounded, non-blocking cleanup and account for platform-specific behavior.
+- **Doctor detection:** a heuristic AST review candidate recognizes qualified standard blocking filesystem, sleep, park, join and lock calls, and qualified executor block_on, in conventional Drop::drop bodies. Nested closures, async blocks and items are excluded. Actual duration and method receiver types are unresolved. Explicit panic sites are tracked separately by P-RUST-DROP-PANIC.
 - **Regression:** verify explicit shutdown waits and reports failures, while dropping an unclosed value does not block an executor thread or panic.
 
 Reference: [Rust API Guidelines — destructors](https://rust-lang.github.io/api-guidelines/dependability.html#c-dtor-block-c-dtor-fail).
 
 
+
+### P-RUST-DROP-PANIC — Keep destructors free of explicit panic paths
+
+- **Category:** Resource lifecycle. **Failure:** panicking in Drop can abort the process if another panic is already unwinding.
+- **Canonical review:** report fallible cleanup through an explicit owner operation and avoid panicking in destructor fallback paths. Verify invariants and failure handling rather than suppressing diagnostics blindly.
+- **Evidence:** [Rust destructor documentation](https://doc.rust-lang.org/std/ops/trait.Drop.html).
+
+### P-RUST-IO-ERROR-DISCARDED — Preserve filesystem error classification
+
+- **Category:** Error semantics. **Failure:** converting an I/O Result directly with ok() erases permission, corruption, missing-file and other error distinctions.
+- **Canonical review:** distinguish expected absence from other errors, or document the intentional best-effort boundary. Propagate required failures.
+
+### P-RUST-EAGER-FALLBACK-ALLOCATION — Avoid eagerly allocating an unused fallback
+
+- **Category:** Allocation and evaluation. **Failure:** unwrap_or evaluates its argument before selecting the present or fallback value. A formatted or preallocated buffer may be discarded unused.
+- **Canonical review:** use the appropriate lazy unwrap_or_else closure when it preserves evaluation semantics. Keep eager expressions when their side effects or ordering are intentional.
+- **Evidence:** [Rust Option unwrap_or](https://doc.rust-lang.org/std/option/enum.Option.html#method.unwrap_or).
 
 ### Curated Rust engineering anti-pattern inventory
 
@@ -5066,6 +5083,12 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-RETRY-WITHOUT-BOUND: detects a loop with a sole two-arm match, Ok(_) breaking and Err(_) continuing without guards. Does not resolve operation-internal timing, cancellation or bounds.
 - P-RUST-RUNTIME-CREATION-IN-LOOP: detects qualified Tokio Runtime::new calls in repeated loop regions.
 - P-RUST-THREAD-SPAWN-IN-LOOP: detects qualified std::thread::spawn calls in repeated loop regions. No thread count or lifecycle proof is implied.
+
+- P-RUST-DROP-BLOCKING: detects qualified blocking calls in conventional Drop implementations; no receiver type, blocking duration or helper-call graph is resolved.
+- P-RUST-DROP-PANIC: detects explicit standard-spelling panic, assertion, unreachable, todo, unimplemented and qualified panic_any sites in Drop bodies; skips deferred closures, async blocks and nested items. Unwrap/expect are separately reviewed by P-ZERO-PANIC-PROD.
+- P-RUST-BLOCKING-TASK-CANCELLATION: detects direct qualified spawn_blocking handles immediately aborted or passed by value to qualified Tokio timeout/timeout_at. It does not prove task execution began or that cancellation ownership was lost.
+- P-RUST-IO-ERROR-DISCARDED: detects direct ok() conversion on qualified standard filesystem calls. It does not prove an error is required to propagate at that boundary.
+- P-RUST-EAGER-FALLBACK-ALLOCATION: detects direct format! or positive-literal-capacity Vec/String constructors as unwrap_or arguments. It does not measure actual allocations or decide whether eager side effects are intentional.
 
 General async mutex guard lifetimes, generic abstraction cost, Deref intent,
 Default domain invariants, dynamic dispatch hotness, CPU-bound workload cost,

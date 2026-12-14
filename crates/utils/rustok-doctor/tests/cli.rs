@@ -79,6 +79,15 @@ fn coverage_reports_the_repository_catalog_and_detects_missing_documentation() {
     ] {
         assert_eq!(report["patterns"][rule], "source", "{rule}");
     }
+    for rule in [
+        "P-RUST-DROP-BLOCKING",
+        "P-RUST-DROP-PANIC",
+        "P-RUST-BLOCKING-TASK-CANCELLATION",
+        "P-RUST-IO-ERROR-DISCARDED",
+        "P-RUST-EAGER-FALLBACK-ALLOCATION",
+    ] {
+        assert_eq!(report["patterns"][rule], "source", "{rule}");
+    }
     assert_eq!(report["patterns"]["P-RUST-LOCK-CONTENTION"], "owner_review");
     for rule in [
         "P-RUST-LARGE-STACK-ALLOCATION",
