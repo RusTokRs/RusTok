@@ -5,6 +5,7 @@
 //! Exposes order checkout result presentation, order history views, and checkout
 //! completion handoff action components.
 
+pub mod checkout_details;
 pub mod core;
 mod i18n;
 pub mod model;
@@ -15,7 +16,10 @@ pub use model::{
     StorefrontCustomerAddress, StorefrontOrder, StorefrontOrderAdjustment, StorefrontOrderLineItem,
     StorefrontOrdersResponse,
 };
-pub use ui::{OrderCheckoutCompleteButton, OrderCheckoutReceipt, OrderCheckoutResultCard, OrderView, OrdersHistoryView};
+pub use ui::{
+    OrderCheckoutCompleteButton, OrderCheckoutDetailsFields, OrderCheckoutReceipt,
+    OrderCheckoutResultCard, OrderView, OrdersHistoryView,
+};
 
 #[cfg(test)]
 mod contract_tests;

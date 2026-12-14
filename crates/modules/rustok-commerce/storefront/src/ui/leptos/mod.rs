@@ -6,8 +6,9 @@ use rustok_fulfillment_storefront::core::{
     confirmed_shipping_option, delivery_groups_addressable,
 };
 use rustok_fulfillment_storefront::{FulfillmentDeliveryCountry, FulfillmentShippingSelectionPanel};
+use rustok_order_storefront::checkout_details::CheckoutDetailsDraft;
 use rustok_order_storefront::transport::CompleteCheckoutRequest;
-use rustok_order_storefront::{OrderCheckoutCompleteButton, OrderCheckoutReceipt};
+use rustok_order_storefront::{OrderCheckoutCompleteButton, OrderCheckoutDetailsFields, OrderCheckoutReceipt};
 use rustok_payment_storefront::transport::PaymentCollectionCreateRequest;
 use rustok_payment_storefront::{
     PaymentCheckoutReceiptStatus, PaymentCheckoutStatusCard, PaymentCollectionActionButton,
@@ -44,7 +45,9 @@ pub fn CommerceView() -> impl IntoView {
     let (completion, set_completion) = signal(Option::<StorefrontCheckoutCompletion>::None);
     // The Order button can remount when Commerce refreshes its read-side workspace.
     // Keep the submitted Order request, including its key, at the route owner.
-    let checkout_attempt = StoredValue::new(Option::<CompleteCheckoutRequest>::None);
+    let checkout_attempt = RwSignal::new(None::<CompleteCheckoutRequest>);
+    let checkout_draft = RwSignal::new(CheckoutDetailsDraft::default());
+    let checkout_retry = Signal::derive(move || checkout_attempt.get().is_some());
 
     let resource = Resource::new_blocking(
         move || {
@@ -65,7 +68,7 @@ pub fn CommerceView() -> impl IntoView {
     let on_create_payment_collection = {
         let action_error_label = action_error_label.clone();
         Callback::new(move |request: PaymentCollectionCreateRequest| {
-            if !payment_enabled || action_busy.get_untracked() {
+            if !payment_enabled || action_busy.get_untracked() || checkout_attempt.get_untracked().is_some() {
                 return;
             }
             let action_error_label = action_error_label.clone();
@@ -92,7 +95,7 @@ pub fn CommerceView() -> impl IntoView {
                 crate::model::StorefrontCheckoutCart,
                 FulfillmentSelectShippingOptionRequest,
             )| {
-                if action_busy.get_untracked() || checkout_attempt.get_value().is_some() {
+                if action_busy.get_untracked() || checkout_attempt.get_untracked().is_some() {
                     return;
                 }
                 let action_error_label = action_error_label.clone();
@@ -137,7 +140,7 @@ pub fn CommerceView() -> impl IntoView {
             if action_busy.get_untracked() || completion.get_untracked().is_some() {
                 return;
             }
-            if checkout_attempt.get_value().is_some() {
+            if checkout_attempt.get_untracked().is_some() {
                 set_action_error.set(Some(pending_order.clone()));
                 return;
             }
@@ -169,13 +172,14 @@ pub fn CommerceView() -> impl IntoView {
             if action_busy.get_untracked() || completion.get_untracked().is_some() {
                 return;
             }
-            let request = match checkout_attempt.get_value() {
+            let request = match checkout_attempt.get_untracked() {
                 Some(previous) if previous.cart_id == request.cart_id => previous,
                 Some(_) => return,
-                None => {
-                    checkout_attempt.set_value(Some(request.clone()));
+                None if request.details.is_some() => {
+                    checkout_attempt.set(Some(request.clone()));
                     request
                 }
+                None => return,
             };
             let unconfirmed = unconfirmed.clone();
             set_action_busy.set(true);
@@ -239,6 +243,8 @@ pub fn CommerceView() -> impl IntoView {
                                             <CommerceShowcase
                                                 data
                                                 busy=action_busy
+                                                checkout_draft
+                                                checkout_retry
                                                 on_create_payment_collection
                                                 on_select_shipping_option
                                                 on_change_delivery_country
@@ -261,6 +267,8 @@ pub fn CommerceView() -> impl IntoView {
 fn CommerceShowcase(
     data: StorefrontCommerceData,
     busy: ReadSignal<bool>,
+    checkout_draft: RwSignal<CheckoutDetailsDraft>,
+    checkout_retry: Signal<bool>,
     on_create_payment_collection: Callback<PaymentCollectionCreateRequest>,
     on_select_shipping_option: Callback<(
         crate::model::StorefrontCheckoutCart,
@@ -278,6 +286,8 @@ fn CommerceShowcase(
                     tenant_slug=data.tenant_slug
                     checkout=data.checkout
                     busy
+                    checkout_draft
+                    checkout_retry
                     on_create_payment_collection
                     on_select_shipping_option
                     on_change_delivery_country
@@ -326,6 +336,8 @@ fn CheckoutWorkspace(
     tenant_slug: Option<String>,
     checkout: Option<StorefrontCheckoutWorkspace>,
     busy: ReadSignal<bool>,
+    checkout_draft: RwSignal<CheckoutDetailsDraft>,
+    checkout_retry: Signal<bool>,
     on_create_payment_collection: Callback<PaymentCollectionCreateRequest>,
     on_select_shipping_option: Callback<(
         crate::model::StorefrontCheckoutCart,
@@ -364,6 +376,12 @@ fn CheckoutWorkspace(
                     let delivery_ready = delivery_groups_addressable(&delivery_groups)
                         && delivery_groups.iter().all(|group| confirmed_shipping_option(group).is_some());
                     let checkout_ready = cart.status == "active" && cart.line_item_count > 0 && delivery_ready;
+                    let requires_shipping = !delivery_groups.is_empty();
+                    let country = cart.country_code.clone();
+                    let checkout_details = Signal::derive(move || {
+                        checkout_draft.with(|draft| draft.prepare(country.as_deref(), requires_shipping))
+                    });
+                    let checkout_locked = Signal::derive(move || busy.get() || checkout_retry.get());
                     let shipping = if delivery_ready {
                         format!("{} {}", cart.shipping_total, cart.currency_code)
                     } else {
@@ -410,6 +428,9 @@ fn CheckoutWorkspace(
                                 Callback::new(move |request| on_select_shipping_option.run((cart.clone(), request)))
                             }
                         />
+                        {(cart.status == "active" && cart.line_item_count > 0).then(|| view! {
+                            <OrderCheckoutDetailsFields draft=checkout_draft requires_shipping disabled=checkout_locked />
+                        })}
                         <dl class="mt-6 space-y-2 rounded-xl border border-border bg-card p-4 text-sm tabular-nums">
                             <div class="flex justify-between gap-3">
                                 <dt>{t(locale.as_deref(), "commerce-checkout-ownerSubtotal", "Subtotal")}</dt>
@@ -452,6 +473,8 @@ fn CheckoutWorkspace(
                                     cart_id=cart.id.clone()
                                     busy
                                     labels=core::build_order_checkout_action_labels(locale.as_deref())
+                                    details=checkout_details
+                                    retry=checkout_retry
                                     on_complete_checkout
                                 />
                             })}

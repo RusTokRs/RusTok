@@ -2,6 +2,7 @@ use leptos::prelude::*;
 use rustok_auth_ui::{model::ClientAuthScope, ui::leptos::AuthContext};
 use rustok_ui_core::{UiEnabledModules, UiRouteContext, encode_ui_query_pairs};
 
+use crate::checkout_details::{CheckoutDetails, CheckoutDetailsDraft};
 use crate::core::{
     OrderCheckoutActionLabels, OrderCheckoutResultData, OrderCheckoutResultLabels,
     build_order_checkout_result_view_model_with_locale, observed_order_events,
@@ -754,26 +755,119 @@ pub fn OrderCheckoutReceipt(
 }
 
 #[component]
+fn CheckoutDetailInput(
+    id: &'static str,
+    label: String,
+    input_type: &'static str,
+    autocomplete: &'static str,
+    max_length: u16,
+    required: bool,
+    disabled: Signal<bool>,
+    value: Signal<String>,
+    on_input: Callback<String>,
+) -> impl IntoView {
+    view! {
+        <label for=id class="space-y-1 text-sm">
+            <span class="block font-medium text-foreground">
+                {label}
+                {required.then(|| view! { <span aria-hidden="true" class="ms-1 text-destructive">"*"</span> })}
+            </span>
+            <input
+                id=id
+                type=input_type
+                autocomplete=autocomplete
+                maxlength=max_length
+                required=required
+                disabled=move || disabled.get()
+                prop:value=move || value.get()
+                on:input=move |event| on_input.run(event_target_value(&event))
+                class="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm focus-visible:outline-2 focus-visible:outline-ring"
+            />
+        </label>
+    }
+}
+
+#[component]
+pub fn OrderCheckoutDetailsFields(
+    draft: RwSignal<CheckoutDetailsDraft>,
+    requires_shipping: bool,
+    disabled: Signal<bool>,
+) -> impl IntoView {
+    let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
+    let label = |key, fallback| t(locale.as_deref(), key, fallback);
+    macro_rules! detail_input {
+        ($field:ident, $id:literal, $key:literal, $fallback:literal, $kind:literal, $complete:literal, $max:literal, $required:literal) => {
+            view! {
+                <CheckoutDetailInput
+                    id=$id label=label($key, $fallback) input_type=$kind autocomplete=$complete
+                    max_length=$max required=$required disabled
+                    value=Signal::derive(move || draft.with(|draft| draft.$field.clone()))
+                    on_input=Callback::new(move |value| draft.update(|draft| draft.$field = value))
+                />
+            }
+        };
+    }
+    view! {
+        <section class="mt-6 space-y-4 rounded-xl border border-border bg-card p-4 sm:p-5">
+            <h4 class="font-semibold text-foreground">{label("order-checkout-contact", "Contact details")}</h4>
+            <div class="grid gap-3 sm:grid-cols-2">
+                {detail_input!(full_name, "order-buyer-name", "order-checkout-name", "Full name", "text", "name", 120, true)}
+                {detail_input!(email, "order-buyer-email", "order-checkout-email", "Email", "email", "email", 254, true)}
+                {detail_input!(phone, "order-buyer-phone", "order-checkout-phone", "Phone number", "tel", "tel", 64, true)}
+            </div>
+            {requires_shipping.then(|| view! {
+                <div class="space-y-3 border-t border-border pt-4">
+                    <h4 class="font-semibold text-foreground">{label("order-checkout-address", "Delivery address")}</h4>
+                    <div class="grid gap-3 sm:grid-cols-2">
+                        {detail_input!(city, "order-buyer-city", "order-checkout-city", "City", "text", "address-level2", 100, true)}
+                        {detail_input!(street_address, "order-buyer-street", "order-checkout-street", "Street address and apartment", "text", "street-address", 200, true)}
+                        {detail_input!(postal_code, "order-buyer-postal", "order-checkout-postal", "Postal code", "text", "postal-code", 24, false)}
+                        {detail_input!(notes, "order-buyer-notes", "order-checkout-notes", "Order notes", "text", "off", 500, false)}
+                    </div>
+                </div>
+            })}
+        </section>
+    }
+}
+
+#[component]
 pub fn OrderCheckoutCompleteButton(
     cart_id: String,
     busy: ReadSignal<bool>,
     labels: OrderCheckoutActionLabels,
     on_complete_checkout: Callback<CompleteCheckoutRequest>,
+    details: Signal<Option<CheckoutDetails>>,
+    retry: Signal<bool>,
 ) -> impl IntoView {
     // Build once per component instance so network retries reuse the exact same
     // checkout idempotency key instead of opening a second operation.
     let request = build_complete_checkout_request(cart_id);
+    let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
+    let retry_label = t(locale.as_deref(), "order-checkout-retry", "Retry the same submission");
     view! {
         <button
             type="button"
             class="inline-flex items-center justify-center rounded-full border border-primary bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60 md:col-span-2"
-            disabled=move || busy.get()
+            disabled=move || busy.get() || (!retry.get() && details.get().is_none())
             on:click={
                 let request = request.clone();
-                move |_| on_complete_checkout.run(request.clone())
+                move |_| {
+                    if busy.get_untracked() {
+                        return;
+                    }
+                    let mut request = request.clone();
+                    request.details = details.get_untracked();
+                    if retry.get_untracked() || request.details.is_some() {
+                        on_complete_checkout.run(request);
+                    }
+                }
             }
         >
-            {move || order_checkout_action_label(busy.get(), &labels)}
+            {move || if retry.get() && !busy.get() {
+                retry_label.clone()
+            } else {
+                order_checkout_action_label(busy.get(), &labels)
+            }}
         </button>
     }
 }

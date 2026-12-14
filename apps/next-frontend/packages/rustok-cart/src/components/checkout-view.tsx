@@ -92,13 +92,13 @@ export function CheckoutView({
   }
 
   const deliveryGroups = cart?.deliveryGroups;
+  const requiresShipping = deliveryGroups === undefined || deliveryGroups.length > 0;
   const groupsAddressable = !!deliveryGroups && checkoutDeliveryGroupsAddressable(deliveryGroups);
   const shippingSelections = deliveryGroups ? checkoutShippingSelections(deliveryGroups) : null;
   const countryInput = countryDraft ?? cart?.countryCode ?? "";
   const countryCode = normalizeDeliveryCountry(countryInput);
-  const countryMatches = countryCode !== null
-    ? countryCode === cart?.countryCode
-    : !countryInput && !cart?.countryCode && deliveryGroups?.length === 0;
+  const confirmedCountryCode = normalizeDeliveryCountry(cart?.countryCode ?? "");
+  const countryMatches = !requiresShipping || (countryCode !== null && countryCode === confirmedCountryCode);
   const deliveryReady = countryMatches && !!deliveryGroups &&
     shippingSelections !== null && shippingSelections.length === deliveryGroups.length;
   const currencyCode = cart?.currencyCode ?? "";
@@ -190,7 +190,7 @@ export function CheckoutView({
       );
       return;
     }
-    if (!formData.city.trim() || !formData.streetAddress.trim()) {
+    if (requiresShipping && (!formData.city.trim() || !formData.streetAddress.trim())) {
       setErrorMessage(
         isRu
           ? "Пожалуйста, заполните адрес доставки"
@@ -211,19 +211,19 @@ export function CheckoutView({
           email: formData.email.trim(),
           phone: formData.phone.trim(),
         },
-        shippingAddress: {
-          countryCode: countryCode ?? undefined,
+        shippingAddress: requiresShipping ? {
+          countryCode: confirmedCountryCode ?? undefined,
           city: formData.city.trim(),
           streetAddress: formData.streetAddress.trim(),
           postalCode: formData.postalCode.trim(),
-        },
+        } : undefined,
         notes: formData.notes?.trim() || null,
       });
 
       const input = unconfirmedInput ?? {
         cartId: cart.id,
         shippingSelections: shippingSelections?.length ? shippingSelections : undefined,
-        countryCode: countryCode ?? undefined,
+        countryCode: confirmedCountryCode ?? undefined,
         locale,
         createFulfillment: true,
         metadata: checkoutMetadata,
@@ -420,6 +420,8 @@ export function CheckoutView({
                 <input
                   type="text"
                   name="fullName"
+                  autoComplete="name"
+                  maxLength={120}
                   required
                   placeholder={isRu ? "Иван Иванов" : "John Doe"}
                   value={formData.fullName}
@@ -436,6 +438,8 @@ export function CheckoutView({
                 <input
                   type="email"
                   name="email"
+                  autoComplete="email"
+                  maxLength={254}
                   required
                   placeholder="name@example.com"
                   value={formData.email}
@@ -452,6 +456,8 @@ export function CheckoutView({
                 <input
                   type="tel"
                   name="phone"
+                  autoComplete="tel"
+                  maxLength={64}
                   required
                   placeholder="+7 (999) 000-00-00"
                   value={formData.phone}
@@ -463,7 +469,7 @@ export function CheckoutView({
           </div>
 
           {/* Section 2: Delivery Address */}
-          <div className="rounded-3xl border border-border bg-card p-6 sm:p-8 shadow-xs">
+          {requiresShipping && <div className="rounded-3xl border border-border bg-card p-6 sm:p-8 shadow-xs">
             <div className="flex items-center gap-3 border-b border-border/60 pb-4">
               <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary">
                 2
@@ -509,6 +515,8 @@ export function CheckoutView({
                 <input
                   type="text"
                   name="city"
+                  autoComplete="address-level2"
+                  maxLength={100}
                   required
                   placeholder={isRu ? "Москва" : "New York"}
                   value={formData.city}
@@ -525,6 +533,8 @@ export function CheckoutView({
                 <input
                   type="text"
                   name="streetAddress"
+                  autoComplete="street-address"
+                  maxLength={200}
                   required
                   placeholder={
                     isRu
@@ -544,6 +554,8 @@ export function CheckoutView({
                 <input
                   type="text"
                   name="postalCode"
+                  autoComplete="postal-code"
+                  maxLength={24}
                   placeholder="101000"
                   value={formData.postalCode}
                   onChange={handleInputChange}
@@ -558,6 +570,8 @@ export function CheckoutView({
                 <input
                   type="text"
                   name="notes"
+                  autoComplete="off"
+                  maxLength={500}
                   placeholder={
                     isRu
                       ? "Код домофона, удобное время доставки"
@@ -569,7 +583,7 @@ export function CheckoutView({
                 />
               </div>
             </div>
-          </div>
+          </div>}
 
           {/* Section 3: Delivery Options */}
           <div className="rounded-3xl border border-border bg-card p-6 sm:p-8 shadow-xs">

@@ -46,3 +46,14 @@ order-receipt-status = Order status
 order-receipt-total = Order total
 order-receipt-track = View order
 order-receipt-catalog = Continue shopping
+
+order-checkout-contact = Contact details
+order-checkout-name = Full name
+order-checkout-email = Email
+order-checkout-phone = Phone number
+order-checkout-address = Delivery address
+order-checkout-city = City
+order-checkout-street = Street address and apartment
+order-checkout-postal = Postal code
+order-checkout-notes = Order notes
+order-checkout-retry = Retry the same submission

@@ -21,6 +21,8 @@ Frontend module package for the Storefront Shopping Cart in RusToK Next.js.
 - Delivery choices use the exact shipping profile and seller. A platform group and seller group
   can share the same profile. Changing a rate preserves other confirmed active rates, not an
   expired selection or an ambiguous duplicate group.
+- Checkout requires contact details, but only asks for a street address when the confirmed Cart
+  has delivery groups. Digital-only orders do not send an empty shipping address.
 - The drawer hands off the confirmed Cart ID to checkout. Next.js verifies the reference against the
   active Cart before exposing delivery or order actions. A different Cart is not silently substituted;
   the customer can reopen their current Cart and proceed again.
