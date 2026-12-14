@@ -6,6 +6,7 @@ Storefront-title = Скелет витрины, который легко кас
 Storefront-subtitle = Библиотеки и шаблоны уже подключены — добавляйте страницы, компоненты и интеграции быстрее, чем в классическом стартовом проекте.
 Storefront-primaryCta = Открыть каталог
 Storefront-secondaryCta = О витрине
+Storefront-sectionNavigation = Разделы сайта
 Storefront-features =
     .item0 = SSR + SEO из коробки
     .item1 = Быстрый доступ к GraphQL API

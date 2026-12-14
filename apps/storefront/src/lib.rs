@@ -465,10 +465,13 @@ async fn render_shell_document(
     // Pages can render a published landing in the home slot as well as on a module route.
     let surface_nonce = csp_nonce.and_then(|nonce| rustok_ui_core::UiCspNonce::new(nonce.as_str()));
 
+    let section_shortcuts = crate::widgets::section_navigation::SectionShortcuts::for_document(locale, &enabled_modules).await;
+
     let owner = Owner::new();
     let shell_modules = enabled_modules.clone();
     let app_html = owner
         .with(|| {
+            provide_context(section_shortcuts);
             if let Some(nonce) = surface_nonce {
                 provide_context(nonce);
             }
@@ -759,11 +762,14 @@ async fn render_module_page_with_modules(
         .then(|| section_home_for_document(route_segment, &query_params, &enabled_modules))
         .flatten();
 
+    let section_shortcuts = crate::widgets::section_navigation::SectionShortcuts::for_document(locale, &enabled_modules).await;
+
     let owner = Owner::new();
     let page_modules = enabled_modules.clone();
     let head_links = section_links.clone();
     let app_html = owner
         .with(|| {
+            provide_context(section_shortcuts);
             if let Some(nonce) = surface_nonce {
                 provide_context(nonce);
             }

@@ -1048,6 +1048,8 @@ export type AppMessageKey =
   | 'Storefront.primaryCta'
   | 'Storefront-secondaryCta'
   | 'Storefront.secondaryCta'
+  | 'Storefront-sectionNavigation'
+  | 'Storefront.sectionNavigation'
   | 'Storefront-subtitle'
   | 'Storefront.subtitle'
   | 'Storefront-title'
@@ -2100,6 +2102,8 @@ export interface AppMessageArgs {
   'Storefront.primaryCta'?: Record<string, never>;
   'Storefront-secondaryCta'?: Record<string, never>;
   'Storefront.secondaryCta'?: Record<string, never>;
+  'Storefront-sectionNavigation'?: Record<string, never>;
+  'Storefront.sectionNavigation'?: Record<string, never>;
   'Storefront-subtitle'?: Record<string, never>;
   'Storefront.subtitle'?: Record<string, never>;
   'Storefront-title'?: Record<string, never>;
@@ -3153,6 +3157,8 @@ export interface AppMessages {
   'Storefront.primaryCta': Record<string, never>;
   'Storefront-secondaryCta': Record<string, never>;
   'Storefront.secondaryCta': Record<string, never>;
+  'Storefront-sectionNavigation': Record<string, never>;
+  'Storefront.sectionNavigation': Record<string, never>;
   'Storefront-subtitle': Record<string, never>;
   'Storefront.subtitle': Record<string, never>;
   'Storefront-title': Record<string, never>;

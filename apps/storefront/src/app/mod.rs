@@ -7,6 +7,7 @@ use crate::shared::context::module_request::ModuleRequestProvider;
 use crate::shared::local::locale_strings;
 use crate::widgets::footer::Footer;
 use crate::widgets::header::Header;
+use crate::widgets::section_navigation::{SectionNavigation, SectionShortcuts};
 use leptos::prelude::*;
 use rustok_ui_core::UiRouteContext;
 use std::collections::{HashMap, HashSet};
@@ -32,6 +33,20 @@ fn StorefrontLayout(locale: String, body: AnyView) -> impl IntoView {
     let request_tenant = crate::shared::api::configured_tenant_slug().unwrap_or_default();
     let enabled_modules = use_enabled_modules().get_untracked();
     let catalog_href = catalog_href(&enabled_modules);
+    let section_shortcuts = use_context::<SectionShortcuts>().unwrap_or_default();
+    #[cfg(feature = "ssr")]
+    if !section_shortcuts.0.is_empty() {
+        let (header_locale, footer_locale) = (locale.clone(), locale.clone());
+        let (header_links, footer_links) = (section_shortcuts.clone(), section_shortcuts.clone());
+        provide_context(rustok_navigation_storefront::NavigationMenuFallbacks {
+            header: Some(std::sync::Arc::new(move || {
+                view! { <SectionNavigation locale=header_locale.clone() links=header_links.clone() /> }.into_any()
+            })),
+            footer: Some(std::sync::Arc::new(move || {
+                view! { <SectionNavigation locale=footer_locale.clone() links=footer_links.clone() footer=true /> }.into_any()
+            })),
+        });
+    }
     let search_available = matches!(
         page_for_route_segment("search", Some(&enabled_modules)),
         StorefrontPageLookup::Found(_)
@@ -51,6 +66,9 @@ fn StorefrontLayout(locale: String, body: AnyView) -> impl IntoView {
             .into_iter()
             .map(|module| (module.render)())
             .collect::<Vec<_>>();
+
+    let default_footer = (footer_navigation_views.is_empty() && !section_shortcuts.0.is_empty())
+        .then(|| view! { <SectionNavigation locale=locale.clone() links=section_shortcuts.clone() footer=true /> }.into_any());
 
     #[cfg(feature = "ssr")]
     let cart_hide_locale_prefix = crate::locale_urls::bare_navigation().then_some("true");
@@ -81,6 +99,7 @@ fn StorefrontLayout(locale: String, body: AnyView) -> impl IntoView {
             <Footer
                 tagline=strings.footer_tagline
                 navigation_views=footer_navigation_views
+                default_navigation=default_footer
             />
         </div>
     }

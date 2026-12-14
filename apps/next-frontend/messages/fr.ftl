@@ -6,6 +6,7 @@ Storefront-title = Une vitrine facile à personnaliser
 Storefront-subtitle = Les bibliothèques et modèles sont prêts. Ajoutez vos pages, composants et intégrations sans repartir de zéro.
 Storefront-primaryCta = Voir le catalogue
 Storefront-secondaryCta = À propos de la boutique
+Storefront-sectionNavigation = Sections du site
 Storefront-features =
     .item0 = Rendu serveur et référencement intégrés
     .item1 = Accès rapide à l’API GraphQL

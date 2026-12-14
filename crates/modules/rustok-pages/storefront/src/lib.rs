@@ -27,7 +27,7 @@ pub use builder::{PublishedStorefrontCategoryLayout, PublishedStorefrontSectionH
 #[cfg(feature = "ssr")]
 pub use rustok_pages::{StorefrontSection, storefront_section_routes::StorefrontSectionLocaleRoute};
 #[cfg(feature = "ssr")]
-pub use transport::read_admitted_section_routes;
+pub use transport::{AdmittedStorefrontSectionRoutes, read_admitted_section_routes};
 #[cfg(feature = "inline-edit")]
 pub use inline_edit::{
     PagesAuthenticatedInlineEditSurface, PagesInlineEditBootstrap, commit_pages_inline_edit,

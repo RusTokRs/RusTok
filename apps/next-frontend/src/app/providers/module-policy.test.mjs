@@ -68,30 +68,30 @@ test("storefront availability rejects missing scope, partial errors, invalid res
     "utf8",
   );
   assert.match(server, /limit\.unwrap_or\(100\)\.clamp\(1, 100\)/);
-  assert.match(source, /enabledModules\(limit: 100\)/);
+  assert.match(source, /storefrontEnabledModules\(limit: 100\)/);
   await assert.rejects(api.fetchEnabledModules(null), /scope/);
   await assert.rejects(api.fetchEnabledModules("  "), /scope/);
   assert.equal(calls.length, 0);
   for (const response of [
-    { errors: [{ message: "denied" }], data: { enabledModules: ["forum"] } },
+    { errors: [{ message: "denied" }], data: { storefrontEnabledModules: ["forum"] } },
     {},
-    { data: { enabledModules: null } },
-    { data: { enabledModules: ["ok", 3] } },
-    { data: { enabledModules: [""] } },
+    { data: { storefrontEnabledModules: null } },
+    { data: { storefrontEnabledModules: ["ok", 3] } },
+    { data: { storefrontEnabledModules: [""] } },
   ]) {
     result = response;
     await assert.rejects(api.fetchEnabledModules("demo"));
   }
   const modules = Array.from({ length: 101 }, (_, i) => `module_${i}`);
-  result = { data: { enabledModules: modules.slice(0, 99) } };
+  result = { data: { storefrontEnabledModules: modules.slice(0, 99) } };
   assert.equal((await api.fetchEnabledModules("demo")).length, 99);
   for (const count of [100, 101]) {
-    result = { data: { enabledModules: modules.slice(0, count) } };
+    result = { data: { storefrontEnabledModules: modules.slice(0, count) } };
     await assert.rejects(api.fetchEnabledModules("demo"), /incomplete/);
   }
-  result = { data: { enabledModules: ["forum", "blog", "forum"] } };
+  result = { data: { storefrontEnabledModules: ["forum", "blog", "forum"] } };
   assert.deepEqual(await api.fetchEnabledModules("demo"), ["blog", "forum"]);
-  result = { data: { enabledModules: [] } };
+  result = { data: { storefrontEnabledModules: [] } };
   assert.deepEqual(await api.fetchEnabledModules("demo"), []);
   assert.equal(calls.at(-1).tenant, "demo");
 });
@@ -109,6 +109,7 @@ test("provider and guard show policy errors instead of an empty policy or not-fo
     "@/shared/api/modules": {
       fetchEnabledModules,
       getStorefrontTenantSlug: () => "demo",
+      getStorefrontTenantId: () => null,
     },
     "@/shared/lib/enabled-modules-context": {
       EnabledModulesClientProvider: clientProvider,
@@ -175,8 +176,10 @@ test("home composition shows a retryable policy error when its own read fails", 
   const errorView = () => null;
   const translations = Object.assign(() => "", { raw: () => [] });
   const { api } = await load("../[locale]/page.tsx", {
-    react: { cache: (fn) => fn },
+    react: { cache: (fn) => fn, Suspense: React.Suspense },
     "@/shared/locale/shopper-navigation": { default: () => null },
+    "@/features/section-home/navigation": { StorefrontSectionNavigation: () => null },
+    "@/features/section-home/routes": { getSectionIndexHref: () => "/en/blog" },
     "@rustok/pages-frontend": { fetchPublishedHomePage: () => assert.fail("home read without policy") },
     "lucide-react": {},
     "@rustok/next-fluent/server": { getTranslations: async () => translations },
@@ -187,6 +190,7 @@ test("home composition shows a retryable policy error when its own read fails", 
     },
     "@/shared/api/modules": {
       getStorefrontTenantSlug: () => "demo",
+      getStorefrontTenantId: () => null,
       fetchEnabledModules: async () => {
         throw new Error("unavailable");
       },
@@ -221,8 +225,10 @@ test("home routes use the assigned publication only when Pages is effective", as
   for (const effective of [true, false]) {
     let ownerReads = 0;
     const { api } = await load("../[locale]/page.tsx", {
-      react: { cache: (fn) => fn },
+      react: { cache: (fn) => fn, Suspense: React.Suspense },
       "@/shared/locale/shopper-navigation": { default: () => null },
+      "@/features/section-home/navigation": { StorefrontSectionNavigation: () => null },
+      "@/features/section-home/routes": { getSectionIndexHref: () => "/en/blog" },
       "@rustok/pages-frontend": {
         fetchPublishedHomePage: async (locale, tenant) => {
           assert.deepEqual([locale, tenant], ["en", "demo"]);
@@ -236,6 +242,7 @@ test("home routes use the assigned publication only when Pages is effective", as
       "@/modules": { getModulesForSlot: () => [] },
       "@/shared/api/modules": {
         getStorefrontTenantSlug: () => "demo",
+        getStorefrontTenantId: () => null,
         fetchEnabledModules: async () => effective ? ["pages"] : [],
       },
       "@/shared/seo/metadata": {

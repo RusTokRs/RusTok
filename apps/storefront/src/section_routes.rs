@@ -70,7 +70,61 @@ fn language_paths(
 
 async fn configured_routes(locales: &[String]) -> Vec<StorefrontSectionLocaleRoute> {
     rustok_pages_storefront::read_admitted_section_routes(locales)
-        .await.ok().flatten().unwrap_or_default()
+        .await.ok().flatten().map(|admitted| admitted.routes).unwrap_or_default()
+}
+
+/// Direct generated-navigation shortcuts for this admitted document only.
+pub(crate) async fn navigation_paths(
+    locale: &str,
+    modules: &[String],
+) -> Vec<(&'static str, String)> {
+    use leptos::prelude::use_context;
+
+    let admission = use_context::<axum::http::request::Parts>()
+        .and_then(|parts| parts.extensions.get::<SiteLocaleAdmission>().cloned());
+    let Some(admission) = admission.as_ref() else { return Vec::new() };
+    if !admission.enabled_locales().any(|enabled| enabled == locale) {
+        return Vec::new();
+    }
+    let locales = admission.enabled_locales().map(str::to_owned).collect::<Vec<_>>();
+    let bare = locale_urls::bare_navigation();
+    let presentation_path = |path: String| {
+        if bare { path } else { format!("/{locale}{path}") }
+    };
+    let mounted = |module| {
+        matches!(crate::module_route_lookup(module, modules), crate::StorefrontPageLookup::Found(page) if page.module_slug == module)
+    };
+    let mut links = Vec::new();
+
+    #[cfg(feature = "ui-commerce")]
+    if modules.iter().any(|module| module == "commerce") && matches!(
+        crate::module_route_lookup("products", modules),
+        crate::StorefrontPageLookup::Found(page) if page.module_slug == "product",
+    ) {
+        if let Ok(Some(routes)) = rustok_commerce_storefront::read_admitted_shop_routes(&locales).await {
+            if let Some(route) = routes.iter().find(|route| route.locale == locale && safe_segment(&route.segment)) {
+                links.push(("shop", presentation_path(format!("/{}", route.segment))));
+            }
+        }
+    }
+
+    let blog_mounted = cfg!(feature = "ui-blog") && mounted("blog");
+    let forum_mounted = cfg!(feature = "ui-forum") && mounted("forum");
+    if blog_mounted || forum_mounted {
+        if let Ok(Some(admitted)) = rustok_pages_storefront::read_admitted_section_routes(&locales).await {
+            let current = admitted.routes.iter().find(|row| row.locale == locale);
+            for (index, enabled) in [
+                (Index::Blog, blog_mounted && admitted.blog_enabled),
+                (Index::Forum, forum_mounted && admitted.forum_enabled),
+            ] {
+                if enabled {
+                    let path = index.bare_path(current.and_then(|row| index.segment(row)));
+                    links.push((index.module(), presentation_path(path)));
+                }
+            }
+        }
+    }
+    links
 }
 
 pub(crate) fn is_index(module: &str, query: &HashMap<String, String>) -> bool {

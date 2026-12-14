@@ -67,6 +67,21 @@ All implementations must maintain a unified backend, routing, locale, and module
 - Route/query parity between `apps/storefront`, `apps/next-frontend` and `rustok_frontend_mobile` must be maintained at the level of
   key semantics and host contract, even if specific helper implementations differ.
 
+### Built-in section navigation
+
+Generated storefront navigation points to the effective Shop, Blog and Forum
+indexes for the active channel, delivery target and language. Short shopper URLs
+are a presentation choice; a built-in link does not depend on the legacy index
+redirect. Authored Navigation menu links and published Page Builder content stay
+under their respective owners and are not rewritten on read. Catalog and detail
+paths remain separate from section index links.
+
+The storefront uses `storefrontEnabledModules` in GraphQL and the equivalent
+native Leptos projection. Both intersect the tenant's effective module policy
+with the resolved channel's disabled bindings. A channel can hide a section but
+cannot activate a module unavailable to the tenant. The platform-wide
+`enabledModules` query is unchanged.
+
 ### Next.js on multiple Web domains
 
 An installation may use one Next.js process and backend for multiple Web

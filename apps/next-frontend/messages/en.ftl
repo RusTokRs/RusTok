@@ -6,6 +6,7 @@ Storefront-title = Storefront skeleton that is easy to customize
 Storefront-subtitle = Libraries and templates are ready — add pages, components, and integrations faster than a blank starter.
 Storefront-primaryCta = Browse catalog
 Storefront-secondaryCta = About the storefront
+Storefront-sectionNavigation = Storefront sections
 Storefront-features =
     .item0 = SSR + SEO out of the box
     .item1 = Fast access to GraphQL API

@@ -2,12 +2,12 @@ import { storefrontGraphql } from "@/shared/lib/graphql.server";
 
 const ENABLED_MODULES_QUERY = `
   query EnabledModules {
-    enabledModules(limit: 100)
+    storefrontEnabledModules(limit: 100)
   }
 `;
 
 type EnabledModulesResponse = {
-  enabledModules?: unknown;
+  storefrontEnabledModules?: unknown;
 };
 
 function normalizeModules(modules: string[]): string[] {
@@ -42,7 +42,7 @@ export async function fetchEnabledModules(
     throw new Error("Storefront module availability is unavailable");
   }
 
-  const modules = response.data?.enabledModules;
+  const modules = response.data?.storefrontEnabledModules;
   if (
     !Array.isArray(modules) ||
     modules.some((slug) => typeof slug !== "string" || !slug.trim())

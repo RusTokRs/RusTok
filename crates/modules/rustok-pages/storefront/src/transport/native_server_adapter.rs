@@ -74,12 +74,20 @@ pub async fn read_published_storefront_section_home(
     }
 }
 
+/// Admitted section indexes and their optional localized overrides.
+#[cfg(feature = "ssr")]
+pub struct AdmittedStorefrontSectionRoutes {
+    pub routes: Vec<rustok_pages::storefront_section_routes::StorefrontSectionLocaleRoute>,
+    pub blog_enabled: bool,
+    pub forum_enabled: bool,
+}
+
 /// Resolve configured Blog/Forum index segments from the trusted storefront
 /// request only. No browser selectors can supply a tenant, channel or target.
 #[cfg(feature = "ssr")]
 pub async fn read_admitted_section_routes(
     locales: &[String],
-) -> Result<Option<Vec<rustok_pages::storefront_section_routes::StorefrontSectionLocaleRoute>>, ()> {
+) -> Result<Option<AdmittedStorefrontSectionRoutes>, ()> {
     use rustok_api::{
         HostRuntimeContext, OptionalChannel, RequestContext, TenantContext,
         module_policy::SharedModuleEffectivePolicyReader,
@@ -116,10 +124,11 @@ pub async fn read_admitted_section_routes(
             }
         }
     }
-    read_section_routes(
+    let routes = read_section_routes(
         host.db(), tenant.id, locales, if pages_enabled { selected.as_ref() } else { None },
         blog_enabled, forum_enabled,
-    ).await.map(Some).map_err(|_| ())
+    ).await.map_err(|_| ())?;
+    Ok(Some(AdmittedStorefrontSectionRoutes { routes, blog_enabled, forum_enabled }))
 }
 
 #[cfg(feature = "ssr")]

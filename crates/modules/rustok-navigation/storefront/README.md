@@ -8,6 +8,7 @@ Module-owned header and footer navigation contributions for the RusToK Storefron
 - Dual-path transport support: native Leptos Server Functions (`ssr`) and headless GraphQL queries.
 - Storefront navigation snapshot state management (`StorefrontNavigationSnapshot`).
 - Active menu fetching based on channel slot and locale (`fetch_active_menu`).
+- Hosts can provide `NavigationMenuFallbacks` for an unpublished location. Published menus (including an empty menu) always win; failures do not masquerade as missing menus.
 
 ## Entry Points
 
