@@ -118,9 +118,9 @@ function rustPathCrateName(rustPath) {
 
 function validateRegistryDependencies(providers) {
   const dependencies = section(read(registryCargoRel), 'dependencies');
-  const inherited = new Set(
-    [...dependencies.matchAll(/^\s*([A-Za-z0-9_-]+)(?:\.workspace\s*=\s*true|\s*=\s*\{\s*workspace\s*=\s*true\s*\})[^\S\r\n]*(?:#.*)?$/gm)]
-      .map((match) => match[1]),
+  const inherited = new Map(
+    [...dependencies.matchAll(/^\s*([A-Za-z0-9_-]+)(?:\.workspace\s*=\s*true|\s*=\s*\{\s*workspace\s*=\s*true(\s*,\s*optional\s*=\s*true)?\s*\})[^\S\r\n]*(?:#.*)?$/gm)]
+      .map((match) => [match[1], Boolean(match[2])]),
   );
   const missing = providers
     .map((provider) => provider.crateName)
@@ -130,6 +130,22 @@ function validateRegistryDependencies(providers) {
 
   if (missing.length > 0) {
     throw new Error(`${registryCargoRel}: missing selected provider dependencies: ${missing.join(', ')}`);
+  }
+  const features = section(read(registryCargoRel), 'features');
+  const activators = new Map();
+  for (const [, feature, list] of features.matchAll(/^([a-z][a-z0-9_-]*)\s*=\s*\[([^\]]*)\]/gm)) {
+    for (const [, crate] of list.matchAll(/"dep:([A-Za-z0-9_-]+)"/g)) {
+      const enabledBy = activators.get(crate) ?? [];
+      enabledBy.push(feature);
+      activators.set(crate, enabledBy);
+    }
+  }
+  for (const provider of providers) {
+    if (inherited.get(provider.crateName) !== true) continue;
+    provider.enabledBy = activators.get(provider.crateName);
+    if (!provider.enabledBy?.length) {
+      throw new Error(`${registryCargoRel}: optional provider ${provider.crateName} has no enabling profile`);
+    }
   }
 }
 
@@ -178,6 +194,11 @@ function renderGenerated(providers) {
     lines.push('    vec![');
     for (const provider of providers) {
       lines.push(`        // ${provider.slug} / ${provider.namespace}`);
+      if (provider.enabledBy) {
+        const tests = provider.enabledBy.map((feature) => `feature = "${feature}"`);
+        const cfg = tests.length === 1 ? tests[0] : `any(${tests.join(', ')})`;
+        lines.push(`        #[cfg(${cfg})]`);
+      }
       lines.push(renderProvider(provider));
     }
     lines.push('    ]');

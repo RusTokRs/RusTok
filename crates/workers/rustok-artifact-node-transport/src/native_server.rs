@@ -5,7 +5,8 @@ use rustok_modules::{
     ModuleCommandContext, ModuleReconciliationPhase, ModuleStaticDistributionAgentPort,
     ModuleStaticDistributionAssignmentClaimCommand,
     ModuleStaticDistributionAssignmentHeartbeatCommand, ModuleStaticDistributionAssignmentReport,
-    ModuleStaticDistributionRolloutError, ModuleStaticNativePredecessorDrainCommand,
+    ModuleStaticDistributionRolloutError, ModuleStaticNativeDrainClaimCommand,
+    ModuleStaticNativePredecessorDrainCommand,
 };
 use rustok_worker_transport::{WorkerAdmission, peer_certificate_fingerprint};
 use tonic::{Request, Response, Status};
@@ -15,10 +16,11 @@ use crate::proto::native_distribution_agent_service_server::{
     NativeDistributionAgentService, NativeDistributionAgentServiceServer,
 };
 use crate::proto::{
-    ClaimAssignmentRequest, ClaimAssignmentResponse, HeartbeatAssignmentRequest,
-    HeartbeatAssignmentResponse, NoAssignment, RecordPredecessorDrainRequest,
-    RecordPredecessorDrainResponse, ReportAssignmentRequest, ReportAssignmentResponse,
-    claim_assignment_response,
+    ClaimAssignmentRequest, ClaimAssignmentResponse, ClaimPredecessorDrainRequest,
+    ClaimPredecessorDrainResponse, HeartbeatAssignmentRequest, HeartbeatAssignmentResponse,
+    NoAssignment, RecordPredecessorDrainRequest, RecordPredecessorDrainResponse,
+    ReportAssignmentRequest, ReportAssignmentResponse, claim_assignment_response,
+    claim_predecessor_drain_response,
 };
 use crate::{
     ARTIFACT_NODE_AGENT_MAX_MESSAGE_SIZE, ModuleArtifactNodeAgentAuthenticator,
@@ -271,6 +273,47 @@ where
             })?,
         }))
     }
+    async fn claim_predecessor_drain(
+        &self,
+        request: Request<ClaimPredecessorDrainRequest>,
+    ) -> Result<Response<ClaimPredecessorDrainResponse>, Status> {
+        let principal = self.authenticate(&request)?;
+        let request = request.into_inner();
+        validate_protocol_revision(request.protocol_revision)?;
+        if !principal.can_drain {
+            return Err(Status::permission_denied(
+                "native drain requires a configured supervisor identity",
+            ));
+        }
+        let parse = |raw: &str| {
+            Uuid::parse_str(raw)
+                .map_err(|_| Status::invalid_argument("native drain command identifier is invalid"))
+        };
+        let command = ModuleStaticNativeDrainClaimCommand {
+            predecessor_rollout_id: parse(&request.predecessor_rollout_id)?,
+            dispatch_key: parse(&request.dispatch_key)?,
+            node_id: principal.node_id,
+            actor_id: principal.actor_id,
+        };
+        let _permit = self.admission.acquire().await?;
+        let work = self
+            .port
+            .claim_native_drain(command)
+            .await
+            .map_err(native_owner_status)?;
+        let result = match work {
+            Some(work) => claim_predecessor_drain_response::Result::WorkItemJson(
+                serde_json::to_vec(&work)
+                    .map_err(|_| Status::internal("could not encode native drain work"))?,
+            ),
+            None => claim_predecessor_drain_response::Result::NoAssignment(NoAssignment {}),
+        };
+        Ok(Response::new(ClaimPredecessorDrainResponse {
+            protocol_revision: NATIVE_DISTRIBUTION_AGENT_PROTOCOL_REVISION,
+            result: Some(result),
+        }))
+    }
+
     async fn record_predecessor_drain(
         &self,
         request: Request<RecordPredecessorDrainRequest>,

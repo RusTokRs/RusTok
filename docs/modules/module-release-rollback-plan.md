@@ -1865,9 +1865,42 @@ backend preflight.
   in `crates/workers/rustok-artifact-node-agent/src/slot_supervisor.rs` test
   local decisions, not proxy routing, task-claim enforcement or durable
   transition receipts. A first-install Core may prove the signed PostgreSQL
-  target and report `Healthy` while it is still running on private loopback;
-  the supervisor must separately admit ingress and background work before
-  publishing `Active`. No predecessor case should fabricate a previous slot.
+  target and report `Healthy` while it is still running on private loopback.
+  Its ordered pipe gates worker startup and local business HTTP. The
+  independent first-install supervisor implements a real loopback ingress
+  and publishes `Active` for that limited topology, while keeping the same
+  child and live owner assignment. Public ingress, replacement/protection
+  across hosts and the full stock command still require integration. No
+  predecessor case should fabricate a previous slot.
+  The retained supervisor now preserves a typed clean-exit result when the
+  old execution lease is revoked. A separate drain-only authority may
+  use it with the real candidate and predecessor snapshots; an uncertain
+  exit still leaves the launch fence quarantined. This is a handoff input,
+  not admission of a replacement or verification of stock update.
+  The native owner now renews only the existing exact Active predecessor
+  lease for a same-node singleton replacement while the candidate is Pending
+  or Prepared (also after an initial preparation failure). It never grants a
+  new predecessor claim, and the durable drain receipt ends this allowance.
+  A genuine predecessor health failure withdraws observed readiness without
+  changing the desired candidate. The in-process supervisor can now
+  distinguish an explicitly authorized planned stop from health loss, verify
+  the retained assignment, and submit clean exit through the drain-only
+  identity without reporting it as a failure. An unacknowledged write does
+  not clear the local launch fence. The Modules owner now persists a
+  separate native drain authorization tied to exact snapshots, the
+  retained lease identity, and the current global security epoch. A
+  drain-only certificate can record an exit only against that decision
+  (or replay an already recorded exit); preparing bytes cannot produce it.
+  The host authorizer must verify separately persisted maintenance evidence
+  and operator authority and defaults to deny. Invalidation advanced by
+  the owner security epoch preempts stale decisions. A stale authorization
+  cannot be overwritten in the same rollout. The production evidence
+  provider and successor permission remain unwired. The controller-to-agent
+  delivery is implemented: a drain-only supervisor can obtain one short,
+  non-renewable dispatch for its exact running predecessor. The opt-in agent
+  revalidates it immediately before withdrawing ingress; an absent or expired
+  dispatch leaves the old process serving. These checks are not stock update
+  acceptance.
   Implemented `WaveRolloutCoordinator` in `crates/modules/rustok-modules/src/wave_rollout.rs` (dual pre-staging
   barrier across all nodes before mutation, sequential canary/wave mutation, untouched cohort capacity
   retention, and bounded wave rollback). Status correction (2026-10-21):

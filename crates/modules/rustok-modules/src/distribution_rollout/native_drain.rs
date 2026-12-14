@@ -2,6 +2,62 @@
 //! clean exit is deliberately not a worker/traffic admission decision.
 use super::*;
 
+const NATIVE_DRAIN_DISPATCH_SECONDS: i64 = 15;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModuleStaticNativeDrainClaimCommand {
+    pub predecessor_rollout_id: Uuid,
+    /// Generated once by the supervisor; not a rollout or operator ID.
+    pub dispatch_key: Uuid,
+    /// Only the transport supplies the authenticated node and principal.
+    pub node_id: String,
+    pub actor_id: Uuid,
+}
+
+/// Short exclusive dispatch of an already-authorized stop. The snapshots
+/// omit lease credentials and contain only this node's monolith.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModuleStaticNativeDrainWorkItem {
+    pub dispatch_key: Uuid,
+    pub rollout_state_revision: u64,
+    pub candidate: ModuleStaticDistributionRollout,
+    pub predecessor: ModuleStaticDistributionRollout,
+    pub issued_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+    pub trace_id: String,
+    pub correlation_id: Uuid,
+}
+
+impl ModuleStaticNativeDrainWorkItem {
+    pub fn remaining_window(&self) -> Option<std::time::Duration> {
+        let remaining = (self.expires_at - self.issued_at).to_std().ok()?;
+        (!remaining.is_zero()
+            && remaining <= std::time::Duration::from_secs(NATIVE_DRAIN_DISPATCH_SECONDS as u64))
+        .then_some(remaining)
+    }
+}
+
+/// Host-only identity of an exact, currently eligible maintenance action.
+/// Inspecting it does not authorize stopping a process.
+#[derive(Debug)]
+pub struct ModuleStaticNativeDrainPlan {
+    pub rollout_state_revision: u64,
+    pub plan_digest: String,
+    pub candidate: ModuleStaticDistributionRollout,
+    pub predecessor: ModuleStaticDistributionRollout,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModuleStaticNativeDrainAuthorizationCommand {
+    pub rollout_id: Uuid,
+    pub node_id: String,
+    pub expected_plan_digest: String,
+    pub maintenance_evidence_digest: String,
+    pub context: ModuleCommandContext,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModuleStaticNativePredecessorDrainCommand {
@@ -30,8 +86,74 @@ pub struct ModuleStaticNativePredecessorDrainReceipt {
 impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
     SeaOrmModuleStaticDistributionRolloutService<A, T>
 {
+    /// Observe exact owner facts to obtain an independent maintenance
+    /// decision. The native agent and installer transports cannot call this
+    /// operator-side inspection/authorization surface.
+    pub async fn inspect_native_drain_plan(
+        &self,
+        rollout_id: Uuid,
+        node_id: &str,
+    ) -> Result<ModuleStaticNativeDrainPlan, ModuleStaticDistributionRolloutError> {
+        let tx = native_drain_transaction(&self.db).await?;
+        let heads = lock_native_drain_heads(&tx).await?;
+        let plan = load_native_drain_plan(&tx, &heads, rollout_id, node_id, true).await?;
+        tx.commit().await.map_err(store_error)?;
+        Ok(plan)
+    }
+
+    /// Persist one explicit maintenance decision for the byte-prepared
+    /// candidate and its still-serving predecessor. This does not stop it
+    /// or grant any executable assignment to the successor.
+    pub async fn authorize_native_drain(
+        &self,
+        command: ModuleStaticNativeDrainAuthorizationCommand,
+    ) -> Result<ModuleStaticNativeDrainPlan, ModuleStaticDistributionRolloutError> {
+        if !valid_digest(&command.expected_plan_digest)
+            || !valid_digest(&command.maintenance_evidence_digest)
+            || command.context.tenant_id.is_some()
+            || command.context.validate().is_err()
+        {
+            return Err(ModuleStaticDistributionRolloutError::InvalidCommand);
+        }
+        let tx = native_drain_transaction(&self.db).await?;
+        self.authorizer
+            .authorize_native_drain_intent(&tx, &command)
+            .await?;
+        let heads = lock_native_drain_heads(&tx).await?;
+        let plan =
+            load_native_drain_plan(&tx, &heads, command.rollout_id, &command.node_id, true).await?;
+        if plan.plan_digest != command.expected_plan_digest {
+            return Err(ModuleStaticDistributionRolloutError::StaleRollout);
+        }
+        if native_predecessor_drain_recorded(&tx, command.rollout_id).await? {
+            return Err(ModuleStaticDistributionRolloutError::InvalidTransition);
+        }
+        persist_authorization(&tx, &command).await?;
+        tx.commit().await.map_err(store_error)?;
+        Ok(plan)
+    }
+
+    pub(super) async fn claim_authenticated_native_drain(
+        &self,
+        command: ModuleStaticNativeDrainClaimCommand,
+    ) -> Result<Option<ModuleStaticNativeDrainWorkItem>, ModuleStaticDistributionRolloutError> {
+        if command.predecessor_rollout_id.is_nil()
+            || command.dispatch_key.is_nil()
+            || command.actor_id.is_nil()
+            || !valid_text(&command.node_id, MAX_NODE_ID_BYTES)
+        {
+            return Err(ModuleStaticDistributionRolloutError::InvalidCommand);
+        }
+        let tx = native_drain_transaction(&self.db).await?;
+        let heads = lock_native_drain_heads(&tx).await?;
+        let work = claim_native_drain_with_heads(&tx, &heads, &command).await?;
+        tx.commit().await.map_err(store_error)?;
+        Ok(work)
+    }
+
     /// Accept only from a separately authorized supervisor with exact local
-    /// exit evidence. This command is not exposed by the native agent port.
+    /// exit evidence and a previously authorized maintenance operation.
+    /// The separately authenticated transport has its own attestation port.
     pub async fn record_native_predecessor_drain(
         &self,
         command: ModuleStaticNativePredecessorDrainCommand,
@@ -55,60 +177,387 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         if already_recorded(&self.db, &command, &digest).await? {
             return Ok(receipt(command, digest));
         }
-        let tx = crate::backend::begin_fenced_transaction(&self.db)
-            .await
-            .map_err(store_error)?;
-        crate::backend::set_platform_scope(&tx)
-            .await
-            .map_err(store_error)?;
-        load_release_state(&tx, true).await.map_err(release_error)?;
-        let state = load_rollout_state(&tx, true).await?;
+        let tx = native_drain_transaction(&self.db).await?;
+        let heads = lock_native_drain_heads(&tx).await?;
+        // An exact concurrent replay can have committed before the head
+        // lock was acquired. Historical replies do not grant new authority.
         if already_recorded(&tx, &command, &digest).await? {
             tx.commit().await.map_err(store_error)?;
             return Ok(receipt(command, digest));
         }
-        if state.revision != command.expected_rollout_state_revision {
+        let plan = load_native_drain_plan(&tx, &heads, command.rollout_id, &command.node_id, false)
+            .await?;
+        if plan.rollout_state_revision != command.expected_rollout_state_revision {
             return Err(ModuleStaticDistributionRolloutError::RevisionConflict {
                 expected: command.expected_rollout_state_revision,
-                current: state.revision,
+                current: plan.rollout_state_revision,
             });
         }
-        if state.desired_id != Some(command.rollout_id)
-            || state.observed_id != Some(command.predecessor_rollout_id)
-        {
+        if plan.predecessor.rollout_id != command.predecessor_rollout_id {
             return Err(ModuleStaticDistributionRolloutError::StaleRollout);
         }
-        let rollout = load_rollout(&tx, command.rollout_id, true).await?;
-        if rollout.status != ModuleStaticDistributionRolloutStatus::Preparing
-            || rollout.transition_kind != ModuleStaticDistributionTransitionKind::Update
-            || rollout.predecessor_rollout_id != Some(command.predecessor_rollout_id)
-        {
-            return Err(ModuleStaticDistributionRolloutError::InvalidTransition);
+        let (candidate, old) =
+            native_drain_assignments(&plan.candidate, &plan.predecessor, &command.node_id)?;
+        validate_assignments(&command, candidate, old)?;
+        let authorized = load_authorization(&tx, command.rollout_id).await?;
+        if !authorized.is_some_and(|grant| {
+            grant.plan_digest == plan.plan_digest
+                && grant.dispatch.is_some_and(|dispatch| {
+                    dispatch.key == command.context.idempotency_key
+                        && dispatch.actor_id == command.context.actor_id
+                })
+        }) {
+            return Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+                "native predecessor exit has no matching dispatched maintenance decision".into(),
+            ));
         }
-        validate_rollout_release_identity(&tx, &rollout).await?;
-        let predecessor = load_rollout(&tx, command.predecessor_rollout_id, true).await?;
-        if predecessor.status != ModuleStaticDistributionRolloutStatus::Converged
-            || predecessor.assignments.len() != 1
-            || rollout.assignments.len() != 1
-        {
-            return Err(ModuleStaticDistributionRolloutError::InvalidTopology);
-        }
-
-        let role = ModuleStaticDistributionRole::Monolith;
-        let candidate =
-            load_rollout_assignment(&tx, command.rollout_id, &command.node_id, role, true).await?;
-        let old = load_rollout_assignment(
-            &tx,
-            command.predecessor_rollout_id,
-            &command.node_id,
-            role,
-            true,
-        )
-        .await?;
-        validate_assignments(&command, &candidate, &old)?;
         persist(&tx, &command, &digest).await?;
         tx.commit().await.map_err(store_error)?;
         Ok(receipt(command, digest))
+    }
+}
+
+async fn native_drain_transaction(
+    db: &DatabaseConnection,
+) -> Result<DatabaseTransaction, ModuleStaticDistributionRolloutError> {
+    let tx = crate::backend::begin_fenced_transaction(db)
+        .await
+        .map_err(store_error)?;
+    crate::backend::set_platform_scope(&tx)
+        .await
+        .map_err(store_error)?;
+    Ok(tx)
+}
+
+struct NativeDrainHeads {
+    security_epoch: u64,
+    state: ModuleDesiredObservedState,
+}
+
+async fn lock_native_drain_heads(
+    tx: &DatabaseTransaction,
+) -> Result<NativeDrainHeads, ModuleStaticDistributionRolloutError> {
+    let security_epoch = crate::SeaOrmSecurityEpochStore::load_registry_for_commit(tx)
+        .await
+        .map_err(store_error)?
+        .current_epoch()
+        .value();
+    load_release_state(tx, true).await.map_err(release_error)?;
+    let state = load_rollout_state(tx, true).await?;
+    Ok(NativeDrainHeads {
+        security_epoch,
+        state,
+    })
+}
+
+async fn load_native_drain_plan(
+    tx: &DatabaseTransaction,
+    heads: &NativeDrainHeads,
+    rollout_id: Uuid,
+    node_id: &str,
+    require_live_lease: bool,
+) -> Result<ModuleStaticNativeDrainPlan, ModuleStaticDistributionRolloutError> {
+    if rollout_id.is_nil() || !valid_text(node_id, MAX_NODE_ID_BYTES) {
+        return Err(ModuleStaticDistributionRolloutError::InvalidCommand);
+    }
+    let state = &heads.state;
+    let predecessor_id = state
+        .observed_id
+        .filter(|id| *id != rollout_id && state.desired_id == Some(rollout_id))
+        .ok_or(ModuleStaticDistributionRolloutError::StaleRollout)?;
+    let candidate = load_rollout(tx, rollout_id, true).await?;
+    let predecessor = load_rollout(tx, predecessor_id, true).await?;
+    if candidate.status != ModuleStaticDistributionRolloutStatus::Preparing
+        || candidate.transition_kind != ModuleStaticDistributionTransitionKind::Update
+        || candidate.predecessor_rollout_id != Some(predecessor_id)
+        || predecessor.status != ModuleStaticDistributionRolloutStatus::Converged
+    {
+        return Err(ModuleStaticDistributionRolloutError::InvalidTransition);
+    }
+    validate_rollout_release_identity(tx, &candidate).await?;
+    validate_rollout_release_identity(tx, &predecessor).await?;
+    let (next, old) = native_drain_assignments(&candidate, &predecessor, node_id)?;
+    if next.phase != ModuleReconciliationPhase::Prepared
+        || old.phase != ModuleReconciliationPhase::Active
+        || next.predecessor_artifact_digest.as_deref()
+            != Some(old.candidate_artifact_digest.as_str())
+    {
+        return Err(ModuleStaticDistributionRolloutError::InvalidTransition);
+    }
+    let claim_id = old
+        .active_claim_id
+        .ok_or(ModuleStaticDistributionRolloutError::ClaimConflict)?;
+    if require_live_lease {
+        let now = rollout_lease_database_now(tx).await?;
+        if old
+            .claim_expires_at
+            .is_none_or(|expires_at| expires_at <= now)
+        {
+            return Err(ModuleStaticDistributionRolloutError::ClaimConflict);
+        }
+    }
+    // Lease expiry is mutable and is not part of the identity. The exact
+    // confirmed exit must remain recordable even if its lease expires.
+    let plan_digest = digest_json(&(
+        "rustok.static_distribution.native_drain",
+        state.revision,
+        heads.security_epoch,
+        rollout_work_identity(&candidate),
+        rollout_work_identity(&predecessor),
+        &candidate.topology_digest,
+        &predecessor.topology_digest,
+        node_id,
+        next.observation_revision,
+        &next.candidate_artifact_digest,
+        old.observation_revision,
+        &old.candidate_artifact_digest,
+        claim_id,
+    ))
+    .map_err(promotion_error)?;
+    Ok(ModuleStaticNativeDrainPlan {
+        rollout_state_revision: state.revision,
+        plan_digest,
+        candidate,
+        predecessor,
+    })
+}
+
+fn native_drain_assignments<'a>(
+    candidate: &'a ModuleStaticDistributionRollout,
+    predecessor: &'a ModuleStaticDistributionRollout,
+    node: &str,
+) -> Result<
+    (
+        &'a ModuleStaticDistributionRolloutAssignment,
+        &'a ModuleStaticDistributionRolloutAssignment,
+    ),
+    ModuleStaticDistributionRolloutError,
+> {
+    let ([next], [old]) = (
+        candidate.assignments.as_slice(),
+        predecessor.assignments.as_slice(),
+    ) else {
+        return Err(ModuleStaticDistributionRolloutError::InvalidTopology);
+    };
+    if next.role != ModuleStaticDistributionRole::Monolith
+        || old.role != next.role
+        || next.node_id != node
+        || old.node_id != node
+    {
+        return Err(ModuleStaticDistributionRolloutError::InvalidTopology);
+    }
+    Ok((next, old))
+}
+
+async fn claim_native_drain_with_heads(
+    tx: &DatabaseTransaction,
+    heads: &NativeDrainHeads,
+    command: &ModuleStaticNativeDrainClaimCommand,
+) -> Result<Option<ModuleStaticNativeDrainWorkItem>, ModuleStaticDistributionRolloutError> {
+    let Some(rollout_id) = heads.state.desired_id.filter(|id| {
+        *id != command.predecessor_rollout_id
+            && heads.state.observed_id == Some(command.predecessor_rollout_id)
+    }) else {
+        return Ok(None);
+    };
+    let Some(grant) = load_authorization(tx, rollout_id).await? else {
+        return Ok(None);
+    };
+    if grant.node_id != command.node_id || native_predecessor_drain_recorded(tx, rollout_id).await?
+    {
+        return Ok(None);
+    }
+    let mut plan = match load_native_drain_plan(tx, heads, rollout_id, &command.node_id, true).await
+    {
+        Ok(plan) if plan.plan_digest == grant.plan_digest => plan,
+        Ok(_)
+        | Err(
+            ModuleStaticDistributionRolloutError::StaleRollout
+            | ModuleStaticDistributionRolloutError::InvalidTransition
+            | ModuleStaticDistributionRolloutError::InvalidTopology
+            | ModuleStaticDistributionRolloutError::ClaimConflict,
+        ) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let now = rollout_lease_database_now(tx).await?;
+    let (_, old) = native_drain_assignments(&plan.candidate, &plan.predecessor, &command.node_id)?;
+    let Some(active_expiry) = old.claim_expires_at else {
+        return Err(ModuleStaticDistributionRolloutError::ClaimConflict);
+    };
+    if active_expiry <= now {
+        return Ok(None);
+    }
+    let expiry = match grant.dispatch {
+        Some(dispatch)
+            if dispatch.key == command.dispatch_key
+                && dispatch.actor_id == command.actor_id
+                && dispatch.expires_at > now =>
+        {
+            dispatch.expires_at
+        }
+        Some(_) => return Ok(None),
+        None => {
+            let expiry = now
+                .checked_add_signed(chrono::Duration::seconds(NATIVE_DRAIN_DISPATCH_SECONDS))
+                .ok_or(ModuleStaticDistributionRolloutError::LeaseOverflow)?
+                .min(active_expiry);
+            persist_dispatch(tx, rollout_id, command, expiry).await?;
+            expiry
+        }
+    };
+    for assignment in plan
+        .candidate
+        .assignments
+        .iter_mut()
+        .chain(plan.predecessor.assignments.iter_mut())
+    {
+        assignment.active_claim_id = None;
+        assignment.claimed_by_agent = None;
+        assignment.claim_expires_at = None;
+        assignment.health_evidence = None; // May embed the active claim in its reference.
+        assignment.reported_by = None;
+        assignment.last_report_digest = None;
+    }
+    Ok(Some(ModuleStaticNativeDrainWorkItem {
+        dispatch_key: command.dispatch_key,
+        rollout_state_revision: plan.rollout_state_revision,
+        candidate: plan.candidate,
+        predecessor: plan.predecessor,
+        issued_at: now,
+        expires_at: expiry,
+        trace_id: grant.trace_id,
+        correlation_id: grant.correlation_id,
+    }))
+}
+
+async fn persist_dispatch(
+    tx: &DatabaseTransaction,
+    rollout_id: Uuid,
+    command: &ModuleStaticNativeDrainClaimCommand,
+    expiry: DateTime<Utc>,
+) -> Result<(), ModuleStaticDistributionRolloutError> {
+    let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
+    let rows = tx
+        .execute_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "UPDATE module_static_native_drain_authorizations
+            SET dispatch_key = {}, dispatch_actor_id = {}, dispatch_expires_at = {}
+            WHERE rollout_id = {} AND dispatch_key IS NULL",
+                backend.placeholder(1),
+                backend.placeholder(2),
+                backend.placeholder(3),
+                backend.placeholder(4)
+            ),
+            vec![
+                backend.uuid_value(command.dispatch_key),
+                backend.uuid_value(command.actor_id),
+                backend.datetime_value(expiry),
+                backend.uuid_value(rollout_id),
+            ],
+        ))
+        .await
+        .map_err(store_error)?
+        .rows_affected();
+    if rows == 1 {
+        Ok(())
+    } else {
+        Err(ModuleStaticDistributionRolloutError::ClaimConflict)
+    }
+}
+
+struct NativeDrainDispatch {
+    key: Uuid,
+    actor_id: Uuid,
+    expires_at: DateTime<Utc>,
+}
+
+struct DrainAuthorization {
+    idempotency_key: Uuid,
+    plan_digest: String,
+    request_digest: String,
+    node_id: String,
+    trace_id: String,
+    correlation_id: Uuid,
+    dispatch: Option<NativeDrainDispatch>,
+}
+
+async fn load_authorization(
+    tx: &DatabaseTransaction,
+    rollout_id: Uuid,
+) -> Result<Option<DrainAuthorization>, ModuleStaticDistributionRolloutError> {
+    let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
+    tx.query_one_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!("SELECT idempotency_key, plan_digest, request_digest, node_id, trace_id, correlation_id,
+            dispatch_key, dispatch_actor_id, dispatch_expires_at FROM module_static_native_drain_authorizations WHERE rollout_id = {}", backend.placeholder(1)),
+        vec![backend.uuid_value(rollout_id)],
+    )).await.map_err(store_error)?.map(|row| {
+        Ok(DrainAuthorization {
+            idempotency_key: uuid_from_row(&row, "idempotency_key", backend).map_err(store_error)?,
+            plan_digest: row.try_get("", "plan_digest").map_err(store_error)?,
+            request_digest: row.try_get("", "request_digest").map_err(store_error)?,
+            node_id: row.try_get("", "node_id").map_err(store_error)?,
+            trace_id: row.try_get("", "trace_id").map_err(store_error)?,
+            correlation_id: uuid_from_row(&row, "correlation_id", backend).map_err(store_error)?,
+            dispatch: match optional_uuid_from_row(&row, "dispatch_key", backend)? {
+                None => None,
+                Some(key) => Some(NativeDrainDispatch {
+                    key,
+                    actor_id: uuid_from_row(&row, "dispatch_actor_id", backend).map_err(store_error)?,
+                    expires_at: backend.datetime_from_row(&row, "dispatch_expires_at").map_err(store_error)?,
+                }),
+            },
+        })
+    }).transpose()
+}
+
+async fn persist_authorization(
+    tx: &DatabaseTransaction,
+    command: &ModuleStaticNativeDrainAuthorizationCommand,
+) -> Result<(), ModuleStaticDistributionRolloutError> {
+    let digest = crate::idempotency::semantic_request_digest(command).map_err(promotion_error)?;
+    if let Some(existing) = load_authorization(tx, command.rollout_id).await? {
+        return if existing.idempotency_key == command.context.idempotency_key
+            && existing.request_digest == digest
+        {
+            Ok(())
+        } else {
+            Err(ModuleStaticDistributionRolloutError::IdempotencyConflict)
+        };
+    }
+    let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
+    let values = (1..=9)
+        .map(|n| backend.placeholder(n))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let inserted = tx
+        .execute_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "INSERT INTO module_static_native_drain_authorizations (
+            rollout_id, node_id, plan_digest, maintenance_evidence_digest, request_digest,
+            idempotency_key, actor_id, trace_id, correlation_id, role
+            ) VALUES ({values}, 'monolith') ON CONFLICT DO NOTHING"
+            ),
+            vec![
+                backend.uuid_value(command.rollout_id),
+                command.node_id.clone().into(),
+                command.expected_plan_digest.clone().into(),
+                command.maintenance_evidence_digest.clone().into(),
+                digest.into(),
+                backend.uuid_value(command.context.idempotency_key),
+                backend.uuid_value(command.context.actor_id),
+                command.context.trace_id.clone().into(),
+                backend.uuid_value(command.context.correlation_id),
+            ],
+        ))
+        .await
+        .map_err(store_error)?;
+    if inserted.rows_affected() == 1 {
+        Ok(())
+    } else {
+        Err(ModuleStaticDistributionRolloutError::IdempotencyConflict)
     }
 }
 
@@ -166,6 +615,25 @@ fn receipt(
         idempotency_key: command.context.idempotency_key,
         evidence_digest: digest,
     }
+}
+
+pub(super) async fn native_predecessor_drain_recorded(
+    transaction: &DatabaseTransaction,
+    rollout_id: Uuid,
+) -> Result<bool, ModuleStaticDistributionRolloutError> {
+    let backend = SupportedBackend::new(transaction.get_database_backend()).map_err(store_error)?;
+    let row = transaction
+        .query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "SELECT 1 FROM module_static_native_predecessor_drains WHERE rollout_id = {} LIMIT 1",
+                backend.placeholder(1),
+            ),
+            vec![backend.uuid_value(rollout_id)],
+        ))
+        .await
+        .map_err(store_error)?;
+    Ok(row.is_some())
 }
 
 async fn already_recorded<C: ConnectionTrait>(
@@ -301,10 +769,25 @@ mod tests {
         let digest = crate::idempotency::semantic_request_digest(&command).unwrap();
         let tx = db.begin().await.unwrap();
         assert!(!already_recorded(&tx, &command, &digest).await.unwrap());
+        assert!(
+            !native_predecessor_drain_recorded(&tx, command.rollout_id)
+                .await
+                .unwrap()
+        );
         persist(&tx, &command, &digest).await.unwrap();
         tx.commit().await.unwrap();
         let tx = db.begin().await.unwrap();
         assert!(already_recorded(&tx, &command, &digest).await.unwrap());
+        assert!(
+            native_predecessor_drain_recorded(&tx, command.rollout_id)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !native_predecessor_drain_recorded(&tx, command.predecessor_rollout_id)
+                .await
+                .unwrap()
+        );
         persist(&tx, &command, &digest).await.unwrap();
 
         let mut changed = command.clone();

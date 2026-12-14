@@ -197,6 +197,11 @@ pub fn resolve_instance_root_from_environment() -> Result<PathBuf, RuntimeCompos
         .map_err(|error| RuntimeCompositionError::InvalidInstanceRoot(error.to_string()))
 }
 
+/// Worker permit on the private stdin pipe of a signed first-install Core.
+pub const MANAGED_CORE_ADMIT_WORKERS: u8 = b'W';
+/// Business HTTP permit on the same pipe, accepted after the worker permit.
+pub const MANAGED_CORE_ADMIT_TRAFFIC: u8 = b'T';
+
 /// Resolves the canonical layout and reuses the durable marker identity when
 /// the selected instance root has already been prepared.
 pub fn resolve_instance_layout_from_environment() -> Result<InstanceLayout, RuntimeCompositionError>

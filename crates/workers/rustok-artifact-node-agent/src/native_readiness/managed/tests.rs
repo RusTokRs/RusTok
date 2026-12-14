@@ -15,8 +15,9 @@ use uuid::Uuid;
 
 use super::*;
 
-const CHILD_PORT: &str = "RUSTOK_MANAGED_TEST_PORT";
+pub(super) const CHILD_PORT: &str = "RUSTOK_MANAGED_TEST_PORT";
 const CHILD_RELEASE: &str = "RUSTOK_MANAGED_TEST_RELEASE";
+pub(super) const CHILD_HTTP: &str = "RUSTOK_MANAGED_TEST_HTTP";
 const CHILD_ERROR: &str = "RUSTOK_MANAGED_TEST_ERROR";
 
 struct TestRoot(PathBuf);
@@ -35,6 +36,64 @@ fn managed_child_fixture() {
         return;
     };
     let listener = std::net::TcpListener::bind(format!("127.0.0.1:{port}")).unwrap();
+    if std::env::var_os(CHILD_HTTP).is_some() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        let admitted = Arc::new(AtomicBool::new(false));
+        let stopped = Arc::new(AtomicBool::new(false));
+        listener.set_nonblocking(true).unwrap();
+        let server = std::thread::spawn({
+            let admitted = Arc::clone(&admitted);
+            let stopped = Arc::clone(&stopped);
+            move || {
+                while !stopped.load(Ordering::Acquire) {
+                    match listener.accept() {
+                        Ok((mut stream, _)) => {
+                            stream
+                                .set_read_timeout(Some(Duration::from_secs(1)))
+                                .unwrap();
+                            let mut request = String::new();
+                            if !matches!(BufReader::new(&mut stream).read_line(&mut request), Ok(n) if n > 0)
+                            {
+                                continue;
+                            }
+                            let ready = request.starts_with("GET /health/ready ");
+                            let (code, body) = if ready {
+                                ("200 OK", r#"{"status":"ok"}"#)
+                            } else if admitted.load(Ordering::Acquire) {
+                                ("200 OK", "{}")
+                            } else {
+                                ("503 Service Unavailable", "{}")
+                            };
+                            if let Err(err) = write!(
+                                stream,
+                                "HTTP/1.1 {code}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                                body.len()
+                            ) {
+                                eprintln!("test client disconnected: {err}");
+                            }
+                        }
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                            std::thread::sleep(Duration::from_millis(5));
+                        }
+                        Err(error) => panic!("test listener: {error}"),
+                    }
+                }
+            }
+        });
+        let mut pipe = std::io::stdin();
+        let mut admit = [0];
+        pipe.read_exact(&mut admit).unwrap();
+        assert_eq!(admit, [rustok_runtime::MANAGED_CORE_ADMIT_TRAFFIC]);
+        admitted.store(true, Ordering::Release);
+        assert_eq!(pipe.read(&mut admit).unwrap(), 0);
+        stopped.store(true, Ordering::Release);
+        server.join().unwrap();
+        return;
+    }
     let mut bytes = Vec::new();
     std::io::stdin().read_to_end(&mut bytes).unwrap();
     assert!(bytes.is_empty());
@@ -48,7 +107,7 @@ fn managed_child_fixture() {
     drop(listener);
 }
 
-fn snapshot(root: &Path) -> NativeRoleProbeSnapshot {
+pub(super) fn snapshot(root: &Path) -> NativeRoleProbeSnapshot {
     let layout = InstanceLayout::resolve(
         InstancePlacement::new(root.join("instance").display().to_string()),
         root,
@@ -146,6 +205,23 @@ async fn managed_drain_waits_for_exact_child_and_refuses_unclean_exit() {
                 assert!(!evidence.matches_assignment_predecessor(&work, Uuid::new_v4()));
                 work.assignment.predecessor_artifact_digest = None;
                 assert!(!evidence.matches_assignment_predecessor(&work, node));
+
+                // A new desired rollout may have revoked the old lease
+                // before the owner acknowledges the stop. Keep the exact
+                // OS exit evidence even while the service reports failure.
+                let termination = super::ManagedFirstInstallTermination {
+                    exit: evidence,
+                    supervision_error: Some("execution lease revoked".into()),
+                    owner_report_error: Some("stale owner assignment".into()),
+                    local_fence_error: None,
+                    planned_drain: None,
+                };
+                work.assignment.predecessor_artifact_digest = digest;
+                assert!(termination.exit.matches_assignment_predecessor(&work, node));
+                assert_eq!(
+                    termination.into_service_result().unwrap_err(),
+                    "execution lease revoked"
+                );
             }
             Err(error) => {
                 assert!(!clean, "{error}");

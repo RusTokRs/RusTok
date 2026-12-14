@@ -150,10 +150,20 @@ performed afterwards.
    `Activating`. The child validates the same independently signed
    preparation against its node, release, artifact, instance and actual
    PostgreSQL identity at startup; another database on the same endpoint
-   cannot pass that check. Before stock apply can finish, the external
-   supervisor must enforce worker and ingress admission and report
-   `Active` only for the retained serving process. The node-agent slot and worker coordinators
-   currently model local state; they do not enforce those boundaries.
+   cannot pass that check. The private pipe separately admits worker startup
+   and loopback application HTTP. The independent `native_first_install`
+   agent now owns a separate loopback ingress, publishes `Active` after
+   real HTTP through that ingress and retains the live child and owner lease.
+   It closes ingress and records stopped on a confirmed supervised shutdown.
+   The Core CLI now selects the same minimal composition and scoped
+   migration inventory as the signed Core bundle. The pre-provisioned
+   `rustok-cli install apply` entry point passed on fresh disposable Linux
+   PostgreSQL with a separate controller, executor and real loopback
+   ingress. The separate Digital Case build and stock invocation also
+   passed on fresh disposable Linux PostgreSQL, retaining Media,
+   Accounting, Flex, Digital Keys and DigiSeller in the 18-module catalog.
+   Packaging service configuration, public ingress, Windows acceptance,
+   replacement and recovery remain separate work.
    Bounded failed-install cleanup also remains open: failed layout
    preparation preserves its exact marker and never deletes the selected root.
    **Done when:** a trusted local plan can select any supported instance root,

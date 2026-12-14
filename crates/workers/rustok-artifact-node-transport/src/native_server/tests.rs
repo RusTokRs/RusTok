@@ -105,11 +105,23 @@ struct RecordingPort {
     preparation_claims: Mutex<Vec<ModuleStaticDistributionAssignmentClaimCommand>>,
     heartbeats: Mutex<Vec<ModuleStaticDistributionAssignmentHeartbeatCommand>>,
     reports: Mutex<Vec<ModuleStaticDistributionAssignmentReport>>,
+    drain_claims: Mutex<Vec<ModuleStaticNativeDrainClaimCommand>>,
     drains: Mutex<Vec<ModuleStaticNativePredecessorDrainCommand>>,
 }
 
 #[async_trait]
 impl ModuleStaticDistributionAgentPort for RecordingPort {
+    async fn claim_native_drain(
+        &self,
+        command: ModuleStaticNativeDrainClaimCommand,
+    ) -> Result<
+        Option<rustok_modules::ModuleStaticNativeDrainWorkItem>,
+        ModuleStaticDistributionRolloutError,
+    > {
+        self.drain_claims.lock().unwrap().push(command);
+        Ok(None)
+    }
+
     async fn record_attested_native_predecessor_drain(
         &self,
         command: ModuleStaticNativePredecessorDrainCommand,
@@ -439,7 +451,20 @@ async fn native_rpc_requires_its_own_certificate_and_binds_claim_heartbeat_and_r
         trace_id: "transport-drain-test".into(),
         correlation_id: Uuid::new_v4().to_string(),
     };
+    let drain_claim = ClaimPredecessorDrainRequest {
+        protocol_revision: revision,
+        predecessor_rollout_id: drain_request.predecessor_rollout_id.clone(),
+        dispatch_key: drain_request.idempotency_key.clone(),
+    };
     for client in [&mut unlisted, &mut allowed, &mut executor] {
+        assert_eq!(
+            client
+                .claim_predecessor_drain(drain_claim.clone())
+                .await
+                .unwrap_err()
+                .code(),
+            tonic::Code::PermissionDenied,
+        );
         assert_eq!(
             client
                 .record_predecessor_drain(drain_request.clone())
@@ -450,6 +475,23 @@ async fn native_rpc_requires_its_own_certificate_and_binds_claim_heartbeat_and_r
         );
     }
     assert!(port.drains.lock().unwrap().is_empty());
+    assert!(port.drain_claims.lock().unwrap().is_empty());
+    assert!(matches!(
+        drainer
+            .claim_predecessor_drain(drain_claim.clone())
+            .await
+            .unwrap()
+            .into_inner()
+            .result,
+        Some(claim_predecessor_drain_response::Result::NoAssignment(_))
+    ));
+    {
+        let calls = port.drain_claims.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].actor_id, drain_principal.actor_id);
+        assert_eq!(calls[0].node_id, drain_principal.node_id);
+        assert_eq!(calls[0].dispatch_key.to_string(), drain_claim.dispatch_key);
+    }
     assert_eq!(
         drainer.claim_assignment(claim).await.unwrap_err().code(),
         tonic::Code::PermissionDenied

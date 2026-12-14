@@ -141,30 +141,98 @@ pub async fn validate_jwt_keyring_bootstrap() -> Result<()> {
 
 /// Starts the HTTP-only Axum host.
 pub async fn run() -> Result<()> {
-    run_with_shutdown(false, wait_for_shutdown_signal()).await
+    run_with_shutdown(false, None, wait_for_shutdown_signal()).await
 }
 
 /// Starts the same host with an additional shutdown signal from its parent.
 /// This does not grant worker or traffic admission.
 pub async fn run_managed() -> Result<()> {
-    run_with_shutdown(true, async {
+    let signed = std::env::var_os("RUSTOK_CORE_INSTALL_PREPARATION_FILE").is_some();
+    let (permit, admission) = tokio::sync::watch::channel(CoreAdmission::Waiting);
+    run_with_shutdown(true, signed.then_some(admission), async {
         tokio::select! {
             biased;
-            result = wait_for_managed_shutdown() => result,
+            result = wait_for_managed_shutdown(signed.then_some(permit)) => result,
             result = wait_for_shutdown_signal() => result,
         }
     })
     .await
 }
 
-async fn wait_for_managed_shutdown() -> Result<()> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CoreAdmission {
+    Waiting,
+    Workers,
+    Traffic,
+    Closed,
+}
+
+fn read_core_admission(
+    mut input: impl std::io::Read,
+    permit: &tokio::sync::watch::Sender<CoreAdmission>,
+) -> std::io::Result<()> {
+    let result = (|| {
+        use rustok_runtime::{MANAGED_CORE_ADMIT_TRAFFIC, MANAGED_CORE_ADMIT_WORKERS};
+        loop {
+            let mut byte = [0];
+            match input.read_exact(&mut byte) {
+                Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(()),
+                Err(error) => return Err(error),
+                Ok(()) => {}
+            }
+            let next = match (*permit.borrow(), byte[0]) {
+                (CoreAdmission::Waiting, MANAGED_CORE_ADMIT_WORKERS) => CoreAdmission::Workers,
+                (CoreAdmission::Workers, MANAGED_CORE_ADMIT_TRAFFIC) => CoreAdmission::Traffic,
+                _ => {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "invalid managed Core admission transition",
+                    ));
+                }
+            };
+            permit.send_replace(next);
+        }
+    })();
+    // Close business routes immediately on EOF or a protocol error, without
+    // waiting for the ordinary server/worker drain.
+    permit.send_replace(CoreAdmission::Closed);
+    result
+}
+
+async fn core_traffic_gate(
+    axum::extract::State(admission): axum::extract::State<
+        tokio::sync::watch::Receiver<CoreAdmission>,
+    >,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let status = *admission.borrow();
+    let diagnostic = request.method() == axum::http::Method::GET
+        && matches!(request.uri().path(), "/health/ready" | "/health/live");
+    if status == CoreAdmission::Traffic || (status == CoreAdmission::Workers && diagnostic) {
+        next.run(request).await
+    } else {
+        axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response()
+    }
+}
+
+async fn wait_for_managed_shutdown(
+    admission: Option<tokio::sync::watch::Sender<CoreAdmission>>,
+) -> Result<()> {
     let (done, wait) = tokio::sync::oneshot::channel();
     // A blocked console/pipe read must not hold up Tokio runtime teardown on
     // an OS signal or fatal startup error. This thread owns no runtime state.
     std::thread::Builder::new()
         .name("rustok-managed-stdin".into())
         .spawn(move || {
-            let _ = done.send(read_managed_shutdown(std::io::stdin().lock()));
+            let input = std::io::stdin().lock();
+            let result = if let Some(permit) = admission {
+                read_core_admission(input, &permit)
+            } else {
+                read_managed_shutdown(input)
+            };
+            let _ = done.send(result);
         })?;
     wait.await
         .map_err(|_| Error::Message("Managed shutdown watcher exited".into()))??;
@@ -243,6 +311,7 @@ async fn load_managed_core_preparation(
 
 async fn run_with_shutdown(
     managed: bool,
+    mut core_admission: Option<tokio::sync::watch::Receiver<CoreAdmission>>,
     shutdown_signal: impl std::future::Future<Output = Result<()>>,
 ) -> Result<()> {
     // Poll this future before the first asynchronous startup operation so
@@ -365,6 +434,20 @@ async fn run_with_shutdown(
             return Err(Error::BadRequest(
                 "managed Core preparation expired before startup".into(),
             ));
+        }
+    }
+    if let Some(admission) = &mut core_admission {
+        let admitted = tokio::select! {
+            biased;
+            signal = &mut shutdown_signal => return signal,
+            result = admission.wait_for(|value| *value != CoreAdmission::Waiting) => {
+                result.is_ok_and(|state| matches!(*state, CoreAdmission::Workers | CoreAdmission::Traffic))
+            }
+        };
+        if !admitted {
+            // EOF and malformed input both close the watch gate. Preserve
+            // the actual pipe outcome, even if the watch wakes first.
+            return shutdown_signal.await;
         }
     }
     // Do not cancel a migration halfway through. If shutdown arrives during
@@ -492,6 +575,14 @@ async fn run_with_shutdown(
             )
             .await?;
 
+            let router = if let Some(admission) = core_admission.clone() {
+                router.layer(axum::middleware::from_fn_with_state(
+                    admission,
+                    core_traffic_gate,
+                ))
+            } else {
+                router
+            };
             let listener = bind_http_listener((binding.as_str(), port)).await?;
             let address = listener.local_addr()?;
             tracing::info!(%address, "RusTok Axum host listening");
@@ -788,9 +879,7 @@ fn validate_database_deployment(database_uri: &str, production: bool) -> Result<
     }
 
     let username = decode_percent_encoded_component(parsed.username()).ok_or_else(|| {
-        Error::BadRequest(
-            "Production database URI contains invalid percent-encoding".to_string(),
-        )
+        Error::BadRequest("Production database URI contains invalid percent-encoding".to_string())
     })?;
     let password = match parsed.password() {
         Some(password) => decode_percent_encoded_component(password).ok_or_else(|| {
@@ -861,12 +950,10 @@ fn validate_database_deployment(database_uri: &str, production: bool) -> Result<
             || host == "localhost"
             || host == "localhost.localdomain"
             || host.ends_with(".localhost")
-            || host
-                .parse::<std::net::IpAddr>()
-                .is_ok_and(|address| {
-                    let address = address.to_canonical();
-                    address.is_loopback() || address.is_unspecified()
-                })
+            || host.parse::<std::net::IpAddr>().is_ok_and(|address| {
+                let address = address.to_canonical();
+                address.is_loopback() || address.is_unspecified()
+            })
     });
     let host_is_placeholder = hosts.iter().any(|host| {
         matches!(host.as_str(), "example.com" | "example.net" | "example.org")
@@ -880,9 +967,7 @@ fn validate_database_deployment(database_uri: &str, production: bool) -> Result<
     // Retain validation of the database path even though its name cannot
     // make a prohibited production endpoint acceptable.
     decode_percent_encoded_component(parsed.path().trim_matches('/')).ok_or_else(|| {
-        Error::BadRequest(
-            "Production database URI contains invalid percent-encoding".to_string(),
-        )
+        Error::BadRequest("Production database URI contains invalid percent-encoding".to_string())
     })?;
 
     if uses_development_credentials

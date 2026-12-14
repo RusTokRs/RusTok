@@ -31,11 +31,13 @@ controller revision: it does not reuse the former unscoped lease keys.
 Update native agents together with the controller for native protocol revision 3.
 Work now carries the recorded predecessor rollout ID. An absent predecessor
 identity is not proof that a previous process has stopped.
-The explicit native identity scope `drain` can submit clean predecessor exit
-to the owner journal. Preparation and execution certificates cannot use this
-RPC. The supervisor certificate cannot claim, renew or report assignment
-work. Node and actor are taken from its mTLS identity, not from the payload.
-Recording the receipt does not permit starting the replacement.
+The explicit native identity scope `drain` can claim an already approved stop
+for its exact running predecessor and submit clean exit using the same dispatch
+key. Preparation and execution certificates cannot call these RPCs. The drain
+certificate cannot claim, renew or report native assignment work. Node and
+actor are taken from mTLS, not the payload. Dispatch is a single attempt with
+a bounded lease and exact replay, not permission to choose or start a replacement.
+The controller does not create the operator's maintenance decision.
 The dynamic agent framing is unchanged.
 
 ## Installer controller identity

@@ -10,9 +10,9 @@ use uuid::Uuid;
 use super::{ListeningSocket, exact_listener};
 
 mod first_install;
-pub use first_install::ManagedFirstInstall;
+pub use first_install::{ManagedFirstInstall, ManagedFirstInstallTermination, PlannedDrainOutcome};
 mod report;
-pub use report::{NativeDrainRecordContext, NativeDrainReporter};
+pub use report::{NativeDrainRecordContext, NativeDrainReporter, NativePlannedDrain};
 
 /// Holds the exact serving child and prevents its handle being substituted
 /// between verification, the shutdown request and exit observation.

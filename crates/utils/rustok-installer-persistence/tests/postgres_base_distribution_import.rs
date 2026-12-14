@@ -87,6 +87,43 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target() -> Result
         time::{sleep, timeout},
     };
 
+    let stock_cli = std::env::var_os("RUSTOK_STOCK_INSTALL_CLI_BINARY").map(PathBuf::from);
+    let profile = std::env::var("RUSTOK_STOCK_INSTALL_PROFILE").unwrap_or_else(|_| "core".into());
+    let digital_case = match profile.as_str() {
+        "core" => false,
+        "digital_case" => true,
+        _ => return Err("unsupported stock install fixture profile".into()),
+    };
+    let stock = if stock_cli.is_some() {
+        let core = PathBuf::from(
+            std::env::var_os("RUSTOK_NATIVE_STARTUP_PROBE_TEST_BINARY")
+                .ok_or("Core server binary missing")?,
+        );
+        let agent = PathBuf::from(
+            std::env::var_os("RUSTOK_NATIVE_FIRST_INSTALL_AGENT_BINARY")
+                .ok_or("Core agent binary missing")?,
+        );
+        let fixture = native_handoff::Fixture::from_executable(core.clone())?;
+        let nonce = Uuid::new_v4();
+        let output = Command::new(&core)
+            .env_clear()
+            .args([
+                rustok_runtime::NATIVE_STARTUP_PROBE_COMMAND,
+                &nonce.to_string(),
+            ])
+            .output()
+            .await?;
+        assert!(
+            output.status.success(),
+            "offline composition identity failed"
+        );
+        let identity: rustok_runtime::NativeStartupProbeResponse =
+            serde_json::from_slice(&output.stdout)?;
+        assert!(identity.matches_challenge(nonce));
+        Some((core, agent, fixture, identity))
+    } else {
+        None
+    };
     let admin_url = std::env::var("RUSTOK_PREPARED_CORE_TEST_ADMIN_URL")?;
     let pg_bin =
         PathBuf::from(std::env::var_os("RUSTOK_PREPARED_CORE_TEST_PG_BIN").ok_or("PG bins")?);
@@ -139,18 +176,17 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target() -> Result
         };
         let package = tmp.path().join("ops-package");
         let reconciler = tmp.path().join("ops-reconciler");
-        let agent = tmp.path().join("ops-agent");
-        let monolith = tmp.path().join("core-staged");
+        let agent = stock.as_ref().map(|x| x.1.clone()).unwrap_or_else(|| tmp.path().join("ops-agent"));
+        let monolith = stock.as_ref().map(|x| x.0.clone()).unwrap_or_else(|| tmp.path().join("core-staged"));
         for (path, value) in [
             (&package, "package identity fixture"),
             (&reconciler, "reconciler identity fixture"),
-            (&agent, "agent identity fixture"),
-            (
-                &monolith,
-                "staged artifact fixture, not a serving executable",
-            ),
         ] {
             std::fs::write(path, value)?;
+        }
+        if stock.is_none() {
+            std::fs::write(&agent, "agent identity fixture")?;
+            std::fs::write(&monolith, "staged artifact fixture, not a serving executable")?;
         }
         let operations = OperationsToolReleasePayload {
             contract: OPERATIONS_TOOL_RELEASE_CONTRACT.into(),
@@ -218,13 +254,20 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target() -> Result
             }
         })
         .await?;
-        let artifact_digest = hash(&std::fs::read(&monolith)?);
-        let (binding, base_key) = signed_base_distribution(artifact_digest.clone())?;
+        let artifact_digest = match &stock {
+            Some((_, _, fixture, _)) => fixture.digest.clone(),
+            None => hash(&std::fs::read(&monolith)?),
+        };
+        let (binding, base_key) = if let Some((_, _, _, identity)) = &stock {
+            signed_base_distribution_for(artifact_digest.clone(), &identity.composition_revision, &identity.composition_hash)?
+        } else {
+            signed_base_distribution(artifact_digest.clone())?
+        };
         let receipt = binding
             .bootstrap_receipt
             .as_ref()
             .ok_or("missing base bundle")?;
-        let plan = InstallPlan::production_minimal(
+        let mut plan = InstallPlan::production_minimal(
             InstancePlacement::new(tmp.path().join("instance").display().to_string()),
             SecretValue::Plaintext {
                 value: db_url.clone(),
@@ -245,6 +288,14 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target() -> Result
             },
             binding.clone(),
         );
+        if stock.is_some() {
+            plan.database.url = SecretValue::Reference {
+                reference: rustok_installer::SecretRef::parse_cli_value("env:RUSTOK_PILOT_TARGET_DSN")?,
+            };
+            plan.admin.password = SecretValue::Reference {
+                reference: rustok_installer::SecretRef::parse_cli_value("env:RUSTOK_PILOT_ADMIN_PASSWORD")?,
+            };
+        }
         let request = InstallDistributionPreparationRequest {
             session_id: Uuid::new_v4(),
             placement: plan.placement.clone(),
@@ -290,6 +341,100 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target() -> Result
             reconciler,
             agent,
         };
+        if let (Some(cli), Some((_, _, native, _))) = (&stock_cli, &stock) {
+            use std::collections::BTreeMap;
+            let layout = rustok_runtime::InstanceLayout::resolve(plan.placement.clone(), tmp.path())?;
+            rustok_runtime::prepare_instance_layout(&layout)?;
+            let preparation_path = tmp.path().join("operator-signed-preparation.json");
+            let receipt_path = tmp.path().join("signed-base-receipt.json");
+            let config_path = tmp.path().join("installer-configuration.json");
+            std::fs::write(&preparation_path, serde_json::to_vec(&preparation)?)?;
+            std::fs::write(&receipt_path, serde_json::to_vec(receipt)?)?;
+            let config = serde_json::json!({
+                "controller_endpoint": format!("https://{address}"),
+                "supervisor_public_key": STANDARD.encode(public_key),
+                "preparation": preparation,
+                "tools": {
+                    "release": tools.release, "trusted_signer_public_key": tools.trusted_signer_public_key,
+                    "package": tools.package, "controller": tools.controller, "reconciler": tools.reconciler, "agent": tools.agent
+                },
+                "files": {"monolith": files.monolith, "recovery_backup": files.recovery_backup},
+                "rollout_timeout_secs": 55
+            });
+            std::fs::write(&config_path, serde_json::to_vec(&config)?)?;
+            let source = std::env::var_os("RUSTOK_NATIVE_SERVING_TEST_ENV_FILE").ok_or("pilot host env missing")?;
+            let mut env: BTreeMap<String, String> = serde_json::from_slice(&std::fs::read(source)?)?;
+            env.insert("DATABASE_URL".into(), db_url.clone());
+            env.insert("RUSTOK_CORE_INSTALL_PREPARATION_FILE".into(), preparation_path.display().to_string());
+            env.insert("RUSTOK_CORE_INSTALL_SUPERVISOR_PUBLIC_KEY".into(), STANDARD.encode(public_key));
+            let owner = ModuleControlPlane::new(target_db.clone());
+            let password = format!("Pilot-Aa1!{}", Uuid::new_v4());
+            let root = layout.root().to_owned();
+            native.verify_supervised(owner.static_distribution_agent(), layout, &env, tools.agent, |ingress| async move {
+                let child = Command::new(cli)
+                    .env_clear()
+                    .env("RUSTOK_PILOT_TARGET_DSN", db_url)
+                    .env("RUSTOK_PILOT_ADMIN_PASSWORD", &password)
+                    .env("RUSTOK_INSTALL_PREPARED_CORE_CONFIG", config_path)
+                    .env("RUSTOK_INSTALL_BASE_DISTRIBUTION_RECEIPT", receipt_path)
+                    .env("RUSTOK_INSTALL_BASE_DISTRIBUTION_PUBLIC_KEY", base_key)
+                    .env("RUSTOK_INSTALL_CONTROLLER_CLIENT_CERT_PEM", tls.join("allowed.crt"))
+                    .env("RUSTOK_INSTALL_CONTROLLER_CLIENT_KEY_PEM", tls.join("allowed.key"))
+                    .env("RUSTOK_INSTALL_CONTROLLER_SERVER_CA_PEM", tls.join("ca.crt"))
+                    .env("RUSTOK_INSTALL_CONTROLLER_SERVER_DOMAIN", "localhost")
+                    .args(["install", "apply", "--environment", "production", "--profile", "monolith",
+                        "--seed-profile", "minimal", "--secrets-mode", "external-secret",
+                        "--tenant-slug", "installer", "--tenant-name", "Installer",
+                        "--admin-email", "installer@example.invalid",
+                        "--database-secret-ref", "env:RUSTOK_PILOT_TARGET_DSN",
+                        "--admin-password-ref", "env:RUSTOK_PILOT_ADMIN_PASSWORD", "--root"])
+                    .arg(&root)
+                    .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped())
+                    .kill_on_drop(true)
+                    .spawn()?;
+                let output = timeout(StdDuration::from_secs(65), child.wait_with_output()).await??;
+                if !output.status.success() {
+                    return Err(format!("stock install apply did not finish: {}", String::from_utf8_lossy(&output.stderr)).into());
+                }
+                let stdout = String::from_utf8(output.stdout)?;
+                assert!(stdout.starts_with("Installer apply completed\n"));
+                let result: serde_json::Value = serde_json::from_str(stdout.split_once('\n').ok_or("apply JSON missing")?.1)?;
+                assert_eq!(result["status"], "completed");
+                    assert!(result["deployment_receipt"].is_object());
+                native_handoff::Fixture::verify_local_http(ingress).await?;
+                native_handoff::Fixture::verify_installed_admin(ingress, &password, digital_case).await?;
+                Ok(())
+            }).await?;
+            for table in [
+                "forum_categories", "nodes", "carts", "products",
+                "orders", "scripts", "workflows", "taxonomy_terms",
+            ] {
+                assert_postgres_table_missing(&target_db, table).await?;
+            }
+            if digital_case {
+                use sea_orm::{ConnectionTrait, DbBackend, Statement};
+                for table in [
+                    "media_assets", "accounting_journal_transactions", "flex_attached_field_definitions",
+                    "digital_key_units",
+                ] {
+                    let row = target_db.query_one_raw(Statement::from_sql_and_values(
+                        DbBackend::Postgres,
+                        "SELECT to_regclass($1) IS NOT NULL AS exists",
+                        [format!("public.{table}").into()],
+                    )).await?.ok_or("Digital Case relation check returned no row")?;
+                    assert!(row.try_get::<bool>("", "exists")?, "Digital Case did not install {table}");
+                }
+            } else {
+                for table in ["media_assets", "accounting_journal_transactions"] {
+                    assert_postgres_table_missing(&target_db, table).await?;
+                }
+            }
+            process.kill().await?;
+            wrong_db.close().await?;
+            target_db.close().await?;
+            return Ok(());
+        }
+
         let new_deployment = || {
             InstallerDeployment::prepared_core(
                 preparation.clone(),
@@ -528,6 +673,9 @@ async fn postgres_owner_assignment_launches_real_managed_core() -> Result<(), Bo
         .await?
         .ok_or("failed to import signed exact Core image")?;
     ports.apply_remaining_schema(&db).await?;
+    fixture
+        .verify_worker_start_is_fenced(&layout, &env, &db, release_id, node_id)
+        .await?;
 
     let pilot_request = InstallDistributionPreparationRequest {
         session_id: Uuid::new_v4(),
@@ -567,41 +715,129 @@ async fn postgres_owner_assignment_launches_real_managed_core() -> Result<(), Bo
     let owner =
         modules.static_distribution_rollout(FixtureAuthority(actor), MonolithFixtureTopology);
     let admitted = submit_install_distribution_rollout(&owner, &request, command.clone()).await?;
-    let observation = fixture
-        .verify_managed(
-            modules.static_distribution_agent(),
-            admitted.rollout_id,
-            layout,
-            &env,
-            async {
-                let rollout = owner.get(admitted.rollout_id).await?;
-                assert_eq!(
-                    rollout.status,
-                    ModuleStaticDistributionRolloutStatus::Activating
-                );
-                assert_eq!(
-                    rollout.assignments[0].phase,
-                    ModuleReconciliationPhase::Healthy
-                );
-                assert!(
-                    observe_install_distribution_deployment(&owner, &request, command.clone())
+    if let Some(agent) = std::env::var_os("RUSTOK_NATIVE_FIRST_INSTALL_AGENT_BINARY") {
+        let (owner_ref, request_ref, command_ref) = (&owner, &request, &command);
+        fixture
+            .verify_supervised(
+                modules.static_distribution_agent(),
+                layout,
+                &env,
+                agent.into(),
+                |ingress| async move {
+                    loop {
+                        if observe_install_distribution_deployment(
+                            owner_ref,
+                            request_ref,
+                            command_ref.clone(),
+                        )
                         .await?
-                        .is_none()
-                );
-                Ok(())
-            },
-        )
-        .await?;
-    assert_eq!(observation.rollout_id, admitted.rollout_id);
-    assert_eq!(observation.artifact_digest, fixture.digest);
-    assert_eq!(observation.status, NativeServingStatus::Ok);
-    // The fixture drains after the owner's Healthy decision. It never issues
-    // a traffic decision or claims that an exited child completed apply.
-    assert!(
-        observe_install_distribution_deployment(&owner, &request, command)
-            .await?
-            .is_none()
-    );
+                        .is_some()
+                        {
+                            break;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                    }
+                    let state = owner_ref.get(admitted.rollout_id).await?;
+                    assert_eq!(
+                        state.status,
+                        ModuleStaticDistributionRolloutStatus::Converged
+                    );
+                    assert_eq!(
+                        state.assignments[0].phase,
+                        ModuleReconciliationPhase::Active
+                    );
+                    native_handoff::Fixture::verify_local_http(ingress).await?;
+                    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(45);
+                    let (claim, expiry) = loop {
+                        let state = owner_ref.get(admitted.rollout_id).await?;
+                        let assignment = &state.assignments[0];
+                        if let (Some(claim), Some(expiry)) =
+                            (assignment.active_claim_id, assignment.claim_expires_at)
+                        {
+                            break (claim, expiry);
+                        }
+                        assert!(
+                            tokio::time::Instant::now() < deadline,
+                            "supervisor did not claim Active"
+                        );
+                        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                    };
+                    loop {
+                        let state = owner_ref.get(admitted.rollout_id).await?;
+                        let assignment = &state.assignments[0];
+                        assert_eq!(assignment.active_claim_id, Some(claim));
+                        if assignment
+                            .claim_expires_at
+                            .is_some_and(|current| current > expiry)
+                        {
+                            break;
+                        }
+                        assert!(
+                            tokio::time::Instant::now() < deadline,
+                            "supervisor did not renew Active"
+                        );
+                        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                    }
+                    native_handoff::Fixture::verify_local_http(ingress).await?;
+                    assert!(
+                        observe_install_distribution_deployment(
+                            owner_ref,
+                            request_ref,
+                            command_ref.clone()
+                        )
+                        .await?
+                        .is_some()
+                    );
+                    Ok(())
+                },
+            )
+            .await?;
+        assert_eq!(
+            owner.get(admitted.rollout_id).await?.status,
+            ModuleStaticDistributionRolloutStatus::Degraded
+        );
+        assert!(
+            observe_install_distribution_deployment(&owner, &request, command)
+                .await?
+                .is_none()
+        );
+    } else {
+        let observation = fixture
+            .verify_managed(
+                modules.static_distribution_agent(),
+                admitted.rollout_id,
+                layout,
+                &env,
+                async {
+                    let rollout = owner.get(admitted.rollout_id).await?;
+                    assert_eq!(
+                        rollout.status,
+                        ModuleStaticDistributionRolloutStatus::Activating
+                    );
+                    assert_eq!(
+                        rollout.assignments[0].phase,
+                        ModuleReconciliationPhase::Healthy
+                    );
+                    assert!(
+                        observe_install_distribution_deployment(&owner, &request, command.clone())
+                            .await?
+                            .is_none()
+                    );
+                    Ok(())
+                },
+            )
+            .await?;
+        assert_eq!(observation.rollout_id, admitted.rollout_id);
+        assert_eq!(observation.artifact_digest, fixture.digest);
+        assert_eq!(observation.status, NativeServingStatus::Ok);
+        // The fixture drains after the owner's Healthy decision. It never issues
+        // a traffic decision or claims that an exited child completed apply.
+        assert!(
+            observe_install_distribution_deployment(&owner, &request, command)
+                .await?
+                .is_none()
+        );
+    }
     db.close().await?;
     Ok(())
 }
@@ -1090,6 +1326,14 @@ impl ModuleStaticDistributionTopologyResolver for MonolithFixtureTopology {
 fn signed_base_distribution(
     artifact_digest: String,
 ) -> Result<(InstallDistributionBinding, String), Box<dyn Error>> {
+    signed_base_distribution_for(artifact_digest, "test-distribution@1", &"a".repeat(64))
+}
+
+fn signed_base_distribution_for(
+    artifact_digest: String,
+    host_revision: &str,
+    host_hash: &str,
+) -> Result<(InstallDistributionBinding, String), Box<dyn Error>> {
     let key = SigningKey::from_bytes(&[7; 32]);
     let public_key = key.verifying_key().to_bytes();
     let platform_source_digest = test_digest('1');
@@ -1120,8 +1364,8 @@ fn signed_base_distribution(
         contract: MODULE_STATIC_DISTRIBUTION_BOOTSTRAP_RECEIPT_CONTRACT.into(),
         preparation_id: Uuid::new_v4(),
         distribution_release_id: Uuid::new_v4(),
-        host_composition_revision: "test-distribution@1".into(),
-        host_composition_hash: "a".repeat(64),
+        host_composition_revision: host_revision.into(),
+        host_composition_hash: host_hash.into(),
         preparation: ModuleStaticDistributionBootstrapPreparation {
             composition_revision: 1,
             composition_digest: module_static_distribution_composition_digest(

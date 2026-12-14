@@ -91,4 +91,7 @@ cargo test -p rustok-artifact-node-transport --lib -- --ignored --exact \
 The explicit native drain-scope wire test also requires a distinct
 `drainer.crt` / `drainer.key` signed by the fixture CA and the lowercase
 `sha256:<hex>` DER fingerprint in `drainer.sha256`. Its certificate cannot
-claim, renew or report assignments.
+claim, renew or report assignments. Only this scope can call
+`ClaimPredecessorDrain` and `RecordPredecessorDrain`; the transport derives
+node and actor from mTLS. The claim returns either no work or the owner's
+existing bounded stop dispatch; it cannot authorize maintenance.

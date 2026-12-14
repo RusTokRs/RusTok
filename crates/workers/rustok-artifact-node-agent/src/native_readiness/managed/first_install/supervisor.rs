@@ -1,0 +1,740 @@
+//! Independently owned first-install ingress for single-host loopback installs.
+
+use super::super::NativePlannedDrain;
+use super::*;
+use crate::native_readiness::{platform, serving_report};
+use rustok_modules::ModuleStaticNativePredecessorDrainReceipt;
+use std::{future::Future, net::Ipv4Addr, path::PathBuf};
+use tokio::{
+    io::copy_bidirectional,
+    net::{TcpListener, TcpStream},
+    task::{JoinHandle, JoinSet},
+    time::timeout,
+};
+
+const INGRESS_LIMIT: usize = 64;
+const IO_TIMEOUT: Duration = Duration::from_secs(2);
+const HEALTH_INTERVAL: Duration = Duration::from_secs(2);
+
+/// Owns the real local ingress. Dropping the guard withdraws the listener
+/// and all in-flight connections instead of leaving a detached forwarder.
+struct LocalIngress(JoinHandle<()>);
+
+impl LocalIngress {
+    fn start(
+        listener: TcpListener,
+        process: ListeningSocket,
+        executable: PathBuf,
+        port: u16,
+    ) -> Self {
+        Self(tokio::spawn(async move {
+            let mut connections = JoinSet::new();
+            loop {
+                tokio::select! {
+                    _ = connections.join_next(), if !connections.is_empty() => {}
+                    accepted = listener.accept(), if connections.len() < INGRESS_LIMIT => {
+                        let Ok((mut client, _)) = accepted else { break; };
+                        let executable = executable.clone();
+                        connections.spawn(async move {
+                            let verify = || async {
+                                let image = executable.clone();
+                                timeout(IO_TIMEOUT, tokio::task::spawn_blocking(move || {
+                                    platform::listener_identity(process.pid, &image, port)
+                                })).await.ok().and_then(Result::ok).and_then(Result::ok) == Some(process.identity)
+                            };
+                            if !verify().await { return; }
+                            let Ok(Ok(mut upstream)) = timeout(IO_TIMEOUT, TcpStream::connect((Ipv4Addr::LOCALHOST, port))).await else { return; };
+                            // The established socket cannot be retargeted. Verify
+                            // both sides of connect before forwarding any bytes.
+                            if verify().await {
+                                if let Err(error) = copy_bidirectional(&mut client, &mut upstream).await {
+                                    tracing::debug!(kind = ?error.kind(), "local Core connection ended");
+                                }
+                            }
+                        });
+                    }
+                }
+            }
+        }))
+    }
+
+    async fn close(&mut self) {
+        self.0.abort();
+        if let Err(error) = (&mut self.0).await
+            && !error.is_cancelled()
+        {
+            tracing::warn!("local Core ingress task did not exit normally");
+        }
+    }
+}
+
+impl Drop for LocalIngress {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// Exact clean exit of the supervised predecessor. Keep the OS evidence
+/// separate from controller connectivity: lease loss during a handoff must
+/// not erase a successfully observed drain.
+#[must_use]
+pub struct ManagedFirstInstallTermination {
+    pub exit: ManagedNativeExit,
+    pub supervision_error: Option<String>,
+    pub owner_report_error: Option<String>,
+    pub local_fence_error: Option<String>,
+    /// A confirmed planned stop has a durable owner receipt. If publication
+    /// was not acknowledged, keep the same plan for an exact retry.
+    pub planned_drain: Option<PlannedDrainOutcome>,
+}
+
+/// Result of publishing a clean planned exit, not of activating a successor.
+pub enum PlannedDrainOutcome {
+    Recorded(ModuleStaticNativePredecessorDrainReceipt),
+    Unacknowledged {
+        plan: Box<NativePlannedDrain>,
+        error: String,
+    },
+}
+
+impl ManagedFirstInstallTermination {
+    pub fn into_service_result(self) -> Result<(), String> {
+        let drain_error = match self.planned_drain {
+            Some(PlannedDrainOutcome::Unacknowledged { error, .. }) => Some(error),
+            _ => None,
+        };
+        match self
+            .supervision_error
+            .or(self.owner_report_error)
+            .or(drain_error)
+            .or(self.local_fence_error)
+        {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+}
+
+impl ManagedFirstInstall {
+    /// Run the serving process independently of the installer for an explicit
+    /// single-host loopback deployment. The supplied listener must be newly
+    /// bound and remain exclusively owned by this supervisor. The planned
+    /// input is separate from shutdown and is only for a trusted maintenance
+    /// caller that already owns the exact owner-authorized cutover.
+    pub async fn supervise_local_ingress(
+        mut self,
+        observer: &mut NativeReadinessObserver,
+        listener: TcpListener,
+        shutdown: impl Future<Output = ()>,
+        planned: impl Future<Output = NativePlannedDrain>,
+    ) -> Result<ManagedFirstInstallTermination, String> {
+        tokio::pin!(shutdown, planned);
+        let address = listener
+            .local_addr()
+            .map_err(|_| "local Core ingress has no bound address")?;
+        if address.ip() != Ipv4Addr::LOCALHOST || address.port() == self.port {
+            return Err("local first install requires distinct IPv4 loopback ingress".into());
+        }
+        let port = address.port();
+        let work = self.claim_healthy(observer).await?;
+        let mut lease = NativeAssignmentLease::new(&work);
+        lease.renew(&mut observer.controller).await?;
+        let mut pipe = self
+            .child
+            .stdin
+            .take()
+            .ok_or("managed Core control pipe missing")?;
+        let mut ingress = LocalIngress::start(
+            listener,
+            self.listener,
+            self.snapshot.executable().to_owned(),
+            self.port,
+        );
+        let observed = lease
+            .watch(&mut observer.controller, async {
+                if loopback_reply(&observer.http, port, "/health").await?.0
+                    != reqwest::StatusCode::SERVICE_UNAVAILABLE
+                {
+                    return Err("local Core ingress responded before admission".into());
+                }
+                pipe.write_all(&[rustok_runtime::MANAGED_CORE_ADMIT_TRAFFIC])
+                    .await
+                    .map_err(|_| "local Core could not receive traffic admission")?;
+                let deadline = Instant::now() + Duration::from_secs(5);
+                loop {
+                    if loopback_reply(&observer.http, port, "/health").await?.0
+                        == reqwest::StatusCode::OK
+                    {
+                        break;
+                    }
+                    if Instant::now() >= deadline {
+                        return Err("local Core did not admit application traffic".into());
+                    }
+                    sleep(Duration::from_millis(50)).await;
+                }
+                if probe(&observer.http, port).await? != NativeServingStatus::Ok
+                    || exact_listener(&mut self.child, &self.snapshot, self.port).await?
+                        != self.listener
+                {
+                    return Err("local Core did not prove ready through its ingress".into());
+                }
+                Ok::<_, String>(self.work_observation(&work, NativeServingStatus::Ok))
+            })
+            .await??;
+        lease.renew(&mut observer.controller).await?;
+        let report = serving_report(
+            &work,
+            observed,
+            ModuleReconciliationPhase::Active,
+            Some(port),
+        )?;
+        let receipt = observer
+            .submit_serving_report(&work, &lease, report)
+            .await?;
+
+        // Reporting Active consumes the Healthy claim. Adopt only the
+        // owner's next Active claim for this exact retained child.
+        let active = observer.claim_managed_assignment().await?;
+        if active.rollout.rollout_id != work.rollout.rollout_id
+            || active.rollout.rollout_revision != work.rollout.rollout_revision
+            || active.rollout.status != ModuleStaticDistributionRolloutStatus::Converged
+            || active.assignment.node_id != work.assignment.node_id
+            || active.assignment.role != work.assignment.role
+            || active.assignment.candidate_artifact_digest != self.snapshot.artifact_digest()
+            || active.assignment.phase != ModuleReconciliationPhase::Active
+            || active.assignment.observation_revision != receipt.observation_revision
+            || active.expected_observation_revision != receipt.observation_revision
+            || active.claim_id.is_nil()
+            || active.assignment.active_claim_id != Some(active.claim_id)
+        {
+            return Err("local Core could not retain its exact owner assignment".into());
+        }
+        let mut lease = NativeAssignmentLease::new(&active);
+        lease.renew(&mut observer.controller).await?;
+        let mut accept_plan = true;
+        let running = loop {
+            let result = lease.watch(&mut observer.controller, async {
+                loop {
+                    let handoff = tokio::select! {
+                        biased;
+                        _ = &mut shutdown => return Ok::<_, String>(None),
+                        plan = &mut planned, if accept_plan => {
+                            accept_plan = false;
+                            match plan.validate_against(&active) {
+                                Ok(()) => Some(plan),
+                                Err(error) => {
+                                    tracing::warn!(%error, "ignored mismatched native drain plan");
+                                    None
+                                }
+                            }
+                        }
+                        _ = sleep(HEALTH_INTERVAL) => None,
+                    };
+                    if ingress.0.is_finished()
+                        || exact_listener(&mut self.child, &self.snapshot, self.port).await?
+                            != self.listener
+                        || probe(&observer.http, port).await? != NativeServingStatus::Ok
+                    {
+                        return Err("managed Core failed its retained ingress readiness".into());
+                    }
+                    if let Some(mut plan) = handoff {
+                        // Recheck after the local probe, not while waiting
+                        // for one. An unrefreshable dispatch is not a health
+                        // failure. Keep serving under the incumbent lease.
+                        match plan.revalidate().await {
+                            Ok(()) => return Ok(Some(plan)),
+                            Err(error) => tracing::warn!(%error, "native drain dispatch lost its authority; retaining ingress"),
+                        }
+                    }
+                }
+            })
+            .await
+            .and_then(|result| result);
+            if matches!(&result, Ok(Some(plan)) if !plan.is_live()) {
+                tracing::warn!("native drain dispatch expired before withdrawing ingress");
+                continue;
+            }
+            break result;
+        };
+
+        ingress.close().await;
+        self.child.stdin = Some(pipe);
+        let drained = self.confirm_child_exit().await;
+        let supervision_error = match running {
+            Ok(Some(mut plan)) if drained.is_ok() => {
+                let exit = drained?;
+                let planned_drain = match plan.record_exit(&exit).await {
+                    Ok(receipt) => PlannedDrainOutcome::Recorded(receipt),
+                    Err(error) => PlannedDrainOutcome::Unacknowledged {
+                        plan: Box::new(plan),
+                        error,
+                    },
+                };
+                // Do not release the local fence on an uncertain write.
+                // A later exact replay can clarify the journal, but a
+                // quarantined fence still requires explicit reconciliation.
+                let local_fence_error =
+                    if matches!(&planned_drain, PlannedDrainOutcome::Recorded(_)) {
+                        self.fence.release().err()
+                    } else {
+                        None
+                    };
+                return Ok(ManagedFirstInstallTermination {
+                    exit,
+                    supervision_error: None,
+                    owner_report_error: None,
+                    local_fence_error,
+                    planned_drain: Some(planned_drain),
+                });
+            }
+            Ok(_) => None,
+            Err(error) => Some(error),
+        };
+        // No live ingress remains. Only the still-fenced owner claim may
+        // record that the previously active service has stopped. This report
+        // can be rejected because a new desired rollout revoked the lease.
+        // Keep the tracked clean exit for the separately authorized drainer.
+        let mut owner_report_error = None;
+        if drained.is_ok() || matches!(self.child.try_wait(), Ok(Some(_))) {
+            let observation = self.work_observation(&active, NativeServingStatus::Unhealthy);
+            let report = serving_report(
+                &active,
+                observation,
+                ModuleReconciliationPhase::Failed,
+                None,
+            );
+            owner_report_error = match report {
+                Ok(report) => observer
+                    .submit_serving_report(&active, &lease, report)
+                    .await
+                    .err(),
+                Err(error) => Some(error),
+            };
+            if let Some(error) = &owner_report_error {
+                tracing::warn!(%error, "local Core stopped; owner state requires reconciliation");
+            }
+        }
+        let exit = drained?;
+        Ok(ManagedFirstInstallTermination {
+            exit,
+            supervision_error,
+            owner_report_error,
+            local_fence_error: self.fence.release().err(),
+            planned_drain: None,
+        })
+    }
+
+    fn work_observation(
+        &self,
+        work: &ModuleStaticDistributionAssignmentWorkItem,
+        status: NativeServingStatus,
+    ) -> NativeServingObservation {
+        NativeServingObservation {
+            claim_id: work.claim_id,
+            rollout_id: work.rollout.rollout_id,
+            node_id: self.observation.node_id,
+            expected_observation_revision: work.expected_observation_revision,
+            artifact_digest: self.snapshot.artifact_digest().to_owned(),
+            status,
+        }
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use crate::native_readiness::managed::tests::{CHILD_HTTP, CHILD_PORT, snapshot};
+    use async_trait::async_trait;
+    use rustok_artifact_node_transport::{
+        ARTIFACT_NODE_AGENT_MAX_MESSAGE_SIZE, ModuleArtifactNodeAgentIdentity,
+        NativeDistributionAgentGrpcService, StaticModuleArtifactNodeAgentAuthenticator,
+    };
+    use rustok_modules::{
+        ModuleStaticDistributionAgentPort, ModuleStaticDistributionAssignmentClaimCommand,
+        ModuleStaticDistributionAssignmentHeartbeatCommand,
+        ModuleStaticDistributionAssignmentHeartbeatReceipt,
+        ModuleStaticDistributionAssignmentReport, ModuleStaticDistributionAssignmentReportReceipt,
+        ModuleStaticDistributionRollout, ModuleStaticDistributionRolloutError,
+        ModuleStaticDistributionTransitionKind, ModuleStaticNativeDrainClaimCommand,
+        ModuleStaticNativeDrainWorkItem, ModuleStaticNativePredecessorDrainCommand,
+    };
+    use rustok_worker_transport::{
+        MutualTlsListenerConfig, PeerCertificateFingerprint, WorkerAdmission,
+    };
+    use std::sync::{Arc, Mutex};
+    use tonic::transport::{Certificate, Endpoint, Identity, server::TcpIncoming};
+
+    struct Owner {
+        healthy: ModuleStaticDistributionAssignmentWorkItem,
+        active: ModuleStaticDistributionAssignmentWorkItem,
+        reports: Mutex<Vec<ModuleStaticDistributionAssignmentReport>>,
+        drains: Mutex<Vec<ModuleStaticNativePredecessorDrainCommand>>,
+        reject_first: bool,
+        replacement: ModuleStaticDistributionRollout,
+        predecessor: ModuleStaticDistributionRollout,
+        dispatch: Mutex<Option<ModuleStaticNativeDrainWorkItem>>,
+    }
+
+    #[async_trait]
+    impl ModuleStaticDistributionAgentPort for Owner {
+        async fn claim_native_drain(
+            &self,
+            command: ModuleStaticNativeDrainClaimCommand,
+        ) -> Result<Option<ModuleStaticNativeDrainWorkItem>, ModuleStaticDistributionRolloutError>
+        {
+            assert_eq!(command.predecessor_rollout_id, self.predecessor.rollout_id);
+            assert_eq!(command.node_id, self.active.assignment.node_id);
+            let now = chrono::Utc::now();
+            let mut dispatch = self.dispatch.lock().unwrap();
+            let work = dispatch.get_or_insert_with(|| ModuleStaticNativeDrainWorkItem {
+                dispatch_key: command.dispatch_key,
+                rollout_state_revision: 4,
+                candidate: self.replacement.clone(),
+                predecessor: self.predecessor.clone(),
+                issued_at: now,
+                expires_at: now + chrono::Duration::seconds(15),
+                trace_id: "planned-drain-test".into(),
+                correlation_id: Uuid::new_v4(),
+            });
+            assert_eq!(command.dispatch_key, work.dispatch_key);
+            let mut response = work.clone();
+            response.issued_at = now;
+            Ok(Some(response))
+        }
+
+        async fn claim_assignment(
+            &self,
+            command: ModuleStaticDistributionAssignmentClaimCommand,
+        ) -> Result<
+            Option<ModuleStaticDistributionAssignmentWorkItem>,
+            ModuleStaticDistributionRolloutError,
+        > {
+            let mut work = if self.reports.lock().unwrap().is_empty() {
+                self.healthy.clone()
+            } else {
+                self.active.clone()
+            };
+            assert_eq!(command.node_id, work.assignment.node_id);
+            work.assignment.claimed_by_agent = Some(command.agent_id);
+            Ok(Some(work))
+        }
+
+        async fn claim_preparation(
+            &self,
+            _: ModuleStaticDistributionAssignmentClaimCommand,
+        ) -> Result<
+            Option<ModuleStaticDistributionAssignmentWorkItem>,
+            ModuleStaticDistributionRolloutError,
+        > {
+            panic!("planned drain never claims replacement work")
+        }
+
+        async fn heartbeat_assignment(
+            &self,
+            command: ModuleStaticDistributionAssignmentHeartbeatCommand,
+        ) -> Result<
+            ModuleStaticDistributionAssignmentHeartbeatReceipt,
+            ModuleStaticDistributionRolloutError,
+        > {
+            let lease_checked_at = chrono::Utc::now();
+            Ok(ModuleStaticDistributionAssignmentHeartbeatReceipt {
+                claim_id: command.claim_id,
+                lease_checked_at,
+                lease_expires_at: lease_checked_at + chrono::Duration::minutes(5),
+            })
+        }
+
+        async fn report_assignment(
+            &self,
+            command: ModuleStaticDistributionAssignmentReport,
+        ) -> Result<
+            ModuleStaticDistributionAssignmentReportReceipt,
+            ModuleStaticDistributionRolloutError,
+        > {
+            let result = ModuleStaticDistributionAssignmentReportReceipt {
+                rollout_id: command.rollout_id,
+                rollout_revision: 1,
+                rollout_state_revision: 3,
+                rollout_status: ModuleStaticDistributionRolloutStatus::Converged,
+                node_id: command.node_id.clone(),
+                role: command.role,
+                observation_revision: command.expected_observation_revision + 1,
+                phase: command.phase,
+                created: true,
+            };
+            self.reports.lock().unwrap().push(command);
+            Ok(result)
+        }
+
+        async fn record_attested_native_predecessor_drain(
+            &self,
+            command: ModuleStaticNativePredecessorDrainCommand,
+        ) -> Result<ModuleStaticNativePredecessorDrainReceipt, ModuleStaticDistributionRolloutError>
+        {
+            assert_eq!(
+                Some(command.context.idempotency_key),
+                self.dispatch
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .map(|item| item.dispatch_key)
+            );
+            let mut drains = self.drains.lock().unwrap();
+            let first = drains.is_empty();
+            drains.push(command.clone());
+            if self.reject_first && first {
+                return Err(ModuleStaticDistributionRolloutError::Store(
+                    "fixture response lost".into(),
+                ));
+            }
+            Ok(ModuleStaticNativePredecessorDrainReceipt {
+                rollout_id: command.rollout_id,
+                predecessor_rollout_id: command.predecessor_rollout_id,
+                node_id: command.node_id,
+                idempotency_key: command.context.idempotency_key,
+                evidence_digest: format!("sha256:{}", "a".repeat(64)),
+            })
+        }
+    }
+
+    fn rollout(
+        work: &ModuleStaticDistributionAssignmentWorkItem,
+    ) -> ModuleStaticDistributionRollout {
+        let i = &work.rollout;
+        ModuleStaticDistributionRollout {
+            rollout_id: i.rollout_id,
+            predecessor_rollout_id: i.predecessor_rollout_id,
+            distribution_release_id: i.distribution_release_id,
+            transition_kind: ModuleStaticDistributionTransitionKind::Update,
+            rollout_revision: i.rollout_revision,
+            distribution_release_revision: i.distribution_release_revision,
+            release_state_revision_at_request: i.distribution_release_revision,
+            composition_revision: i.composition_revision,
+            composition_digest: i.composition_digest.clone(),
+            bundle_reference: i.bundle_reference.clone(),
+            bundle_root_digest: i.bundle_root_digest.clone(),
+            role_set_digest: i.role_set_digest.clone(),
+            executor_mode: i.executor_mode,
+            topology_reference: "topology:test".into(),
+            topology_digest: format!("sha256:{}", "b".repeat(64)),
+            policy_revision: i.policy_revision.clone(),
+            target_assignment_count: 1,
+            status: i.status,
+            requested_by: Uuid::new_v4(),
+            failure: None,
+            assignments: vec![work.assignment.clone()],
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires disposable executor and drainer TLS fixtures"]
+    async fn planned_stop_records_the_real_exit_without_failure_and_quarantines_uncertain_write() {
+        let fixtures = PathBuf::from(std::env::var_os("RUSTOK_NATIVE_AGENT_TEST_TLS_DIR").unwrap());
+        let read = |name: &str| std::fs::read(fixtures.join(name)).unwrap();
+        for reject_first in [false, true] {
+            let root = fixtures.join(format!("planned-{reject_first}"));
+            std::fs::create_dir(&root).unwrap();
+            let snapshot = snapshot(&root);
+            let run = root.join("run-fixture");
+            std::fs::create_dir(&run).unwrap();
+            let mut fence = FirstInstallFence::acquire(&run).unwrap();
+            let node = Uuid::new_v4();
+            let mut healthy = crate::native_preparer::test_work(node, b"old");
+            healthy.rollout.rollout_id = snapshot.operation_id();
+            healthy.rollout.status = ModuleStaticDistributionRolloutStatus::Activating;
+            healthy.assignment.candidate_artifact_digest = snapshot.artifact_digest().into();
+            healthy.assignment.phase = ModuleReconciliationPhase::Healthy;
+            healthy.assignment.observation_revision = 2;
+            healthy.expected_observation_revision = 2;
+            let mut active = healthy.clone();
+            active.claim_id = Uuid::new_v4();
+            active.assignment.active_claim_id = Some(active.claim_id);
+            active.rollout.status = ModuleStaticDistributionRolloutStatus::Converged;
+            active.assignment.phase = ModuleReconciliationPhase::Active;
+            active.assignment.observation_revision = 3;
+            active.expected_observation_revision = 3;
+            let mut next = crate::native_preparer::test_work(node, b"replacement");
+            next.rollout.rollout_revision = 2;
+            next.rollout.predecessor_rollout_id = Some(active.rollout.rollout_id);
+            next.assignment.phase = ModuleReconciliationPhase::Prepared;
+            next.assignment.observation_revision = 1;
+            next.assignment.predecessor_artifact_digest =
+                Some(active.assignment.candidate_artifact_digest.clone());
+            let owner = Arc::new(Owner {
+                healthy: healthy.clone(),
+                active: active.clone(),
+                reports: Mutex::new(Vec::new()),
+                drains: Mutex::new(Vec::new()),
+                reject_first,
+                replacement: rollout(&next),
+                predecessor: rollout(&active),
+                dispatch: Mutex::new(None),
+            });
+
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let config = MutualTlsListenerConfig::new(
+                address,
+                read("server.crt"),
+                read("server.key"),
+                read("ca.crt"),
+                Duration::from_secs(10),
+                Duration::from_secs(1),
+                2,
+                ARTIFACT_NODE_AGENT_MAX_MESSAGE_SIZE,
+                ARTIFACT_NODE_AGENT_MAX_MESSAGE_SIZE,
+            )
+            .unwrap();
+            let fingerprint = |name| {
+                PeerCertificateFingerprint::parse(std::str::from_utf8(&read(name)).unwrap().trim())
+                    .unwrap()
+            };
+            let auth = StaticModuleArtifactNodeAgentAuthenticator::new([
+                (
+                    fingerprint("executor.sha256"),
+                    ModuleArtifactNodeAgentIdentity::new(node, "exec")
+                        .unwrap()
+                        .with_native_execution(),
+                ),
+                (
+                    fingerprint("allowed.sha256"),
+                    ModuleArtifactNodeAgentIdentity::new(node, "drain")
+                        .unwrap()
+                        .with_native_drain(),
+                ),
+            ])
+            .unwrap();
+            let service = NativeDistributionAgentGrpcService::new(
+                owner.clone(),
+                auth,
+                WorkerAdmission::from_listener(&config).unwrap(),
+            )
+            .into_tonic_service(config.max_message_size);
+            let server = tokio::spawn(async move {
+                config
+                    .server()
+                    .unwrap()
+                    .add_service(service)
+                    .serve_with_incoming(TcpIncoming::from(listener))
+                    .await
+                    .unwrap();
+            });
+            let endpoint = Endpoint::from_shared(format!("https://{address}")).unwrap();
+            let tls = |cert, key| {
+                tonic::transport::ClientTlsConfig::new()
+                    .domain_name("localhost")
+                    .ca_certificate(Certificate::from_pem(read("ca.crt")))
+                    .identity(Identity::from_pem(read(cert), read(key)))
+            };
+            let mut observer = NativeReadinessObserver::connect(
+                endpoint.clone(),
+                tls("executor.crt", "executor.key"),
+                node,
+            )
+            .await
+            .unwrap();
+            let reporter = crate::NativeDrainReporter::connect(
+                endpoint,
+                tls("allowed.crt", "allowed.key"),
+                node,
+            )
+            .await
+            .unwrap();
+
+            let ingress = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let ingress_address = ingress.local_addr().unwrap();
+            let reserve = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = reserve.local_addr().unwrap().port();
+            drop(reserve);
+            let mut child = crate::native_process::command(&snapshot)
+                .unwrap()
+                .args([
+                    "--exact",
+                    "native_readiness::managed::tests::managed_child_fixture",
+                ])
+                .env(CHILD_PORT, port.to_string())
+                .env(CHILD_HTTP, "1")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .kill_on_drop(true)
+                .spawn()
+                .unwrap();
+            fence.child_started = true;
+            let pid = child.id().unwrap();
+            let listener = timeout(Duration::from_secs(8), async {
+                loop {
+                    if let Ok(listener) = exact_listener(&mut child, &snapshot, port).await {
+                        break listener;
+                    }
+                    sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .unwrap();
+            let core = ManagedFirstInstall {
+                child,
+                snapshot,
+                fence,
+                listener,
+                port,
+                observation: NativeServingObservation {
+                    claim_id: healthy.claim_id,
+                    rollout_id: healthy.rollout.rollout_id,
+                    node_id: node,
+                    expected_observation_revision: 2,
+                    artifact_digest: healthy.assignment.candidate_artifact_digest.clone(),
+                    status: NativeServingStatus::Ok,
+                },
+                work: healthy,
+                healthy_revision: Some(2),
+            };
+            let result = timeout(
+                Duration::from_secs(25),
+                core.supervise_local_ingress(
+                    &mut observer,
+                    ingress,
+                    std::future::pending(),
+                    reporter
+                        .wait_for_dispatch(active.rollout.rollout_id, Duration::from_millis(250)),
+                ),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert_eq!(result.exit.pid(), pid);
+            assert!(result.supervision_error.is_none() && result.owner_report_error.is_none());
+            assert!(result.local_fence_error.is_none());
+            assert!(TcpStream::connect(ingress_address).await.is_err());
+            let phases: Vec<_> = owner
+                .reports
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|r| r.phase)
+                .collect();
+            assert_eq!(phases, [ModuleReconciliationPhase::Active]);
+            let recorded = owner.drains.lock().unwrap()[0].clone();
+            assert_eq!(recorded.predecessor_pid, pid);
+            assert_eq!(recorded.candidate_observation_revision, 1);
+            assert_eq!(recorded.predecessor_observation_revision, 3);
+            assert_eq!(run.join(FENCE_FILE).exists(), reject_first);
+            match result.planned_drain.unwrap() {
+                PlannedDrainOutcome::Recorded(receipt) => {
+                    assert!(!reject_first);
+                    assert_eq!(receipt.idempotency_key, recorded.context.idempotency_key);
+                }
+                PlannedDrainOutcome::Unacknowledged { mut plan, .. } => {
+                    assert!(reject_first);
+                    plan.record_exit(&result.exit).await.unwrap();
+                    assert_eq!(
+                        owner.drains.lock().unwrap().as_slice(),
+                        [recorded.clone(), recorded]
+                    );
+                    assert!(run.join(FENCE_FILE).exists());
+                }
+            }
+            server.abort();
+        }
+    }
+}

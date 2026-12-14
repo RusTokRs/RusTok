@@ -215,6 +215,271 @@ impl Fixture {
         Ok(())
     }
 
+    pub(super) async fn verify_worker_start_is_fenced(
+        &self,
+        layout: &InstanceLayout,
+        environment: &BTreeMap<String, String>,
+        db: &sea_orm::DatabaseConnection,
+        release_id: Uuid,
+        node_id: Uuid,
+    ) -> Result<(), Box<dyn Error>> {
+        use sea_orm::{ConnectionTrait, DbBackend, Statement};
+
+        let mut url = url::Url::parse(&environment["DATABASE_URL"])?;
+        const APP_NAME: &str = "rustok_managed_no_worker_permit";
+        url.query_pairs_mut()
+            .append_pair("application_name", APP_NAME);
+        let reserve = TcpListener::bind("127.0.0.1:0").await?;
+        let port = reserve.local_addr()?.port();
+        drop(reserve);
+        let mut child = Command::new(&self.executable)
+            .arg("native-managed")
+            .env_clear()
+            .envs(environment)
+            .env("RUSTOK_INSTANCE_ROOT", layout.root())
+            .env("RUSTOK_ARTIFACT_NODE_ID", node_id.to_string())
+            .env("RUSTOK_CORE_INSTALL_RELEASE_ID", release_id.to_string())
+            .env("DATABASE_URL", url.as_str())
+            .env("DATABASE_AUTO_MIGRATE", "false")
+            .env("RUSTOK_BINDING", "127.0.0.1")
+            .env("RUSTOK_PORT", port.to_string())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .stdin(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()?;
+        let deadline = Instant::now() + Duration::from_secs(12);
+        // Do not confuse an executable that never started with a gated one.
+        // Observe its completed target measurement on the actual PostgreSQL
+        // session, then confirm the boot process is waiting with no listener.
+        loop {
+            let measured = db
+                .query_one_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT 1 FROM pg_catalog.pg_stat_activity
+                 WHERE application_name = $1 AND datname = current_database()
+                   AND state = 'idle' AND query LIKE '%pg_control_system%'",
+                    [APP_NAME.into()],
+                ))
+                .await?
+                .is_some();
+            if measured {
+                break;
+            }
+            if child.try_wait()?.is_some() || Instant::now() >= deadline {
+                return Err("signed child did not reach the measured worker-start gate".into());
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+        sleep(Duration::from_millis(300)).await;
+        assert!(child.try_wait()?.is_none());
+        assert!(
+            tokio::net::TcpStream::connect(("127.0.0.1", port))
+                .await
+                .is_err()
+        );
+        drop(
+            child
+                .stdin
+                .take()
+                .ok_or("managed Core control pipe missing")?,
+        );
+        assert!(
+            timeout(Duration::from_secs(5), child.wait())
+                .await??
+                .success()
+        );
+        Ok(())
+    }
+
+    pub(super) async fn verify_supervised<F, Fut>(
+        &self,
+        owner: impl ModuleStaticDistributionAgentPort + 'static,
+        layout: InstanceLayout,
+        environment: &BTreeMap<String, String>,
+        agent: PathBuf,
+        verify_active: F,
+    ) -> Result<(), Box<dyn Error>>
+    where
+        F: FnOnce(u16) -> Fut,
+        Fut: std::future::Future<Output = Result<(), Box<dyn Error>>>,
+    {
+        self.with_controller(owner, |endpoint, _tls, node| async move {
+            let staged = layout.deployment_cache_entry(&self.digest)?;
+            fs::create_dir_all(staged.parent().ok_or("staging parent missing")?)?;
+            fs::copy(&self.executable, staged)?;
+            let private = TcpListener::bind("127.0.0.1:0").await?;
+            let ingress = TcpListener::bind("127.0.0.1:0").await?;
+            let child_port = private.local_addr()?.port();
+            let ingress_port = ingress.local_addr()?.port();
+            drop(private);
+            drop(ingress);
+
+            let config = layout.config().join("native-first-install-pilot.json");
+            let config_bytes = serde_json::to_vec(&serde_json::json!({
+                "child_port": child_port, "ingress_port": ingress_port, "environment": environment
+            }))?;
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                let mut file = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&config)?;
+                file.write_all(&config_bytes)?;
+            }
+            let mut process = Command::new(agent)
+                .env_clear()
+                .env("RUSTOK_ARTIFACT_NODE_AGENT_MODE", "native_first_install")
+                .env("RUSTOK_ARTIFACT_NODE_AGENT_FIRST_INSTALL_CONFIG", config)
+                .env("RUSTOK_INSTANCE_ROOT", layout.root())
+                .env("RUSTOK_ARTIFACT_NODE_AGENT_NODE_ID", node.to_string())
+                .env("RUSTOK_ARTIFACT_NODE_AGENT_CONTROLLER_ENDPOINT", endpoint.uri().to_string().trim_end_matches('/'))
+                .env("RUSTOK_ARTIFACT_NODE_AGENT_CONTROLLER_CLIENT_CERT_PEM", self.tls_dir.join("executor.crt"))
+                .env("RUSTOK_ARTIFACT_NODE_AGENT_CONTROLLER_CLIENT_KEY_PEM", self.tls_dir.join("executor.key"))
+                .env("RUSTOK_ARTIFACT_NODE_AGENT_CONTROLLER_SERVER_CA_PEM", self.tls_dir.join("ca.crt"))
+                .env("RUSTOK_ARTIFACT_NODE_AGENT_CONTROLLER_SERVER_DOMAIN", "localhost")
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .stdin(Stdio::null())
+                .kill_on_drop(true)
+                .spawn()?;
+            let pid = process.id().ok_or("local supervisor has no PID")?;
+            let verification = tokio::select! {
+                observed = timeout(Duration::from_secs(85), verify_active(ingress_port)) => observed,
+                status = process.wait() => {
+                    let mut diagnostic = String::new();
+                    if let Some(stderr) = process.stderr.take() {
+                        use tokio::io::AsyncReadExt;
+                        stderr.take(4096).read_to_string(&mut diagnostic).await?;
+                    }
+                    return Err(format!("local supervisor exited before Active: {}; {}", status?, diagnostic.trim()).into());
+                }
+            };
+            let stopped = Command::new("/bin/kill").args(["-TERM", &pid.to_string()]).status().await?;
+            assert!(stopped.success());
+            let output = timeout(Duration::from_secs(25), process.wait_with_output()).await??;
+            if !output.status.success() {
+                return Err(format!("local supervisor did not finish the requested drain: {}", String::from_utf8_lossy(&output.stderr)).into());
+            }
+            verification??;
+            assert!(!layout.run().join("native-first-install.lock").exists());
+            let _closed_ingress = TcpListener::bind(("127.0.0.1", ingress_port)).await?;
+            let _closed_child = TcpListener::bind(("127.0.0.1", child_port)).await?;
+            Ok(())
+        }).await
+    }
+
+    pub(super) async fn verify_local_http(port: u16) -> Result<(), Box<dyn Error>> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut conn = tokio::net::TcpStream::connect(("127.0.0.1", port)).await?;
+        conn.write_all(b"GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            .await?;
+        let mut response = String::new();
+        timeout(
+            Duration::from_secs(4),
+            conn.take(4096).read_to_string(&mut response),
+        )
+        .await??;
+        assert!(response.starts_with("HTTP/1.1 200 "));
+        Ok(())
+    }
+
+    pub(super) async fn verify_installed_admin(
+        port: u16,
+        password: &str,
+        digital_case: bool,
+    ) -> Result<(), Box<dyn Error>> {
+        let login = Self::install_fixture_json(
+            port,
+            "/api/auth/login",
+            None,
+            serde_json::json!({"email": "installer@example.invalid", "password": password}),
+        )
+        .await?;
+        let token = login["access_token"]
+            .as_str()
+            .filter(|token| {
+                !token.is_empty()
+                    && token.bytes().all(|byte| {
+                        byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-')
+                    })
+            })
+            .ok_or("installer admin did not receive a token")?;
+        let catalog = Self::install_fixture_json(
+            port,
+            "/api/graphql",
+            Some(token),
+            serde_json::json!({"query": "{ moduleRegistry(limit: 100) { moduleSlug } }"}),
+        )
+        .await?;
+        let rows = catalog["data"]["moduleRegistry"]
+            .as_array()
+            .ok_or("installer administrator could not read the live module catalog")?;
+        let mut expected = std::collections::BTreeSet::from([
+            "auth",
+            "cache",
+            "channel",
+            "email",
+            "index",
+            "search",
+            "outbox",
+            "tenant",
+            "rbac",
+            "translation",
+            "modules",
+            "events",
+            "iggy_connector",
+        ]);
+        if digital_case {
+            expected.extend([
+                "accounting",
+                "flex",
+                "digital_key",
+                "media",
+                "digiseller_connector",
+            ]);
+        }
+        let actual: std::collections::BTreeSet<_> = rows
+            .iter()
+            .filter_map(|row| row["moduleSlug"].as_str())
+            .collect();
+        // Membership is build identity, not an assertion about per-tenant
+        // activation; enabling a module is a separate owner operation.
+        assert_eq!(rows.len(), expected.len());
+        assert_eq!(actual, expected);
+        Ok(())
+    }
+
+    async fn install_fixture_json(
+        port: u16,
+        path: &str,
+        token: Option<&str>,
+        body: serde_json::Value,
+    ) -> Result<serde_json::Value, Box<dyn Error>> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let body = serde_json::to_vec(&body)?;
+        let auth = token
+            .map(|token| format!("Authorization: Bearer {token}\r\n"))
+            .unwrap_or_default();
+        let headers = format!(
+            "POST {path} HTTP/1.1\r\nHost: localhost\r\nx-tenant-slug: installer\r\n{auth}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len(),
+        );
+        let mut conn = tokio::net::TcpStream::connect(("127.0.0.1", port)).await?;
+        conn.write_all(headers.as_bytes()).await?;
+        conn.write_all(&body).await?;
+        let mut response = String::new();
+        timeout(
+            Duration::from_secs(8),
+            conn.take(32768).read_to_string(&mut response),
+        )
+        .await??;
+        if !response.starts_with("HTTP/1.1 200 ") {
+            return Err("installed administrator HTTP verification failed".into());
+        }
+        let (_, body) = response
+            .split_once("\r\n\r\n")
+            .ok_or("invalid installer HTTP response")?;
+        serde_json::from_str(body).map_err(|_| "invalid installer JSON response".into())
+    }
+
     pub(super) async fn verify_managed(
         &self,
         owner: impl ModuleStaticDistributionAgentPort + 'static,
@@ -263,7 +528,11 @@ impl Fixture {
             let result = while_owned.await;
             let socket = tokio::net::TcpStream::connect(("127.0.0.1", port)).await?;
             drop(socket);
-            serving.drain().await?;
+            let exit = serving
+                .verify_loopback_traffic_and_drain(&mut observer)
+                .await?;
+            assert_ne!(exit.pid(), 0);
+            assert_eq!(exit.artifact_digest(), observed.artifact_digest);
             assert!(!layout.run().join("native-first-install.lock").exists());
             let _reaped = TcpListener::bind(("127.0.0.1", port)).await?;
             result?;

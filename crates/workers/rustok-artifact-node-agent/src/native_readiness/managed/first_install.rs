@@ -19,17 +19,21 @@ use rustok_runtime::{
     snapshot_native_role_for_probe,
 };
 use tokio::{
+    io::AsyncWriteExt,
     process::Child,
     time::{Instant, sleep},
 };
 use uuid::Uuid;
 
-use super::ManagedNativeDrain;
+use super::{ManagedNativeDrain, ManagedNativeExit};
 use crate::native_lease::{NativeAssignmentLease, REVISION, rpc_error, validate_protocol};
 use crate::native_readiness::{
     ListeningSocket, NativeReadinessObserver, NativeServingHandoff, NativeServingObservation,
-    NativeServingStatus, candidate, exact_listener, live_pid, probe,
+    NativeServingStatus, candidate, exact_listener, live_pid, loopback_reply, probe,
 };
+
+mod supervisor;
+pub use supervisor::{ManagedFirstInstallTermination, PlannedDrainOutcome};
 
 const SERVING_PROBE_LIMIT: Duration = Duration::from_secs(35);
 const CLEAN_DRAIN_LIMIT: Duration = Duration::from_secs(15);
@@ -45,6 +49,7 @@ pub struct ManagedFirstInstall {
     listener: ListeningSocket,
     port: u16,
     observation: NativeServingObservation,
+    healthy_revision: Option<u64>,
 }
 
 impl ManagedFirstInstall {
@@ -62,20 +67,125 @@ impl ManagedFirstInstall {
         if exact_listener(&mut self.child, &self.snapshot, self.port).await? != self.listener {
             return Err("managed Core listener changed before reporting health".into());
         }
-        observer
+        let outcome = observer
             .observe_and_report_healthy(&self.work, &self.snapshot, &mut self.child, self.port)
-            .await
+            .await?;
+        if let NativeServingHandoff::Recorded(receipt) = &outcome {
+            self.healthy_revision = Some(receipt.observation_revision);
+        }
+        Ok(outcome)
+    }
+
+    /// Verify a real change in access to the exact child's loopback HTTP
+    /// application under a fresh Healthy/Activating claim. This consumes and
+    /// drains the held process. It must not publish Active: no external route
+    /// or sustained worker/traffic supervision is established here.
+    pub async fn verify_loopback_traffic_and_drain(
+        mut self,
+        observer: &mut NativeReadinessObserver,
+    ) -> Result<ManagedNativeExit, String> {
+        let work = self.claim_healthy(observer).await?;
+        let mut lease = NativeAssignmentLease::new(&work);
+        lease.renew(&mut observer.controller).await?;
+        let mut pipe = self
+            .child
+            .stdin
+            .take()
+            .ok_or("managed Core control pipe missing")?;
+        lease
+            .watch(&mut observer.controller, async {
+                if exact_listener(&mut self.child, &self.snapshot, self.port).await?
+                    != self.listener
+                    || loopback_reply(&observer.http, self.port, "/health")
+                        .await?
+                        .0
+                        != reqwest::StatusCode::SERVICE_UNAVAILABLE
+                {
+                    return Err(
+                        "managed Core was not fenced before loopback traffic admission".into(),
+                    );
+                }
+                pipe.write_all(&[rustok_runtime::MANAGED_CORE_ADMIT_TRAFFIC])
+                    .await
+                    .map_err(|_| "could not deliver managed Core traffic admission")?;
+                let deadline = Instant::now() + Duration::from_secs(5);
+                loop {
+                    let (status, _) = loopback_reply(&observer.http, self.port, "/health").await?;
+                    if status == reqwest::StatusCode::OK {
+                        break;
+                    }
+                    if Instant::now() >= deadline {
+                        return Err(
+                            "managed Core did not open its loopback application route".into()
+                        );
+                    }
+                    sleep(Duration::from_millis(50)).await;
+                }
+                if exact_listener(&mut self.child, &self.snapshot, self.port).await?
+                    != self.listener
+                {
+                    return Err("managed Core listener changed during traffic admission".into());
+                }
+                Ok::<(), String>(())
+            })
+            .await??;
+        // Dropping the privately borrowed pipe on any error or cancellation
+        // immediately withdraws HTTP admission and requests an ordinary drain.
+        lease.renew(&mut observer.controller).await?;
+        self.child.stdin = Some(pipe);
+        self.drain_child().await
+    }
+
+    async fn claim_healthy(
+        &self,
+        observer: &mut NativeReadinessObserver,
+    ) -> Result<ModuleStaticDistributionAssignmentWorkItem, String> {
+        let revision = self
+            .healthy_revision
+            .ok_or("managed Core health was not acknowledged")?;
+        let work = observer.claim_managed_assignment().await?;
+        let assignment = &work.assignment;
+        if work.rollout.rollout_id != self.work.rollout.rollout_id
+            || work.rollout.rollout_revision != self.work.rollout.rollout_revision
+            || work.rollout.distribution_release_id != self.work.rollout.distribution_release_id
+            || work.rollout.bundle_root_digest != self.work.rollout.bundle_root_digest
+            || work.rollout.predecessor_rollout_id.is_some()
+            || work.rollout.status != ModuleStaticDistributionRolloutStatus::Activating
+            || assignment.phase != ModuleReconciliationPhase::Healthy
+            || assignment.node_id != observer.node_id.to_string()
+            || assignment.node_id != self.work.assignment.node_id
+            || assignment.role != ModuleStaticDistributionRole::Monolith
+            || assignment.predecessor_artifact_digest.is_some()
+            || assignment.candidate_artifact_digest != self.snapshot.artifact_digest()
+            || assignment.observation_revision != revision
+            || work.expected_observation_revision != revision
+            || work.claim_id.is_nil()
+            || assignment.active_claim_id != Some(work.claim_id)
+        {
+            return Err("managed traffic requires the exact owner's Healthy assignment".into());
+        }
+
+        Ok(work)
     }
 
     /// Release local launch authority only after a confirmed clean exit.
     pub async fn drain(mut self) -> Result<(), String> {
+        self.drain_child().await.map(drop)
+    }
+
+    async fn drain_child(&mut self) -> Result<ManagedNativeExit, String> {
+        let exit = self.confirm_child_exit().await?;
+        self.fence.release()?;
+        Ok(exit)
+    }
+
+    async fn confirm_child_exit(&mut self) -> Result<ManagedNativeExit, String> {
         if exact_listener(&mut self.child, &self.snapshot, self.port).await? != self.listener {
             return Err("managed Core listener changed before drain".into());
         }
         let mut drain =
             ManagedNativeDrain::track(&self.snapshot, &mut self.child, self.port).await?;
-        drain.drain(CLEAN_DRAIN_LIMIT).await?;
-        self.fence.release()
+        drain.drain(CLEAN_DRAIN_LIMIT).await
     }
 }
 
@@ -192,20 +302,7 @@ impl NativeReadinessObserver {
             );
         }
         let mut fence = FirstInstallFence::acquire(&layout.run())?;
-        let response = self
-            .controller
-            .claim_assignment(ClaimAssignmentRequest {
-                protocol_revision: REVISION,
-            })
-            .await
-            .map_err(rpc_error)?
-            .into_inner();
-        validate_protocol(response.protocol_revision)?;
-        let Some(claim_assignment_response::Result::WorkItemJson(bytes)) = response.result else {
-            return Err("owner returned no prepared Core execution assignment".into());
-        };
-        let work: ModuleStaticDistributionAssignmentWorkItem = serde_json::from_slice(&bytes)
-            .map_err(|_| "invalid managed Core execution assignment".to_owned())?;
+        let work = self.claim_managed_assignment().await?;
         validate_first_install(&work, expected_rollout_id, self.node_id)?;
         let request = RoleMaterializationRequest {
             operation_id: work.rollout.rollout_id,
@@ -250,6 +347,18 @@ impl NativeReadinessObserver {
             .map_err(|_| "could not start the verified managed Core image".to_owned())?;
 
         fence.child_started = true;
+        lease.renew(&mut self.controller).await?;
+        let pipe = child
+            .stdin
+            .as_mut()
+            .ok_or("managed Core control pipe missing")?;
+        lease
+            .watch(
+                &mut self.controller,
+                pipe.write_all(&[rustok_runtime::MANAGED_CORE_ADMIT_WORKERS]),
+            )
+            .await?
+            .map_err(|_| "could not deliver managed Core worker admission")?;
         let deadline = Instant::now() + SERVING_PROBE_LIMIT;
         let (listener, status) = lease
             .watch(&mut self.controller, async {
@@ -299,7 +408,27 @@ impl NativeReadinessObserver {
             listener,
             port,
             observation,
+            healthy_revision: None,
         })
+    }
+
+    async fn claim_managed_assignment(
+        &mut self,
+    ) -> Result<ModuleStaticDistributionAssignmentWorkItem, String> {
+        let response = self
+            .controller
+            .claim_assignment(ClaimAssignmentRequest {
+                protocol_revision: REVISION,
+            })
+            .await
+            .map_err(rpc_error)?
+            .into_inner();
+        validate_protocol(response.protocol_revision)?;
+        let Some(claim_assignment_response::Result::WorkItemJson(bytes)) = response.result else {
+            return Err("owner returned no prepared Core execution assignment".into());
+        };
+        serde_json::from_slice(&bytes)
+            .map_err(|_| "invalid managed Core execution assignment".to_owned())
     }
 }
 

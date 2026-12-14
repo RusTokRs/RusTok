@@ -11,6 +11,25 @@ composition. Fresh-bootstrap hosts can pass it to
 `InstallerCommandProvider::with_deployment` without opening a database. The
 provider owns preparation and rollout through the shared installer port.
 
+## Core build
+
+Build the normal platform CLI for the minimal Core composition with
+`cargo build --locked -p rustok-cli --no-default-features`. It includes
+Translation and the scoped installation schema, without the full owner's
+CLI providers or schema features. Build the Core server with the corresponding
+Core manifest and features. The CLI still checks the signature and exact
+compiled composition of the supplied base bundle. Building without this
+flag preserves the existing full CLI composition; it is not a substitute for
+Core or Digital Case.
+
+For the Digital Case CLI use
+`cargo build --locked -p rustok-cli --no-default-features --features digital-case`.
+Pair it with the server built from `modules.digital-case.toml`, including
+Media, Accounting, Flex, Digital Keys and DigiSeller. Media commands are
+registered under this profile; unrelated full-distribution providers are not.
+The CLI validates the same signed base identity before installation. Signing a
+composition does not force its modules on for every tenant.
+
 ## Commands
 
 Every `install plan`, `install preflight`, and `install apply` invocation
@@ -86,3 +105,12 @@ desired Modules rollout. The independently managed executor must still
 bring the monolith to health and convergence; without it, apply reports
 recovery required rather than success. Do not replace or retry an outstanding
 owner operation by signing new evidence under the same rollout identity.
+
+
+The clean Linux stock-apply pilot uses this pre-provisioned path with a
+real controller and independent loopback supervisor. It confirms that the
+command returns a deployment receipt and that the exact Core keeps serving
+after the CLI exits. This is not confirmation of a public or multi-node
+deployment, Windows, update, or rollback. Digital Case passed the same
+stock path separately, with its own exact signed composition and live
+18-module catalog.

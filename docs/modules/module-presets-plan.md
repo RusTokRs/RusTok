@@ -1042,6 +1042,32 @@ The scoped `rustok-installer-cli` library suite passed 11 tests and the
 `rustok-media` library suite passed 80, including single- and multi-page TIFF
 behavior and the persisted signing deadline.
 
+On 2026-12-14 the pre-provisioned stock `rustok-cli install apply` completed
+for Core on a fresh disposable Linux PostgreSQL database. The CLI was built
+with `--no-default-features`, carried Translation, and excluded Media,
+Accounting and Forum from its normal dependencies. The default full CLI
+profile remains available. The pilot used the exact signed Core binary,
+a rehearsed recovery archive, separate installer and executor mTLS
+identities, and a real controller and independent native agent. The CLI
+returned `completed` with a deployment receipt, and the local supervisor
+continued serving HTTP through the actual loopback ingress after the CLI
+exited; the administrator provisioned by apply signed in through that
+ingress. Tables for excluded owners were absent. No public ingress,
+Windows run, Digital Case install, update or rollback is established by
+this evidence.
+
+The same pre-provisioned stock command also passed for Digital Case on
+2026-12-14 in a separate clean Linux PostgreSQL database. The CLI uses
+`--no-default-features --features digital-case` and matches the signed server
+from `modules.digital-case.toml`. After `completed`, the retained supervisor
+served HTTP and the administrator signed in. The live catalog contained
+exactly 18 modules, including Media, Accounting, Flex, Digital Keys, and
+DigiSeller. Media, Accounting, Flex, and key stock relations existed; excluded
+Forum, Content, Commerce, Alloy, Workflow, and Taxonomy relations remained
+absent. The installation run did not use demo data or perform a sale.
+The catalog check does not assert per-tenant activation. Update, rollback,
+Windows and public ingress remain unverified.
+
 The installer-to-Modules hand-off now passes the signed-base fixture on a
 fresh PostgreSQL database. The rollout ledger previously failed to read
 completed receipts and assignment ordinals because SQL returned `INT4`

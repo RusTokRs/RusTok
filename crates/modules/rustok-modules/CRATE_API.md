@@ -244,6 +244,20 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   claim, renew and report one exact native role assignment. Trusted transports
   derive the principal before calling it. The projection cannot author
   topology, request a rollout, or request recovery.
+- The static rollout owner exposes trusted host-side `inspect_native_drain_plan`
+  and `authorize_native_drain`. A prepared monolith and drain-only mTLS
+  credential are not maintenance permission. The host authorizer (default
+  deny) verifies persisted operator and maintenance evidence for the exact
+  plan. The stored decision binds the node, releases, topology, observation
+  revisions, live predecessor claim identity, rollout state revision and
+  global security epoch. Renewal of the same claim does not change the plan.
+  The drain-only agent projection dispatches that decision once for its exact
+  running predecessor, binding the authenticated actor and supervisor's key
+  to a non-renewable window of up to 15 seconds. The owner revalidates the
+  decision on each replay; no execution-lease credential is returned. Clean
+  exit uses that same dispatch key, even if proof arrives after the window.
+  Neither dispatch nor exit receipt permits successor launch or traffic;
+  the production provider of the operator's maintenance decision remains open.
 - `SeaOrmModuleTransitionService` (via `ModuleControlPlane::transitions()`)
   owns durable transition checkpoints and the governed artifact transition:
   `start_governed_automatic_artifact_transition` accepts a

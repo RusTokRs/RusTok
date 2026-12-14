@@ -198,6 +198,20 @@ digests and cannot change the active composition or an existing intake record.
 
 ## Known Limitations / Pending Implementation
 
+- In a single-node native monolith update, the observed first-install
+  process may renew an existing Active lease while its exact replacement is
+  prepared. An initial preparation failure does not withdraw that lease.
+  Losing the old process during staging clears observed readiness, not the
+  candidate selection. This is not a replacement start or rollback path:
+  the drain journal now requires a separate, durable, exact maintenance
+  decision (migration 000325) under the current security epoch. Neither
+  prepared bytes nor the drain-only credential can create that decision.
+  The controller can dispatch an already approved stop once to a separately
+  authenticated supervisor, with a non-renewable window of at most 15 seconds.
+  The host-side authorizer still defaults to deny; the stock installer has
+  no production maintenance evidence provider. Successor worker and traffic
+  startup require a separate authorization.
+
 - Standalone snapshot restore cleanup now has a durable, separately authorized
   inventory/abandonment decision and explicit resumable provider cleanup with
   an immutable logical absence observation. Production quiescence verification,

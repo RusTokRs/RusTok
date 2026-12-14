@@ -12,6 +12,7 @@ use super::{
     ModuleStaticDistributionAssignmentReportReceipt, ModuleStaticDistributionAssignmentWorkItem,
     ModuleStaticDistributionRecoveryRequest, ModuleStaticDistributionRolloutAuthorizer,
     ModuleStaticDistributionRolloutError, ModuleStaticDistributionRolloutRequest,
+    ModuleStaticNativeDrainClaimCommand, ModuleStaticNativeDrainWorkItem,
     ModuleStaticNativePredecessorDrainCommand, ModuleStaticNativePredecessorDrainReceipt,
     SeaOrmModuleStaticDistributionRolloutService,
 };
@@ -21,6 +22,16 @@ use super::{
 /// desired rollouts, choose topology, or request recovery through this port.
 #[async_trait]
 pub trait ModuleStaticDistributionAgentPort: Send + Sync {
+    /// Only the drain-supervisor transport may dispatch an authorized stop.
+    async fn claim_native_drain(
+        &self,
+        _command: ModuleStaticNativeDrainClaimCommand,
+    ) -> Result<Option<ModuleStaticNativeDrainWorkItem>, ModuleStaticDistributionRolloutError> {
+        Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+            "native predecessor stop dispatch is not configured".into(),
+        ))
+    }
+
     /// Only the authenticated drain-supervisor transport may call this port.
     async fn record_attested_native_predecessor_drain(
         &self,
@@ -134,6 +145,13 @@ impl SeaOrmModuleStaticDistributionAgentService {
 
 #[async_trait]
 impl ModuleStaticDistributionAgentPort for SeaOrmModuleStaticDistributionAgentService {
+    async fn claim_native_drain(
+        &self,
+        command: ModuleStaticNativeDrainClaimCommand,
+    ) -> Result<Option<ModuleStaticNativeDrainWorkItem>, ModuleStaticDistributionRolloutError> {
+        self.inner.claim_authenticated_native_drain(command).await
+    }
+
     async fn record_attested_native_predecessor_drain(
         &self,
         command: ModuleStaticNativePredecessorDrainCommand,

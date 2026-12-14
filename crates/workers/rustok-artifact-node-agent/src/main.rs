@@ -22,9 +22,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         Ok(mode) if mode == "dynamic" => {}
         Ok(mode) if mode == "native_preparation" => return native_main::run(false).await,
         Ok(mode) if mode == "native_startup_probe" => return native_main::run(true).await,
+        #[cfg(any(target_os = "linux", windows))]
+        Ok(mode) if mode == "native_first_install" => {
+            return native_main::run_local_first_install().await;
+        }
         _ => {
             return Err(
-                "RUSTOK_ARTIFACT_NODE_AGENT_MODE must be dynamic, native_preparation or native_startup_probe".into(),
+                "RUSTOK_ARTIFACT_NODE_AGENT_MODE must be dynamic, native_preparation, native_startup_probe or native_first_install (Linux/Windows)".into(),
             );
         }
     }

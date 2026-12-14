@@ -106,8 +106,16 @@ and the independently configured `RUSTOK_CORE_INSTALL_SUPERVISOR_PUBLIC_KEY`.
 The agent supplies the release and node from the assignment. Host startup
 validates the signature, executable, prepared instance and the actual
 PostgreSQL endpoint, cluster identifier and database OID before application
-migrations, business traffic and workers. This startup check is not an
-ongoing database lease or a production traffic cutover. A second cooperating
+migrations, business traffic and workers. A signed first install waits on the
+private pipe for worker admission before application startup. Once the
+application is ready, only the loopback readiness/liveness routes are exposed
+until the traffic command. The bounded acceptance method sends that command
+under a fresh Healthy assignment while Modules is Activating, verifies the
+same child actually opens a non-diagnostic HTTP route, then drains it. EOF
+closes ingress and begins normal shutdown; out-of-order bytes are rejected.
+An unsigned generic managed process still accepts EOF only. Use a matching
+signed Core and operations tool release; there is no fallback protocol.
+This is not an ongoing database lease or an external cutover. A second cooperating
 executor cannot start against that instance, even using
 the same mTLS credentials. The retained process can produce a new, exact
 `Healthy` report using the owner-issued claim. Release the local fence only
@@ -117,16 +125,81 @@ proving the process and all its workers are stopped. The fence only protects
 one trusted instance root and provides no cluster-wide worker or ingress
 authority.
 
+## Supervised local first install
+
+On Linux or Windows, set `RUSTOK_ARTIFACT_NODE_AGENT_MODE=native_first_install`
+on the independently managed operations service, not the installer process.
+Use a signed operations tool release, an initialized instance root, the same
+controller mTLS settings and a node certificate with native execution scope.
+Set `RUSTOK_ARTIFACT_NODE_AGENT_FIRST_INSTALL_CONFIG` to an absolute regular JSON
+file protected by the operations account (it may contain the database URL).
+It contains distinct nonzero `child_port` and `ingress_port` fields and an
+`environment` map with the explicit Core configuration listed above. Expect
+the signed role bytes in the existing deployment cache. Start the service
+before submitting the first-install rollout; it waits for preparation for up
+to five minutes and refuses replacement/recovery serving.
+
+This mode owns a real IPv4 loopback ingress listener; it cannot expose a
+public or fleet route. It checks the exact child owns the private listener
+before and after each upstream connect, and verifies readiness and ordinary
+HTTP through the ingress before reporting `Active`. The still-running
+supervisor claims and renews the converged assignment, periodically checks
+readiness, and withdraws ingress on health or lease loss. On shutdown it
+closes ingress, drains the exact child, and records the stopped assignment
+under the retained lease. A controller outage or ambiguous exit can leave
+the owner state requiring reconciliation. Do not automatically restart this
+first-install mode or clear a quarantined lock. Use a separate deliberate
+recovery operation.
+
 ## Known Limitations / Pending Implementation
 
-Neither the retained-process API nor its bounded diagnostic variant admits
-traffic or issues `Active`. The standalone agent and stock installer aren't
-wired to a durable serving supervisor. The real-process test uses the installer
-schema ports on a fresh PostgreSQL database and observes `Healthy` while the child is alive and drains it without issuing
-an installer completion receipt. The authority for serving admission,
-ongoing supervision, and reconciliation on lost or aborted handoff still
-needs to be wired before stock apply can finish. Replacement and recovery
-launches remain outside this first-install capability.
+This service is an explicit local-only deployment path. It is not public
+ingress, HA worker fencing or replacement/recovery supervision. The complete
+production service registration still needs packaging. The first-install JSON
+may explicitly opt in with `"maintenance_drain": true` (default false). Supply
+the drain-only client credentials under
+`RUSTOK_ARTIFACT_NODE_AGENT_DRAIN_CONTROLLER`, with the same TLS field suffixes
+as the normal controller configuration. It uses the same controller endpoint
+but must not reuse the execution certificate.
+
+The supervisor polls for an already approved owner decision for its exact
+running predecessor. One dispatch key may be replayed within the original
+15-second maximum, without extending the window. It rechecks the assignment,
+actual local health and controller authorization before removing ingress.
+A missing, expired or unavailable dispatch leaves the process serving under its
+normal lease. A clean planned stop is reported using the same dispatch key,
+not as a failure observation. An unacknowledged write retains its evidence and
+quarantines the fence. A spent or expired dispatch is not reassigned; use
+explicit reconciliation rather than restarting the handoff automatically.
+
+The stock installer still has no production host authority for creating the
+maintenance decision; prepared bytes alone cannot cause downtime. Successor
+worker and traffic admission are separate and not implemented by this hook.
+
+On Linux, the ignored agent test
+`planned_stop_records_the_real_exit_without_failure_and_quarantines_uncertain_write`
+runs an actual child and loopback ingress through the gRPC adapter. Provide
+a disposable `RUSTOK_NATIVE_AGENT_TEST_TLS_DIR` with a test CA/server and
+separate `executor.*` and `allowed.*` client identities including fingerprints.
+It exercises an acknowledged drain and an unavailable response with exact retry,
+against a test-only Modules port. No installed server, database or production
+credential is used by this test.
+
+The disposable
+Linux pilot can run the real agent binary via
+`RUSTOK_NATIVE_FIRST_INSTALL_AGENT_BINARY` alongside the regular managed
+lease fixture; without it the bounded probe never reports `Active`.
+To also exercise pre-provisioned `rustok-cli install apply`, provide the
+Core CLI in `RUSTOK_STOCK_INSTALL_CLI_BINARY`, the real controller in
+`RUSTOK_PREPARED_CORE_TEST_CONTROLLER`, and a separate installer TLS
+identity (`allowed.crt`, `allowed.key`, `allowed.sha256`) in the fixture
+directory. The managed executor uses its own `executor.*` identity. The
+pilot creates and tears down a disposable PostgreSQL cluster; it does not
+accept an ambient database URI.
+For a stock-only Digital Case run, select the Digital Case CLI and server,
+then use `--digital-case-install-binary` with `--managed-lease-test` and
+`--native-tls-fixture`. That mode does not rebuild the demo or simulate
+commerce.
 
 The Linux disposable-PostgreSQL integration test
 `native_preparer::tests::exact_serving_core_is_observed_only_under_the_matching_live_lease`

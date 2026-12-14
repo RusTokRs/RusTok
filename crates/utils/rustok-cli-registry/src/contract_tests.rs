@@ -66,7 +66,16 @@ fn test_selected_distribution_registry_integration() {
     let runtime = RuntimeComposition::without_database(serde_json::Value::Null);
     let registry = selected_distribution_registry(&runtime);
 
-    assert_eq!(registry.len(), 9);
+    assert_eq!(
+        registry.len(),
+        if cfg!(feature = "full-distribution") {
+            9
+        } else if cfg!(feature = "digital-case") {
+            6
+        } else {
+            5
+        }
+    );
     assert!(!registry.is_empty());
 
     let commands = registry.commands();
@@ -76,9 +85,23 @@ fn test_selected_distribution_registry_integration() {
     let namespaces: std::collections::BTreeSet<_> =
         commands.iter().map(|c| c.namespace.as_str()).collect();
     assert!(namespaces.contains("core"));
-    assert!(namespaces.contains("blog"));
-    assert!(namespaces.contains("media"));
+    assert_eq!(
+        namespaces.contains("blog"),
+        cfg!(feature = "full-distribution")
+    );
+    assert_eq!(
+        namespaces.contains("media"),
+        cfg!(any(feature = "full-distribution", feature = "digital-case"))
+    );
     assert!(namespaces.contains("module"));
     assert!(namespaces.contains("rbac"));
-    assert!(namespaces.contains("social_graph"));
+    assert!(
+        commands
+            .iter()
+            .any(|command| command.namespace == "install" && command.name == "apply")
+    );
+    assert_eq!(
+        namespaces.contains("social_graph"),
+        cfg!(feature = "full-distribution")
+    );
 }

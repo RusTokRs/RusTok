@@ -16,7 +16,69 @@ rustdoc-args = ["--cfg", "docsrs"]
 workspace = true
 
 [features]
-default = ["accounting-schema", "ai-schema", "alloy-schema", "blog-schema", "catalog-schema", "checkout-schema", "comments-schema", "content-schema", "customer-schema", "forms-schema", "forum-schema", "marketplace-balance-schema", "marketplace-payout-schema", "mcp-schema", "media-schema", "moderation-schema", "navigation-schema", "pages-schema", "product-relations-schema", "profiles-schema", "region-schema", "seo-schema", "taxonomy-schema", "workflow-schema"]
+default = ["full-distribution"]
+digital-case = [
+    "accounting-schema",
+    "media-schema",
+    "rustok-distribution/mod-translation",
+    "rustok-distribution/mod-accounting",
+    "rustok-distribution/mod-flex",
+    "rustok-distribution/mod-media",
+    "rustok-distribution/mod-digiseller_connector",
+]
+full-distribution = [
+    "accounting-schema",
+    "ai-schema",
+    "alloy-schema",
+    "blog-schema",
+    "catalog-schema",
+    "checkout-schema",
+    "comments-schema",
+    "content-schema",
+    "customer-schema",
+    "forms-schema",
+    "forum-schema",
+    "marketplace-balance-schema",
+    "marketplace-payout-schema",
+    "mcp-schema",
+    "media-schema",
+    "moderation-schema",
+    "navigation-schema",
+    "pages-schema",
+    "product-relations-schema",
+    "profiles-schema",
+    "region-schema",
+    "seo-schema",
+    "taxonomy-schema",
+    "workflow-schema",
+    "rustok-distribution/mod-cart",
+    "rustok-distribution/mod-customer",
+    "rustok-distribution/mod-product",
+    "rustok-distribution/mod-profiles",
+    "rustok-distribution/mod-region",
+    "rustok-distribution/mod-pricing",
+    "rustok-distribution/mod-inventory",
+    "rustok-distribution/mod-order",
+    "rustok-distribution/mod-payment",
+    "rustok-distribution/mod-fulfillment",
+    "rustok-distribution/mod-commerce",
+    "rustok-distribution/mod-content",
+    "rustok-distribution/mod-blog",
+    "rustok-distribution/mod-forum",
+    "rustok-distribution/mod-comments",
+    "rustok-distribution/mod-pages",
+    "rustok-distribution/mod-page_builder",
+    "rustok-distribution/mod-taxonomy",
+    "rustok-distribution/mod-alloy",
+    "rustok-distribution/mod-flex",
+    "rustok-distribution/mod-media",
+    "rustok-distribution/mod-seo",
+    "rustok-distribution/mod-workflow",
+    "rustok-starter/mod-blog",
+    "rustok-starter/mod-forum",
+    "rustok-starter/mod-pages",
+    "rustok-starter/mod-navigation",
+]
 accounting-schema = ["rustok-installer-persistence/accounting-schema"]
 ai-schema = ["rustok-installer-persistence/ai-schema"]
 alloy-schema = ["rustok-installer-persistence/alloy-schema"]
@@ -53,13 +115,13 @@ chrono.workspace = true
 rustok-cli-core.workspace = true
 rustok-artifact-node-transport.workspace = true
 rustok-worker-transport.workspace = true
-rustok-distribution = { workspace = true, features = ["mod-cart", "mod-customer", "mod-product", "mod-profiles", "mod-region", "mod-pricing", "mod-inventory", "mod-order", "mod-payment", "mod-fulfillment", "mod-commerce", "mod-content", "mod-blog", "mod-forum", "mod-comments", "mod-pages", "mod-page_builder", "mod-taxonomy", "mod-alloy", "mod-flex", "mod-media", "mod-seo", "mod-workflow"] }
+rustok-distribution.workspace = true
 rustok-core.workspace = true
 rustok-installer.workspace = true
 rustok-installer-persistence.workspace = true
 rustok-events-module = { workspace = true, features = ["outbox-publisher"] }
 rustok-runtime.workspace = true
-rustok-starter = { workspace = true, features = ["mod-blog", "mod-forum", "mod-pages", "mod-navigation"] }
+rustok-starter.workspace = true
 rustok-tenant.workspace = true
 serde.workspace = true
 serde_json.workspace = true

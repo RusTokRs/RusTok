@@ -33,8 +33,8 @@ mod platform;
 
 pub use candidate::{NativeCandidatePreflight, NativeCandidateStatus};
 pub use managed::{
-    ManagedFirstInstall, ManagedNativeDrain, ManagedNativeExit, NativeDrainRecordContext,
-    NativeDrainReporter,
+    ManagedFirstInstall, ManagedFirstInstallTermination, ManagedNativeDrain, ManagedNativeExit,
+    NativeDrainRecordContext, NativeDrainReporter, NativePlannedDrain, PlannedDrainOutcome,
 };
 
 const MAX_REPLY_BYTES: usize = 4096;
@@ -142,7 +142,17 @@ impl NativeReadinessObserver {
             return Ok(NativeServingHandoff::NotReady(observation));
         }
 
-        let report = healthy_report(work, observation)?;
+        let report = serving_report(work, observation, ModuleReconciliationPhase::Healthy, None)?;
+        let receipt = self.submit_serving_report(work, &lease, report).await?;
+        Ok(NativeServingHandoff::Recorded(receipt))
+    }
+
+    async fn submit_serving_report(
+        &mut self,
+        work: &ModuleStaticDistributionAssignmentWorkItem,
+        lease: &NativeAssignmentLease,
+        report: ModuleStaticDistributionAssignmentReport,
+    ) -> Result<ModuleStaticDistributionAssignmentReportReceipt, String> {
         let report_json = serde_json::to_vec(&report)
             .map_err(|_| "could not encode native readiness report".to_string())?;
         let now = Instant::now();
@@ -182,7 +192,7 @@ impl NativeReadinessObserver {
         {
             return Err("native readiness receipt does not match the reported assignment".into());
         }
-        Ok(NativeServingHandoff::Recorded(receipt))
+        Ok(receipt)
     }
 
     async fn observe_under_lease(
@@ -263,18 +273,29 @@ impl NativeReadinessObserver {
     }
 }
 
-fn healthy_report(
+fn serving_report(
     work: &ModuleStaticDistributionAssignmentWorkItem,
     observation: NativeServingObservation,
+    phase: ModuleReconciliationPhase,
+    ingress: Option<u16>,
 ) -> Result<ModuleStaticDistributionAssignmentReport, String> {
+    let namespace: &[u8] = match (phase, ingress) {
+        (ModuleReconciliationPhase::Healthy, None) => b"rustok.native.serving.readiness.v1",
+        (ModuleReconciliationPhase::Active, Some(_)) => b"rustok.native.loopback.activation.v1",
+        (ModuleReconciliationPhase::Failed, None) => b"rustok.native.serving.stopped.v1",
+        _ => return Err("native serving evidence does not match the report phase".into()),
+    };
     let rollout = &work.rollout;
     let assignment = &work.assignment;
     let agent_id = assignment
         .claimed_by_agent
         .clone()
         .ok_or_else(|| "native readiness claim is missing its agent identity".to_string())?;
-    let evidence = serde_json::to_vec(&observation)
-        .map_err(|_| "could not encode native readiness evidence".to_string())?;
+    let evidence = match ingress {
+        Some(port) => serde_json::to_vec(&(observation, port)),
+        None => serde_json::to_vec(&observation),
+    }
+    .map_err(|_| "could not encode native readiness evidence".to_string())?;
     Ok(ModuleStaticDistributionAssignmentReport {
         claim_id: work.claim_id,
         rollout_id: rollout.rollout_id,
@@ -282,7 +303,7 @@ fn healthy_report(
         role: assignment.role,
         candidate_artifact_digest: assignment.candidate_artifact_digest.clone(),
         expected_observation_revision: work.expected_observation_revision,
-        phase: ModuleReconciliationPhase::Healthy,
+        phase,
         distribution_release_id: rollout.distribution_release_id,
         distribution_release_revision: rollout.distribution_release_revision,
         composition_revision: rollout.composition_revision,
@@ -291,13 +312,24 @@ fn healthy_report(
         role_set_digest: rollout.role_set_digest.clone(),
         policy_revision: rollout.policy_revision.clone(),
         executor_mode: rollout.executor_mode,
-        health_evidence: Some(ModuleReconciliationEvidence {
-            reference: format!("native-serving-readiness:v1:{}", work.claim_id),
-            digest: format!("sha256:{}", hex::encode(Sha256::digest(evidence))),
+        health_evidence: (phase != ModuleReconciliationPhase::Failed).then(|| {
+            ModuleReconciliationEvidence {
+                reference: match ingress {
+                    Some(port) => format!("native-loopback-ingress:v1:{port}:{}", work.claim_id),
+                    None => format!("native-serving-readiness:v1:{}", work.claim_id),
+                },
+                digest: format!("sha256:{}", hex::encode(Sha256::digest(evidence))),
+            }
         }),
-        failure: None,
+        failure: (phase == ModuleReconciliationPhase::Failed).then(|| {
+            rustok_modules::ModuleReconciliationFailure {
+                code: "native_serving_stopped".into(),
+                detail: "Managed first-install ingress is closed and the tracked child has exited"
+                    .into(),
+            }
+        }),
         agent_id,
-        idempotency_key: Uuid::new_v5(&work.claim_id, b"rustok.native.serving.readiness.v1"),
+        idempotency_key: Uuid::new_v5(&work.claim_id, namespace),
     })
 }
 

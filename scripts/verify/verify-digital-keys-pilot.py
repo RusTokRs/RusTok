@@ -746,12 +746,7 @@ def wait_exact_core_ok(base, process, snapshot, operator):
     raise RuntimeError(f"exact Core did not report ok ({', '.join(failed)})")
 
 
-def core_readiness(binary, work, db, config, jwt, pg_bin, smtp_port, smtp_ca, smtp_enabled,
-                   lease_test=None, tls_fixture=None):
-    require(sys.platform == "linux", "exact process validation requires Linux /proc")
-    password = "Pilot-Aa1!" + secrets.token_hex(16)
-    env = pilot_environment(work, config, jwt, password)
-    env.update(DATABASE_URL=f"{db}/core", RUSTOK_MODULES_MANIFEST=str(ROOT / MANIFESTS["core"]))
+def configure_smtp_readiness(config, smtp_port, smtp_ca):
     # Exercise a real configured Email backend instead of changing the meaning
     # of a disabled or unreachable SMTP backend in readiness.
     cfg = config / "browser-smoke.yaml"
@@ -764,6 +759,43 @@ def core_readiness(binary, work, db, config, jwt, pg_bin, smtp_port, smtp_ca, sm
         "      reset_base_url: https://pilot.example.invalid/reset\n"
         "      smtp:\n        host: localhost\n"
         f"        port: {smtp_port}\n        ca_pem: {json.dumps(smtp_ca)}"))
+
+
+def stock_install(profile, binary, work, db, env, pg_bin, lease_test, tls_fixture):
+    """Run only the signed stock CLI path; no host seed, demo or commerce simulation."""
+    stock_cli = os.environ["RUSTOK_STOCK_INSTALL_CLI_BINARY"]
+    controller = os.environ["RUSTOK_PREPARED_CORE_TEST_CONTROLLER"]
+    agent = os.environ["RUSTOK_NATIVE_FIRST_INSTALL_AGENT_BINARY"]
+    names = ("RUSTOK_ENV", "RUSTOK_CONFIG_DIR", "RUSTOK_JWT_KEYRING_FILE",
+             "JWT_ISSUER", "RUSTOK_MODULES_MANIFEST")
+    fixture = work / f"{profile}-stock-environment.json"
+    fixture.write_text(json.dumps({name: env[name] for name in names}))
+    fixture.chmod(0o600)
+    test_env = fixture_environment()
+    test_env.update(
+        RUSTOK_STOCK_INSTALL_PROFILE=profile,
+        RUSTOK_STOCK_INSTALL_CLI_BINARY=str(Path(stock_cli).resolve(strict=True)),
+        RUSTOK_PREPARED_CORE_TEST_CONTROLLER=str(Path(controller).resolve(strict=True)),
+        RUSTOK_PREPARED_CORE_TEST_ADMIN_URL=f"{db}/postgres",
+        RUSTOK_PREPARED_CORE_TEST_PG_BIN=str(pg_bin),
+        RUSTOK_INSTALLER_CONTROLLER_TEST_TLS_DIR=str(tls_fixture),
+        RUSTOK_NATIVE_AGENT_TEST_TLS_DIR=str(tls_fixture),
+        RUSTOK_NATIVE_FIRST_INSTALL_AGENT_BINARY=str(Path(agent).resolve(strict=True)),
+        RUSTOK_NATIVE_STARTUP_PROBE_TEST_BINARY=str(binary),
+        RUSTOK_NATIVE_SERVING_TEST_ENV_FILE=str(fixture),
+    )
+    run(lease_test, "prepared_core_submits_only_for_the_verified_postgres_target",
+        "--ignored", "--exact", env=test_env)
+    print(f"PASS: {profile} stock install apply, Active, and administrator login", flush=True)
+
+
+def core_readiness(binary, work, db, config, jwt, pg_bin, smtp_port, smtp_ca, smtp_enabled,
+                   lease_test=None, tls_fixture=None):
+    require(sys.platform == "linux", "exact process validation requires Linux /proc")
+    password = "Pilot-Aa1!" + secrets.token_hex(16)
+    env = pilot_environment(work, config, jwt, password)
+    env.update(DATABASE_URL=f"{db}/core", RUSTOK_MODULES_MANIFEST=str(ROOT / MANIFESTS["core"]))
+    configure_smtp_readiness(config, smtp_port, smtp_ca)
     host_token = secrets.token_hex(32)
     observability_token = secrets.token_hex(32)
     env["RUSTOK_HOST_AUTHORITY_CREDENTIALS"] = json.dumps([{
@@ -837,9 +869,13 @@ def core_readiness(binary, work, db, config, jwt, pg_bin, smtp_port, smtp_ca, sm
             RUSTOK_NATIVE_SERVING_TEST_ENV_FILE=str(fixture),
             RUSTOK_NATIVE_STARTUP_PROBE_TEST_BINARY=str(binary),
         )
+        if local_agent := os.environ.get("RUSTOK_NATIVE_FIRST_INSTALL_AGENT_BINARY"):
+            test_env["RUSTOK_NATIVE_FIRST_INSTALL_AGENT_BINARY"] = str(Path(local_agent).resolve(strict=True))
         run(lease_test, "postgres_owner_assignment_launches_real_managed_core",
             "--ignored", "--exact", env=test_env)
         check_scoped_schema(pg_bin, work, db, "core", database="managed_core")
+        if os.environ.get("RUSTOK_STOCK_INSTALL_CLI_BINARY"):
+            stock_install("core", binary, work, db, env, pg_bin, lease_test, tls_fixture)
 
     # This is the already-initialized database, so restart must not require DDL.
     env["DATABASE_AUTO_MIGRATE"] = "false"
@@ -1075,14 +1111,22 @@ def main():
     binaries.add_argument("--save-binaries", type=Path, help="save built binaries to a new directory for a repeat run")
     binaries.add_argument("--core-readiness-binary", type=Path,
                           help="verify an existing Core binary, isolated candidate and PostgreSQL failure")
+    binaries.add_argument("--digital-case-install-binary", type=Path,
+                          help="verify only stock Digital Case installation with a built server")
     parser.add_argument("--managed-lease-test", type=Path,
                         help="run a compiled native-agent lease test after the Core fixture is drained")
     parser.add_argument("--native-tls-fixture", type=Path,
                         help="disposable certificate fixture for --managed-lease-test")
     args = parser.parse_args()
-    if args.managed_lease_test or args.native_tls_fixture:
-        if not (args.core_readiness_binary and args.managed_lease_test and args.native_tls_fixture):
-            parser.error("managed lease verification requires Core binary, test binary and TLS fixture")
+    if args.managed_lease_test or args.native_tls_fixture or args.digital_case_install_binary:
+        if not ((args.core_readiness_binary or args.digital_case_install_binary)
+                and args.managed_lease_test and args.native_tls_fixture):
+            parser.error("managed install verification requires a server, test binary and TLS fixture")
+    if args.digital_case_install_binary and not all(os.environ.get(key) for key in (
+        "RUSTOK_STOCK_INSTALL_CLI_BINARY", "RUSTOK_PREPARED_CORE_TEST_CONTROLLER",
+        "RUSTOK_NATIVE_FIRST_INSTALL_AGENT_BINARY",
+    )):
+        parser.error("Digital Case install verification requires the built CLI, controller and agent")
     if args.dependency_audit:
         if args.pg_bin or args.pg_share:
             parser.error("PostgreSQL options do not apply to --dependency-audit")
@@ -1110,6 +1154,18 @@ def main():
         work = Path(directory)
         jwt = work / "jwt.json"
         run(sys.executable, ROOT / "scripts/dev/provision-jwt-keyring.py", "--output", jwt)
+        if args.digital_case_install_binary:
+            binary = args.digital_case_install_binary.resolve(strict=True)
+            require(binary.is_file(), "Digital Case binary must be a regular file")
+            config = work / "config"
+            env = pilot_environment(work, config, jwt, "Unused-Aa1!" + secrets.token_hex(16))
+            env["RUSTOK_MODULES_MANIFEST"] = str(ROOT / MANIFESTS["digital_case"])
+            with smtp_readiness_fixture(work) as (smtp_port, smtp_ca, _), postgres(pg_bin, args.pg_share, work) as db:
+                configure_smtp_readiness(config, smtp_port, smtp_ca)
+                stock_install("digital_case", binary, work, db, env, pg_bin,
+                              args.managed_lease_test.resolve(strict=True),
+                              args.native_tls_fixture.resolve(strict=True))
+            return
         if args.core_readiness_binary:
             binary = args.core_readiness_binary.resolve(strict=True)
             require(binary.is_file(), "Core binary must be a regular file")

@@ -16,6 +16,70 @@ rustdoc-args = ["--cfg", "docsrs"]
 workspace = true
 
 [features]
+default = ["full-distribution"]
+digital-case = ["dep:rustok-media-cli", "rustok-installer-cli/digital-case"]
+full-distribution = [
+    "rustok-cli-platform/full-distribution",
+    "rustok-installer-cli/full-distribution",
+    "dep:rustok-blog-cli",
+    "dep:rustok-media-cli",
+    "dep:rustok-profiles-cli",
+    "dep:rustok-social-graph-cli",
+    "rustok-distribution/mod-tax",
+    "rustok-distribution/mod-cart",
+    "rustok-distribution/mod-customer",
+    "rustok-distribution/mod-product",
+    "rustok-distribution/mod-product_relations",
+    "rustok-distribution/mod-brand",
+    "rustok-distribution/mod-product_bundles",
+    "rustok-distribution/mod-social_graph",
+    "rustok-distribution/mod-profiles",
+    "rustok-distribution/mod-groups",
+    "rustok-distribution/mod-region",
+    "rustok-distribution/mod-pricing",
+    "rustok-distribution/mod-inventory",
+    "rustok-distribution/mod-order",
+    "rustok-distribution/mod-payment",
+    "rustok-distribution/mod-fulfillment",
+    "rustok-distribution/mod-commerce",
+    "rustok-distribution/mod-marketplace_seller",
+    "rustok-distribution/mod-marketplace_listing",
+    "rustok-distribution/mod-marketplace_allocation",
+    "rustok-distribution/mod-marketplace_commission",
+    "rustok-distribution/mod-marketplace_balance",
+    "rustok-distribution/mod-marketplace_payout",
+    "rustok-distribution/mod-marketplace",
+    "rustok-distribution/mod-accounting",
+    "rustok-distribution/mod-moderation",
+    "rustok-distribution/mod-content",
+    "rustok-distribution/mod-blog",
+    "rustok-distribution/mod-tasks",
+    "rustok-distribution/mod-calendar",
+    "rustok-distribution/mod-calls",
+    "rustok-distribution/mod-finance",
+    "rustok-distribution/mod-billing",
+    "rustok-distribution/mod-deal",
+    "rustok-distribution/mod-party",
+    "rustok-distribution/mod-reactions",
+    "rustok-distribution/mod-forum",
+    "rustok-distribution/mod-notifications",
+    "rustok-distribution/mod-comments",
+    "rustok-distribution/mod-pages",
+    "rustok-distribution/mod-navigation",
+    "rustok-distribution/mod-forms",
+    "rustok-distribution/mod-newsletter",
+    "rustok-distribution/mod-page_builder",
+    "rustok-distribution/mod-taxonomy",
+    "rustok-distribution/mod-alloy",
+    "rustok-distribution/mod-flex",
+    "rustok-distribution/mod-docs",
+    "rustok-distribution/mod-messenger",
+    "rustok-distribution/mod-media",
+    "rustok-distribution/mod-seo",
+    "rustok-distribution/mod-workflow",
+    "rustok-distribution/mod-ai",
+    "rustok-distribution/mod-digital_key",
+]
 # Explicit opt-in; the standard installer schema remains the default.
 iggy-schema = ["rustok-installer-cli/iggy-schema"]
 
@@ -24,73 +88,14 @@ async-trait.workspace = true
 rustok-cli-core.workspace = true
 rustok-cli-platform.workspace = true
 rustok-auth-cli.workspace = true
-rustok-blog-cli.workspace = true
-rustok-media-cli.workspace = true
+rustok-blog-cli = { workspace = true, optional = true }
+rustok-media-cli = { workspace = true, optional = true }
 rustok-modules-cli.workspace = true
-rustok-profiles-cli.workspace = true
+rustok-profiles-cli = { workspace = true, optional = true }
 rustok-rbac-cli.workspace = true
 rustok-installer-cli.workspace = true
-rustok-social-graph-cli.workspace = true
+rustok-social-graph-cli = { workspace = true, optional = true }
 rustok-runtime.workspace = true
 # Select the native registry of the checked-in distribution, not only its CLI providers.
-rustok-distribution = { workspace = true, features = [
-    "mod-tax",
-    "mod-cart",
-    "mod-customer",
-    "mod-product",
-    "mod-product_relations",
-    "mod-brand",
-    "mod-product_bundles",
-    "mod-social_graph",
-    "mod-profiles",
-    "mod-groups",
-    "mod-region",
-    "mod-pricing",
-    "mod-inventory",
-    "mod-order",
-    "mod-payment",
-    "mod-fulfillment",
-    "mod-commerce",
-    "mod-marketplace_seller",
-    "mod-marketplace_listing",
-    "mod-marketplace_allocation",
-    "mod-marketplace_commission",
-    "mod-marketplace_balance",
-    "mod-marketplace_payout",
-    "mod-marketplace",
-    "mod-accounting",
-    "mod-moderation",
-    "mod-content",
-    "mod-blog",
-    "mod-tasks",
-    "mod-calendar",
-    "mod-calls",
-    "mod-finance",
-    "mod-billing",
-    "mod-deal",
-    "mod-party",
-    "mod-reactions",
-    "mod-forum",
-    "mod-notifications",
-    "mod-comments",
-    "mod-pages",
-    "mod-navigation",
-    "mod-forms",
-    "mod-newsletter",
-    "mod-page_builder",
-    "mod-taxonomy",
-    "mod-alloy",
-    "mod-flex",
-    "mod-docs",
-    "mod-messenger",
-    "mod-media",
-    "mod-translation",
-    "mod-seo",
-    "mod-workflow",
-    "mod-ai",
-    "mod-digital_key",
-
-
-
-] }
+rustok-distribution = { workspace = true, features = ["mod-translation"] }
 serde_json.workspace = true

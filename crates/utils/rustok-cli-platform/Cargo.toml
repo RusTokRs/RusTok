@@ -15,6 +15,10 @@ rustdoc-args = ["--cfg", "docsrs"]
 [lints]
 workspace = true
 
+[features]
+default = ["full-distribution"]
+full-distribution = ["rustok-migrations/composition"]
+
 [dependencies]
 async-trait.workspace = true
 chrono.workspace = true
@@ -23,7 +27,7 @@ rustok-cli-core.workspace = true
 rustok-runtime.workspace = true
 rustok-build.workspace = true
 rustok-tenant.workspace = true
-rustok-migrations = { path = "../rustok-migrations" }
+rustok-migrations = { path = "../rustok-migrations", default-features = false, features = ["composition-base"] }
 sea-orm.workspace = true
 sea-orm-migration.workspace = true
 serde.workspace = true

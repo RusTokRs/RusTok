@@ -65,15 +65,20 @@ impl SelectedDistributionRegistry {
 pub fn selected_distribution_registry(
     runtime: &RuntimeComposition,
 ) -> SelectedDistributionRegistry {
-    let runtime = runtime
+    #[cfg(feature = "full-distribution")]
+    let full_runtime = runtime
         .clone()
         .map_host(rustok_distribution::attach_standalone_blog_admission);
-    SelectedDistributionRegistry::from_providers(generated::generated_providers(&runtime))
+    #[cfg(feature = "full-distribution")]
+    let runtime = &full_runtime;
+    SelectedDistributionRegistry::from_providers(generated::generated_providers(runtime))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{RuntimeComposition, SelectedDistributionRegistry, selected_distribution_registry};
+    use super::SelectedDistributionRegistry;
+    #[cfg(feature = "full-distribution")]
+    use super::{RuntimeComposition, selected_distribution_registry};
     use rustok_cli_core::{CommandDescriptor, CommandProvider};
 
     struct ModuleProvider;
@@ -89,6 +94,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "full-distribution")]
     #[test]
     fn selected_distribution_includes_registered_owner_providers() {
         let runtime = RuntimeComposition::without_database(serde_json::Value::Null);
