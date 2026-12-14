@@ -16,7 +16,7 @@ Provider operation requests/results also pass bounded metadata/payload and refer
 ## Current state
 
 The ecommerce-family implementation plan is maintained in `crates/modules/rustok-commerce/docs/implementation-plan.md#payment-workstream`.
-This module is currently `boundary_ready` with the `payment.checkout` contract in `payment-fba-registry.json`. The provider SPI and webhook boundary are declared separately from this contract ID.
+This module is currently `boundary_ready` with the `payment.checkout` contract in `payment-fba-registry.json`. The provider SPI and webhook boundary are declared separately from this contract ID. The two Commerce workflow ports have separate identities: `payment.checkout_execution` in [the execution contract](../contracts/payment-checkout-execution.json) and `payment.checkout_compensation` in [the compensation contract](../contracts/payment-checkout-compensation.json).
 - Payment storefront native client error safety: `source_ready_unvalidated`
 
 ## Milestones

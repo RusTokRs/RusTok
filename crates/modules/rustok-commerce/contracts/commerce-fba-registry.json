@@ -199,8 +199,8 @@
     },
     {
       "owner": "payment",
-      "contract_version": "payment.checkout_compensation.v1",
-      "contract": "crates/modules/rustok-payment/contracts/payment-checkout-compensation-v1.json",
+      "contract_id": "payment.checkout_compensation",
+      "contract": "crates/modules/rustok-payment/contracts/payment-checkout-compensation.json",
       "port": "CheckoutPaymentCompensationPort",
       "operation": "compensate_checkout_payment",
       "profile": "checkout_compensation_orchestration",
@@ -208,8 +208,8 @@
     },
     {
       "owner": "payment",
-      "contract_version": "payment.checkout_execution.v1",
-      "contract": "crates/modules/rustok-payment/contracts/payment-checkout-execution-v1.json",
+      "contract_id": "payment.checkout_execution",
+      "contract": "crates/modules/rustok-payment/contracts/payment-checkout-execution.json",
       "port": "CheckoutPaymentExecutionPort",
       "operations": [
         "prepare_checkout_collection",
