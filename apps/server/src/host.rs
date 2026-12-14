@@ -2,6 +2,8 @@
 
 mod candidate;
 mod transport;
+mod update_boot;
+pub use update_boot::run_managed_update;
 
 pub use candidate::run_candidate;
 
@@ -141,7 +143,7 @@ pub async fn validate_jwt_keyring_bootstrap() -> Result<()> {
 
 /// Starts the HTTP-only Axum host.
 pub async fn run() -> Result<()> {
-    run_with_shutdown(false, None, wait_for_shutdown_signal()).await
+    run_with_shutdown(false, None, None, wait_for_shutdown_signal()).await
 }
 
 /// Starts the same host with an additional shutdown signal from its parent.
@@ -149,7 +151,7 @@ pub async fn run() -> Result<()> {
 pub async fn run_managed() -> Result<()> {
     let signed = std::env::var_os("RUSTOK_CORE_INSTALL_PREPARATION_FILE").is_some();
     let (permit, admission) = tokio::sync::watch::channel(CoreAdmission::Waiting);
-    run_with_shutdown(true, signed.then_some(admission), async {
+    run_with_shutdown(true, signed.then_some(admission), None, async {
         tokio::select! {
             biased;
             result = wait_for_managed_shutdown(signed.then_some(permit)) => result,
@@ -164,6 +166,7 @@ enum CoreAdmission {
     Waiting,
     Workers,
     Traffic,
+    SuccessorTraffic(tokio::time::Instant),
     Closed,
 }
 
@@ -210,7 +213,13 @@ async fn core_traffic_gate(
     let status = *admission.borrow();
     let diagnostic = request.method() == axum::http::Method::GET
         && matches!(request.uri().path(), "/health/ready" | "/health/live");
-    if status == CoreAdmission::Traffic || (status == CoreAdmission::Workers && diagnostic) {
+    let allowed = match status {
+        CoreAdmission::Traffic => true,
+        CoreAdmission::SuccessorTraffic(deadline) => diagnostic || tokio::time::Instant::now() < deadline,
+        CoreAdmission::Workers => diagnostic,
+        CoreAdmission::Waiting | CoreAdmission::Closed => false,
+    };
+    if allowed {
         next.run(request).await
     } else {
         axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response()
@@ -312,8 +321,14 @@ async fn load_managed_core_preparation(
 async fn run_with_shutdown(
     managed: bool,
     mut core_admission: Option<tokio::sync::watch::Receiver<CoreAdmission>>,
+    successor: Option<update_boot::AdmittedWorkerStartup>,
     shutdown_signal: impl std::future::Future<Output = Result<()>>,
 ) -> Result<()> {
+    if successor.is_none() && update_boot::has_update_configuration() {
+        return Err(Error::BadRequest(
+            "successor update evidence requires the dedicated managed-update command".into(),
+        ));
+    }
     // Poll this future before the first asynchronous startup operation so
     // SIGTERM/CTRL-C is handled during config loading, DB connection, and
     // migrations—not only after the HTTP listener is ready.
@@ -336,13 +351,28 @@ async fn run_with_shutdown(
     apply_database_environment_overrides(&mut config.database)?;
     let database_url = read_optional_env("DATABASE_URL")?;
     let database_uri = resolve_database_uri(database_url.as_deref(), &config.database.uri);
+    if let Some(startup) = &successor {
+        if binding != "127.0.0.1"
+            || config.database.auto_migrate
+            || core_admission.is_none()
+            || database_uri != startup.database_uri
+        {
+            return Err(Error::BadRequest(
+                "managed successor requires diagnostics on loopback, the admitted database and no migrations".into(),
+            ));
+        }
+    }
     let production = crate::common::is_production_security_mode();
     validate_database_deployment(&database_uri, production)?;
     validate_database_runtime_policy(&config.database, production)?;
-    let prepared_core = tokio::select! {
-        biased;
-        signal = &mut shutdown_signal => return signal,
-        result = load_managed_core_preparation(managed) => result?,
+    let prepared_core = if successor.is_some() {
+        None
+    } else {
+        tokio::select! {
+            biased;
+            signal = &mut shutdown_signal => return signal,
+            result = load_managed_core_preparation(managed) => result?,
+        }
     };
     if let Some(preparation) = &prepared_core {
         if binding != "127.0.0.1" {
@@ -362,7 +392,12 @@ async fn run_with_shutdown(
             .require_endpoint(&database_uri)
             .map_err(|error| Error::BadRequest(error.to_string()))?;
     }
-    let database_options = database_connect_options(&config.database, &database_uri)?;
+    let mut database_options = database_connect_options(&config.database, &database_uri)?;
+    if successor.is_some() {
+        // PostgreSQL still searches implicit pg_catalog first. public remains
+        // the current application schema; temporary objects cannot shadow it.
+        database_options.set_schema_search_path("public,pg_temp");
+    }
     check_production_environment(&config.auth.jwt.mac_root, &database_uri, production)?;
     validate_https_deployment(production, hsts_enabled())?;
 
@@ -381,11 +416,15 @@ async fn run_with_shutdown(
         keyring_path,
         digest,
     } = prepared;
-    let dev_jwt_activation = crate::services::dev_jwt_activation::DevJwtActivationConfig::from_env(
-        &keyring_path,
-        port,
-        production,
-    )?;
+    let dev_jwt_activation = if successor.is_some() {
+        None
+    } else {
+        crate::services::dev_jwt_activation::DevJwtActivationConfig::from_env(
+            &keyring_path,
+            port,
+            production,
+        )?
+    };
     validate_oauth_metadata_issuer(
         &auth_config,
         crate::routes::oauth_surface_enabled(rustok_settings.runtime.host_mode, &rustok_settings),
@@ -436,12 +475,26 @@ async fn run_with_shutdown(
             ));
         }
     }
+    if let Some(startup) = &successor {
+        let actual = tokio::select! {
+            biased;
+            signal = &mut shutdown_signal => return signal,
+            result = rustok_installer_persistence::CoreInstallTarget::inspect(&db) => {
+                result.map_err(|error| Error::BadRequest(error.to_string()))?
+            }
+        };
+        if actual != startup.target || chrono::Utc::now() >= startup.launch_expires_at {
+            return Err(Error::BadRequest(
+                "managed successor target changed or signed launch expired before application startup".into(),
+            ));
+        }
+    }
     if let Some(admission) = &mut core_admission {
         let admitted = tokio::select! {
             biased;
             signal = &mut shutdown_signal => return signal,
             result = admission.wait_for(|value| *value != CoreAdmission::Waiting) => {
-                result.is_ok_and(|state| matches!(*state, CoreAdmission::Workers | CoreAdmission::Traffic))
+                result.is_ok_and(|state| matches!(*state, CoreAdmission::Workers | CoreAdmission::Traffic | CoreAdmission::SuccessorTraffic(_)))
             }
         };
         if !admitted {

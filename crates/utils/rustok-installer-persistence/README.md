@@ -147,5 +147,7 @@ supervisor. It compares the current Modules plan and recorded stop with the
 exact node, rollout, artifact, operator, instance placement, measured PostgreSQL
 identity and signed operations-tool release. Signed schema/recovery evidence
 is mandatory. It produces only the command for a separately authorized
-Modules transaction; the stock installer and managed host do not yet issue
-or consume this decision. First-install evidence cannot stand in for it.
+Modules transaction. The dedicated paused successor host rechecks it against
+the measured PostgreSQL and live owner dispatch, then acknowledges its boot
+without starting workers or HTTP. The stock installer does not yet issue and
+orchestrate it. First-install evidence cannot stand in for it.

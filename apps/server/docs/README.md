@@ -3576,3 +3576,28 @@ result and any source-retention obligation. Raw decode failures keep their
 neutral exact-byte receipt-before-send-before-ACK order. No public event
 envelope, REST/API contract, database schema or migration history changes.
 Runtime tests are left to the repository owner as requested.
+
+## Paused native successor boot
+
+The dedicated `native-managed-update` command is neither ordinary startup nor
+`native-managed` first installation. It rejects first-install evidence and
+requires an independent signed `rustok.core_update_launch` document, exact
+instance/executable, numeric PostgreSQL endpoint, and the measured database
+name, OID and cluster identity. It opens only the canonical control-plane
+schema with migrations disabled, then binds the current launch dispatch to
+its actual PID once. Private stdout reports that boot receipt, not readiness.
+Existing launch ledgers must first receive Modules migration 000327; this
+command does not apply it itself.
+The private pipe accepts one bounded successor worker request, or EOF. It
+validates and consumes the current Modules decision in the same PID and
+acknowledges that decision, not worker startup. The same PID then starts
+the normal worker and application bootstrap against the remeasured target.
+The installed schema is checked without migrations or first-install
+provisioning. Until an independent one-use traffic decision reaches this PID, only
+GET /health/live and GET /health/ready pass the gate on IPv4 loopback. After
+consumption, business routes keep their regular authorization and are opened
+only for the original monotonic window. The host checks the current owner
+state within that window; expiry, revocation or unavailable validation closes
+business routes without disabling health diagnostics. EOF closes the gate
+and shuts down. There is still no external ingress, Active acknowledgement
+or stock update orchestration in this mode.

@@ -178,9 +178,14 @@ worker and traffic admission are separate and not implemented by this hook.
 The agent library can claim the separately authorized successor through its
 execution connection and rehash the exact materialized monolith under the
 bounded dispatch. It checks the retained stop receipt and signed evidence
-digest, and revalidation cannot extend the deadline. The stock daemon does
-not start a successor from this preparation; its host-side signature,
-database binding, worker and traffic handoff are still required.
+digest, and revalidation cannot extend the deadline. The supervisor API can
+start the verified executable in paused `native-managed-update` mode under
+the same launch fence. The PID receipt proves signed PostgreSQL/owner boot,
+not HTTP readiness. Its guard can send one separately authorized worker
+decision to that PID over the private pipe; the reply confirms consumption,
+not startup. The application can then report live and ready on the explicit
+loopback port. The stock daemon does not orchestrate these calls yet, and
+no public traffic is admitted during this stage.
 
 On Linux, the ignored agent test
 `planned_stop_records_the_real_exit_without_failure_and_quarantines_uncertain_write`

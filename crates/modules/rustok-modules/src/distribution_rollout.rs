@@ -6,9 +6,34 @@
 mod agent;
 mod native_drain;
 mod native_launch;
+mod native_workers;
+mod native_traffic;
+mod native_ingress;
+mod native_serving;
+pub use native_serving::{
+    ModuleStaticNativeServingAuthorizationCommand, ModuleStaticNativeServingRenewCommand,
+    ModuleStaticNativeServingLease, ModuleStaticNativeServingReadCommand, verify_native_serving_lease,
+};
+pub use native_ingress::{
+    ModuleStaticNativeIngressAuthorizationCommand, ModuleStaticNativeIngressClaimCommand,
+    ModuleStaticNativeIngressPlan, ModuleStaticNativeIngressWorkItem,
+    ModuleStaticNativeIngressObservation, ModuleStaticNativeIngressObservationCommand,
+    ModuleStaticNativeIngressObservationReceipt,
+};
+pub use native_traffic::{
+    ModuleStaticNativeReadinessObservation, ModuleStaticNativeReadinessStatus,
+    ModuleStaticNativeTrafficAuthorizationCommand, ModuleStaticNativeTrafficPlan,
+    ModuleStaticNativeTrafficCommand, ModuleStaticNativeTrafficWindow,
+    consume_native_traffic, revalidate_native_traffic,
+};
+pub use native_workers::{
+    ModuleStaticNativeWorkerAuthorizationCommand, ModuleStaticNativeWorkerConsumeCommand,
+    ModuleStaticNativeWorkerPlan, consume_native_worker_admission,
+};
 pub use native_launch::{
     ModuleStaticNativeLaunchAuthorizationCommand, ModuleStaticNativeLaunchClaimCommand,
-    ModuleStaticNativeLaunchPlan, ModuleStaticNativeLaunchWorkItem,
+    ModuleStaticNativeLaunchBootCommand, ModuleStaticNativeLaunchBootReceipt,
+    ModuleStaticNativeLaunchPlan, ModuleStaticNativeLaunchWorkItem, record_native_launch_boot,
 };
 pub use native_drain::{
     ModuleStaticNativeDrainAuthorizationCommand, ModuleStaticNativeDrainClaimCommand,
@@ -324,6 +349,53 @@ pub trait ModuleStaticDistributionRolloutAuthorizer: Send + Sync {
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
         Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
             "native successor launch requires separately verified execution evidence".into(),
+        ))
+    }
+
+    /// Independently verify the worker-start approval and authenticated operator.
+    /// Launch evidence and the boot receipt alone do not authorize worker startup.
+    async fn authorize_native_worker_intent(
+        &self,
+        _transaction: &DatabaseTransaction,
+        _command: &ModuleStaticNativeWorkerAuthorizationCommand,
+    ) -> Result<(), ModuleStaticDistributionRolloutError> {
+        Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+            "native workers require separate operator approval".into(),
+        ))
+    }
+
+    /// Verify the authenticated traffic operator and independently attested
+    /// exact listener/readiness observation, not just its supplied status.
+    async fn authorize_native_traffic_intent(
+        &self,
+        _transaction: &DatabaseTransaction,
+        _command: &ModuleStaticNativeTrafficAuthorizationCommand,
+    ) -> Result<(), ModuleStaticDistributionRolloutError> {
+        Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+            "native traffic requires separate operator approval and attested readiness".into(),
+        ))
+    }
+
+    /// Verify an independently authorized publication and exact nominated
+    /// listener address. Local business-route consent is not publication consent.
+    async fn authorize_native_ingress_intent(
+        &self,
+        _transaction: &DatabaseTransaction,
+        _command: &ModuleStaticNativeIngressAuthorizationCommand,
+    ) -> Result<(), ModuleStaticDistributionRolloutError> {
+        Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+            "native ingress requires a separate publication decision".into(),
+        ))
+    }
+
+    /// A temporary ingress observation is not sustained serving authority.
+    async fn authorize_native_serving_intent(
+        &self,
+        _transaction: &DatabaseTransaction,
+        _command: &ModuleStaticNativeServingAuthorizationCommand,
+    ) -> Result<(), ModuleStaticDistributionRolloutError> {
+        Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+            "native serving requires an independent operator decision".into(),
         ))
     }
 
@@ -3822,6 +3894,95 @@ mod tests {
 
     #[async_trait::async_trait]
     impl super::ModuleStaticDistributionRolloutAuthorizer for TestNativeMaintenanceGate {
+        async fn authorize_native_serving_intent(
+            &self,
+            tx: &sea_orm::DatabaseTransaction,
+            command: &super::ModuleStaticNativeServingAuthorizationCommand,
+        ) -> Result<(), ModuleStaticDistributionRolloutError> {
+            use super::*;
+            let backend = SupportedBackend::new(tx.get_database_backend()).unwrap();
+            let approved = tx.query_one_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!("SELECT 1 FROM fixture_serving_approvals WHERE proof = {} AND actor = {}",
+                    backend.placeholder(1), backend.placeholder(2)),
+                vec![command.evidence_digest.clone().into(), command.context.actor_id.to_string().into()],
+            )).await.unwrap().is_some();
+            if approved { Ok(()) } else {
+                Err(ModuleStaticDistributionRolloutError::AuthorizationDenied("fixture serving approval absent".into()))
+            }
+        }
+
+        async fn authorize_native_ingress_intent(
+            &self,
+            tx: &sea_orm::DatabaseTransaction,
+            command: &super::ModuleStaticNativeIngressAuthorizationCommand,
+        ) -> Result<(), ModuleStaticDistributionRolloutError> {
+            use super::*;
+            let backend = SupportedBackend::new(tx.get_database_backend()).unwrap();
+            let approved = tx.query_one_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!("SELECT 1 FROM fixture_ingress_approvals WHERE plan = {} AND proof = {} AND actor = {}",
+                    backend.placeholder(1), backend.placeholder(2), backend.placeholder(3)),
+                vec![command.expected_plan_digest.clone().into(), command.evidence_digest.clone().into(),
+                    command.context.actor_id.to_string().into()],
+            )).await.unwrap().is_some();
+            if approved { Ok(()) } else {
+                Err(ModuleStaticDistributionRolloutError::AuthorizationDenied("fixture ingress approval absent".into()))
+            }
+        }
+
+        async fn authorize_native_traffic_intent(
+            &self,
+            tx: &sea_orm::DatabaseTransaction,
+            command: &super::ModuleStaticNativeTrafficAuthorizationCommand,
+        ) -> Result<(), ModuleStaticDistributionRolloutError> {
+            use super::*;
+            let backend = SupportedBackend::new(tx.get_database_backend()).unwrap();
+            let accepted = tx.query_one_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!("SELECT 1 FROM fixture_traffic_approvals WHERE plan = {} AND attestation = {} AND operator = {}",
+                    backend.placeholder(1), backend.placeholder(2), backend.placeholder(3)),
+                vec![
+                    command.expected_plan_digest.clone().into(),
+                    command.attestation_digest.clone().into(),
+                    command.context.actor_id.to_string().into(),
+                ],
+            )).await.unwrap().is_some();
+            if accepted {
+                Ok(())
+            } else {
+                Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+                    "fixture has no independent traffic approval".into(),
+                ))
+            }
+        }
+
+        async fn authorize_native_worker_intent(
+            &self,
+            transaction: &sea_orm::DatabaseTransaction,
+            command: &super::ModuleStaticNativeWorkerAuthorizationCommand,
+        ) -> Result<(), ModuleStaticDistributionRolloutError> {
+            use super::*;
+            let backend = SupportedBackend::new(transaction.get_database_backend()).unwrap();
+            let found = transaction.query_one_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!("SELECT 1 FROM fixture_worker_approvals WHERE plan = {} AND evidence = {} AND actor = {}",
+                    backend.placeholder(1), backend.placeholder(2), backend.placeholder(3)),
+                vec![
+                    command.expected_plan_digest.clone().into(),
+                    command.worker_evidence_digest.clone().into(),
+                    command.context.actor_id.to_string().into(),
+                ],
+            )).await.unwrap().is_some();
+            if found {
+                Ok(())
+            } else {
+                Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+                    "fixture has no worker approval".into(),
+                ))
+            }
+        }
+
         async fn authorize_native_launch_intent(
             &self,
             transaction: &sea_orm::DatabaseTransaction,
@@ -3906,9 +4067,9 @@ mod tests {
 
     #[tokio::test]
     async fn sqlite_native_staging_keeps_old_lease_until_drain_or_loss_of_health() {
-        for scenario in ["approved", "epoch-changed", "unhealthy"] {
+        for scenario in ["approved", "epoch-changed", "unhealthy", "workers", "workers-stale", "workers-expired", "workers-serving-expired"] {
             let db = Database::connect("sqlite::memory:").await.unwrap();
-            verify_native_drain_gate(&db, scenario).await;
+            verify_native_drain_gate(&db, scenario, None).await;
         }
     }
 
@@ -3916,13 +4077,37 @@ mod tests {
     #[ignore = "requires disposable RUSTOK_MODULES_TEST_DATABASE_URL and PostgreSQL schema privileges"]
     async fn postgres_native_drain_requires_an_exact_maintenance_decision() {
         let url = std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").expect("test database URL");
-        let mut options = sea_orm::ConnectOptions::new(url);
+        let mut options = sea_orm::ConnectOptions::new(url.clone());
         options
             .max_connections(1)
             .min_connections(1)
             .sqlx_logging(false);
         let db = Database::connect(options).await.unwrap();
-        for scenario in ["approved", "epoch-changed", "unhealthy"] {
+        for scenario in ["approved", "revoked-pipe", "serving-revoked-pipe", "serving-expiry-pipe", "unapproved-pipe", "epoch-changed", "unhealthy", "workers", "workers-stale", "workers-expired", "workers-serving-expired"] {
+            if matches!(scenario, "approved" | "revoked-pipe" | "serving-revoked-pipe" | "serving-expiry-pipe" | "unapproved-pipe")
+                && let Some(binary) = std::env::var_os("RUSTOK_NATIVE_SUCCESSOR_BOOT_TEST_BINARY")
+            {
+                let database = format!("native_boot_test_{}", Uuid::new_v4().simple());
+                db.execute_unprepared(&format!("CREATE DATABASE {database}"))
+                    .await.unwrap();
+                let mut endpoint = url::Url::parse(&url).unwrap();
+                endpoint.set_path(&format!("/{database}"));
+                let child_db = Database::connect(endpoint.as_str()).await.unwrap();
+                let boot = SuccessorBootFixture::new(std::path::PathBuf::from(binary), endpoint);
+                if scenario != "unapproved-pipe" {
+                    boot.prepare_existing_runtime().await;
+                } else {
+                    child_db.execute_unprepared(
+                        "CREATE TABLE registry_module_releases (id TEXT PRIMARY KEY);
+                         CREATE TABLE registry_publish_requests (id TEXT PRIMARY KEY);",
+                    ).await.unwrap();
+                }
+                verify_native_drain_gate(&child_db, scenario, Some(&boot)).await;
+                drop(child_db);
+                db.execute_unprepared(&format!("DROP DATABASE {database} WITH (FORCE)"))
+                    .await.unwrap();
+                continue;
+            }
             let schema = format!("native_drain_test_{}", Uuid::new_v4().simple());
             db.execute_unprepared(&format!(
                 "CREATE SCHEMA {schema}; SET search_path TO {schema}"
@@ -3937,14 +4122,18 @@ mod tests {
             )
             .await
             .unwrap();
-            verify_native_drain_gate(&db, scenario).await;
+            verify_native_drain_gate(&db, scenario, None).await;
             db.execute_unprepared(&format!("RESET search_path; DROP SCHEMA {schema} CASCADE"))
                 .await
                 .unwrap();
         }
     }
 
-    async fn verify_native_drain_gate(db: &sea_orm::DatabaseConnection, scenario: &str) {
+    async fn verify_native_drain_gate(
+        db: &sea_orm::DatabaseConnection,
+        scenario: &str,
+        boot: Option<&SuccessorBootFixture>,
+    ) {
         use super::*;
         use crate::distribution_release::{
             ModuleStaticDistributionReleaseInsert, advance_release_state_optional,
@@ -3952,18 +4141,26 @@ mod tests {
         };
 
         let backend = SupportedBackend::new(db.get_database_backend()).unwrap();
-        let schema = SchemaManager::new(db);
-        let mut migrations = crate::migrations::migrations();
-        for name in [
-            "m20260722_000034_static_promotions",
-            "m20260722_000035_static_distribution_rollouts",
-            "m20261021_000055_module_security_epoch",
-            "m20261213_000324_native_predecessor_drains",
-            "m20261214_000325_native_drain_authorizations",
-            "m20261214_000326_native_launch_authorizations",
-        ] {
-            let index = migrations.iter().position(|m| m.name() == name).unwrap();
-            migrations.swap_remove(index).up(&schema).await.unwrap();
+        if boot.is_none() || scenario == "unapproved-pipe" {
+            let schema = SchemaManager::new(db);
+            let mut migrations = crate::migrations::migrations();
+            for name in [
+                "m20260722_000034_static_promotions",
+                "m20260722_000035_static_distribution_rollouts",
+                "m20261021_000055_module_security_epoch",
+                "m20261213_000324_native_predecessor_drains",
+                "m20261214_000325_native_drain_authorizations",
+                "m20261214_000326_native_launch_authorizations",
+                "m20261214_000327_native_launch_boot",
+                "m20261214_000328_native_worker_admissions",
+                "m20261214_000329_native_traffic_authorizations",
+                "m20261214_000330_native_ingress_authorizations",
+                "m20261214_000331_native_ingress_observations",
+                "m20261214_000332_native_serving_leases",
+            ] {
+                let index = migrations.iter().position(|m| m.name() == name).unwrap();
+                migrations.swap_remove(index).up(&schema).await.unwrap();
+            }
         }
 
         let service = SeaOrmModuleStaticDistributionAgentService::with_infrastructure(
@@ -3981,7 +4178,7 @@ mod tests {
             infrastructure: ControlPlaneInfrastructure::default(),
         };
         let claim_command = ModuleStaticDistributionAssignmentClaimCommand {
-            node_id: "node-a".into(),
+            node_id: Uuid::new_v4().to_string(),
             agent_id: "agent-a".into(),
         };
         let report_from = |work: &ModuleStaticDistributionAssignmentWorkItem, phase| {
@@ -4033,7 +4230,13 @@ mod tests {
             release.release_revision = release_state.revision + 1;
             release.composition_revision = revision;
             release.predecessor_release_id = release_state.active_release_id;
-            insert_staging_test_build(&tx, &mut release, digest(hash)).await;
+            let artifact_digest = if revision == 2 {
+                boot.map(|boot| boot.artifact_digest.clone())
+                    .unwrap_or_else(|| digest(hash))
+            } else {
+                digest(hash)
+            };
+            insert_staging_test_build(&tx, &mut release, artifact_digest.clone()).await;
             insert_release(
                 &tx,
                 ModuleStaticDistributionReleaseInsert {
@@ -4087,7 +4290,7 @@ mod tests {
             let assignments = vec![ModuleStaticDistributionAssignment {
                 node_id: claim_command.node_id.clone(),
                 role: ModuleStaticDistributionRole::Monolith,
-                candidate_artifact_digest: digest(hash),
+                candidate_artifact_digest: artifact_digest,
             }];
             let topology = ModuleStaticDistributionTopologySnapshot {
                 topology_reference: "topology:portable-a".into(),
@@ -4435,6 +4638,8 @@ mod tests {
                     rollout_id,
                     &claim_command.node_id,
                     &receipt,
+                    boot,
+                    scenario,
                 )
                 .await;
                 assert_eq!(load_rollout_state(db, false).await.unwrap(), state);
@@ -4472,8 +4677,11 @@ mod tests {
         rollout_id: Uuid,
         node_id: &str,
         drain_receipt: &super::ModuleStaticNativePredecessorDrainReceipt,
+        boot: Option<&SuccessorBootFixture>,
+        scenario: &str,
     ) {
         use super::*;
+        use crate::record_native_launch_boot;
         let backend = SupportedBackend::new(db.get_database_backend()).unwrap();
         db.execute_unprepared(
             "CREATE TABLE fixture_launch_approvals (plan TEXT, evidence TEXT, actor TEXT)",
@@ -4485,11 +4693,18 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(&launch.drain_receipt, drain_receipt);
+        let signed_boot = match boot {
+            Some(boot) => Some(boot.prepare_signed_document(db, &launch, operator).await),
+            None => None,
+        };
         let mut command = ModuleStaticNativeLaunchAuthorizationCommand {
             rollout_id,
             node_id: node_id.to_owned(),
             expected_launch_plan_digest: launch.launch_plan_digest.clone(),
-            signed_evidence_digest: digest('7'),
+            signed_evidence_digest: signed_boot
+                .as_ref()
+                .map(|signed| signed.evidence_digest.clone())
+                .unwrap_or_else(|| digest('7')),
             expires_at: Utc::now() + chrono::Duration::seconds(120),
             context: operator.clone(),
         };
@@ -4583,6 +4798,9 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+        if let (Some(boot), Some(proof)) = (boot, &signed_boot) {
+            boot.assert_wrong_database_denied(proof, &launch).await;
+        }
         let issued = executor
             .claim_native_launch(dispatch.clone())
             .await
@@ -4635,6 +4853,89 @@ mod tests {
                 .is_none()
         );
 
+        if let (Some(boot), Some(proof)) = (boot, &signed_boot) {
+            boot.assert_exact_process_confirms_worker_admission(
+                proof, &issued, db, gate, operator, scenario,
+            ).await;
+            let replay = record_native_launch_boot(db, ModuleStaticNativeLaunchBootCommand {
+                rollout_id,
+                node_id: node_id.to_owned(),
+                dispatch_key: dispatch.dispatch_key,
+                signed_evidence_digest: command.signed_evidence_digest.clone(),
+                process_id: 42,
+            }, |_| panic!("consumed dispatch must not accept a second PID")).await;
+            if matches!(scenario, "revoked-pipe" | "serving-revoked-pipe") {
+                assert!(matches!(replay, Err(ModuleStaticDistributionRolloutError::StaleRollout)),
+                    "revocation must invalidate the original plan, got {replay:?}");
+            } else {
+                assert!(matches!(replay, Err(ModuleStaticDistributionRolloutError::ClaimConflict)),
+                    "the consumed launch must not start another PID, got {replay:?}");
+            }
+
+            assert!(
+                executor
+                    .claim_native_launch(dispatch.clone())
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(
+                executor
+                    .claim_assignment(ModuleStaticDistributionAssignmentClaimCommand {
+                        node_id: node_id.to_owned(),
+                        agent_id: "launch-executor".into(),
+                    })
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+            return;
+        }
+        let probe = ModuleStaticNativeLaunchBootCommand {
+            rollout_id,
+            node_id: node_id.to_owned(),
+            dispatch_key: Uuid::new_v4(),
+            signed_evidence_digest: command.signed_evidence_digest.clone(),
+            process_id: 42,
+        };
+        assert!(matches!(
+            record_native_launch_boot(db, probe.clone(), |_| panic!("wrong key cannot verify"))
+                .await,
+            Err(ModuleStaticDistributionRolloutError::ClaimConflict)
+        ));
+        let exact = ModuleStaticNativeLaunchBootCommand {
+            dispatch_key: dispatch.dispatch_key,
+            ..probe
+        };
+        assert!(matches!(
+            record_native_launch_boot(db, exact.clone(), |_| Err(
+                ModuleStaticDistributionRolloutError::AuthorizationDenied(
+                    "fixture verifier rejected".into()
+                )
+            ))
+            .await,
+            Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))
+        ));
+        if scenario.starts_with("workers") {
+            let pending = ModuleStaticNativeLaunchBootReceipt {
+                rollout_id,
+                node_id: node_id.to_owned(),
+                dispatch_key: exact.dispatch_key,
+                signed_evidence_digest: exact.signed_evidence_digest.clone(),
+                artifact_digest: issued.candidate_artifact_digest.clone(),
+                process_id: exact.process_id,
+            };
+            assert!(matches!(gate.inspect_native_worker_plan(&pending).await,
+                Err(ModuleStaticDistributionRolloutError::ClaimConflict)));
+            let boot = record_native_launch_boot(db, exact, |_| Ok(())).await.unwrap();
+            assert_eq!(boot, pending);
+            verify_worker_gate(db, gate, operator, boot, dispatch.actor_id, scenario).await;
+            assert!(executor.claim_assignment(ModuleStaticDistributionAssignmentClaimCommand {
+                node_id: node_id.to_owned(),
+                agent_id: "launch-executor".into(),
+            }).await.unwrap().is_none());
+            return;
+        }
         db.execute_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!("UPDATE module_static_native_launch_authorizations SET dispatch_expires_at = {} WHERE rollout_id = {}",
@@ -4658,6 +4959,10 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+        assert!(matches!(
+            record_native_launch_boot(db, exact, |_| Ok(())).await,
+            Err(ModuleStaticDistributionRolloutError::ClaimConflict)
+        ));
         let mut duplicate = command.clone();
         duplicate.context.idempotency_key = Uuid::new_v4();
         assert!(matches!(
@@ -4682,6 +4987,1064 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    async fn verify_worker_gate(
+        db: &sea_orm::DatabaseConnection,
+        gate: &super::SeaOrmModuleStaticDistributionRolloutService<TestNativeMaintenanceGate, ()>,
+        operator: &ModuleCommandContext,
+        boot: super::ModuleStaticNativeLaunchBootReceipt,
+        executor_actor_id: Uuid,
+        scenario: &str,
+    ) {
+        use super::*;
+        let backend = SupportedBackend::new(db.get_database_backend()).unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE fixture_worker_approvals (plan TEXT, evidence TEXT, actor TEXT)"
+        ).await.unwrap();
+        let plan = gate.inspect_native_worker_plan(&boot).await.unwrap();
+        assert_eq!(plan.executor_actor_id, executor_actor_id);
+        let mut command = ModuleStaticNativeWorkerAuthorizationCommand {
+            boot: boot.clone(),
+            expected_plan_digest: plan.plan_digest.clone(),
+            worker_evidence_digest: digest('9'),
+            expires_at: Utc::now() + chrono::Duration::seconds(20),
+            context: operator.clone(),
+        };
+        command.context.idempotency_key = Uuid::new_v4();
+        let consume = ModuleStaticNativeWorkerConsumeCommand {
+            boot,
+            admission_key: command.context.idempotency_key,
+            worker_evidence_digest: command.worker_evidence_digest.clone(),
+        };
+        assert!(matches!(consume_native_worker_admission(db, consume.clone(), |_| {
+            panic!("confirmed PID alone is not worker authority")
+        }).await, Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))));
+        assert!(matches!(gate.authorize_native_workers(command.clone()).await,
+            Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))));
+        db.execute_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("INSERT INTO fixture_worker_approvals VALUES ({}, {}, {})",
+                backend.placeholder(1), backend.placeholder(2), backend.placeholder(3)),
+            vec![plan.plan_digest.clone().into(), command.worker_evidence_digest.clone().into(),
+                command.context.actor_id.to_string().into()],
+        )).await.unwrap();
+        assert!(matches!(gate.authorize_native_workers(ModuleStaticNativeWorkerAuthorizationCommand {
+            worker_evidence_digest: command.boot.signed_evidence_digest.clone(),
+            ..command.clone()
+        }).await, Err(ModuleStaticDistributionRolloutError::InvalidCommand)));
+        assert!(matches!(gate.authorize_native_workers(ModuleStaticNativeWorkerAuthorizationCommand {
+            expires_at: Utc::now() + chrono::Duration::minutes(1),
+            ..command.clone()
+        }).await, Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))));
+        assert_eq!(gate.authorize_native_workers(command.clone()).await.unwrap(), plan);
+        assert_eq!(gate.authorize_native_workers(command.clone()).await.unwrap(), plan);
+        let mut changed = command.clone();
+        changed.context.idempotency_key = Uuid::new_v4();
+        assert!(matches!(gate.authorize_native_workers(changed).await,
+            Err(ModuleStaticDistributionRolloutError::IdempotencyConflict)));
+        assert!(matches!(consume_native_worker_admission(db, ModuleStaticNativeWorkerConsumeCommand {
+            boot: ModuleStaticNativeLaunchBootReceipt { process_id: 43, ..consume.boot.clone() },
+            ..consume.clone()
+        }, |_| panic!("wrong PID cannot reach the host verifier")).await,
+            Err(ModuleStaticDistributionRolloutError::ClaimConflict)));
+        assert!(matches!(consume_native_worker_admission(db, ModuleStaticNativeWorkerConsumeCommand {
+            worker_evidence_digest: digest('a'),
+            ..consume.clone()
+        }, |_| panic!("wrong worker evidence cannot reach the host verifier")).await,
+            Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))));
+        assert!(matches!(consume_native_worker_admission(db, ModuleStaticNativeWorkerConsumeCommand {
+            admission_key: Uuid::new_v4(),
+            ..consume.clone()
+        }, |_| panic!("wrong admission key cannot reach the host verifier")).await,
+            Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))));
+
+        if scenario == "workers-stale" {
+            crate::SeaOrmSecurityEpochStore::advance(db, "fixture worker approval revoked", Utc::now())
+                .await.unwrap();
+            assert!(matches!(consume_native_worker_admission(db, consume, |_| {
+                panic!("stale epoch cannot reach the host verifier")
+            }).await, Err(ModuleStaticDistributionRolloutError::StaleRollout)));
+            return;
+        }
+        if scenario == "workers-expired" {
+            let old = Utc::now() - chrono::Duration::seconds(10);
+            db.execute_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!("UPDATE module_static_native_worker_admissions SET authorized_at = {},
+                    expires_at = {} WHERE rollout_id = {}",
+                    backend.placeholder(1), backend.placeholder(2), backend.placeholder(3)),
+                vec![backend.datetime_value(old - chrono::Duration::seconds(1)),
+                    backend.datetime_value(old), backend.uuid_value(consume.boot.rollout_id)],
+            )).await.unwrap();
+            assert!(matches!(consume_native_worker_admission(db, consume, |_| {
+                panic!("expired approval cannot reach the host verifier")
+            }).await, Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))));
+            return;
+        }
+
+        let mut observation = ModuleStaticNativeReadinessObservation {
+            boot: consume.boot.clone(),
+            worker_admission_key: consume.admission_key,
+            loopback_port: 5150,
+            checked_at: Utc::now(),
+            status: ModuleStaticNativeReadinessStatus::Ok,
+            response_digest: digest('a'),
+        };
+        assert!(matches!(gate.inspect_native_traffic_plan(&observation).await,
+            Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))));
+        assert!(matches!(consume_native_worker_admission(db, consume.clone(), |_| {
+            Err(ModuleStaticDistributionRolloutError::ObservationIdentityMismatch)
+        }).await, Err(ModuleStaticDistributionRolloutError::ObservationIdentityMismatch)));
+        assert_eq!(consume_native_worker_admission(db, consume.clone(), |owner| {
+            assert_eq!(&plan, owner);
+            Ok(())
+        }).await.unwrap(), plan);
+        assert_eq!(gate.authorize_native_workers(command).await.unwrap(), plan);
+        assert!(matches!(consume_native_worker_admission(db, consume, |_| {
+            panic!("a replay cannot consume the same worker approval")
+        }).await, Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))));
+        let tx = db.begin().await.unwrap();
+        observation.checked_at = rollout_lease_database_now(&tx).await.unwrap();
+        tx.commit().await.unwrap();
+        verify_traffic_gate(db, gate, operator, observation, scenario).await;
+    }
+
+    async fn verify_traffic_gate(
+        db: &sea_orm::DatabaseConnection,
+        gate: &super::SeaOrmModuleStaticDistributionRolloutService<TestNativeMaintenanceGate, ()>,
+        operator: &ModuleCommandContext,
+        observation: super::ModuleStaticNativeReadinessObservation,
+        scenario: &str,
+    ) {
+        use super::*;
+        let backend = SupportedBackend::new(db.get_database_backend()).unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE fixture_traffic_approvals (plan TEXT, attestation TEXT, operator TEXT)"
+        ).await.unwrap();
+        let plan = gate.inspect_native_traffic_plan(&observation).await.unwrap();
+        let mut context = operator.clone();
+        context.idempotency_key = Uuid::new_v4();
+        let command = ModuleStaticNativeTrafficAuthorizationCommand {
+            expected_plan_digest: plan.plan_digest.clone(),
+            expires_at: observation.checked_at + chrono::Duration::seconds(3),
+            readiness: observation.clone(),
+            attestation_digest: digest('c'),
+            context,
+        };
+        assert!(matches!(gate.authorize_native_traffic(command.clone()).await,
+            Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))));
+        for checked_at in [
+            observation.checked_at - chrono::Duration::seconds(21),
+            observation.checked_at + chrono::Duration::seconds(1),
+        ] {
+            assert!(matches!(gate.inspect_native_traffic_plan(&ModuleStaticNativeReadinessObservation {
+                checked_at, ..observation.clone()
+            }).await, Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))));
+        }
+        assert!(matches!(gate.inspect_native_traffic_plan(&ModuleStaticNativeReadinessObservation {
+            worker_admission_key: Uuid::new_v4(), ..observation.clone()
+        }).await, Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))));
+        db.execute_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("INSERT INTO fixture_traffic_approvals VALUES ({}, {}, {})",
+                backend.placeholder(1), backend.placeholder(2), backend.placeholder(3)),
+            vec![plan.plan_digest.clone().into(), command.attestation_digest.clone().into(),
+                command.context.actor_id.to_string().into()],
+        )).await.unwrap();
+        assert!(matches!(gate.authorize_native_traffic(ModuleStaticNativeTrafficAuthorizationCommand {
+            readiness: ModuleStaticNativeReadinessObservation {loopback_port: 5151, ..observation.clone() },
+            ..command.clone()
+        }).await, Err(ModuleStaticDistributionRolloutError::StaleRollout)));
+        assert!(matches!(gate.authorize_native_traffic(ModuleStaticNativeTrafficAuthorizationCommand {
+            expires_at: observation.checked_at + chrono::Duration::seconds(12), ..command.clone()
+        }).await, Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))));
+        assert_eq!(gate.authorize_native_traffic(command.clone()).await.unwrap(), plan);
+        assert_eq!(gate.authorize_native_traffic(command.clone()).await.unwrap(), plan);
+        let consume = ModuleStaticNativeTrafficCommand {
+            boot: observation.boot.clone(),
+            worker_admission_key: observation.worker_admission_key,
+            decision_key: command.context.idempotency_key,
+            attestation_digest: command.attestation_digest.clone(),
+            loopback_port: observation.loopback_port,
+        };
+        assert!(revalidate_native_traffic(db, &consume).await.is_err());
+        assert!(gate.inspect_native_ingress_plan(&consume, 5160).await.is_err());
+        assert!(matches!(consume_native_traffic(db, &ModuleStaticNativeTrafficCommand {
+            loopback_port: 5151, ..consume.clone()
+        }).await, Err(ModuleStaticDistributionRolloutError::ObservationIdentityMismatch)));
+        let window = consume_native_traffic(db, &consume).await.unwrap();
+        assert!(window.remaining_window().is_some());
+        assert!(consume_native_traffic(db, &consume).await.is_err());
+        assert_eq!(revalidate_native_traffic(db, &consume).await.unwrap().expires_at, window.expires_at);
+        assert!(matches!(gate.authorize_native_traffic(ModuleStaticNativeTrafficAuthorizationCommand {
+            expires_at: command.expires_at + chrono::Duration::seconds(1), ..command.clone()
+        }).await, Err(ModuleStaticDistributionRolloutError::IdempotencyConflict)));
+        let (ingress_claim, ingress_observation, receipt) = verify_ingress_gate(db, gate, operator, consume.clone(), window.expires_at).await;
+        let serving = verify_serving_gate(db, gate, operator, &consume, ingress_claim.clone(),
+            ingress_observation.clone(), receipt, window.expires_at, scenario).await;
+        crate::SeaOrmSecurityEpochStore::advance(db, "fixture traffic approval revoked", Utc::now())
+            .await.unwrap();
+        let executor = SeaOrmModuleStaticDistributionAgentService::with_infrastructure(
+            db.clone(), ControlPlaneInfrastructure::default(),
+        );
+        assert!(executor.claim_native_ingress(ingress_claim).await.unwrap().is_none());
+        assert!(executor.record_native_ingress(ingress_observation).await.is_err());
+        assert!(matches!(gate.authorize_native_traffic(command).await,
+            Err(ModuleStaticDistributionRolloutError::StaleRollout)));
+        assert!(matches!(revalidate_native_traffic(db, &consume).await,
+            Err(ModuleStaticDistributionRolloutError::StaleRollout)));
+        assert!(matches!(verify_native_serving_lease(db, &consume.boot, consume.loopback_port, serving.lease_key).await,
+            Err(ModuleStaticDistributionRolloutError::StaleRollout)));
+    }
+
+    async fn verify_ingress_gate(
+        db: &sea_orm::DatabaseConnection,
+        gate: &super::SeaOrmModuleStaticDistributionRolloutService<TestNativeMaintenanceGate, ()>,
+        operator: &ModuleCommandContext,
+        traffic: super::ModuleStaticNativeTrafficCommand,
+        traffic_expiry: chrono::DateTime<Utc>,
+    ) -> (super::ModuleStaticNativeIngressClaimCommand, super::ModuleStaticNativeIngressObservationCommand, super::ModuleStaticNativeIngressObservationReceipt) {
+        use super::*;
+        let backend = SupportedBackend::new(db.get_database_backend()).unwrap();
+        db.execute_unprepared("CREATE TABLE fixture_ingress_approvals (plan TEXT, proof TEXT, actor TEXT)")
+            .await.unwrap();
+        assert!(matches!(gate.inspect_native_ingress_plan(&traffic, traffic.loopback_port).await,
+            Err(ModuleStaticDistributionRolloutError::InvalidCommand)));
+        let plan = gate.inspect_native_ingress_plan(&traffic, 5160).await.unwrap();
+        let mut command = ModuleStaticNativeIngressAuthorizationCommand {
+            ingress_port: plan.ingress_port,
+            expected_plan_digest: plan.plan_digest.clone(),
+            evidence_digest: digest('d'),
+            expires_at: traffic_expiry - chrono::Duration::seconds(1),
+            traffic: traffic.clone(),
+            context: operator.clone(),
+        };
+        command.context.idempotency_key = Uuid::new_v4();
+        let claim = ModuleStaticNativeIngressClaimCommand {
+            rollout_id: traffic.boot.rollout_id,
+            publication_key: command.context.idempotency_key,
+            dispatch_key: Uuid::new_v4(),
+            node_id: traffic.boot.node_id.clone(),
+            actor_id: plan.traffic.workers.executor_actor_id,
+        };
+        let executor = SeaOrmModuleStaticDistributionAgentService::with_infrastructure(
+            db.clone(), ControlPlaneInfrastructure::default(),
+        );
+        assert!(executor.claim_native_ingress(claim.clone()).await.unwrap().is_none());
+        assert!(matches!(gate.authorize_native_ingress(command.clone()).await,
+            Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))));
+        db.execute_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("INSERT INTO fixture_ingress_approvals VALUES ({}, {}, {})",
+                backend.placeholder(1), backend.placeholder(2), backend.placeholder(3)),
+            vec![plan.plan_digest.clone().into(), command.evidence_digest.clone().into(),
+                operator.actor_id.to_string().into()],
+        )).await.unwrap();
+        assert!(matches!(gate.authorize_native_ingress(ModuleStaticNativeIngressAuthorizationCommand {
+            expires_at: traffic_expiry + chrono::Duration::seconds(1), ..command.clone()
+        }).await, Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))));
+        assert!(matches!(gate.authorize_native_ingress(ModuleStaticNativeIngressAuthorizationCommand {
+            ingress_port: 5161, ..command.clone()
+        }).await, Err(ModuleStaticDistributionRolloutError::StaleRollout)));
+        assert_eq!(gate.authorize_native_ingress(command.clone()).await.unwrap(), plan);
+        assert_eq!(gate.authorize_native_ingress(command).await.unwrap(), plan);
+        for swapped in [
+            ModuleStaticNativeIngressClaimCommand { actor_id: Uuid::new_v4(), ..claim.clone() },
+            ModuleStaticNativeIngressClaimCommand { node_id: "different-node".into(), ..claim.clone() },
+        ] {
+            assert!(executor.claim_native_ingress(swapped).await.unwrap().is_none());
+        }
+        let observation = ModuleStaticNativeIngressObservationCommand {
+            observation: ModuleStaticNativeIngressObservation {
+                rollout_id: claim.rollout_id,
+                publication_key: claim.publication_key,
+                dispatch_key: claim.dispatch_key,
+                process_id: traffic.boot.process_id,
+                ingress_port: 5160,
+                backend_port: traffic.loopback_port,
+                checked_at: Utc::now() - chrono::Duration::seconds(1),
+                serving_body_digest: digest('a'),
+                readiness_body_digest: digest('b'),
+                readiness_status: ModuleStaticNativeReadinessStatus::Ok,
+            },
+            actor_id: claim.actor_id,
+            node_id: claim.node_id.clone(),
+        };
+        assert!(executor.record_native_ingress(observation.clone()).await.is_err());
+        let first = executor.claim_native_ingress(claim.clone()).await.unwrap().unwrap();
+        assert_eq!(first.ingress_port, 5160);
+        assert_eq!(first.backend_port, traffic.loopback_port);
+        assert_eq!(first.traffic_decision_key, traffic.decision_key);
+        assert_eq!(first.boot, traffic.boot);
+        assert_eq!(first.expires_at, traffic_expiry - chrono::Duration::seconds(1));
+        assert_eq!(executor.claim_native_ingress(claim.clone()).await.unwrap().unwrap().expires_at,
+            first.expires_at);
+        assert!(executor.claim_native_ingress(ModuleStaticNativeIngressClaimCommand {
+            dispatch_key: Uuid::new_v4(), ..claim.clone()
+        }).await.unwrap().is_none());
+        assert!(executor.record_native_ingress(observation.clone()).await.is_err(),
+            "a probe sampled before dispatch is not evidence");
+        let mut observation = observation;
+        let tx = db.begin().await.unwrap();
+        observation.observation.checked_at = rollout_lease_database_now(&tx).await.unwrap();
+        tx.commit().await.unwrap();
+        assert!(executor.record_native_ingress(ModuleStaticNativeIngressObservationCommand {
+            actor_id: Uuid::new_v4(), ..observation.clone()
+        }).await.is_err());
+        assert!(matches!(executor.record_native_ingress(ModuleStaticNativeIngressObservationCommand {
+            observation: ModuleStaticNativeIngressObservation {
+                process_id: observation.observation.process_id + 1, ..observation.observation.clone()
+            }, ..observation.clone()
+        }).await, Err(ModuleStaticDistributionRolloutError::ObservationIdentityMismatch)));
+        assert!(executor.record_native_ingress(ModuleStaticNativeIngressObservationCommand {
+            observation: ModuleStaticNativeIngressObservation {
+                readiness_status: ModuleStaticNativeReadinessStatus::Degraded, ..observation.observation.clone()
+            }, ..observation.clone()
+        }).await.is_err(), "an unapproved readiness downgrade is not accepted");
+        let receipt = executor.record_native_ingress(observation.clone()).await.unwrap();
+        assert_eq!(receipt.dispatch_key, claim.dispatch_key);
+        assert_eq!(receipt.valid_until, first.expires_at);
+        assert_eq!(executor.record_native_ingress(observation.clone()).await.unwrap(), receipt);
+        assert!(matches!(executor.record_native_ingress(ModuleStaticNativeIngressObservationCommand {
+            observation: ModuleStaticNativeIngressObservation {
+                serving_body_digest: digest('c'), ..observation.observation.clone()
+            }, ..observation.clone()
+        }).await, Err(ModuleStaticDistributionRolloutError::IdempotencyConflict)));
+        (claim, observation, receipt)
+    }
+
+    async fn verify_serving_gate(
+        db: &sea_orm::DatabaseConnection,
+        gate: &super::SeaOrmModuleStaticDistributionRolloutService<TestNativeMaintenanceGate, ()>,
+        operator: &ModuleCommandContext,
+        traffic: &super::ModuleStaticNativeTrafficCommand,
+        ingress: super::ModuleStaticNativeIngressClaimCommand,
+        proof: super::ModuleStaticNativeIngressObservationCommand,
+        receipt: super::ModuleStaticNativeIngressObservationReceipt,
+        traffic_expiry: chrono::DateTime<Utc>,
+        scenario: &str,
+    ) -> super::ModuleStaticNativeServingLease {
+        use super::*;
+        let backend = SupportedBackend::new(db.get_database_backend()).unwrap();
+        let mut context = operator.clone();
+        context.idempotency_key = Uuid::new_v4();
+        let command = ModuleStaticNativeServingAuthorizationCommand {
+            ingress: receipt,
+            executor_id: ingress.actor_id,
+            node_id: ingress.node_id.clone(),
+            evidence_digest: digest('e'),
+            authorized_until: Utc::now() + chrono::Duration::seconds(20),
+            context,
+        };
+        let key = command.context.idempotency_key;
+        db.execute_unprepared("CREATE TABLE fixture_serving_approvals (proof TEXT, actor TEXT)")
+            .await.unwrap();
+        assert!(verify_native_serving_lease(db, &traffic.boot, traffic.loopback_port, key).await.is_err());
+        assert!(gate.authorize_native_serving(command.clone()).await.is_err());
+        db.execute_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("INSERT INTO fixture_serving_approvals VALUES ({}, {})",
+                backend.placeholder(1), backend.placeholder(2)),
+            vec![command.evidence_digest.clone().into(), operator.actor_id.to_string().into()],
+        )).await.unwrap();
+        assert!(gate.authorize_native_serving(ModuleStaticNativeServingAuthorizationCommand {
+            executor_id: Uuid::new_v4(), ..command.clone()
+        }).await.is_err());
+        let first = gate.authorize_native_serving(command.clone()).await.unwrap();
+        assert_eq!(gate.authorize_native_serving(command.clone()).await.unwrap(), first);
+        assert!(first.expires_at > traffic_expiry);
+        assert_eq!(first.generation, 1);
+        let executor = SeaOrmModuleStaticDistributionAgentService::with_infrastructure(
+            db.clone(), ControlPlaneInfrastructure::default(),
+        );
+        let read = ModuleStaticNativeServingReadCommand {
+            rollout_id: ingress.rollout_id, lease_key: key, node_id: ingress.node_id.clone(), executor_id: ingress.actor_id,
+        };
+        assert_eq!(executor.read_native_serving(read.clone()).await.unwrap().expires_at, first.expires_at);
+        assert!(executor.read_native_serving(ModuleStaticNativeServingReadCommand {
+            node_id: "different-node".into(), ..read
+        }).await.is_err());
+        assert!(verify_native_serving_lease(db, &traffic.boot, traffic.loopback_port + 1, key).await.is_err());
+
+        let mut renew = ModuleStaticNativeServingRenewCommand {
+            lease_key: key, expected_generation: first.generation, observation: proof.observation,
+            node_id: ingress.node_id.clone(), executor_id: ingress.actor_id,
+        };
+        assert!(executor.renew_native_serving(renew.clone()).await.is_err(), "initial probe is not renewal evidence");
+        // A separate serving lease can span expiry of the temporary bridges;
+        // their old keys still cannot be used to publish or reactivate.
+        let delay = (traffic_expiry - Utc::now()).to_std().unwrap_or_default();
+        tokio::time::sleep(delay + std::time::Duration::from_millis(50)).await;
+        assert!(executor.claim_native_ingress(ingress).await.unwrap().is_none());
+        assert!(revalidate_native_traffic(db, traffic).await.is_err());
+        let tx = db.begin().await.unwrap();
+        renew.observation.checked_at = rollout_lease_database_now(&tx).await.unwrap();
+        tx.commit().await.unwrap();
+        assert!(executor.renew_native_serving(ModuleStaticNativeServingRenewCommand {
+            executor_id: Uuid::new_v4(), ..renew.clone()
+        }).await.is_err());
+        assert!(executor.renew_native_serving(ModuleStaticNativeServingRenewCommand {
+            observation: ModuleStaticNativeIngressObservation { process_id: traffic.boot.process_id + 1, ..renew.observation.clone() },
+            ..renew.clone()
+        }).await.is_err());
+        let next = executor.renew_native_serving(renew.clone()).await.unwrap();
+        assert_eq!(next.generation, 2);
+        assert!(next.expires_at > first.expires_at);
+        assert!(executor.renew_native_serving(renew.clone()).await.is_err(), "old generation cannot renew");
+        renew.expected_generation = next.generation;
+        assert!(executor.renew_native_serving(renew.clone()).await.is_err(), "same sample cannot renew under a new generation");
+        assert_eq!(verify_native_serving_lease(db, &traffic.boot, traffic.loopback_port, key)
+            .await.unwrap().expires_at, next.expires_at);
+        if scenario == "workers-serving-expired" {
+            let delay = (next.expires_at - Utc::now()).to_std().unwrap_or_default();
+            tokio::time::sleep(delay + std::time::Duration::from_millis(50)).await;
+            let tx = db.begin().await.unwrap();
+            renew.observation.checked_at = rollout_lease_database_now(&tx).await.unwrap();
+            tx.commit().await.unwrap();
+            assert!(executor.renew_native_serving(renew).await.is_err(), "expired lease cannot be revived");
+            assert!(verify_native_serving_lease(db, &traffic.boot, traffic.loopback_port, key).await.is_err());
+        }
+        next
+    }
+
+    struct SuccessorBootFixture {
+        binary: std::path::PathBuf,
+        endpoint: url::Url,
+        artifact_digest: String,
+        config: tempfile::TempDir,
+        port: u16,
+    }
+
+    struct SignedSuccessorBootFixture {
+        _scratch: tempfile::TempDir,
+        layout: rustok_runtime::InstanceLayout,
+        evidence_path: std::path::PathBuf,
+        evidence_digest: String,
+        public_key: String,
+        operations_release_id: Uuid,
+    }
+
+    impl SuccessorBootFixture {
+        fn new(binary: std::path::PathBuf, endpoint: url::Url) -> Self {
+            use sha2::{Digest, Sha256};
+            use std::io::Read;
+            let binary = std::fs::canonicalize(binary).unwrap();
+            let mut file = std::fs::File::open(&binary).unwrap();
+            let mut hash = Sha256::new();
+            let mut buffer = [0; 64 * 1024];
+            loop {
+                let n = file.read(&mut buffer).unwrap();
+                if n == 0 {
+                    break;
+                }
+                hash.update(&buffer[..n]);
+            }
+            Self {
+                binary,
+                endpoint,
+                artifact_digest: format!("sha256:{}", hex::encode(hash.finalize())),
+                config: tempfile::tempdir().unwrap(),
+                port: std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port(),
+            }
+        }
+
+        fn runtime_command(&self) -> tokio::process::Command {
+            let manifest = std::env::var_os("RUSTOK_NATIVE_SUCCESSOR_TEST_MODULES_MANIFEST")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../../modules.digital-case.toml"));
+            let mut command = tokio::process::Command::new(&self.binary);
+            command
+                .env_clear()
+                .current_dir(self.config.path())
+                .env("RUSTOK_INSTANCE_ROOT", self.config.path())
+                .env("RUSTOK_ENV", "browser-smoke")
+                .env("RUSTOK_CONFIG_DIR", self.config.path())
+                .env("RUSTOK_MODULES_MANIFEST", std::fs::canonicalize(manifest).unwrap())
+                .env("RUSTOK_JWT_KEYRING_FILE", self.config.path().join("jwt.json"))
+                .env("RUSTOK_BINDING", "127.0.0.1")
+                .env("RUSTOK_PORT", self.port.to_string())
+                .env("DATABASE_URL", self.endpoint.as_str())
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .kill_on_drop(true);
+            command
+        }
+
+        async fn prepare_existing_runtime(&self) {
+            assert!(self.endpoint.path().starts_with("/native_boot_test_"));
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                std::fs::set_permissions(
+                    self.config.path(), std::fs::Permissions::from_mode(0o700),
+                ).unwrap();
+            }
+            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+            std::fs::copy(
+                root.join("apps/server/config/browser-smoke.yaml"),
+                self.config.path().join("browser-smoke.yaml"),
+            ).unwrap();
+            let output = std::process::Command::new("python3")
+                .arg(root.join("scripts/dev/provision-jwt-keyring.py"))
+                .arg("--output").arg(self.config.path().join("jwt.json"))
+                .output().unwrap();
+            assert!(output.status.success(), "fixture keyring: {}", String::from_utf8_lossy(&output.stderr));
+
+            // Set up the disposable predecessor database through the ordinary
+            // host/migration path, not a special successor startup flag.
+            let baseline_log = std::fs::File::create(self.config.path().join("baseline.log")).unwrap();
+            let mut child = self.runtime_command().arg("native-managed")
+                .env("DATABASE_AUTO_MIGRATE", "true")
+                .stdout(std::process::Stdio::from(baseline_log))
+                .spawn().unwrap();
+            self.wait_for_application_ready(&mut child).await;
+            drop(child.stdin.take().unwrap());
+            let outcome = tokio::time::timeout(
+                std::time::Duration::from_secs(15), child.wait_with_output(),
+            ).await.unwrap().unwrap();
+            assert!(outcome.status.success(), "fixture baseline shutdown: {}",
+                String::from_utf8_lossy(&outcome.stderr));
+        }
+
+        async fn wait_for_application_ready(&self, child: &mut tokio::process::Child) {
+            use tokio::io::AsyncReadExt;
+            let client = reqwest::Client::builder().no_proxy()
+                .timeout(std::time::Duration::from_secs(3)).build().unwrap();
+            let mut last = String::from("not listening");
+            let until = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
+            loop {
+                if let Some(status) = child.try_wait().unwrap() {
+                    let mut error = String::new();
+                    child.stderr.take().unwrap().read_to_string(&mut error).await.unwrap();
+                    panic!("managed fixture exited {status} before readiness: {error}");
+                }
+                if let Ok(reply) = client.get(format!("http://127.0.0.1:{}/health/ready", self.port)).send().await {
+                    let status = reply.status();
+                    last = format!("{status}: {}", reply.text().await.unwrap());
+                    if status == reqwest::StatusCode::OK {
+                        return;
+                    }
+                }
+                assert!(tokio::time::Instant::now() < until, "readiness: {last}");
+                tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+            }
+        }
+
+        async fn prepare_signed_document(
+            &self,
+            db: &sea_orm::DatabaseConnection,
+            plan: &super::ModuleStaticNativeLaunchPlan,
+            operator: &ModuleCommandContext,
+        ) -> SignedSuccessorBootFixture {
+            use base64::{Engine, engine::general_purpose::STANDARD};
+            use ed25519_dalek::{Signer, SigningKey};
+            use sha2::{Digest, Sha256};
+
+            let scratch = tempfile::tempdir().unwrap();
+            let placement = rustok_runtime::InstancePlacement::new(
+                scratch.path().join("instance").display().to_string(),
+            );
+            let layout =
+                rustok_runtime::InstanceLayout::resolve(placement, scratch.path()).unwrap();
+            rustok_runtime::prepare_instance_layout(&layout).unwrap();
+            let row = db
+                .query_one_raw(Statement::from_string(
+                    DbBackend::Postgres,
+                    "SELECT c.system_identifier::text, d.oid::bigint AS database_oid,
+                     d.datname::text AS database_name,
+                     pg_catalog.host(pg_catalog.inet_server_addr()) AS server_address,
+                     pg_catalog.inet_server_port() AS server_port
+                 FROM pg_catalog.pg_control_system() AS c
+                 JOIN pg_catalog.pg_database AS d ON d.datname = pg_catalog.current_database()",
+                ))
+                .await
+                .unwrap()
+                .unwrap();
+            let signer = SigningKey::from_bytes(&[71; 32]);
+            let public_key = signer.verifying_key();
+            let operations_release_id = Uuid::new_v4();
+            let now = Utc::now();
+            let payload = serde_json::json!({
+                "contract": "rustok.core_update_launch",
+                "launch_plan_digest": plan.launch_plan_digest,
+                "drain_evidence_digest": plan.drain_receipt.evidence_digest,
+                "rollout_id": plan.candidate.rollout_id,
+                "predecessor_rollout_id": plan.predecessor.rollout_id,
+                "distribution_release_id": plan.candidate.distribution_release_id,
+                "artifact_digest": plan.candidate_artifact_digest,
+                "node_id": plan.node_id,
+                "actor_id": operator.actor_id,
+                "policy_revision": plan.candidate.policy_revision,
+                "placement": layout.placement(),
+                "target": {
+                    "system_identifier": row.try_get::<String>("", "system_identifier").unwrap(),
+                    "database_oid": row.try_get::<i64>("", "database_oid").unwrap(),
+                    "database_name": row.try_get::<String>("", "database_name").unwrap(),
+                    "server_address": row.try_get::<String>("", "server_address").unwrap(),
+                    "server_port": row.try_get::<i32>("", "server_port").unwrap(),
+                },
+                "operations_release_id": operations_release_id,
+                "schema_evidence_digest": digest('6'),
+                "recovery_evidence_digest": digest('7'),
+                "signer_key_digest": format!("sha256:{}", hex::encode(Sha256::digest(public_key.as_bytes()))),
+                "issued_at": now - chrono::Duration::seconds(1),
+                "expires_at": now + chrono::Duration::seconds(120),
+            });
+            let payload_bytes = rustok_api::manifest_hash::canonical_json_bytes(&payload).unwrap();
+            let proof = serde_json::json!({
+                "payload": payload,
+                "signature": STANDARD.encode(signer.sign(&payload_bytes).to_bytes()),
+            });
+            let evidence_path = scratch.path().join("native-update.json");
+            std::fs::write(&evidence_path, serde_json::to_vec(&proof).unwrap()).unwrap();
+            SignedSuccessorBootFixture {
+                _scratch: scratch,
+                layout,
+                evidence_path,
+                evidence_digest: format!("sha256:{}", hex::encode(Sha256::digest(payload_bytes))),
+                public_key: STANDARD.encode(public_key.as_bytes()),
+                operations_release_id,
+            }
+        }
+
+        fn command(
+            &self,
+            proof: &SignedSuccessorBootFixture,
+            endpoint: &url::Url,
+            rollout: Uuid,
+            node: &str,
+            dispatch_key: Uuid,
+        ) -> tokio::process::Command {
+            use rustok_runtime::*;
+            let mut command = self.runtime_command();
+            command
+                .arg(MANAGED_CORE_UPDATE_COMMAND)
+                .env(MANAGED_CORE_UPDATE_LAUNCH_FILE_ENV, &proof.evidence_path)
+                .env(MANAGED_CORE_UPDATE_SIGNER_ENV, &proof.public_key)
+                .env(MANAGED_CORE_UPDATE_ROLLOUT_ENV, rollout.to_string())
+                .env(MANAGED_CORE_UPDATE_DISPATCH_ENV, dispatch_key.to_string())
+                .env(
+                    MANAGED_CORE_UPDATE_OPS_ENV,
+                    proof.operations_release_id.to_string(),
+                )
+                .env(MANAGED_CORE_UPDATE_EVIDENCE_ENV, &proof.evidence_digest)
+                .env("RUSTOK_INSTANCE_ROOT", proof.layout.root())
+                .env("RUSTOK_ARTIFACT_NODE_ID", node)
+                .env("DATABASE_URL", endpoint.as_str())
+                .env("DATABASE_AUTO_MIGRATE", "false")
+                .env("RUSTOK_BINDING", "127.0.0.1")
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .kill_on_drop(true);
+            command
+        }
+
+        async fn assert_wrong_database_denied(
+            &self,
+            proof: &SignedSuccessorBootFixture,
+            plan: &super::ModuleStaticNativeLaunchPlan,
+        ) {
+            let mut wrong = self.endpoint.clone();
+            assert!(wrong.path().starts_with("/native_boot_test_"));
+            wrong.set_path("/postgres");
+            let mut child = self
+                .command(
+                    proof,
+                    &wrong,
+                    plan.candidate.rollout_id,
+                    &plan.node_id,
+                    Uuid::new_v4(),
+                )
+                .spawn()
+                .unwrap();
+            // Do not allow early EOF to bypass the database identity assertion.
+            let pipe = child.stdin.take().unwrap();
+            let outcome =
+                tokio::time::timeout(std::time::Duration::from_secs(20), child.wait_with_output())
+                    .await
+                    .unwrap()
+                    .unwrap();
+            drop(pipe);
+            assert!(!outcome.status.success());
+            assert!(outcome.stdout.is_empty());
+            assert!(
+                String::from_utf8_lossy(&outcome.stderr).contains("different PostgreSQL database"),
+                "unexpected successor failure: {}",
+                String::from_utf8_lossy(&outcome.stderr)
+            );
+        }
+
+        async fn assert_exact_process_confirms_worker_admission(
+            &self,
+            proof: &SignedSuccessorBootFixture,
+            work: &super::ModuleStaticNativeLaunchWorkItem,
+            db: &sea_orm::DatabaseConnection,
+            gate: &super::SeaOrmModuleStaticDistributionRolloutService<TestNativeMaintenanceGate, ()>,
+            operator: &ModuleCommandContext,
+            scenario: &str,
+        ) {
+            use super::*;
+            use rustok_runtime::{ManagedUpdateTrafficAdmission, ManagedUpdateWorkerAdmission};
+            use sha2::{Digest, Sha256};
+            let approved = scenario != "unapproved-pipe";
+            use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+            let mut child = self
+                .command(
+                    proof,
+                    &self.endpoint,
+                    work.candidate.rollout_id,
+                    &work.drain_receipt.node_id,
+                    work.dispatch_key,
+                )
+                .spawn()
+                .unwrap();
+            let pid = child.id().unwrap();
+            let stdout = child.stdout.take().unwrap();
+            let mut reader = BufReader::new(stdout).take(4097);
+            let mut reply = Vec::new();
+            tokio::time::timeout(
+                std::time::Duration::from_secs(16),
+                reader.read_until(b'\n', &mut reply),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            if reply.is_empty() {
+                let output = child.wait_with_output().await.unwrap();
+                panic!(
+                    "successor did not acknowledge boot: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+            }
+            assert!(reply.len() <= 4096);
+            let receipt: super::ModuleStaticNativeLaunchBootReceipt =
+                serde_json::from_slice(&reply).unwrap();
+            assert_eq!(receipt.process_id, pid);
+            assert_eq!(receipt.dispatch_key, work.dispatch_key);
+            assert_eq!(receipt.signed_evidence_digest, work.signed_evidence_digest);
+            assert_eq!(receipt.artifact_digest, self.artifact_digest);
+            assert!(child.try_wait().unwrap().is_none());
+            assert!(tokio::net::TcpStream::connect(("127.0.0.1", self.port)).await.is_err(),
+                "successor listened before worker admission");
+            let plan = gate.inspect_native_worker_plan(&receipt).await.unwrap();
+            let mut context = operator.clone();
+            context.idempotency_key = Uuid::new_v4();
+            let frame = ManagedUpdateWorkerAdmission {
+                launch_dispatch: receipt.dispatch_key,
+                process_id: receipt.process_id,
+                admission_key: context.idempotency_key,
+                worker_evidence_digest: digest('9'),
+            };
+            if approved {
+                let backend = SupportedBackend::new(db.get_database_backend()).unwrap();
+                db.execute_unprepared(
+                    "CREATE TABLE fixture_worker_approvals (plan TEXT, evidence TEXT, actor TEXT)"
+                ).await.unwrap();
+                db.execute_raw(Statement::from_sql_and_values(
+                    backend.db_backend(),
+                    format!("INSERT INTO fixture_worker_approvals VALUES ({}, {}, {})",
+                        backend.placeholder(1), backend.placeholder(2), backend.placeholder(3)),
+                    vec![plan.plan_digest.clone().into(), frame.worker_evidence_digest.clone().into(),
+                        context.actor_id.to_string().into()],
+                )).await.unwrap();
+                assert_eq!(gate.authorize_native_workers(ModuleStaticNativeWorkerAuthorizationCommand {
+                    boot: receipt.clone(),
+                    expected_plan_digest: plan.plan_digest.clone(),
+                    worker_evidence_digest: frame.worker_evidence_digest.clone(),
+                    expires_at: Utc::now() + chrono::Duration::seconds(20),
+                    context,
+                }).await.unwrap(), plan);
+            }
+            let mut pipe = child.stdin.take().unwrap();
+            let request = frame.encode().unwrap();
+            pipe.write_all(&request).await.unwrap();
+            pipe.flush().await.unwrap();
+            let mut ack = Vec::new();
+            tokio::time::timeout(std::time::Duration::from_secs(8), reader.read_until(b'\n', &mut ack))
+                .await.unwrap().unwrap();
+            if approved {
+                assert_eq!(ack, request);
+                assert_eq!(child.id(), Some(pid));
+                assert!(child.try_wait().unwrap().is_none());
+                assert!(matches!(consume_native_worker_admission(db, ModuleStaticNativeWorkerConsumeCommand {
+                    boot: receipt.clone(),
+                    admission_key: frame.admission_key,
+                    worker_evidence_digest: frame.worker_evidence_digest,
+                }, |_| panic!("real child has already consumed the decision")).await,
+                    Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))));
+                self.wait_for_application_ready(&mut child).await;
+                let client = reqwest::Client::builder().no_proxy()
+                    .timeout(std::time::Duration::from_secs(3)).build().unwrap();
+                let business = format!("http://127.0.0.1:{}/api/auth/me", self.port);
+                assert_eq!(client.get(&business).send().await.unwrap().status(),
+                    reqwest::StatusCode::SERVICE_UNAVAILABLE);
+                let response = client.get(format!("http://127.0.0.1:{}/health/ready", self.port))
+                    .send().await.unwrap();
+                assert_eq!(response.status(), reqwest::StatusCode::OK);
+                let body = response.bytes().await.unwrap();
+                let status = match serde_json::from_slice::<serde_json::Value>(&body).unwrap()["status"].as_str() {
+                    Some("ok") => ModuleStaticNativeReadinessStatus::Ok,
+                    Some("degraded") => ModuleStaticNativeReadinessStatus::Degraded,
+                    other => panic!("unexpected ready aggregate: {other:?}"),
+                };
+                let observation = ModuleStaticNativeReadinessObservation {
+                    boot: receipt,
+                    worker_admission_key: frame.admission_key,
+                    loopback_port: self.port,
+                    checked_at: Utc::now(),
+                    status,
+                    response_digest: format!("sha256:{}", hex::encode(Sha256::digest(&body))),
+                };
+                let plan = gate.inspect_native_traffic_plan(&observation).await.unwrap();
+                let mut context = operator.clone();
+                context.idempotency_key = Uuid::new_v4();
+                let traffic = ManagedUpdateTrafficAdmission {
+                    launch_dispatch: frame.launch_dispatch,
+                    process_id: pid,
+                    worker_admission_key: frame.admission_key,
+                    decision_key: context.idempotency_key,
+                    attestation_digest: digest('c'),
+                    loopback_port: self.port,
+                };
+                let backend = SupportedBackend::new(db.get_database_backend()).unwrap();
+                db.execute_unprepared(
+                    "CREATE TABLE fixture_traffic_approvals (plan TEXT, attestation TEXT, operator TEXT)"
+                ).await.unwrap();
+                db.execute_raw(Statement::from_sql_and_values(
+                    backend.db_backend(),
+                    format!("INSERT INTO fixture_traffic_approvals VALUES ({}, {}, {})",
+                        backend.placeholder(1), backend.placeholder(2), backend.placeholder(3)),
+                    vec![plan.plan_digest.clone().into(), traffic.attestation_digest.clone().into(),
+                        context.actor_id.to_string().into()],
+                )).await.unwrap();
+                let revoke = scenario == "revoked-pipe";
+                let temporary_until = observation.checked_at + chrono::Duration::seconds(if revoke { 8 } else { 3 });
+                let local_boot = observation.boot.clone();
+                gate.authorize_native_traffic(ModuleStaticNativeTrafficAuthorizationCommand {
+                    expected_plan_digest: plan.plan_digest,
+                    expires_at: temporary_until,
+                    readiness: observation,
+                    attestation_digest: traffic.attestation_digest.clone(),
+                    context,
+                }).await.unwrap();
+                let encoded = traffic.encode().unwrap();
+                pipe.write_all(&encoded).await.unwrap();
+                pipe.flush().await.unwrap();
+                ack.clear();
+                tokio::time::timeout(std::time::Duration::from_secs(3), reader.read_until(b'\n', &mut ack))
+                    .await.unwrap().unwrap();
+                assert_eq!(ack, encoded);
+                let admitted = client.get(&business).send().await.unwrap().status();
+                assert_ne!(admitted, reqwest::StatusCode::SERVICE_UNAVAILABLE);
+                assert!(admitted.is_client_error(), "authorization still applies: {admitted}");
+                let serving = scenario.starts_with("serving-");
+                if serving {
+                    self.assert_serving_handoff(
+                        db, gate, operator, work, local_boot, &frame, &traffic, temporary_until,
+                        scenario == "serving-revoked-pipe", &mut pipe, &mut reader,
+                    ).await;
+                } else if revoke {
+                    crate::SeaOrmSecurityEpochStore::advance(db, "revoke live traffic fixture", Utc::now())
+                        .await.unwrap();
+                }
+                tokio::time::timeout(std::time::Duration::from_secs(if revoke { 3 } else if serving { 7 } else { 5 }), async {
+                    loop {
+                        if client.get(&business).send().await.unwrap().status() == reqwest::StatusCode::SERVICE_UNAVAILABLE {
+                            break;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                    }
+                }).await.unwrap();
+                assert_eq!(child.id(), Some(pid));
+                drop(pipe);
+                assert!(tokio::time::timeout(std::time::Duration::from_secs(15), child.wait())
+                    .await.unwrap().unwrap().success());
+                assert!(tokio::net::TcpStream::connect(("127.0.0.1", self.port)).await.is_err(),
+                    "successor listener remained after EOF");
+            } else {
+                assert!(ack.is_empty());
+                let failed = tokio::time::timeout(
+                    std::time::Duration::from_secs(5), child.wait_with_output()
+                ).await.unwrap().unwrap();
+                drop(pipe);
+                assert!(!failed.status.success());
+                assert!(String::from_utf8_lossy(&failed.stderr).contains(
+                    "no current matching worker admission"
+                ));
+            }
+        }
+        async fn assert_serving_handoff(
+            &self,
+            db: &sea_orm::DatabaseConnection,
+            gate: &super::SeaOrmModuleStaticDistributionRolloutService<TestNativeMaintenanceGate, ()>,
+            operator: &ModuleCommandContext,
+            work: &super::ModuleStaticNativeLaunchWorkItem,
+            boot: super::ModuleStaticNativeLaunchBootReceipt,
+            workers: &rustok_runtime::ManagedUpdateWorkerAdmission,
+            traffic: &rustok_runtime::ManagedUpdateTrafficAdmission,
+            temporary_until: chrono::DateTime<Utc>,
+            revoke: bool,
+            pipe: &mut tokio::process::ChildStdin,
+            output: &mut (impl tokio::io::AsyncBufRead + Unpin),
+        ) {
+            use super::*;
+            use rustok_runtime::ManagedUpdateServingAdmission;
+            use sha2::{Digest, Sha256};
+            use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+            use tokio::net::{TcpListener, TcpStream};
+
+            assert!(self.endpoint.path().starts_with("/native_boot_test_"));
+            let ingress = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let entry_port = ingress.local_addr().unwrap().port();
+            let backend_port = self.port;
+            // A test-owned bridge, kept in place to observe the application
+            // across both expiry boundaries. This is not the stock agent.
+            let bridge = tokio::spawn(async move {
+                let mut handlers = tokio::task::JoinSet::new();
+                loop {
+                    tokio::select! {
+                        _ = handlers.join_next(), if !handlers.is_empty() => {},
+                        accepted = ingress.accept() => {
+                            let (mut source, _) = accepted.unwrap();
+                            handlers.spawn(async move {
+                                if let Ok(mut target) = TcpStream::connect(("127.0.0.1", backend_port)).await {
+                                    let _ = tokio::io::copy_bidirectional(&mut source, &mut target).await;
+                                }
+                            });
+                        }
+                    }
+                }
+            });
+            let client = reqwest::Client::builder().no_proxy()
+                .timeout(std::time::Duration::from_secs(2)).build().unwrap();
+            let measure = |publication_key, dispatch_key| {
+                let client = client.clone();
+                let rollout_id = boot.rollout_id;
+                let process_id = boot.process_id;
+                async move {
+                    let response = client.get(format!("http://127.0.0.1:{entry_port}/health")).send().await.unwrap();
+                    assert_eq!(response.status(), reqwest::StatusCode::OK);
+                    let business = response.bytes().await.unwrap();
+                    let response = client.get(format!("http://127.0.0.1:{entry_port}/health/ready")).send().await.unwrap();
+                    assert_eq!(response.status(), reqwest::StatusCode::OK);
+                    let ready = response.bytes().await.unwrap();
+                    let status = serde_json::from_slice::<serde_json::Value>(&ready).unwrap();
+                    let readiness_status = match status["status"].as_str() {
+                        Some("ok") => ModuleStaticNativeReadinessStatus::Ok,
+                        Some("degraded") => ModuleStaticNativeReadinessStatus::Degraded,
+                        other => panic!("unexpected readiness {other:?}"),
+                    };
+                    ModuleStaticNativeIngressObservation {
+                        rollout_id, publication_key, dispatch_key, process_id, ingress_port: entry_port,
+                        backend_port, checked_at: Utc::now(),
+                        serving_body_digest: format!("sha256:{}", hex::encode(Sha256::digest(business))),
+                        readiness_body_digest: format!("sha256:{}", hex::encode(Sha256::digest(ready))),
+                        readiness_status,
+                    }
+                }
+            };
+            let backend = SupportedBackend::new(db.get_database_backend()).unwrap();
+            let app_traffic = ModuleStaticNativeTrafficCommand {
+                boot: boot.clone(), worker_admission_key: workers.admission_key,
+                decision_key: traffic.decision_key, attestation_digest: traffic.attestation_digest.clone(),
+                loopback_port: self.port,
+            };
+            let plan = gate.inspect_native_ingress_plan(&app_traffic, entry_port).await.unwrap();
+            let mut context = operator.clone();
+            context.idempotency_key = Uuid::new_v4();
+            let publication = context.idempotency_key;
+            let dispatch = Uuid::new_v4();
+            db.execute_unprepared(
+                "CREATE TABLE fixture_ingress_approvals (plan TEXT, proof TEXT, actor TEXT);
+                 CREATE TABLE fixture_serving_approvals (proof TEXT, actor TEXT)",
+            ).await.unwrap();
+            db.execute_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!("INSERT INTO fixture_ingress_approvals VALUES ({}, {}, {})",
+                    backend.placeholder(1), backend.placeholder(2), backend.placeholder(3)),
+                vec![plan.plan_digest.clone().into(), digest('d').into(), context.actor_id.to_string().into()],
+            )).await.unwrap();
+            gate.authorize_native_ingress(ModuleStaticNativeIngressAuthorizationCommand {
+                traffic: app_traffic, ingress_port: entry_port, expected_plan_digest: plan.plan_digest,
+                expires_at: temporary_until, evidence_digest: digest('d'), context: context.clone(),
+            }).await.unwrap();
+            let executor_id = plan.traffic.workers.executor_actor_id;
+            let executor = SeaOrmModuleStaticDistributionAgentService::with_infrastructure(
+                db.clone(), ControlPlaneInfrastructure::default(),
+            );
+            executor.claim_native_ingress(ModuleStaticNativeIngressClaimCommand {
+                rollout_id: work.candidate.rollout_id, publication_key: publication, dispatch_key: dispatch,
+                node_id: boot.node_id.clone(), actor_id: executor_id,
+            }).await.unwrap().unwrap();
+            let observed = executor.record_native_ingress(ModuleStaticNativeIngressObservationCommand {
+                observation: measure(publication, dispatch).await,
+                node_id: boot.node_id.clone(), actor_id: executor_id,
+            }).await.unwrap();
+            context.idempotency_key = Uuid::new_v4();
+            db.execute_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!("INSERT INTO fixture_serving_approvals VALUES ({}, {})",
+                    backend.placeholder(1), backend.placeholder(2)),
+                vec![digest('e').into(), context.actor_id.to_string().into()],
+            )).await.unwrap();
+            let first = gate.authorize_native_serving(ModuleStaticNativeServingAuthorizationCommand {
+                ingress: observed, executor_id, node_id: boot.node_id.clone(),
+                evidence_digest: digest('e'), authorized_until: Utc::now() + chrono::Duration::seconds(20),
+                context,
+            }).await.unwrap();
+            let handoff = ManagedUpdateServingAdmission {
+                launch_dispatch: boot.dispatch_key, process_id: boot.process_id,
+                traffic_decision_key: traffic.decision_key, lease_key: first.lease_key,
+                loopback_port: self.port,
+            }.encode().unwrap();
+            pipe.write_all(&handoff).await.unwrap();
+            pipe.flush().await.unwrap();
+            let mut reply = Vec::new();
+            tokio::time::timeout(std::time::Duration::from_secs(2), output.read_until(b'\n', &mut reply))
+                .await.unwrap().unwrap();
+            assert_eq!(reply, handoff);
+            // Check continuously through the bridge across the old cutoff.
+            let business = format!("http://127.0.0.1:{entry_port}/api/auth/me");
+            let through = |until| {
+                let client = client.clone();
+                let business = business.clone();
+                async move {
+                    loop {
+                        let code = client.get(&business).send().await.unwrap().status();
+                        assert!(code.is_client_error(), "business gate was interrupted at {code}");
+                        if Utc::now() >= until { break; }
+                        tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+                    }
+                }
+            };
+            through(temporary_until + chrono::Duration::milliseconds(100)).await;
+            let next = executor.renew_native_serving(ModuleStaticNativeServingRenewCommand {
+                lease_key: first.lease_key, expected_generation: first.generation,
+                observation: measure(publication, dispatch).await,
+                node_id: boot.node_id, executor_id,
+            }).await.unwrap();
+            assert!(next.expires_at > first.expires_at);
+            through(first.expires_at + chrono::Duration::milliseconds(100)).await;
+            if revoke {
+                crate::SeaOrmSecurityEpochStore::advance(db, "revoke app serving fixture", Utc::now())
+                    .await.unwrap();
+            }
+            let withdrawal_wait = if revoke { 2 } else { 6 };
+            tokio::time::timeout(std::time::Duration::from_secs(withdrawal_wait), async {
+                loop {
+                    if client.get(&business).send().await.unwrap().status() == reqwest::StatusCode::SERVICE_UNAVAILABLE {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                }
+            }).await.unwrap();
+            bridge.abort();
+            let _ = bridge.await;
+        }
     }
 
     async fn insert_staging_test_build(

@@ -14,8 +14,11 @@ use super::{
     ModuleStaticDistributionRolloutError, ModuleStaticDistributionRolloutRequest,
     ModuleStaticNativeDrainClaimCommand, ModuleStaticNativeDrainWorkItem,
     ModuleStaticNativeLaunchClaimCommand, ModuleStaticNativeLaunchWorkItem,
+    ModuleStaticNativeIngressClaimCommand, ModuleStaticNativeIngressWorkItem,
     ModuleStaticNativePredecessorDrainCommand, ModuleStaticNativePredecessorDrainReceipt,
-    SeaOrmModuleStaticDistributionRolloutService,
+    ModuleStaticNativeIngressObservationCommand, ModuleStaticNativeIngressObservationReceipt,
+    ModuleStaticNativeServingLease, ModuleStaticNativeServingReadCommand,
+    ModuleStaticNativeServingRenewCommand, SeaOrmModuleStaticDistributionRolloutService,
 };
 
 /// Narrow port for authenticated native node agents. Only the durable
@@ -32,6 +35,45 @@ pub trait ModuleStaticDistributionAgentPort: Send + Sync {
     {
         Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
             "native successor dispatch is not configured".into(),
+        ))
+    }
+
+    /// An authenticated execution peer may retrieve only an exact, separately
+    /// authorized ingress bridge. It gets no assignment or Active authority.
+    async fn claim_native_ingress(
+        &self,
+        _command: ModuleStaticNativeIngressClaimCommand,
+    ) -> Result<Option<ModuleStaticNativeIngressWorkItem>, ModuleStaticDistributionRolloutError> {
+        Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+            "native ingress dispatch is not configured".into(),
+        ))
+    }
+
+    /// Records a live bridge observation, not assignment readiness or activation.
+    async fn record_native_ingress(
+        &self,
+        _command: ModuleStaticNativeIngressObservationCommand,
+    ) -> Result<ModuleStaticNativeIngressObservationReceipt, ModuleStaticDistributionRolloutError> {
+        Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+            "native ingress observation is not configured".into(),
+        ))
+    }
+
+    async fn read_native_serving(
+        &self,
+        _command: ModuleStaticNativeServingReadCommand,
+    ) -> Result<ModuleStaticNativeServingLease, ModuleStaticDistributionRolloutError> {
+        Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+            "native serving is not configured".into(),
+        ))
+    }
+
+    async fn renew_native_serving(
+        &self,
+        _command: ModuleStaticNativeServingRenewCommand,
+    ) -> Result<ModuleStaticNativeServingLease, ModuleStaticDistributionRolloutError> {
+        Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+            "native serving is not configured".into(),
         ))
     }
 
@@ -164,6 +206,34 @@ impl ModuleStaticDistributionAgentPort for SeaOrmModuleStaticDistributionAgentSe
     ) -> Result<Option<ModuleStaticNativeLaunchWorkItem>, ModuleStaticDistributionRolloutError>
     {
         self.inner.claim_authenticated_native_launch(command).await
+    }
+
+    async fn claim_native_ingress(
+        &self,
+        command: ModuleStaticNativeIngressClaimCommand,
+    ) -> Result<Option<ModuleStaticNativeIngressWorkItem>, ModuleStaticDistributionRolloutError> {
+        self.inner.claim_authenticated_native_ingress(command).await
+    }
+
+    async fn record_native_ingress(
+        &self,
+        command: ModuleStaticNativeIngressObservationCommand,
+    ) -> Result<ModuleStaticNativeIngressObservationReceipt, ModuleStaticDistributionRolloutError> {
+        self.inner.record_authenticated_native_ingress(command).await
+    }
+
+    async fn read_native_serving(
+        &self,
+        command: ModuleStaticNativeServingReadCommand,
+    ) -> Result<ModuleStaticNativeServingLease, ModuleStaticDistributionRolloutError> {
+        self.inner.read_authenticated_native_serving(command).await
+    }
+
+    async fn renew_native_serving(
+        &self,
+        command: ModuleStaticNativeServingRenewCommand,
+    ) -> Result<ModuleStaticNativeServingLease, ModuleStaticDistributionRolloutError> {
+        self.inner.renew_authenticated_native_serving(command).await
     }
 
     async fn claim_native_drain(

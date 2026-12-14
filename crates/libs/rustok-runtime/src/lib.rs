@@ -25,6 +25,11 @@ mod deployment;
 mod layout;
 mod module_cache;
 mod worker_stop;
+mod update_control;
+pub use update_control::{
+    MANAGED_UPDATE_WORKER_FRAME_MAX, ManagedUpdateServingAdmission,
+    ManagedUpdateTrafficAdmission, ManagedUpdateWorkerAdmission,
+};
 #[cfg(windows)]
 mod windows_listener;
 #[cfg(windows)]
@@ -198,6 +203,13 @@ pub fn resolve_instance_root_from_environment() -> Result<PathBuf, RuntimeCompos
 }
 
 /// Worker permit on the private stdin pipe of a signed first-install Core.
+pub const MANAGED_CORE_UPDATE_COMMAND: &str = "native-managed-update";
+pub const MANAGED_CORE_UPDATE_LAUNCH_FILE_ENV: &str = "RUSTOK_CORE_UPDATE_LAUNCH_FILE";
+pub const MANAGED_CORE_UPDATE_SIGNER_ENV: &str = "RUSTOK_CORE_UPDATE_SUPERVISOR_PUBLIC_KEY";
+pub const MANAGED_CORE_UPDATE_ROLLOUT_ENV: &str = "RUSTOK_CORE_UPDATE_ROLLOUT_ID";
+pub const MANAGED_CORE_UPDATE_DISPATCH_ENV: &str = "RUSTOK_CORE_UPDATE_DISPATCH_KEY";
+pub const MANAGED_CORE_UPDATE_OPS_ENV: &str = "RUSTOK_CORE_UPDATE_OPERATIONS_RELEASE_ID";
+pub const MANAGED_CORE_UPDATE_EVIDENCE_ENV: &str = "RUSTOK_CORE_UPDATE_EVIDENCE_DIGEST";
 pub const MANAGED_CORE_ADMIT_WORKERS: u8 = b'W';
 /// Business HTTP permit on the same pipe, accepted after the worker permit.
 pub const MANAGED_CORE_ADMIT_TRAFFIC: u8 = b'T';

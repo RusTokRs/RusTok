@@ -95,6 +95,16 @@ claim, renew or report assignments. Only this scope can call
 `ClaimPredecessorDrain` and `RecordPredecessorDrain`; the transport derives
 node and actor from mTLS. The claim returns either no work or the owner's
 existing bounded stop dispatch; it cannot authorize maintenance.
+`ClaimSuccessorIngress` is execution-scope only, bound at the owner to the
+original boot actor and an independent, already authorized publication. A
+replay can revalidate the same key but never extends it. It cannot report
+Active or obtain a normal assignment. `RecordSuccessorIngress` uses the
+same execution identity to bind the actual bridge observation to the
+dispatched PID and ports; its receipt is evidence, not convergence.
+`ReadSuccessorServing` and `RenewSuccessorServing` require the same
+execution identity. They cannot issue the independent serving decision,
+change rollout phase, or revive an expired lease.
+
 `ClaimSuccessorLaunch` is separately executable-scope only. Its node and
 actor come from the native execution certificate, and it consumes an
 independently recorded launch decision rather than an agent assertion.

@@ -1905,9 +1905,40 @@ backend preflight.
   instance, schema/recovery evidence and operations tools. The execution-only
   controller RPC dispatches that already authorized launch once and only
   inside its bounded window. The agent library checks the exact stop, evidence
-  and artifact, then revalidates without renewal. The stock daemon and host
-  still need to consume this dispatch and implement the separate worker and
-  traffic gates. These checks are not stock update acceptance.
+  and artifact, then revalidates without renewal. The dedicated successor
+  host checks its signature, exact executable, instance and PostgreSQL and
+  consumes the live dispatch once for its PID. The supervisor can retain
+  this paused process behind the same local fence. Its private boot receipt
+  is not health evidence. Migration 000327 adds the boot receipt columns
+  without rewriting the already published launch migration 000326. The stock
+  update path has a separate Modules worker decision bound to the confirmed
+  PID, exact launch and current epoch. The owner consumes it once, without
+  changing assignment or traffic state. The private supervisor pipe now
+  delivers that decision to the confirmed PID and returns its consumption
+  acknowledgement. After consumption the same process enters the normal
+  application startup and reports actual diagnostics only on IPv4 loopback;
+  automatic migrations and public routes stay closed. The node guard can
+  measure its exact listener, and migration 000329 persists a separate
+  short-lived traffic decision bound to that fresh evidence and the current
+  owner plan. A separate private frame lets the same PID consume the exact
+  decision once. On loopback only, business routes then use an expiring
+  monotonic gate with owner revalidation, returning to diagnostics on
+  expiry, stale state or validation failure. EOF closes all routes and
+  drains the process. A distinct publication decision can now dispatch a
+  separate, same-node IPv4 loopback bridge to the exact boot executor. The
+  bridge revalidates its original window, watches the backend listener and
+  closes its connections when authority is lost. The executor must now
+  observe both the business-gated /health and /health/ready through that
+  exact bridge; the owner records an immutable receipt under the live
+  dispatch. A diagnostics-only listener cannot provide it, and the receipt
+  does not renew the lease or report Active. Modules migration 000332 adds
+  independent sustained serving authorization with bounded five-second
+  windows. Only the original execution principal can renew a still-live
+  generation with a fresh measurement, and neither the temporary ingress
+  nor the local traffic decision gains any renewed permissions. The
+  supervisor and application do not switch to this lease yet; that handoff,
+  the production evidence provider, public ingress, Active and stock
+  orchestration remain open.
   Implemented `WaveRolloutCoordinator` in `crates/modules/rustok-modules/src/wave_rollout.rs` (dual pre-staging
   barrier across all nodes before mutation, sequential canary/wave mutation, untouched cohort capacity
   retention, and bounded wave rollback). Status correction (2026-10-21):

@@ -1,78 +1,17 @@
 //! Independently owned first-install ingress for single-host loopback installs.
 
 use super::super::NativePlannedDrain;
+use super::super::ingress::LocalIngress;
 use super::*;
-use crate::native_readiness::{platform, serving_report};
+use crate::native_readiness::serving_report;
 use rustok_modules::ModuleStaticNativePredecessorDrainReceipt;
-use std::{future::Future, net::Ipv4Addr, path::PathBuf};
-use tokio::{
-    io::copy_bidirectional,
-    net::{TcpListener, TcpStream},
-    task::{JoinHandle, JoinSet},
-    time::timeout,
-};
-
-const INGRESS_LIMIT: usize = 64;
-const IO_TIMEOUT: Duration = Duration::from_secs(2);
+#[cfg(test)]
+use std::path::PathBuf;
+use std::{future::Future, net::Ipv4Addr};
+#[cfg(test)]
+use tokio::net::TcpStream;
+use tokio::{net::TcpListener, time::timeout};
 const HEALTH_INTERVAL: Duration = Duration::from_secs(2);
-
-/// Owns the real local ingress. Dropping the guard withdraws the listener
-/// and all in-flight connections instead of leaving a detached forwarder.
-struct LocalIngress(JoinHandle<()>);
-
-impl LocalIngress {
-    fn start(
-        listener: TcpListener,
-        process: ListeningSocket,
-        executable: PathBuf,
-        port: u16,
-    ) -> Self {
-        Self(tokio::spawn(async move {
-            let mut connections = JoinSet::new();
-            loop {
-                tokio::select! {
-                    _ = connections.join_next(), if !connections.is_empty() => {}
-                    accepted = listener.accept(), if connections.len() < INGRESS_LIMIT => {
-                        let Ok((mut client, _)) = accepted else { break; };
-                        let executable = executable.clone();
-                        connections.spawn(async move {
-                            let verify = || async {
-                                let image = executable.clone();
-                                timeout(IO_TIMEOUT, tokio::task::spawn_blocking(move || {
-                                    platform::listener_identity(process.pid, &image, port)
-                                })).await.ok().and_then(Result::ok).and_then(Result::ok) == Some(process.identity)
-                            };
-                            if !verify().await { return; }
-                            let Ok(Ok(mut upstream)) = timeout(IO_TIMEOUT, TcpStream::connect((Ipv4Addr::LOCALHOST, port))).await else { return; };
-                            // The established socket cannot be retargeted. Verify
-                            // both sides of connect before forwarding any bytes.
-                            if verify().await {
-                                if let Err(error) = copy_bidirectional(&mut client, &mut upstream).await {
-                                    tracing::debug!(kind = ?error.kind(), "local Core connection ended");
-                                }
-                            }
-                        });
-                    }
-                }
-            }
-        }))
-    }
-
-    async fn close(&mut self) {
-        self.0.abort();
-        if let Err(error) = (&mut self.0).await
-            && !error.is_cancelled()
-        {
-            tracing::warn!("local Core ingress task did not exit normally");
-        }
-    }
-}
-
-impl Drop for LocalIngress {
-    fn drop(&mut self) {
-        self.0.abort();
-    }
-}
 
 /// Exact clean exit of the supervised predecessor. Keep the OS evidence
 /// separate from controller connectivity: lease loss during a handoff must
@@ -149,6 +88,7 @@ impl ManagedFirstInstall {
             self.listener,
             self.snapshot.executable().to_owned(),
             self.port,
+            None,
         );
         let observed = lease
             .watch(&mut observer.controller, async {
@@ -230,7 +170,7 @@ impl ManagedFirstInstall {
                         }
                         _ = sleep(HEALTH_INTERVAL) => None,
                     };
-                    if ingress.0.is_finished()
+                    if ingress.is_finished()
                         || exact_listener(&mut self.child, &self.snapshot, self.port).await?
                             != self.listener
                         || probe(&observer.http, port).await? != NativeServingStatus::Ok
