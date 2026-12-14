@@ -1,10 +1,11 @@
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos_ui_routing::read_route_query_value;
-use rustok_fulfillment_storefront::core::SelectShippingOptionRequest as FulfillmentSelectShippingOptionRequest;
-use rustok_fulfillment_storefront::{
-    FulfillmentShippingHandoffNotice, FulfillmentShippingSelectionPanel,
+use rustok_fulfillment_storefront::core::{
+    SelectShippingOptionRequest as FulfillmentSelectShippingOptionRequest,
+    confirmed_shipping_option, delivery_groups_addressable,
 };
+use rustok_fulfillment_storefront::FulfillmentShippingSelectionPanel;
 use rustok_order_storefront::transport::CompleteCheckoutRequest;
 use rustok_order_storefront::{OrderCheckoutCompleteButton, OrderCheckoutReceipt};
 use rustok_payment_storefront::transport::PaymentCollectionCreateRequest;
@@ -316,11 +317,9 @@ fn CheckoutWorkspace(
             let cart_href = format!("{cart_base_href}?cart_id={cart_id}");
             match checkout.and_then(|workspace| workspace.cart.map(|cart| (cart, workspace.payment_collection))) {
                 Some((cart, payment_collection)) => {
-                    let delivery_ready = cart.delivery_groups.iter().all(|group| {
-                        group.selected_shipping_option_id.as_ref().is_some_and(|id| {
-                            group.available_shipping_options.iter().any(|option| option.active && &option.id == id)
-                        })
-                    });
+                    let delivery_groups = core::build_fulfillment_delivery_groups(cart.delivery_groups.clone());
+                    let delivery_ready = delivery_groups_addressable(&delivery_groups)
+                        && delivery_groups.iter().all(|group| confirmed_shipping_option(group).is_some());
                     let checkout_ready = cart.status == "active" && cart.line_item_count > 0 && delivery_ready;
                     let shipping = if delivery_ready {
                         format!("{} {}", cart.shipping_total, cart.currency_code)
@@ -346,11 +345,8 @@ fn CheckoutWorkspace(
                                 {t(locale.as_deref(), "commerce.checkout.subtitle", "This workspace keeps only the aggregate steps that still span cart, payment, order, and fulfillment boundaries.")}
                             </p>
                         </div>
-                        <FulfillmentShippingHandoffNotice
-                            message=t(locale.as_deref(), "commerce.delivery.moduleOwnership", "Shipping options and fulfillment details stay in fulfillment-owned UI; commerce only triggers cross-module checkout orchestration.")
-                        />
                         <FulfillmentShippingSelectionPanel
-                            delivery_groups=core::build_fulfillment_delivery_groups(cart.delivery_groups.clone())
+                            delivery_groups
                             labels=core::build_fulfillment_shipping_selection_labels(locale.as_deref())
                             busy
                             on_select_shipping_option={

@@ -1,4 +1,4 @@
-use crate::model::StorefrontDeliveryGroup;
+use crate::model::{StorefrontDeliveryGroup, StorefrontShippingOption};
 use rustok_ui_core::{normalize_optional_ui_text, normalize_required_ui_text};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,6 +72,21 @@ pub fn delivery_group_key_raw(shipping_profile_slug: &str, seller_id: Option<&st
         Some(seller) => format!("{}::{seller}", shipping_profile_slug.trim()),
         None => format!("{}::none", shipping_profile_slug.trim()),
     }
+}
+
+/// The owner resolves a delivery group by the exact profile and seller; None is the platform.
+pub fn delivery_groups_addressable(groups: &[StorefrontDeliveryGroup]) -> bool {
+    let mut keys = std::collections::BTreeSet::new();
+    groups.iter().all(|group| {
+        !group.shipping_profile_slug.trim().is_empty() && keys.insert(delivery_group_key(group))
+    })
+}
+
+pub fn confirmed_shipping_option(group: &StorefrontDeliveryGroup) -> Option<&StorefrontShippingOption> {
+    group.available_shipping_options.iter().find(|option| {
+        option.active
+            && is_shipping_option_selected(group.selected_shipping_option_id.as_deref(), &option.id)
+    })
 }
 
 pub fn format_line_items_label(line_items_label: &str, count: u64) -> String {

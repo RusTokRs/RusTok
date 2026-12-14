@@ -58,6 +58,7 @@ impl std::error::Error for ShippingSelectionTransportError {}
 impl ShippingSelectionError {
     pub fn message(&self) -> String {
         match self {
+            Self::AmbiguousDeliveryGroups => "delivery groups are missing or duplicated in the checkout cart".to_string(),
             Self::MissingDeliveryGroup {
                 shipping_profile_slug,
                 seller_id,
@@ -105,6 +106,7 @@ fn selected_transport_path() -> UiTransportPath {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ShippingSelectionError {
+    AmbiguousDeliveryGroups,
     MissingDeliveryGroup {
         shipping_profile_slug: String,
         seller_id: Option<String>,
@@ -136,36 +138,22 @@ pub fn build_shipping_selection_plan(
 ) -> Result<Vec<ShippingSelectionUpdate>, ShippingSelectionError> {
     let mut matched_target = false;
     let mut selections = Vec::with_capacity(request.delivery_groups.len());
+    let mut observed_groups = std::collections::BTreeSet::new();
+    let request_seller = request.seller_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let requested_option = request.shipping_option_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
 
     for group in &request.delivery_groups {
-        let normalized_request_seller = request
-            .seller_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        let normalized_group_seller = group
-            .seller_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        let group_matches = group.shipping_profile_slug.trim()
-            == request.shipping_profile_slug.trim()
-            && normalized_group_seller == normalized_request_seller;
-
-        let normalized_shipping_option_id = request
-            .shipping_option_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-
+        let profile = group.shipping_profile_slug.trim();
+        let seller = group.seller_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        if profile.is_empty() || !observed_groups.insert((profile, seller)) {
+            return Err(ShippingSelectionError::AmbiguousDeliveryGroups);
+        }
+        let group_matches = profile == request.shipping_profile_slug.trim() && seller == request_seller;
+        let is_available = |id: &str| group.available_shipping_option_ids.iter().any(|value| value.trim() == id);
         let selected_shipping_option_id = if group_matches {
             matched_target = true;
-            if let Some(shipping_option_id) = normalized_shipping_option_id {
-                let is_available = group
-                    .available_shipping_option_ids
-                    .iter()
-                    .any(|option_id| option_id.trim() == shipping_option_id);
-                if !is_available {
+            if let Some(shipping_option_id) = requested_option {
+                if !is_available(shipping_option_id) {
                     return Err(ShippingSelectionError::UnavailableShippingOption {
                         shipping_profile_slug: group.shipping_profile_slug.clone(),
                         shipping_option_id: shipping_option_id.to_string(),
@@ -176,7 +164,10 @@ pub fn build_shipping_selection_plan(
                 None
             }
         } else {
-            group.selected_shipping_option_id.clone()
+            group.selected_shipping_option_id.as_deref()
+                .map(str::trim)
+                .filter(|id| !id.is_empty() && is_available(id))
+                .map(str::to_owned)
         };
 
         selections.push(ShippingSelectionUpdate {
@@ -265,6 +256,38 @@ mod tests {
     #[cfg(any(feature = "ssr", feature = "hydrate"))]
     fn ssr_test_profile_uses_native_server_transport() {
         assert_eq!(selected_transport_path(), UiTransportPath::NativeServer);
+    }
+
+    #[test]
+    fn selection_plan_distinguishes_platform_and_seller_and_drops_stale_rates() {
+        let platform = ShippingSelectionDeliveryGroup {
+            shipping_profile_slug: "standard".into(),
+            seller_id: None,
+            selected_shipping_option_id: Some("expired".into()),
+            available_shipping_option_ids: vec!["platform-rate".into()],
+        };
+        let seller = ShippingSelectionDeliveryGroup {
+            shipping_profile_slug: "standard".into(),
+            seller_id: Some("seller-1".into()),
+            selected_shipping_option_id: None,
+            available_shipping_option_ids: vec!["seller-rate".into()],
+        };
+        let mut request = build_select_shipping_option_request(
+            "cart-1".into(),
+            vec![platform.clone(), seller],
+            "standard".into(),
+            Some("seller-1".into()),
+            Some("seller-rate".into()),
+        );
+        let plan = build_shipping_selection_plan(&request).expect("two exact groups");
+        assert_eq!(plan[0].selected_shipping_option_id, None);
+        assert_eq!(plan[1].selected_shipping_option_id.as_deref(), Some("seller-rate"));
+
+        request.delivery_groups.push(platform);
+        assert_eq!(
+            build_shipping_selection_plan(&request),
+            Err(ShippingSelectionError::AmbiguousDeliveryGroups),
+        );
     }
 
     #[test]

@@ -3,7 +3,8 @@ use rustok_ui_core::UiRouteContext;
 
 use crate::core::{
     SelectShippingOptionRequest, ShippingSelectionLabels, build_select_shipping_option_request,
-    delivery_group_key, format_line_items_label, format_provider_label,
+    confirmed_shipping_option, delivery_group_key, delivery_groups_addressable,
+    format_line_items_label, format_provider_label,
     format_shipping_option_price, is_shipping_option_selected, selection_action_label,
 };
 use crate::model::{StorefrontDeliveryGroup, StorefrontShippingOption};
@@ -53,12 +54,22 @@ pub fn FulfillmentShippingSelectionPanel(
     busy: ReadSignal<bool>,
     on_select_shipping_option: Callback<SelectShippingOptionRequest>,
 ) -> impl IntoView {
-    if delivery_groups.is_empty() {
+    let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
+    if delivery_groups.is_empty() || !delivery_groups_addressable(&delivery_groups) {
+        let message = if delivery_groups.is_empty() {
+            labels.empty
+        } else {
+            crate::i18n::t(
+                locale.as_deref(),
+                "fulfillment-shipping-groupsUnavailable",
+                "Delivery groups could not be confirmed. Refresh checkout before choosing delivery.",
+            )
+        };
         return view! {
             <section class="mt-6 rounded-3xl border border-dashed border-border p-6">
                 <div class="text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">{labels.badge}</div>
                 <h4 class="mt-2 text-lg font-semibold text-card-foreground">{labels.title}</h4>
-                <p class="mt-2 text-sm text-muted-foreground">{labels.empty}</p>
+                <p class="mt-2 text-sm text-muted-foreground">{message}</p>
             </section>
         }
         .into_any();
@@ -99,16 +110,29 @@ fn DeliveryGroupCard(
     busy: ReadSignal<bool>,
     on_select_shipping_option: Callback<SelectShippingOptionRequest>,
 ) -> impl IntoView {
-    let selected_id = group.selected_shipping_option_id.clone();
+    let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
+    let has_confirmed_selection = confirmed_shipping_option(&group).is_some();
+    let has_options = group.available_shipping_options.iter().any(|option| option.active);
+    let selected_expired = group.selected_shipping_option_id.is_some() && !has_confirmed_selection;
+    let status = if !has_options {
+        Some(crate::i18n::t(
+            locale.as_deref(), "fulfillment-shipping-noOptions", "No delivery options are available for this group.",
+        ))
+    } else if selected_expired {
+        Some(crate::i18n::t(
+            locale.as_deref(), "fulfillment-shipping-selectionExpired", "The previous delivery option is no longer available. Choose another one.",
+        ))
+    } else {
+        None
+    };
     let group_for_clear = group.clone();
-    let clear_label = labels.no_selection_label.clone();
+    let clear_label = crate::i18n::t(locale.as_deref(), "fulfillment-shipping-clear", "Clear delivery selection");
     let select_clear = move |_| {
         on_select_shipping_option.run(build_select_shipping_option_request(&group_for_clear, None));
     };
     let stored_group = StoredValue::new(group.clone());
     let group_label = labels.group_label.clone();
     let line_items_label = format_line_items_label(&labels.line_items_label, group.line_item_count);
-    let clear_action_label = selection_action_label(selected_id.is_none(), &labels).to_string();
     let option_labels = labels.clone();
 
     view! {
@@ -123,17 +147,11 @@ fn DeliveryGroupCard(
                 </div>
             </div>
             <div class="mt-4 grid gap-3">
-                <button
-                    type="button"
-                    class="flex items-center justify-between rounded-xl border border-border px-4 py-3 text-left text-sm transition hover:bg-muted disabled:opacity-50"
-                    disabled=move || busy.get()
-                    on:click=select_clear
-                >
-                    <span class="font-medium text-card-foreground">{clear_label}</span>
-                    <span class="text-xs text-muted-foreground">{clear_action_label}</span>
-                </button>
+                {status.map(|message| view! { <p role="status" class="text-sm text-muted-foreground">{message}</p> })}
                 <For
-                    each=move || stored_group.with_value(|g| g.available_shipping_options.clone())
+                    each=move || stored_group.with_value(|g| {
+                        g.available_shipping_options.iter().filter(|option| option.active).cloned().collect::<Vec<_>>()
+                    })
                     key=|option| option.id.clone()
                     children=move |option| {
                         let group_val = stored_group.get_value();
@@ -150,6 +168,16 @@ fn DeliveryGroupCard(
                         }
                     }
                 />
+                {has_confirmed_selection.then(|| view! {
+                    <button
+                        type="button"
+                        class="justify-self-start rounded px-1 text-sm text-muted-foreground underline underline-offset-2 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
+                        disabled=move || busy.get()
+                        on:click=select_clear
+                    >
+                        {clear_label}
+                    </button>
+                })}
             </div>
         </article>
     }
@@ -181,8 +209,13 @@ fn ShippingOptionButton(
     view! {
         <button
             type="button"
-            class="rounded-xl border border-border px-4 py-3 text-left text-sm transition hover:bg-muted disabled:opacity-50"
-            disabled=move || busy.get() || !option.active
+            class=if is_selected {
+                "rounded-xl border border-primary bg-primary/5 px-4 py-3 text-left text-sm"
+            } else {
+                "rounded-xl border border-border px-4 py-3 text-left text-sm transition hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
+            }
+            aria-pressed=is_selected.to_string()
+            disabled=move || busy.get() || is_selected
             on:click=on_click
         >
             <div class="flex items-start justify-between gap-3">

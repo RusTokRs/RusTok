@@ -8,7 +8,9 @@ import {
   normalizePricingQuery,
   parsePricingUuid,
 } from "@rustok/pricing-frontend";
-import type { Cart, CartPricingExpectation } from "./api/types";
+import type {
+  Cart, CartDeliveryGroup, CartPricingExpectation, StorefrontShippingSelectionInput,
+} from "./api/types";
 
 /** Existing persisted key is adopted only after an authenticated, tenant-scoped owner read. */
 export const UNSCOPED_CART_STORAGE_KEY = "rustok_storefront_cart_id";
@@ -69,6 +71,43 @@ export function checkoutCartHref(locale: string, cart: Pick<Cart, "id" | "status
 
 export function isActiveCart(cart: Pick<Cart, "status">): boolean {
   return cart.status === "active";
+}
+
+export function checkoutDeliveryGroupKey(group: CartDeliveryGroup): string {
+  // Cart's public selector matches both parts exactly, including a null seller for a platform group.
+  return JSON.stringify([group.shippingProfileSlug.trim(), group.sellerId?.trim() || null]);
+}
+
+export function checkoutDeliveryGroupsAddressable(groups: CartDeliveryGroup[]): boolean {
+  return groups.every((group) => group.shippingProfileSlug.trim().length > 0)
+    && new Set(groups.map(checkoutDeliveryGroupKey)).size === groups.length;
+}
+
+export function confirmedCheckoutShippingOption(group: CartDeliveryGroup) {
+  return group.availableShippingOptions.find(
+    (option) => option.active && option.id === group.selectedShippingOptionId,
+  );
+}
+
+export function checkoutShippingSelections(
+  groups: CartDeliveryGroup[],
+  change?: { groupKey: string; optionId: string },
+): StorefrontShippingSelectionInput[] | null {
+  if (!checkoutDeliveryGroupsAddressable(groups)) return null;
+  if (change && !groups.some((group) => checkoutDeliveryGroupKey(group) === change.groupKey
+    && group.availableShippingOptions.some((option) => option.active && option.id === change.optionId))) {
+    return null;
+  }
+  return groups.flatMap((group) => {
+    const id = change && checkoutDeliveryGroupKey(group) === change.groupKey
+      ? change.optionId
+      : confirmedCheckoutShippingOption(group)?.id;
+    return id ? [{
+      shippingProfileSlug: group.shippingProfileSlug.trim(),
+      sellerId: group.sellerId?.trim() || null,
+      selectedShippingOptionId: id,
+    }] : [];
+  });
 }
 
 export function validCartQuantity(quantity: number): boolean {

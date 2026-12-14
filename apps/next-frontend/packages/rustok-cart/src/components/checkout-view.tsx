@@ -22,38 +22,21 @@ import {
   Package,
 } from "lucide-react";
 import type {
-  CartDeliveryGroup,
-  StorefrontShippingSelectionInput,
   CompleteCheckoutResult,
   CompleteStorefrontCheckoutInput,
   CustomerShippingAddress,
 } from "../api/types";
 import { useCart } from "../context/cart-context";
-import { checkoutCartReferenceMatches } from "../core";
+import {
+  checkoutCartReferenceMatches,
+  checkoutDeliveryGroupKey,
+  checkoutDeliveryGroupsAddressable,
+  checkoutShippingSelections,
+  confirmedCheckoutShippingOption,
+} from "../core";
 
 function hasPositiveAmount(value: string): boolean {
   return /^\d+(?:\.\d+)?$/.test(value) && /[1-9]/.test(value);
-}
-
-function confirmedOption(group: CartDeliveryGroup) {
-  return group.availableShippingOptions.find(
-    (option) => option.active && option.id === group.selectedShippingOptionId,
-  );
-}
-
-function selectionFor(group: CartDeliveryGroup, optionId: string): StorefrontShippingSelectionInput {
-  return {
-    shippingProfileSlug: group.shippingProfileSlug,
-    sellerId: group.sellerId ?? null,
-    selectedShippingOptionId: optionId,
-  };
-}
-
-function ambiguousPlatformGroup(group: CartDeliveryGroup, groups: CartDeliveryGroup[]): boolean {
-  // The current public input interprets a missing seller as a wildcard.
-  return !group.sellerId && groups.some(
-    (other) => other !== group && other.shippingProfileSlug === group.shippingProfileSlug,
-  );
 }
 
 export interface CheckoutViewProps {
@@ -107,14 +90,11 @@ export function CheckoutView({
   }
 
   const deliveryGroups = cart?.deliveryGroups;
-  const shippingSelections = deliveryGroups?.flatMap((group) => {
-    const selected = confirmedOption(group);
-    return selected ? [selectionFor(group, selected.id)] : [];
-  });
+  const groupsAddressable = !!deliveryGroups && checkoutDeliveryGroupsAddressable(deliveryGroups);
+  const shippingSelections = deliveryGroups ? checkoutShippingSelections(deliveryGroups) : null;
   const countryMatches = !cart?.countryCode || formData.countryCode === cart.countryCode;
-  const deliveryReady = countryMatches && deliveryGroups !== undefined &&
-    shippingSelections?.length === deliveryGroups.length &&
-    !deliveryGroups.some((group) => ambiguousPlatformGroup(group, deliveryGroups));
+  const deliveryReady = countryMatches && !!deliveryGroups &&
+    shippingSelections !== null && shippingSelections.length === deliveryGroups.length;
   const currencyCode = cart?.currencyCode ?? "";
   const deliveryMessage = !countryMatches ? "Update the cart delivery country before checking out."
     : deliveryGroups === undefined ? "Delivery options could not be confirmed."
@@ -122,7 +102,9 @@ export function CheckoutView({
   const deliveryMessageRu = !countryMatches ? "Укажите страну доставки в корзине перед оформлением."
     : deliveryGroups === undefined ? "Не удалось подтвердить варианты доставки."
       : "Выберите подтверждённый способ доставки для каждой группы.";
-  const deliveryError = isRu ? deliveryMessageRu : deliveryMessage;
+  const deliveryError = deliveryGroups && !groupsAddressable
+    ? checkoutText("deliveryGroupsUnavailable")
+    : isRu ? deliveryMessageRu : deliveryMessage;
 
   const handleInputChange = (
     e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>,
@@ -131,18 +113,11 @@ export function CheckoutView({
     setFormData((prev) => ({ ...prev, [name]: value }));
   };
 
-  const handleShippingOptionChange = async (index: number, optionId: string) => {
-    if (!cartReferenceMatches || uncertain || isLoading || isUpdating) return;
-    const group = deliveryGroups?.[index];
-    if (!deliveryGroups || !group || !countryMatches || ambiguousPlatformGroup(group, deliveryGroups) ||
-        !group.availableShippingOptions.some((option) => option.active && option.id === optionId)) return;
-    const selections = deliveryGroups.flatMap((current, i) => {
-      const id = i === index ? optionId : confirmedOption(current)?.id;
-      return id ? [selectionFor(current, id)] : [];
-    });
-    // The owner replaces the selection set. Keep the other confirmed choices; never
-    // assign a group another group's rate or overwrite an ambiguous seller scope.
-    if (deliveryGroups.some((current) => confirmedOption(current) && ambiguousPlatformGroup(current, deliveryGroups))) return;
+  const handleShippingOptionChange = async (groupKey: string, optionId: string) => {
+    if (!cartReferenceMatches || uncertain || isLoading || isUpdating || !deliveryGroups || !countryMatches) return;
+    const selections = checkoutShippingSelections(deliveryGroups, { groupKey, optionId });
+    if (!selections) return;
+    // Full replacement: keep only currently available, confirmed selections in other groups.
     if (!(await selectShippingOption(undefined, selections))) {
       setErrorMessage(deliveryError);
     } else {
@@ -602,26 +577,31 @@ export function CheckoutView({
                 <p className="text-sm text-muted-foreground">{isRu ? "Доставка не требуется." : "No shipping is required."}</p>
               )}
               {deliveryGroups?.map((group, index) => {
-                const selected = confirmedOption(group);
+                const selected = confirmedCheckoutShippingOption(group);
                 const options = group.availableShippingOptions.filter((option) => option.active);
-                const ambiguous = ambiguousPlatformGroup(group, deliveryGroups ?? []);
+                const groupKey = checkoutDeliveryGroupKey(group);
                 return (
-                  <fieldset key={JSON.stringify([group.shippingProfileSlug, group.sellerId])}
-                    disabled={!countryMatches || ambiguous || isSubmitting || isUpdating}
+                  <fieldset key={groupsAddressable ? groupKey : index}
+                    disabled={!countryMatches || !groupsAddressable || isSubmitting || isUpdating}
                     className="min-w-0 space-y-2 rounded-xl border border-border p-3 sm:p-4">
                     <legend className="px-1 text-sm font-semibold">
                       {isRu ? `Группа доставки ${index + 1}` : `Delivery group ${index + 1}`} · {group.shippingProfileSlug}
                     </legend>
-                    {(options.length === 0 || ambiguous) && (
-                      <p className="text-sm text-muted-foreground">
-                        {isRu ? "Нет доступного способа доставки для этой группы." : "No shipping option is available for this group."}
+                    {groupsAddressable && options.length > 0 && group.selectedShippingOptionId && !selected && (
+                      <p role="status" className="text-sm text-muted-foreground">
+                        {checkoutText("deliverySelectionExpired")}
                       </p>
                     )}
-                    {!ambiguous && options.map((option) => (
+                    {groupsAddressable && options.length === 0 && (
+                      <p className="text-sm text-muted-foreground">
+                        {checkoutText("deliveryNoOptions")}
+                      </p>
+                    )}
+                    {groupsAddressable && options.map((option) => (
                       <label key={option.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-3 text-sm">
                         <span className="flex min-w-0 items-center gap-2">
                           <input type="radio" name={`shippingOption-${index}`} checked={selected?.id === option.id}
-                            onChange={() => void handleShippingOptionChange(index, option.id)} />
+                            onChange={() => void handleShippingOptionChange(groupKey, option.id)} />
                           <span className="break-words">{option.name}</span>
                         </span>
                         <span className="font-semibold tabular-nums">{option.amount} {option.currencyCode}</span>

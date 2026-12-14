@@ -294,6 +294,12 @@ export type AppMessageKey =
   | 'Checkout.contactSection'
   | 'Checkout-country'
   | 'Checkout.country'
+  | 'Checkout-deliveryGroupsUnavailable'
+  | 'Checkout.deliveryGroupsUnavailable'
+  | 'Checkout-deliveryNoOptions'
+  | 'Checkout.deliveryNoOptions'
+  | 'Checkout-deliverySelectionExpired'
+  | 'Checkout.deliverySelectionExpired'
   | 'Checkout-discount'
   | 'Checkout.discount'
   | 'Checkout-email'
@@ -1272,6 +1278,12 @@ export interface AppMessageArgs {
   'Checkout.contactSection'?: Record<string, never>;
   'Checkout-country'?: Record<string, never>;
   'Checkout.country'?: Record<string, never>;
+  'Checkout-deliveryGroupsUnavailable'?: Record<string, never>;
+  'Checkout.deliveryGroupsUnavailable'?: Record<string, never>;
+  'Checkout-deliveryNoOptions'?: Record<string, never>;
+  'Checkout.deliveryNoOptions'?: Record<string, never>;
+  'Checkout-deliverySelectionExpired'?: Record<string, never>;
+  'Checkout.deliverySelectionExpired'?: Record<string, never>;
   'Checkout-discount'?: Record<string, never>;
   'Checkout.discount'?: Record<string, never>;
   'Checkout-email'?: Record<string, never>;
@@ -2251,6 +2263,12 @@ export interface AppMessages {
   'Checkout.contactSection': Record<string, never>;
   'Checkout-country': Record<string, never>;
   'Checkout.country': Record<string, never>;
+  'Checkout-deliveryGroupsUnavailable': Record<string, never>;
+  'Checkout.deliveryGroupsUnavailable': Record<string, never>;
+  'Checkout-deliveryNoOptions': Record<string, never>;
+  'Checkout.deliveryNoOptions': Record<string, never>;
+  'Checkout-deliverySelectionExpired': Record<string, never>;
+  'Checkout.deliverySelectionExpired': Record<string, never>;
   'Checkout-discount': Record<string, never>;
   'Checkout.discount': Record<string, never>;
   'Checkout-email': Record<string, never>;

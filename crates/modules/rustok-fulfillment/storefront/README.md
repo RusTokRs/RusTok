@@ -27,3 +27,12 @@ Module-owned storefront UI package for `rustok-fulfillment`.
 
 - See [CRATE_API.md](CRATE_API.md) for full contract specification.
 - See the platform documentation map in [`../../../docs/index.md`](../../../../docs/index.md).
+
+
+### Storefront shipping choices
+
+The delivery group selector is the exact shipping profile and seller, with no
+seller identifying the platform group. Selecting a rate retains other active
+confirmed selections; stale choices are not resubmitted. Ambiguous duplicate
+groups block selection. The storefront renders only active options and
+explains when a previously selected option has expired.
