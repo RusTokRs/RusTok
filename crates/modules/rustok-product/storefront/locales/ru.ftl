@@ -6,6 +6,7 @@ product-list-allCategories = Все категории
 product-list-attributeFiltersHelp = Укажите коды атрибутов в формате код=значение, разделённые точкой с запятой.
 product-list-attributeFiltersLabel = Фильтры по атрибутам
 product-list-attributeFiltersPlaceholder = color=red;weight=12.5
+product-list-backToCatalog = Назад в каталог
 product-list-categoryLabel = Категория
 product-list-empty = Опубликованные товары пока недоступны.
 product-list-facetsClear = Очистить фильтры

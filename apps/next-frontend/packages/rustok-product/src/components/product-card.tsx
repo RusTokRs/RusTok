@@ -13,20 +13,22 @@ import { Package } from "lucide-react";
 import { forLocale } from "@rustok/next-fluent/server";
 import type { StorefrontProductListItem } from "../api/types";
 import { storefrontProductHref } from "../api/products";
+import type { CatalogQuery } from "../catalog/pagination";
 
 interface ProductCardProps {
   product: StorefrontProductListItem;
   locale: string;
   currencyCode?: string;
+  catalogQuery?: CatalogQuery;
 }
 
-export async function ProductCard({ product, locale, currencyCode }: ProductCardProps) {
+export async function ProductCard({ product, locale, currencyCode, catalogQuery }: ProductCardProps) {
   const t = await forLocale(locale, "Catalog");
   const productText = await forLocale(locale, "Product");
   const isBundle =
     product.productType?.toLowerCase() === "bundle" ||
     product.tags.some((tag) => tag.toLowerCase() === "bundle");
-  const productUrl = storefrontProductHref(locale, product.handle, product.id, currencyCode);
+  const productUrl = storefrontProductHref(locale, product.handle, product.id, currencyCode, catalogQuery);
   const price = product.priceFrom;
 
   return (

@@ -47,6 +47,7 @@ import {
   type BuyerRoute,
   type BuyerReadStatus,
 } from "../catalog/buyer";
+import { storefrontCatalogContext } from "../catalog/pagination";
 
 export interface ProductBuyerPanelProps {
   product: StorefrontProductDetail;
@@ -64,7 +65,9 @@ export interface ProductBuyerPanelProps {
 
 export function ProductBuyerPanel(props: ProductBuyerPanelProps) {
   const messages = useTranslations("Product");
-  if (!props.initialRoute)
+  if (!props.initialRoute) {
+    const resetQuery = storefrontCatalogContext(new URLSearchParams(props.initialSearch));
+    resetQuery.set("product_id", props.product.id);
     return (
       <section
         aria-live="polite"
@@ -78,10 +81,11 @@ export function ProductBuyerPanel(props: ProductBuyerPanelProps) {
           )}
         </p>
         <Button asChild variant="outline">
-          <a href={`${props.path}?product_id=${encodeURIComponent(props.product.id)}`}>{messages("buyerReset")}</a>
+          <a href={`${props.path}?${resetQuery}`}>{messages("buyerReset")}</a>
         </Button>
       </section>
     );
+  }
   return (
     <ProductBuyerInteraction {...props} initialRoute={props.initialRoute} />
   );

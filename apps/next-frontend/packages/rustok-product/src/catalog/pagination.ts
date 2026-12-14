@@ -9,6 +9,8 @@
  */
 
 const MAX_CATALOG_PAGE = 2_147_483_647;
+// Reserve the other half of Product's 16 KiB buyer URL budget for SKU and pricing selectors.
+const MAX_CATALOG_CONTEXT_LENGTH = 8 * 1024;
 
 /** Only whole ASCII decimals within the GraphQL Int range are routable. */
 export function parseCatalogPage(value: string | string[] | undefined): number {
@@ -36,7 +38,7 @@ export const catalogSortOptions = [
   { by: "created_at", direction: "asc", label: "sortCreatedOldest" },
 ] as const;
 
-type CatalogQuery = Record<string, string | string[] | undefined>;
+export type CatalogQuery = Record<string, string | string[] | undefined>;
 
 function catalogQueryParams(query: CatalogQuery | URLSearchParams): URLSearchParams {
   if (query instanceof URLSearchParams) return new URLSearchParams(query);
@@ -52,6 +54,36 @@ function catalogQueryParams(query: CatalogQuery | URLSearchParams): URLSearchPar
 function catalogHref(path: string, params: URLSearchParams): string {
   const query = params.toString();
   return query ? `${path}?${query}` : path;
+}
+
+/** Keep only applied discovery state. Product, SKU, cart, and quote selectors never enter it. */
+export function storefrontCatalogContext(query: CatalogQuery | URLSearchParams): URLSearchParams {
+  const source = catalogQueryParams(query);
+  const result = new URLSearchParams();
+  for (const key of ["search", "category_id", "sort_by", "sort_direction", "attribute_filters", "currency"]) {
+    const values = source.getAll(key);
+    if (values.length !== 1) continue;
+    const value = values[0].trim();
+    if (!value) continue;
+    if (key === "search" && (value.length > 1022 || new TextEncoder().encode(value).length > 1022)) continue;
+    if (key === "category_id" && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)) continue;
+    if (key === "sort_by" && value !== "published_at" && value !== "created_at") continue;
+    if (key === "sort_direction" && value !== "asc" && value !== "desc") continue;
+    if (key === "currency" && !/^[a-z]{3}$/i.test(value)) continue;
+    result.set(key, key === "currency" ? value.toUpperCase() : value);
+  }
+  const pages = source.getAll("page");
+  const page = parseCatalogPage(pages.length === 1 ? pages[0] : undefined);
+  if (page > 1) result.set("page", String(page));
+  // Attribute selections can contain many independent buckets. Do not make Product unusable
+  // if the catalog URL is already near the buyer URL limit.
+  if (result.toString().length > MAX_CATALOG_CONTEXT_LENGTH) result.delete("attribute_filters");
+  return result;
+}
+
+export function storefrontCatalogReturnHref(locale: string, search: string): string {
+  const path = `/${encodeURIComponent(locale)}/products`;
+  return catalogHref(path, storefrontCatalogContext(new URLSearchParams(search)));
 }
 
 export function catalogPageHref(path: string, query: CatalogQuery, page: number): string {

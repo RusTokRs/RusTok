@@ -29,6 +29,11 @@ Next.js storefront client package for the `rustok-product` module (`crates/modul
 - Catalog cards link to the pinned Product identity and carry the explicit display
   currency into the buyer route. They do not copy a SKU or quote selectors from
   another product, and the prices on the grid remain catalog snapshots.
+  A full catalog card also carries its discovery filters and page so the buyer
+  can return to the same results. The return link always targets the current
+  locale's catalog and never includes buyer, payment, or cart identifiers.
+  Oversized attribute selections are dropped rather than exceeding the buyer
+  URL budget.
 - Catalog rows and optional search options load independently. Missing or incomplete GraphQL
   responses are not empty results. When optional filters or counts fail, the catalog warns
   without hiding published rows. The detail read treats explicit null as a missing product,

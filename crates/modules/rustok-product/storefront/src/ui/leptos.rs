@@ -120,6 +120,7 @@ pub fn ProductView() -> impl IntoView {
     let category_load_error = shell.load_error.clone();
     let facets_load_error = shell.load_error.clone();
     let detail_load_error = shell.load_error.clone();
+    let back_to_catalog = t(route_input.locale.as_deref(), "product-list-backToCatalog", "Back to catalog");
     let fetch_request = build_fetch_request(&route_input);
 
     let page = parse_catalog_page(route_context.query_value("page"));
@@ -140,13 +141,17 @@ pub fn ProductView() -> impl IntoView {
             <Suspense fallback=|| view! { <div class="mt-6 h-48 animate-pulse rounded-2xl bg-muted"></div> }>
                 {move || {
                     let load_error = detail_load_error.clone();
+                    let back_to_catalog = back_to_catalog.clone();
                     Suspend::new(async move {
                         let Ok(data) = resource.await else {
                             // The catalog column reports the list failure once.
                             return ().into_any();
                         };
                         view! {
-                            <div id="product-details" class="mt-6 scroll-mt-24">
+                            <div id="product-details" class="mt-6 scroll-mt-24 space-y-3">
+                                <a href="#product-results" class="inline-flex rounded text-sm font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+                                    {back_to_catalog}
+                                </a>
                                 {match data.selected_product {
                                     Ok(product) => view! { <SelectedProductCard product /> }.into_any(),
                                     Err(error) => view! { <ProductTransportErrorMessage context=load_error error /> }.into_any(),
@@ -273,7 +278,7 @@ pub fn ProductView() -> impl IntoView {
                         }}
                     </Suspense>
                 </aside>
-                <div class="min-w-0">
+                <div id="product-results" tabindex="-1" class="min-w-0 scroll-mt-24">
                     <Suspense fallback=|| view! { <div class="grid grid-cols-2 gap-3 sm:grid-cols-3"><div class="h-48 animate-pulse rounded-lg bg-muted"></div><div class="h-48 animate-pulse rounded-lg bg-muted"></div></div> }>
                         {move || {
                             let resource = resource;
