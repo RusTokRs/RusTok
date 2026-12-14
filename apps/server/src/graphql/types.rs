@@ -78,7 +78,9 @@ impl Tenant {
         {
             Ok(module) => module
                 .filter(|record| record.enabled != Some(false))
-                .is_some_and(|record| rustok_api::request::hide_storefront_locale_prefix(&record.settings)),
+                .is_some_and(|record| {
+                    rustok_api::request::hide_storefront_locale_prefix(&record.settings)
+                }),
             Err(_) => {
                 // Keep the known language projection usable and fall back to
                 // the existing prefixed URLs if the optional setting cannot be read.
@@ -924,8 +926,6 @@ pub struct ModuleDependencyPreview {
     pub missing_dependencies: Vec<String>,
     pub blocking_dependents: Vec<String>,
     pub retained_dependencies: Vec<String>,
-    pub added_connectors: Vec<String>,
-    pub removed_connectors: Vec<String>,
     pub blocked_reason: Option<String>,
 }
 

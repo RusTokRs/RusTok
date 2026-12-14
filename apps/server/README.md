@@ -16,7 +16,7 @@ The review leaves source bytes, unselected releases, seed intent and durable
 admission generations unbound.
 
 Before setup completes, `POST /api/install/composition/preview` requires the
-setup token and returns module slugs, automatic connectors, the review hash
+setup token and returns module slugs, the review hash
 and a build-blocked flag. Versions, reasons and blocker details remain internal.
 The endpoint cannot select external artifacts, approve a build or apply a release.
 

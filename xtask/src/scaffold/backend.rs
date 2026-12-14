@@ -205,33 +205,8 @@ leptos_locales_path = "admin/locales"
     } else {
         String::new()
     };
-    let connector_dependencies = opts.connector_dependencies();
-    let is_connector = !connector_dependencies.is_empty();
-    let dependency_literals = connector_dependencies
-        .iter()
-        .map(|slug| format!("{slug:?}"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let package_dependencies = if is_connector {
-        let mut section = String::from("\n[dependencies]\n");
-        for owner in connector_dependencies {
-            section.push_str(&format!("{owner} = {{ version_req = \"*\" }}\n"));
-        }
-        section
-    } else {
-        String::new()
-    };
-    let dependency_body = if is_connector {
-        format!("&[{dependency_literals}]")
-    } else {
-        "// Declare required runtime modules when an owner operation consumes\n        // them. See docs/README.md for provider wiring and verification.\n        &[]"
-            .to_owned()
-    };
-    let dependency_assertion = if is_connector {
-        format!("assert_eq!(module.dependencies(), &[{dependency_literals}]);")
-    } else {
-        "assert!(module.dependencies().is_empty());".to_owned()
-    };
+    let dependency_body = "// Declare required runtime modules when an owner operation consumes\n        // them. See docs/README.md for provider wiring and verification.\n        &[]";
+    let dependency_assertion = "assert!(module.dependencies().is_empty());";
     let manifest = format!(
         r#"[module]
 slug = "{slug}"
@@ -249,28 +224,14 @@ tags = ["{slug}"]
 
 [crate]
 entry_type = "{module_type}"
-{package_dependencies}{record_settings}{graphql_manifest}{admin_manifest}{storefront_manifest}"#
+{record_settings}{graphql_manifest}{admin_manifest}{storefront_manifest}"#
     );
 
-    let purpose = if is_connector {
-        format!("Native connector identity for {title}. No business adapter is implemented yet.")
-    } else {
-        format!(
-            "Native runtime module identity for {title}. No domain capability has been implemented yet."
-        )
-    };
-    let interactions = if let [left, right] = connector_dependencies {
-        format!(
-            "- Requires the `{left}` and `{right}` modules. The eventual adapter uses their public ports; it must not access their persistence directly."
-        )
-    } else {
-        "- Platform runtime discovery only. No external capability or module dependency is required.".to_owned()
-    };
-    let implementation_work = if is_connector {
-        "- [ ] Implement the typed adapter against both owners' public contracts and wire it only after it can execute a real operation.\n- [ ] Verify missing-owner rejection and the mounted connector happy path. Keep data and migrations with the owners."
-    } else {
-        "- [ ] Specify domain rules, owner service/DTO commands and typed context/errors.\n- [ ] Design real persistence and migrations if required."
-    };
+    let purpose = format!(
+        "Native runtime module identity for {title}. No domain capability has been implemented yet."
+    );
+    let interactions = "- Platform runtime discovery only. No external capability or module dependency is required.";
+    let implementation_work = "- [ ] Specify domain rules, owner service/DTO commands and typed context/errors.\n- [ ] Design real persistence and migrations if required.";
     let readme = format!(
         r#"# {crate_name}
 

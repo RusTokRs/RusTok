@@ -25,9 +25,6 @@ pub(super) fn server_composition_features(manifest: &ModulesManifest) -> Vec<Str
     server_feature_graph()
         .composition_roots(
             |slug| manifest.modules.contains_key(slug),
-            manifest.modules.iter().filter_map(|(slug, spec)| {
-                (spec.automatic_connector == Some(true)).then_some(slug.as_str())
-            }),
             manifest.build.server.embed_admin,
             manifest.build.server.embed_storefront,
         )

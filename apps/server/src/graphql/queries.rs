@@ -418,27 +418,45 @@ impl RootQuery {
     /// Effective public storefront modules for the server-resolved channel.
     /// Unlike enabledModules, this includes the Channel owner's binding policy.
     async fn storefront_enabled_modules(
-        &self, ctx: &Context<'_>, limit: Option<i32>,
+        &self,
+        ctx: &Context<'_>,
+        limit: Option<i32>,
     ) -> Result<Vec<String>> {
         let tenant = ctx.data::<TenantContext>()?;
         let request = ctx.data::<RequestContext>()?;
         let db = ctx.data::<DatabaseConnection>()?;
-        if !tenant.is_active || tenant.id != request.tenant_id
-            || ctx.data_opt::<AuthContext>().is_some_and(|auth| auth.tenant_id != tenant.id)
+        if !tenant.is_active
+            || tenant.id != request.tenant_id
+            || ctx
+                .data_opt::<AuthContext>()
+                .is_some_and(|auth| auth.tenant_id != tenant.id)
         {
-            return Err(<FieldError as GraphQLError>::permission_denied("Storefront policy is unavailable"));
+            return Err(<FieldError as GraphQLError>::permission_denied(
+                "Storefront policy is unavailable",
+            ));
         }
 
-        let enabled = effective_module_policy_view(ctx).await?.enabled_module_slugs();
+        let enabled = effective_module_policy_view(ctx)
+            .await?
+            .enabled_module_slugs();
         let requested_limit = requested_collection_limit(limit);
         let limit = clamp_collection_limit(limit);
         let admitted = rustok_channel::ChannelService::new(db.clone())
-            .admit_storefront_modules(tenant.id, request, ctx.data_opt::<rustok_api::ChannelContext>(), enabled)
+            .admit_storefront_modules(
+                tenant.id,
+                request,
+                ctx.data_opt::<rustok_api::ChannelContext>(),
+                enabled,
+            )
             .await
             .map_err(|err| graphql_internal_error("Storefront module admission failed", err))?;
         let modules: Vec<_> = admitted.into_iter().take(limit).collect();
         metrics::record_read_path_budget(
-            "graphql", "root.storefront_enabled_modules", requested_limit, limit as u64, modules.len(),
+            "graphql",
+            "root.storefront_enabled_modules",
+            requested_limit,
+            limit as u64,
+            modules.len(),
         );
         Ok(modules)
     }
@@ -868,8 +886,6 @@ impl RootQuery {
             missing_dependencies: preview.impact.missing_dependencies,
             blocking_dependents: preview.impact.blocking_dependents,
             retained_dependencies: preview.impact.retained_dependencies,
-            added_connectors: preview.impact.added_connectors,
-            removed_connectors: preview.impact.removed_connectors,
             blocked_reason: preview.blocked_error.map(|error| {
                 map_platform_composition_error(PlatformCompositionError::from(error)).message
             }),
