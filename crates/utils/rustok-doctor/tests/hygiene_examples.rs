@@ -2063,3 +2063,63 @@ fn calls() {
         assert_eq!(actual, expected_lines, "{rule}");
     }
 }
+
+#[test]
+fn ast_rust_engineering_reviews_duplicate_bounds_and_identity_wrappers() {
+    let source = r#"
+fn duplicates<T: Send + Send, U: Clone>(value: T, other: U)
+where
+    T: Send + Sync,
+    U: Clone,
+{}
+fn lifetimes<T: 'static + 'static>(value: T) {}
+fn different<T: Send + Sync, U: Send>(value: T, other: U) {}
+fn associated<T: Iterator<Item = u8>>(value: T) where T: Iterator<Item = u8> {}
+fn qualified<T: std::marker::Send + core::marker::Send>(value: T) {}
+fn wrappers() {
+    let owned = std::borrow::Cow::<str>::Owned(String::new()).into_owned();
+    let borrowed = std::borrow::Cow::Borrowed("text").into_owned();
+    let custom = custom::Cow::Owned(value).into_owned();
+    let cell = std::cell::RefCell::new(value).into_inner();
+    let ufcs = core::cell::RefCell::into_inner(RefCell::new(value));
+    let shared = RefCell::new(value);
+    shared.borrow();
+    let extracted = shared.into_inner();
+    let custom_cell = custom::RefCell::new(value).into_inner();
+    let pinned = std::pin::Pin::into_inner(core::pin::Pin::new(pointer));
+    let used = Pin::new(pointer);
+    let extracted = Pin::into_inner(used);
+    let unsafe_pin = Pin::into_inner_unchecked(Pin::new_unchecked(pointer));
+    let same = u64::from(1u64);
+    let same_bool = core::primitive::bool::from(true);
+    let widened = u64::from(1u32);
+    let inferred = u64::from(value);
+    let custom_from = custom::u64::from(1u64);
+    let clone = &value.clone::<u32>();
+}
+#[cfg(test)]
+fn excluded<T: Send + Send>() { let c = RefCell::new(1).into_inner(); }
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/wrappers.rs"), source);
+    for (rule, expected) in [
+        ("P-RUST-OVERGENERALIZED-GENERICS", &["fn duplicates", "T: Send + Sync,", "U: Clone,", "fn lifetimes"][..]),
+        ("P-RUST-REDUNDANT-COW", &["let owned ="][..]),
+        ("P-RUST-REDUNDANT-REFCELL", &["let cell =", "let ufcs ="][..]),
+        ("P-RUST-REDUNDANT-PIN", &["let pinned ="][..]),
+        ("P-RUST-IDENTITY-CONVERSION", &["let same =", "let same_bool ="][..]),
+        ("P-RUST-UNNECESSARY-CLONE", &[][..]),
+    ] {
+        let expected_lines: Vec<_> = source.lines().enumerate()
+            .filter(|(_, line)| expected.iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+            .map(|(index, _)| index + 1)
+            .collect();
+        let mut actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+            .map(|finding| {
+                assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+                assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+                finding.line
+            }).collect();
+        actual.sort_unstable();
+        assert_eq!(actual, expected_lines, "{rule}");
+    }
+}

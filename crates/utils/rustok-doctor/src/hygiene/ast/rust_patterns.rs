@@ -107,6 +107,17 @@ impl RustPatternVisitor<'_> {
         }
     }
 
+    fn report_redundant_refcell(&mut self, line: usize) {
+        self.add(
+            line,
+            RUST_REDUNDANT_REFCELL,
+            "RefCell Immediately Consumed",
+            Severity::Medium,
+            "A new RefCell is immediately consumed through into_inner, with no intervening borrow or mutation through a shared reference.",
+            "Consider using the original value directly. Preserve any explicit type or lifetime constraints and retain interior mutability where it is actually used.",
+        );
+    }
+
     fn report_short_async_lock(&mut self, line: usize) {
         self.add(
             line,
@@ -166,7 +177,7 @@ impl RustPatternVisitor<'_> {
     }
 
     fn check_borrowed_conversion(&mut self, call: &ExprMethodCall) {
-        if !call.args.is_empty() {
+        if !call.args.is_empty() || call.turbofish.is_some() {
             return;
         }
         match call.method.to_string().as_str() {
@@ -657,6 +668,57 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         self.loop_depth -= 1;
     }
 
+    fn visit_generics(&mut self, item: &'ast syn::Generics) {
+        let mut bounds = BTreeSet::new();
+        let mut duplicates = Vec::new();
+        for parameter in &item.params {
+            if let GenericParam::Type(parameter) = parameter {
+                collect_duplicate_bounds(
+                    &parameter.ident.to_string(),
+                    &parameter.bounds,
+                    &mut bounds,
+                    &mut duplicates,
+                );
+            }
+        }
+        if let Some(clause) = &item.where_clause {
+            for predicate in &clause.predicates {
+                let WherePredicate::Type(predicate) = predicate else {
+                    continue;
+                };
+                if predicate.lifetimes.is_some() {
+                    continue;
+                }
+                let Type::Path(path) = &predicate.bounded_ty else {
+                    continue;
+                };
+                if path.qself.is_some() || path.path.leading_colon.is_some()
+                    || path.path.segments.len() != 1
+                    || !matches!(&path.path.segments[0].arguments, PathArguments::None)
+                {
+                    continue;
+                }
+                let name = path.path.segments[0].ident.to_string();
+                if item.params.iter().any(|parameter| matches!(parameter,
+                    GenericParam::Type(parameter) if parameter.ident == name.as_str()))
+                {
+                    collect_duplicate_bounds(&name, &predicate.bounds, &mut bounds, &mut duplicates);
+                }
+            }
+        }
+        for (line, parameter, bound) in duplicates {
+            self.add(
+                line,
+                RUST_OVERGENERALIZED_GENERICS,
+                "Repeated Generic Constraint",
+                Severity::Medium,
+                format!("Type parameter {parameter} repeats the same simple bound {bound} in its declaration or where clause."),
+                "Keep the constraint once in the appropriate declaration or where clause. Do not remove distinct bounds without checking their contracts.",
+            );
+        }
+        visit::visit_generics(self, item);
+    }
+
     fn visit_signature(&mut self, item: &'ast Signature) {
         self.check_zero_copy_deserialization(item);
         visit::visit_signature(self, item);
@@ -672,6 +734,25 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     fn visit_expr_method_call(&mut self, item: &'ast ExprMethodCall) {
         let method = item.method.to_string();
         self.check_boolean_arguments(&item.args);
+        if item.args.is_empty() && item.turbofish.is_none() {
+            if method == "into_owned"
+                && single_argument_call(&item.receiver, &["Cow::Owned", "std::borrow::Cow::Owned", "alloc::borrow::Cow::Owned"])
+            {
+                self.add(
+                    item.span().start().line,
+                    RUST_REDUNDANT_COW,
+                    "Owned Cow Immediately Unwrapped",
+                    Severity::Medium,
+                    "An explicitly owned Cow variant is immediately converted back to its owned value. No borrowed variant or clone-on-write behavior is used in between.",
+                    "Consider using the original owned value directly, preserving any type annotation or inference constraint supplied by the wrapper.",
+                );
+            }
+            if method == "into_inner"
+                && single_argument_call(&item.receiver, &["RefCell::new", "std::cell::RefCell::new", "core::cell::RefCell::new"])
+            {
+                self.report_redundant_refcell(item.span().start().line);
+            }
+        }
         if method == "map_err" && item.args.len() == 1
             && item.args.first().is_some_and(stringifying_error)
         {
@@ -814,6 +895,37 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         }
         if let Expr::Path(function) = item.func.as_ref() {
             let path = &function.path;
+            if function.qself.is_none() && item.args.len() == 1 {
+                if let Some(argument) = item.args.first() {
+                    if path_matches(path, &["RefCell::into_inner", "std::cell::RefCell::into_inner", "core::cell::RefCell::into_inner"])
+                        && single_argument_call(argument, &["RefCell::new", "std::cell::RefCell::new", "core::cell::RefCell::new"])
+                    {
+                        self.report_redundant_refcell(item.span().start().line);
+                    }
+                    if path_matches(path, &["Pin::into_inner", "std::pin::Pin::into_inner", "core::pin::Pin::into_inner"])
+                        && single_argument_call(argument, &["Pin::new", "std::pin::Pin::new", "core::pin::Pin::new"])
+                    {
+                        self.add(
+                            item.span().start().line,
+                            RUST_REDUNDANT_PIN,
+                            "Safe Pin Immediately Consumed",
+                            Severity::Medium,
+                            "A pointer is wrapped with safe Pin::new and immediately extracted with Pin::into_inner, without an intervening pinned operation.",
+                            "Review whether the pointer can be used directly. Preserve type inference and any intended Unpin constraint. Do not remove pinning from a future or address-sensitive value that requires it.",
+                        );
+                    }
+                    if let Some(primitive) = identity_primitive_from(path, argument) {
+                        self.add(
+                            item.span().start().line,
+                            RUST_IDENTITY_CONVERSION,
+                            "Primitive Identity Conversion",
+                            Severity::Medium,
+                            format!("A primitive {primitive}::from call receives a literal already explicitly of the same type."),
+                            "Consider using the typed literal directly. Preserve any intentional conversion contract and do not simplify conversions between different types by spelling alone.",
+                        );
+                    }
+                }
+            }
             if self.async_context && function.qself.is_none() && is_executor_block_on(path) {
                 self.add(
                     item.span().start().line,
@@ -1065,6 +1177,67 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         }
         visit::visit_expr_unsafe(self, item);
     }
+}
+
+fn collect_duplicate_bounds(
+    parameter: &str,
+    constraints: &Punctuated<TypeParamBound, Token![+]>,
+    seen: &mut BTreeSet<(String, String)>,
+    duplicates: &mut Vec<(usize, String, String)>,
+) {
+    for constraint in constraints {
+        let name = match constraint {
+            TypeParamBound::Lifetime(lifetime) => format!("'{}", lifetime.ident),
+            TypeParamBound::Trait(bound)
+                if bound.lifetimes.is_none()
+                    && matches!(&bound.modifier, syn::TraitBoundModifier::None)
+                    && bound.path.segments.iter().all(|segment| matches!(&segment.arguments, PathArguments::None)) =>
+            {
+                let path = bound.path.segments.iter()
+                    .map(|segment| segment.ident.to_string())
+                    .collect::<Vec<_>>().join("::");
+                if bound.path.leading_colon.is_some() {
+                    format!("::{path}")
+                } else {
+                    path
+                }
+            }
+            _ => continue,
+        };
+        if !seen.insert((parameter.to_owned(), name.clone())) {
+            duplicates.push((constraint.span().start().line, parameter.to_owned(), name));
+        }
+    }
+}
+
+fn single_argument_call(expression: &Expr, candidates: &[&str]) -> bool {
+    matches!(strip_parens(expression), Expr::Call(call)
+        if call.args.len() == 1
+            && matches!(call.func.as_ref(), Expr::Path(path)
+                if path.qself.is_none() && path_matches(&path.path, candidates)))
+}
+
+fn identity_primitive_from<'a>(path: &Path, expression: &'a Expr) -> Option<&'a str> {
+    let Expr::Lit(literal) = strip_parens(expression) else {
+        return None;
+    };
+    let primitive = match &literal.lit {
+        Lit::Int(number) => number.suffix(),
+        Lit::Float(number) => number.suffix(),
+        Lit::Bool(_) => "bool",
+        Lit::Char(_) => "char",
+        Lit::Byte(_) => "u8",
+        _ => return None,
+    };
+    if !matches!(primitive, "u8" | "u16" | "u32" | "u64" | "u128" | "usize"
+        | "i8" | "i16" | "i32" | "i64" | "i128" | "isize" | "f32" | "f64" | "bool" | "char")
+    {
+        return None;
+    }
+    let bare = format!("{primitive}::from");
+    let std = format!("std::primitive::{primitive}::from");
+    let core = format!("core::primitive::{primitive}::from");
+    path_matches(path, &[bare.as_str(), std.as_str(), core.as_str()]).then_some(primitive)
 }
 
 fn scalar_inspection(call: &ExprMethodCall) -> bool {

@@ -4655,6 +4655,30 @@ runtime behavior. These patterns are not blanket bans.
 - **Canonical review:** keep `&str`, `&[T]`, `&Path`, or another borrowed representation through read-only work. Convert to owned data only at the boundary that must retain, mutate, or transfer it. This extends the narrower input-validation case already covered by `P-HOTPATH-ALLOC`.
 - **Evidence:** Clippy `unnecessary_to_owned`; [Rust Performance Book — heap allocations](https://nnethercote.github.io/perf-book/heap-allocations.html).
 
+### P-RUST-REDUNDANT-COW — Avoid immediate owned Cow round trips
+
+- **Category:** Ownership and representation. **Failure:** constructing Cow::Owned and immediately calling into_owned adds a representation boundary without using a borrowed variant or clone-on-write behavior.
+- **Canonical review:** use the original owned value directly when the wrapper supplies no required type constraint. Keep Cow for APIs that genuinely accept both borrowed and owned data.
+- **Evidence:** [Rust standard Cow](https://doc.rust-lang.org/std/borrow/enum.Cow.html).
+
+### P-RUST-REDUNDANT-REFCELL — Avoid immediate interior-mutability round trips
+
+- **Category:** Ownership and interior mutability. **Failure:** constructing RefCell and immediately consuming it with into_inner does not use its dynamic borrow checking or shared mutation contract.
+- **Canonical review:** use the original value directly when the wrapper supplies no required type constraint. Keep RefCell when shared-reference mutation is part of the ownership model.
+- **Evidence:** [Rust standard RefCell](https://doc.rust-lang.org/std/cell/struct.RefCell.html).
+
+### P-RUST-REDUNDANT-PIN — Avoid immediate safe pinning round trips
+
+- **Category:** Pinning and representation. **Failure:** wrapping a pointer using safe Pin::new and immediately consuming it with Pin::into_inner does not use a pinned operation.
+- **Canonical review:** use the pointer directly when no intentional Unpin requirement or type constraint is needed. Do not remove pinning from address-sensitive values or futures that depend on it.
+- **Evidence:** [Rust standard Pin](https://doc.rust-lang.org/std/pin/struct.Pin.html).
+
+### P-RUST-IDENTITY-CONVERSION — Avoid explicitly identical primitive conversions
+
+- **Category:** Type conversion. **Failure:** a primitive From call on an explicitly identical primitive literal introduces a conversion boundary that does not change the value or its type.
+- **Canonical review:** use the typed literal directly when no explicit conversion contract is required. Do not infer identity for conversions of unresolved expressions.
+- **Evidence:** [Rust standard From](https://doc.rust-lang.org/std/convert/trait.From.html).
+
 ### P-RUST-OWNED-ARGUMENT-NOT-CONSUMED — Borrow arguments that the function does not consume
 
 - **Category:** API ownership. **Failure:** a function takes a large owned value, uses it only for inspection, and drops it on return. Callers may have to clone or surrender ownership unnecessarily.
@@ -5006,6 +5030,12 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-STRINGLY-TYPED-API: detects private Rust free functions whose single tail match dispatches an immutable borrowed str parameter over at least three distinct string literals and a wildcard, without guards. Parsing and protocol boundaries may legitimately match.
 - P-RUST-ERROR-TYPE-ERASURE: detects map_err with a single untyped closure binding immediately converted through its argument-free to_string method. It does not resolve the receiver or determine whether presentation-boundary conversion is appropriate.
 - P-RUST-ALLOCATING-TELEMETRY-HOTPATH: detects qualified log/tracing level macros in repeated loop regions with a literal format string and a direct nested format! argument. Structured macro fields, aliases, event enablement and actual hotness are outside this detector.
+
+- P-RUST-OVERGENERALIZED-GENERICS: detects repeated identical simple positive trait paths or lifetime bounds on a declared type parameter, including repetitions between inline and where bounds. Skips trait generic arguments, higher-ranked predicates and unresolved equivalences. Does not decide whether distinct bounds are necessary.
+- P-RUST-REDUNDANT-COW: detects conventional Cow::Owned followed immediately by argument-free into_owned. Borrowed variants and later conversions are not matched.
+- P-RUST-REDUNDANT-REFCELL: detects immediate new/into_inner chains or UFCS round trips for conventional RefCell paths. Does not infer local borrow lifetimes or shared mutation requirements.
+- P-RUST-REDUNDANT-PIN: detects immediate safe Pin::into_inner(Pin::new(...)) round trips; does not analyze unsafe pinning or futures.
+- P-RUST-IDENTITY-CONVERSION: detects primitive From calls on same-type suffixed numeric, bool, char and byte literals. Custom qualified types and unresolved or unsuffixed numeric inputs are excluded.
 
 General async mutex guard lifetimes, generic abstraction cost, Deref intent,
 Default domain invariants, dynamic dispatch hotness, CPU-bound workload cost,

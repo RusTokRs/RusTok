@@ -39,6 +39,8 @@ Additional native candidates cover large SmallVec inline storage, repeated posit
 
 Native API and synchronization review also covers adjacent positional boolean literals, direct map_err-to-string closures, private borrowed-string dispatch over finite literal alternatives, immediate scalar inspection through explicitly spelled Tokio Mutex guards, and nested format! arguments in qualified log/tracing macros inside loops. These source candidates do not establish domain intent, cross-caller lock semantics, or measured telemetry cost.
 
+Native type-system review also detects exact repeated simple generic bounds (including repeated lifetimes), immediate Cow::Owned/into_owned, RefCell::new/into_inner and safe Pin::new/into_inner round trips, and primitive From calls on literals explicitly of the same type. These checks do not infer whether distinct bounds, dynamic dispatch, interior mutability, or pinning are necessary elsewhere.
+
 Use `--only-new` with a Git base to gate new source findings and keep the
 ordinary diff report available for reviewing existing findings.
 

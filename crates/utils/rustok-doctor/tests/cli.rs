@@ -100,7 +100,17 @@ fn coverage_reports_the_repository_catalog_and_detects_missing_documentation() {
         assert_eq!(report["patterns"][rule], "source", "{rule}");
     }
     assert_eq!(report["patterns"]["P-RUST-DEFAULT-INVALID-STATE"], "owner_review");
+    for rule in [
+        "P-RUST-OVERGENERALIZED-GENERICS",
+        "P-RUST-REDUNDANT-COW",
+        "P-RUST-REDUNDANT-REFCELL",
+        "P-RUST-REDUNDANT-PIN",
+        "P-RUST-IDENTITY-CONVERSION",
+    ] {
+        assert_eq!(report["patterns"][rule], "source", "{rule}");
+    }
     assert_eq!(report["patterns"]["P-RUST-DEREF-ABUSE"], "owner_review");
+    assert_eq!(report["patterns"]["P-RUST-DYNAMIC-DISPATCH-HOTPATH"], "owner_review");
     assert_eq!(report["patterns"]["P-RUST-FALSE-SHARING"], "owner_review");
     assert_eq!(report["patterns"]["P-RUST-STRUCT-LAYOUT-PADDING"], "owner_review");
     let total: u64 = ["source_rules", "compiler_rules", "owner_review"]
