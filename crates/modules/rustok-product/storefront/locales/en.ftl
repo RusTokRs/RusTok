@@ -47,7 +47,6 @@ product-selected-currency = currency
 product-selected-emptyBody = Publish a product from the product admin package or open one with `?handle=`.
 product-selected-emptyTitle = No published product selected
 product-selected-inventory = Inventory
-product-selected-noDescription = No localized merchandising copy yet.
 product-selected-noPrice = No pricing yet
 product-selected-noPricingPreview = Pricing module preview is unavailable.
 product-selected-openPricing = Open pricing module
@@ -64,6 +63,7 @@ product-selected-galleryTitle = Product photos
 product-selected-galleryImage = Image
 product-selected-galleryEmpty = No product photo
 product-selected-galleryEnlarge = Open full-size photo (new tab)
+product-selected-sections = On this product page
 product-selected-purchase = Product options and purchase
 product-selected-description = Product description
 product-selected-bundle = Bundle

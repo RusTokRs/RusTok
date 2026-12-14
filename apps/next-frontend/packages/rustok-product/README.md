@@ -70,3 +70,7 @@ npm --prefix apps/next-frontend run typecheck
 buyer, Cart provider and Page Builder bridge with fake routing, translations and GraphQL. It does
 not replace mounted-host, live Pricing/Cart or deployed checkout verification.
 
+The Product page shows links to the description and specifications when both
+are present. These links and the full content work without hydration. Empty
+descriptions and specification rows are not rendered. The SKU gallery
+selection uses only the same deliverable photos shown by the gallery.

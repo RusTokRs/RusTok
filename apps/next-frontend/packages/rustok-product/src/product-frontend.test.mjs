@@ -112,6 +112,10 @@ test("explicit empty owner results still load successfully", async () => {
 test("specifications localizes boolean values and formats attributes correctly", () => {
   const enLabels = buildProductSpecificationLabels("en");
   const ruLabels = buildProductSpecificationLabels("ru");
+  const frLabels = buildProductSpecificationLabels("fr-FR");
+  assert.equal(frLabels.title, "Caractéristiques");
+  assert.equal(formatSpecificationValue({ valueType: "boolean" }, "true", frLabels), "Oui");
+
 
   assert.equal(formatSpecificationValue({ valueType: "boolean" }, "true", enLabels), "Yes");
   assert.equal(formatSpecificationValue({ valueType: "boolean" }, "false", enLabels), "No");

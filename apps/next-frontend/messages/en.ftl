@@ -110,6 +110,7 @@ Product-galleryOpenImage = Open full-size image in a new tab
 Product-galleryPrevious = Previous image
 Product-galleryNext = Next image
 Product-galleryEmpty = No product photo
+Product-pageSections = On this product page
 Product-purchaseTitle = Product options and purchase
 Product-untitled = Untitled product
 Product-bundleBadge = Bundle

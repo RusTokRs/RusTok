@@ -46,7 +46,6 @@ product-selected-currency = валюта
 product-selected-emptyBody = Опубликуйте товар из admin-пакета product или откройте его через `?handle=`.
 product-selected-emptyTitle = Опубликованный товар не выбран
 product-selected-inventory = Остаток
-product-selected-noDescription = Локализованное описание пока не заполнено.
 product-selected-noPrice = Цена пока не задана
 product-selected-noPricingPreview = Preview из pricing-модуля недоступен.
 product-selected-openPricing = Открыть pricing-модуль
@@ -63,6 +62,7 @@ product-selected-galleryTitle = Фотографии товара
 product-selected-galleryImage = Фото
 product-selected-galleryEmpty = Нет фотографии товара
 product-selected-galleryEnlarge = Открыть фото в полном размере (новая вкладка)
+product-selected-sections = Разделы карточки товара
 product-selected-purchase = Варианты товара и покупка
 product-selected-description = Описание товара
 product-selected-bundle = Комплект

@@ -148,3 +148,8 @@ the selected handle (including catalog auto-selection) rather than reusing a sta
   trigger it. Locked
 native/WASM builds and mounted capability, actor, navigation, in-flight and
 real-service evidence are still required before release. See the [shared storefront continuation](../../../../docs/modules/page-builder-backlog.md#storefront-and-identity-continuation-2026-11-13--open).
+
+The Product page shows links to the description and specifications when both
+are present. These links and the full content work without hydration. Empty
+descriptions and specification rows are not rendered. The SKU gallery
+selection uses only the same deliverable photos shown by the gallery.

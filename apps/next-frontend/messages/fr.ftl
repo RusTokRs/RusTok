@@ -110,6 +110,7 @@ Product-galleryOpenImage = Ouvrir la photo en taille réelle dans un nouvel ongl
 Product-galleryPrevious = Photo précédente
 Product-galleryNext = Photo suivante
 Product-galleryEmpty = Aucune photo du produit
+Product-pageSections = Sections de la fiche produit
 Product-purchaseTitle = Options et achat du produit
 Product-untitled = Produit sans titre
 Product-bundleBadge = Lot

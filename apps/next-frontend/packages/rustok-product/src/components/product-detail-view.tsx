@@ -187,6 +187,8 @@ export function ProductDetailView({
   const title = translation?.title || product.handle || t("untitled");
   const hasDescription = Boolean(translation?.description?.trim());
   const hasSpecs = specifications.length > 0;
+  const descriptionId = `product-description-${product.id}`;
+  const specsId = `product-specifications-${product.id}`;
 
   return (
     <article className="space-y-6 pb-12">
@@ -233,8 +235,18 @@ export function ProductDetailView({
 
       {(hasDescription || hasSpecs || product.tags.length > 0) && (
         <div className="space-y-6 rounded-xl border border-border bg-card p-4 sm:p-6">
+          {hasDescription && hasSpecs && (
+            <nav aria-label={t("pageSections")} className="flex flex-wrap gap-2 border-b border-border pb-3">
+              <Button asChild size="sm" variant="outline">
+                <a href={`#${descriptionId}`}>{t("description")}</a>
+              </Button>
+              <Button asChild size="sm" variant="outline">
+                <a href={`#${specsId}`}>{specificationLabels.title}</a>
+              </Button>
+            </nav>
+          )}
           {hasDescription && (
-            <section className="space-y-3">
+            <section id={descriptionId} className="scroll-mt-24 space-y-3">
               <h2 className="text-lg font-semibold text-foreground">{t("description")}</h2>
               <p className="whitespace-pre-line break-words text-sm leading-7 text-muted-foreground">
                 {translation?.description}
@@ -242,7 +254,7 @@ export function ProductDetailView({
             </section>
           )}
           {hasSpecs && (
-            <section className="space-y-3">
+            <section id={specsId} className="scroll-mt-24 space-y-3">
               <h2 className="text-lg font-semibold text-foreground">{specificationLabels.title}</h2>
               <dl className="divide-y divide-border rounded-lg border border-border">
                 {specifications.map((row) => (

@@ -469,6 +469,12 @@ fn SelectedProductCard(product: Option<ProductDetail>) -> impl IntoView {
         "Product description",
     );
 
+    let about_label = t(locale.as_deref(), "product.selected.sections", "On this product page");
+    let description_id = format!("product-description-{}", product.id);
+    let specs_id = format!("product-specifications-{}", product.id);
+    let has_description = view_model.description.is_some();
+    let has_specs = !view_model.attributes.is_empty();
+
     view! {
         <article class="min-w-0 space-y-6 rounded-xl border border-border bg-background p-4 sm:p-6">
             <div class="grid min-w-0 gap-5 lg:grid-cols-2 lg:gap-x-8">
@@ -507,25 +513,39 @@ fn SelectedProductCard(product: Option<ProductDetail>) -> impl IntoView {
                 </div>
             </div>
 
-            <div class="space-y-6 rounded-xl border border-border bg-card p-4 sm:p-6">
-                <section class="space-y-3">
-                    <h4 class="text-lg font-semibold text-foreground">{description_label}</h4>
-                    <p class="whitespace-pre-line break-words text-sm leading-7 text-muted-foreground">{view_model.description}</p>
-                </section>
-                {(!view_model.attributes.is_empty()).then(|| view! {
-                    <section class="space-y-3">
-                        <h4 class="text-lg font-semibold text-foreground">{view_model.attributes_label}</h4>
-                        <dl class="divide-y divide-border rounded-lg border border-border">
-                            {view_model.attributes.into_iter().map(|attribute| view! {
-                                <div class="grid min-w-0 gap-1 px-4 py-3 text-sm sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] sm:gap-4">
-                                    <dt class="break-words font-medium text-foreground">{attribute.label}</dt>
-                                    <dd class="break-words text-muted-foreground">{attribute.values.join(" · ")}</dd>
-                                </div>
-                            }).collect_view()}
-                        </dl>
-                    </section>
-                })}
-            </div>
+            {(has_description || has_specs).then(|| view! {
+                <div class="space-y-6 rounded-xl border border-border bg-card p-4 sm:p-6">
+                    {(has_description && has_specs).then(|| view! {
+                        <nav aria-label=about_label class="flex flex-wrap gap-2 border-b border-border pb-3">
+                            <a href=format!("#{description_id}") class=button_classes(ButtonVariant::Outline, Size::Sm, None)>
+                                {description_label.clone()}
+                            </a>
+                            <a href=format!("#{specs_id}") class=button_classes(ButtonVariant::Outline, Size::Sm, None)>
+                                {view_model.attributes_label.clone()}
+                            </a>
+                        </nav>
+                    })}
+                    {view_model.description.map(|description| view! {
+                        <section id=description_id class="scroll-mt-24 space-y-3">
+                            <h4 class="text-lg font-semibold text-foreground">{description_label}</h4>
+                            <p class="whitespace-pre-line break-words text-sm leading-7 text-muted-foreground">{description}</p>
+                        </section>
+                    })}
+                    {has_specs.then(|| view! {
+                        <section id=specs_id class="scroll-mt-24 space-y-3">
+                            <h4 class="text-lg font-semibold text-foreground">{view_model.attributes_label}</h4>
+                            <dl class="divide-y divide-border rounded-lg border border-border">
+                                {view_model.attributes.into_iter().map(|attribute| view! {
+                                    <div class="grid min-w-0 gap-1 px-4 py-3 text-sm sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] sm:gap-4">
+                                        <dt class="break-words font-medium text-foreground">{attribute.label}</dt>
+                                        <dd class="break-words text-muted-foreground">{attribute.values.join(" · ")}</dd>
+                                    </div>
+                                }).collect_view()}
+                            </dl>
+                        </section>
+                    })}
+                </div>
+            })}
         </article>
     }.into_any()
 }

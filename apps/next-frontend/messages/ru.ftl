@@ -110,6 +110,7 @@ Product-galleryOpenImage = Открыть полноразмерное фото 
 Product-galleryPrevious = Предыдущее фото
 Product-galleryNext = Следующее фото
 Product-galleryEmpty = Нет фотографии товара
+Product-pageSections = Разделы карточки товара
 Product-purchaseTitle = Варианты товара и покупка
 Product-untitled = Товар без названия
 Product-bundleBadge = Комплект

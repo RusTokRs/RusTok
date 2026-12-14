@@ -244,7 +244,7 @@ pub struct SelectedProductViewModel {
     pub metadata_items: Vec<String>,
     pub seller_boundary: String,
     pub title: String,
-    pub description: String,
+    pub description: Option<String>,
     /// Header of the specifications block ("Specifications").
     pub attributes_label: String,
     /// Storefront-safe specifications: already localized by the Product owner, so the view only
@@ -270,7 +270,11 @@ pub struct SelectedProductImageViewModel {
 }
 
 fn ordered_product_images(product: &ProductDetail) -> Vec<&crate::model::ProductImage> {
-    let mut images = product.images.iter().collect::<Vec<_>>();
+    let mut images = product
+        .images
+        .iter()
+        .filter(|image| !image.url.trim().is_empty())
+        .collect::<Vec<_>>();
     // Stable ties retain Product's upstream attachment order, not Media identity.
     images.sort_by_key(|image| image.position);
     images
@@ -397,14 +401,9 @@ pub fn build_selected_product_view_model(
         .map(|item| item.title.clone())
         .unwrap_or_else(|| t(locale, "product.selected.untitled", "Untitled product"));
     let description = translation
-        .and_then(|item| item.description.clone())
-        .unwrap_or_else(|| {
-            t(
-                locale,
-                "product.selected.noDescription",
-                "No localized merchandising copy yet.",
-            )
-        });
+        .and_then(|item| item.description.as_deref())
+        .filter(|text| !text.trim().is_empty())
+        .map(str::to_owned);
     let product_type = product
         .product_type
         .clone()
@@ -426,14 +425,11 @@ pub fn build_selected_product_view_model(
     let attributes = product
         .attributes
         .iter()
-        .map(|attribute| SelectedProductAttributeViewModel {
-            code: attribute.code.clone(),
-            label: attribute.label.clone(),
-            values: attribute
-                .values
-                .iter()
+        .filter_map(|attribute| {
+            let values = attribute.values.iter()
+                .filter(|value| !value.text.trim().is_empty())
                 .map(|value| {
-                    if attribute.value_type.eq_ignore_ascii_case("boolean") {
+                    if attribute.value_type.trim().eq_ignore_ascii_case("boolean") {
                         match value.text.trim().to_ascii_lowercase().as_str() {
                             "true" => t(locale, "product.selected.attributeYes", "Yes"),
                             "false" => t(locale, "product.selected.attributeNo", "No"),
@@ -443,17 +439,19 @@ pub fn build_selected_product_view_model(
                         value.text.clone()
                     }
                 })
-                .collect(),
+                .collect::<Vec<_>>();
+            (!values.is_empty()).then(|| SelectedProductAttributeViewModel {
+                code: attribute.code.clone(),
+                label: if attribute.label.trim().is_empty() {
+                    attribute.code.clone()
+                } else {
+                    attribute.label.trim().to_owned()
+                },
+                values,
+            })
         })
         .collect::<Vec<_>>();
-    let mut ordered_images = product
-        .images
-        .iter()
-        .filter(|image| !image.url.trim().is_empty())
-        .collect::<Vec<_>>();
-    // Stable ties retain Product's upstream attachment order, not Media identity.
-    ordered_images.sort_by_key(|image| image.position);
-    let gallery = ordered_images
+    let gallery = ordered_product_images(product)
         .into_iter()
         .enumerate()
         .map(|(index, image)| SelectedProductImageViewModel {
@@ -1525,7 +1523,7 @@ mod tests {
 
     #[test]
     fn selected_product_view_model_is_built_without_ui_runtime() {
-        let product = ProductDetail {
+        let mut product = ProductDetail {
             // Attributes are owner-formatted; the view model only phrases the boolean pair.
             id: "product-1".to_string(),
             status: "published".to_string(),
@@ -1630,7 +1628,7 @@ mod tests {
             ],
         );
         assert_eq!(view_model.title, "Trail boot");
-        assert_eq!(view_model.description, "Ready for mud");
+        assert_eq!(view_model.description.as_deref(), Some("Ready for mud"));
         assert_eq!(view_model.seller_boundary, "seller id: seller-1");
         assert_eq!(view_model.attributes_label, "Specifications");
         assert_eq!(view_model.attributes.len(), 2);
@@ -1646,6 +1644,22 @@ mod tests {
             vec!["Yes".to_string()],
             "boolean values must be localized for the storefront",
         );
+
+        // A missing Media response must not shift the radio for a usable SKU photo.
+        product.images[1].id = Some("assigned-photo".into());
+        product.variants[0].image_id = Some("assigned-photo".into());
+        product.images.insert(0, ProductImage {
+            id: Some("unavailable-photo".into()),
+            media_id: "unavailable".into(),
+            url: String::new(),
+            alt_text: None,
+            position: 0,
+        });
+        assert_eq!(variant_gallery_index(&product, product.variants.first()), 1);
+        assert_eq!(build_selected_product_view_model(&product, Some("en")).gallery.len(), 2);
+
+        product.images[2].url.clear();
+        assert_eq!(variant_gallery_index(&product, product.variants.first()), 0);
     }
 
     #[test]
@@ -1666,12 +1680,13 @@ mod tests {
         };
         let view_model = build_selected_product_view_model(&product, Some("ru"));
         assert!(view_model.attributes.is_empty());
+        assert!(view_model.description.is_none());
 
         // A hidden definition never reaches the contract, but a boolean the owner did send is
         // phrased in the requested locale.
         product.attributes = vec![ProductAttribute {
             code: "waterproof".to_string(),
-            label: "Waterproof".to_string(),
+            label: " ".to_string(),
             value_type: "boolean".to_string(),
             is_localized: false,
             values: vec![
@@ -1681,10 +1696,12 @@ mod tests {
                 ProductAttributeValue {
                     text: "true".to_string(),
                 },
+                ProductAttributeValue { text: " ".into() },
             ],
         }];
         let view_model = build_selected_product_view_model(&product, Some("ru"));
         assert_eq!(view_model.attributes_label, "Характеристики");
+        assert_eq!(view_model.attributes[0].label, "waterproof");
         assert_eq!(
             view_model.attributes[0].values,
             vec!["Нет".to_string(), "Да".to_string()],
