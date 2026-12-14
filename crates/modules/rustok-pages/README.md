@@ -90,6 +90,21 @@ the host keeps its built-in home. The public `storefrontHomePage` GraphQL
 query and the native Pages owner return only the safe published landing plus
 localized title and description, not the editable document.
 
+## Storefront category layout
+
+In Admin → Modules → Pages settings, set `storefront_category_layout_page_id`
+to the UUID of a published Page Builder page. One assignment serves all
+verified structural categories for that tenant, with normal locale fallback
+and channel visibility. Use it for content above results, such as a banner,
+editorial copy, or links. Title, subcategory navigation, the live product grid,
+facets, sorting, paging, and canonical category URLs remain Product-owned.
+The normal catalog index and product details do not mount this decoration.
+
+The public `storefrontCategoryLayout` field and hosted Pages reader resolve only
+the currently bound public landing. Blank, unavailable, or disabled assignments
+leave the standard category display; saving an unpublished draft does not
+change the mounted category decoration.
+
 ## Architecture
 
 ```text

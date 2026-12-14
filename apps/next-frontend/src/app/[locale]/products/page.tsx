@@ -9,6 +9,8 @@
  */
 
 import type { Metadata } from "next";
+import { Suspense } from "react";
+import { PublishedCategoryLayout } from "@rustok/pages-frontend";
 import { forLocale, getTranslations } from "@rustok/next-fluent/server";
 import { storefrontGraphql } from "@/shared/lib/graphql";
 import { getStorefrontTenantSlug } from "@/shared/api/modules";
@@ -117,6 +119,11 @@ export default async function ProductsCatalogPage({
           categoryId={categoryId}
           categoryOptions={options?.categoryOptions}
           currencyCode={currencyCode}
+          decoration={products.status === "fulfilled" ? (
+            <Suspense fallback={null}>
+              <PublishedCategoryLayout locale={locale} tenantSlug={tenantSlug} />
+            </Suspense>
+          ) : undefined}
         />
 
         {products.status === "fulfilled" ? (

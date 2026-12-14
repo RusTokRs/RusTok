@@ -8,6 +8,7 @@
  * You may not remove or alter this copyright notice or license header.
  */
 
+import type { ReactNode } from "react";
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 import { forLocale } from "@rustok/next-fluent/server";
@@ -29,12 +30,13 @@ function categoryUuid(value: unknown): string | null {
 type Category = { id: string; label: string; parentId: string | null };
 
 export async function CatalogCategoryHeader({
-  locale, categoryId, categoryOptions, currencyCode,
+  locale, categoryId, categoryOptions, currencyCode, decoration,
 }: {
   locale: string;
   categoryId?: string;
   categoryOptions?: ProductCatalogCategoryOption[];
   currencyCode?: string;
+  decoration?: ReactNode;
 }) {
   const t = await forLocale(locale, "Catalog");
   const requested = categoryUuid(categoryId);
@@ -72,42 +74,45 @@ export async function CatalogCategoryHeader({
   }
 
   return (
-    <header className="space-y-3 border-b border-border pb-6">
-      {current && (
-        <nav aria-label={t("categoryNavigation")} className="text-sm text-muted-foreground">
-          <ol className="flex min-w-0 list-none flex-wrap items-center gap-x-2 gap-y-1">
-            <li className="min-w-0">
-              <Link href={href()} className="break-words hover:underline">{t("allCategories")}</Link>
-            </li>
-            {parent && (
-              <li className="flex min-w-0 items-center gap-2">
-                <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 rtl:rotate-180" />
-                <Link href={href(parent.id)} className="min-w-0 break-words hover:underline">{parent.label}</Link>
+    <>
+      <header className="space-y-3 border-b border-border pb-6">
+        {current && (
+          <nav aria-label={t("categoryNavigation")} className="text-sm text-muted-foreground">
+            <ol className="flex min-w-0 list-none flex-wrap items-center gap-x-2 gap-y-1">
+              <li className="min-w-0">
+                <Link href={href()} className="break-words hover:underline">{t("allCategories")}</Link>
               </li>
-            )}
-          </ol>
-        </nav>
-      )}
-      <h1 className="break-words text-3xl font-bold tracking-tight text-foreground sm:text-4xl">
-        {current?.label ?? t("title")}
-      </h1>
-      {!current && <p className="max-w-2xl text-sm text-muted-foreground">{t("subtitle")}</p>}
-      {children.length > 0 && (
-        <nav aria-labelledby="catalog-child-categories" className="space-y-2 pt-2">
-          <h2 id="catalog-child-categories" className="text-sm font-semibold text-foreground">
-            {t("childCategories")}
-          </h2>
-          <ul className="grid min-w-0 list-none gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {children.map((child) => (
-              <li key={child.id} className="min-w-0">
-                <Button asChild variant="outline" className="h-auto min-h-11 w-full justify-start whitespace-normal break-words text-start">
-                  <Link href={href(child.id)}>{child.label}</Link>
-                </Button>
-              </li>
-            ))}
-          </ul>
-        </nav>
-      )}
-    </header>
+              {parent && (
+                <li className="flex min-w-0 items-center gap-2">
+                  <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 rtl:rotate-180" />
+                  <Link href={href(parent.id)} className="min-w-0 break-words hover:underline">{parent.label}</Link>
+                </li>
+              )}
+            </ol>
+          </nav>
+        )}
+        <h1 className="break-words text-3xl font-bold tracking-tight text-foreground sm:text-4xl">
+          {current?.label ?? t("title")}
+        </h1>
+        {!current && <p className="max-w-2xl text-sm text-muted-foreground">{t("subtitle")}</p>}
+        {children.length > 0 && (
+          <nav aria-labelledby="catalog-child-categories" className="space-y-2 pt-2">
+            <h2 id="catalog-child-categories" className="text-sm font-semibold text-foreground">
+              {t("childCategories")}
+            </h2>
+            <ul className="grid min-w-0 list-none gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {children.map((child) => (
+                <li key={child.id} className="min-w-0">
+                  <Button asChild variant="outline" className="h-auto min-h-11 w-full justify-start whitespace-normal break-words text-start">
+                    <Link href={href(child.id)}>{child.label}</Link>
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          </nav>
+        )}
+      </header>
+      {current && decoration}
+    </>
   );
 }

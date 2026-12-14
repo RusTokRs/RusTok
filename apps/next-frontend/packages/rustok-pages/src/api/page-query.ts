@@ -142,13 +142,34 @@ export function readStorefrontHomePage(response: {
       (home.description !== null && typeof home.description !== "string")) {
     throw new Error("Invalid published home response");
   }
-  const { landing } = home;
+  assertPublishedLanding(home.landing);
+  return home;
+}
+
+function assertPublishedLanding(landing: PublishedLanding | null | undefined): asserts landing is PublishedLanding {
   if (!landing ||
       typeof landing.locale !== "string" || !landing.locale.trim() ||
       typeof landing.html !== "string" ||
       typeof landing.css !== "string" ||
       typeof landing.artifactHash !== "string" || !landing.artifactHash.trim()) {
-    throw new Error("Invalid published home landing");
+    throw new Error("Invalid published landing");
   }
-  return home;
+}
+
+/** One tenant-level decorative artifact, not a lookup from category or buyer params. */
+export const STOREFRONT_CATEGORY_LAYOUT_QUERY = `
+  query StorefrontCategoryLayout($locale: String) {
+    storefrontCategoryLayout(locale: $locale) { locale html css artifactHash }
+  }
+`;
+
+export function readStorefrontCategoryLayout(response: {
+  data?: { storefrontCategoryLayout?: PublishedLanding | null };
+  errors?: { message: string }[];
+}): PublishedLanding | null {
+  if (response.errors?.length) throw new Error("Published category layout query failed");
+  const landing = response.data?.storefrontCategoryLayout;
+  if (landing === null) return null;
+  assertPublishedLanding(landing);
+  return landing;
 }

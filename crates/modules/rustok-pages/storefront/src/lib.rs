@@ -22,6 +22,8 @@ mod transport;
 mod ui;
 
 pub use builder::PublishedLandingBody;
+#[cfg(feature = "ssr")]
+pub use builder::PublishedStorefrontCategoryLayout;
 #[cfg(feature = "inline-edit")]
 pub use inline_edit::{
     PagesAuthenticatedInlineEditSurface, PagesInlineEditBootstrap, commit_pages_inline_edit,
@@ -32,5 +34,8 @@ pub use transport::{
     StorefrontPageRouteDecision, StorefrontPageRouteDisposition, resolve_storefront_page_route,
 };
 #[cfg(feature = "ssr")]
-pub use {model::PublishedStorefrontHome, transport::read_published_storefront_home};
+pub use {
+    model::PublishedStorefrontHome,
+    transport::{read_published_storefront_category_layout, read_published_storefront_home},
+};
 pub use ui::leptos::PagesView;

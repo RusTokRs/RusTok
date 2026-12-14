@@ -47,6 +47,17 @@ without changing root routing or robots. Unset, ineligible, partial or failed
 results leave the built-in home intact. No draft document or page-by-slug
 follow-up is read.
 
+### Product category decoration
+
+One optional tenant Pages assignment can supply shared published decoration for
+the storefront's verified Product categories. It is read via
+`storefrontCategoryLayout(locale)` only after Product admits the category and
+Pages and Product are effective. The artifact appears below the normal category
+heading and above the live Product filters and results. The ordinary scoped
+renderer, request CSP nonce and Fly bridge remain in use. No draft, raw
+category ID, buyer parameters, catalog metadata or result controls are used in
+selecting the artwork. Missing, failed and unpublished layouts are omitted.
+
 ### Catalog handoff
 
 The Product-gated `catalog:open` event opens the current locale's Product

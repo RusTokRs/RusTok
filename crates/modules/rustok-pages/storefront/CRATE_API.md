@@ -1,6 +1,10 @@
 # `rustok-pages-storefront` Public API & Architecture Contract
 
 - `read_published_storefront_home` (SSR) returns an optional `PublishedStorefrontHome` with escaped-by-host metadata and the existing published landing view model. It is a trusted document-context read, not a browser server function or preview endpoint.
+- `PublishedStorefrontCategoryLayout(locale)` (SSR) reads through
+  `read_published_storefront_category_layout` in the trusted Product/Pages
+  request, then renders the optional `PublishedLanding` via the existing
+  artifact bridge. Neither export is a browser server function.
 
 ## Minimum Contract Set
 

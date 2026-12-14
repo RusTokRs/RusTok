@@ -98,7 +98,9 @@ wires Cart SSR and the optional buyer assets explicitly.
   and direct structural children. Category navigation resets to page one and
   retains only an explicit display currency; the catalog list continues to
   resolve descendant products and filters through the Product owner.
-  The rail passes the URL page
+  The hosted document may provide a decoration slot for this verified category
+  only after the Product list succeeds; it never owns the category heading,
+  results, filters, or routes. The rail passes the URL page
   to both native and GraphQL list reads (12 rows per page), while facet counts ignore pagination.
   Page links preserve the query. An empty later page links back to page one.
   Storefront core owns the localized navigation and empty-page labels.

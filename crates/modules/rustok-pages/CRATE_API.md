@@ -64,6 +64,12 @@
   resolve the optional `storefront_home_page_id` module setting for the admitted
   tenant and channel. They return only the bound public landing and its localized
   metadata. The storefront keeps its built-in home if there is no eligible page.
+- `PageService::storefront_category_layout` and GraphQL
+  `storefrontCategoryLayout(locale: String)` resolve the optional
+  `storefront_category_layout_page_id` assignment against the same public
+  landing authority. They return only the bound artifact, never page metadata,
+  mutable source, or an alternative Product route. Product decides which
+  requests qualify to mount the category decoration.
 - There is no public block entity, block service, block DTO or block mutation.
 
 ## Layout selection contract

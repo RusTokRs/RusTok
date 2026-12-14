@@ -32,38 +32,43 @@ impl PagesQuery {
         ctx: &Context<'_>,
         locale: Option<String>,
     ) -> Result<Option<GqlPublishedHomePage>> {
-        require_module_enabled(ctx, MODULE_SLUG).await?;
+        let scope = storefront_assignment_scope(ctx).await?;
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let tenant_id = query_tenant_id(
-            tenant,
-            ctx.data_opt::<AuthContext>().map(|auth| auth.tenant_id),
-            None,
-        )?;
-        let request = ctx.data_opt::<RequestContext>();
-        if request.is_some_and(|context| {
-            context.tenant_id != tenant_id
-                || context.channel_id.is_some() != context.channel_slug.is_some()
-        }) {
-            return Err(map_pages_error(crate::PagesError::forbidden(
-                "Invalid storefront homepage scope",
-            )));
-        }
-        ensure_public_pages_channel_enabled(db, request, false).await?;
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
         PageService::new(db.clone(), event_bus.clone())
             .storefront_home_with_cache(
-                tenant_id,
+                scope.tenant_id,
                 &locale,
-                &tenant.default_locale,
-                public_channel_slug(ctx).as_deref(),
-                ctx.data_opt::<PagesGraphqlRuntimeData>()
-                    .and_then(PagesGraphqlRuntimeData::cache)
-                    .cloned(),
+                &scope.default_locale,
+                scope.channel_slug.as_deref(),
+                assigned_landing_cache(ctx),
             )
             .await
             .map(|home| home.map(Into::into))
+            .map_err(map_pages_error)
+    }
+
+    /// The tenant's optional published decoration for Product category views.
+    async fn storefront_category_layout(
+        &self,
+        ctx: &Context<'_>,
+        locale: Option<String>,
+    ) -> Result<Option<GqlPublishedLanding>> {
+        let scope = storefront_assignment_scope(ctx).await?;
+        let db = ctx.data::<DatabaseConnection>()?;
+        let event_bus = ctx.data::<TransactionalEventBus>()?;
+        let locale = resolve_graphql_locale(ctx, locale.as_deref());
+        PageService::new(db.clone(), event_bus.clone())
+            .storefront_category_layout_with_cache(
+                scope.tenant_id,
+                &locale,
+                &scope.default_locale,
+                scope.channel_slug.as_deref(),
+                assigned_landing_cache(ctx),
+            )
+            .await
+            .map(|landing| landing.map(Into::into))
             .map_err(map_pages_error)
     }
 
@@ -476,6 +481,49 @@ pub(super) async fn published_landing(
         .await
         .map(|artifact| artifact.map(GqlPublishedLanding::from))
         .map_err(|err| async_graphql::Error::new(err.to_string()))
+}
+
+struct StorefrontAssignmentScope {
+    tenant_id: Uuid,
+    default_locale: String,
+    channel_slug: Option<String>,
+}
+
+async fn storefront_assignment_scope(ctx: &Context<'_>) -> Result<StorefrontAssignmentScope> {
+    require_module_enabled(ctx, MODULE_SLUG).await?;
+    let tenant = ctx.data::<TenantContext>()?;
+    let tenant_id = query_tenant_id(
+        tenant,
+        ctx.data_opt::<AuthContext>().map(|auth| auth.tenant_id),
+        None,
+    )?;
+    let request = ctx.data_opt::<RequestContext>();
+    let channel_slug = public_channel_slug(ctx);
+    if !tenant.is_active
+        || tenant_id.is_nil()
+        || request.is_some_and(|context| {
+            context.tenant_id != tenant_id
+                || context.channel_id.is_some_and(|id| id.is_nil())
+                || context.channel_id.is_some() != channel_slug.is_some()
+                || context.channel_slug.is_some() != channel_slug.is_some()
+        })
+    {
+        return Err(map_pages_error(crate::PagesError::forbidden(
+            "Invalid storefront Pages assignment scope",
+        )));
+    }
+    ensure_public_pages_channel_enabled(ctx.data::<DatabaseConnection>()?, request, false).await?;
+    Ok(StorefrontAssignmentScope {
+        tenant_id,
+        default_locale: tenant.default_locale.clone(),
+        channel_slug,
+    })
+}
+
+fn assigned_landing_cache(ctx: &Context<'_>) -> Option<crate::PagesCacheReadRuntime> {
+    ctx.data_opt::<PagesGraphqlRuntimeData>()
+        .and_then(PagesGraphqlRuntimeData::cache)
+        .cloned()
 }
 
 fn query_tenant_id(

@@ -16,6 +16,8 @@ import {
   type PublishedLanding,
   type PublishedHomePage,
   STOREFRONT_HOME_PAGE_QUERY,
+  STOREFRONT_CATEGORY_LAYOUT_QUERY,
+  readStorefrontCategoryLayout,
   readStorefrontHomePage,
   STOREFRONT_PAGE_QUERY,
   readStorefrontPage,
@@ -64,4 +66,20 @@ export const fetchPublishedHomePage = cache(async (
     tenant: tenantSlug ?? undefined,
   });
   return readStorefrontHomePage(response);
+});
+
+/** The decorative category publication is shared by the tenant's admitted category views. */
+export const fetchPublishedCategoryLayout = cache(async (
+  locale: string,
+  tenantSlug: string,
+): Promise<PublishedLanding | null> => {
+  const response = await storefrontGraphql<
+    { storefrontCategoryLayout?: PublishedLanding | null },
+    { locale: string }
+  >({
+    query: STOREFRONT_CATEGORY_LAYOUT_QUERY,
+    variables: { locale },
+    tenant: tenantSlug,
+  });
+  return readStorefrontCategoryLayout(response);
 });

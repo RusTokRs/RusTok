@@ -25,6 +25,24 @@ pub fn PublishedLandingBody(
     }
 }
 
+/// Optional document decoration resolved and rendered directly on the hosted SSR path.
+#[cfg(feature = "ssr")]
+#[component]
+pub fn PublishedStorefrontCategoryLayout(locale: String) -> impl IntoView {
+    view! {
+        <Suspense fallback=|| ()>
+            {move || {
+                let locale = locale.clone();
+                Suspend::new(async move {
+                    crate::transport::read_published_storefront_category_layout(&locale)
+                        .await
+                        .map(|landing| view! { <PublishedLandingBody landing=landing /> })
+                })
+            }}
+        </Suspense>
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -12,6 +12,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import {
+  STOREFRONT_CATEGORY_LAYOUT_QUERY,
+  readStorefrontCategoryLayout,
   STOREFRONT_HOME_PAGE_QUERY,
   STOREFRONT_PAGE_QUERY,
   readStorefrontHomePage,
@@ -209,8 +211,23 @@ test("the assigned storefront home accepts only a complete published projection"
   }), /Published home query failed/);
   for (const landing of [null, { ...home.landing, artifactHash: "" }, { ...home.landing, html: null }]) {
     assert.throws(() => readStorefrontHomePage({ data: { storefrontHomePage: { ...home, landing } } }),
-      /Invalid published home landing/);
+      /Invalid published landing/);
   }
+});
+
+test("category decoration reads one complete public artifact without category selection", () => {
+  assert.deepEqual(selectedFields(STOREFRONT_CATEGORY_LAYOUT_QUERY, "storefrontCategoryLayout"), [
+    "locale", "html", "css", "artifactHash",
+  ]);
+  assert.doesNotMatch(STOREFRONT_CATEGORY_LAYOUT_QUERY, /\b(categoryId|pageBySlug|body|draft)\b/);
+  const landing = { locale: "en", html: "<p>Banner</p>", css: "", artifactHash: "a".repeat(64) };
+  assert.equal(readStorefrontCategoryLayout({ data: { storefrontCategoryLayout: landing } }), landing);
+  assert.equal(readStorefrontCategoryLayout({ data: { storefrontCategoryLayout: null } }), null);
+  assert.throws(() => readStorefrontCategoryLayout({ data: {} }), /Invalid published landing/);
+  assert.throws(() => readStorefrontCategoryLayout({
+    data: { storefrontCategoryLayout: landing },
+    errors: [{ message: "partial" }],
+  }), /Published category layout query failed/);
 });
 
 test("the storefront route renders the landing of the page read and nothing else", async () => {

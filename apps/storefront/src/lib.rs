@@ -581,6 +581,10 @@ async fn render_module_page_with_modules(
     let route_segment_owned = route_segment.to_string();
     // The trusted per-response nonce must reach module-owned inline styles and scripts.
     let surface_nonce = csp_nonce.and_then(|nonce| rustok_ui_core::UiCspNonce::new(nonce.as_str()));
+    let compose_category_layout = surface_nonce.is_some()
+        && ["pages", "product"]
+            .iter()
+            .all(|slug| enabled_modules.iter().any(|enabled| enabled.as_str() == *slug));
 
     let owner = Owner::new();
     let page_modules = enabled_modules.clone();
@@ -594,6 +598,16 @@ async fn render_module_page_with_modules(
             }
             let locale = locale_owned.clone();
             let route_segment = route_segment_owned.clone();
+            if compose_category_layout {
+                let layout_locale = locale.clone();
+                provide_context(rustok_product_storefront::CatalogCategoryDecoration(
+                    std::sync::Arc::new(move || {
+                        view! {
+                            <rustok_pages_storefront::PublishedStorefrontCategoryLayout locale=layout_locale.clone() />
+                        }.into_any()
+                    }),
+                ));
+            }
             let stream = view! {
                 <AuthProvider>
                     <StorefrontModulePage

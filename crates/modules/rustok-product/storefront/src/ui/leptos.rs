@@ -20,6 +20,11 @@ use rustok_ui::{ButtonVariant, Size, button_classes};
 use rustok_ui_core::{UiBreadcrumb, UiRouteContext, apply_ui_query_pairs};
 use rustok_ui_leptos::{Card, CardContent};
 
+/// Optional document-host decoration, called only for a verified category
+/// after the Product listing succeeds. It never owns Product data or controls.
+#[derive(Clone)]
+pub struct CatalogCategoryDecoration(pub ChildrenFn);
+
 #[component]
 pub fn ProductView() -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
@@ -85,6 +90,7 @@ pub fn ProductView() -> impl IntoView {
     let show_category_navigation = !current_category_id.is_empty()
         && route_input.product_id.is_none()
         && route_input.handle.is_none();
+    let category_decoration = StoredValue::new(use_context::<CatalogCategoryDecoration>());
     let facet_controls = catalog_input.clone();
     let support_controls = catalog_input.clone();
     let catalog_options_resource = Resource::new_blocking(
@@ -164,7 +170,21 @@ pub fn ProductView() -> impl IntoView {
                                 None
                             };
                             match navigation {
-                                Some(navigation) => view! { <CatalogCategoryHeader navigation /> }.into_any(),
+                                Some(navigation) => {
+                                    let decoration = category_decoration.get_value().map(|render| {
+                                        view! {
+                                            <Suspense fallback=|| ()>
+                                                {move || {
+                                                    let render = render.clone();
+                                                    Suspend::new(async move {
+                                                        resource.await.ok().map(|_| (render.0)())
+                                                    })
+                                                }}
+                                            </Suspense>
+                                        }.into_any()
+                                    });
+                                    view! { <CatalogCategoryHeader navigation decoration /> }.into_any()
+                                }
                                 None => view! { <h2 class="text-3xl font-semibold text-card-foreground">{title}</h2> }.into_any(),
                             }
                         })
@@ -347,7 +367,10 @@ pub fn ProductView() -> impl IntoView {
 }
 
 #[component]
-fn CatalogCategoryHeader(navigation: CatalogCategoryNavigation) -> impl IntoView {
+fn CatalogCategoryHeader(
+    navigation: CatalogCategoryNavigation,
+    #[prop(optional_no_strip)] decoration: Option<AnyView>,
+) -> impl IntoView {
     let all_label = navigation.all_categories.label;
     let parent = navigation.parent.map(|parent| view! {
         <li>
@@ -380,6 +403,7 @@ fn CatalogCategoryHeader(navigation: CatalogCategoryNavigation) -> impl IntoView
             </nav>
             <h2 class="text-3xl font-semibold text-card-foreground">{navigation.title}</h2>
             {child_links}
+            {decoration}
         </div>
     }
 }
