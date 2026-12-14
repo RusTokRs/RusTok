@@ -113,8 +113,11 @@ own mount and behavior evidence.
   If no provider is injected, even a record with a Media asset UUID retains
   its owner-supplied image fields. The shared target image contract supports an optional
   owner-provided media asset UUID, and Product forwards its canonical
-  `ProductImageResponse.media_id`. URL-only target records retain their
-  owner-provided descriptors. Other target providers and live consumer
+  `ProductImageResponse.media_id` in authoring scope. Public Product page
+  metadata and sitemap candidates instead use the owner-resolved Media public
+  descriptor; a missing cover is omitted. Product social images use the same
+  trusted tenant origin as sitemaps when one is configured. URL-only target
+  records retain their owner-provided descriptors. Other target providers and live consumer
   execution remain required before `boundary_ready`.
   The source-locked contract and evidence are
   `crates/modules/rustok-seo/contracts/seo-fba-registry.json` and

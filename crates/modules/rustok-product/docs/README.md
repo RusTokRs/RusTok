@@ -13,6 +13,17 @@
   shared table; rollback removes donor triggers even if the singleton table is absent;
 - `ProductModule`, `CatalogService`, module-owned admin UI package `rustok-product/admin` and module-owned storefront UI package `rustok-product/storefront`.
 
+## Public SEO cover
+
+The first Product gallery attachment (position, then attachment ID) is the
+cover for public route metadata and image sitemaps. Product resolves it through
+the shared Media public-image capability used by both storefronts. The result
+feeds Open Graph, Twitter and Product JSON-LD, keeping localized attachment alt
+text and Media dimensions and MIME type. A missing, refused, or unavailable cover
+does not emit a synthetic catalog URL. SEO still applies its existing explicit
+overrides and configured default social image. Authoring continues to receive
+the Media asset reference through the separate SEO descriptor contract.
+
 ## Product translation journal
 
 The nine active Product translation providers expose tenant-scoped commit

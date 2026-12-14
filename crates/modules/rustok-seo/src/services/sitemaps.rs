@@ -47,7 +47,7 @@ const MAX_SITEMAP_FILES_IN_RESPONSE: usize = 500;
 const DELIVERY_STATUS_SENT: &str = "sent";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct PublicOrigin(String);
+pub(super) struct PublicOrigin(String);
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct SitemapUrlRecord {
@@ -67,7 +67,7 @@ struct SitemapEventPublication {
 }
 
 impl PublicOrigin {
-    fn resolve(tenant: &TenantContext) -> SeoResult<Self> {
+    pub(super) fn resolve(tenant: &TenantContext) -> SeoResult<Self> {
         let public_url = std::env::var("RUSTOK_PUBLIC_URL").ok();
         let api_url = std::env::var("RUSTOK_API_URL").ok();
         resolve_public_origin_from_values(
@@ -153,7 +153,7 @@ impl PublicOrigin {
         Ok(Self(parsed.as_str().trim_end_matches('/').to_string()))
     }
 
-    fn as_str(&self) -> &str {
+    pub(super) fn as_str(&self) -> &str {
         self.0.as_str()
     }
 }

@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use rustok_api::PortContext;
+use rustok_media_ports::dto::MediaImageDescriptor;
 pub use rustok_media_ports::MediaPublicImageProvider;
 use tokio::sync::Semaphore;
 use uuid::Uuid;
@@ -38,12 +39,25 @@ pub async fn resolve_product_image_url(
     media_id: Uuid,
     owner_url: &str,
 ) -> Option<String> {
+    resolve_product_image_descriptor(provider, context, media_id, owner_url, None)
+        .await
+        .map(|descriptor| descriptor.url)
+}
+
+/// Resolves the same delivery URL with the metadata required by SEO consumers.
+pub(crate) async fn resolve_product_image_descriptor(
+    provider: Option<&MediaPublicImageProvider>,
+    context: PortContext,
+    media_id: Uuid,
+    owner_url: &str,
+    alt: Option<String>,
+) -> Option<MediaImageDescriptor> {
     if media_id.is_nil() {
         return None;
     }
     // An external Product owner may already provide a valid delivery URL.
     if let Some(url) = public_url(owner_url) {
-        return Some(url.to_owned());
+        return MediaImageDescriptor::from_parts(url, alt, None, None, None);
     }
     let provider = provider?.port();
     let tenant_id = Uuid::parse_str(&context.tenant_id)
@@ -55,7 +69,7 @@ pub async fn resolve_product_image_url(
         .min(READ_TIMEOUT);
     match tokio::time::timeout(budget, async {
         let _permit = IMAGE_READS.acquire().await.ok()?;
-        Some(provider.get_public_image_asset(context, media_id, None).await)
+        Some(provider.get_public_image_asset(context, media_id, alt).await)
     }).await {
         Ok(Some(Ok(image))) if image.asset.id == media_id
             && image.asset.tenant_id == tenant_id
@@ -64,7 +78,8 @@ pub async fn resolve_product_image_url(
             if !descriptor.mime_type.as_deref().is_some_and(|mime| mime.starts_with("image/")) {
                 return None;
             }
-            public_url(descriptor.normalized_public_url()?).map(str::to_owned)
+            let url = public_url(descriptor.normalized_public_url()?)?.to_owned();
+            Some(MediaImageDescriptor { url, ..descriptor })
         }
         Ok(Some(Err(error))) => {
             tracing::debug!(kind = ?error.kind, "Public Product image is unavailable");
