@@ -15,6 +15,7 @@ import {
   type HomepageWorkspace
 } from '../api/homepages';
 import type { GqlOpts } from '../api/pages';
+import { HomepageWebRoutingPanel } from './homepage-web-routing-panel';
 
 const PATH = '/dashboard/pages/homepages';
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -93,12 +94,13 @@ export default function PagesHomepagesPage({ opts, channelId, targetId, invalidS
           <p className='text-muted-foreground text-sm'>
             {target ? t(target.isWeb ? 'webHint' : 'nonWebHint') : t('defaultHint')}
           </p>
-          <Workspace
+          <HomepageScopeEditors
             key={JSON.stringify([channel.id, target?.id ?? null])}
             opts={opts}
             channelId={channel.id}
             targetId={target?.id ?? null}
             readOnly={target?.supportsPages === false}
+            hasWebRouting={target ? target.isWeb : channel.targets.some((entry) => entry.isWeb)}
           />
         </>
       ) : null}
@@ -106,7 +108,62 @@ export default function PagesHomepagesPage({ opts, channelId, targetId, invalidS
   );
 }
 
-function Workspace({ opts, channelId, targetId, readOnly }: HomepageScope & { opts: GqlOpts; readOnly: boolean }) {
+function HomepageScopeEditors({ opts, channelId, targetId, readOnly, hasWebRouting }: HomepageScope & {
+  opts: GqlOpts;
+  readOnly: boolean;
+  hasWebRouting: boolean;
+}) {
+  const [assignmentObservation, refreshAssignments] = useState(0);
+  const [routingObservation, refreshRouting] = useState(0);
+  const writeLock = useRef(false);
+  const [writePending, setWritePending] = useState(false);
+
+  async function write<T>(action: () => Promise<T>) {
+    if (writeLock.current) throw new Error('A homepage change is already pending.');
+    writeLock.current = true;
+    setWritePending(true);
+    try {
+      return await action();
+    } finally {
+      writeLock.current = false;
+      setWritePending(false);
+    }
+  }
+
+  return (
+    <>
+      <Workspace
+        key={assignmentObservation}
+        opts={opts}
+        channelId={channelId}
+        targetId={targetId}
+        readOnly={readOnly}
+        writePending={writePending}
+        write={write}
+        onSaved={() => refreshRouting((value) => value + 1)}
+      />
+      {hasWebRouting ? (
+        <HomepageWebRoutingPanel
+          key={routingObservation}
+          opts={opts}
+          channelId={channelId}
+          targetId={targetId}
+          writePending={writePending}
+          write={write}
+          onSaved={() => refreshAssignments((value) => value + 1)}
+        />
+      ) : null}
+    </>
+  );
+}
+
+interface SharedWrite {
+  writePending: boolean;
+  write: <T>(action: () => Promise<T>) => Promise<T>;
+  onSaved: () => void;
+}
+
+function Workspace({ opts, channelId, targetId, readOnly, ...shared }: HomepageScope & { opts: GqlOpts; readOnly: boolean } & SharedWrite) {
   const t = useTranslations('pages.homepages');
   const load = useCallback(() => getHomepageWorkspace({ channelId, targetId }, opts), [channelId, targetId, opts]);
   const { result, reload } = useAdminQuery(load, { retainResultOnReload: false });
@@ -117,15 +174,15 @@ function Workspace({ opts, channelId, targetId, readOnly }: HomepageScope & { op
       <Button type='button' variant='outline' onClick={reload}>{t('reload')}</Button>
     </div>;
   }
-  return <WorkspaceEditor snapshot={result.data} opts={opts} reload={reload} readOnly={readOnly} />;
+  return <WorkspaceEditor snapshot={result.data} opts={opts} reload={reload} readOnly={readOnly} {...shared} />;
 }
 
-function WorkspaceEditor({ snapshot, opts, reload, readOnly }: {
+function WorkspaceEditor({ snapshot, opts, reload, readOnly, writePending, write, onSaved }: {
   snapshot: HomepageWorkspace;
   opts: GqlOpts;
   reload: () => void;
   readOnly: boolean;
-}) {
+} & SharedWrite) {
   const t = useTranslations('pages.homepages');
   const [workspace, setWorkspace] = useState(snapshot);
   const [locale, setLocale] = useState('');
@@ -155,13 +212,13 @@ function WorkspaceEditor({ snapshot, opts, reload, readOnly }: {
       <div className='grid gap-3 sm:grid-cols-2'>
         <div className='grid gap-2'>
           <Label htmlFor={id + '-locale'}>{t('language')}</Label>
-          <NativeSelect id={id + '-locale'} value={activeLocale} disabled={saving} onChange={(e) => { setSaved(false); setLocale(e.target.value); }}>
+          <NativeSelect id={id + '-locale'} value={activeLocale} disabled={saving || writePending} onChange={(e) => { setSaved(false); setLocale(e.target.value); }}>
             {workspace.locales.map((value) => <option key={value} value={value}>{value}</option>)}
           </NativeSelect>
         </div>
         <div className='grid gap-2'>
           <Label htmlFor={id + '-section'}>{t('section')}</Label>
-          <NativeSelect id={id + '-section'} value={activeSection} disabled={saving} onChange={(e) => { setSaved(false); setSection(e.target.value); }}>
+          <NativeSelect id={id + '-section'} value={activeSection} disabled={saving || writePending} onChange={(e) => { setSaved(false); setSection(e.target.value); }}>
             {sections.map(({ key }) => <option key={key} value={key}>{label(key)}</option>)}
           </NativeSelect>
         </div>
@@ -179,16 +236,18 @@ function WorkspaceEditor({ snapshot, opts, reload, readOnly }: {
         inheritedPageId={assignment?.inheritedPageId ?? null}
         target={workspace.targetId !== null}
         reload={reload}
+        writePending={writePending}
         onSave={async (pageId) => {
           setSaved(false);
           setSaving(true);
           try {
-            const updated = await setHomepageAssignment({
+            const updated = await write(() => setHomepageAssignment({
               channelId: workspace.channelId, targetId: workspace.targetId,
               expectedRevision: workspace.revision, locale: activeLocale,
               section: activeSection, pageId
-            }, opts);
+            }, opts));
             setWorkspace(updated);
+            onSaved();
             setSaved(true);
           } finally {
             setSaving(false);
@@ -200,11 +259,12 @@ function WorkspaceEditor({ snapshot, opts, reload, readOnly }: {
   );
 }
 
-function AssignmentEditor({ explicitPageId, inheritedPageId, target, onSave, reload }: {
+function AssignmentEditor({ explicitPageId, inheritedPageId, target, onSave, reload, writePending }: {
   explicitPageId: string | null;
   inheritedPageId: string | null;
   target: boolean;
   onSave: (pageId: string | null) => Promise<void>;
+  writePending: boolean;
   reload: () => void;
 }) {
   const t = useTranslations('pages.homepages');
@@ -221,7 +281,7 @@ function AssignmentEditor({ explicitPageId, inheritedPageId, target, onSave, rel
       className='grid gap-3'
       onSubmit={async (event) => {
         event.preventDefault();
-        if (locked.current || error || invalid || pageId === explicitPageId) return;
+        if (locked.current || writePending || error || invalid || pageId === explicitPageId) return;
         locked.current = true;
         setPending(true);
         setError(false);
@@ -249,7 +309,7 @@ function AssignmentEditor({ explicitPageId, inheritedPageId, target, onSave, rel
         id={id}
         value={value}
         onChange={(event) => setValue(event.target.value)}
-        disabled={pending}
+        disabled={pending || writePending}
         autoComplete='off'
         spellCheck={false}
         dir='ltr'
@@ -260,8 +320,8 @@ function AssignmentEditor({ explicitPageId, inheritedPageId, target, onSave, rel
         {invalid ? t('invalidId') : t(target ? 'overrideHint' : 'clearHint')}
       </p>
       <div className='flex flex-wrap gap-2'>
-        <Button type='submit' disabled={pending || error || invalid || pageId === explicitPageId}>{t('save')}</Button>
-        <Button type='button' variant='outline' disabled={pending} onClick={reload}>{t('reload')}</Button>
+        <Button type='submit' disabled={pending || writePending || error || invalid || pageId === explicitPageId}>{t('save')}</Button>
+        <Button type='button' variant='outline' disabled={pending || writePending} onClick={reload}>{t('reload')}</Button>
       </div>
       {error ? <p role='alert'>{t('saveError')}</p> : null}
     </form>

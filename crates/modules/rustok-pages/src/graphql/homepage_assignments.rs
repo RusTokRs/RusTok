@@ -8,6 +8,7 @@ use rustok_api::{
 use rustok_channel::{
     ChannelError, ChannelService, ChannelTargetType,
     homepage_assignments::{ChannelHomepages, HomepageEdit, SECTIONS},
+    homepage_web_routing::{HomepageWebEdit, DEFAULT_SHOP_SEGMENT, normalize_shop_segment},
 };
 use rustok_tenant::{TenantLocalePolicyPort, TenantService};
 use sea_orm::DatabaseConnection;
@@ -65,6 +66,35 @@ pub struct SetPagesHomepageAssignmentInput {
     page_id: Option<Uuid>,
 }
 
+#[derive(SimpleObject)]
+pub struct HomepageWebWorkspace {
+    channel_id: Uuid,
+    target_id: Option<Uuid>,
+    revision: i32,
+    can_edit_routing: bool,
+    can_edit_shop_urls: bool,
+    hide_locale_prefix: Option<bool>,
+    inherited_hide_locale_prefix: bool,
+    routes: Vec<HomepageWebRoute>,
+}
+
+#[derive(SimpleObject)]
+struct HomepageWebRoute {
+    locale: String,
+    segment: Option<String>,
+    inherited_segment: String,
+}
+
+#[derive(InputObject)]
+pub struct SetPagesHomepageWebRoutingInput {
+    channel_id: Uuid,
+    target_id: Option<Uuid>,
+    expected_revision: i32,
+    locale: String,
+    segment: Option<String>,
+    hide_locale_prefix: Option<bool>,
+}
+
 #[derive(Default)]
 pub struct HomepageAssignmentsQuery;
 
@@ -91,6 +121,13 @@ impl HomepageAssignmentsQuery {
         }).collect())
     }
 
+    async fn pages_homepage_web_routing(
+        &self, ctx: &Context<'_>, channel_id: Uuid, target_id: Option<Uuid>,
+    ) -> Result<HomepageWebWorkspace> {
+        let scope = web_workspace_scope(ctx, channel_id, target_id).await?;
+        Ok(web_workspace(channel_id, target_id, scope))
+    }
+
     async fn pages_homepage_workspace(
         &self, ctx: &Context<'_>, channel_id: Uuid, target_id: Option<Uuid>,
     ) -> Result<HomepageWorkspace> {
@@ -113,6 +150,32 @@ pub struct HomepageAssignmentsMutation;
 
 #[Object]
 impl HomepageAssignmentsMutation {
+    async fn set_pages_homepage_web_routing(
+        &self,
+        ctx: &Context<'_>,
+        input: SetPagesHomepageWebRoutingInput,
+    ) -> Result<HomepageWebWorkspace> {
+        let mut scope = web_workspace_scope(ctx, input.channel_id, input.target_id).await?;
+        if !scope.can_edit_routing {
+            return Err(<FieldError as GraphQLError>::permission_denied(
+                "Web routing changes also require Channel settings authority",
+            ));
+        }
+        let (tenant_id, db) = authorize(ctx).await?;
+        scope.profile = ChannelService::new(db.clone()).set_homepage_web_routing(
+            tenant_id, input.channel_id, HomepageWebEdit {
+                target_id: input.target_id,
+                expected_revision: input.expected_revision,
+                locale: input.locale,
+                segment: input.segment,
+                hide_locale_prefix: input.hide_locale_prefix,
+                edit_shop_segment: scope.can_edit_shop_urls,
+                site_locales: scope.locales.clone(),
+            },
+        ).await.map_err(channel_error)?;
+        Ok(web_workspace(input.channel_id, input.target_id, scope))
+    }
+
     async fn set_pages_homepage_assignment(
         &self,
         ctx: &Context<'_>,
@@ -157,6 +220,79 @@ impl HomepageAssignmentsMutation {
             },
         ).await.map_err(channel_error)?;
         Ok(workspace(input.channel_id, input.target_id, locales, sections, profile))
+    }
+}
+
+struct WebWorkspaceScope {
+    profile: ChannelHomepages,
+    locales: Vec<String>,
+    global_hide_locale_prefix: bool,
+    can_edit_routing: bool,
+    can_edit_shop_urls: bool,
+}
+
+async fn web_workspace_scope(
+    ctx: &Context<'_>, channel_id: Uuid, target_id: Option<Uuid>,
+) -> Result<WebWorkspaceScope> {
+    let (tenant_id, db) = authorize(ctx).await?;
+    let service = ChannelService::new(db.clone());
+    let channel = service.get_channel_for_tenant(tenant_id, channel_id).await.map_err(channel_error)?;
+    let targets = service.homepage_targets(tenant_id, &[channel_id]).await.map_err(channel_error)?;
+    if !channel.is_active || !targets.iter().any(|target| {
+        target_id.is_none_or(|id| id == target.id)
+            && ChannelTargetType::parse(&target.target_type) == Some(ChannelTargetType::WebDomain)
+    }) {
+        return Err(<FieldError as GraphQLError>::not_found("Active Web routing target not found"));
+    }
+    let auth = ctx.data::<AuthContext>()?;
+    let can_edit_routing = has_any_effective_permission(
+        &auth.permissions, &[Permission::SETTINGS_MANAGE, Permission::MODULES_MANAGE],
+    );
+    let mut shop_enabled = require_modules_enabled(ctx, &["commerce", "product"]).await.is_ok();
+    if shop_enabled {
+        for module in ["commerce", "product"] {
+            shop_enabled &= service.is_module_enabled_for_tenant(tenant_id, channel_id, module)
+                .await.map_err(channel_error)?;
+        }
+    }
+    let global_hide_locale_prefix = TenantService::new(db.clone())
+        .find_tenant_module(tenant_id, "channel")
+        .await
+        .map_err(|_| <FieldError as GraphQLError>::internal_error("Channel URL defaults are unavailable"))?
+        .filter(|record| record.enabled != Some(false))
+        .is_some_and(|record| rustok_api::request::hide_storefront_locale_prefix(&record.settings));
+    Ok(WebWorkspaceScope {
+        profile: ChannelHomepages::from_channel_settings(&channel.settings).map_err(channel_error)?,
+        locales: enabled_locales(db, tenant_id).await?,
+        global_hide_locale_prefix,
+        can_edit_routing,
+        can_edit_shop_urls: can_edit_routing && shop_enabled,
+    })
+}
+
+fn web_workspace(
+    channel_id: Uuid, target_id: Option<Uuid>, scope: WebWorkspaceScope,
+) -> HomepageWebWorkspace {
+    let explicit = scope.profile.explicit_web_routing(target_id);
+    let inherited = target_id.map(|_| &scope.profile.web);
+    let routes = scope.locales.iter().map(|locale| {
+        let segment = explicit.and_then(|routing| routing.shop_segments.get(locale)).cloned();
+        let inherited_segment = inherited
+            .and_then(|routing| routing.shop_segments.get(locale))
+            .and_then(|segment| normalize_shop_segment(segment, &scope.locales))
+            .unwrap_or_else(|| DEFAULT_SHOP_SEGMENT.to_owned());
+        HomepageWebRoute { locale: locale.clone(), segment, inherited_segment }
+    }).collect();
+    HomepageWebWorkspace {
+        channel_id,
+        target_id,
+        revision: scope.profile.revision,
+        can_edit_routing: scope.can_edit_routing,
+        can_edit_shop_urls: scope.can_edit_shop_urls,
+        hide_locale_prefix: explicit.and_then(|routing| routing.hide_locale_prefix),
+        inherited_hide_locale_prefix: inherited.and_then(|routing| routing.hide_locale_prefix)
+            .unwrap_or(scope.global_hide_locale_prefix),
+        routes,
     }
 }
 

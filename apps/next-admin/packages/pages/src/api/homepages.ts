@@ -68,7 +68,7 @@ export async function getHomepageChannels(opts: GqlOpts) {
   return result.pagesHomepageChannels;
 }
 
-function scopedWorkspace(workspace: HomepageWorkspace, scope: HomepageScope) {
+function scopedWorkspace<T extends HomepageScope>(workspace: T, scope: HomepageScope) {
   if (!workspace || workspace.channelId !== scope.channelId || workspace.targetId !== scope.targetId) {
     throw new Error('Pages returned an unexpected homepage scope.');
   }
@@ -93,4 +93,45 @@ export async function setHomepageAssignment(input: HomepageWrite, opts: GqlOpts)
     { input }, undefined, opts.tenantSlug, access(opts)
   );
   return scopedWorkspace(result.setPagesHomepageAssignment, input);
+}
+
+export interface HomepageWebRouting extends HomepageScope {
+  revision: number;
+  canEditRouting: boolean;
+  canEditShopUrls: boolean;
+  hideLocalePrefix: boolean | null;
+  inheritedHideLocalePrefix: boolean;
+  routes: { locale: string; segment: string | null; inheritedSegment: string }[];
+}
+
+interface HomepageWebRoutingWrite extends HomepageScope {
+  expectedRevision: number;
+  locale: string;
+  segment: string | null;
+  hideLocalePrefix: boolean | null;
+}
+
+const WEB_ROUTING = `
+  channelId targetId revision canEditRouting canEditShopUrls hideLocalePrefix inheritedHideLocalePrefix
+  routes { locale segment inheritedSegment }
+`;
+
+export async function getHomepageWebRouting(scope: HomepageScope, opts: GqlOpts) {
+  const result = await graphqlRequest<HomepageScope, { pagesHomepageWebRouting: HomepageWebRouting }>(
+    `query PagesHomepageWebRouting($channelId: UUID!, $targetId: UUID) {
+      pagesHomepageWebRouting(channelId: $channelId, targetId: $targetId) { ${WEB_ROUTING} }
+    }`,
+    scope, undefined, opts.tenantSlug, access(opts)
+  );
+  return scopedWorkspace(result.pagesHomepageWebRouting, scope);
+}
+
+export async function setHomepageWebRouting(input: HomepageWebRoutingWrite, opts: GqlOpts) {
+  const result = await graphqlRequest<{ input: HomepageWebRoutingWrite }, { setPagesHomepageWebRouting: HomepageWebRouting }>(
+    `mutation SetPagesHomepageWebRouting($input: SetPagesHomepageWebRoutingInput!) {
+      setPagesHomepageWebRouting(input: $input) { ${WEB_ROUTING} }
+    }`,
+    { input }, undefined, opts.tenantSlug, access(opts)
+  );
+  return scopedWorkspace(result.setPagesHomepageWebRouting, input);
 }

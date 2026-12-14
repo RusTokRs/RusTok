@@ -85,3 +85,11 @@ section. Removing a channel default removes that assignment. Saves use the
 observed workspace revision; reload before repeating an uncertain save. Web
 URL settings stay separate, and an assignment alone does not enable rendering
 on a non-Web storefront.
+
+**Web URLs** is shown only for Web targets and channel defaults that have a
+Web target. It sets an optional Shop segment per enabled language and a
+scope-wide optional language-prefix policy. A blank segment or **Inherit**
+clears that override; **Show the language prefix** is an explicit override.
+The default `/shop` address remains a compatibility redirect when a custom
+Shop address is active. The Web controls share the channel revision with
+homepage assignments: after either save the other panel reloads its revision.

@@ -21,6 +21,7 @@ mod contribution_browser_intent;
 mod contributions;
 mod core;
 mod homepage_admin;
+mod homepage_web_routing;
 mod i18n;
 #[cfg(feature = "inline-edit-launch")]
 mod inline_edit_launch;

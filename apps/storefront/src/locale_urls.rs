@@ -129,13 +129,25 @@ pub(crate) async fn apply(
     let Some(tenant) = tenant.filter(|tenant| tenant.is_active && !tenant.id.is_nil()) else {
         return next.run(request).await;
     };
-    let mode = rustok_tenant::TenantService::new(runtime.db_clone())
+    let global_mode = rustok_tenant::TenantService::new(runtime.db_clone())
         .find_tenant_module(tenant.id, "channel")
         .await
         .ok()
         .flatten()
         .filter(|record| record.enabled != Some(false))
         .is_some_and(|record| rustok_api::request::hide_storefront_locale_prefix(&record.settings));
+    let mode = if let Some(channel) = request.extensions()
+        .get::<rustok_api::ChannelContextExtension>().map(|extension| extension.0.clone())
+    {
+        match rustok_channel::ChannelService::new(runtime.db_clone())
+            .storefront_homepage_web_routing(tenant.id, &channel).await
+        {
+            Ok(routing) => routing.hide_locale_prefix.unwrap_or(global_mode),
+            Err(_) => false,
+        }
+    } else {
+        global_mode
+    };
     if !mode {
         return next.run(request).await;
     }

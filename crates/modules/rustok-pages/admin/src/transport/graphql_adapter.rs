@@ -570,6 +570,44 @@ pub(crate) async fn save_homepage_assignment(
     Ok(response.set_pages_homepage_assignment)
 }
 
+const HOMEPAGE_WEB_ROUTING_QUERY: &str = "query PagesHomepageWebRouting($channelId: UUID!, $targetId: UUID) { pagesHomepageWebRouting(channelId: $channelId, targetId: $targetId) { channelId targetId revision canEditRouting canEditShopUrls hideLocalePrefix inheritedHideLocalePrefix routes { locale segment inheritedSegment } } }";
+const HOMEPAGE_WEB_ROUTING_MUTATION: &str = "mutation SetPagesHomepageWebRouting($input: SetPagesHomepageWebRoutingInput!) { setPagesHomepageWebRouting(input: $input) { channelId targetId revision canEditRouting canEditShopUrls hideLocalePrefix inheritedHideLocalePrefix routes { locale segment inheritedSegment } } }";
+
+pub(crate) async fn fetch_homepage_web_routing(
+    token: Option<String>,
+    tenant_slug: String,
+    channel_id: uuid::Uuid,
+    target_id: Option<uuid::Uuid>,
+) -> Result<crate::model::HomepageWebRouting, ApiError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Response { pages_homepage_web_routing: crate::model::HomepageWebRouting }
+    let response: Response = request(
+        HOMEPAGE_WEB_ROUTING_QUERY,
+        serde_json::json!({ "channelId": channel_id, "targetId": target_id }),
+        token,
+        Some(tenant_slug),
+    ).await?;
+    Ok(response.pages_homepage_web_routing)
+}
+
+pub(crate) async fn save_homepage_web_routing(
+    token: Option<String>,
+    tenant_slug: String,
+    input: crate::model::HomepageWebRoutingInput,
+) -> Result<crate::model::HomepageWebRouting, ApiError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Response { set_pages_homepage_web_routing: crate::model::HomepageWebRouting }
+    let response: Response = request(
+        HOMEPAGE_WEB_ROUTING_MUTATION,
+        serde_json::json!({ "input": input }),
+        token,
+        Some(tenant_slug),
+    ).await?;
+    Ok(response.set_pages_homepage_web_routing)
+}
+
 pub(crate) async fn starter_editor_document(
     token: Option<String>,
     tenant_slug: Option<String>,

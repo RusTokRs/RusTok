@@ -14,16 +14,16 @@ use crate::{
 const CHANNEL_DEFAULT: &str = "channel-default";
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-struct Session {
-    tenant: String,
+pub(super) struct Session {
+    pub(super) tenant: String,
     generation: u64,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-struct Scope {
-    session: Session,
-    channel: Uuid,
-    target: Option<Uuid>,
+pub(super) struct Scope {
+    pub(super) session: Session,
+    pub(super) channel: Uuid,
+    pub(super) target: Option<Uuid>,
 }
 
 fn section_label(locale: &str, key: &str) -> Option<String> {
@@ -66,6 +66,7 @@ pub(crate) fn HomepageAdmin(locale: String) -> impl IntoView {
     let (target, set_target) = signal(CHANNEL_DEFAULT.to_string());
     let busy = RwSignal::new(false);
     let refresh = RwSignal::new(0_u64);
+    let routing_refresh = RwSignal::new(0_u64);
     let acknowledged = RwSignal::new(None::<(Scope, HomepageWorkspace)>);
     let channels = Resource::new(
         move || (session.get(), token.get()),
@@ -280,9 +281,11 @@ pub(crate) fn HomepageAdmin(locale: String) -> impl IntoView {
                                     last_edited.set(Some((expected.clone(), requested_locale, requested_section)));
                                     acknowledged.set(Some((expected.clone(), snapshot)));
                                     warning.set(Some((expected, true)));
+                                    routing_refresh.update(|epoch| *epoch = epoch.wrapping_add(1));
                                 }
                                 _ => {
                                     reconcile.set(Some((expected.clone(), refresh.get_untracked().wrapping_add(1))));
+                                    routing_refresh.update(|epoch| *epoch = epoch.wrapping_add(1));
                                     warning.set(Some((expected, false)));
                                 }
                             }
@@ -299,6 +302,20 @@ pub(crate) fn HomepageAdmin(locale: String) -> impl IntoView {
                     }.into_any()
                 }}
             </Suspense>
+            {move || {
+                let selected = scope.get()?;
+                let channel = selected_channel.get()?;
+                let is_web = match selected.target {
+                    Some(id) => channel.targets.iter().any(|target| target.id == id && target.is_web),
+                    None => channel.targets.iter().any(|target| target.is_web),
+                };
+                is_web.then(|| view! {
+                    <crate::homepage_web_routing::HomepageWebRoutingAdmin
+                        scope=selected current_scope=scope locale=labels.get_value()
+                        token busy refresh=routing_refresh on_revision_changed=Callback::new(move |()| reload())
+                    />
+                })
+            }}
             {move || warning.get().filter(|(owner, _)| scope.get().as_ref() == Some(owner)).map(|(_, saved)| {
                 if saved {
                     view! { <p role="status">{text("pages-homepages-saved", "Assignment saved.")}</p> }.into_any()

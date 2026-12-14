@@ -126,7 +126,7 @@ fn product_schema_read_port(
 
 #[Object]
 impl CommerceQuery {
-    /// Exact shop address for each enabled site language, using trusted tenant settings.
+    /// Exact Shop address for each enabled site language, from the admitted Web routing profile.
     async fn storefront_shop_routes(
         &self,
         ctx: &Context<'_>,
@@ -146,7 +146,14 @@ impl CommerceQuery {
         }
         let policy = ctx.data::<rustok_api::SiteLocaleAdmission>()?;
         let locales: Vec<_> = policy.enabled_locales().map(str::to_owned).collect();
-        read_shop_routes(db, tenant.id, &locales).await.map_err(|_| {
+        let selected = ctx.data_opt::<rustok_api::ChannelContext>().filter(|channel| {
+            Some(channel.id) == request.channel_id
+                && Some(channel.slug.as_str()) == request.channel_slug.as_deref()
+        });
+        if request.channel_id.is_some() && selected.is_none() {
+            return Err(<FieldError as GraphQLError>::permission_denied("Shop channel is unavailable"));
+        }
+        read_shop_routes(db, tenant.id, &locales, selected).await.map_err(|_| {
             <FieldError as GraphQLError>::internal_error("Shop addresses are unavailable")
         })
     }

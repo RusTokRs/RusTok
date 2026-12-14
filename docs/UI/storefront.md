@@ -43,8 +43,9 @@ All implementations must maintain a unified backend, routing, locale, and module
 ## Canonical Routing and Locale
 
 - Canonical URL policy and alias storage live in the backend/domain layer, not in the storefront host.
-- Commerce owns the Shop landing's locale-to-segment mapping through
-  `storefront_shop_urls` and the public `storefrontShopRoutes` projection. The
+- Channels owns the Shop landing's locale-to-segment configuration for each
+  Web target and its channel defaults. Commerce's public
+  `storefrontShopRoutes` projection uses those settings for the resolved channel. The
   host matches only an exact admitted locale and owner-issued segment, or the
   built-in `shop` entry as a temporary redirect to the current mapping. This
   does not install a wildcard page or change catalog, checkout or site-home URLs.
@@ -58,8 +59,9 @@ All implementations must maintain a unified backend, routing, locale, and module
 
 ### Optional short storefront URLs
 
-The site's Modules → Channels settings may set `hide_storefront_locale_prefix`
-to turn on shopper-facing short addresses. With the setting off, existing
+The site's Modules → Channels setting `hide_storefront_locale_prefix` supplies
+the fallback. In Pages → Homepages → Web URLs, each Web target may inherit or
+override the channel's own choice to turn on shopper-facing short addresses. With the setting off, existing
 prefixed routing remains unchanged. The storefront can keep a visitor's chosen
 language in its own first-party preference cookie, separate from admin language.
 This does not alter product, page, Shop or Forum route identities.

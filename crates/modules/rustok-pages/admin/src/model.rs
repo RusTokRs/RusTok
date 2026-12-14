@@ -490,3 +490,36 @@ pub(crate) struct HomepageAssignmentInput {
     pub section: String,
     pub page_id: Option<uuid::Uuid>,
 }
+
+
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct HomepageWebRouting {
+    pub channel_id: uuid::Uuid,
+    pub target_id: Option<uuid::Uuid>,
+    pub revision: i32,
+    pub can_edit_routing: bool,
+    pub can_edit_shop_urls: bool,
+    pub hide_locale_prefix: Option<bool>,
+    pub inherited_hide_locale_prefix: bool,
+    pub routes: Vec<HomepageWebRoute>,
+}
+
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct HomepageWebRoute {
+    pub locale: String,
+    pub segment: Option<String>,
+    pub inherited_segment: String,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct HomepageWebRoutingInput {
+    pub channel_id: uuid::Uuid,
+    pub target_id: Option<uuid::Uuid>,
+    pub expected_revision: i32,
+    pub locale: String,
+    pub segment: Option<String>,
+    pub hide_locale_prefix: Option<bool>,
+}

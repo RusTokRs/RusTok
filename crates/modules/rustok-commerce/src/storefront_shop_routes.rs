@@ -10,46 +10,19 @@
 
 use std::collections::HashSet;
 
-use rustok_api::{RequestContext, TenantLocale};
+use rustok_api::{ChannelContext, RequestContext, TenantLocale};
 use rustok_channel::{ChannelError, ChannelService};
-use rustok_core::tenant_validation::TenantIdentifierValidator;
+pub use rustok_channel::homepage_web_routing::{DEFAULT_SHOP_SEGMENT, LEGACY_SHOP_URLS_SETTING as SHOP_URLS_SETTING};
+use rustok_channel::homepage_web_routing::{MAX_ROUTE_LOCALES, normalize_shop_segment};
 use rustok_tenant::{TenantError, TenantService};
 use sea_orm::DatabaseConnection;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-pub const DEFAULT_SHOP_SEGMENT: &str = "shop";
-pub const SHOP_URLS_SETTING: &str = "storefront_shop_urls";
-const MAX_ROUTE_LOCALES: usize = 128;
-
-// Public first segments owned by the web shells or another section. Keep this
-// union limited to root route families; nested Page slugs remain Pages-owned.
-const RESERVED_SEGMENTS: &[&str] = &[
-    "account", "admin", "api", "assets", "blog", "brands", "cart", "checkout",
-    "forum", "forms", "graphql", "messages", "modules", "notifications", "orders",
-    "pages", "pricing", "products", "profiles", "richtext", "search",
-];
-
 #[derive(Debug, Clone, PartialEq, Eq, async_graphql::SimpleObject)]
 pub struct ShopLocaleRoute {
     pub locale: String,
     pub segment: String,
-}
-
-fn normalize_segment(value: &str, site_locales: &[String]) -> Option<String> {
-    let trimmed = value.trim();
-    let candidate = trimmed.strip_prefix('/').unwrap_or(trimmed);
-    let segment = TenantIdentifierValidator::validate_slug(candidate).ok()?;
-    // No trimming a second time after removing the leading slash.
-    if !candidate.eq_ignore_ascii_case(&segment)
-        || segment.ends_with('-')
-        || segment.contains("--")
-        || RESERVED_SEGMENTS.contains(&segment.as_str())
-        || site_locales.iter().any(|locale| locale.eq_ignore_ascii_case(&segment))
-    {
-        return None;
-    }
-    Some(segment)
 }
 
 /// Validate and canonicalize the operator input. A blank value removes its override;
@@ -79,7 +52,7 @@ pub fn normalize_shop_url_settings(
         if value.trim().is_empty() {
             continue;
         }
-        let segment = normalize_segment(value, site_locales).ok_or_else(|| {
+        let segment = normalize_shop_segment(value, site_locales).ok_or_else(|| {
             format!("Shop URL for {locale} must be one available path segment, for example /shopper")
         })?;
         if segment != DEFAULT_SHOP_SEGMENT {
@@ -102,19 +75,33 @@ fn project_shop_routes(settings: &Value, locales: &[String]) -> Vec<ShopLocaleRo
                 .get(SHOP_URLS_SETTING)
                 .and_then(|settings| settings.get(locale.as_str()))
                 .and_then(Value::as_str)
-                .and_then(|value| normalize_segment(value, locales))
+                .and_then(|value| normalize_shop_segment(value, locales))
                 .unwrap_or_else(|| DEFAULT_SHOP_SEGMENT.to_owned());
             ShopLocaleRoute { locale, segment }
         })
         .collect()
 }
 
-/// Load tenant-owned route settings after the host admits this shop and its locale set.
+/// Resolve the admitted Web target over its own channel defaults.
 pub async fn read_shop_routes(
     db: &DatabaseConnection,
     tenant_id: Uuid,
     locales: &[String],
+    selected: Option<&ChannelContext>,
 ) -> Result<Vec<ShopLocaleRoute>, TenantError> {
+    let channels = ChannelService::new(db.clone());
+    if let Some(selected) = selected {
+        let routing = channels.storefront_homepage_web_routing(tenant_id, selected).await
+            .map_err(|_| TenantError::Validation("Channel Shop addresses are unavailable".into()))?;
+        let settings = serde_json::json!({ (SHOP_URLS_SETTING): routing.shop_segments });
+        return Ok(project_shop_routes(&settings, locales));
+    }
+    let (_, configured_channels) = channels.list_channels(tenant_id, 1, 1).await
+        .map_err(|_| TenantError::Validation("Shop channel is unavailable".into()))?;
+    if configured_channels != 0 {
+        return Ok(project_shop_routes(&Value::Null, locales));
+    }
+    // Compatibility for old installations with no Channel records at all.
     let module = TenantService::new(db.clone())
         .find_tenant_module(tenant_id, "commerce")
         .await?;

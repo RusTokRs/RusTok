@@ -72,7 +72,7 @@ impl Tenant {
                     "Site language selection is temporarily unavailable",
                 )
             })?;
-        let hide_locale_prefix = match TenantService::new(db.clone())
+        let global_hide_locale_prefix = match TenantService::new(db.clone())
             .find_tenant_module(self.id, "channel")
             .await
         {
@@ -85,6 +85,19 @@ impl Tenant {
                 tracing::warn!("Site URL policy unavailable; keeping language prefixes");
                 false
             }
+        };
+        let hide_locale_prefix = if let Some(channel) = ctx.data_opt::<rustok_api::ChannelContext>() {
+            match rustok_channel::ChannelService::new(db.clone())
+                .storefront_homepage_web_routing(self.id, channel).await
+            {
+                Ok(routing) => routing.hide_locale_prefix.unwrap_or(global_hide_locale_prefix),
+                Err(_) => {
+                    tracing::warn!("Channel URL policy unavailable; keeping language prefixes");
+                    false
+                }
+            }
+        } else {
+            global_hide_locale_prefix
         };
         Ok(SiteLanguageSelection {
             default_locale: policy.default_locale.into_inner(),

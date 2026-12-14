@@ -351,3 +351,11 @@ inherits only its own channel’s default. The current source is shown before an
 edit. Save accepts a published Pages UUID, binds the update to the observed
 revision and reloads before a retry when the result is unconfirmed. Unsupported
 targets appear as unavailable and do not get an editor or public URL.
+
+The **Web URLs** panel is available only on an actual Web target or channel
+defaults with at least one Web target. It shows persisted effective and inherited
+paths. Editing requires the backend routing permission; the Shop locale segment
+also requires the Shop capability. The prefix policy has three explicit choices:
+inherit, show, and hide. Blank Shop fields inherit for the selected locale only.
+URL and homepage assignments share the channel revision; either save refreshes
+the other view. No URL inputs appear on unsupported delivery targets.

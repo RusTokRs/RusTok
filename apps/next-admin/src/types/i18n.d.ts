@@ -1530,6 +1530,36 @@ export type AppMessageKey =
   | 'pages.homepages.unsupported'
   | 'pages-homepages-webHint'
   | 'pages.homepages.webHint'
+  | 'pages-homepages-webRouting-effective'
+  | 'pages.homepages.webRouting.effective'
+  | 'pages-homepages-webRouting-hide'
+  | 'pages.homepages.webRouting.hide'
+  | 'pages-homepages-webRouting-inherit'
+  | 'pages.homepages.webRouting.inherit'
+  | 'pages-homepages-webRouting-inherited'
+  | 'pages.homepages.webRouting.inherited'
+  | 'pages-homepages-webRouting-invalidSegment'
+  | 'pages.homepages.webRouting.invalidSegment'
+  | 'pages-homepages-webRouting-prefix'
+  | 'pages.homepages.webRouting.prefix'
+  | 'pages-homepages-webRouting-prefixHelp'
+  | 'pages.homepages.webRouting.prefixHelp'
+  | 'pages-homepages-webRouting-readOnly'
+  | 'pages.homepages.webRouting.readOnly'
+  | 'pages-homepages-webRouting-save'
+  | 'pages.homepages.webRouting.save'
+  | 'pages-homepages-webRouting-shopCompatibility'
+  | 'pages.homepages.webRouting.shopCompatibility'
+  | 'pages-homepages-webRouting-shopHelp'
+  | 'pages.homepages.webRouting.shopHelp'
+  | 'pages-homepages-webRouting-shopSegment'
+  | 'pages.homepages.webRouting.shopSegment'
+  | 'pages-homepages-webRouting-shopUnavailable'
+  | 'pages.homepages.webRouting.shopUnavailable'
+  | 'pages-homepages-webRouting-show'
+  | 'pages.homepages.webRouting.show'
+  | 'pages-homepages-webRouting-title'
+  | 'pages.homepages.webRouting.title'
   | 'pages-layout-changeAssignment'
   | 'pages.layout.changeAssignment'
   | 'pages-layout-contextAfterCreate'
@@ -5128,6 +5158,36 @@ export interface AppMessageArgs {
   'pages.homepages.unsupported'?: Record<string, never>;
   'pages-homepages-webHint'?: Record<string, never>;
   'pages.homepages.webHint'?: Record<string, never>;
+  'pages-homepages-webRouting-effective'?: Record<string, never>;
+  'pages.homepages.webRouting.effective'?: Record<string, never>;
+  'pages-homepages-webRouting-hide'?: Record<string, never>;
+  'pages.homepages.webRouting.hide'?: Record<string, never>;
+  'pages-homepages-webRouting-inherit'?: Record<string, never>;
+  'pages.homepages.webRouting.inherit'?: Record<string, never>;
+  'pages-homepages-webRouting-inherited'?: Record<string, never>;
+  'pages.homepages.webRouting.inherited'?: Record<string, never>;
+  'pages-homepages-webRouting-invalidSegment'?: Record<string, never>;
+  'pages.homepages.webRouting.invalidSegment'?: Record<string, never>;
+  'pages-homepages-webRouting-prefix'?: Record<string, never>;
+  'pages.homepages.webRouting.prefix'?: Record<string, never>;
+  'pages-homepages-webRouting-prefixHelp'?: Record<string, never>;
+  'pages.homepages.webRouting.prefixHelp'?: Record<string, never>;
+  'pages-homepages-webRouting-readOnly'?: Record<string, never>;
+  'pages.homepages.webRouting.readOnly'?: Record<string, never>;
+  'pages-homepages-webRouting-save'?: Record<string, never>;
+  'pages.homepages.webRouting.save'?: Record<string, never>;
+  'pages-homepages-webRouting-shopCompatibility'?: Record<string, never>;
+  'pages.homepages.webRouting.shopCompatibility'?: Record<string, never>;
+  'pages-homepages-webRouting-shopHelp'?: Record<string, never>;
+  'pages.homepages.webRouting.shopHelp'?: Record<string, never>;
+  'pages-homepages-webRouting-shopSegment'?: Record<string, never>;
+  'pages.homepages.webRouting.shopSegment'?: Record<string, never>;
+  'pages-homepages-webRouting-shopUnavailable'?: Record<string, never>;
+  'pages.homepages.webRouting.shopUnavailable'?: Record<string, never>;
+  'pages-homepages-webRouting-show'?: Record<string, never>;
+  'pages.homepages.webRouting.show'?: Record<string, never>;
+  'pages-homepages-webRouting-title'?: Record<string, never>;
+  'pages.homepages.webRouting.title'?: Record<string, never>;
   'pages-layout-changeAssignment'?: Record<string, never>;
   'pages.layout.changeAssignment'?: Record<string, never>;
   'pages-layout-contextAfterCreate'?: Record<string, never>;
@@ -8727,6 +8787,36 @@ export interface AppMessages {
   'pages.homepages.unsupported': Record<string, never>;
   'pages-homepages-webHint': Record<string, never>;
   'pages.homepages.webHint': Record<string, never>;
+  'pages-homepages-webRouting-effective': Record<string, never>;
+  'pages.homepages.webRouting.effective': Record<string, never>;
+  'pages-homepages-webRouting-hide': Record<string, never>;
+  'pages.homepages.webRouting.hide': Record<string, never>;
+  'pages-homepages-webRouting-inherit': Record<string, never>;
+  'pages.homepages.webRouting.inherit': Record<string, never>;
+  'pages-homepages-webRouting-inherited': Record<string, never>;
+  'pages.homepages.webRouting.inherited': Record<string, never>;
+  'pages-homepages-webRouting-invalidSegment': Record<string, never>;
+  'pages.homepages.webRouting.invalidSegment': Record<string, never>;
+  'pages-homepages-webRouting-prefix': Record<string, never>;
+  'pages.homepages.webRouting.prefix': Record<string, never>;
+  'pages-homepages-webRouting-prefixHelp': Record<string, never>;
+  'pages.homepages.webRouting.prefixHelp': Record<string, never>;
+  'pages-homepages-webRouting-readOnly': Record<string, never>;
+  'pages.homepages.webRouting.readOnly': Record<string, never>;
+  'pages-homepages-webRouting-save': Record<string, never>;
+  'pages.homepages.webRouting.save': Record<string, never>;
+  'pages-homepages-webRouting-shopCompatibility': Record<string, never>;
+  'pages.homepages.webRouting.shopCompatibility': Record<string, never>;
+  'pages-homepages-webRouting-shopHelp': Record<string, never>;
+  'pages.homepages.webRouting.shopHelp': Record<string, never>;
+  'pages-homepages-webRouting-shopSegment': Record<string, never>;
+  'pages.homepages.webRouting.shopSegment': Record<string, never>;
+  'pages-homepages-webRouting-shopUnavailable': Record<string, never>;
+  'pages.homepages.webRouting.shopUnavailable': Record<string, never>;
+  'pages-homepages-webRouting-show': Record<string, never>;
+  'pages.homepages.webRouting.show': Record<string, never>;
+  'pages-homepages-webRouting-title': Record<string, never>;
+  'pages.homepages.webRouting.title': Record<string, never>;
   'pages-layout-changeAssignment': Record<string, never>;
   'pages.layout.changeAssignment': Record<string, never>;
   'pages-layout-contextAfterCreate': Record<string, never>;
