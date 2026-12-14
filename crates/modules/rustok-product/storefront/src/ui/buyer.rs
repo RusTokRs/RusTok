@@ -1,6 +1,6 @@
 //! Framework bindings only: Product owns selection/quotes, Cart owns its buyer lifecycle.
 
-use crate::core::buyer::{self, BuyerInput, BuyerQuoteCycle, ProductBuyerSnapshot};
+use crate::core::buyer::{self, BuyerInput, BuyerQuoteCycle, ProductBuyerSnapshot, QuantityStep};
 use leptos::prelude::*;
 use rustok_ui::{BadgeVariant, ButtonVariant, SelectOption, Size};
 use rustok_ui_leptos::{Alert, Badge, Button, Input, Label, Select};
@@ -240,7 +240,31 @@ pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl In
         }
     });
     let locked = Signal::derive(move || !interactive.get() || cart.busy.try_get().unwrap_or(true));
-    let (quantity, set_quantity) = signal(input.get_untracked().quantity_text);
+    let quantity = Signal::derive(move || input.with(|input| input.quantity_text.clone()));
+    let decrease_disabled = Signal::derive(move || {
+        locked.get() || input.with(|input| buyer::step_quantity(&input.quantity_text, QuantityStep::Decrease).is_none())
+    });
+    let increase_disabled = Signal::derive(move || {
+        locked.get() || input.with(|input| buyer::step_quantity(&input.quantity_text, QuantityStep::Increase).is_none())
+    });
+    let step_quantity = Callback::new(move |step: QuantityStep| {
+        if locked.get_untracked() {
+            return;
+        }
+        let current = input.get_untracked();
+        if let Some(next) = buyer::step_quantity(&current.quantity_text, step) {
+            change_input(input, generation, buyer::change_quantity(&current, next.to_string()));
+        }
+    });
+    let edit_quantity = Callback::new(move |text: String| {
+        if locked.get_untracked() {
+            return;
+        }
+        let current = input.get_untracked();
+        if current.quantity_text != text {
+            change_input(input, generation, buyer::change_quantity(&current, text));
+        }
+    });
     let (currency, set_currency) = signal(
         input
             .get_untracked()
@@ -250,9 +274,6 @@ pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl In
     );
     Effect::new(move |_| {
         let current = input.get();
-        if quantity.get_untracked() != current.quantity_text {
-            set_quantity.set(current.quantity_text);
-        }
         let current = current.request.currency_code.unwrap_or_default();
         if currency.get_untracked() != current {
             set_currency.set(current);
@@ -343,12 +364,32 @@ pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl In
                     <Label r#for="product-buyer-currency">{labels.get_value().currency}</Label>
                     <Select id="product-buyer-currency" options=currency_options value=currency set_value=set_currency disabled=locked />
                 </div>
-                <div class="space-y-2" on:input=move |event| {
-                    change_input(input, generation, buyer::change_quantity(&input.get_untracked(), event_target_value(&event)));
-                }>
+                <div class="min-w-0 space-y-2">
                     <Label r#for="product-buyer-quantity">{labels.get_value().quantity}</Label>
-                    <Input id="product-buyer-quantity" input_mode="numeric" described_by="product-buyer-status" value=quantity set_value=set_quantity
-                        invalid=Signal::derive(move || !view_model.get().quantity_valid) disabled=locked />
+                    <div class="grid max-w-52 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-1">
+                        <Button
+                            variant=ButtonVariant::Outline
+                            class="size-11! shrink-0 p-0! text-lg"
+                            aria_label=labels.get_value().decrease_quantity
+                            attr:aria-controls="product-buyer-quantity"
+                            disabled=decrease_disabled
+                            on_click=Box::new(move || step_quantity.run(QuantityStep::Decrease))
+                        ><span aria-hidden="true">"−"</span></Button>
+                        <Input
+                            id="product-buyer-quantity" input_mode="numeric" described_by="product-buyer-status"
+                            class="h-11! min-w-0 text-center tabular-nums"
+                            derived_value=quantity on_change=edit_quantity render_value=true
+                            invalid=Signal::derive(move || !view_model.get().quantity_valid) disabled=locked
+                        />
+                        <Button
+                            variant=ButtonVariant::Outline
+                            class="size-11! shrink-0 p-0! text-lg"
+                            aria_label=labels.get_value().increase_quantity
+                            attr:aria-controls="product-buyer-quantity"
+                            disabled=increase_disabled
+                            on_click=Box::new(move || step_quantity.run(QuantityStep::Increase))
+                        ><span aria-hidden="true">"+"</span></Button>
+                    </div>
                 </div>
             </div>
             <Suspense fallback=|| view! { <p aria-live="polite">"…"</p> }>

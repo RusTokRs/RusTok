@@ -64,6 +64,10 @@ wires Cart SSR and the optional buyer assets explicitly.
   backorderable demand and unavailable quantities without showing stock counts
   or promising delivery. Invalid quantity input is treated as one only for the
   badge; Cart still rechecks stock and validates the requested quantity.
+  The editable quantity field also has step buttons bounded to positive i32
+  values. An explicit increase from invalid input resets it to one; blocked
+  steps leave the current quantity and quote unchanged. Stock does not clamp
+  the shopper’s requested quantity.
   A SKU can point to an attachment in that product’s gallery. The
   initial SSR selection and later exact SKU changes select that photo (or the
   product cover when none is assigned); shoppers can then browse thumbnails

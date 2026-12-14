@@ -896,6 +896,10 @@ export type AppMessageKey =
   | 'Product.purchaseTitle'
   | 'Product-quantity'
   | 'Product.quantity'
+  | 'Product-quantityDecrease'
+  | 'Product.quantityDecrease'
+  | 'Product-quantityIncrease'
+  | 'Product.quantityIncrease'
   | 'Product-relatedProducts'
   | 'Product.relatedProducts'
   | 'Product-sameBrandProducts'
@@ -1934,6 +1938,10 @@ export interface AppMessageArgs {
   'Product.purchaseTitle'?: Record<string, never>;
   'Product-quantity'?: Record<string, never>;
   'Product.quantity'?: Record<string, never>;
+  'Product-quantityDecrease'?: Record<string, never>;
+  'Product.quantityDecrease'?: Record<string, never>;
+  'Product-quantityIncrease'?: Record<string, never>;
+  'Product.quantityIncrease'?: Record<string, never>;
   'Product-relatedProducts'?: Record<string, never>;
   'Product.relatedProducts'?: Record<string, never>;
   'Product-sameBrandProducts'?: Record<string, never>;
@@ -2973,6 +2981,10 @@ export interface AppMessages {
   'Product.purchaseTitle': Record<string, never>;
   'Product-quantity': Record<string, never>;
   'Product.quantity': Record<string, never>;
+  'Product-quantityDecrease': Record<string, never>;
+  'Product.quantityDecrease': Record<string, never>;
+  'Product-quantityIncrease': Record<string, never>;
+  'Product.quantityIncrease': Record<string, never>;
   'Product-relatedProducts': Record<string, never>;
   'Product.relatedProducts': Record<string, never>;
   'Product-sameBrandProducts': Record<string, never>;

@@ -31,6 +31,7 @@ const buyer = loadTypeScriptCore(
     "parseBuyerRoute",
     "buyerAxisViews",
     "buyerQuantity",
+    "buyerQuantityStep",
     "buyerSkuAvailability",
     "buyerHref",
     "buyerHistoryTarget",
@@ -165,6 +166,19 @@ test("variant swatches use one exact deliverable attachment shared by all compat
     assert.equal(choice(11).thumbnailUrl, null);
     assert.equal(choice(11).disabled, false);
     assert.equal(choice(11, { [id(20)]: id(21) }).thumbnailUrl, "/media/blue.jpg");
+  }
+});
+
+test("quantity steps honor request bounds and recover invalid manual input only via plus", () => {
+  const step = buyer.buyerQuantityStep;
+  assert.equal(step("1", -1), null);
+  assert.equal(step("1", 1), "2");
+  assert.equal(step(" 002 ", -1), "1");
+  assert.equal(step("2147483647", 1), null);
+  assert.equal(step("2147483647", -1), "2147483646");
+  for (const invalid of ["", "0", "1.5", "2147483648"]) {
+    assert.equal(step(invalid, -1), null);
+    assert.equal(step(invalid, 1), "1");
   }
 });
 

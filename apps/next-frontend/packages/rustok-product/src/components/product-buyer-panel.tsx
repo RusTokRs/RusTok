@@ -40,6 +40,7 @@ import {
   buyerHistoryTarget,
   buyerLiveSearch,
   buyerQuoteKey,
+  buyerQuantityStep,
   buyerSkuAvailability,
   buyerInputInScope,
   createBuyerInput,
@@ -149,6 +150,16 @@ function ProductBuyerInteraction({
         .quantity,
     [product, selection, quantityText, request],
   );
+  const decreaseQuantity = buyerQuantityStep(quantityText, -1);
+  const increaseQuantity = buyerQuantityStep(quantityText, 1);
+  function stepQuantity(direction: -1 | 1) {
+    if (cartState.isUpdating) return;
+    setInput((previous) => {
+      const current = buyerInputInScope(previous, scope, initialRoute);
+      const next = buyerQuantityStep(current.quantityText, direction);
+      return next === null ? previous : updateBuyerInput(current, { quantityText: next });
+    });
+  }
   const availability = buyerSkuAvailability(selectedVariant, quantity);
   const query = useMemo<StorefrontPricingQuery>(
     () => ({ ...request, quantity: quantity ?? undefined }),
@@ -634,20 +645,48 @@ function ProductBuyerInteraction({
           >
             {messages("quantity")}
           </Label>
-          <Input
-            id="product-buyer-quantity"
-            type="text"
-            inputMode="numeric"
-            value={quantityText}
-            disabled={cartState.isUpdating}
-            onChange={(event) =>
-              setInput(
-                updateBuyerInput(input, { quantityText: event.target.value }),
-              )
-            }
-            aria-invalid={view.quantity === null}
-            aria-describedby="product-buyer-status"
-          />
+          <div className="grid min-w-0 max-w-52 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-1">
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              className="size-11 text-lg"
+              aria-label={messages("quantityDecrease")}
+              aria-controls="product-buyer-quantity"
+              disabled={cartState.isUpdating || decreaseQuantity === null}
+              onClick={() => stepQuantity(-1)}
+            >
+              <span aria-hidden="true">−</span>
+            </Button>
+            <Input
+              id="product-buyer-quantity"
+              type="text"
+              inputMode="numeric"
+              value={quantityText}
+              disabled={cartState.isUpdating}
+              onChange={(event) => {
+                const quantityText = event.currentTarget.value;
+                setInput((previous) =>
+                  updateBuyerInput(buyerInputInScope(previous, scope, initialRoute), { quantityText }),
+                );
+              }}
+              aria-invalid={view.quantity === null}
+              aria-describedby="product-buyer-status"
+              className="h-11 text-center tabular-nums"
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              className="size-11 text-lg"
+              aria-label={messages("quantityIncrease")}
+              aria-controls="product-buyer-quantity"
+              disabled={cartState.isUpdating || increaseQuantity === null}
+              onClick={() => stepQuantity(1)}
+            >
+              <span aria-hidden="true">+</span>
+            </Button>
+          </div>
         </div>
       </div>
       <div aria-live="polite" aria-atomic="true" aria-busy={status === "pending"} className="space-y-2">

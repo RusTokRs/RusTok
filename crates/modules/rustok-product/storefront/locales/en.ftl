@@ -76,6 +76,8 @@ product-title = Published catalog from the product module
 
 # Sparse SKU buyer flow; displayed prices are observations, not reservations.
 product-buyer-quantity = Quantity
+product-buyer-decreaseQuantity = Decrease quantity
+product-buyer-increaseQuantity = Increase quantity
 product-buyer-currency = Currency
 product-buyer-notSelected = Not selected
 product-buyer-sku = SKU

@@ -33,6 +33,15 @@ physical stock. It does not disclose inventory counts, reserve inventory, or
 promise a delivery date. Cart still revalidates the selected quantity when
 adding a line.
 
+## Quantity controls
+
+The Product buyer accepts direct quantity entry or a one-unit step in either
+direction. Both use the same positive GraphQL Int bound and the same edit
+path as manual input, retiring an earlier quote without writing to Cart.
+Decrementing stops at one; incrementing an invalid input deliberately
+recovers to one. The stepper does not clamp to a stock snapshot: availability,
+backorder policy and Cart admission still decide what can be purchased.
+
 ## Product detail sections
 
 When both the localized description and the public specifications exist,

@@ -285,6 +285,14 @@ export function buyerQuantity(text: string): number | null {
   }
 }
 
+/** An invalid manual value may only recover via +. Blocked steps are not edits. */
+export function buyerQuantityStep(text: string, direction: -1 | 1): string | null {
+  const current = buyerQuantity(text);
+  if (current === null) return direction === 1 ? "1" : null;
+  const next = String(current + direction);
+  return buyerQuantity(next) === null ? null : next;
+}
+
 export function buyerHasStock(
   variant: StorefrontProductVariant | null,
   quantity: number | null,

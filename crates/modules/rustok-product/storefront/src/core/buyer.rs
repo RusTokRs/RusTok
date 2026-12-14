@@ -339,6 +339,22 @@ pub fn change_currency(input: &BuyerInput, currency: String) -> BuyerInput {
     next
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum QuantityStep {
+    Decrease,
+    Increase,
+}
+
+/// Only an explicit increase can repair malformed input. An unavailable step
+/// emits no quantity and leaves the current buyer/quote generation untouched.
+pub(crate) fn step_quantity(value: &str, step: QuantityStep) -> Option<i32> {
+    let quantity = parse_pricing_route_quantity(Some(value)).ok().flatten();
+    match step {
+        QuantityStep::Decrease => quantity.filter(|quantity| *quantity > 1)?.checked_sub(1),
+        QuantityStep::Increase => quantity.map_or(Some(1), |quantity| quantity.checked_add(1)),
+    }
+}
+
 pub fn change_quantity(input: &BuyerInput, quantity_text: String) -> BuyerInput {
     let mut next = input.clone();
     next.quantity_text = quantity_text;
@@ -888,6 +904,8 @@ pub fn reset_href(route: &UiRouteContext) -> String {
 #[derive(Clone, Debug)]
 pub struct BuyerLabels {
     pub quantity: String,
+    pub decrease_quantity: String,
+    pub increase_quantity: String,
     pub currency: String,
     pub not_selected: String,
     pub sku: String,
@@ -909,6 +927,8 @@ pub fn labels(locale: Option<&str>) -> BuyerLabels {
     let text = |key: &str, fallback: &str| t(locale, &format!("product.buyer.{key}"), fallback);
     BuyerLabels {
         quantity: text("quantity", "Quantity"),
+        decrease_quantity: text("decreaseQuantity", "Decrease quantity"),
+        increase_quantity: text("increaseQuantity", "Increase quantity"),
         currency: text("currency", "Currency"),
         not_selected: text("notSelected", "Not selected"),
         sku: text("sku", "SKU"),
@@ -1052,6 +1072,22 @@ mod tests {
         assert!(decode_snapshot(&encode_snapshot(&snapshot).unwrap()).is_err());
         snapshot.tenant_slug.clear();
         assert!(decode_snapshot(&encode_snapshot(&snapshot).unwrap()).is_err());
+    }
+
+    #[test]
+    fn quantity_steps_are_bounded_and_invalid_input_only_recovers_upward() {
+        use QuantityStep::{Decrease, Increase};
+
+        assert_eq!(step_quantity("1", Decrease), None);
+        assert_eq!(step_quantity(" 002 ", Decrease), Some(1));
+        assert_eq!(step_quantity(" 002 ", Increase), Some(3));
+        assert_eq!(step_quantity("2147483646", Increase), Some(i32::MAX));
+        assert_eq!(step_quantity("2147483647", Increase), None);
+        assert_eq!(step_quantity("2147483647", Decrease), Some(i32::MAX - 1));
+        for invalid in ["", "0", "-1", "1.5", "2x", "2147483648"] {
+            assert_eq!(step_quantity(invalid, Decrease), None);
+            assert_eq!(step_quantity(invalid, Increase), Some(1));
+        }
     }
 
     #[test]

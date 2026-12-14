@@ -75,6 +75,8 @@ product-title = Опубликованный каталог из product-мод�
 
 # Sparse SKU buyer flow; displayed prices are observations, not reservations.
 product-buyer-quantity = Количество
+product-buyer-decreaseQuantity = Уменьшить количество
+product-buyer-increaseQuantity = Увеличить количество
 product-buyer-currency = Валюта
 product-buyer-notSelected = Не выбрано
 product-buyer-sku = SKU
