@@ -1272,6 +1272,12 @@ export type AppMessageKey =
   | 'media.picker.search'
   | 'media-picker-unavailable'
   | 'media.picker.unavailable'
+  | 'media-preview-image'
+  | 'media.preview.image'
+  | 'media-preview-loading'
+  | 'media.preview.loading'
+  | 'media-preview-unavailable'
+  | 'media.preview.unavailable'
   | 'modules-always_active'
   | 'modules.always_active'
   | 'modules-always_on'
@@ -1972,6 +1978,8 @@ export type AppMessageKey =
   | 'product.categoryImage.clear'
   | 'product-categoryImage-conflict'
   | 'product.categoryImage.conflict'
+  | 'product-categoryImage-current'
+  | 'product.categoryImage.current'
   | 'product-categoryImage-edit'
   | 'product.categoryImage.edit'
   | 'product-categoryImage-loadError'
@@ -1980,6 +1988,8 @@ export type AppMessageKey =
   | 'product.categoryImage.loading'
   | 'product-categoryImage-none'
   | 'product.categoryImage.none'
+  | 'product-categoryImage-previewUnavailable'
+  | 'product.categoryImage.previewUnavailable'
   | 'product-categoryImage-reload'
   | 'product.categoryImage.reload'
   | 'product-categoryImage-save'
@@ -4956,6 +4966,12 @@ export interface AppMessageArgs {
   'media.picker.search'?: Record<string, never>;
   'media-picker-unavailable'?: Record<string, never>;
   'media.picker.unavailable'?: Record<string, never>;
+  'media-preview-image'?: Record<string, never>;
+  'media.preview.image'?: Record<string, never>;
+  'media-preview-loading'?: Record<string, never>;
+  'media.preview.loading'?: Record<string, never>;
+  'media-preview-unavailable'?: Record<string, never>;
+  'media.preview.unavailable'?: Record<string, never>;
   'modules-always_active'?: Record<string, never>;
   'modules.always_active'?: Record<string, never>;
   'modules-always_on'?: Record<string, never>;
@@ -5656,6 +5672,8 @@ export interface AppMessageArgs {
   'product.categoryImage.clear'?: Record<string, never>;
   'product-categoryImage-conflict'?: Record<string, never>;
   'product.categoryImage.conflict'?: Record<string, never>;
+  'product-categoryImage-current'?: Record<string, never>;
+  'product.categoryImage.current'?: Record<string, never>;
   'product-categoryImage-edit'?: Record<string, never>;
   'product.categoryImage.edit'?: Record<string, never>;
   'product-categoryImage-loadError'?: Record<string, never>;
@@ -5664,6 +5682,8 @@ export interface AppMessageArgs {
   'product.categoryImage.loading'?: Record<string, never>;
   'product-categoryImage-none'?: Record<string, never>;
   'product.categoryImage.none'?: Record<string, never>;
+  'product-categoryImage-previewUnavailable'?: Record<string, never>;
+  'product.categoryImage.previewUnavailable'?: Record<string, never>;
   'product-categoryImage-reload'?: Record<string, never>;
   'product.categoryImage.reload'?: Record<string, never>;
   'product-categoryImage-save'?: Record<string, never>;
@@ -8641,6 +8661,12 @@ export interface AppMessages {
   'media.picker.search': Record<string, never>;
   'media-picker-unavailable': Record<string, never>;
   'media.picker.unavailable': Record<string, never>;
+  'media-preview-image': Record<string, never>;
+  'media.preview.image': Record<string, never>;
+  'media-preview-loading': Record<string, never>;
+  'media.preview.loading': Record<string, never>;
+  'media-preview-unavailable': Record<string, never>;
+  'media.preview.unavailable': Record<string, never>;
   'modules-always_active': Record<string, never>;
   'modules.always_active': Record<string, never>;
   'modules-always_on': Record<string, never>;
@@ -9341,6 +9367,8 @@ export interface AppMessages {
   'product.categoryImage.clear': Record<string, never>;
   'product-categoryImage-conflict': Record<string, never>;
   'product.categoryImage.conflict': Record<string, never>;
+  'product-categoryImage-current': Record<string, never>;
+  'product.categoryImage.current': Record<string, never>;
   'product-categoryImage-edit': Record<string, never>;
   'product.categoryImage.edit': Record<string, never>;
   'product-categoryImage-loadError': Record<string, never>;
@@ -9349,6 +9377,8 @@ export interface AppMessages {
   'product.categoryImage.loading': Record<string, never>;
   'product-categoryImage-none': Record<string, never>;
   'product.categoryImage.none': Record<string, never>;
+  'product-categoryImage-previewUnavailable': Record<string, never>;
+  'product.categoryImage.previewUnavailable': Record<string, never>;
   'product-categoryImage-reload': Record<string, never>;
   'product.categoryImage.reload': Record<string, never>;
   'product-categoryImage-save': Record<string, never>;

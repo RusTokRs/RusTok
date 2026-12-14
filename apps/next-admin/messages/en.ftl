@@ -1999,10 +1999,16 @@ product-categoryImage-edit = Edit image
 product-categoryImage-loading = Loading category image…
 product-categoryImage-loadError = Could not load the category image.
 product-categoryImage-reload = Reload
-product-categoryImage-selected = Selected image:
+product-categoryImage-current = Current image
+product-categoryImage-selected = Selection to save
+product-categoryImage-previewUnavailable = Image preview unavailable.
 product-categoryImage-none = No category image selected.
 product-categoryImage-clear = Remove image
 product-categoryImage-save = Save image
 product-categoryImage-saved = Category image saved.
 product-categoryImage-conflict = The image changed elsewhere. Reload before editing again.
 product-categoryImage-saveError = Could not confirm the change. Reload before trying again.
+
+media-preview-loading = Loading image preview…
+media-preview-unavailable = Image preview unavailable.
+media-preview-image = Selected image

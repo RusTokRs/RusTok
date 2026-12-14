@@ -8,7 +8,7 @@ This package provides the administration workspace for comprehensive product cat
 
 - **Products Workspace**: List, filter by status, search, and vendor; inspect and edit products with full multi-locale translations, SEO metadata, and media gallery.
 - **Variants & Pricing**: Manage multi-axis product variants, SKU, barcode, inventory policy, exact major-unit decimal pricing (via `ExactDecimal` matching Rust's 96-bit decimal bounds), and explicit zero compare-at promotions.
-- **Category Taxonomy**: Hierarchy of catalog categories with slugs, paths, codes, and multi-locale names. Eligible structural categories can select or remove a thumbnail in the Media library and save the change explicitly. The persisted image is Taxonomy-owned; a stale revision requires reloading the editor before another save.
+- **Category Taxonomy**: Hierarchy of catalog categories with slugs, paths, codes, and multi-locale names. Eligible structural categories can preview the current or staged image through the Media owner, select or remove it, and save the change explicitly. An unavailable preview does not change the assignment. The persisted reference is Taxonomy-owned; a stale revision requires reloading the editor before another save.
 - **Attribute Schemas**: Dynamic attribute authoring (text, integer, decimal, boolean, date, datetime, options, JSON) with filterable and sortable flags.
 - **Owner integrations**: Embed the Brand directory and owner-provided Bundles and Relations controls only when each module is effectively enabled.
 - **Idempotent Writes & Journaling**: Built-in write journaling (`write-journal.ts`, `write-attempt.ts`) ensuring crash-resilient write attempts, lock serialization, and recovery against network timeouts.

@@ -21,7 +21,7 @@ use tracing::instrument;
 use uuid::Uuid;
 
 use crate::error::{CommerceError, CommerceResult};
-use crate::ports::AsTaxonomyConnection;
+use crate::ports::{AsTaxonomyConnection, TaxonomyConnection};
 use crate::services::write_transaction::{
     ProductWriteTransaction, current_product_operation_id, record_product_operation_result,
 };

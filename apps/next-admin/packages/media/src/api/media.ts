@@ -171,3 +171,21 @@ export async function deleteMedia(
   }
   return data.deleteMedia;
 }
+
+type MediaPreviewItem = Pick<MediaItem, 'id' | 'tenantId' | 'mimeType' | 'filename' | 'originalName' | 'publicUrl'>;
+
+/** Authenticated Media-owner read for one selected asset. */
+export async function getMediaItem(opts: GqlOpts, id: string): Promise<MediaPreviewItem | null> {
+  const tenantId = requireTenantId(opts);
+  if (!opts.expectedSessionId || !opts.tenantSlug) throw new Error('A dashboard Media scope is required.');
+  const { mediaItem } = await graphqlRequest<
+    { tenantId: string; id: string }, { mediaItem: MediaPreviewItem | null }
+  >(`query MediaItemPreview($tenantId: UUID!, $id: UUID!) {
+    mediaItem(tenantId: $tenantId, id: $id) { id tenantId mimeType filename originalName publicUrl }
+  }`, { tenantId, id }, undefined, opts.tenantSlug, { expectedSessionId: opts.expectedSessionId });
+  if (mediaItem !== null && (!mediaItem || mediaItem.id !== id || mediaItem.tenantId !== tenantId ||
+      typeof mediaItem.originalName !== 'string' || typeof mediaItem.filename !== 'string')) {
+    throw new Error('Unexpected Media item response.');
+  }
+  return mediaItem;
+}

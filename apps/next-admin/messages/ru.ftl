@@ -1989,10 +1989,16 @@ product-categoryImage-edit = Изменить изображение
 product-categoryImage-loading = Загружаем изображение категории…
 product-categoryImage-loadError = Не удалось загрузить изображение категории.
 product-categoryImage-reload = Обновить
-product-categoryImage-selected = Выбранное изображение:
+product-categoryImage-current = Текущее изображение
+product-categoryImage-selected = Выбор для сохранения
+product-categoryImage-previewUnavailable = Предпросмотр изображения недоступен.
 product-categoryImage-none = Изображение категории не выбрано.
 product-categoryImage-clear = Удалить изображение
 product-categoryImage-save = Сохранить изображение
 product-categoryImage-saved = Изображение категории сохранено.
 product-categoryImage-conflict = Изображение изменилось. Обновите данные перед повторным редактированием.
 product-categoryImage-saveError = Не удалось подтвердить изменение. Обновите данные перед повторной попыткой.
+
+media-preview-loading = Загружаем предпросмотр…
+media-preview-unavailable = Предпросмотр изображения недоступен.
+media-preview-image = Выбранное изображение

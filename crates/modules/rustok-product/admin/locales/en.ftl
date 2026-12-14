@@ -367,7 +367,7 @@ product-document-pending = The Product write is unresolved. Retry the saved requ
 
 product-category-image-title = Category image
 product-category-image-close = Close
-product-category-image-current = Current image asset
+product-category-image-current = Current image
 product-category-image-none = No image
 product-category-image-selected = Selection to save
 product-category-image-save = Save image
@@ -377,3 +377,5 @@ product-category-image-loading = Loading category image…
 product-category-image-load-error = Could not load the category image.
 product-category-image-save-error = Could not confirm the change. Reload the image before editing again.
 product-category-image-saved = Category image saved.
+product-category-image-preview-loading = Loading image preview…
+product-category-image-preview-unavailable = Image preview unavailable

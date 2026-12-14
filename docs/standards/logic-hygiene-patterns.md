@@ -4968,8 +4968,10 @@ They do not invoke Clippy or depend on Clippy lint output. Every result remains
 heuristic because the scanner does not resolve Rust types, macro expansions,
 borrow-checker facts, or interprocedural data flow.
 
-- P-RUST-UNNECESSARY-CLONE: detects a .clone() result immediately borrowed by a reference expression. It does not classify deep versus shallow clone; in particular, Arc/Rc cloning is a reference-count operation and may be intentional.
-- P-RUST-UNNECESSARY-OWNED-CONVERSION: detects .to_owned() and .to_vec() results immediately borrowed. It does not assume that every conversion is redundant.
+- P-RUST-UNNECESSARY-CLONE: detects a .clone() result directly borrowed or immediately inspected through a narrow read-only view method (for example, as_ref or as_str). It does not classify deep versus shallow clone; in particular, Arc/Rc cloning is a reference-count operation and may be intentional.
+- P-RUST-UNNECESSARY-OWNED-CONVERSION: detects .to_owned(), .to_string(), and .to_vec() results directly borrowed or immediately inspected through a narrow read-only view method (for example, as_str, as_slice, iter, or len). It does not follow values through bindings or prove that the consumer does not retain them.
+- P-RUST-ZERO-COPY-OPPORTUNITY: detects returned generic types constrained by DeserializeOwned or an equivalent higher-ranked Deserialize bound when the function accepts immutable &str, &[u8], &String, or &Vec<u8> input. It does not prove that the output format supports borrowing or that the result may safely outlive the input.
+- P-RUST-LIFETIME-ESCAPE-HACK: detects Box::leak calls. It does not prove that the allocation is unbounded or unintended; deliberate process-lifetime storage can be valid when explicitly owned and bounded.
 - P-RUST-STRING-FORMAT-ALLOCATION: detects push_str(&format!(...)) and += &format!(...); other formatting and custom append abstractions are outside the check.
 - P-RUST-VEC-FRONT-REMOVE: detects .remove(0) syntactically inside a loop. Receiver types and loop trip counts are not resolved.
 - P-RUST-HASHMAP-DOUBLE-LOOKUP: detects if !receiver.contains_key(..) followed by receiver.insert(..) on the same syntactic receiver in the then-branch. It does not prove the receiver is a HashMap or that replacing the branch with Entry preserves evaluation order.

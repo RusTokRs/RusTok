@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useState } from 'react';
+import { useCallback, useState, type ReactNode } from 'react';
 import { useLocale } from '@rustok/next-fluent/client';
 import { useEnabledModulesContext } from '@/shared/lib/enabled-modules-context';
 import { useAdminQuery } from '@/shared/hooks/use-admin-query';
@@ -19,7 +19,10 @@ import { CategoryImageDialog, type CategoryImagePickerRenderer } from '../compon
 import { CategoriesTable } from '../components/categories/categories-table';
 import { CategoryCreateDialog } from '../components/categories/category-create-dialog';
 
-export function CategoriesPage({ renderImagePicker }: { renderImagePicker?: CategoryImagePickerRenderer } = {}) {
+export function CategoriesPage({ renderImagePicker, renderImagePreview }: {
+  renderImagePicker?: CategoryImagePickerRenderer;
+  renderImagePreview?: (id: string) => ReactNode;
+} = {}) {
   const { scope, graphqlScope, loading } = useDashboardSessionScope();
   const locale = useLocale();
   const { enabledModules } = useEnabledModulesContext();
@@ -27,7 +30,7 @@ export function CategoriesPage({ renderImagePicker }: { renderImagePicker?: Cate
   const canManageModule = enabledModules.includes('product') && enabledModules.includes('taxonomy') && enabledModules.includes('media');
   const loadPermissions = useCallback(() => graphqlScope && canManageModule
     ? getCategoryImagePermissions(graphqlScope)
-    : Promise.resolve({ manage: false, choose: false }), [graphqlScope, canManageModule]);
+    : Promise.resolve({ manage: false, preview: false, choose: false }), [graphqlScope, canManageModule]);
   const { result: imagePermissions } = useAdminQuery(loadPermissions, { retainResultOnReload: false });
 
   const load = useCallback(async () => {
@@ -88,6 +91,7 @@ export function CategoriesPage({ renderImagePicker }: { renderImagePicker?: Cate
             locale={locale}
             canChoose={imageAccess?.choose === true && Boolean(renderImagePicker)}
             renderImagePicker={renderImagePicker}
+            renderImagePreview={imageAccess?.preview ? renderImagePreview : undefined}
             onClose={() => setIntent(null)}
           />
         )}

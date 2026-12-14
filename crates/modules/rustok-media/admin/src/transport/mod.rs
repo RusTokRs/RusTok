@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::fmt::{Display, Formatter};
 
 use crate::model::{
-    MediaListItem, MediaListPayload, MediaTranslationPayload, MediaUsageSnapshot,
+    MediaImagePreview, MediaListItem, MediaListPayload, MediaTranslationPayload, MediaUsageSnapshot,
     UpsertTranslationPayload,
 };
 
@@ -127,6 +127,23 @@ pub async fn fetch_media_detail(
     )
     .await
     .map_err(ApiError::from)
+}
+
+/// Resolve owner-provided preview metadata for one exact asset. The selected
+/// transport authorizes Media Read; the expected tenant fences its response.
+pub async fn fetch_media_image_preview(
+    media_id: String,
+    expected_tenant_id: String,
+    token: Option<String>,
+    tenant_slug: Option<String>,
+) -> Result<Option<MediaImagePreview>, ApiError> {
+    let parse = |value: &str| uuid::Uuid::parse_str(value).ok().filter(|id| !id.is_nil());
+    let (Some(asset), Some(tenant)) = (parse(&media_id), parse(&expected_tenant_id)) else {
+        return Err(ApiError::Validation("Invalid Media image preview scope".into()));
+    };
+    Ok(fetch_media_detail(media_id, token, tenant_slug)
+        .await?
+        .and_then(|item| crate::core::media_image_preview(item, asset, tenant)))
 }
 
 pub async fn fetch_media_translations(
