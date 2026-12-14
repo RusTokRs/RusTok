@@ -141,7 +141,7 @@ pub fn render_storefront_page_with_context(
 const LANDING_CONTAINMENT_CSS: &str = "section[data-rustok-page-builder-storefront],section[data-rustok-page-builder-inline-storefront]{isolation:isolate;contain:style layout}\n";
 
 const LANDING_CAPABILITY_CSS: &str =
-    "[data-fly-page-body] [data-fly-host-product-disabled]{display:none!important}";
+    "[data-fly-page-body] [data-fly-host-product-disabled],[data-fly-page-body] [data-fly-host-cart-disabled]{display:none!important}";
 
 fn storefront_scoped_css(css: &str) -> String {
     format!(

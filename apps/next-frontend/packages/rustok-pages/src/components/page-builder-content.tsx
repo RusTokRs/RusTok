@@ -22,7 +22,7 @@ export { scopeLandingCss };
 const LANDING_CONTAINMENT_CSS =
   ".fly-page-container{isolation:isolate;contain:style layout}";
 const LANDING_CAPABILITY_CSS =
-  ".fly-page-body [data-fly-host-product-disabled]{display:none!important}";
+  ".fly-page-body [data-fly-host-product-disabled],.fly-page-body [data-fly-host-cart-disabled]{display:none!important}";
 
 export interface PageBuilderContentProps {
   html: string;

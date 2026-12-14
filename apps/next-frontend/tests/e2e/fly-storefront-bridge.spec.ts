@@ -67,6 +67,7 @@ async function installNext(page: Page): Promise<void> {
     state.bridgeEvents = [];
     const handlers = (name: string) => ({
       isProductEnabled: () => true,
+      isCartEnabled: () => true,
       openCatalog: () => state.bridgeEvents.push([name, 'openCatalog']),
       openCart: () => state.bridgeEvents.push([name, 'openCart']),
       closeCart: () => state.bridgeEvents.push([name, 'closeCart']),

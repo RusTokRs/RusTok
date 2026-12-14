@@ -20,8 +20,8 @@ import { useCart } from "@rustok/cart-frontend";
 import { useStorefrontModuleEnabled } from "@/shared/lib/enabled-modules-context";
 import {
   installLandingBridge,
-  LANDING_ACTION_SELECTOR,
-  syncLandingProductActions,
+  LANDING_CONTROL_SELECTOR,
+  syncLandingCommerceActions,
   type LandingBridgeError,
 } from "./landing-bridge";
 
@@ -35,8 +35,10 @@ export function FlyActionBridge() {
   const messages = useTranslations("PageBuilder");
   const [error, setError] = useState<LandingBridgeError | null>(null);
   const marker = useRef<HTMLSpanElement>(null);
-  const productError = error === "buyer_handoff_invalid" || error === "catalog_handoff_invalid";
-  if (!productEnabled && productError) {
+  const errorDisabled = (error === "buyer_handoff_invalid" && (!productEnabled || !cart.enabled))
+    || (error === "catalog_handoff_invalid" && !productEnabled)
+    || (error === "cart_unavailable" && !cart.enabled);
+  if (errorDisabled) {
     setError(null);
   }
 
@@ -59,35 +61,35 @@ export function FlyActionBridge() {
       }
     };
     syncCounters();
-    syncLandingProductActions(root, productEnabled);
+    syncLandingCommerceActions(root, productEnabled, cart.enabled);
     // HTML replacement need not remount the island. Only observe authored action attributes;
     // the bridge's own availability marker must not reschedule this observer.
     const observer = new MutationObserver((records) => {
       let countersChanged = false;
       let actionsChanged = false;
       for (const record of records) {
-        if (record.type === "attributes") actionsChanged = true;
+        if (record.type === "attributes") {
+          actionsChanged = true;
+          countersChanged ||= record.attributeName === "data-fly-island";
+        }
         for (const node of record.addedNodes) {
           if (node.nodeType !== 1) continue;
           const element = node as Element;
           countersChanged ||= element.matches(selector) || !!element.querySelector(selector);
-          actionsChanged ||= element.matches(LANDING_ACTION_SELECTOR) || !!element.querySelector(LANDING_ACTION_SELECTOR);
+          actionsChanged ||= element.matches(LANDING_CONTROL_SELECTOR) || !!element.querySelector(LANDING_CONTROL_SELECTOR);
         }
       }
       if (countersChanged) syncCounters();
-      if (actionsChanged) syncLandingProductActions(root, productEnabled);
+      if (actionsChanged) syncLandingCommerceActions(root, productEnabled, cart.enabled);
     });
-    observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-fly-action"] });
+    observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-fly-action", "data-fly-island"] });
     const runCartAction = (action: () => void) => {
-      if (!cart.enabled) {
-        setError("cart_unavailable");
-        return;
-      }
       setError(null);
       action();
     };
     const removeBridge = installLandingBridge(root, {
       isProductEnabled: () => productEnabled,
+      isCartEnabled: () => cart.enabled,
       openCatalog(query) {
         const path = locale ? `/${encodeURIComponent(locale)}/products` : "/products";
         const search = query.toString();
@@ -116,7 +118,7 @@ export function FlyActionBridge() {
   return (
     <>
       <span ref={marker} hidden aria-hidden="true" />
-      {error && (!productError || productEnabled) && (
+      {error && !errorDisabled && (
         <p role="alert" data-fly-bridge-error={error}>
           {messages(error === "buyer_handoff_invalid" ? "buyerHandoffError" :
             error === "catalog_handoff_invalid" ? "catalogHandoffError" : "cartUnavailable")}

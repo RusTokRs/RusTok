@@ -23,6 +23,7 @@ export type LandingBridgeError = "buyer_handoff_invalid" | "catalog_handoff_inva
 
 export interface LandingBridgeHandlers {
   isProductEnabled(): boolean;
+  isCartEnabled(): boolean;
   openCatalog(query: URLSearchParams): void;
   openCart(): void;
   closeCart(): void;
@@ -139,22 +140,40 @@ function belongsToLanding(element: Element, root: HTMLElement): boolean {
   return element.closest(LANDING_ROOT) === root;
 }
 
-const PRODUCT_ACTIONS = new Set(["catalog:open", "add_to_cart", "cart:add", "buy_now"]);
-export const LANDING_ACTION_SELECTOR = "[data-fly-action], [data-fly-host-product-disabled]";
+const PURCHASE_ACTIONS = new Set(["add_to_cart", "cart:add", "buy_now"]);
+const CART_ACTIONS = new Set(["cart:open", "open_cart", "cart:close", "close_cart", "cart:toggle", "toggle_cart"]);
+const CART_TRIGGER_SELECTOR = "[data-fly-island='cart_trigger']";
+export const LANDING_CONTROL_SELECTOR =
+  `[data-fly-action], ${CART_TRIGGER_SELECTOR}, [data-fly-island='cart_count'], [data-fly-host-product-disabled], [data-fly-host-cart-disabled]`;
 
-/** Keep the published artifact intact; project the host's capability onto its action controls. */
-export function syncLandingProductActions(root: HTMLElement, productEnabled: boolean): void {
-  for (const control of root.querySelectorAll(LANDING_ACTION_SELECTOR)) {
+function requiresProduct(event: string): boolean {
+  return event === "catalog:open" || PURCHASE_ACTIONS.has(event);
+}
+
+function requiresCart(event: string): boolean {
+  return PURCHASE_ACTIONS.has(event) || CART_ACTIONS.has(event);
+}
+
+/** The host capability projection changes controls without changing the published artifact. */
+export function syncLandingCommerceActions(
+  root: HTMLElement,
+  productEnabled: boolean,
+  cartEnabled: boolean,
+): void {
+  for (const control of root.querySelectorAll(LANDING_CONTROL_SELECTOR)) {
     if (!belongsToLanding(control, root)) continue;
     let action: FlyActionDetail | null = null;
     const raw = control.getAttribute("data-fly-action");
-    if (raw && !productEnabled) {
+    if (raw && (!productEnabled || !cartEnabled)) {
       try { action = JSON.parse(raw); } catch { /* Invalid actions have no host behavior. */ }
     }
-    control.toggleAttribute(
-      "data-fly-host-product-disabled",
-      action?.kind === "emit_event" && PRODUCT_ACTIONS.has(action.event ?? ""),
-    );
+    const event = action?.kind === "emit_event" ? action.event ?? "" : "";
+    const island = control.getAttribute("data-fly-island");
+    control.toggleAttribute("data-fly-host-product-disabled", !productEnabled && requiresProduct(event));
+    // An authored action takes precedence over the legacy cart_trigger click adapter.
+    control.toggleAttribute("data-fly-host-cart-disabled", !cartEnabled && (
+      requiresCart(event) || island === "cart_count" || (island === "cart_trigger" && !raw)
+    ));
   }
 }
 
@@ -184,10 +203,11 @@ export function installLandingBridge(root: HTMLElement, handlers: LandingBridgeH
     // Provider actions belong to their named provider, not to a similarly named host event.
     if (!detail || detail.kind !== "emit_event") return;
     const eventName = detail.event || "";
-    if (PRODUCT_ACTIONS.has(eventName) && !handlers.isProductEnabled()) return;
+    if ((requiresProduct(eventName) && !handlers.isProductEnabled()) ||
+        (requiresCart(eventName) && !handlers.isCartEnabled())) return;
     const data = detail.payload || {};
 
-    if (eventName === "add_to_cart" || eventName === "cart:add" || eventName === "buy_now") {
+    if (PURCHASE_ACTIONS.has(eventName)) {
       const href = buyerHandoffHref(data, root.ownerDocument.defaultView?.location.origin ?? "");
       if (!href) {
         handlers.reportError("buyer_handoff_invalid");
@@ -220,7 +240,7 @@ export function installLandingBridge(root: HTMLElement, handlers: LandingBridgeH
     const target = event.target;
     if (!(target instanceof Element) || !belongsToLanding(target, root) || event.defaultPrevented ||
         event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    const trigger = target.closest("[data-fly-island='cart_trigger']");
+    const trigger = target.closest(CART_TRIGGER_SELECTOR);
     // A Fly action on the same click will be handled by the canonical runtime at document
     // level. Let that action own the click instead of toggling the cart twice.
     const action = target.closest("[data-fly-action]");
@@ -235,7 +255,7 @@ export function installLandingBridge(root: HTMLElement, handlers: LandingBridgeH
     }
     if (trigger && root.contains(trigger)) {
       event.preventDefault();
-      handlers.toggleCart();
+      if (handlers.isCartEnabled()) handlers.toggleCart();
       return;
     }
     const anchor = target.closest("a");
