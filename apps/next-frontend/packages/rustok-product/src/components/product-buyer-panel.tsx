@@ -140,6 +140,7 @@ function ProductBuyerInteraction({
   const input = buyerInputInScope(storedInput, scope, initialRoute);
   const { selection, request, quantityText } = input;
   const selectedVariant = selection.status === "selected" ? selection.variant : null;
+  const selectedSku = selectedVariant?.sku?.trim();
   useLayoutEffect(() => {
     onSelectedVariantChange?.(selectedVariant);
   }, [onSelectedVariantChange, selectedVariant]);
@@ -614,14 +615,6 @@ function ProductBuyerInteraction({
         );
       })}
       <div className={availability ? "flex flex-wrap items-center gap-x-3 gap-y-2" : "sr-only"}>
-        {selectedVariant && (
-          <p className="text-sm">
-            {messages("sku")}:{" "}
-            <span className="font-mono">
-              {selectedVariant.sku || selectedVariant.id}
-            </span>
-          </p>
-        )}
         <div role="status" aria-atomic="true">
           {availability && (
             <span className={"inline-flex max-w-full rounded-full px-2.5 py-1 text-xs font-medium " +
@@ -774,6 +767,12 @@ function ProductBuyerInteraction({
             </Button>
           )}
         </div>
+      )}
+      {selectedSku && (
+        <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
+          {messages("sku")}:{" "}
+          <bdi className="font-mono text-foreground">{selectedSku}</bdi>
+        </p>
       )}
       <div className="flex flex-wrap items-center gap-2 empty:hidden">
         {view.status === "unavailable" && (
