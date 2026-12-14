@@ -17,6 +17,7 @@ import { localizedPath } from "@/shared/seo/site";
 import { Button } from "@/shared/ui/base/button";
 import { fetchCatalogSearchOptions, fetchStorefrontProducts } from "../api/products";
 import type { StorefrontProductListResponse } from "../api/types";
+import { newestPublishedCatalogHref, newestPublishedCatalogSort } from "../catalog/pagination";
 import { buildShopCategoryCards, type ShopCategoryCard } from "../catalog/shop-categories";
 import { ProductGrid } from "./product-grid";
 
@@ -53,8 +54,7 @@ const loadShopProducts = cache((locale: string, tenantSlug: string | null, fetch
   fetchStorefrontProducts(storefrontGraphql, locale, {
     page: 1,
     perPage: fetchLimit,
-    sortBy: "published_at",
-    sortDirection: "desc",
+    ...newestPublishedCatalogSort,
   }, tenantSlug).catch(() => null),
 );
 const loadShopText = cache((locale: string) => forLocale(locale, "Catalog"));
@@ -119,7 +119,17 @@ function NewProducts({ list, locale, retryHref, t, count = SHOP_LIMIT }: {
     : [];
   return (
     <section aria-labelledby="shop-new-products" className="space-y-3">
-      <h2 id="shop-new-products" className="text-xl font-semibold">{t("recentlyPublished")}</h2>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="shop-new-products" className="text-xl font-semibold">{t("recentlyPublished")}</h2>
+        {cards.length > 0 && (
+          <Button asChild variant="outline" size="sm">
+            <Link href={newestPublishedCatalogHref(locale)} prefetch={false}>
+              {t("viewAll")}
+              <ChevronRight aria-hidden="true" className="size-4 rtl:rotate-180" />
+            </Link>
+          </Button>
+        )}
+      </div>
       {!list ? (
         <div className="space-y-2 rounded-lg border border-border p-4">
           <p role="alert" className="text-sm">{t("unavailable")}</p>

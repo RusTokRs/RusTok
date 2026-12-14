@@ -21,7 +21,10 @@ import {
   storefrontProductHref,
   storefrontProductSubject,
 } from "./api/products.ts";
-import { catalogPageHref, catalogPageTargets, parseCatalogPage, storefrontCatalogReturnHref } from "./catalog/pagination.ts";
+import {
+  catalogPageHref, catalogPageTargets, newestPublishedCatalogHref, newestPublishedCatalogSort,
+  normalizeCatalogSort, parseCatalogPage, storefrontCatalogReturnHref,
+} from "./catalog/pagination.ts";
 import {
   buildProductSpecificationLabels,
   buildProductSpecifications,
@@ -89,6 +92,16 @@ test("shop category cards link the admitted roots and bounded direct children in
   assert.deepEqual(cards[0].children.map(({ label }) => label), ["Подкатегория", "Filter path 12", "Ещё"]);
   assert.equal(cards[0].children[0].href, `/ru/products?category_id=${id(11)}`);
   assert.ok(cards.slice(1).every(({ children }) => children.length === 0));
+});
+
+test("the Shop new arrivals catalog link keeps exact publication sorting without carrying filters", () => {
+  const url = new URL(newestPublishedCatalogHref("ru"), "https://store.example");
+  assert.equal(url.pathname, "/ru/products");
+  assert.equal(url.search, "?sort_by=published_at&sort_direction=desc");
+  assert.deepEqual(
+    normalizeCatalogSort(url.searchParams.get("sort_by"), url.searchParams.get("sort_direction")),
+    newestPublishedCatalogSort,
+  );
 });
 
 test("pagination replaces only page, including recovery to the canonical first-page URL", () => {

@@ -135,3 +135,4 @@ product-shop-retry = Try again
 product-shop-loading = Loading catalog…
 
 product-shop-new-products = New products
+product-shop-view-all-products = View all products

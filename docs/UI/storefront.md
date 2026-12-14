@@ -77,7 +77,8 @@ category cards and eight recently published products. Each category card links
 to its root and up to three immediate subcategories from the same admitted
 directory, without an extra catalog read. These links open the existing
 category-filtered catalog, whose results include descendants; product links
-keep their existing detail routes. The catalog action
+keep their existing detail routes. A nonempty New arrivals preview adds a
+direct link to the full catalog, newest publication first. The catalog action
 and language switching remain available independently of the landing content.
 
 Both storefronts reuse the Product-owned card presentation and request-scoped

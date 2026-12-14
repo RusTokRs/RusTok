@@ -1369,6 +1369,18 @@ pub fn ShopNewProducts(
                             build_product_catalog_rail_labels(Some(&locale)),
                         ));
                         let title = t(Some(&locale), "product-shop-new-products", "New products");
+                        let browse_catalog = (!view_model.items.is_empty()).then(|| {
+                            let href = catalog_href.with_value(|href| {
+                                crate::catalog_controls::newest_published_catalog_href(href)
+                            });
+                            let label = t(Some(&locale), "product-shop-view-all-products", "View all products");
+                            view! {
+                                <a href=href class=button_classes(ButtonVariant::Outline, Size::Sm, None)>
+                                    {label}
+                                    <Icon name=IconName::ChevronRight class="rtl:rotate-180" />
+                                </a>
+                            }
+                        });
                         let content = if view_model.show_empty_state {
                             view! { <p class="text-sm text-muted-foreground">{view_model.empty_message}</p> }.into_any()
                         } else {
@@ -1377,7 +1389,10 @@ pub fn ShopNewProducts(
                         };
                         view! {
                             <section class="space-y-3">
-                                <h2 class="text-lg font-semibold text-foreground">{title}</h2>
+                                <div class="flex flex-wrap items-center justify-between gap-2">
+                                    <h2 class="text-lg font-semibold text-foreground">{title}</h2>
+                                    {browse_catalog}
+                                </div>
                                 {content}
                             </section>
                         }.into_any()

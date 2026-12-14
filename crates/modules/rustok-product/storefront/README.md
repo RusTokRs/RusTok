@@ -221,5 +221,7 @@ Product rules. The category card icon is decorative, not category media. The pre
 detail, quotes, or facets. A published dedicated New arrivals slot can show up
 to 4, 8, or 12 cards. Variants staged for the same landing share one bounded
 catalog request; the native and legacy combined previews still show up to eight.
-Catalog and category retrieval errors are independent,
+A nonempty New arrivals preview links to the full, unfiltered catalog using
+the same publication order as its bounded read. Catalog and category retrieval
+errors are independent,
 and only a successful empty list shows the empty catalog message.
