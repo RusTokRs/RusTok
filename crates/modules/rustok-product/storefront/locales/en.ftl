@@ -37,6 +37,7 @@ product-list-total = { $count } total
 product-list-vendorFallback = Independent label
 product-list-imageAlt = {"Product image: "}
 product-list-noPrice = Price on request
+product-list-sale = Sale
 product-list-priceFrom = from { $value }
 product-selected-catalog = catalog
 product-selected-catalogSnapshot = Catalog snapshot

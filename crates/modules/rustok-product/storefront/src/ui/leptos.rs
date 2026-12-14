@@ -10,12 +10,13 @@ use crate::core::{
     catalog_page_href, catalog_page_targets, catalog_pagination_labels, parse_catalog_page,
     resolve_route_segment,
 };
+use crate::i18n::t;
 use crate::model::{ProductDetail, ProductList, StorefrontProductsData};
 use crate::transport;
 use leptos::prelude::*;
 use leptos_ui_routing::read_route_query_value;
-use rustok_ui_core::UiRouteContext;
-use rustok_ui_leptos::{Card, CardContent, CardFooter};
+use rustok_ui_core::{UiRouteContext, apply_ui_query_pairs};
+use rustok_ui_leptos::{Card, CardContent};
 
 #[component]
 pub fn ProductView() -> impl IntoView {
@@ -398,17 +399,19 @@ fn ProductShowcase(data: StorefrontProductsData) -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     view! {
         <div class="grid min-w-0 gap-8">
-            {match data.selected_product {
-                Ok(product) => view! {
-                    <SelectedProductCard product=product />
-                }.into_any(),
-                Err(error) => view! {
-                    <ProductTransportErrorMessage
-                        context=build_shell_view_model(route_context.locale.as_deref()).load_error
-                        error
-                    />
-                }.into_any(),
-            }}
+            <div id="product-details" class="scroll-mt-24">
+                {match data.selected_product {
+                    Ok(product) => view! {
+                        <SelectedProductCard product=product />
+                    }.into_any(),
+                    Err(error) => view! {
+                        <ProductTransportErrorMessage
+                            context=build_shell_view_model(route_context.locale.as_deref()).load_error
+                            error
+                        />
+                    }.into_any(),
+                }}
+            </div>
             <CatalogRail catalog=data.products />
         </div>
     }
@@ -624,9 +627,20 @@ fn CatalogRail(catalog: ProductList) -> impl IntoView {
     }
 
     let has_links = previous.is_some() || next.is_some();
-    let open_label = view_model.open_label.clone();
     let price_missing_label = view_model.price_missing_label.clone();
-    let is_ru = locale.as_deref() == Some("ru");
+    let sale_label = t(locale.as_deref(), "product-list-sale", "Sale");
+    let bundle_label = t(locale.as_deref(), "product-selected-bundle", "Bundle");
+    // Keep the discovery state on this combined list/detail route, not the previous SKU or quote.
+    let catalog_query = [
+        "search",
+        "category_id",
+        "attribute_filters",
+        "sort_by",
+        "sort_direction",
+        "page",
+        "currency",
+    ]
+    .map(|key| (key, read_route_query_value(&route_context, key)));
 
     view! {
         <div class="space-y-4">
@@ -636,67 +650,62 @@ fn CatalogRail(catalog: ProductList) -> impl IntoView {
                     {view_model.total_label.clone()}
                 </span>
             </div>
-            <ul role="list" class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+            <ul role="list" class="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4">
                 {view_model.items.into_iter().map(|product| {
-                    let open_label = open_label.clone();
-                    let is_item_bundle = product.product_type.eq_ignore_ascii_case("bundle");
-                    let image_block = match product.image_url.as_deref() {
-                        Some(image_url) => {
-                            let image_alt = product.image_alt.clone();
-                            let image_url = image_url.to_string();
-                            view! {
-                                <div class="flex aspect-4/3 w-full items-center justify-center overflow-hidden bg-muted/40">
-                                    <img class="h-full w-full object-contain" src=image_url alt=image_alt loading="lazy" />
-                                </div>
-                            }.into_any()
-                        }
-                        None => view! { <div aria-hidden="true" class="aspect-4/3 w-full bg-muted/40"></div> }.into_any(),
-                    };
+                    let href = format!("{}#product-details", apply_ui_query_pairs(&product.href, &catalog_query));
+                    let sale = product.on_sale.then(|| sale_label.clone());
+                    let bundle = product.is_bundle.then(|| bundle_label.clone());
+                    let price_missing_label = price_missing_label.clone();
                     view! {
                         <li class="min-w-0">
                             <article class="h-full">
-                                <Card class="h-full gap-0! overflow-hidden py-0! transition hover:border-primary/40 focus-within:border-primary/40">
-                                    {image_block}
-                                    <CardContent class="flex-1 px-4! pt-4">
-                                        <div class="flex items-center justify-between gap-2">
-                                            <div class="text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">{product.product_type}</div>
-                                            {if is_item_bundle {
+                                <Card class="h-full gap-0! overflow-hidden rounded-lg py-0! transition hover:border-primary/50 focus-within:border-primary">
+                                    <a href=href class="group flex h-full flex-col rounded-lg -outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring">
+                                        <div class="relative flex aspect-square items-center justify-center bg-muted/30 p-3 sm:p-5">
+                                            {if let Some(image_url) = product.image_url {
                                                 view! {
-                                                    <span class="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
-                                                        {if is_ru { "Комплект" } else { "Bundle" }}
-                                                    </span>
+                                                    <img class="h-full w-full object-contain" src=image_url alt=product.image_alt loading="lazy" />
                                                 }.into_any()
                                             } else {
-                                                view! { <span class="hidden" /> }.into_any()
-                                            }}
-                                        </div>
-                                        <h4 class="mt-2 break-words text-base font-semibold text-card-foreground">{product.title}</h4>
-                                        <p class="mt-2 text-sm text-muted-foreground">{product.vendor}</p>
-                                        <p class="mt-1 text-xs text-muted-foreground">{product.seller_boundary}</p>
-                                        <div class="mt-3 flex items-center gap-2">
-                                            {match product.price_label {
-                                                Some(price_label) => view! {
-                                                    <span class="text-base font-semibold text-card-foreground">{price_label}</span>
-                                                }.into_any(),
-                                                None => view! {
-                                                    <span class="text-xs text-muted-foreground">{price_missing_label.clone()}</span>
-                                                }.into_any(),
-                                            }}
-                                            {if product.on_sale {
                                                 view! {
-                                                    <span class="rounded-full bg-destructive/10 px-2 py-0.5 text-[10px] font-semibold text-destructive">
-                                                        {if is_ru { "Скидка" } else { "Sale" }}
-                                                    </span>
+                                                    <svg aria-hidden="true" class="size-10 text-muted-foreground" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                                                        <path d="m12 2 9 5v10l-9 5-9-5V7l9-5Zm0 10 9-5m-9 5L3 7m9 5v10"/>
+                                                    </svg>
+                                                }.into_any()
+                                            }}
+                                            {if sale.is_some() || bundle.is_some() {
+                                                view! {
+                                                    <div class="absolute inset-s-2 top-2 flex flex-wrap gap-1">
+                                                        {sale.map(|label| view! {
+                                                            <span class="rounded bg-destructive px-1.5 py-0.5 text-xs font-medium text-destructive-foreground">{label}</span>
+                                                        })}
+                                                        {bundle.map(|label| view! {
+                                                            <span class="rounded bg-secondary px-1.5 py-0.5 text-xs font-medium text-secondary-foreground">{label}</span>
+                                                        })}
+                                                    </div>
                                                 }.into_any()
                                             } else {
-                                                view! { <span class="hidden" /> }.into_any()
+                                                ().into_any()
                                             }}
                                         </div>
-                                    </CardContent>
-                                    <CardFooter class="flex flex-wrap items-center justify-between gap-3 px-4! py-4">
-                                        <span class="text-xs text-muted-foreground">{product.published_at}</span>
-                                        <a class="inline-flex text-sm font-medium text-primary hover:underline focus-visible:underline" href=product.href>{open_label}</a>
-                                    </CardFooter>
+                                        <CardContent class="flex flex-1 flex-col gap-1 p-3! sm:p-4!">
+                                            <p class="break-words text-xs text-muted-foreground">{product.vendor}</p>
+                                            <h4 class="line-clamp-2 break-words text-sm font-semibold text-card-foreground group-hover:underline group-focus-visible:underline">{product.title}</h4>
+                                            <div class="mt-auto flex flex-wrap items-baseline gap-x-2 pt-2">
+                                                {match product.price_label {
+                                                    Some(price_label) => view! {
+                                                        <span class="break-words text-sm font-bold tabular-nums text-card-foreground">{price_label}</span>
+                                                    }.into_any(),
+                                                    None => view! {
+                                                        <span class="text-xs text-muted-foreground">{price_missing_label}</span>
+                                                    }.into_any(),
+                                                }}
+                                                {product.compare_at_price_label.map(|label| view! {
+                                                    <del class="text-xs tabular-nums text-muted-foreground">{label}</del>
+                                                })}
+                                            </div>
+                                        </CardContent>
+                                    </a>
                                 </Card>
                             </article>
                         </li>

@@ -22,7 +22,11 @@ wires Cart SSR and the optional buyer assets explicitly.
 - Render the public catalog rail and selected product detail for the current
   tenant. A selected-product read failure is shown in the detail pane while the
   catalog grid continues to show the published results from the selected transport.
-  Cards use the shared Leptos UI primitives; the published Page Builder Product
+  Catalog cards use the shared Leptos UI primitives, a two-column mobile grid,
+  and a single link to open the selected buyer panel. That link retains catalog
+  search, filters, sorting, page and display currency without copying the previous
+  product's SKU or quote selectors. Prices and compare-at labels come from Product's
+  catalog snapshot, not from the buyer quote. The published Page Builder Product
   Showcase can open this route via the host's locale-aware `catalog:open` action.
   Product detail places the owner-ordered photo gallery beside the existing
   buyer panel on wide screens and stacks them on small screens. Thumbnail

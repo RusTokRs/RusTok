@@ -121,7 +121,7 @@ export async function ProductGrid({
             <ul className="grid list-none grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4">
               {products.map((product) => (
                 <li key={product.id} className="min-w-0">
-                  <ProductCard product={product} locale={locale} />
+                  <ProductCard product={product} locale={locale} currencyCode={currencyCode} />
                 </li>
               ))}
             </ul>

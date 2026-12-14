@@ -36,6 +36,7 @@ product-list-total = { $count } всего
 product-list-vendorFallback = Независимый бренд
 product-list-imageAlt = {"Изображение товара: "}
 product-list-noPrice = Цена по запросу
+product-list-sale = Скидка
 product-list-priceFrom = от { $value }
 product-selected-catalog = каталог
 product-selected-catalogSnapshot = catalog snapshot

@@ -317,7 +317,9 @@ pub struct ProductCatalogRailItemViewModel {
     /// Catalog-card price snapshot label; `None` when the product has no base
     /// price yet.
     pub price_label: Option<String>,
+    pub compare_at_price_label: Option<String>,
     pub on_sale: bool,
+    pub is_bundle: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -847,13 +849,10 @@ pub fn format_product_list_price_from(
     template: &str,
     price: &crate::model::ProductListPrice,
 ) -> String {
-    let value = match price.compare_at_amount.as_deref() {
-        Some(compare_at) if price.on_sale => {
-            format!("{} {} ({compare_at})", price.currency_code, price.amount)
-        }
-        _ => format!("{} {}", price.currency_code, price.amount),
-    };
-    template.replace("{value}", value.as_str())
+    template.replace(
+        "{value}",
+        &format!("{} {}", price.amount, price.currency_code),
+    )
 }
 
 pub fn build_catalog_rail_view_model(
@@ -902,10 +901,25 @@ pub fn build_catalog_rail_view_model(
             price_label: product.price_from.as_ref().map(|price| {
                 format_product_list_price_from(labels.price_from_template.as_str(), price)
             }),
+            compare_at_price_label: product.price_from.as_ref().and_then(|price| {
+                if !price.on_sale {
+                    return None;
+                }
+                price
+                    .compare_at_amount
+                    .as_deref()
+                    .filter(|amount| !amount.is_empty())
+                    .map(|amount| format!("{amount} {}", price.currency_code))
+            }),
             on_sale: product
                 .price_from
                 .as_ref()
                 .is_some_and(|price| price.on_sale),
+            is_bundle: product
+                .product_type
+                .as_deref()
+                .is_some_and(|kind| kind.eq_ignore_ascii_case("bundle"))
+                || product.tags.iter().any(|tag| tag.eq_ignore_ascii_case("bundle")),
         })
         .collect();
 
@@ -1390,8 +1404,9 @@ mod tests {
         assert_eq!(item.image_alt, "Trail boot side view");
         assert_eq!(
             item.price_label.as_deref(),
-            Some("from USD 129.00 (159.00)")
+            Some("from 129.00 USD")
         );
+        assert_eq!(item.compare_at_price_label.as_deref(), Some("159.00 USD"));
         assert!(item.on_sale);
     }
 
