@@ -17,6 +17,7 @@ interface Props {
   locale: string;
   canChoose: boolean;
   renderImagePicker?: CategoryImagePickerRenderer;
+  renderImagePreview?: (id: string) => ReactNode;
   onClose: () => void;
 }
 
@@ -46,7 +47,7 @@ export function CategoryImageDialog(props: Props) {
   );
 }
 
-function CategoryImageFields({ category, opts, locale, canChoose, renderImagePicker, initial, reload, pending, setPending }: Props & {
+function CategoryImageFields({ category, opts, locale, canChoose, renderImagePicker, renderImagePreview, initial, reload, pending, setPending }: Props & {
   initial: Awaited<ReturnType<typeof getCategoryImage>>;
   reload: () => void;
   pending: boolean;
@@ -78,7 +79,22 @@ function CategoryImageFields({ category, opts, locale, canChoose, renderImagePic
 
   return (
     <>
-      <p className='text-sm'>{t(selected ? 'selected' : 'none')} {selected && <code className='break-all'>{selected}</code>}</p>
+      {!failed && <div className='space-y-1.5'>
+        <p className='text-sm font-medium'>{t('current')}</p>
+        {current.imageMediaId ? (
+          renderImagePreview?.(current.imageMediaId) ??
+            <p className='text-muted-foreground text-sm'>{t('previewUnavailable')}</p>
+        ) : <p className='text-muted-foreground text-sm'>{t('none')}</p>}
+      </div>}
+      {dirty && !failed && (
+        <div className='space-y-1.5'>
+          <p className='text-sm font-medium'>{t('selected')}</p>
+          {selected ? (
+            renderImagePreview?.(selected) ??
+              <p className='text-muted-foreground text-sm'>{t('previewUnavailable')}</p>
+          ) : <p className='text-muted-foreground text-sm'>{t('none')}</p>}
+        </div>
+      )}
       {canChoose ? renderImagePicker?.((id) => { if (!disabled) { setSelected(id); setNotice(null); } }, disabled) : null}
       <DialogFooter>
         <Button type='button' variant='outline' disabled={disabled || !selected} onClick={() => { setSelected(null); setNotice(null); }}>{t('clear')}</Button>

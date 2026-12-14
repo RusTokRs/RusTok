@@ -29,6 +29,13 @@ pub struct MediaListItem {
     pub created_at: String,
 }
 
+/// Presentation returned by a scoped, authorized Media image lookup.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MediaImagePreview {
+    pub url: String,
+    pub filename: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MediaTranslationPayload {
     pub id: String,

@@ -1,10 +1,10 @@
 'use client';
 
-import { MediaImagePicker } from '@rustok/media-admin';
+import { MediaImagePicker, SelectedMediaImage } from '@rustok/media-admin';
 import { CategoriesPage } from '@rustok/product-admin';
 
 export function ProductCategoriesClient() {
-  return <CategoriesPage renderImagePicker={(onPick, disabled) => (
+  return <CategoriesPage renderImagePreview={(id) => <SelectedMediaImage id={id} />} renderImagePicker={(onPick, disabled) => (
     <MediaImagePicker onPick={onPick} disabled={disabled} />
   )} />;
 }

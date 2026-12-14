@@ -43,7 +43,7 @@ pub(super) fn CategoryImageEditor(
     let t = |key, fallback| crate::i18n::t(locale.as_deref(), key, fallback);
     let heading = t("product-category-image-title", "Category image");
     let close = t("product-category-image-close", "Close");
-    let current = t("product-category-image-current", "Current image asset");
+    let current = t("product-category-image-current", "Current image");
     let none = t("product-category-image-none", "No image");
     let selected = t("product-category-image-selected", "Selection to save");
     let save = t("product-category-image-save", "Save image");
@@ -57,6 +57,12 @@ pub(super) fn CategoryImageEditor(
     let access = category_image_access();
     let token = use_token();
     let tenant = use_tenant();
+    let preview_auth = auth.clone();
+    let preview_allowed = Signal::derive(move || {
+        access.get() && preview_auth.client_scope().is_ready() && preview_auth.user().get().is_some_and(|user| {
+            has_permission(&user.permissions, "media", "read")
+        })
+    });
     let picker_auth = auth.clone();
     let picker_allowed = Signal::derive(move || {
         picker_auth.user().get().is_some_and(|user| {
@@ -163,15 +169,31 @@ pub(super) fn CategoryImageEditor(
                     <Button size=Size::Sm variant=ButtonVariant::Outline on_click=Box::new(move || run.run(false))>{reload.clone()}</Button>
                 </Show>
                 <Show when=move || baseline.get().is_some()>
-                    <p class="text-sm break-all">
-                        {current.clone()}": "
-                        {move || baseline.get().and_then(|(_, snapshot)| snapshot.image_media_id).unwrap_or_else(|| no_image.get_value())}
-                    </p>
-                    <Show when=move || draft.get().is_some()>
-                        <p class="text-sm break-all">{selected.clone()}": "
-                            {move || draft.get().flatten().unwrap_or_else(|| no_image.get_value())}
-                        </p>
-                    </Show>
+                    <div class="space-y-1">
+                        <p class="text-sm font-medium">{current.clone()}</p>
+                        {move || baseline.get().map(|(tenant_id, snapshot)| match snapshot.image_media_id {
+                            Some(media_id) => view! {
+                                <CategoryMediaPreview tenant_id media_id allowed=preview_allowed />
+                            }.into_any(),
+                            None => view! { <p class="text-sm text-muted-foreground">{no_image.get_value()}</p> }.into_any(),
+                        })}
+                    </div>
+                    {move || baseline.get().and_then(|(tenant_id, snapshot)| draft.get()
+                        .filter(|next| *next != snapshot.image_media_id).map(|next| (tenant_id, next)))
+                        .map({
+                            let selected = selected.clone();
+                            move |(tenant_id, next)| view! {
+                                <div class="space-y-1">
+                                    <p class="text-sm font-medium">{selected.clone()}</p>
+                                    {match next {
+                                        Some(media_id) => view! {
+                                            <CategoryMediaPreview tenant_id media_id allowed=preview_allowed />
+                                        }.into_any(),
+                                        None => view! { <p class="text-sm text-muted-foreground">{no_image.get_value()}</p> }.into_any(),
+                                    }}
+                                </div>
+                            }
+                        })}
                     <div class="flex flex-wrap items-center gap-2">
                         <Show when=move || picker_allowed.get()>
                             <rustok_media_admin::MediaImagePicker disabled=picker_disabled
@@ -194,5 +216,97 @@ pub(super) fn CategoryImageEditor(
                 </Show>
             </CardContent>
         </Card>
+    }
+}
+
+/// One preview, owned by the current confirmed or draft selection. A response
+/// never crosses a disposed preview, an auth generation, or an expected tenant.
+#[component]
+fn CategoryMediaPreview(tenant_id: String, media_id: String, allowed: Signal<bool>) -> impl IntoView {
+    let auth = use_auth();
+    let token = use_token();
+    let tenant = use_tenant();
+    let locale = use_context::<UiRouteContext>().and_then(|context| context.locale);
+    let loading = StoredValue::new(crate::i18n::t(
+        locale.as_deref(), "product-category-image-preview-loading", "Loading image preview…",
+    ));
+    let unavailable = StoredValue::new(crate::i18n::t(
+        locale.as_deref(), "product-category-image-preview-unavailable", "Image preview unavailable",
+    ));
+    let image_label = StoredValue::new(crate::i18n::t(
+        locale.as_deref(), "product-category-image-title", "Category image",
+    ));
+    let ids = StoredValue::new((tenant_id, media_id));
+    let generation = RwSignal::new(0_u64);
+    let auth_for_view = auth.clone();
+    let loaded = RwSignal::new(None);
+    let image_failed = RwSignal::new(false);
+
+    Effect::new(move |_| {
+        let stamp = auth.client_scope();
+        let tenant_slug = tenant.get();
+        let actor = auth.user().get().map(|user| user.id);
+        let enabled = allowed.get();
+        let Some(next) = generation.get_untracked().checked_add(1) else { return; };
+        generation.set(next);
+        loaded.set(None);
+        image_failed.set(false);
+        // No request for an unsigned actor or someone without Media read.
+        if !enabled || !stamp.is_ready() || actor.is_none() { return; }
+        let (tenant_id, media_id) = ids.get_value();
+        let token = token.get_untracked();
+        let auth = auth.clone();
+        spawn_local(async move {
+            let preview = rustok_media_admin::fetch_media_image_preview(
+                media_id, tenant_id, token, tenant_slug.clone(),
+            ).await.ok().flatten();
+            if generation.try_get_untracked() == Some(next)
+                && auth.client_scope_untracked() == stamp
+                && auth.user().try_get_untracked().flatten().map(|user| user.id) == actor
+                && tenant.try_get_untracked() == Some(tenant_slug.clone())
+                && allowed.try_get_untracked() == Some(true)
+            {
+                loaded.set(Some((stamp, actor, tenant_slug, preview)));
+            }
+        });
+    });
+
+    move || {
+        let unavailable_view = || view! {
+            <p role="status" class="text-sm text-muted-foreground">{unavailable.get_value()}</p>
+        }.into_any();
+        let current_stamp = auth_for_view.client_scope();
+        if !allowed.get() || !current_stamp.is_ready() { return unavailable_view(); }
+        match loaded.get() {
+            Some((stamp, actor, tenant_slug, preview))
+                if stamp == current_stamp
+                    && actor == auth_for_view.user().get().map(|user| user.id)
+                    && tenant_slug == tenant.get() =>
+            {
+                let Some(preview) = preview else { return unavailable_view(); };
+                let has_filename = !preview.filename.is_empty();
+                let rendered_generation = generation.get_untracked();
+                let alt = if has_filename { String::new() } else { image_label.get_value() };
+                view! {
+                    <div class="flex items-center gap-3 min-w-0">
+                        {if image_failed.get() { unavailable_view() } else { view! {
+                            <img src=preview.url alt=alt width="64" height="64"
+                            referrerpolicy="no-referrer" class="h-16 w-16 shrink-0 rounded-md border object-contain"
+                            on:error=move |_| {
+                                if generation.try_get_untracked() == Some(rendered_generation) {
+                                    image_failed.set(true);
+                                }
+                            } />
+                        }.into_any() }}
+                        {has_filename.then(|| view! {
+                            <span class="text-sm break-all">{preview.filename}</span>
+                        })}
+                    </div>
+                }.into_any()
+            }
+            _ => view! {
+                <p role="status" class="text-sm text-muted-foreground">{loading.get_value()}</p>
+            }.into_any(),
+        }
     }
 }

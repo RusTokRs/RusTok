@@ -27,10 +27,11 @@ export async function getCategoryImagePermissions(opts: GqlOpts) {
   );
   const permissions = new Set(me.permissions.map((claim) => claim.trim().toLowerCase()));
   const has = (resource: string, operation: string) =>
-    permissions.has('*:*') || permissions.has(resource + ':*') ||
+    permissions.has('*') || permissions.has('*:*') || permissions.has(resource + ':*') ||
     permissions.has(resource + ':manage') || permissions.has(resource + ':' + operation);
   const manage = has('products', 'manage') && has('taxonomy', 'read') && has('taxonomy', 'update');
-  return { manage, choose: manage && has('media', 'read') && has('media', 'list') };
+  const preview = manage && has('media', 'read');
+  return { manage, preview, choose: preview && has('media', 'list') };
 }
 
 function validate(snapshot: CategoryImageSnapshot, categoryId: string) {

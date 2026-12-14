@@ -367,7 +367,7 @@ product-document-pending = Исход сохранения товара неиз
 
 product-category-image-title = Изображение категории
 product-category-image-close = Закрыть
-product-category-image-current = Текущий медиафайл
+product-category-image-current = Текущее изображение
 product-category-image-none = Нет изображения
 product-category-image-selected = Выбор для сохранения
 product-category-image-save = Сохранить изображение
@@ -377,3 +377,5 @@ product-category-image-loading = Загружается изображение �
 product-category-image-load-error = Не удалось загрузить изображение категории.
 product-category-image-save-error = Не удалось подтвердить изменение. Перезагрузите изображение перед редактированием.
 product-category-image-saved = Изображение категории сохранено.
+product-category-image-preview-loading = Загружается предпросмотр…
+product-category-image-preview-unavailable = Предпросмотр изображения недоступен

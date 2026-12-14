@@ -1,5 +1,6 @@
 use crate::model::{
-    MediaListItem, MediaTranslationPayload, MediaUsageSnapshot, UpsertTranslationPayload,
+    MediaImagePreview, MediaListItem, MediaTranslationPayload, MediaUsageSnapshot,
+    UpsertTranslationPayload,
 };
 use rustok_ui_core::{normalize_ui_text, ui_busy_key, ui_busy_key_with_id};
 
@@ -525,6 +526,28 @@ pub(crate) fn pickable_image(item: &MediaListItem) -> bool {
             .starts_with("image/")
 }
 
+pub(crate) fn media_image_preview(
+    item: MediaListItem,
+    asset: uuid::Uuid,
+    tenant: uuid::Uuid,
+) -> Option<MediaImagePreview> {
+    if uuid::Uuid::parse_str(&item.id).ok() != Some(asset)
+        || uuid::Uuid::parse_str(&item.tenant_id).ok() != Some(tenant)
+        || !pickable_image(&item)
+    {
+        return None;
+    }
+    let original_name = item.original_name.trim();
+    Some(MediaImagePreview {
+        url: item.public_url,
+        filename: if original_name.is_empty() {
+            item.filename.trim().to_owned()
+        } else {
+            original_name.to_owned()
+        },
+    })
+}
+
 #[cfg(test)]
 mod image_picker_tests {
     use super::*;
@@ -546,6 +569,15 @@ mod image_picker_tests {
             created_at: String::new(),
         };
         assert!(pickable_image(&item));
+        let asset = uuid::Uuid::from_u128(0x00000000000040008000000000000001);
+        let tenant = uuid::Uuid::from_u128(2);
+        assert!(media_image_preview(item.clone(), asset, tenant).is_none());
+        item.tenant_id = tenant.to_string();
+        assert!(media_image_preview(item.clone(), uuid::Uuid::from_u128(3), tenant).is_none());
+        assert_eq!(
+            media_image_preview(item.clone(), asset, tenant),
+            Some(MediaImagePreview { url: item.public_url.clone(), filename: "pic.png".into() })
+        );
         item.public_url = "//unexpected.example/image".into();
         assert!(!pickable_image(&item));
         item.public_url = "tenant/internal/file".into();

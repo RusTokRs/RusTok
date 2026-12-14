@@ -24,9 +24,12 @@ the editor must reload, not retry with the latest revision automatically.
 The routed Categories workspace embeds the Media-owned public image picker for
 an admitted structural category. A selected file or removal remains a local
 draft until **Save**. Failed or stale saves never update the stored selection.
-Changing authenticated scope or category discards the local draft and any late
-response. The picker does not upload a new file or write Product media
-attachments.
+The editor previews the confirmed or staged selection from the Media owner’s
+exact, tenant-scoped asset read. If the image cannot be previewed, the editor
+reports that separately from the assignment; an unavailable preview never
+changes the saved reference or its revision. Changing authenticated scope or
+category discards the local draft and any late response. The picker does not
+upload a new file or write Product media attachments.
 
 ## Responsibilities
 
