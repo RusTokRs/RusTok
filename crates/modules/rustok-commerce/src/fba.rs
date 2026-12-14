@@ -178,7 +178,7 @@ mod tests {
             trace
                 .provider_entry("pricing")
                 .map(|entry| entry.contract_id.as_str()),
-            Some("pricing.read_projection.v1")
+            Some("pricing.read_projection")
         );
         assert!(
             trace

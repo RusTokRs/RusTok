@@ -1,4 +1,6 @@
-import { isCurrentProductCatalogContract, productCatalogContractId } from './lib/product-fba-contract.mjs';
+import {
+  currentEcommerceContractId, ecommerceProviderContractId, matchesEcommerceProviderContract,
+} from './lib/ecommerce-fba-contract.mjs';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { reExportedNames, requirePortSurface } from './lib/rust-public-surface.mjs';
@@ -306,10 +308,11 @@ export function verifyEcommerceFbaRegistries({
 
     if (!manifest.includes('[fba.provider]')) fail(`${module} manifest lacks [fba.provider]`);
     if (!manifest.includes(`registry = "contracts/${module}-fba-registry.json"`)) fail(`${module} manifest registry path drift`);
-    if (module === 'product') {
-      if (!isCurrentProductCatalogContract(registry) ||
-          !manifest.includes(`contract_id = "${productCatalogContractId}"`) ||
-          /^[ \t]*contract_version\s*=/m.test(manifest)) fail('product manifest/provider contract identity drift');
+    const currentId = currentEcommerceContractId(module);
+    if (currentId !== undefined) {
+      if (!matchesEcommerceProviderContract(module, registry) ||
+          !manifest.includes(`contract_id = "${currentId}"`) ||
+          /^[ \t]*contract_version\s*=/m.test(manifest)) fail(`${module} manifest/provider contract identity drift`);
     } else if (!manifest.includes(`contract_version = "${registry.contract_version}"`)) {
       fail(`${module} manifest contract version drift`);
     }
@@ -432,7 +435,7 @@ export function verifyEcommerceFbaRegistries({
     const provider = providerRegistries.get(module);
     const consumer = commerceRegistry.providers.find((entry) => entry.module === module);
     if (!consumer) fail(`commerce FBA registry lacks provider ${module}`);
-    const contractId = module === 'product' ? productCatalogContractId : provider.contract_version;
+    const contractId = ecommerceProviderContractId(module, provider);
     if (consumer.contract_id !== contractId || Object.hasOwn(consumer, 'contract_version')) {
       fail(`commerce provider ${module} contract identity drift`);
     }

@@ -108,15 +108,23 @@ fs.writeFileSync(
 );
 expectFailure(missingLookupHelper, /commerce fba\.rs missing typed lookup helper/);
 
-for (const [file, select, pattern] of [
-  ['crates/modules/rustok-product/contracts/product-fba-registry.json', (value) => value, /product runtime smoke contract identity drift/],
-  ['crates/modules/rustok-product/contracts/evidence/product-runtime-contract-smoke.json', (value) => value, /product runtime smoke contract identity drift/],
-  ['crates/modules/rustok-product/contracts/evidence/product-runtime-fallback-smoke.json', (value) => value, /product runtime fallback smoke contract identity drift/],
+const identitySurfaces = ['product', 'pricing'].flatMap((module) => [
+  [`crates/modules/rustok-${module}/contracts/${module}-fba-registry.json`,
+    (value) => value, `${module} runtime smoke contract identity drift`],
+  [`crates/modules/rustok-${module}/contracts/evidence/${module}-runtime-contract-smoke.json`,
+    (value) => value, `${module} runtime smoke contract identity drift`],
   ['crates/modules/rustok-commerce/contracts/commerce-fba-registry.json',
-    (value) => value.providers.find((entry) => entry.module === 'product'), /product commerce registry contract identity drift/],
+    (value) => value.providers.find((entry) => entry.module === module), `${module} commerce registry contract identity drift`],
   ['crates/modules/rustok-commerce/contracts/evidence/commerce-domain-provider-invocation-trace.json',
-    (value) => value.modules.find((entry) => entry.provider_module === 'product'), /product invocation trace contract identity drift/],
-]) {
+    (value) => value.modules.find((entry) => entry.provider_module === module), `${module} invocation trace contract identity drift`],
+]);
+identitySurfaces.push([
+  'crates/modules/rustok-product/contracts/evidence/product-runtime-fallback-smoke.json',
+  (value) => value, 'product runtime fallback smoke contract identity drift',
+]);
+for (const [file, select, message] of identitySurfaces) {
+  const pattern = new RegExp(message);
+
   const root = fixture();
   try {
     const filePath = path.join(root, file);

@@ -1,4 +1,4 @@
-import { isCurrentProductCatalogContract, productCatalogContractId } from './lib/product-fba-contract.mjs';
+import { ecommerceProviderContractId, matchesEcommerceProviderContract } from './lib/ecommerce-fba-contract.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -372,7 +372,7 @@ export function verifyCommerceDomainFbaRuntimeSmoke({ root = defaultRoot, module
     if (!traceEntry) fail(`${module} invocation trace entry missing`);
     if (traceEntry.provider_registry !== registryPath) fail(`${module} invocation trace provider registry drift`);
     if (traceEntry.runtime_contract_smoke !== smokePath) fail(`${module} invocation trace smoke path drift`);
-    const contractId = module === 'product' ? productCatalogContractId : registry.contract_version;
+    const contractId = ecommerceProviderContractId(module, registry);
     if (traceEntry.contract_id !== contractId || Object.hasOwn(traceEntry, 'contract_version')) {
       fail(`${module} invocation trace contract identity drift`);
     }
@@ -392,9 +392,7 @@ export function verifyCommerceDomainFbaRuntimeSmoke({ root = defaultRoot, module
     if (smoke.status !== 'executable_no_compile') fail(`${module} runtime smoke status drift`);
     if (smoke.generated_from !== registryPath) fail(`${module} runtime smoke source drift`);
     if (smoke.runner !== 'scripts/verify/verify-commerce-domain-fba-runtime-smoke.mjs') fail(`${module} runtime smoke runner drift`);
-    if (module === 'product'
-      ? ![registry, smoke].every(isCurrentProductCatalogContract)
-      : smoke.contract_version !== contractId) {
+    if (!matchesEcommerceProviderContract(module, registry, smoke)) {
       fail(`${module} runtime smoke contract identity drift`);
     }
     if (registry.evidence?.runtime_contract_smoke !== smokePath) fail(`${module} registry runtime evidence path drift`);
@@ -415,7 +413,7 @@ export function verifyCommerceDomainFbaRuntimeSmoke({ root = defaultRoot, module
       fail(`${module} invocation trace degraded mode does not mirror planned fallback smoke`);
     }
     if (runtimeFallbackSmoke) {
-      if (!isCurrentProductCatalogContract(runtimeFallbackSmoke)) fail(`${module} runtime fallback smoke contract identity drift`);
+      if (!matchesEcommerceProviderContract(module, registry, runtimeFallbackSmoke)) fail(`${module} runtime fallback smoke contract identity drift`);
       if (runtimeFallbackSmoke.status !== 'no_compile_executable_runtime_fallback_smoke') {
         fail(`${module} runtime fallback smoke status drift`);
       }

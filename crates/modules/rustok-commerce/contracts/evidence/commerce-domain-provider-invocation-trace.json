@@ -31,7 +31,7 @@
       "consumer_module": "commerce",
       "provider_registry": "crates/modules/rustok-pricing/contracts/pricing-fba-registry.json",
       "runtime_contract_smoke": "crates/modules/rustok-pricing/contracts/evidence/pricing-runtime-contract-smoke.json",
-      "contract_id": "pricing.read_projection.v1",
+      "contract_id": "pricing.read_projection",
       "ports": ["PricingReadPort", "PricingWritePort"],
       "operations": [
         "resolve_product_price",

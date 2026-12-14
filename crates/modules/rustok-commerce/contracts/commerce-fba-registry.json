@@ -7,7 +7,7 @@
   "providers": [
     {
       "module": "pricing",
-      "contract_id": "pricing.read_projection.v1",
+      "contract_id": "pricing.read_projection",
       "registry": "crates/modules/rustok-pricing/contracts/pricing-fba-registry.json",
       "ports": [
         "PricingReadPort",
