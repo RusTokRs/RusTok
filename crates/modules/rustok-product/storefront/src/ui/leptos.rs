@@ -574,7 +574,9 @@ fn SelectedProductCard(product: Option<ProductDetail>, category: Option<UiBreadc
         .flatten();
     let has_recommendations = !recommendations.related.is_empty() || !recommendations.accessories.is_empty();
     let view_model = build_selected_product_view_model(&product, locale.as_deref());
-    let breadcrumbs = crate::core::build_product_breadcrumbs(&route_context, category, view_model.title.clone());
+    let breadcrumbs = crate::core::build_product_breadcrumbs(&route_context, category.clone(), view_model.title.clone());
+    let purchase_category = category.and_then(|category| category.href.map(|href| (category.label, href)));
+    let category_label = t(locale.as_deref(), "product.list.categoryLabel", "Category");
     let breadcrumb_label = t(locale.as_deref(), "product.selected.breadcrumbLabel", "Breadcrumb");
     #[cfg(feature = "ssr")]
     let tenant = use_context::<rustok_api::TenantContext>().map(|tenant| tenant.slug);
@@ -687,6 +689,17 @@ fn SelectedProductCard(product: Option<ProductDetail>, category: Option<UiBreadc
                             }.into_any()
                         }
                     }}
+                    {purchase_category.map(|(name, href)| view! {
+                        <p class="flex min-w-0 flex-wrap items-baseline gap-x-1 text-sm text-muted-foreground">
+                            <span>{category_label}":"</span>
+                            <a href=href class=button_classes(
+                                ButtonVariant::Link, Size::Md,
+                                Some("h-auto min-w-0 max-w-full whitespace-normal p-0 text-start underline [overflow-wrap:anywhere]"),
+                            )>
+                                <bdi dir="auto">{name}</bdi>
+                            </a>
+                        </p>
+                    })}
                 </div>
             </div>
 

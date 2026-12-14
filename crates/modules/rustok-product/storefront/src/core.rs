@@ -412,14 +412,15 @@ pub(super) fn product_category_breadcrumb(
     });
     let category = matches.next()?;
     let label = category.label.trim();
-    if matches.next().is_some() || label.is_empty() {
+    let id = primary_category_id.to_string();
+    if matches.next().is_some() || label.is_empty() || label.eq_ignore_ascii_case(&id) {
         return None;
     }
     let route = product_breadcrumb_route(route);
     let catalog = route.module_route_base(route.route_segment.as_deref().unwrap_or("products"));
     Some(UiBreadcrumb {
         label: label.to_owned(),
-        href: Some(apply_ui_query_pairs(&catalog, &[("category_id", Some(primary_category_id.to_string()))])),
+        href: Some(apply_ui_query_pairs(&catalog, &[("category_id", Some(id))])),
         is_current: false,
     })
 }
@@ -1475,6 +1476,9 @@ mod tests {
         };
         assert!(product_category_breadcrumb(&route, primary, &[]).is_none());
         assert!(product_category_breadcrumb(&route, primary, &[admitted.clone(), admitted.clone()]).is_none());
+        let id_only = ProductCatalogCategoryOption { label: primary.to_string(), ..admitted.clone() };
+        assert!(product_category_breadcrumb(&route, primary, &[id_only]).is_none());
+
 
         let category = product_category_breadcrumb(
             &route,

@@ -87,7 +87,7 @@ export { ShopCatalog, ShopCatalogCategories, ShopCatalogNewProducts, ShopOvervie
 export { CatalogCategoryHeader } from "./components/catalog-category-header";
 export { ProductCard } from "./components/product-card";
 export { SameBrandProductsSection } from "./components/same-brand-products-section";
-export { ProductBreadcrumbs } from "./components/product-breadcrumbs";
+export { ProductBreadcrumbs, ProductCategoryMetadata, readVerifiedProductCategory } from "./components/product-breadcrumbs";
 export {
   ProductDetailView,
   type ProductDetailViewProps,

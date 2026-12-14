@@ -48,6 +48,8 @@ wires Cart SSR and the optional buyer assets explicitly.
   Checkout remains scoped to the confirmed Cart.
   The selected variant's catalog SKU appears below the purchase controls only
   when populated, independently of price, availability, and Cart state.
+  The Category link below purchase uses the same verified category and clean
+  catalog URL as the breadcrumb, with no extra request or buyer dependency.
   Product detail places the owner-ordered photo gallery beside the existing
   buyer panel on wide screens and stacks them on small screens. Inside the gallery,
   compact thumbnails run vertically beside the large photo on wide screens and

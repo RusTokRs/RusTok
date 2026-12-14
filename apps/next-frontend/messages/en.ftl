@@ -130,6 +130,7 @@ Product-galleryTitle = Product photos
 Product-relatedProducts = Related products
 Product-sameBrandProducts = Same brand
 Product-primaryBrandLabel = Brand:
+Product-primaryCategoryLabel = Category:
 Product-productAccessories = Accessories
 Product-shareCopy = Copy product link
 Product-shareCopied = Product link copied.

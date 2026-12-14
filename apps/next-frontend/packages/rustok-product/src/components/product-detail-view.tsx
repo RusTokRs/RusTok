@@ -10,7 +10,7 @@
 
 "use client";
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import Link from "@/shared/locale/shopper-navigation";
 import { ArrowLeft, ChevronLeft, ChevronRight, ExternalLink, Package, X, ZoomIn } from "lucide-react";
 import { Button } from "@/shared/ui/base/button";
@@ -30,7 +30,7 @@ import { ProductShareLink } from "./product-share-link";
 import { ProductDetailSections } from "./product-detail-sections";
 import type { StorefrontProductImage, StorefrontProductVariant } from "../api/types";
 
-export type ProductDetailViewProps = ProductBuyerPanelProps;
+export type ProductDetailViewProps = ProductBuyerPanelProps & { categoryMetadata?: ReactNode };
 
 function primaryBrandName({ brands: links, primaryBrand: brand }: ProductDetailViewProps["product"]): string | null {
   if (!Array.isArray(links)) return null;
@@ -382,6 +382,7 @@ function ProductGallery({
 export function ProductDetailView({
   product,
   locale,
+  categoryMetadata,
   ...buyerProps
 }: ProductDetailViewProps) {
   const t = useTranslations("Product");
@@ -472,7 +473,7 @@ export function ProductDetailView({
             preferredImageId={preferredImageId}
           />
         </div>
-        <section aria-labelledby={purchaseId} className="min-w-0 self-start border-t border-border pt-4 lg:col-start-2 lg:row-start-2">
+        <section aria-labelledby={purchaseId} className="min-w-0 space-y-3 self-start border-t border-border pt-4 lg:col-start-2 lg:row-start-2">
           <h2 id={purchaseId} className="sr-only">{t("purchaseTitle")}</h2>
           <ProductBuyerPanel
             {...buyerProps}
@@ -480,6 +481,7 @@ export function ProductDetailView({
             locale={locale}
             onSelectedVariantChange={onSelectedVariantChange}
           />
+          {categoryMetadata}
         </section>
       </div>
 

@@ -928,6 +928,8 @@ export type AppMessageKey =
   | 'Product.pricingUnpriced'
   | 'Product-primaryBrandLabel'
   | 'Product.primaryBrandLabel'
+  | 'Product-primaryCategoryLabel'
+  | 'Product.primaryCategoryLabel'
   | 'Product-productAccessories'
   | 'Product.productAccessories'
   | 'Product-purchaseTitle'
@@ -2012,6 +2014,8 @@ export interface AppMessageArgs {
   'Product.pricingUnpriced'?: Record<string, never>;
   'Product-primaryBrandLabel'?: Record<string, never>;
   'Product.primaryBrandLabel'?: Record<string, never>;
+  'Product-primaryCategoryLabel'?: Record<string, never>;
+  'Product.primaryCategoryLabel'?: Record<string, never>;
   'Product-productAccessories'?: Record<string, never>;
   'Product.productAccessories'?: Record<string, never>;
   'Product-purchaseTitle'?: Record<string, never>;
@@ -3097,6 +3101,8 @@ export interface AppMessages {
   'Product.pricingUnpriced': Record<string, never>;
   'Product-primaryBrandLabel': Record<string, never>;
   'Product.primaryBrandLabel': Record<string, never>;
+  'Product-primaryCategoryLabel': Record<string, never>;
+  'Product.primaryCategoryLabel': Record<string, never>;
   'Product-productAccessories': Record<string, never>;
   'Product.productAccessories': Record<string, never>;
   'Product-purchaseTitle': Record<string, never>;

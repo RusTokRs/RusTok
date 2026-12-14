@@ -42,6 +42,8 @@ Next.js storefront client package for the `rustok-product` module (`crates/modul
   share a wrapping row; Checkout still requires the same confirmed Cart.
   Below the purchase controls, the selected variant's catalog SKU is shown only
   if it is populated; no variant UUID is substituted.
+  A Category link below purchase shares the breadcrumb's one verified directory
+  read and carries only the category filter, not buyer or discovery state.
 - The optional Brand label uses the localized public projection for the product's
   sole active, admitted primary Brand. It is separate from vendor text.
 - Product detail copies a same-origin link to the exact Product and, if selected, its exact
