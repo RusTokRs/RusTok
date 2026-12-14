@@ -1,0 +1,26 @@
+[package]
+name = "rustok-rbac-ports"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "RusToK public RBAC decision contract"
+readme = "README.md"
+
+[features]
+default = []
+embedded = ["dep:rustok-core"]
+
+[dependencies]
+async-trait.workspace = true
+rustok-api.workspace = true
+rustok-core = { workspace = true, optional = true }
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+sea-orm-migration.workspace = true
+
+[lints]
+workspace = true

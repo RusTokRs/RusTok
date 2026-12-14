@@ -7,7 +7,7 @@ use rustok_ui_leptos::{Dialog, DialogContent, DialogTitle};
 
 use super::bridge::DrawerVisibility;
 use super::buyer::{BuyerCartController, CartCapability, use_buyer_cart};
-use crate::core::{BuyerCartLineAction, BuyerCartPhase, buyer_cart_badge};
+use crate::core::{BuyerCartLineAction, BuyerCartPhase, buyer_cart_badge, checkout_href};
 use crate::i18n::t;
 
 #[derive(Clone)]
@@ -17,6 +17,7 @@ struct Labels {
     no_reference: String,
     empty: String,
     view_cart: String,
+    checkout: String,
     decrease: String,
     remove: String,
     inspect: String,
@@ -44,6 +45,7 @@ fn labels(locale: Option<&str>) -> Labels {
         ),
         empty: t(locale, "cart-drawer-empty", "Your cart is empty"),
         view_cart: t(locale, "cart-drawer-viewCart", "View cart"),
+        checkout: t(locale, "cart-drawer-checkout", "Proceed to Checkout"),
         decrease: t(locale, "cart-drawer-decrease", "Decrease quantity"),
         remove: t(locale, "cart-drawer-remove", "Remove item"),
         inspect: t(locale, "cart-drawer-inspect", "Inspect cart"),
@@ -73,6 +75,7 @@ pub fn CartClient(
     persist_selection: Callback<String, Option<String>>,
     on_ready: Callback<BuyerCartController>,
     #[prop(default = true)] show_header: bool,
+    #[prop(optional)] checkout_route: Option<String>,
 ) -> impl IntoView {
     let source = use_context::<rustok_auth_ui::ui::leptos::AuthContext>()
         .map(|auth| auth.scope_source().to_string())
@@ -86,12 +89,14 @@ pub fn CartClient(
         persist_selection,
     );
     let drawer = DrawerVisibility::new();
+    let controller = controller.with_drawer_opener(Callback::new(move |_| drawer.set(true)));
     if !super::bridge::install(controller, drawer, source) {
         capability.fail_closed();
     }
     on_ready.run(controller);
     let labels = StoredValue::new(labels(locale.as_deref()));
     let locale = StoredValue::new(locale);
+    let checkout_route = StoredValue::new(checkout_route);
     let change_open = Callback::new(move |next: bool| {
         if !next || controller.context_ready() {
             drawer.set(next);
@@ -110,7 +115,7 @@ pub fn CartClient(
                 <header class="flex min-h-16 shrink-0 items-center border-b border-border px-4 pe-14 sm:px-6 sm:pe-14">
                     <DialogTitle id="rustok-cart-dialog-title">{labels.get_value().title}</DialogTitle>
                 </header>
-                <CartContents controller locale labels on_open_change=change_open />
+                <CartContents controller locale labels checkout_route on_open_change=change_open />
             </DialogContent>
         </Dialog>
     }
@@ -149,6 +154,7 @@ fn CartContents(
     locale: StoredValue<Option<String>>,
     labels: StoredValue<Labels>,
     on_open_change: Callback<bool>,
+    checkout_route: StoredValue<Option<String>>,
 ) -> impl IntoView {
     let base = StoredValue::new(
         UiRouteContext {
@@ -245,6 +251,14 @@ fn CartContents(
             </div>
             {move || controller.confirmed_item_count().is_some_and(|count| count > 0)
                 .then(|| controller.session.get().cart).flatten().map(|cart| {
+                    let checkout_link = checkout_route.with_value(|route| {
+                        route.as_deref().and_then(|base| checkout_href(base, &cart))
+                    });
+                    let view_cart_class = if checkout_link.is_some() {
+                        "flex min-h-10 items-center justify-center rounded-lg border border-border px-4 text-sm font-medium hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+                    } else {
+                        "flex min-h-11 items-center justify-center rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-ring"
+                    };
                     let href = format!("{}?{}", base.get_value(), encode_ui_query_pairs(&[("cart_id", cart.id.as_str())]));
                     let labels = labels.get_value();
                     let has_discount = cart.adjustment_total.bytes().any(|byte| matches!(byte, b'1'..=b'9'));
@@ -278,7 +292,12 @@ fn CartContents(
                                     <dd class="break-all text-end">{format!("{} {currency}", cart.total_amount)}</dd>
                                 </div>
                             </dl>
-                            <a class="flex min-h-11 items-center justify-center rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90" href=href>
+                            {checkout_link.map(|href| view! {
+                                <a class="flex min-h-11 items-center justify-center rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-ring" href=href>
+                                    {labels.checkout}
+                                </a>
+                            })}
+                            <a class=view_cart_class href=href>
                                 {labels.view_cart}
                             </a>
                             <button type="button" class="min-h-9 w-full rounded-lg text-sm text-muted-foreground hover:bg-accent" on:click=close>

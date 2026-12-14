@@ -43,7 +43,31 @@ export function cartReferenceFromSearch(search: string): string | null {
   return values.length ? parsePricingUuid(values[0]) : null;
 }
 
-export function isActiveCart(cart: Cart): boolean {
+/** The checkout link pins a cart; it never grants access or silently switches the active one. */
+export function checkoutCartReferenceMatches(
+  expected: string | string[] | undefined,
+  actual: string | undefined,
+): boolean {
+  if (expected === undefined) return true;
+  if (typeof expected !== "string" || actual === undefined) return false;
+  try {
+    return parsePricingUuid(expected) === parsePricingUuid(actual);
+  } catch {
+    return false;
+  }
+}
+
+export function checkoutCartHref(locale: string, cart: Pick<Cart, "id" | "status" | "lineItems">): string | null {
+  if (!isActiveCart(cart) || !cart.lineItems?.length) return null;
+  try {
+    const query = new URLSearchParams({ cart_id: parsePricingUuid(cart.id) });
+    return `/${encodeURIComponent(locale)}/checkout?${query}`;
+  } catch {
+    return null;
+  }
+}
+
+export function isActiveCart(cart: Pick<Cart, "status">): boolean {
   return cart.status === "active";
 }
 

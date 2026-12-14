@@ -71,6 +71,7 @@ export interface CartContextValue {
   openCart: () => void;
   closeCart: () => void;
   toggleCart: () => void;
+  /** The Cart owner's confirmed snapshot, or false if this add was not confirmed in scope. */
   addItem: (
     variantId: string,
     quantity: number,
@@ -78,7 +79,7 @@ export interface CartContextValue {
     expectedProductId?: string,
     /** Rechecked immediately before transmission, including after an awaited Cart creation. */
     isSelectionCurrent?: () => boolean,
-  ) => Promise<boolean>;
+  ) => Promise<Cart | false>;
   updateQuantity: (lineItemId: string, quantity: number) => Promise<boolean>;
   removeItem: (lineItemId: string) => Promise<boolean>;
   refreshCart: () => Promise<void>;
@@ -423,7 +424,7 @@ export function CartProvider({
       expectation: CartPricingExpectation,
       expectedProductId?: string,
       isSelectionCurrent?: () => boolean,
-    ): Promise<boolean> => {
+    ): Promise<Cart | false> => {
       if (
         !enabled ||
         !scopeCurrent() ||
@@ -534,7 +535,7 @@ export function CartProvider({
           window.localStorage.removeItem(marker.key);
         if (!scopeCurrent()) return false;
         commit(updated);
-        return true;
+        return updated;
       } catch {
         if (scopeCurrent())
           setError({ scope, code: transmitted ? "unconfirmed" : "restore" });

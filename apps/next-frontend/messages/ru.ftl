@@ -189,6 +189,7 @@ Checkout-processing = Оформление заказа...
 Checkout-secure = Безопасное соединение SSL
 Checkout-backToCatalog = Вернуться к покупкам
 Checkout-backToHome = На главную
+Checkout-cartReferenceMismatch = Эта ссылка на оформление не соответствует текущей корзине. Откройте корзину и перейдите к оформлению снова.
 Checkout-emptyCart = Ваша корзина пуста
 Checkout-emptyCartSubtitle = Добавьте товары или готовые комплекты в корзину перед тем, как перейти к оформлению заказа
 Checkout-successTitle = Спасибо за покупку!

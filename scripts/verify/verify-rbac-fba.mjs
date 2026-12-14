@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { validateProviderRegistryBaseline } from './lib/fba-registry-validation.mjs';
-import { requirePortSurface } from './lib/rust-public-surface.mjs';
+import { reExportedNames, requirePortSurface, rustPublicSymbols } from './lib/rust-public-surface.mjs';
 
 const root = new URL('../../', import.meta.url);
 const read = (path) => readFileSync(new URL(path, root), 'utf8');
@@ -19,6 +19,8 @@ const central = read('docs/modules/registry.md');
 const cargo = read('crates/modules/rustok-rbac/Cargo.toml');
 const lib = read('crates/modules/rustok-rbac/src/lib.rs');
 const ports = read('crates/modules/rustok-rbac/src/ports.rs');
+const contract = read('crates/modules/rustok-rbac/ports/src/lib.rs');
+const contractCargo = read('crates/modules/rustok-rbac/ports/Cargo.toml');
 
 try {
   validateProviderRegistryBaseline({
@@ -41,12 +43,23 @@ if (!cargo.includes('rustok-api.workspace = true')) fail('Cargo.toml must depend
   // whichever re-export shape it uses (the wildcard is accepted, explicit lists are preferred).
   const surface = requirePortSurface(lib, registry);
   if (!surface.ok) fail(surface.message);
+  const exported = reExportedNames(ports, 'rustok_rbac_ports').names;
+  const symbols = new Set(rustPublicSymbols(contract).map(({ name }) => name));
+  for (const name of [port.name, 'RbacPermissionCheckMode', 'RbacPermissionCheckRequest', 'RbacPermissionCheckResponse']) {
+    if (!symbols.has(name) || !exported.includes(name)) fail(`owner port must define and re-export ${name}`);
+  }
 }
-for (const marker of ['trait RbacPermissionDecisionPort', 'struct RbacPermissionDecisionProvider', 'impl<R> RbacPermissionDecisionPort for RbacPermissionDecisionProvider<R>', 'context.require_policy(PortCallPolicy::read())?', 'parse_tenant_id(&context)?', 'parse_user_actor(&context)?', '.resolve_permissions(&tenant_id, &user_id)', 'RbacPermissionCheckRequest', 'RbacPermissionCheckResponse', 'rbac.permissions_empty', 'PortErrorKind::Validation']) {
+for (const marker of ['struct RbacPermissionDecisionProvider', 'impl<R> RbacPermissionDecisionPort for RbacPermissionDecisionProvider<R>', 'context.require_policy(PortCallPolicy::read())?', 'parse_tenant_id(&context)?', 'parse_user_actor(&context)?', '.resolve_permissions(&tenant_id, &user_id)', 'RbacPermissionCheckRequest', 'RbacPermissionCheckResponse', 'rbac.permissions_empty', 'PortErrorKind::Validation']) {
   if (!ports.includes(marker)) fail(`ports source missing ${marker}`);
 }
 if (ports.includes('require_write_semantics()?')) fail('RBAC decision port must not require write idempotency');
-if (!ports.includes('Serialize, Deserialize')) fail('RBAC FBA DTOs must be serializable');
+if (!contract.includes('Serialize, Deserialize')) fail('RBAC FBA DTOs must be serializable');
+if (!cargo.includes('rustok-rbac-ports.workspace = true')) fail('RBAC provider must depend on its contract');
+const contractDependencies = contractCargo.split('[dependencies]')[1]?.split(/\n\[/)[0] ?? '';
+if (/^\s*(?:rustok-rbac|sea-orm(?:-migration)?)[.\s=]/m.test(contractDependencies)) fail('RBAC port must not depend on engine or SeaORM');
+if (!contractDependencies.includes('rustok-core = { workspace = true, optional = true }') ||
+    !contractCargo.includes('embedded = ["dep:rustok-core"]') ||
+    !contractCargo.includes('default = []')) fail('only embedded authoring may depend on Core');
 if (!plan.includes('- FBA status: `boundary_ready`') || !plan.includes(registryPath) || !plan.includes('RbacPermissionDecisionPort') || !plan.includes('rbac-contract-test-static-matrix.json') || !plan.includes(registry.evidence.runtime_order_smoke)) fail('local plan FBA evidence drift');
 if (!central.includes('| `rbac` |') || !central.includes(registryPath) || !central.includes(registry.evidence.runtime_order_smoke) || !central.includes('`in_progress` | `boundary_ready`')) fail('central readiness board drift');
 if (evidence.schema_version !== 1 || evidence.module !== 'rbac' || evidence.status !== 'static_matrix_locked') fail('evidence identity drift');

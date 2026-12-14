@@ -323,10 +323,16 @@ pub(crate) fn start(
                 }
             }
         });
+        // CartClient gates the action on its live Cart capability and confirmed snapshot.
+        let checkout_route = rustok_ui_core::UiRouteContext {
+            locale: locale.clone(),
+            ..Default::default()
+        }
+        .module_route_base("commerce");
         view! {
             <rustok_auth_ui::ui::leptos::AuthProvider tenant_slug=tenant.clone()>
                 <rustok_cart_storefront::CartClient cart_id locale tenant_slug=tenant
-                    capability persist_reference=persist persist_selection on_ready show_header />
+                    capability persist_reference=persist persist_selection on_ready show_header checkout_route />
             </rustok_auth_ui::ui::leptos::AuthProvider>
         }
     });

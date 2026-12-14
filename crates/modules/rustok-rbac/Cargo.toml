@@ -18,6 +18,7 @@ hex.workspace = true
 rustok-api.workspace = true
 rustok-core.workspace = true
 rustok-events.workspace = true
+rustok-rbac-ports.workspace = true
 sea-orm-migration.workspace = true
 sea-orm.workspace = true
 serde.workspace = true

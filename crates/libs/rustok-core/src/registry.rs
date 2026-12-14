@@ -96,14 +96,12 @@ impl ModuleRegistry {
     pub fn build_runtime_extensions(&self) -> crate::Result<ModuleRuntimeExtensions> {
         let mut extensions = ModuleRuntimeExtensions::default();
         for module in self.list() {
-            module
-                .register_runtime_extensions(&mut extensions)
-                .map_err(|error| {
-                    crate::Error::Internal(format!(
-                        "module `{}` runtime extension registration failed: {error}",
-                        module.slug()
-                    ))
-                })?;
+            extensions.register_module(module).map_err(|error| {
+                crate::Error::Internal(format!(
+                    "module `{}` runtime extension registration failed: {error}",
+                    module.slug()
+                ))
+            })?;
         }
         Ok(extensions)
     }

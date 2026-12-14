@@ -6,6 +6,7 @@ product-list-allCategories = All categories
 product-list-attributeFiltersHelp = Use filterable attribute codes as code=value, separated by semicolons.
 product-list-attributeFiltersLabel = Attribute filters
 product-list-attributeFiltersPlaceholder = color=red;weight=12.5
+product-list-backToCatalog = Back to catalog
 product-list-categoryLabel = Category
 product-list-empty = No published products are available yet.
 product-list-facetsClear = Clear filters
@@ -83,6 +84,7 @@ product-buyer-reset = Reset selection
 product-buyer-useCartContext = Quote using the cart context
 product-buyer-ordinary = Request an ordinary quote
 product-buyer-selectionLink = Link to this selection
+product-buyer-openCart = Open shopping cart
 product-buyer-inspectCart = Inspect and refresh cart
 product-buyer-resetCart = Forget the local cart reference (does not delete the cart)
 product-buyer-observation = Price observed at

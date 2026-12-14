@@ -269,9 +269,25 @@ pub struct BuyerCartController {
     volatile: StoredValue<BTreeMap<String, BuyerCartCheckpoint>>,
     persist_reference: Callback<Option<String>, bool>,
     persist_selection: Callback<String, Option<String>>,
+    open_drawer: Option<Callback<(), bool>>,
 }
 
 impl BuyerCartController {
+    pub(super) fn with_drawer_opener(mut self, open: Callback<(), bool>) -> Self {
+        self.open_drawer = Some(open);
+        self
+    }
+
+    pub fn can_open_confirmed_drawer(&self) -> bool {
+        self.open_drawer.is_some() && self.confirmed_item_count().is_some_and(|count| count > 0)
+    }
+
+    /// Open the mounted owner's drawer without reading, refreshing, or mutating Cart.
+    pub fn open_confirmed_drawer(&self) -> bool {
+        self.confirmed_item_count_untracked().is_some_and(|count| count > 0)
+            && self.open_drawer.and_then(|open| open.try_run(())) == Some(true)
+    }
+
     pub fn reference(&self) -> Option<String> {
         if !self.context_ready() {
             return None;
@@ -293,7 +309,6 @@ impl BuyerCartController {
             && self.current(&scope)
     }
 
-    #[cfg(target_arch = "wasm32")]
     pub(super) fn context_ready_untracked(&self) -> bool {
         let Some(scope) = self.scope.try_get_untracked() else {
             return false;
@@ -386,7 +401,6 @@ impl BuyerCartController {
             self.session.try_get()?.confirmed_item_count()
         }
     }
-    #[cfg(target_arch = "wasm32")]
     pub(super) fn confirmed_item_count_untracked(&self) -> Option<u64> {
         if self.busy.try_get_untracked() != Some(false) || !self.context_ready_untracked() {
             None
@@ -1011,6 +1025,7 @@ pub fn use_buyer_cart(
         volatile: StoredValue::new(BTreeMap::new()),
         persist_reference,
         persist_selection,
+        open_drawer: None,
     };
     Effect::new(move |_| {
         let scope = controller.scope.get();

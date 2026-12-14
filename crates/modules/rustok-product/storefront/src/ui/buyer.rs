@@ -225,6 +225,7 @@ pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl In
             {
                 return;
             }
+            let _ = added_cycle.try_set(None);
             if cart
                 .add_variant(
                     request.product_id,
@@ -236,7 +237,9 @@ pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl In
                 && cycle.try_get_untracked() == Some(submitted_cycle)
                 && cart.quote_context_ready_untracked()
             {
-                let _disposed = added_cycle.try_set(Some(submitted_cycle));
+                if added_cycle.try_set(Some(submitted_cycle)).is_none() {
+                    cart.open_confirmed_drawer();
+                }
             }
         });
     };
@@ -273,11 +276,28 @@ pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl In
             </Suspense>
             {move || {
                 let session = cart.session.get();
-                if session.phase == rustok_cart_storefront::core::BuyerCartPhase::Added
-                    && added_cycle.get() != Some(cycle.get()) { None } else {
-                    session.notice(snapshot.with_value(|snapshot| snapshot.route.locale.clone()).as_deref())
-                        .map(|notice| view! { <Alert>{notice}</Alert> })
+                let added = session.phase == rustok_cart_storefront::core::BuyerCartPhase::Added;
+                if added && added_cycle.get() != Some(cycle.get()) {
+                    return None;
                 }
+                let notice = session.notice(
+                    snapshot.with_value(|snapshot| snapshot.route.locale.clone()).as_deref()
+                )?;
+                Some(if added {
+                    view! {
+                        <div class="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-muted/40 p-3">
+                            <p role="status" class="text-sm font-medium text-foreground">{notice}</p>
+                            {move || cart.can_open_confirmed_drawer().then(|| view! {
+                                <Button variant=ButtonVariant::Outline
+                                    on_click=Box::new(move || { cart.open_confirmed_drawer(); })>
+                                    {labels.get_value().open_cart}
+                                </Button>
+                            })}
+                        </div>
+                    }.into_any()
+                } else {
+                    view! { <Alert>{notice}</Alert> }.into_any()
+                })
             }}
             {move || (cart.quote_context_ready() && link_error.get()).then(|| view! { <Alert>{labels.get_value().link_error}</Alert> })}
             <div class="flex flex-wrap gap-2">

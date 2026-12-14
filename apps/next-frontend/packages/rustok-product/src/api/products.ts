@@ -23,6 +23,7 @@ import type {
   StorefrontProductListResponse,
   StorefrontProductPricingDetail,
 } from "./types";
+import { storefrontCatalogContext, type CatalogQuery } from "../catalog/pagination";
 
 export type ProductGraphqlExecutor = typeof storefrontGraphql;
 export type StorefrontProductSubject = { id: string } | { handle: string };
@@ -45,9 +46,11 @@ export function storefrontProductHref(
   handle: string,
   id: string,
   currencyCode?: string,
+  catalogQuery?: CatalogQuery,
 ): string {
   const productId = parsePricingUuid(id);
-  const query = new URLSearchParams({ product_id: productId });
+  const query = storefrontCatalogContext(catalogQuery ?? {});
+  query.set("product_id", productId);
   const currency = currencyCode?.trim().toUpperCase();
   if (currency && /^[A-Z]{3}$/.test(currency)) query.set("currency", currency);
   return `${storefrontProductPath(locale, handle.trim() || productId)}?${query}`;

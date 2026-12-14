@@ -20,7 +20,7 @@ import {
   storefrontProductHref,
   storefrontProductSubject,
 } from "./api/products.ts";
-import { catalogPageHref, catalogPageTargets, parseCatalogPage } from "./catalog/pagination.ts";
+import { catalogPageHref, catalogPageTargets, parseCatalogPage, storefrontCatalogReturnHref } from "./catalog/pagination.ts";
 import {
   buildProductSpecificationLabels,
   buildProductSpecifications,
@@ -185,6 +185,33 @@ test("fetchStorefrontProduct propagates GraphQL errors (anti-swallowing)", async
   );
 });
 
+test("buyer links and the return link round-trip only catalog discovery state", () => {
+  const id = "00000000-0000-0000-0000-000000000001";
+  const category = "00000000-0000-0000-0000-000000000002";
+  const origin = "https://shop.example";
+  const href = storefrontProductHref("ru", "cup", id, "EUR", {
+    search: "Café & tea", category_id: category, sort_by: "created_at",
+    sort_direction: "asc", attribute_filters: "material=steel", page: "3",
+    product_id: "other", variant_id: "other", cart_id: "other", return_to: "//other.test",
+  });
+  const product = new URL(href, origin);
+  assert.equal(product.searchParams.get("product_id"), id);
+  assert.equal(product.searchParams.has("variant_id"), false);
+  product.searchParams.set("variant_id", id);
+  product.searchParams.set("price_list_id", id);
+  const catalog = new URL(storefrontCatalogReturnHref("ru", product.search), origin);
+  assert.equal(catalog.origin, origin);
+  assert.equal(catalog.pathname, "/ru/products");
+  assert.deepEqual(Object.fromEntries(catalog.searchParams), {
+    search: "Café & tea", category_id: category, sort_by: "created_at",
+    sort_direction: "asc", attribute_filters: "material=steel", currency: "EUR", page: "3",
+  });
+  assert.equal(storefrontCatalogReturnHref("en", "?page=2&page=9&category_id=invalid&return_to=//other.test"), "/en/products");
+  const oversized = storefrontProductHref("en", "cup", id, "EUR", {
+    attribute_filters: "color=" + "é".repeat(1600), page: "3",
+  });
+  assert.equal(new URL(oversized, origin).searchParams.has("attribute_filters"), false);
+});
 test("catalog links and the pricing read keep the Product UUID when locale slugs collide", async () => {
   const fallback = "00000000-0000-0000-0000-000000000001";
   const local = "00000000-0000-0000-0000-000000000002";

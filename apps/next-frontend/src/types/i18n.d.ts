@@ -286,6 +286,8 @@ export type AppMessageKey =
   | 'Checkout.backToCatalog'
   | 'Checkout-backToHome'
   | 'Checkout.backToHome'
+  | 'Checkout-cartReferenceMismatch'
+  | 'Checkout.cartReferenceMismatch'
   | 'Checkout-city'
   | 'Checkout.city'
   | 'Checkout-contactSection'
@@ -1272,6 +1274,8 @@ export interface AppMessageArgs {
   'Checkout.backToCatalog'?: Record<string, never>;
   'Checkout-backToHome'?: Record<string, never>;
   'Checkout.backToHome'?: Record<string, never>;
+  'Checkout-cartReferenceMismatch'?: Record<string, never>;
+  'Checkout.cartReferenceMismatch'?: Record<string, never>;
   'Checkout-city'?: Record<string, never>;
   'Checkout.city'?: Record<string, never>;
   'Checkout-contactSection'?: Record<string, never>;
@@ -2259,6 +2263,8 @@ export interface AppMessages {
   'Checkout.backToCatalog': Record<string, never>;
   'Checkout-backToHome': Record<string, never>;
   'Checkout.backToHome': Record<string, never>;
+  'Checkout-cartReferenceMismatch': Record<string, never>;
+  'Checkout.cartReferenceMismatch': Record<string, never>;
   'Checkout-city': Record<string, never>;
   'Checkout.city': Record<string, never>;
   'Checkout-contactSection': Record<string, never>;

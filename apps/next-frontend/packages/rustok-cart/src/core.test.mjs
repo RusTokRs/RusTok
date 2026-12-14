@@ -20,6 +20,8 @@ const cartCore = loadTypeScriptCore(
     "cartStorageKey",
     "cartMutationMarkerKey",
     "cartReferenceFromSearch",
+    "checkoutCartReferenceMatches",
+    "checkoutCartHref",
     "adoptBuyerCart",
     "validCartBuyerSelection",
     "validCartPricingExpectation",
@@ -30,6 +32,20 @@ const cartCore = loadTypeScriptCore(
 );
 const id = (value) =>
   `00000000-0000-4000-8000-${String(value).padStart(12, "0")}`;
+test("checkout navigation binds the active owner reference, not foreign or malformed carts", () => {
+  const active = { id: id(1), status: "active", lineItems: [{ id: id(9) }] };
+  assert.equal(cartCore.checkoutCartHref("ru", active), `/ru/checkout?cart_id=${id(1)}`);
+  assert.equal(cartCore.checkoutCartHref("ru", { ...active, lineItems: [] }), null);
+  assert.equal(cartCore.checkoutCartHref("ru", { ...active, status: "completed" }), null);
+  assert.equal(cartCore.checkoutCartHref("ru", { ...active, id: "invalid" }), null);
+  assert.equal(cartCore.checkoutCartReferenceMatches(undefined, id(1)), true);
+  assert.equal(cartCore.checkoutCartReferenceMatches(id(1), id(1)), true);
+  assert.equal(cartCore.checkoutCartReferenceMatches(id(2), id(1)), false);
+  assert.equal(cartCore.checkoutCartReferenceMatches([id(1), id(1)], id(1)), false);
+  assert.equal(cartCore.checkoutCartReferenceMatches(id(1), undefined), false);
+  assert.equal(cartCore.checkoutCartReferenceMatches("invalid", id(1)), false);
+});
+
 const context = {
   locale: "en",
   currencyCode: "KWD",

@@ -22,6 +22,7 @@ import {
   buildProductSpecificationLabels,
   buildProductSpecifications,
 } from "../catalog/specifications";
+import { storefrontCatalogReturnHref } from "../catalog/pagination";
 import type { StorefrontProductImage } from "../api/types";
 
 export type ProductDetailViewProps = ProductBuyerPanelProps;
@@ -112,8 +113,8 @@ export function ProductDetailView({
   return (
     <article className="space-y-6 pb-12">
       <Link
-        href={`/${locale}/products`}
-        className="inline-flex items-center gap-1.5 text-sm font-medium text-muted-foreground transition hover:text-foreground"
+        href={storefrontCatalogReturnHref(locale, buyerProps.initialSearch)}
+        className="inline-flex items-center gap-1.5 rounded text-sm font-medium text-muted-foreground transition hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
       >
         <ArrowLeft aria-hidden="true" className="size-4 rtl:rotate-180" />
         {t("backToCatalog")}

@@ -251,6 +251,18 @@ mod tests {
     }
 }
 
+/// Cart owns the handoff reference; Commerce owns admission and checkout.
+pub(crate) fn checkout_href(base: &str, cart: &StorefrontCart) -> Option<String> {
+    if cart.status != "active" || cart.line_items.is_empty() {
+        return None;
+    }
+    let (_, id) = super::parse_cart_id(Some(cart.id.clone())).ok()??;
+    Some(rustok_ui_core::apply_ui_query_pairs(
+        base,
+        &[("cart_id", Some(id.to_string()))],
+    ))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CartCheckoutHandoffLabels {
     pub cart_label: String,

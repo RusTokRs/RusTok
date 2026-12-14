@@ -34,6 +34,7 @@ import type {
   CustomerShippingAddress,
 } from "../api/types";
 import { useCart } from "../context/cart-context";
+import { checkoutCartReferenceMatches } from "../core";
 
 function hasPositiveAmount(value: string): boolean {
   return /^\d+(?:\.\d+)?$/.test(value) && /[1-9]/.test(value);
@@ -63,10 +64,12 @@ function ambiguousPlatformGroup(group: CartDeliveryGroup, groups: CartDeliveryGr
 export interface CheckoutViewProps {
   locale?: string;
   tenantSlug?: string | null;
+  expectedCartReference?: string | string[];
 }
 
 export function CheckoutView({
   locale = "ru",
+  expectedCartReference,
 }: CheckoutViewProps) {
   const isRu = locale.toLowerCase().startsWith("ru");
   const messages = useTranslations("Cart");
@@ -76,6 +79,8 @@ export function CheckoutView({
   const paymentEnabled = useStorefrontModuleEnabled("payment");
   const { enabled, cart, isLoading, isUpdating, actionError, openCart, checkoutIdentity, completeCheckout, selectShippingOption } = useCart();
   const uncertain = !enabled || actionError === "auth" || actionError === "restore" || actionError === "unconfirmed";
+  const cartReferenceMatches = checkoutCartReferenceMatches(expectedCartReference, cart?.id);
+  const continueHref = productEnabled ? `/${encodeURIComponent(locale)}/products` : `/${encodeURIComponent(locale)}`;
 
   const initialFormData = (): CustomerShippingAddress => ({
     fullName: "",
@@ -133,6 +138,7 @@ export function CheckoutView({
   };
 
   const handleShippingOptionChange = async (index: number, optionId: string) => {
+    if (!cartReferenceMatches || uncertain || isLoading || isUpdating) return;
     const group = deliveryGroups?.[index];
     if (!deliveryGroups || !group || !countryMatches || ambiguousPlatformGroup(group, deliveryGroups) ||
         !group.availableShippingOptions.some((option) => option.active && option.id === optionId)) return;
@@ -156,6 +162,10 @@ export function CheckoutView({
     // A stale or currently mutating Cart observation is not a checkout authorization.
     if (uncertain || isLoading || isUpdating) {
       setErrorMessage(messages("stateUnknown"));
+      return;
+    }
+    if (!cartReferenceMatches) {
+      setErrorMessage(checkoutText("cartReferenceMismatch"));
       return;
     }
     if (!cart?.id || !cart.lineItems || cart.lineItems.length === 0) {
@@ -333,6 +343,17 @@ export function CheckoutView({
     );
   }
 
+  if (!cartReferenceMatches) {
+    return (
+      <div className="mx-auto max-w-4xl space-y-4 px-4 py-24 text-center">
+        <p role="alert">{checkoutText("cartReferenceMismatch")}</p>
+        <button type="button" onClick={openCart} className="rounded-lg border border-border px-4 py-2">
+          {messages("open")}
+        </button>
+      </div>
+    );
+  }
+
   // 4. Empty cart view
   if (!cart || !cart.lineItems || cart.lineItems.length === 0) {
     return (
@@ -351,11 +372,11 @@ export function CheckoutView({
           </p>
           <div className="mt-6">
             <Link
-              href={`/${locale}/products`}
+              href={continueHref}
               className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-primary px-6 text-sm font-semibold text-primary-foreground hover:bg-primary/90 transition shadow-xs"
             >
               <ArrowLeft className="h-4 w-4" />
-              {isRu ? "Перейти в каталог" : "Browse Catalog"}
+              {productEnabled ? checkoutText("backToCatalog") : checkoutText("backToHome")}
             </Link>
           </div>
         </div>
@@ -370,11 +391,11 @@ export function CheckoutView({
       <div className="mb-8 flex flex-wrap items-center justify-between gap-4 border-b border-border pb-5">
         <div>
           <Link
-            href={`/${locale}/products`}
+            href={continueHref}
             className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted-foreground hover:text-foreground transition"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            {isRu ? "Вернуться к покупкам" : "Continue Shopping"}
+            {productEnabled ? checkoutText("backToCatalog") : checkoutText("backToHome")}
           </Link>
           <h1 className="mt-2 text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
             {isRu ? "Оформление заказа" : "Checkout"}

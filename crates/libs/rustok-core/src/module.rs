@@ -116,9 +116,23 @@ pub trait MigrationSource: Send + Sync {
 #[derive(Clone, Default)]
 pub struct ModuleRuntimeExtensions {
     entries: HashMap<TypeId, Arc<dyn Any + Send + Sync>>,
+    registering_module: Option<&'static str>,
 }
 
 impl ModuleRuntimeExtensions {
+    /// Identity of the module whose registration hook the host is running.
+    /// The registry supplies this value; module contributions cannot choose it.
+    pub fn registering_module_slug(&self) -> Option<&'static str> {
+        self.registering_module
+    }
+
+    pub(crate) fn register_module(&mut self, module: &dyn RusToKModule) -> crate::Result<()> {
+        self.registering_module = Some(module.slug());
+        let result = module.register_runtime_extensions(self);
+        self.registering_module = None;
+        result
+    }
+
     pub fn insert<T>(&mut self, value: T)
     where
         T: Any + Send + Sync,

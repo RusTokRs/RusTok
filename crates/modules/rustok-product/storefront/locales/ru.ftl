@@ -6,6 +6,7 @@ product-list-allCategories = Все категории
 product-list-attributeFiltersHelp = Укажите коды атрибутов в формате код=значение, разделённые точкой с запятой.
 product-list-attributeFiltersLabel = Фильтры по атрибутам
 product-list-attributeFiltersPlaceholder = color=red;weight=12.5
+product-list-backToCatalog = Назад в каталог
 product-list-categoryLabel = Категория
 product-list-empty = Опубликованные товары пока недоступны.
 product-list-facetsClear = Очистить фильтры
@@ -82,6 +83,7 @@ product-buyer-reset = Сбросить выбор
 product-buyer-useCartContext = Запросить цену в контексте корзины
 product-buyer-ordinary = Запросить обычную цену
 product-buyer-selectionLink = Ссылка на этот выбор
+product-buyer-openCart = Открыть корзину
 product-buyer-inspectCart = Проверить и обновить корзину
 product-buyer-resetCart = Сбросить локальную ссылку (корзина не удаляется)
 product-buyer-observation = Цена получена

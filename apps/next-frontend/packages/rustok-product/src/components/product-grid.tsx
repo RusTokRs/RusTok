@@ -21,6 +21,7 @@ import {
   catalogPageTargets,
   catalogSortOptions,
   resetCatalogFilters,
+  type CatalogQuery,
 } from "../catalog/pagination";
 import { ProductCard } from "./product-card";
 import { ProductFilters } from "./product-filters";
@@ -42,7 +43,7 @@ interface ProductGridProps {
   currencyCode?: string;
   showFilters?: boolean;
   /** Omit on embedded previews that do not own a paginated route. */
-  pagination?: { path: string; query: Record<string, string | string[] | undefined> };
+  pagination?: { path: string; query: CatalogQuery };
 }
 
 export async function ProductGrid({
@@ -170,7 +171,12 @@ export async function ProductGrid({
             <ul className="grid list-none grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4">
               {products.map((product) => (
                 <li key={product.id} className="min-w-0">
-                  <ProductCard product={product} locale={locale} currencyCode={currencyCode} />
+                  <ProductCard
+                    product={product}
+                    locale={locale}
+                    currencyCode={currencyCode}
+                    catalogQuery={pagination?.query}
+                  />
                 </li>
               ))}
             </ul>

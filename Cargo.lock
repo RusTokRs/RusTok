@@ -16803,6 +16803,7 @@ dependencies = [
  "rustok-api",
  "rustok-core",
  "rustok-events",
+ "rustok-rbac-ports",
  "sea-orm",
  "sea-orm-migration",
  "serde",
@@ -16851,6 +16852,18 @@ dependencies = [
  "serde_json",
  "tokio",
  "uuid",
+]
+
+[[package]]
+name = "rustok-rbac-ports"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "rustok-api",
+ "rustok-core",
+ "sea-orm-migration",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

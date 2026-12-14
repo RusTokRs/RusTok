@@ -47,6 +47,7 @@ import {
   type BuyerRoute,
   type BuyerReadStatus,
 } from "../catalog/buyer";
+import { storefrontCatalogContext } from "../catalog/pagination";
 
 export interface ProductBuyerPanelProps {
   product: StorefrontProductDetail;
@@ -64,7 +65,9 @@ export interface ProductBuyerPanelProps {
 
 export function ProductBuyerPanel(props: ProductBuyerPanelProps) {
   const messages = useTranslations("Product");
-  if (!props.initialRoute)
+  if (!props.initialRoute) {
+    const resetQuery = storefrontCatalogContext(new URLSearchParams(props.initialSearch));
+    resetQuery.set("product_id", props.product.id);
     return (
       <section
         aria-live="polite"
@@ -78,10 +81,11 @@ export function ProductBuyerPanel(props: ProductBuyerPanelProps) {
           )}
         </p>
         <Button asChild variant="outline">
-          <a href={`${props.path}?product_id=${encodeURIComponent(props.product.id)}`}>{messages("buyerReset")}</a>
+          <a href={`${props.path}?${resetQuery}`}>{messages("buyerReset")}</a>
         </Button>
       </section>
     );
+  }
   return (
     <ProductBuyerInteraction {...props} initialRoute={props.initialRoute} />
   );
@@ -179,9 +183,22 @@ function ProductBuyerInteraction({
     ],
   );
   const [added, setAdded] = useState<{
-    scope: typeof quoteScope;
-    key: string;
+    confirmation: typeof confirmationScope;
+    owner: object;
+    cartId: string;
+    variantId: string;
   } | null>(null);
+  // A successful write itself changes the cart snapshot used to scope quotes.
+  // Keep the receipt against the stable buyer and Cart owner, not that old snapshot.
+  const addConfirmed = !!added
+    && added.confirmation === confirmationScope
+    && added.owner === cartState.checkoutIdentity
+    && cartState.enabled
+    && !cartState.isLoading
+    && !cartState.isUpdating
+    && !cartState.actionError
+    && cartState.cart?.id === added.cartId
+    && cartState.cart.lineItems.some((line) => line.variantId === added.variantId);
   const [read, setRead] = useState<{
     scope: typeof quoteScope;
     key: string;
@@ -385,6 +402,7 @@ function ProductBuyerInteraction({
       !data?.resolutionContext
     )
       return;
+    setAdded(null);
     const approvedSearch = currentLink.location.search;
     let routeRefused = false;
     const isSelectionCurrent = () => {
@@ -407,7 +425,12 @@ function ProductBuyerInteraction({
       return;
     }
     if (accepted) {
-      setAdded({ scope: quoteScope, key: readKey });
+      setAdded({
+        confirmation: confirmationScope,
+        owner: cartState.checkoutIdentity,
+        cartId: accepted.id,
+        variantId: selection.variant.id,
+      });
       cartState.openCart();
     }
   }
@@ -595,16 +618,20 @@ function ProductBuyerInteraction({
           )}
         </div>
       )}
+      {addConfirmed && (
+        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-muted/40 p-3">
+          <p role="status" className="text-sm font-medium text-foreground">{messages("addedToCart")}</p>
+          <Button variant="outline" aria-haspopup="dialog" onClick={cartState.openCart}>
+            {cartMessages("open")}
+          </Button>
+        </div>
+      )}
       <div className="flex flex-wrap gap-2">
         <Button
           onClick={() => void add()}
           disabled={!linkReady || !cartCanStartPurchase || !view.canPurchase}
         >
-          {cartState.isUpdating
-            ? messages("buyerAdding")
-            : added?.scope === quoteScope && added.key === readKey
-              ? messages("addedToCart")
-              : messages("addToCart")}
+          {cartState.isUpdating ? messages("buyerAdding") : messages("addToCart")}
         </Button>
         {view.status === "unavailable" && (
           <Button

@@ -188,6 +188,7 @@ Checkout-processing = Traitement de la commande…
 Checkout-secure = Connexion sécurisée par SSL 256 bits
 Checkout-backToCatalog = Continuer mes achats
 Checkout-backToHome = Retour à l’accueil
+Checkout-cartReferenceMismatch = Ce lien de commande ne correspond pas à votre panier actuel. Ouvrez le panier et relancez la commande.
 Checkout-emptyCart = Votre panier est vide
 Checkout-emptyCartSubtitle = Ajoutez des produits ou des lots avant de passer commande
 Checkout-successTitle = Merci pour votre commande !

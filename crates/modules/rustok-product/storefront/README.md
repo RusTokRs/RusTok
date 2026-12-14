@@ -25,7 +25,9 @@ wires Cart SSR and the optional buyer assets explicitly.
   Catalog cards use the shared Leptos UI primitives, a two-column mobile grid,
   and a single link to open the selected buyer panel. That link retains catalog
   search, filters, sorting, page and display currency without copying the previous
-  product's SKU or quote selectors. Prices and compare-at labels come from Product's
+  product's SKU or quote selectors. The detail panel's Back to catalog link
+  focuses the results on the same page without issuing a new query.
+  Prices and compare-at labels come from Product's
   catalog snapshot, not from the buyer quote. The published Page Builder Product
   Showcase can open this route via the host's locale-aware `catalog:open` action.
   Product detail places the owner-ordered photo gallery beside the existing
@@ -132,6 +134,10 @@ cycles read the current owner generations rather than a memoized admission cycle
 Browser quote display, selection feedback and late add success are fenced by the
 verified quote context as well as input, auth, Cart policy and route changes;
 server admission remains independent. The host returns the effective selection URL, retaining the current Cart reference and
-the selected handle (including catalog auto-selection) rather than reusing a stale snapshot. Locked
+the selected handle (including catalog auto-selection) rather than reusing a stale snapshot.
+  A confirmed add for the current buyer cycle opens the Cart owner's drawer
+  when mounted. A separate notice can reopen that drawer without another
+  mutation. An obsolete input, retired scope or unconfirmed response cannot
+  trigger it. Locked
 native/WASM builds and mounted capability, actor, navigation, in-flight and
 real-service evidence are still required before release. See the [shared storefront continuation](../../../../docs/modules/page-builder-backlog.md#storefront-and-identity-continuation-2026-11-13--open).
