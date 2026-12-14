@@ -230,6 +230,10 @@ export type AppMessageKey =
   | 'Catalog.allCategories'
   | 'Catalog-bundleBadge'
   | 'Catalog.bundleBadge'
+  | 'Catalog-categoryNavigation'
+  | 'Catalog.categoryNavigation'
+  | 'Catalog-childCategories'
+  | 'Catalog.childCategories'
   | 'Catalog-empty'
   | 'Catalog.empty'
   | 'Catalog-emptyPage'
@@ -1272,6 +1276,10 @@ export interface AppMessageArgs {
   'Catalog.allCategories'?: Record<string, never>;
   'Catalog-bundleBadge'?: Record<string, never>;
   'Catalog.bundleBadge'?: Record<string, never>;
+  'Catalog-categoryNavigation'?: Record<string, never>;
+  'Catalog.categoryNavigation'?: Record<string, never>;
+  'Catalog-childCategories'?: Record<string, never>;
+  'Catalog.childCategories'?: Record<string, never>;
   'Catalog-empty'?: Record<string, never>;
   'Catalog.empty'?: Record<string, never>;
   'Catalog-emptyPage'?: Record<string, never>;
@@ -2315,6 +2323,10 @@ export interface AppMessages {
   'Catalog.allCategories': Record<string, never>;
   'Catalog-bundleBadge': Record<string, never>;
   'Catalog.bundleBadge': Record<string, never>;
+  'Catalog-categoryNavigation': Record<string, never>;
+  'Catalog.categoryNavigation': Record<string, never>;
+  'Catalog-childCategories': Record<string, never>;
+  'Catalog.childCategories': Record<string, never>;
   'Catalog-empty': Record<string, never>;
   'Catalog.empty': Record<string, never>;
   'Catalog-emptyPage': Record<string, never>;

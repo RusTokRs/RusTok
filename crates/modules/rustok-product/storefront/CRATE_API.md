@@ -9,7 +9,7 @@
 
 ### Data Models & Queries
 - `ProductCatalogFacet`, `ProductCatalogFacetValue`: facet descriptor models for category/attribute filtering.
-- `ProductCatalogSearchOptions`, `ProductCatalogSearchOption`: search and filter parameter containers.
+- `ProductCatalogSearchOptions`, `ProductCatalogCategoryOption`, `ProductCatalogSearchOption`: search and filter parameters, including structural category names and parent IDs.
 - `fetch_catalog_facets`: transport query helper retrieving facet distribution for active query filters.
 - `fetch_catalog_search_options`: transport query helper resolving search parameters and metadata.
 

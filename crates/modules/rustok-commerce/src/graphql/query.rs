@@ -2347,7 +2347,7 @@ impl CommerceQuery {
             &port_context,
             "storefront_catalog_search_options",
         )?;
-        let category_options = schema_read_port
+        let categories = schema_read_port
             .list_categories(port_context.clone())
             .await
             .map_err(|error| {
@@ -2356,10 +2356,15 @@ impl CommerceQuery {
                     error,
                     "storefront_catalog_search_options",
                 ))
-            })?
+            })?;
+        let category_options = rustok_product::services::storefront_category_options(categories)
             .into_iter()
-            .filter_map(|category| category.into_search_filter_option())
-            .map(|(value, label)| GqlProductCatalogSearchOption { value, label })
+            .map(|category| GqlProductCatalogSearchOption {
+                value: category.value,
+                label: category.label,
+                name: Some(category.name),
+                parent_id: category.parent_id,
+            })
             .collect();
         let attribute_options = schema_read_port
             .list_attributes(port_context.clone())
@@ -2373,7 +2378,12 @@ impl CommerceQuery {
             })?
             .into_iter()
             .filter_map(|attribute| attribute.into_search_filter_option())
-            .map(|(value, label)| GqlProductCatalogSearchOption { value, label })
+            .map(|(value, label)| GqlProductCatalogSearchOption {
+                value,
+                label,
+                name: None,
+                parent_id: None,
+            })
             .collect();
 
         Ok(GqlProductCatalogSearchOptions {

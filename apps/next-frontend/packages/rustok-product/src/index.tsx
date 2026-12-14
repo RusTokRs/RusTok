@@ -82,6 +82,7 @@ export {
 export { normalizeCatalogSort, parseCatalogPage } from "./catalog/pagination";
 
 export { CatalogSection } from "./components/catalog-section";
+export { CatalogCategoryHeader } from "./components/catalog-category-header";
 export { ProductCard } from "./components/product-card";
 export { SameBrandProductsSection } from "./components/same-brand-products-section";
 export { ProductBreadcrumbs } from "./components/product-breadcrumbs";

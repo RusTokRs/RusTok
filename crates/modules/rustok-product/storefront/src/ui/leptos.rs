@@ -3,7 +3,8 @@ use crate::catalog_controls::{
     normalize_sort_by, normalize_sort_direction, serialize_attribute_filters,
 };
 use crate::core::{
-    CatalogFacetFiltersViewModel, build_catalog_facet_codes,
+    CatalogCategoryNavigation, CatalogFacetFiltersViewModel, build_catalog_category_navigation,
+    build_catalog_facet_codes,
     build_catalog_facet_filters_view_model, build_catalog_rail_view_model, build_fetch_request,
     build_product_catalog_rail_labels, build_selected_product_empty_view_model,
     build_selected_product_view_model, build_shell_view_model, build_transport_error_dom_evidence,
@@ -75,6 +76,15 @@ pub fn ProductView() -> impl IntoView {
                 &[("currency", catalog_input.currency_code.clone())],
             )
         });
+    let category_navigation_context = StoredValue::new((
+        facet_route_base.clone(),
+        current_category_id.clone(),
+        catalog_input.currency_code.clone(),
+        route_input.locale.clone(),
+    ));
+    let show_category_navigation = !current_category_id.is_empty()
+        && route_input.product_id.is_none()
+        && route_input.handle.is_none();
     let facet_controls = catalog_input.clone();
     let support_controls = catalog_input.clone();
     let catalog_options_resource = Resource::new_blocking(
@@ -133,12 +143,34 @@ pub fn ProductView() -> impl IntoView {
         },
     );
 
+    let shell_title = shell.title;
     view! {
         <section class="rounded-[2rem] border border-border bg-card p-4 shadow-sm sm:p-6 lg:p-8">
-            <div class="max-w-3xl space-y-3">
+            <div class="space-y-3">
                 <span class="inline-flex items-center rounded-full border border-border px-3 py-1 text-xs font-medium uppercase tracking-[0.2em] text-muted-foreground">{shell.badge}</span>
-                <h2 class="text-3xl font-semibold text-card-foreground">{shell.title}</h2>
-                <p class="text-sm text-muted-foreground">{shell.subtitle}</p>
+                <Suspense fallback=|| ()>
+                    {move || {
+                        let title = shell_title.clone();
+                        Suspend::new(async move {
+                            let navigation = if show_category_navigation {
+                                catalog_options_resource.await.ok().and_then(|options| {
+                                    category_navigation_context.with_value(|(base, category, currency, locale)| {
+                                        build_catalog_category_navigation(
+                                            base, category, currency.as_deref(), locale.as_deref(), &options.category_options,
+                                        )
+                                    })
+                                })
+                            } else {
+                                None
+                            };
+                            match navigation {
+                                Some(navigation) => view! { <CatalogCategoryHeader navigation /> }.into_any(),
+                                None => view! { <h2 class="text-3xl font-semibold text-card-foreground">{title}</h2> }.into_any(),
+                            }
+                        })
+                    }}
+                </Suspense>
+                <p class="max-w-3xl text-sm text-muted-foreground">{shell.subtitle}</p>
             </div>
             <Suspense fallback=|| view! { <div class="mt-6 h-48 animate-pulse rounded-2xl bg-muted"></div> }>
                 {move || {
@@ -312,6 +344,44 @@ pub fn ProductView() -> impl IntoView {
             </div>
         </section>
     }.into_any()
+}
+
+#[component]
+fn CatalogCategoryHeader(navigation: CatalogCategoryNavigation) -> impl IntoView {
+    let all_label = navigation.all_categories.label;
+    let parent = navigation.parent.map(|parent| view! {
+        <li>
+            <a href=parent.href class=button_classes(ButtonVariant::Ghost, Size::Sm, None)>{parent.label}</a>
+        </li>
+    });
+    let child_links = (!navigation.children.is_empty()).then(|| view! {
+        <nav aria-label=navigation.child_label.clone() class="space-y-2">
+            <p class="text-sm font-medium text-foreground">{navigation.child_label}</p>
+            <ul class="flex flex-wrap gap-2">
+                {navigation.children.into_iter().map(|child| view! {
+                    <li>
+                        <a href=child.href class=button_classes(ButtonVariant::Outline, Size::Sm, Some("h-auto whitespace-normal text-start"))>
+                            {child.label}
+                        </a>
+                    </li>
+                }).collect_view()}
+            </ul>
+        </nav>
+    });
+    view! {
+        <div class="space-y-3">
+            <nav aria-label=all_label.clone()>
+                <ul class="flex flex-wrap gap-2">
+                    <li>
+                        <a href=navigation.all_categories.href class=button_classes(ButtonVariant::Ghost, Size::Sm, None)>{all_label}</a>
+                    </li>
+                    {parent}
+                </ul>
+            </nav>
+            <h2 class="text-3xl font-semibold text-card-foreground">{navigation.title}</h2>
+            {child_links}
+        </div>
+    }
 }
 
 /// Storefront facet panel: every bucket toggles one `code=value` selection in the URL, so the

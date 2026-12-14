@@ -7,9 +7,19 @@ pub struct ProductCatalogSearchOption {
     pub label: String,
 }
 
+/// Structural category metadata from the same directory as catalog filters.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProductCatalogCategoryOption {
+    pub value: String,
+    pub label: String,
+    pub name: String,
+    pub parent_id: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct ProductCatalogSearchOptions {
-    pub category_options: Vec<ProductCatalogSearchOption>,
+    pub category_options: Vec<ProductCatalogCategoryOption>,
     pub attribute_options: Vec<ProductCatalogSearchOption>,
 }
 
