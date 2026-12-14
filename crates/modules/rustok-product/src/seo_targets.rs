@@ -159,7 +159,10 @@ impl SeoTargetProvider for ProductSeoTargetProvider {
         let mut public_covers = if visible_public_ids.is_some() {
             load_public_covers(
                 runtime,
-                request.target_ids.iter().filter_map(|id| by_id.get(id)),
+                request
+                    .target_ids
+                    .iter()
+                    .filter_map(|id: &Uuid| by_id.get(id)),
                 request.tenant_id,
                 request.locale,
                 request.default_locale,
@@ -541,7 +544,10 @@ where
             }
             Ok(Some(Ok((_, None)))) => {}
             Ok(Some(Err(error))) => {
-                tracing::debug!(cancelled = error.is_cancelled(), "Product SEO cover lookup did not complete");
+                tracing::debug!(
+                    cancelled = error.is_cancelled(),
+                    "Product SEO cover lookup did not complete"
+                );
             }
             _ => break,
         }
@@ -679,24 +685,41 @@ mod route_tests {
 
     #[test]
     fn canonical_and_alternate_product_routes_round_trip_authored_handles() {
-        for handle in ["chair", "Красный чай", "café+tea", "a&slug=other#tag", "100%"] {
+        for handle in [
+            "chair",
+            "Красный чай",
+            "café+tea",
+            "a&slug=other#tag",
+            "100%",
+        ] {
             let route = product_route(handle);
-            assert_eq!(parse_product_route(&route).unwrap().as_deref(), Some(handle));
+            assert_eq!(
+                parse_product_route(&route).unwrap().as_deref(),
+                Some(handle)
+            );
             let localized = format!("/ru{route}");
-            assert_eq!(parse_product_route(&localized).unwrap().as_deref(), Some(handle));
+            assert_eq!(
+                parse_product_route(&localized).unwrap().as_deref(),
+                Some(handle)
+            );
         }
         assert_eq!(product_route("chair"), "/modules/product?handle=chair");
     }
 
     #[test]
     fn product_path_routes_decode_unicode_and_preserve_literal_plus() {
-        for route in [
-            "/products/caf%C3%A9+tea",
-            "/fr/products/caf%C3%A9%2Btea",
-        ] {
-            assert_eq!(parse_product_route(route).unwrap().as_deref(), Some("café+tea"));
+        for route in ["/products/caf%C3%A9+tea", "/fr/products/caf%C3%A9%2Btea"] {
+            assert_eq!(
+                parse_product_route(route).unwrap().as_deref(),
+                Some("café+tea")
+            );
         }
-        assert_eq!(parse_product_route("/products/100%2520").unwrap().as_deref(), Some("100%20"));
+        assert_eq!(
+            parse_product_route("/products/100%2520")
+                .unwrap()
+                .as_deref(),
+            Some("100%20")
+        );
         assert!(parse_product_route("/products/%FF").unwrap().is_none());
         assert!(parse_product_route("/products").unwrap().is_none());
     }
