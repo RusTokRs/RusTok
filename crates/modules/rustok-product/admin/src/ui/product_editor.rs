@@ -149,13 +149,26 @@ pub fn ProductEditorPage(
         })
     });
     let peer_write_conflict = RwSignal::new(false);
+    let peer_write_identity = Rc::new(RefCell::new(None::<(String, String, String)>));
     let peer_write_channel = Rc::new(RefCell::new(
         None::<crate::transport::peer_write::ProductPeerWriteChannel>
     ));
     let peer_channel_for_effect = Rc::clone(&peer_write_channel);
+    let peer_identity_for_effect = Rc::clone(&peer_write_identity);
     Effect::new(move |_| {
         let Some(scope) = document_scope.get() else { return; };
-        let Some(product_id) = scope.product_id.clone() else { return; };
+        let Some(product_id) = scope.product_id.clone() else {
+            peer_channel_for_effect.borrow_mut().take();
+            if peer_identity_for_effect.borrow_mut().take().is_some() {
+                peer_write_conflict.set(false);
+            }
+            return;
+        };
+        let identity = (scope.tenant_id.clone(), scope.actor_id.clone(), product_id.clone());
+        if peer_identity_for_effect.borrow().as_ref() != Some(&identity) {
+            *peer_identity_for_effect.borrow_mut() = Some(identity);
+            peer_write_conflict.set(false);
+        }
         peer_channel_for_effect.borrow_mut().take();
         let conflict = peer_write_conflict;
         *peer_channel_for_effect.borrow_mut() = Some(
