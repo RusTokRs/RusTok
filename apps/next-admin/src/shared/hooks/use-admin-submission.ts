@@ -6,7 +6,7 @@ import * as React from 'react';
 export function useAdminSubmission() {
   const [submitting, setSubmitting] = React.useState(false);
   const pending = React.useRef(false);
-  const mounted = React.useRef(false);
+  const mounted = React.useRef(true);
 
   React.useEffect(() => {
     mounted.current = true;
@@ -16,7 +16,7 @@ export function useAdminSubmission() {
   }, []);
 
   async function submit(write: () => Promise<void>) {
-    if (pending.current) return;
+    if (!mounted.current || pending.current) return;
     pending.current = true;
     setSubmitting(true);
     try {

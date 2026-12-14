@@ -9,6 +9,7 @@ mod topic_move_graphql_adapter;
 mod topic_reply_range_graphql_adapter;
 mod topic_slug_rename_graphql_adapter;
 mod topic_split_graphql_adapter;
+mod topic_candidates;
 
 use rustok_auth_ui::core::session_id_from_access_token;
 use rustok_ui_transport::{UiTransportPath, execute_selected_transport};

@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useLocale } from '@rustok/next-fluent/client';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useAdminSubmission } from '@/shared/hooks/use-admin-submission';
 import { toast } from 'sonner';
 import {
   listForumTopicReplies,
@@ -46,7 +47,7 @@ export function ForumTopicSplit({
   const [identity, setIdentity] = useState<ForumTopicSplitIdentity>(
     newForumTopicSplitIdentity
   );
-  const [pending, setPending] = useState(false);
+  const submission = useAdminSubmission();
   const [receipt, setReceipt] = useState<ForumTopicSplitReceipt | null>(null);
 
   const source = useMemo(
@@ -89,6 +90,7 @@ export function ForumTopicSplit({
   }, [
     activeLocale,
     copy.failure,
+    gqlOpts.expectedSessionId,
     gqlOpts.tenantId,
     gqlOpts.tenantSlug,
     sourceTopicId,
@@ -96,6 +98,7 @@ export function ForumTopicSplit({
   ]);
 
   function commandShapeChanged() {
+    if (submission.pending.current) return;
     setIdentity(newForumTopicSplitIdentity());
     setReceipt(null);
   }
@@ -119,32 +122,34 @@ export function ForumTopicSplit({
     }
 
     try {
-      const command = buildForumTopicSplitCommand({
-        identity,
-        sourceTopicId: source.id,
-        replies,
-        selectedReplyIds,
-        locale: targetLocale,
-        title: targetTitle,
-        slug: targetSlug,
-        reason
+      await submission.submit(async () => {
+        const command = buildForumTopicSplitCommand({
+          identity,
+          sourceTopicId: source.id,
+          replies,
+          selectedReplyIds,
+          locale: targetLocale,
+          title: targetTitle,
+          slug: targetSlug,
+          reason
+        });
+        const result = await splitForumTopicReplies(command, gqlOpts);
+        if (!submission.mounted.current) return;
+        setReceipt(result);
+        toast.success(copy.success);
+        setSourceTopicId('');
+        setReplies(null);
+        setSelectedReplyIds([]);
+        setTargetTitle('');
+        setTargetSlug('');
+        setReason('');
+        setIdentity(newForumTopicSplitIdentity());
+        onChanged();
       });
-      setPending(true);
-      const result = await splitForumTopicReplies(command, gqlOpts);
-      setReceipt(result);
-      toast.success(copy.success);
-      setSourceTopicId('');
-      setReplies(null);
-      setSelectedReplyIds([]);
-      setTargetTitle('');
-      setTargetSlug('');
-      setReason('');
-      setIdentity(newForumTopicSplitIdentity());
-      onChanged();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : copy.failure);
-    } finally {
-      setPending(false);
+      if (submission.mounted.current) {
+        toast.error(error instanceof Error ? error.message : copy.failure);
+      }
     }
   }
 
@@ -160,6 +165,7 @@ export function ForumTopicSplit({
             className='grid gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]'
             onSubmit={submit}
           >
+            <fieldset disabled={submission.submitting} className='contents'>
             <div className='space-y-6'>
               <label className='block space-y-2 text-sm font-medium'>
                 <span className='block'>{copy.source}</span>
@@ -301,10 +307,11 @@ export function ForumTopicSplit({
               <p className='text-muted-foreground mt-4 text-xs leading-5'>
                 {copy.retryHint}
               </p>
-              <Button className='mt-6 w-full' type='submit' disabled={pending}>
-                {pending ? copy.pending : copy.submit}
+              <Button className='mt-6 w-full' type='submit' disabled={submission.submitting}>
+                {submission.submitting ? copy.pending : copy.submit}
               </Button>
             </aside>
+            </fieldset>
           </form>
         </CardContent>
       </Card>
