@@ -75,19 +75,10 @@ pub async fn create_category(
     tenant_slug: Option<String>,
     draft: CategoryDraft,
 ) -> Result<CategoryDetail, ApiError> {
-    let locale = draft.locale.clone();
-    let requested_position = placement_position(draft.position)?;
-    let category =
-        graphql_adapter::create_category(token.clone(), tenant_slug.clone(), draft).await?;
-    move_category(
-        token.clone(),
-        tenant_slug.clone(),
-        category.id.clone(),
-        category.parent_id.clone(),
-        requested_position,
-    )
-    .await?;
-    fetch_category(token, tenant_slug, category.id, locale).await
+    // Initial placement belongs to the create mutation. A second move request could
+    // fail after creation and leave the UI reporting failure for an already-created category.
+    let _ = placement_position(draft.position)?;
+    graphql_adapter::create_category(token, tenant_slug, draft).await
 }
 
 pub async fn update_category(
@@ -96,28 +87,9 @@ pub async fn update_category(
     id: String,
     draft: CategoryDraft,
 ) -> Result<CategoryDetail, ApiError> {
-    let locale = draft.locale.clone();
-    let requested_position = placement_position(draft.position)?;
-    let category = graphql_adapter::update_category(
-        token.clone(),
-        tenant_slug.clone(),
-        id.clone(),
-        draft.clone(),
-    )
-    .await?;
-    if category.position != draft.position {
-        move_category(
-            token.clone(),
-            tenant_slug.clone(),
-            id.clone(),
-            category.parent_id,
-            requested_position,
-        )
-        .await?;
-        fetch_category(token, tenant_slug, id, locale).await
-    } else {
-        Ok(category)
-    }
+    // Placement is a separate taxonomy command. Never replay a possibly stale form
+    // position while saving localized category metadata.
+    graphql_adapter::update_category(token, tenant_slug, id, draft).await
 }
 
 pub async fn move_category(
@@ -465,19 +437,26 @@ fn placement_position(position: i32) -> Result<u32, ApiError> {
 #[cfg(test)]
 mod tests {
     const SOURCE: &str = include_str!("transport.rs");
+    const GRAPHQL_ADAPTER_SOURCE: &str = include_str!("transport/graphql_adapter.rs");
+    const NATIVE_MERGE_ADAPTER_SOURCE: &str =
+        include_str!("transport/topic_merge_native_server_adapter.rs");
 
     fn function_source(name: &str) -> &str {
+        function_source_in(SOURCE, name)
+    }
+
+    fn function_source_in<'a>(source: &'a str, name: &str) -> &'a str {
         let marker = format!("pub async fn {name}(");
-        let start = SOURCE
+        let start = source
             .find(marker.as_str())
             .unwrap_or_else(|| panic!("missing transport function {name}"));
-        let after_start = &SOURCE[start + marker.len()..];
+        let after_start = &source[start + marker.len()..];
         let end = ["\npub async fn ", "\nfn ", "\n#[cfg(test)]"]
             .into_iter()
             .filter_map(|next| after_start.find(next))
             .min()
             .unwrap_or(after_start.len());
-        &SOURCE[start..start + marker.len() + end]
+        &source[start..start + marker.len() + end]
     }
 
     #[test]
@@ -596,5 +575,37 @@ mod tests {
             assert!(!source.contains("execute_selected_transport"));
             assert!(!source.contains("fallback"));
         }
+    }
+
+    #[test]
+    fn category_creation_and_metadata_updates_do_not_chain_placement_mutations() {
+        let create = function_source("create_category");
+        assert!(create.contains("graphql_adapter::create_category"));
+        assert!(create.contains("placement_position"));
+        assert!(!create.contains("move_category("));
+        assert!(!create.contains("fetch_category("));
+
+        let update = function_source("update_category");
+        assert!(update.contains("graphql_adapter::update_category"));
+        assert!(!update.contains("move_category("));
+        assert!(!update.contains("fetch_category("));
+    }
+
+    #[test]
+    fn topic_and_reply_reads_use_bounded_cursor_pagination() {
+        for operation in ["fetch_topics", "fetch_replies"] {
+            let source = function_source_in(GRAPHQL_ADAPTER_SOURCE, operation);
+            assert!(source.contains("ForumCursorPageCollector"));
+            assert!(source.contains("FORUM_ADMIN_CURSOR_PAGE_SIZE"));
+            assert!(source.contains("next_cursor"));
+        }
+    }
+
+    #[test]
+    fn native_merge_candidate_reads_use_bounded_cursor_pagination() {
+        assert!(NATIVE_MERGE_ADAPTER_SOURCE.contains("ForumCursorPageCollector"));
+        assert!(NATIVE_MERGE_ADAPTER_SOURCE.contains("FORUM_ADMIN_CURSOR_PAGE_SIZE"));
+        assert!(NATIVE_MERGE_ADAPTER_SOURCE.contains("next_cursor"));
+        assert!(!NATIVE_MERGE_ADAPTER_SOURCE.contains("per_page: 100"));
     }
 }

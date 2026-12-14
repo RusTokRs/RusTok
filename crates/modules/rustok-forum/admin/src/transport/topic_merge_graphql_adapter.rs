@@ -5,15 +5,7 @@ use crate::topic_merge_model::{
     ForumTopicMergeCandidate, ForumTopicMergeCommand, ForumTopicMergeReceipt,
 };
 
-use super::topic_candidates::{
-    ForumCursorItem, ForumCursorPageCollector, FORUM_ADMIN_CURSOR_PAGE_SIZE,
-};
-
-impl ForumCursorItem for ForumTopicMergeCandidate {
-    fn forum_cursor_item_id(&self) -> &str {
-        &self.id
-    }
-}
+use super::topic_candidates::{ForumCursorPageCollector, FORUM_ADMIN_CURSOR_PAGE_SIZE};
 
 pub type ApiError = String;
 

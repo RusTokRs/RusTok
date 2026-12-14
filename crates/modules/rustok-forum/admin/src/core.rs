@@ -1100,8 +1100,9 @@ pub fn forum_admin_tag_chips(raw: &str) -> Vec<String> {
     parse_tags(raw)
 }
 
-pub fn forum_admin_position_value(raw: &str) -> i32 {
-    raw.trim().parse::<i32>().unwrap_or(0)
+pub fn forum_admin_position_value(raw: &str) -> Option<i32> {
+    let value = raw.trim().parse::<i32>().ok()?;
+    (value >= 0).then_some(value)
 }
 
 pub fn format_count(value: usize) -> String {
@@ -1355,8 +1356,10 @@ mod tests {
             forum_admin_tag_chips(" rust, forum ,, ffa "),
             vec!["rust", "forum", "ffa"]
         );
-        assert_eq!(forum_admin_position_value(" 42 "), 42);
-        assert_eq!(forum_admin_position_value("not-a-number"), 0);
+        assert_eq!(forum_admin_position_value(" 42 "), Some(42));
+        assert_eq!(forum_admin_position_value("not-a-number"), None);
+        assert_eq!(forum_admin_position_value(""), None);
+        assert_eq!(forum_admin_position_value("-1"), None);
     }
 
     #[test]
