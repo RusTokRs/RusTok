@@ -1,6 +1,7 @@
 pub mod admin_catalog_graphql;
 pub mod admin_catalog_native;
 pub mod category_image_native;
+pub(crate) mod category_image;
 pub(crate) mod attribute_lifecycle;
 #[cfg(not(any(feature = "ssr", feature = "hydrate")))]
 mod attribute_lifecycle_graphql;

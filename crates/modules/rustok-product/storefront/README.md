@@ -222,10 +222,10 @@ Media is admitted for the active tenant and channel and returns a public deliver
 URL. Missing or unavailable images retain the decorative icon. The optional
 Shop read resolves at most eight roots and never exposes internal reference
 fields or performs image reads for ordinary catalog filters. Category image
-authoring is not yet exposed by the admin clients. The server-side Taxonomy
-thumbnail command accepts an exact module category and a presentation revision;
-the server-side Product admin transports consume it, but the browser pickers
-are not yet wired into category editing. The preview does not fetch a selected
+authoring is available in the Product categories workspaces in Next Admin and
+Leptos Admin when the selected deployment, permissions and modules admit it.
+The server-side Taxonomy thumbnail command accepts an exact category and a
+presentation revision; the Media picker never saves merely by selecting a file. The preview does not fetch a selected
 detail, quotes, or facets. A published dedicated New arrivals slot can show up
 to 4, 8, or 12 cards. Variants staged for the same landing share one bounded
 catalog request; the native and legacy combined previews still show up to eight.

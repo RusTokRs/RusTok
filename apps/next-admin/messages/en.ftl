@@ -1993,3 +1993,16 @@ pages-homepages-picker-empty = No matching published pages.
 pages-homepages-picker-previous = Previous results
 pages-homepages-picker-next = Next results
 pages-homepages-picker-retry = Retry search
+
+product-categoryImage-title = Category image
+product-categoryImage-edit = Edit image
+product-categoryImage-loading = Loading category image…
+product-categoryImage-loadError = Could not load the category image.
+product-categoryImage-reload = Reload
+product-categoryImage-selected = Selected image:
+product-categoryImage-none = No category image selected.
+product-categoryImage-clear = Remove image
+product-categoryImage-save = Save image
+product-categoryImage-saved = Category image saved.
+product-categoryImage-conflict = The image changed elsewhere. Reload before editing again.
+product-categoryImage-saveError = Could not confirm the change. Reload before trying again.

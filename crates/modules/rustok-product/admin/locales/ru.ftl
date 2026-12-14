@@ -364,3 +364,16 @@ product-media-projectionUnavailable = Изображения товара нед
 
 product-document-recoveryUnavailable = Восстановление товара недоступно. Перезагрузите страницу, не очищая хранилище браузера.
 product-document-pending = Исход сохранения товара неизвестен. Повторите сохранённый запрос перед изменением.
+
+product-category-image-title = Изображение категории
+product-category-image-close = Закрыть
+product-category-image-current = Текущий медиафайл
+product-category-image-none = Нет изображения
+product-category-image-selected = Выбор для сохранения
+product-category-image-save = Сохранить изображение
+product-category-image-clear = Выбрать без изображения
+product-category-image-reload = Перезагрузить изображение
+product-category-image-loading = Загружается изображение категории…
+product-category-image-load-error = Не удалось загрузить изображение категории.
+product-category-image-save-error = Не удалось подтвердить изменение. Перезагрузите изображение перед редактированием.
+product-category-image-saved = Изображение категории сохранено.

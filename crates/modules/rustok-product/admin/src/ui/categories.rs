@@ -1,13 +1,14 @@
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos_ui_routing::mounted_href;
-use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
+use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
 use rustok_grid::{ColumnFilters, GridPagination, RowSelection};
 use rustok_grid_leptos::prelude::*;
 use rustok_ui_core::UiRouteContext;
 use rustok_ui_leptos::{Label, Textarea};
 
 use crate::catalog_transport;
+use super::category_image::CategoryImageEditor;
 use crate::core::{
     CategoryTreeRowViewModel, build_category_tree, build_category_tree_row_view_models,
     category_create_rule_json, filter_product_categories, flatten_category_tree,
@@ -25,6 +26,8 @@ fn CategoryTreeGrid(
     is_loading: Signal<bool>,
     on_add_child: Callback<String>,
     on_clone: Callback<CatalogCategorySummary>,
+    on_image: Callback<CatalogCategorySummary>,
+    show_image: Signal<bool>,
 ) -> impl IntoView {
     let is_ru = locale
         .as_deref()
@@ -81,6 +84,7 @@ fn CategoryTreeGrid(
         }
     }
 
+    let image_label = StoredValue::new(crate::i18n::t(locale.as_deref(), "product-category-image-title", "Category image"));
     let cell_renderer = Callback::new(move |(row, col_id): (CategoryTreeRowViewModel, String)| {
         match col_id.as_str() {
             "category" => {
@@ -115,6 +119,8 @@ fn CategoryTreeGrid(
             "actions" => {
                 let cat_id_sub = row.category.id.clone();
                 let cat_clone = row.category.clone();
+                let image_eligible = row.category.kind == STRUCTURAL_CATEGORY_KIND;
+                let cat_image = StoredValue::new(row.category.clone());
                 let on_sub = on_add_child;
                 let on_cln = on_clone;
                 view! {
@@ -127,6 +133,12 @@ fn CategoryTreeGrid(
                         >
                             "+ ↳"
                         </button>
+                        <Show when=move || image_eligible && show_image.get()>
+                            <rustok_ui_leptos::Button size=rustok_ui_leptos::Size::Sm variant=rustok_ui_leptos::ButtonVariant::Outline
+                                on_click=Box::new(move || on_image.run(cat_image.get_value()))>
+                                {image_label.get_value()}
+                            </rustok_ui_leptos::Button>
+                        </Show>
                         <button
                             type="button"
                             class="h-6 px-2 rounded text-[11px] font-medium border border-border text-foreground hover:bg-accent"
@@ -179,6 +191,9 @@ pub fn CategoriesPage() -> impl IntoView {
     let token = use_token();
     let tenant = use_tenant();
 
+    let image_access = super::category_image::category_image_access();
+    let image_auth = use_auth();
+    let image_category = RwSignal::new(None);
     let (refresh_nonce, set_refresh_nonce) = signal(0_u64);
     let (is_busy, set_is_busy) = signal(false);
     let (error_msg, set_error_msg) = signal(Option::<String>::None);
@@ -441,6 +456,13 @@ pub fn CategoriesPage() -> impl IntoView {
                             reset_form();
                             set_cat_parent_id.set(parent_id);
                         })
+                        show_image=image_access
+                        on_image=Callback::new({
+                            let image_auth = image_auth.clone();
+                            move |cat: CatalogCategorySummary| {
+                                image_category.set(Some((cat, image_auth.client_scope_untracked(), tenant.get_untracked())));
+                            }
+                        })
                         on_clone=Callback::new(move |cat: CatalogCategorySummary| {
                             set_editing_id.set(Some(cat.id));
                             set_cat_name.set(format!("{} (copy)", cat.name));
@@ -452,7 +474,21 @@ pub fn CategoriesPage() -> impl IntoView {
                     />
                 </div>
 
-                // Right Column: Add / Edit Form (1 col)
+                // Right Column: add/template form and separate persisted-image editor.
+                <div class="space-y-4">
+                    {move || image_category.get().filter(|(category, stamp, expected_tenant)| {
+                        image_auth.client_scope() == *stamp
+                            && tenant.get().as_ref() == expected_tenant.as_ref()
+                            && image_access.get()
+                            && categories_resource.get().and_then(Result::ok).is_some_and(|items| {
+                                items.iter().any(|item| item.id == category.id && item.kind == STRUCTURAL_CATEGORY_KIND)
+                            })
+                    }).map(|(category, _, _)| view! {
+                        <CategoryImageEditor
+                            category_id=category.id category_name=category.name
+                            on_close=Callback::new(move |()| image_category.set(None)) />
+                    })}
+                    // Add / template form
                 <div class="bg-card rounded-2xl border border-border p-5 shadow-sm space-y-4">
                     <div class="flex items-center justify-between border-b border-border pb-2.5">
                         <h2 class="text-sm font-semibold text-foreground">
@@ -599,6 +635,7 @@ pub fn CategoriesPage() -> impl IntoView {
                             }}
                         </button>
                     </div>
+                </div>
                 </div>
             </div>
         </div>
