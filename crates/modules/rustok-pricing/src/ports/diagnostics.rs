@@ -338,7 +338,7 @@ pub(crate) fn parse_port_actor_id(
 pub(crate) struct PricingErrorPolicy {
     pub(crate) kind: PortErrorKind,
     pub(crate) code: &'static str,
-    message: std::borrow::Cow<'static, str>,
+    message: &'static str,
     pub(crate) retryable: bool,
 }
 
@@ -346,13 +346,13 @@ impl PricingErrorPolicy {
     fn new(
         kind: PortErrorKind,
         code: &'static str,
-        message: impl Into<std::borrow::Cow<'static, str>>,
+        message: &'static str,
         retryable: bool,
     ) -> Self {
         Self {
             kind,
             code,
-            message: message.into(),
+            message,
             retryable,
         }
     }
@@ -394,16 +394,10 @@ pub(crate) fn pricing_error_policy(error: &CommerceError) -> PricingErrorPolicy 
             "pricing SKU is already in use",
             false,
         ),
-        CommerceError::InvalidPrice(msg) => PricingErrorPolicy::new(
+        CommerceError::InvalidPrice(_) | CommerceError::Validation(_) => PricingErrorPolicy::new(
             PortErrorKind::Validation,
             "pricing.validation",
-            msg.clone(),
-            false,
-        ),
-        CommerceError::Validation(msg) => PricingErrorPolicy::new(
-            PortErrorKind::Validation,
-            "pricing.validation",
-            msg.clone(),
+            "pricing request is invalid",
             false,
         ),
         CommerceError::InsufficientInventory { .. } => PricingErrorPolicy::new(
@@ -468,10 +462,10 @@ fn pricing_core_error_policy(error: &rustok_core::Error) -> PricingErrorPolicy {
             "pricing operation is not permitted",
             false,
         ),
-        CoreError::InvalidIdFormat(msg) | CoreError::Validation(msg) => PricingErrorPolicy::new(
+        CoreError::InvalidIdFormat(_) | CoreError::Validation(_) => PricingErrorPolicy::new(
             PortErrorKind::Validation,
             "pricing.validation",
-            msg.clone(),
+            "pricing request is invalid",
             false,
         ),
         CoreError::NotFound(_) => PricingErrorPolicy::new(
