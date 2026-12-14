@@ -51,7 +51,14 @@ for (const marker of ['.with_idempotency_key(', '.with_deadline(']) {
 }
 if (/(?:\.|OutboxRelay::)process_pending_once\s*\(/.test(worker)) fail('relay worker bypasses OutboxRelayPort');
 if (!plan.includes('- FBA status: `boundary_ready`') || !plan.includes(registryPath) || !plan.includes('OutboxRelayPort') || !plan.includes('outbox-contract-test-static-matrix.json') || !plan.includes(registry.evidence.runtime_order_smoke)) fail('local plan FBA evidence drift');
-if (!central.includes('| `outbox` |') || !central.includes(registryPath) || !central.includes(registry.evidence.runtime_order_smoke) || !central.includes('`in_progress` | `boundary_ready`')) fail('central readiness board drift');
+const outboxReadinessRow = central.split('\n').find((line) => /^\|\s*`outbox`\s*\|/.test(line));
+const [, , , outboxUiStatus, outboxFbaStatus] = (outboxReadinessRow ?? '').split('|').map((cell) => cell.trim());
+if (
+  outboxUiStatus !== '`in_progress`' ||
+  outboxFbaStatus !== '`boundary_ready`' ||
+  !outboxReadinessRow.includes(registryPath) ||
+  !outboxReadinessRow.includes(registry.evidence.runtime_order_smoke)
+) fail('central readiness board drift');
 if (evidence.schema_version !== 1 || evidence.module !== 'outbox' || evidence.status !== 'static_matrix_locked') fail('evidence identity drift');
 if (evidence.generated_from !== registryPath || evidence.runner !== 'scripts/verify/verify-outbox-fba.mjs' || evidence.contract_version !== registry.contract_version) fail('evidence source/runner/version drift');
 if (!sameSet(evidence.profiles, registry.contract_tests.profiles)) fail('evidence profile drift');
