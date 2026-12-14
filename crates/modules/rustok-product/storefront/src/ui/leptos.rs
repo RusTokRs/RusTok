@@ -611,6 +611,8 @@ fn SelectedProductCard(product: Option<ProductDetail>, category: Option<UiBreadc
         &product.id, share_variant,
     );
     let bundle_label = crate::i18n::t(locale.as_deref(), "product.selected.bundle", "Bundle");
+    let brand_label = t(locale.as_deref(), "product-selected-brand-label", "Brand");
+    let has_primary_brand = view_model.primary_brand_name.is_some();
     let purchase_label = crate::i18n::t(
         locale.as_deref(),
         "product.selected.purchase",
@@ -635,10 +637,17 @@ fn SelectedProductCard(product: Option<ProductDetail>, category: Option<UiBreadc
             <div class="grid min-w-0 gap-5 lg:grid-cols-2 lg:grid-rows-[auto_1fr] lg:gap-x-8 lg:gap-y-3">
                 <header class="min-w-0 space-y-2 lg:col-start-2 lg:row-start-1">
                     <h3 class="break-words text-2xl font-medium text-foreground">{view_model.title}</h3>
-                    {(view_model.vendor.is_some() || is_bundle || share_href.is_some()).then(|| view! {
+                    {(has_primary_brand || view_model.vendor.is_some() || is_bundle || share_href.is_some()).then(|| view! {
                         <div class="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+                            {view_model.primary_brand_name.map(|name| view! {
+                                <span class="min-w-0 [overflow-wrap:anywhere]">
+                                    {brand_label}": "<bdi dir="auto" class="font-medium text-foreground">{name}</bdi>
+                                </span>
+                            })}
                             {view_model.vendor.map(|vendor| view! {
-                                <bdi dir="auto" class="min-w-0 break-words">{vendor}</bdi>
+                                <bdi dir="auto" class=if has_primary_brand {
+                                    "min-w-0 break-words border-s border-border ps-2"
+                                } else { "min-w-0 break-words" }>{vendor}</bdi>
                             })}
                             {is_bundle.then(|| view! {
                                 <span class="rounded bg-secondary px-2 py-1 text-xs font-medium text-secondary-foreground">

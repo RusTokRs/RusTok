@@ -44,6 +44,7 @@ pub enum GqlFulfillmentRequirement {
 }
 
 #[derive(SimpleObject)]
+#[graphql(complex)]
 pub struct GqlProduct {
     pub id: Uuid,
     pub status: GqlProductStatus,
@@ -69,6 +70,16 @@ pub struct GqlProduct {
     pub attributes: Vec<GqlStorefrontProductAttribute>,
     /// Brand bindings owned by `rustok-product::product_brands`, primary first.
     pub brands: Vec<GqlProductBrand>,
+    /// Set only after the published storefront Product projection admits the item.
+    #[graphql(skip)]
+    pub(super) storefront_brand_locale: Option<String>,
+}
+
+/// Shopper-facing Brand identity, without admin metadata or media.
+#[derive(SimpleObject)]
+pub struct GqlStorefrontPrimaryBrand {
+    pub id: Uuid,
+    pub name: String,
 }
 
 #[derive(SimpleObject, Clone)]
@@ -2111,6 +2122,7 @@ impl From<dto::ProductResponse> for GqlProduct {
         };
         Self {
             id: product.id,
+            storefront_brand_locale: None,
             status: product.status.into(),
             seller_id: product.seller_id,
             vendor: product.vendor,

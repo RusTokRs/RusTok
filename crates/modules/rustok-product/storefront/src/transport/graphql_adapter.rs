@@ -11,7 +11,7 @@ use rustok_graphql::{GraphqlRequest, execute as execute_graphql, graphql_url};
 use serde::{Deserialize, Serialize};
 
 const STOREFRONT_PRODUCTS_QUERY: &str = "query StorefrontProductCatalog($locale: String, $filter: StorefrontProductCatalogFilter) { storefrontProductCatalog(locale: $locale, filter: $filter) { total page perPage hasNext items { id status title handle sellerId vendor productType tags primaryImage { mediaId url altText position } priceFrom { currencyCode amount compareAtAmount onSale } createdAt publishedAt } } }";
-const STOREFRONT_PRODUCT_QUERY: &str = "query StorefrontCommerceProduct($locale: String, $id: UUID, $handle: String) { storefrontProduct(locale: $locale, id: $id, handle: $handle) { id status primaryCategoryId sellerId vendor productType tags publishedAt brands { brandId isPrimary } images { id mediaId url altText position } translations { locale title handle description } variantAxes { id attributeId name position allowedValues { optionId value position } } variants { id imageId title sku inventoryQuantity inventoryPolicy combinationIdentity axisValues { attributeId optionId } inStock prices { currencyCode amount compareAtAmount onSale } } attributes { code label valueType isLocalized values { text } } } }";
+const STOREFRONT_PRODUCT_QUERY: &str = "query StorefrontCommerceProduct($locale: String, $id: UUID, $handle: String, $includePrimaryBrand: Boolean!) { storefrontProduct(locale: $locale, id: $id, handle: $handle) { id status primaryCategoryId sellerId vendor productType tags publishedAt brands { brandId isPrimary } primaryBrand @include(if: $includePrimaryBrand) { id name } images { id mediaId url altText position } translations { locale title handle description } variantAxes { id attributeId name position allowedValues { optionId value position } } variants { id imageId title sku inventoryQuantity inventoryPolicy combinationIdentity axisValues { attributeId optionId } inStock prices { currencyCode amount compareAtAmount onSale } } attributes { code label valueType isLocalized values { text } } } }";
 const STOREFRONT_SAME_BRAND_QUERY: &str = "query StorefrontSameBrand($locale: String, $filter: StorefrontProductCatalogFilter, $brandId: UUID!) { storefrontProductCatalog(locale: $locale, filter: $filter, brandId: $brandId) { items { id title status publishedAt primaryImage { mediaId url altText } } } }";
 const STOREFRONT_RECOMMENDATIONS_QUERY: &str = "query StorefrontProductRecommendations($productId: UUID!, $locale: String, $currencyCode: String) { storefrontProductRecommendations(productId: $productId, locale: $locale, currencyCode: $currencyCode) { related { ...RecommendationCard } accessories { ...RecommendationCard } } } fragment RecommendationCard on GqlStorefrontRelatedProduct { id title handle image { mediaId url altText position } priceFrom { currencyCode amount compareAtAmount onSale } }";
 const STOREFRONT_PRICING_PRODUCT_QUERY: &str = "query StorefrontProductPricing($locale: String, $id: UUID!, $currencyCode: String, $regionId: UUID, $priceListId: UUID, $channelId: UUID, $channelSlug: String, $quantity: Int) { storefrontPricingProduct(locale: $locale, id: $id, currencyCode: $currencyCode, regionId: $regionId, priceListId: $priceListId, channelId: $channelId, channelSlug: $channelSlug, quantity: $quantity) { resolutionContext { currencyCode regionId priceListId channelId channelSlug quantity } resolvedAt id variants { id title sku effectivePrice { source { priceId kind ruleKind adjustmentPercent } currencyCode amount compareAtAmount discountPercent onSale priceListId channelId channelSlug } } } }";
@@ -47,6 +47,24 @@ struct GraphqlProductWithBrand {
     detail: ProductDetail,
     #[serde(default)]
     brands: Vec<GraphqlProductBrandLink>,
+    // This optional summary cannot cause the main Product to disappear if its
+    // payload is omitted or malformed.
+    #[serde(rename = "primaryBrand", default)]
+    primary_brand: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GraphqlPrimaryBrand {
+    id: uuid::Uuid,
+    name: String,
+}
+
+fn verified_graphql_brand_name(
+    primary_id: Option<uuid::Uuid>,
+    payload: Option<serde_json::Value>,
+) -> Option<String> {
+    let brand: GraphqlPrimaryBrand = serde_json::from_value(payload?).ok()?;
+    crate::core::verified_primary_brand_name(primary_id?, brand.id, &brand.name)
 }
 
 #[derive(Debug, Deserialize)]
@@ -108,6 +126,8 @@ struct StorefrontProductVariables {
     locale: Option<String>,
     id: Option<uuid::Uuid>,
     handle: Option<String>,
+    #[serde(rename = "includePrimaryBrand")]
+    include_primary_brand: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -295,21 +315,28 @@ pub(super) async fn fetch_product_detail(
     locale: Option<String>,
     currency_code: Option<String>,
     omit_same_brand: bool,
+    include_primary_brand: bool,
 ) -> Result<Option<ProductDetail>, ApiError> {
     let response: StorefrontProductResponse = request(
         STOREFRONT_PRODUCT_QUERY,
-        StorefrontProductVariables { locale: locale.clone(), id, handle },
+        StorefrontProductVariables { locale: locale.clone(), id, handle, include_primary_brand },
     )
     .await?;
-    let Some(GraphqlProductWithBrand { detail: mut product, brands }) =
+    let Some(GraphqlProductWithBrand { detail: mut product, brands, primary_brand }) =
         response.storefront_product else { return Ok(None); };
+    // Only the independently admitted public summary can supply this field.
+    product.primary_brand_name = None;
     if let Ok(product_id) = uuid::Uuid::parse_str(&product.id)
         && !product_id.is_nil()
         && id.is_none_or(|expected| expected == product_id)
     {
-        let brand_id = (!omit_same_brand).then(|| crate::core::sole_primary_brand(
+        let primary_id = crate::core::sole_primary_brand(
             brands.into_iter().map(|link| (link.is_primary, uuid::Uuid::parse_str(&link.brand_id).ok())),
-        )).flatten();
+        );
+        if include_primary_brand {
+            product.primary_brand_name = verified_graphql_brand_name(primary_id, primary_brand);
+        }
+        let brand_id = primary_id.filter(|_| !omit_same_brand);
         let recommendations_locale = locale.clone();
         let recommendations_currency = currency_code.clone();
         let recommendations = async move {
@@ -418,5 +445,30 @@ mod tests {
             )
             .is_err()
         );
+    }
+}
+
+#[cfg(test)]
+mod primary_brand_tests {
+    use super::*;
+
+    #[test]
+    fn primary_brand_requires_exact_non_nil_admitted_identity_and_trimmed_name() {
+        let id = uuid::Uuid::from_u128(1);
+        assert_eq!(verified_graphql_brand_name(Some(id), Some(serde_json::json!({
+            "id": id, "name": "  Verified Brand  "
+        }))).as_deref(), Some("Verified Brand"));
+        for value in [
+            serde_json::json!({"id": id, "name": ""}),
+            serde_json::json!({"id": uuid::Uuid::from_u128(2), "name": "Wrong Brand"}),
+            serde_json::json!({"id": uuid::Uuid::nil(), "name": "Nil Brand"}),
+            serde_json::json!({"id": id, "name": 42}),
+            serde_json::json!(null),
+        ] {
+            assert_eq!(verified_graphql_brand_name(Some(id), Some(value)), None);
+        }
+        assert_eq!(verified_graphql_brand_name(None, Some(serde_json::json!({
+            "id": id, "name": "No sole primary link"
+        }))), None);
     }
 }

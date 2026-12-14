@@ -32,6 +32,18 @@ import type { StorefrontProductImage, StorefrontProductVariant } from "../api/ty
 
 export type ProductDetailViewProps = ProductBuyerPanelProps;
 
+function primaryBrandName({ brands: links, primaryBrand: brand }: ProductDetailViewProps["product"]): string | null {
+  if (!Array.isArray(links)) return null;
+  const primary = links.filter((link) => link?.isPrimary === true);
+  if (primary.length !== 1) return null;
+  const { brandId } = primary[0];
+  if (typeof brandId !== "string" || brandId.length !== 36 ||
+      brandId === "00000000-0000-0000-0000-000000000000" ||
+      !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(brandId) ||
+      brand?.id !== brandId || typeof brand.name !== "string") return null;
+  return brand.name.trim() || null;
+}
+
 function isOriginalImageLink(url: string): boolean {
   return (
     url.startsWith("https://") ||
@@ -412,6 +424,7 @@ export function ProductDetailView({
   const specsId = `product-specifications-${product.id}`;
   const purchaseId = `product-purchase-${product.id}`;
   const vendor = product.vendor?.trim();
+  const brandName = primaryBrandName(product);
   const catalogReturnHref = storefrontCatalogReturnHref(locale, buyerProps.initialSearch);
 
   return (
@@ -430,7 +443,12 @@ export function ProductDetailView({
         <header className="min-w-0 space-y-3 lg:col-start-2 lg:row-start-1">
           <h1 className="break-words text-2xl font-medium tracking-tight text-foreground">{title}</h1>
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
-            {vendor && (
+            {brandName && (
+              <p className="min-w-0 break-words text-sm font-medium text-muted-foreground">
+                {t("primaryBrandLabel")} <bdi>{brandName}</bdi>
+              </p>
+            )}
+            {vendor && vendor !== brandName && (
               <p className="min-w-0 break-words text-sm font-medium text-muted-foreground">{vendor}</p>
             )}
             {isBundle && (

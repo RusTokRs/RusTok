@@ -58,7 +58,9 @@ export async function generateMetadata({
   const query = searchParams ? await searchParams : {};
   const subject = routeSubject(slug, query.product_id);
   const tenantSlug = getStorefrontTenantSlug();
-  const product = await fetchStorefrontProduct(storefrontGraphql, subject, locale, tenantSlug);
+  const product = await fetchStorefrontProduct(storefrontGraphql, subject, locale, tenantSlug, {
+    includePrimaryBrand: false,
+  });
   if (!product) notFound();
 
   const translation =

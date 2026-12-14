@@ -240,6 +240,7 @@ pub struct SelectedProductViewModel {
     /// Owner-resolved product gallery for the detail panel.
     pub gallery: Vec<SelectedProductImageViewModel>,
     pub vendor: Option<String>,
+    pub primary_brand_name: Option<String>,
     pub title: String,
     pub description: Option<String>,
     /// Header of the specifications block ("Specifications").
@@ -692,9 +693,11 @@ pub fn build_selected_product_view_model(
         .and_then(|item| item.description.as_deref())
         .filter(|text| !text.trim().is_empty())
         .map(str::to_owned);
-    // Vendor is an actual optional catalog value, not a surrogate Brand.
+    let primary_brand_name = product.primary_brand_name.as_deref()
+        .map(str::trim).filter(|name| !name.is_empty());
+    // Vendor is not a surrogate Brand; do not repeat an identical name.
     let vendor = product.vendor.as_deref().map(str::trim)
-        .filter(|name| !name.is_empty()).map(str::to_owned);
+        .filter(|name| !name.is_empty() && Some(*name) != primary_brand_name).map(str::to_owned);
     // The owner sends display-ready values; only the boolean vocabulary needs the locale, because
     // it is the one value the owner cannot phrase (its i18n lives with the storefronts).
     let attributes = product
@@ -743,6 +746,7 @@ pub fn build_selected_product_view_model(
     SelectedProductViewModel {
         gallery,
         vendor,
+        primary_brand_name: primary_brand_name.map(str::to_owned),
         title,
         description,
         attributes_label: t(locale, "product.selected.attributes", "Specifications"),
@@ -1295,6 +1299,15 @@ pub(super) fn sole_primary_brand(
         return None;
     }
     id.filter(|id| !id.is_nil())
+}
+
+pub(super) fn verified_primary_brand_name(
+    primary_id: uuid::Uuid,
+    received_id: uuid::Uuid,
+    name: &str,
+) -> Option<String> {
+    let name = name.trim();
+    (!primary_id.is_nil() && primary_id == received_id && !name.is_empty()).then(|| name.to_owned())
 }
 
 pub(super) fn same_brand_cards(
@@ -2300,6 +2313,7 @@ mod tests {
     #[test]
     fn selected_product_view_model_is_built_without_ui_runtime() {
         let mut product = ProductDetail {
+            primary_brand_name: None,
             primary_category_id: None,
             same_brand: Vec::new(),
             related_products: Vec::new(),
@@ -2434,6 +2448,7 @@ mod tests {
     #[test]
     fn storefront_attributes_are_dropped_when_the_owner_sent_none() {
         let mut product = ProductDetail {
+            primary_brand_name: None,
             primary_category_id: None,
             same_brand: Vec::new(),
             related_products: Vec::new(),

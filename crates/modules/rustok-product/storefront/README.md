@@ -40,6 +40,9 @@ wires Cart SSR and the optional buyer assets explicitly.
   Catalog card prices and compare-at labels come from Product's
   catalog snapshot, not from the buyer quote. The published Page Builder Product
   Showcase can open this route via the host's locale-aware `catalog:open` action.
+  The optional localized Brand label comes from the sole active primary Brand,
+  admitted by tenant and channel policy. It never falls back to vendor text and
+  does not depend on the Same Brand rail having items.
   Product detail puts the title and available vendor above the current Pricing
   quote, followed by SKU options. Quantity and Add to cart share a wrapping row;
   Checkout remains scoped to the confirmed Cart.

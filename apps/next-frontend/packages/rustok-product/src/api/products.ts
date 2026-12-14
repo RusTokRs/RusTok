@@ -93,7 +93,7 @@ const STOREFRONT_PRODUCTS_QUERY = `
 `;
 
 const STOREFRONT_PRODUCT_QUERY = `
-  query StorefrontCommerceProduct($locale: String, $id: UUID, $handle: String) {
+  query StorefrontCommerceProduct($locale: String, $id: UUID, $handle: String, $includePrimaryBrand: Boolean!) {
     storefrontProduct(locale: $locale, id: $id, handle: $handle) {
       id
       status
@@ -104,6 +104,7 @@ const STOREFRONT_PRODUCT_QUERY = `
       publishedAt
       primaryCategoryId
       brands { brandId isPrimary }
+      primaryBrand @include(if: $includePrimaryBrand) { id name }
       images {
         id
         mediaId
@@ -465,6 +466,7 @@ export async function fetchStorefrontProduct(
   subject: StorefrontProductSubject,
   locale?: string,
   tenantSlug?: string | null,
+  options: { includePrimaryBrand?: boolean } = {},
 ): Promise<StorefrontProductDetail | null> {
   const selector = "id" in subject
     ? { id: parsePricingUuid(subject.id) }
@@ -479,12 +481,14 @@ export async function fetchStorefrontProduct(
       locale?: string;
       id?: string;
       handle?: string;
+      includePrimaryBrand: boolean;
     }
   >({
     query: STOREFRONT_PRODUCT_QUERY,
     variables: {
       ...selector,
       locale: locale?.trim() || undefined,
+      includePrimaryBrand: options.includePrimaryBrand ?? true,
     },
     tenant: tenantSlug ?? undefined,
   });

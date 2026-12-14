@@ -1,4 +1,4 @@
-use async_graphql::{Context, ErrorExtensions, InputObject, Object, Result, SimpleObject};
+use async_graphql::{ComplexObject, Context, ErrorExtensions, InputObject, Object, Result, SimpleObject};
 use rustok_api::{
     Permission, PortActor, PortContext, PortError, PortErrorKind, RequestContext, TenantContext,
     graphql::require_module_enabled,
@@ -15,7 +15,8 @@ use uuid::Uuid;
 use rustok_product_relations::ports::ProductRelationsPort;
 
 use super::{
-    GqlProductList, GqlProductListItem, GqlProductRelation, GqlProductStatus, GqlRelationType,
+    GqlProduct, GqlProductList, GqlProductListItem, GqlProductRelation, GqlProductStatus,
+    GqlRelationType, GqlStorefrontPrimaryBrand,
     PRODUCT_MODULE_SLUG, map_product_service_error, product_query_tenant,
     require_commerce_permission, require_storefront_channel_enabled,
 };
@@ -97,19 +98,14 @@ pub(crate) fn product_catalog_port_error(
     })
 }
 
-/// Brand-filtered catalog reads must prove that the current tenant can use
-/// Brand and that this exact owner row is still active. Membership itself
-/// remains the selected Product catalog provider's responsibility.
-async fn admit_storefront_catalog_brand(
+/// Use the same Brand module and channel admission for both detail and catalog.
+async fn admit_storefront_brand_scope(
     ctx: &Context<'_>,
     tenant: &TenantContext,
     request: Option<&RequestContext>,
-    brand_id: Uuid,
     port_context: &PortContext,
+    operation: &'static str,
 ) -> Result<()> {
-    use rustok_brand::{BrandReadPort, BrandService};
-
-    const OPERATION: &str = "storefront_product_catalog_brand";
     require_module_enabled(ctx, "brand").await?;
     let db = ctx.data::<DatabaseConnection>()?;
     if let Some(request) = request {
@@ -124,7 +120,7 @@ async fn admit_storefront_catalog_brand(
                     "product.brand_channel_scope_invalid",
                     "Invalid channel scope",
                 ),
-                OPERATION,
+                operation,
             ));
         }
         for slug in [PRODUCT_MODULE_SLUG, "brand"] {
@@ -139,7 +135,7 @@ async fn admit_storefront_catalog_brand(
                         "product.brand_channel_unavailable",
                         "Channel policy is unavailable",
                     ),
-                    OPERATION,
+                    operation,
                 )
             })?;
             if !enabled {
@@ -150,6 +146,22 @@ async fn admit_storefront_catalog_brand(
             }
         }
     }
+    Ok(())
+}
+
+/// Membership remains the selected Product catalog provider's responsibility.
+async fn admit_storefront_catalog_brand(
+    ctx: &Context<'_>,
+    tenant: &TenantContext,
+    request: Option<&RequestContext>,
+    brand_id: Uuid,
+    port_context: &PortContext,
+) -> Result<()> {
+    use rustok_brand::{BrandReadPort, BrandService};
+
+    const OPERATION: &str = "storefront_product_catalog_brand";
+    admit_storefront_brand_scope(ctx, tenant, request, port_context, OPERATION).await?;
+    let db = ctx.data::<DatabaseConnection>()?;
     if brand_id.is_nil() {
         return Err(product_catalog_port_error(
             port_context,
@@ -176,6 +188,55 @@ async fn admit_storefront_catalog_brand(
             .extend_with(|_, ext| ext.set("code", "BRAND_NOT_FOUND")));
     }
     Ok(())
+}
+
+#[ComplexObject]
+impl GqlProduct {
+    /// Active primary Brand on an admitted published storefront Product.
+    /// An optional Brand failure leaves the Product and buyer information intact.
+    async fn primary_brand(&self, ctx: &Context<'_>) -> Option<GqlStorefrontPrimaryBrand> {
+        let locale = self.storefront_brand_locale.as_deref()?;
+        let mut primary = self.brands.iter().filter(|link| link.is_primary);
+        let brand_id = primary.next()?.brand_id;
+        if brand_id.is_nil() || primary.next().is_some() {
+            return None;
+        }
+        let tenant = ctx.data_opt::<TenantContext>()?;
+        let request = ctx.data_opt::<RequestContext>();
+        let db = ctx.data_opt::<DatabaseConnection>()?;
+        const OPERATION: &str = "storefront_product_primary_brand";
+        let port_context = PortContext::new(
+            tenant.id.to_string(),
+            PortActor::service("commerce-storefront-graphql"),
+            locale,
+            product_catalog_correlation_id(request),
+        );
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            admit_storefront_brand_scope(ctx, tenant, request, &port_context, OPERATION)
+                .await
+                .ok()?;
+            let owner = rustok_brand::BrandService::new(db.clone());
+            let brand =
+                rustok_brand::BrandReadPort::get_brand(&owner, tenant.id, brand_id, Some(locale))
+                    .await
+                    .ok()??;
+            let name = brand.name.trim();
+            if brand.id != brand_id
+                || brand.tenant_id != tenant.id
+                || !brand.is_active
+                || name.is_empty()
+            {
+                return None;
+            }
+            Some(GqlStorefrontPrimaryBrand {
+                id: brand.id,
+                name: name.to_owned(),
+            })
+        })
+        .await
+        .ok()
+        .flatten()
+    }
 }
 
 async fn read_product_brand_links(

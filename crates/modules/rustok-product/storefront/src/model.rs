@@ -142,6 +142,9 @@ pub struct SameBrandCard {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ProductDetail {
+    /// Display name from the admitted sole active primary Brand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub primary_brand_name: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub same_brand: Vec<SameBrandCard>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

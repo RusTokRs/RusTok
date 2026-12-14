@@ -126,6 +126,7 @@ product-selected-shareManual = Не удалось скопировать авт
 product-selected-shareField = Ссылка на товар
 product-selected-sameBrand = Товары этого бренда
 product-selected-breadcrumbLabel = Навигационная цепочка
+product-selected-brand-label = Бренд
 product-selected-breadcrumbHome = Главная
 product-selected-breadcrumbCatalog = Каталог
 product-buyer-availabilityInStock = В наличии

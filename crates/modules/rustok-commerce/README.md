@@ -30,6 +30,14 @@ checkout orchestration or its Order runtime dependency. The
 through `marketplace-financial-migrations`. Historical DDL and dependency
 ordering are shared by both build paths.
 
+## Public Product brand identity
+
+The published `storefrontProduct` projection can select `primaryBrand { id name }`.
+The field resolves the product's sole primary association through Brand's localized
+owner read. Disabled, foreign, inactive, missing, and unavailable Brands yield
+`null` without interrupting Product detail. A channel must enable both Product
+and Brand. The field exposes no Brand metadata or media.
+
 ## Purpose
 
 `rustok-commerce` is the `Ecommerce` umbrella/root module for RusToK's commerce family.

@@ -127,6 +127,7 @@ product-selected-shareManual = Couldn’t copy automatically. Copy the link belo
 product-selected-shareField = Product link
 product-selected-sameBrand = Same Brand
 product-selected-breadcrumbLabel = Breadcrumb
+product-selected-brand-label = Brand
 product-selected-breadcrumbHome = Home
 product-selected-breadcrumbCatalog = Catalog
 product-buyer-availabilityInStock = In stock
