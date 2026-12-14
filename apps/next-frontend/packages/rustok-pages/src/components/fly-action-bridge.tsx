@@ -14,7 +14,7 @@
 import "./fly-actions.js";
 
 import { useLayoutEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useTranslations } from "@rustok/next-fluent";
 import { useCart } from "@rustok/cart-frontend";
 import { installLandingBridge, type LandingBridgeError } from "./landing-bridge";
@@ -23,6 +23,7 @@ export type { FlyActionDetail } from "./landing-bridge";
 
 export function FlyActionBridge() {
   const router = useRouter();
+  const { locale } = useParams<{ locale: string }>();
   const cart = useCart();
   const messages = useTranslations("PageBuilder");
   const [error, setError] = useState<LandingBridgeError | null>(null);
@@ -72,6 +73,7 @@ export function FlyActionBridge() {
       action();
     };
     const removeBridge = installLandingBridge(root, {
+      openCatalog: () => router.push(locale ? `/${encodeURIComponent(locale)}/products` : "/products"),
       openCart: () => runCartAction(cart.openCart),
       closeCart: () => runCartAction(cart.closeCart),
       toggleCart: () => runCartAction(cart.toggleCart),
@@ -90,7 +92,7 @@ export function FlyActionBridge() {
       observer.disconnect();
       removeBridge();
     };
-  }, [cart, router]);
+  }, [cart, locale, router]);
 
   return (
     <>

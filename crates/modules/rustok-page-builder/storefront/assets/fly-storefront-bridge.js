@@ -169,6 +169,15 @@
       }
       reportError(root, null);
       window.location.assign(buyerHref);
+    } else if (name === "catalog:open") {
+      // Only the host-rendered sibling may supply the route; never read an authored payload
+      // or a matching marker within the landing's HTML.
+      var marker = root.parentElement?.querySelector(":scope > [data-fly-host-catalog-href]");
+      var catalogHref = marker?.getAttribute("data-fly-host-catalog-href");
+      if (catalogHref) {
+        reportError(root, null);
+        window.location.assign(catalogHref);
+      }
     } else if (name === "cart:open" || name === "open_cart") {
       cartAction(root, "open");
     } else if (name === "cart:close" || name === "close_cart") {

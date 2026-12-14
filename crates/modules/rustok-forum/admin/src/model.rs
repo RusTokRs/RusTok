@@ -99,7 +99,7 @@ pub struct CategoryTreeResponse {
 
 impl CategoryTreeResponse {
     pub fn into_flat_items(self) -> Vec<CategoryListItem> {
-        let mut items = Vec::with_capacity(self.total_nodes as usize);
+        let mut items = Vec::new();
         flatten_category_nodes(self.roots, &mut items);
         items
     }

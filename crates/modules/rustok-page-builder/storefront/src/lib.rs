@@ -155,7 +155,9 @@ fn storefront_csp_nonce() -> Option<String> {
 fn LandingBridgeFeedback() -> impl IntoView {
     let route = use_context::<UiRouteContext>().unwrap_or_default();
     let messages = core::landing_bridge_messages(route.locale.as_deref());
+    let catalog_href = route.module_route_base("products");
     view! {
+        <span data-fly-host-catalog-href=catalog_href hidden></span>
         <p data-fly-bridge-error="buyer_handoff_invalid" role="alert" hidden>{messages.buyer_handoff_error}</p>
         <p data-fly-bridge-error="cart_unavailable" role="alert" hidden>{messages.cart_unavailable}</p>
     }

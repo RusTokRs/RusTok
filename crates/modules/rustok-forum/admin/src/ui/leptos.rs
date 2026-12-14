@@ -1597,11 +1597,11 @@ fn HistoricalQuotePreview(
                 && !removed_ids.with(|ids| revision.with_value(|id| ids.contains(id))),
         )
     });
-    let generation = RwSignal::new(0_u64);
+    let generation = RwSignal::new(uuid::Uuid::new_v4());
     let state = RwSignal::new(None);
     Effect::new(move |_| {
         scope.get();
-        generation.update(|value| *value = value.wrapping_add(1));
+        generation.set(uuid::Uuid::new_v4());
         state.set(None);
     });
     let toggle = move |_| {
@@ -1610,7 +1610,7 @@ fn HistoricalQuotePreview(
         if !captured.5 || captured.0.is_none() || captured.2.is_none() {
             return;
         }
-        let request = generation.get_untracked().wrapping_add(1);
+        let request = uuid::Uuid::new_v4();
         generation.set(request);
         if state.with_untracked(|value: &Option<(_, HistoricalPreviewState)>| {
             value
@@ -1804,12 +1804,12 @@ fn CategoriesPage(
         t(
             ui_locale.as_deref(),
             "forum.categories.notePositionTitle",
-            "Position",
+            "Initial order",
         ),
         t(
             ui_locale.as_deref(),
             "forum.categories.notePositionBody",
-            "Lower numbers bubble important sections to the top of the community map.",
+            "Use the category tree to reorder and nest existing categories.",
         ),
         t(
             ui_locale.as_deref(),
@@ -1872,7 +1872,7 @@ fn CategoriesPage(
         t(
             ui_locale.as_deref(),
             "forum.form.positionHint",
-            "Lower comes first in the list.",
+            "Initial position for a new category. Reorder existing categories in the category tree.",
         ),
         t(
             ui_locale.as_deref(),
@@ -2095,9 +2095,18 @@ fn CategoriesPage(
                     </div>
                     <FieldShell label=category_form_labels.position_label.clone() hint=category_form_labels.position_hint.clone()>
                         <input
+                            type="number"
+                            min="0"
+                            step="1"
+                            required
                             class="w-full rounded-2xl border border-border bg-background px-4 py-3 text-sm outline-none transition focus:border-primary"
                             prop:value=move || position.get().to_string()
-                            on:input=move |ev| set_position.set(forum_admin_position_value(event_target_value(&ev).as_str()))
+                            prop:disabled=move || editing_id.get().is_some() || busy_key.get().is_some()
+                            on:input=move |ev| {
+                                if let Some(value) = forum_admin_position_value(event_target_value(&ev).as_str()) {
+                                    set_position.set(value);
+                                }
+                            }
                             placeholder=placeholders.category_position.clone()
                         />
                     </FieldShell>

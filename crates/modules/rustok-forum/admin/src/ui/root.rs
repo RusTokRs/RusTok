@@ -153,8 +153,48 @@ mod tests {
     use super::{ForumAdminScope, forum_admin_ui_locale, forum_category_route_locale};
     use leptos::prelude::*;
     use rustok_auth_ui::{model::ClientAuthScope, ui::leptos::AuthContext};
-    use std::future::{Future, poll_fn};
-    use std::task::{Context, Poll, Waker};
+    use std::{
+        future::{Future, poll_fn},
+        task::{Context, Poll, Waker},
+    };
+
+    #[cfg(not(target_arch = "wasm32"))]
+    use rustok_auth_ui::{
+        model::{AuthSession, AuthUser},
+        ui::leptos::{
+            ServerAuthSnapshot, provide_auth_context, provide_server_auth_snapshot,
+        },
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    use std::{cell::Cell, rc::Rc};
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn verified_admin_scope() -> (Owner, ForumAdminScope) {
+        let owner = Owner::new();
+        let scope = owner.with(|| {
+            provide_server_auth_snapshot(ServerAuthSnapshot {
+                session: Some(AuthSession {
+                    token: "forum-admin-test-access".into(),
+                    expires_at: i64::MAX,
+                    tenant: "forum-admin-test".into(),
+                }),
+                user: Some(AuthUser {
+                    id: "forum-admin-test-user".into(),
+                    email: "moderator@example.test".into(),
+                    name: Some("Forum Moderator".into()),
+                    role: "admin".into(),
+                    email_verification_required: false,
+                    permissions: vec!["forum_topics:manage".into()],
+                }),
+            });
+            let auth = provide_auth_context(None);
+            let generation = auth.client_scope();
+            assert!(generation.is_ready());
+            assert!(auth.is_authenticated());
+            ForumAdminScope::new(auth, generation)
+        });
+        (owner, scope)
+    }
 
     #[test]
     fn unverified_admin_scope_does_not_poll_request() {
@@ -166,6 +206,126 @@ mod tests {
             let mut cx = Context::from_waker(Waker::noop());
             assert_eq!(guarded.as_mut().poll(&mut cx), Poll::Ready(None));
         });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn stale_auth_generation_is_rejected_even_for_the_same_actor() {
+        let (owner, scope) = verified_admin_scope();
+        assert!(scope.current());
+
+        let mut stale = scope;
+        stale.generation.generation = stale
+            .generation
+            .generation
+            .checked_add(1)
+            .expect("test generation must remain representable");
+        assert!(!stale.current());
+
+        owner.cleanup();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn child_scope_disposal_stops_suspended_work_without_invalidating_parent() {
+        let (root_owner, root_scope) = verified_admin_scope();
+        let child_owner = Owner::new();
+        let child_scope = child_owner.with(|| {
+            provide_context(root_scope);
+            ForumAdminScope::child()
+        });
+
+        assert!(root_scope.current());
+        assert!(child_scope.current());
+
+        let polls = Rc::new(Cell::new(0));
+        let request_polls = polls.clone();
+        let request = poll_fn(move |cx| {
+            let count = request_polls.get();
+            request_polls.set(count + 1);
+            if count == 0 {
+                cx.waker().wake_by_ref();
+                Poll::Pending
+            } else {
+                Poll::Ready(())
+            }
+        });
+        let mut guarded = Box::pin(child_scope.run(request));
+        let mut context = Context::from_waker(Waker::noop());
+
+        assert_eq!(guarded.as_mut().poll(&mut context), Poll::Pending);
+        assert_eq!(polls.get(), 1);
+
+        child_owner.cleanup();
+
+        assert!(root_scope.current());
+        assert!(!child_scope.current());
+        assert_eq!(guarded.as_mut().poll(&mut context), Poll::Ready(None));
+        assert_eq!(polls.get(), 1);
+
+        root_owner.cleanup();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn disposing_auth_owner_invalidates_a_still_mounted_child_scope() {
+        let (root_owner, root_scope) = verified_admin_scope();
+        let child_owner = Owner::new();
+        let child_scope = child_owner.with(|| {
+            provide_context(root_scope);
+            ForumAdminScope::child()
+        });
+
+        assert!(child_scope.current());
+        root_owner.cleanup();
+        assert!(!child_scope.current());
+
+        child_owner.cleanup();
+    }
+
+    #[test]
+    fn every_async_forum_admin_surface_uses_the_mounted_scope() {
+        let surfaces = [
+            ("forum workspace", include_str!("leptos.rs")),
+            ("category drag and drop", include_str!("category_dnd.rs")),
+            ("topic move", include_str!("topic_move.rs")),
+            ("topic merge", include_str!("topic_merge.rs")),
+            ("topic split", include_str!("topic_split.rs")),
+            ("topic fork", include_str!("topic_fork.rs")),
+            ("topic slug rename", include_str!("topic_slug_rename.rs")),
+            ("reply range move", include_str!("topic_reply_range.rs")),
+        ];
+
+        for (name, source) in surfaces {
+            assert!(
+                source.contains("auth_scope.current()"),
+                "{name} must reject actions from a stale Auth scope"
+            );
+            assert!(
+                source.contains("auth_scope.read(") || source.contains("auth_scope.spawn("),
+                "{name} must fence asynchronous work with the mounted Auth scope"
+            );
+            assert!(
+                !source.contains("spawn_local("),
+                "{name} must not bypass the mounted Auth scope with a detached task"
+            );
+        }
+    }
+
+    #[test]
+    fn admin_rich_text_editor_is_keyed_by_its_owner_epoch() {
+        let source = include_str!("richtext.rs");
+        assert!(source.contains("each=move || vec![epoch.get()]"));
+        assert!(source.contains("key=|value| *value"));
+        assert!(source.contains("owner_epoch=Signal::from(epoch)"));
+    }
+
+    #[test]
+    fn historical_quote_preview_uses_a_non_repeating_request_identity() {
+        let source = include_str!("leptos.rs");
+        assert!(source.contains("let generation = RwSignal::new(uuid::Uuid::new_v4());"));
+        assert!(source.contains("let request = uuid::Uuid::new_v4();"));
+        assert!(!source.contains("generation.get_untracked().wrapping_add(1)"));
     }
 
     #[test]

@@ -22,6 +22,7 @@ export interface FlyActionDetail {
 export type LandingBridgeError = "buyer_handoff_invalid" | "cart_unavailable";
 
 export interface LandingBridgeHandlers {
+  openCatalog(): void;
   openCart(): void;
   closeCart(): void;
   toggleCart(): void;
@@ -145,6 +146,9 @@ export function installLandingBridge(root: HTMLElement, handlers: LandingBridgeH
       }
       handlers.clearError();
       handlers.navigate(href);
+    } else if (eventName === "catalog:open") {
+      handlers.clearError();
+      handlers.openCatalog();
     } else if (eventName === "cart:open" || eventName === "open_cart") {
       handlers.openCart();
     } else if (eventName === "cart:close" || eventName === "close_cart") {

@@ -164,15 +164,21 @@ function graphqlAdapterSource({ rawPlacementBypass = false } = {}) {
   return `
 pub async fn move_category() {}
 const MOVE: &str = "moveForumCategory";
-${rawPlacementBypass ? "fn bypass() { let _ = position: Some(draft.position); }" : ""}
+fn create_category_input() { let _ = position: Some(draft.position); }
+fn update_category_input() { ${rawPlacementBypass ? "let _ = position: Some(draft.position);" : ""} }
 `;
 }
 
 function categoryTreeGraphqlAdapterSource() {
   return `
-const MAX_CATEGORY_TREE_DEPTH: u8 = 16;
+const MAX_CATEGORY_TREE_DEPTH: usize = 16;
+const MAX_CATEGORY_TREE_NODES: u32 = 2048;
 const QUERY: &str = "forumCategoryTree archived_at: archivedAt";
-pub async fn fetch_category_tree() {}
+fn validate_category_tree(tree: &CategoryTreeResponse) {
+  let _ = tree.total_nodes;
+  let _ = node.parent_id.as_deref();
+}
+pub async fn fetch_category_tree() { validate_category_tree(&tree); }
 `;
 }
 

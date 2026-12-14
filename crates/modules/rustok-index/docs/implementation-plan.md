@@ -7,11 +7,12 @@
   priorities. It does not switch traffic, stop a relay or change a schema.
 - **Current M9.1 scope.** The isolated stand has read latency for Direct
   and the materialized query port, a single Product write pilot, and a
-  repository-backed consumer inventory. The next measurement counts calls
-  to the logical planner and records their duration for one ordinary root,
-  one localized root and a mounted Direct control. Keep these traced
-  observations separate from untraced latency profiles. Write contention
-  and actual provider enrollment remain unverified.
+  repository-backed consumer inventory. The [planning stand run](https://github.com/RusTokRs/RusTok/actions/runs/49219719207)
+  observed three plan builds for one ordinary and one localized root, and
+  zero for mounted Direct. Traced observations are separate from latency
+  profiles. The next check holds the Product refresh lock for one tenant
+  and observes a same-tenant vendor edit and a different-tenant control.
+  This is not a sustained writer-load benchmark or provider enrollment proof.
 - **Hold new copies.** Keep existing consumers and recovery obligations.
   Resume expansion only for an operation that passes the
   [admission criteria](#selective-materialization).

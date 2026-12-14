@@ -66,6 +66,10 @@ channel visibility, deterministic published landing artifacts and page routes.
   published pages: a requested non-published status or saved-draft filter has no matches.
   Internal SEO page scans also bound their batches to 100.
 - Publish module-owned Leptos admin and storefront packages.
+- Supply both admin hosts with the shared built-in starter catalog. Product
+  Showcase is an editorial landing that opens the live catalog through the
+  [Page Builder storefront bridge](../rustok-page-builder/storefront/README.md#catalog-purchase-and-cart-bridge).
+  Existing page drafts and published artifacts are not rewritten by a starter update.
 - Enforce `pages:*` permissions in adapters and services.
 
 ## Architecture

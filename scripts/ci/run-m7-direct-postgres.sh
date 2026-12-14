@@ -84,6 +84,36 @@ if any(type(value) is not int or value < 0 for value in timings):
 Path(sys.argv[2]).write_text(json.dumps(packet, indent=2) + "\n", encoding="utf-8")
 PY
   mv -- "$scratch/product-write-pilot.json" "$evidence_dir/product-write-pilot.json"
+
+  lock_log="$evidence_dir/product-write-lock.log"
+  RUSTOK_INDEX_TEST_DATABASE_URL="$RUSTOK_MIGRATION_SMOKE_ADMIN_URL" \
+    cargo test --locked -j 1 -p rustok-distribution --no-default-features --features mod-product \
+    --test product_materialized_query_freshness_postgres \
+    write_lock::product_refresh_lock_serializes_only_the_same_tenant \
+    -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee "$lock_log"
+  python3 - "$lock_log" "$evidence_dir/product-write-lock.json" <<'LOCK_PY'
+import json
+import sys
+from pathlib import Path
+
+log, output = map(Path, sys.argv[1:])
+marker = "M91_PRODUCT_WRITE_LOCK "
+packets = [line.split(marker, 1)[1] for line in log.read_text(encoding="utf-8").splitlines() if marker in line]
+if len(packets) != 1:
+    sys.exit("expected exactly one Product refresh lock evidence packet")
+packet = json.loads(packets[0])
+if packet["profile"] != "product_refresh_tenant_lock_one_gate" or any(
+    packet[k] is not True for k in ("same_tenant_advisory_block_observed",
+        "same_tenant_invisible_while_held", "other_tenant_committed_while_held")
+):
+    sys.exit("Product lock evidence did not prove tenant isolation")
+if [packet[k] for k in ("verified_commits", "locale_rows_per_commit", "variant_rows_per_commit")] != [2, 1, 0]:
+    sys.exit("unexpected committed Product or refresh row count")
+timings = [packet[k] for k in ("same_tenant_command_us", "other_tenant_command_us", "observed_hold_at_least_us")]
+if any(type(us) is not int or us <= 0 for us in timings) or not timings[0] >= timings[2] >= timings[1]:
+    sys.exit("invalid controlled-hold time and owner command observations")
+output.write_text(json.dumps(packet, indent=2) + "\n", encoding="utf-8")
+LOCK_PY
 fi
 
 # The build-mode stand also retains the internal M9.1 query-port baseline.

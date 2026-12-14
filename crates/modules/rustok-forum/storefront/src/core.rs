@@ -468,7 +468,7 @@ pub struct ComposerState {
     pub is_submitting: bool,
     pub error: Option<String>,
     drafts: std::collections::HashMap<ComposerTarget, ComposerDraft>,
-    editor_generation: u64,
+    editor_generation: Uuid,
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
@@ -491,7 +491,7 @@ pub(crate) enum ComposerSubmission {
 
 impl ComposerState {
     fn invalidate_quote_lookups(&mut self) {
-        self.editor_generation = self.editor_generation.wrapping_add(1);
+        self.editor_generation = Uuid::new_v4();
     }
 
     /// Bind the lookup to the current editor before awaiting transport.
@@ -499,7 +499,7 @@ impl ComposerState {
         &mut self,
         topic_id: String,
         topic_title: String,
-    ) -> Option<u64> {
+    ) -> Option<Uuid> {
         if self.is_submitting {
             return None;
         }
@@ -512,7 +512,7 @@ impl ComposerState {
     /// A closed, switched, reset or submitted editor cannot consume an old quote.
     pub(crate) fn finish_reply_quote(
         &mut self,
-        generation: u64,
+        generation: Uuid,
         quote: ComposerQuote,
         text: String,
     ) {
@@ -890,6 +890,20 @@ mod composer_tests {
         state.finish_reply_quote(generation, quote(), "verified".into());
         assert_eq!(state.quotes, vec![quote()]);
         assert!(state.content.contains("verified"));
+    }
+
+    #[test]
+    fn quote_lookup_identity_changes_when_the_editor_is_invalidated() {
+        let mut state = ComposerState::default();
+        let first = state
+            .begin_reply_quote("topic-a".into(), "Topic A".into())
+            .expect("first quote lookup");
+        state.close();
+        let second = state
+            .begin_reply_quote("topic-a".into(), "Topic A".into())
+            .expect("lookup in the reopened editor");
+
+        assert_ne!(first, second);
     }
 
     #[test]

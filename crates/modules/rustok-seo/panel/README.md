@@ -19,6 +19,8 @@ For full API contracts, minimum contract sets, and invariants, see [CRATE_API.md
 - Prepare reusable observability/remediation widgets for the SEO Phase D control-plane expansion.
 - Provide a shared control-plane widget state contract (`loading/ready/empty/permission_denied/error`) for owner-module SEO surfaces.
 - Consume the host-provided effective locale and canonicalize it before read/write flows instead of inventing a package-local locale override.
+- Fence metadata reads, saves, revision publishing and AI generation by the mounted Auth generation and per-operation identity. Target, locale, tenant or Auth changes invalidate older continuations and clear the previous entity draft.
+- Disable editable fields while a panel operation is in flight so a late save or AI response cannot overwrite concurrent typing.
 - Preserve the ownership rule: content modules own their screens, while `rustok-seo` owns the shared capability contract.
 
 ## Interactions

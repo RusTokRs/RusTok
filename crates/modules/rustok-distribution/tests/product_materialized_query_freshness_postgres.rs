@@ -30,6 +30,9 @@ use sea_orm::{
 use sea_orm_migration::{MigrationTrait, MigratorTrait, SchemaManager};
 use uuid::Uuid;
 
+#[path = "product_materialized_query_freshness_postgres/write_lock.rs"]
+mod write_lock;
+
 const DATABASE_ENV: &str = "RUSTOK_INDEX_TEST_DATABASE_URL";
 const PRODUCT_SOURCE: &str = "product-postgres-primary";
 const TENANT_ID: Uuid = Uuid::from_u128(1);

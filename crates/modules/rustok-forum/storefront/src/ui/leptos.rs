@@ -189,7 +189,7 @@ fn ScopedForumView(auth: AuthContext, scope: ClientAuthScope, authenticated: boo
                 return;
             }
             match result {
-                Ok(()) => set_refresh_nonce.update(|value| *value += 1),
+                Ok(()) => set_refresh_nonce.update(|value| *value = value.saturating_add(1)),
                 Err(error) => set_mutation_error.set(Some(error)),
             }
             set_mutation_busy.set(false);
@@ -1137,7 +1137,7 @@ fn SavedQuoteCard(reference: StorefrontForumSavedQuoteReference) -> impl IntoVie
         "Historical quote unavailable",
     );
     let state = RwSignal::new(SavedQuoteState::Closed);
-    let generation = RwSignal::new(0_u64);
+    let generation = RwSignal::new(uuid::Uuid::new_v4());
 
     view! {
         <div class="rounded-lg border border-border p-3">
@@ -1148,7 +1148,7 @@ fn SavedQuoteCard(reference: StorefrontForumSavedQuoteReference) -> impl IntoVie
                     if !scope.current() {
                         return;
                     }
-                    let request = generation.get_untracked().wrapping_add(1);
+                    let request = uuid::Uuid::new_v4();
                     generation.set(request);
                     if !matches!(state.get_untracked(), SavedQuoteState::Closed) {
                         state.set(SavedQuoteState::Closed);
@@ -1361,6 +1361,14 @@ mod reactive_feed_tests {
     use super::*;
     use crate::core::ForumTopicFeedMode;
     use crate::model::ForumTopicSelection;
+
+    #[test]
+    fn historical_quote_preview_uses_a_non_repeating_request_identity() {
+        let source = include_str!("leptos.rs");
+        assert!(source.contains("let generation = RwSignal::new(uuid::Uuid::new_v4());"));
+        assert!(source.contains("let request = uuid::Uuid::new_v4();"));
+        assert!(!source.contains("wrapping_add(1)"));
+    }
 
     #[test]
     fn continuation_admission_covers_every_resource_dimension() {
