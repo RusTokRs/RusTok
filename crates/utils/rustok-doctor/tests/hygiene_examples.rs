@@ -1587,7 +1587,7 @@ fn run() {
         .filter(|finding| finding.pattern_id == "P-RUST-UNSAFE-BLOCK-INVARIANT")
         .map(|finding| finding.line)
         .collect();
-    assert_eq!(unsafe_blocks, [5, 6, 7]);
+    assert_eq!(unsafe_blocks, [5, 6, 7, 8]);
     assert!(
         findings
             .iter()
