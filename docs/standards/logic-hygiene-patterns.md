@@ -4633,7 +4633,7 @@ Book, Clippy, the Rustonomicon, the Rust Reference, the Rust API Guidelines, Tok
 Serde, and relevant library documentation.
 
 **Detection contract:** every pattern in this inventory is catalog-only and is
-reported as \`owner_review\` by \`cargo xtask doctor coverage\`. No automatic
+reported as `owner_review` by `cargo xtask doctor coverage`. No automatic
 detector is claimed by adding an entry here. Clippy lint names below identify
 existing upstream diagnostics; they are not automatically enabled or imported
 by Doctor unless separately listed in the Rustc and Clippy diagnostics table.
@@ -4646,36 +4646,36 @@ runtime behavior. These patterns are not blanket bans.
 
 - **Category:** Ownership and allocation. **Failure:** cloning a String, Vec, map, or other owning value solely to satisfy a borrow conflict can allocate and copy a potentially large object. Repeated clones can multiply memory traffic.
 - **Canonical review:** first check whether the callee can borrow, whether ownership can be moved, whether the operation can be split into non-overlapping scopes, or whether a cheap shared handle is actually required. Keep a clone when independent ownership or snapshot semantics are part of the contract.
-- **Evidence:** Clippy \`redundant_clone\`, \`clone_on_copy\`, and \`iter_overeager_cloned\`; [Rust Performance Book — heap allocations](https://nnethercote.github.io/perf-book/heap-allocations.html).
+- **Evidence:** Clippy `redundant_clone`, `clone_on_copy`, and `iter_overeager_cloned`; [Rust Performance Book — heap allocations](https://nnethercote.github.io/perf-book/heap-allocations.html).
 
 ### P-RUST-UNNECESSARY-OWNED-CONVERSION — Avoid allocating owned data before an owned boundary
 
-- **Category:** Ownership and allocation. **Failure:** calling \`to_owned()\`, \`to_string()\`, \`to_vec()\`, or an equivalent conversion before a consumer that only reads the value creates an unnecessary allocation or copy.
-- **Canonical review:** keep \`&str\`, \`&[T]\`, \`&Path\`, or another borrowed representation through read-only work. Convert to owned data only at the boundary that must retain, mutate, or transfer it. This extends the narrower input-validation case already covered by \`P-HOTPATH-ALLOC\`.
-- **Evidence:** Clippy \`unnecessary_to_owned\`; [Rust Performance Book — heap allocations](https://nnethercote.github.io/perf-book/heap-allocations.html).
+- **Category:** Ownership and allocation. **Failure:** calling `to_owned()`, `to_string()`, `to_vec()`, or an equivalent conversion before a consumer that only reads the value creates an unnecessary allocation or copy.
+- **Canonical review:** keep `&str`, `&[T]`, `&Path`, or another borrowed representation through read-only work. Convert to owned data only at the boundary that must retain, mutate, or transfer it. This extends the narrower input-validation case already covered by `P-HOTPATH-ALLOC`.
+- **Evidence:** Clippy `unnecessary_to_owned`; [Rust Performance Book — heap allocations](https://nnethercote.github.io/perf-book/heap-allocations.html).
 
 ### P-RUST-OWNED-ARGUMENT-NOT-CONSUMED — Borrow arguments that the function does not consume
 
 - **Category:** API ownership. **Failure:** a function takes a large owned value, uses it only for inspection, and drops it on return. Callers may have to clone or surrender ownership unnecessarily.
-- **Canonical review:** prefer \`&T\`, \`&mut T\`, or slices when the function does not need ownership. Keep by-value arguments when the function consumes the value, needs to store it, or deliberately accepts flexible owned inputs.
-- **Evidence:** Clippy \`needless_pass_by_value\` and \`large_types_passed_by_value\`; [Rust API Guidelines — caller decides where to copy](https://rust-lang.github.io/api-guidelines/flexibility.html#caller-decides-where-to-copy-and-place-data-c-caller-control).
+- **Canonical review:** prefer `&T`, `&mut T`, or slices when the function does not need ownership. Keep by-value arguments when the function consumes the value, needs to store it, or deliberately accepts flexible owned inputs.
+- **Evidence:** Clippy `needless_pass_by_value` and `large_types_passed_by_value`; [Rust API Guidelines — caller decides where to copy](https://rust-lang.github.io/api-guidelines/flexibility.html#caller-decides-where-to-copy-and-place-data-c-caller-control).
 
 ### P-RUST-REFERENCE-COUNTING-OVERUSE — Use Rc and Arc only for genuine shared ownership
 
-- **Category:** Ownership and concurrency. **Failure:** wrapping single-owner or short-lived values in \`Rc\` or \`Arc\` adds a heap allocation and reference-count bookkeeping without providing a needed sharing contract. Hot shared reference counts can themselves become contended cache-coherence traffic.
-- **Canonical review:** prefer moves and borrows for single ownership. Use \`Rc\` for genuinely shared single-threaded ownership and \`Arc\` for genuinely shared cross-thread ownership. Remember that cloning an \`Arc\` is shallow and increments a reference count; it is not equivalent to deep-cloning the inner value.
-- **Evidence:** [Rust Performance Book — heap allocations](https://nnethercote.github.io/perf-book/heap-allocations.html); [Tokio — shared state](https://tokio.rs/tokio/tutorial/shared-state).
+- **Category:** Ownership and concurrency. **Failure:** wrapping single-owner or short-lived values in `Rc` or `Arc` adds a heap allocation and reference-count bookkeeping without providing a needed sharing contract. Hot shared reference counts can themselves become contended cache-coherence traffic.
+- **Canonical review:** prefer moves and borrows for single ownership. Use `Rc` for genuinely shared single-threaded ownership and `Arc` for genuinely shared cross-thread ownership. Remember that cloning an `Arc` is shallow and increments a reference count; it is not equivalent to deep-cloning the inner value.
+- **Evidence:** [Rust Performance Book — heap allocations](https://nnethercote.github.io/perf-book/heap-allocations.html); [Tokio — shared state](https://tokio.rs/tokio/tutorial/shared-state); [Pragmatic Rust Guidelines — avoid needless indirection](https://microsoft.github.io/rust-guidelines/guidelines/performance/#nested-type-hierarchies-should-avoid-needless-indirection-m-avoid-indirection).
 
 ### P-RUST-UNNECESSARY-BOXING — Avoid redundant heap indirection
 
-- **Category:** Memory layout and allocation. **Failure:** \`Box<Vec<T>>\`, \`Box<String>\`, or \`Vec<Box<T>>\` can add an allocation or pointer indirection when the collection or owning container already provides heap storage.
+- **Category:** Memory layout and allocation. **Failure:** `Box<Vec<T>>`, `Box<String>`, or `Vec<Box<T>>` can add an allocation or pointer indirection when the collection or owning container already provides heap storage.
 - **Canonical review:** use the direct value unless indirection is required for recursive types, dynamic dispatch, stable address/pinning, large-variant size control, or an explicit ownership boundary. Do not mechanically remove boxes from those valid designs.
-- **Evidence:** Clippy \`box_collection\` and \`vec_box\`; [Rust Performance Book — heap allocations](https://nnethercote.github.io/perf-book/heap-allocations.html).
+- **Evidence:** Clippy `box_collection` and `vec_box`; [Rust Performance Book — heap allocations](https://nnethercote.github.io/perf-book/heap-allocations.html).
 
 ### P-RUST-ZERO-COPY-OPPORTUNITY — Preserve borrowed input when the format and lifetime permit it
 
 - **Category:** Parsing and data movement. **Failure:** parsers and deserializers copy strings or byte slices into owned buffers even when the input remains alive and the output could safely borrow from it.
-- **Canonical review:** consider borrowed output types, Serde \`Deserialize<'de>\`, \`#[serde(borrow)]\`, \`Cow\`, and sliceable shared byte buffers such as \`Bytes\`. Zero-copy is not universally possible: stream readers cannot lend stable input slices, escaped values may need transformation, and the output must not outlive its input.
+- **Canonical review:** consider borrowed output types, Serde `Deserialize<'de>`, `#[serde(borrow)]`, `Cow`, and sliceable shared byte buffers such as `Bytes`. Zero-copy is not universally possible: stream readers cannot lend stable input slices, escaped values may need transformation, and the output must not outlive its input.
 - **Evidence:** [Serde — deserializer lifetimes](https://serde.rs/lifetimes.html); [Bytes — cheaply cloneable and sliceable buffers](https://docs.rs/bytes/latest/bytes/struct.Bytes.html).
 
 ### P-RUST-ZERO-COPY-RETENTION — Do not retain a huge backing buffer for a tiny long-lived slice
@@ -4686,7 +4686,7 @@ runtime behavior. These patterns are not blanket bans.
 
 ### P-RUST-LIFETIME-ESCAPE-HACK — Do not leak or widen lifetimes to silence ownership errors
 
-- **Category:** Ownership and memory safety. **Failure:** using \`Box::leak\`, an unnecessary \`'static\` bound, or a lifetime cast to make a borrow checker error disappear can turn a local ownership problem into permanent memory retention or an invalid reference.
+- **Category:** Ownership and memory safety. **Failure:** using `Box::leak`, an unnecessary `'static` bound, or a lifetime cast to make a borrow checker error disappear can turn a local ownership problem into permanent memory retention or an invalid reference.
 - **Canonical review:** redesign the owner/borrower relationship, return a value tied to its input lifetime, move owned data into the task that needs it, or use a genuinely process-lifetime allocation only when that lifetime is part of the design. Unsafe lifetime extension belongs under a separate proof of validity.
 - **Evidence:** [Rustonomicon — unbounded lifetimes](https://doc.rust-lang.org/nomicon/unbounded-lifetimes.html); [Serde — lifetime bounds](https://serde.rs/lifetimes.html).
 
@@ -4695,44 +4695,63 @@ runtime behavior. These patterns are not blanket bans.
 ### P-RUST-INTERMEDIATE-COLLECT — Avoid materializing an intermediate collection without a consumer need
 
 - **Category:** Allocation and iteration. **Failure:** collecting an iterator into a temporary Vec or map only to count, search, fold, or immediately iterate it again adds allocation and memory traffic.
-- **Canonical review:** use iterator consumers such as \`count\`, \`any\`, \`find\`, \`fold\`, or a fused iterator chain when they preserve the intended semantics. Keep materialization when it is needed for reuse, stable ordering, ownership, mutation, or an API boundary.
-- **Evidence:** Clippy \`needless_collect\`; [Rust Patterns — unnecessary iterator collection](https://www.rust-patterns.com/book/33-appendix-c-anti-patterns.html).
+- **Canonical review:** use iterator consumers such as `count`, `any`, `find`, `fold`, or a fused iterator chain when they preserve the intended semantics. Keep materialization when it is needed for reuse, stable ordering, ownership, mutation, or an API boundary.
+- **Evidence:** [Clippy `needless_collect`](https://rust-lang.github.io/rust-clippy/master/index.html#needless_collect).
 
 ### P-RUST-STRING-FORMAT-ALLOCATION — Avoid allocating a temporary String just to append it
 
-- **Category:** Allocation and formatting. **Failure:** \`push_str(&format!(...))\` or \`s += &format!(...)\` creates a temporary String before appending its bytes to an existing String.
-- **Canonical review:** use \`write!\` with \`std::fmt::Write\`, direct \`push_str\`/ \`push\`, or a pre-sized destination where appropriate. Preserve ordinary \`format!\` when a new owned String is actually the required result.
-- **Evidence:** Clippy \`format_push_string\`; [Rust Performance Book — heap allocations](https://nnethercote.github.io/perf-book/heap-allocations.html).
+- **Category:** Allocation and formatting. **Failure:** `push_str(&format!(...))` or `s += &format!(...)` creates a temporary String before appending its bytes to an existing String.
+- **Canonical review:** use `write!` with `std::fmt::Write`, direct `push_str`/ `push`, or a pre-sized destination where appropriate. Preserve ordinary `format!` when a new owned String is actually the required result.
+- **Evidence:** Clippy `format_push_string`; [Rust Performance Book — heap allocations](https://nnethercote.github.io/perf-book/heap-allocations.html).
 
 ### P-RUST-UNPLANNED-COLLECTION-GROWTH — Reserve capacity when a trustworthy bound is already known
 
 - **Category:** Allocation. **Failure:** repeatedly growing a Vec, String, HashMap, or HashSet despite already knowing the expected or maximum item count can cause avoidable reallocations and copies.
-- **Canonical review:** use \`with_capacity\` or \`reserve\` when an accurate count or reasonable bound is available. Do not guess a large capacity, call \`reserve_exact\` reflexively, or reserve merely to silence a performance review; speculative over-allocation also consumes memory.
+- **Canonical review:** use `with_capacity` or `reserve` when an accurate count or reasonable bound is available. Do not guess a large capacity, call `reserve_exact` reflexively, or reserve merely to silence a performance review; speculative over-allocation also consumes memory.
 - **Evidence:** [Rust Performance Book — heap allocations](https://nnethercote.github.io/perf-book/heap-allocations.html); [std::collections capacity guidance](https://doc.rust-lang.org/std/collections/index.html); [Vec capacity and reserve](https://doc.rust-lang.org/std/vec/struct.Vec.html).
+
+
+### P-RUST-REUSE-HOT-ALLOCATIONS — Reuse caller-owned buffers across repeated work
+
+- **Category:** Allocation rate and API design. **Failure:** allocating a fresh Vec, String, or scratch buffer for every item in a hot loop can create allocator contention and memory churn even when the previous buffer could be cleared and reused.
+- **Canonical review:** expose or retain reusable output buffers where the lifecycle permits it; clear and refill them, or use a bounded arena for deeply nested short-lived allocations when profiling justifies it. Avoid introducing a global pool without a clear ownership, capacity, and contention policy.
+- **Evidence:** [Pragmatic Rust Guidelines — reuse allocations](https://microsoft.github.io/rust-guidelines/guidelines/performance/#reuse-allocations-where-possible-m-mem-reuse); [Rust Performance Book — heap allocations](https://nnethercote.github.io/perf-book/heap-allocations.html).
+
+### P-RUST-SMALLVEC-OVERUSE — Do not replace every Vec with inline-capacity storage
+
+- **Category:** Collection layout and stack footprint. **Failure:** SmallVec can avoid allocations for short collections, but its inline capacity increases the size of every value and containing struct; large inline capacities can increase copies, stack use, and cache pressure.
+- **Canonical review:** use allocation profiles and observed length distributions to choose inline capacity. Keep Vec when most values exceed the inline capacity, the containing type is widely instantiated, or the extra inline storage costs more than the saved allocations.
+- **Evidence:** [Rust Performance Book — short Vecs and SmallVec trade-offs](https://nnethercote.github.io/perf-book/heap-allocations.html).
+
+### P-RUST-ALLOCATING-TELEMETRY-HOTPATH — Keep per-item logging and telemetry allocation-aware
+
+- **Category:** Observability and throughput. **Failure:** eagerly formatting messages, serializing large debug payloads, or constructing allocated strings for every item in a hot loop can make diagnostics a material part of the workload.
+- **Canonical review:** prefer structured/lazy fields, stable identifiers, sampling, aggregation, and batch-level events. Preserve detailed per-item telemetry where it is required for audit or correctness, but measure its cost and avoid eagerly building a formatted String when the logger can defer formatting.
+- **Evidence:** [Pragmatic Rust Guidelines — telemetry overhead](https://microsoft.github.io/rust-guidelines/guidelines/performance/#library-telemetry-does-not-tank-performance-m-log-overhead); [Pragmatic Rust Guidelines — hot paths](https://microsoft.github.io/rust-guidelines/guidelines/performance/#identify-profile-optimize-the-hot-path-early-m-hotpath).
 
 ### P-RUST-REPEATED-SHRINK-TO-FIT — Do not shrink reusable collections in a hot loop
 
-- **Category:** Allocation and memory churn. **Failure:** repeatedly calling \`shrink_to_fit\` or equivalent after small removals can cause reallocations, copying, and allocator churn when the collection is about to grow again.
+- **Category:** Allocation and memory churn. **Failure:** repeatedly calling `shrink_to_fit` or equivalent after small removals can cause reallocations, copying, and allocator churn when the collection is about to grow again.
 - **Canonical review:** retain capacity for reusable buffers and shrink only at a genuine lifecycle boundary when releasing memory is more valuable than reuse. The standard library does not automatically shrink collections after removals.
 - **Evidence:** [Vec — shrink behavior](https://doc.rust-lang.org/std/vec/struct.Vec.html); [std::collections — capacity and shrinking](https://doc.rust-lang.org/std/collections/index.html).
 
 ### P-RUST-LINKEDLIST-LOCALITY — Do not choose LinkedList for ordinary sequential storage
 
 - **Category:** Data structures and cache locality. **Failure:** a linked list adds per-node allocation, pointer chasing, and poor spatial locality. Its constant-time insertion/removal claims do not account for traversal and cache costs.
-- **Canonical review:** prefer \`Vec\` for contiguous sequences and \`VecDeque\` for queue/deque workloads unless frequent node splicing or another measured requirement justifies LinkedList.
-- **Evidence:** Clippy \`linkedlist\`; [std::collections::LinkedList](https://doc.rust-lang.org/std/collections/struct.LinkedList.html).
+- **Canonical review:** prefer `Vec` for contiguous sequences and `VecDeque` for queue/deque workloads unless frequent node splicing or another measured requirement justifies LinkedList.
+- **Evidence:** Clippy `linkedlist`; [std::collections::LinkedList](https://doc.rust-lang.org/std/collections/struct.LinkedList.html).
 
 ### P-RUST-VEC-FRONT-REMOVE — Avoid repeated front removal from a Vec
 
-- **Category:** Algorithmic complexity and locality. **Failure:** repeated \`remove(0)\` or \`insert(0, ...)\` shifts the remaining elements and can turn a queue-like workload into quadratic work.
-- **Canonical review:** use \`VecDeque\` for repeated front/back queue operations, or maintain a cursor/range over a Vec when consumed prefixes need not be physically removed immediately.
+- **Category:** Algorithmic complexity and locality. **Failure:** repeated `remove(0)` or `insert(0, ...)` shifts the remaining elements and can turn a queue-like workload into quadratic work.
+- **Canonical review:** use `VecDeque` for repeated front/back queue operations, or maintain a cursor/range over a Vec when consumed prefixes need not be physically removed immediately.
 - **Evidence:** [std::collections operation costs](https://doc.rust-lang.org/std/collections/index.html); [VecDeque](https://doc.rust-lang.org/std/collections/vec_deque/struct.VecDeque.html).
 
 ### P-RUST-HASHMAP-DOUBLE-LOOKUP — Use the entry API instead of repeating a key lookup
 
-- **Category:** Collection efficiency. **Failure:** \`contains_key\` followed by \`insert\`, or a separate lookup followed by insertion, can hash and probe the same key twice.
-- **Canonical review:** use \`entry\`, \`or_insert_with\`, or the value returned by \`insert\` when the operation's semantics match. Preserve separate operations when their intervening behavior or borrow requirements are intentional.
-- **Evidence:** Clippy \`map_entry\`; [Rust API Guidelines — expose intermediate results](https://rust-lang.github.io/api-guidelines/flexibility.html#functions-expose-intermediate-results-to-avoid-duplicate-work-c-intermediate).
+- **Category:** Collection efficiency. **Failure:** `contains_key` followed by `insert`, or a separate lookup followed by insertion, can hash and probe the same key twice.
+- **Canonical review:** use `entry`, `or_insert_with`, or the value returned by `insert` when the operation's semantics match. Preserve separate operations when their intervening behavior or borrow requirements are intentional.
+- **Evidence:** Clippy `map_entry`; [Rust API Guidelines — expose intermediate results](https://rust-lang.github.io/api-guidelines/flexibility.html#functions-expose-intermediate-results-to-avoid-duplicate-work-c-intermediate).
 
 ### P-RUST-HASHER-SECURITY-TRADEOFF — Do not trade HashDoS resistance for speed without a trust boundary
 
@@ -4744,37 +4763,44 @@ runtime behavior. These patterns are not blanket bans.
 
 - **Category:** Type size and memory traffic. **Failure:** an enum's size is determined by its largest variant, so a rarely used large payload can inflate every value, collection, and move of that enum.
 - **Canonical review:** inspect actual variant frequency, allocation cost, cache pressure, and copy/move hot paths before boxing a payload or moving it to an arena. Boxing can make the common representation smaller but adds indirection and allocation.
-- **Evidence:** Clippy \`large_enum_variant\`; [Rust Performance Book — type sizes](https://nnethercote.github.io/perf-book/type-sizes.html).
+- **Evidence:** Clippy `large_enum_variant`; [Rust Performance Book — type sizes](https://nnethercote.github.io/perf-book/type-sizes.html).
 
 ### P-RUST-LARGE-STACK-ALLOCATION — Bound large stack allocations
 
 - **Category:** Stack and resource safety. **Failure:** large local arrays or large temporary values can exceed thread stack limits, particularly on worker threads with smaller stacks or under deep call chains.
 - **Canonical review:** use bounded buffers, heap-backed storage, chunking, or caller-provided scratch space when the size is large or input-dependent. Do not heap-allocate every small array without evidence.
-- **Evidence:** Clippy \`large_stack_arrays\`; [Rust Performance Book — type sizes](https://nnethercote.github.io/perf-book/type-sizes.html).
+- **Evidence:** Clippy `large_stack_arrays`; [Rust Performance Book — type sizes](https://nnethercote.github.io/perf-book/type-sizes.html).
 
 ### P-RUST-STRUCT-LAYOUT-PADDING — Measure type padding instead of guessing field layout
 
 - **Category:** Memory layout. **Failure:** padding and oversized fields can increase the size of frequently allocated or copied structs. Conversely, source field order is not a portable layout guarantee for the default Rust representation.
-- **Canonical review:** measure \`size_of\`, alignment, allocation counts, and hot-path copy traffic. Optimize field order only when the representation guarantees that order, such as an applicable \`repr(C)\` contract. Do not add \`repr(C)\` merely as a speculative optimization or rely on an undocumented layout.
+- **Canonical review:** measure `size_of`, alignment, allocation counts, and hot-path copy traffic. Optimize field order only when the representation guarantees that order, such as an applicable `repr(C)` contract. Do not add `repr(C)` merely as a speculative optimization or rely on an undocumented layout.
 - **Evidence:** [Rust Reference — type layout](https://doc.rust-lang.org/reference/type-layout.html); [Rust Performance Book — type sizes](https://nnethercote.github.io/perf-book/type-sizes.html).
 
 ### P-RUST-FALSE-SHARING — Separate independently written hot data when measurements show cache-line contention
 
 - **Category:** Concurrency and cache coherence. **Failure:** independent atomics or counters updated by different cores can occupy the same cache line. Coherence invalidations then cause false sharing despite the fields being logically independent.
-- **Canonical review:** profile cache contention first. Where confirmed, isolate hot fields or use a target-aware wrapper such as Crossbeam \`CachePadded\`. Cache-line size and prefetch behavior are architecture-dependent; do not hardcode one universal padding size.
+- **Canonical review:** profile cache contention first. Where confirmed, isolate hot fields or use a target-aware wrapper such as Crossbeam `CachePadded`. Cache-line size and prefetch behavior are architecture-dependent; do not hardcode one universal padding size.
 - **Evidence:** [Crossbeam CachePadded](https://docs.rs/crossbeam/latest/crossbeam/utils/struct.CachePadded.html); [Rust Performance Book — profiling](https://nnethercote.github.io/perf-book/profiling.html).
 
 ### P-RUST-OVERALIGNMENT — Do not pad or over-align every object speculatively
 
-- **Category:** Memory layout and cache utilization. **Failure:** applying \`repr(align(...))\` or cache-line padding indiscriminately increases object size, allocator pressure, and cache footprint, and can make overall performance worse.
+- **Category:** Memory layout and cache utilization. **Failure:** applying `repr(align(...))` or cache-line padding indiscriminately increases object size, allocator pressure, and cache footprint, and can make overall performance worse.
 - **Canonical review:** align only independently accessed hot state when measurements support it. Keep ordinary data compact; distinguish false-sharing prevention from general struct alignment and ABI requirements.
 - **Evidence:** [Rustonomicon — other representations](https://doc.rust-lang.org/nomicon/other-reprs.html); [Crossbeam CachePadded](https://docs.rs/crossbeam/latest/crossbeam/utils/struct.CachePadded.html).
 
 ### P-RUST-PACKED-LAYOUT-MISUSE — Do not use packed layout as a generic space optimization
 
-- **Category:** Memory safety and layout. **Failure:** \`repr(packed)\` can create unaligned fields. Creating ordinary references to those fields is undefined behavior, and unaligned accesses can be slower or unsupported on some targets.
+- **Category:** Memory safety and layout. **Failure:** `repr(packed)` can create unaligned fields. Creating ordinary references to those fields is undefined behavior, and unaligned accesses can be slower or unsupported on some targets.
 - **Canonical review:** use packed layout only for a real wire-format or ABI requirement and access fields with value copies or explicit unaligned pointer operations. Prefer naturally aligned representations for ordinary in-memory structures.
 - **Evidence:** [Rust Reference — packed alignment and field references](https://doc.rust-lang.org/reference/type-layout.html); [Rustonomicon — other representations](https://doc.rust-lang.org/nomicon/other-reprs.html).
+
+
+### P-RUST-UNNECESSARY-NESTED-INDIRECTION — Keep hot data close to its access path
+
+- **Category:** Memory locality and ownership. **Failure:** chains of nested Box/Rc/Arc pointers can add dependent memory loads on hot paths, even when each individual shared pointer is defensible. The resulting pointer chasing can dominate a small operation.
+- **Canonical review:** identify fields read together on hot paths and consider embedding small immutable values or lifting hot flags/metadata closer to their consumers. Preserve shared ownership for genuinely shared heavyweight data; do not flatten large objects or duplicate mutable authority without a measured reason.
+- **Evidence:** [Pragmatic Rust Guidelines — avoid needless indirection](https://microsoft.github.io/rust-guidelines/guidelines/performance/#nested-type-hierarchies-should-avoid-needless-indirection-m-avoid-indirection); [Rust Performance Book — type sizes](https://nnethercote.github.io/perf-book/type-sizes.html).
 
 ### P-RUST-POOR-DATA-LOCALITY — Review pointer-heavy layouts on hot traversal paths
 
@@ -4788,7 +4814,7 @@ runtime behavior. These patterns are not blanket bans.
 
 - **Category:** Synchronization. **Failure:** a mutex around a standalone flag or counter may add lock overhead where a correctly ordered atomic operation is sufficient.
 - **Canonical review:** consider AtomicBool, AtomicUsize, or another appropriate atomic only when the invariant is truly expressible by atomic operations. A mutex remains preferable for compound invariants, waiting protocols, or state transitions that must be observed atomically as a group.
-- **Evidence:** Clippy \`mutex_atomic\`; [Clippy mutex_atomic limitations](https://rust-lang.github.io/rust-clippy/master/index.html#mutex_atomic).
+- **Evidence:** Clippy `mutex_atomic`; [Clippy mutex_atomic limitations](https://rust-lang.github.io/rust-clippy/master/index.html#mutex_atomic).
 
 ### P-RUST-ASYNC-MUTEX-OVERUSE — Do not default to an async mutex for every async function
 
@@ -4806,11 +4832,11 @@ runtime behavior. These patterns are not blanket bans.
 
 - **Category:** Async scheduling and throughput. **Failure:** long synchronous CPU loops inside async tasks prevent executor workers from polling other ready tasks, increasing latency and reducing throughput.
 - **Canonical review:** chunk and yield only when cooperative scheduling is appropriate; otherwise use a bounded CPU worker pool or a suitable blocking-task boundary. Do not move trivial CPU work to another task merely to add scheduling overhead.
-- **Evidence:** [Tokio — spawning and blocking work](https://tokio.rs/tokio/tutorial/spawning); [Pragmatic Rust Guidelines — throughput](https://microsoft.github.io/rust-guidelines/guidelines/performance/).
+- **Evidence:** [Tokio — spawning and blocking work](https://tokio.rs/tokio/tutorial/spawning); [Pragmatic Rust Guidelines — yield points for long-running tasks](https://microsoft.github.io/rust-guidelines/guidelines/performance/#long-running-tasks-should-have-yield-points-m-yield-points).
 
 ### P-RUST-BLOCK-ON-IN-ASYNC — Do not synchronously block an executor from async code
 
-- **Category:** Async runtime safety. **Failure:** calling \`block_on\`, blocking waits, synchronous sleeps, or equivalent runtime-blocking operations from an executor worker can stall unrelated tasks or cause nested-runtime failures and deadlocks.
+- **Category:** Async runtime safety. **Failure:** calling `block_on`, blocking waits, synchronous sleeps, or equivalent runtime-blocking operations from an executor worker can stall unrelated tasks or cause nested-runtime failures and deadlocks.
 - **Canonical review:** await the future, use the runtime's supported blocking boundary for genuinely blocking work, or move synchronous orchestration outside the runtime. Distinguish a documented runtime entry point from a nested blocking call.
 - **Evidence:** [Tokio — bridging with sync code](https://tokio.rs/tokio/topics/bridging); [Tokio — spawning and blocking work](https://tokio.rs/tokio/tutorial/spawning).
 
@@ -4818,7 +4844,7 @@ runtime behavior. These patterns are not blanket bans.
 
 - **Category:** Async lifecycle and scheduling. **Failure:** spawning a task for every small sequential operation adds scheduling, task-allocation, and supervision overhead, and may detach errors or lifecycle ownership.
 - **Canonical review:** await directly when the caller owns the operation and no independent concurrency is required. Spawn when independent progress, concurrency, or a deliberate task-lifecycle boundary is needed; retain and supervise the handle when completion matters.
-- **Evidence:** [Tokio — tasks and channels](https://tokio.rs/tokio/tutorial); existing Doctor rule \`P-ORPHAN-SPAWN\` covers a narrower lost-task-handle symptom.
+- **Evidence:** [Tokio — tasks and channels](https://tokio.rs/tokio/tutorial); existing Doctor rule `P-ORPHAN-SPAWN` covers a narrower lost-task-handle symptom.
 
 ### P-RUST-LOCK-CONTENTION — Reduce measured contention before replacing synchronization primitives
 
@@ -4860,7 +4886,7 @@ runtime behavior. These patterns are not blanket bans.
 
 ### P-RUST-BOOLEAN-PARAMETER-TRAP — Do not hide multiple operation modes behind positional booleans
 
-- **Category:** API clarity. **Failure:** calls such as \`run(true, false)\` obscure intent and make adding new modes error-prone.
+- **Category:** API clarity. **Failure:** calls such as `run(true, false)` obscure intent and make adding new modes error-prone.
 - **Canonical review:** use a named options struct, builder, or enum when parameters represent independent choices or mutually exclusive modes. Keep a boolean when it is genuinely a single, obvious predicate and the call site remains clear.
 - **Evidence:** [Rust API Guidelines — arguments convey meaning through types](https://rust-lang.github.io/api-guidelines/type-safety.html#arguments-convey-meaning-through-types-not-bool-or-option-c-custom-type).
 
@@ -4873,7 +4899,7 @@ runtime behavior. These patterns are not blanket bans.
 ### P-RUST-DEFAULT-INVALID-STATE — Do not let Default construct an invalid domain value
 
 - **Category:** Domain modeling. **Failure:** a derived or hand-written Default implementation can create a value that violates required identity, status, amount, or lifecycle invariants, allowing invalid state to exist before validation.
-- **Canonical review:** implement Default only when there is a meaningful valid default. Otherwise use an explicit constructor or builder that requires the invariant-bearing inputs. This is distinct from the narrower serialized-field rule \`P-RUST-SERDE-REQUIRED-DEFAULT\`.
+- **Canonical review:** implement Default only when there is a meaningful valid default. Otherwise use an explicit constructor or builder that requires the invariant-bearing inputs. This is distinct from the narrower serialized-field rule `P-RUST-SERDE-REQUIRED-DEFAULT`.
 - **Evidence:** [Rust API Guidelines — common traits](https://rust-lang.github.io/api-guidelines/interoperability.html); [Rust API Guidelines — builders](https://rust-lang.github.io/api-guidelines/type-safety.html#builders-enable-construction-of-complex-values-c-builder).
 
 ### P-RUST-DEREF-ABUSE — Do not use Deref as general inheritance or implicit conversion
@@ -4899,12 +4925,12 @@ runtime behavior. These patterns are not blanket bans.
 ### P-RUST-UNBOUNDED-RAW-LIFETIME — Bound references created from raw pointers
 
 - **Category:** Unsafe lifetime safety. **Failure:** dereferencing a raw pointer into a reference without a lifetime tied to a real owner can create an unbounded lifetime that outlives the allocation.
-- **Canonical review:** bind the returned reference to an explicit input lifetime or keep the pointer operation inside a narrowly scoped unsafe abstraction whose owner guarantees validity. Never infer that a raw pointer is valid for \`'static\`.
+- **Canonical review:** bind the returned reference to an explicit input lifetime or keep the pointer operation inside a narrowly scoped unsafe abstraction whose owner guarantees validity. Never infer that a raw pointer is valid for `'static`.
 - **Evidence:** [Rustonomicon — unbounded lifetimes](https://doc.rust-lang.org/nomicon/unbounded-lifetimes.html).
 
 ### P-RUST-MAYBEUNINIT-PROOF — Prove complete initialization before assume_init
 
-- **Category:** Unsafe initialization. **Failure:** calling \`assume_init\` before every byte and every field contains a valid initialized value, including on all error and panic paths, is undefined behavior.
+- **Category:** Unsafe initialization. **Failure:** calling `assume_init` before every byte and every field contains a valid initialized value, including on all error and panic paths, is undefined behavior.
 - **Canonical review:** track exactly which elements are initialized, ensure cleanup drops only initialized elements, and call assume_init only after the proof is complete. Prefer safe constructors and initialized buffers unless the performance benefit is measured and the proof is maintainable.
 - **Evidence:** [Rustonomicon — uninitialized memory](https://doc.rust-lang.org/nomicon/uninitialized.html).
 
@@ -4916,24 +4942,33 @@ runtime behavior. These patterns are not blanket bans.
 
 ### P-RUST-PIN-UNSAFE-PROJECTION — Preserve structural pinning invariants
 
-- **Category:** Unsafe pinning. **Failure:** using \`Pin::get_unchecked_mut\`, \`Pin::new_unchecked\`, or a custom projection without proving that pinned fields are never moved can invalidate self-referential or address-sensitive values.
+- **Category:** Unsafe pinning. **Failure:** using `Pin::get_unchecked_mut`, `Pin::new_unchecked`, or a custom projection without proving that pinned fields are never moved can invalidate self-referential or address-sensitive values.
 - **Canonical review:** use safe pin projection or a well-reviewed projection abstraction where possible. For manual projection, identify which fields are structurally pinned, which may move, and how Drop preserves the pinning contract.
-- **Evidence:** [Rust standard library — Pin](https://doc.rust-lang.org/std/pin/struct.Pin.html); [Rustonomicon — pinning](https://doc.rust-lang.org/nomicon/pin.html).
+- **Evidence:** [Rust standard library — Pin](https://doc.rust-lang.org/std/pin/struct.Pin.html); [Rust standard library — pinning and structural projection](https://doc.rust-lang.org/std/pin/).
 
 ### P-RUST-ZEROED-INVALID-TYPE — Do not assume an all-zero bit pattern is a valid value
 
-- **Category:** Unsafe initialization. **Failure:** \`mem::zeroed\` or zeroed MaybeUninit storage can create invalid values for references, NonZero types, enums, and other types whose valid bit patterns exclude zero.
+- **Category:** Unsafe initialization. **Failure:** `mem::zeroed` or zeroed MaybeUninit storage can create invalid values for references, NonZero types, enums, and other types whose valid bit patterns exclude zero.
 - **Canonical review:** use a valid constructor or MaybeUninit with explicit field initialization. Prove that every produced bit pattern is valid for the exact target type before constructing a Rust value.
 - **Evidence:** [Rust standard library — mem::zeroed safety](https://doc.rust-lang.org/std/mem/fn.zeroed.html); [Rustonomicon — uninitialized memory](https://doc.rust-lang.org/nomicon/uninitialized.html).
+
+
+#### Performance validation
+
+### P-RUST-UNMEASURED-PERFORMANCE-CHANGE — Require representative evidence for performance rewrites
+
+- **Category:** Performance engineering. **Failure:** changing allocators, hashers, cache-line padding, field layout, collection types, dispatch strategy, or buffer ownership based only on intuition can move costs elsewhere or regress real workloads.
+- **Canonical review:** identify the hot path, record a baseline, benchmark representative input distributions, and profile CPU, allocations, and memory/cache behavior before and after. Check both throughput and latency where relevant. Treat microbenchmarks as evidence for a narrow operation, not proof of end-to-end improvement.
+- **Evidence:** [Rust Performance Book — benchmarking](https://nnethercote.github.io/perf-book/benchmarking.html) and [profiling](https://nnethercote.github.io/perf-book/profiling.html); [Pragmatic Rust Guidelines — identify and profile hot paths](https://microsoft.github.io/rust-guidelines/guidelines/performance/#identify-profile-optimize-the-hot-path-early-m-hotpath).
 
 #### Inventory references and future detector candidates
 
 The following upstream Clippy diagnostics are especially relevant to this inventory:
-\`redundant_clone\`, \`clone_on_copy\`, \`unnecessary_to_owned\`,
-\`needless_pass_by_value\`, \`needless_collect\`, \`format_push_string\`,
-\`iter_overeager_cloned\`, \`box_collection\`, \`vec_box\`, \`linkedlist\`,
-\`map_entry\`, \`large_enum_variant\`, \`large_stack_arrays\`,
-\`mutex_atomic\`, and \`await_holding_lock\`. Their lint groups, MSRV,
+`redundant_clone`, `clone_on_copy`, `unnecessary_to_owned`,
+`needless_pass_by_value`, `needless_collect`, `format_push_string`,
+`iter_overeager_cloned`, `box_collection`, `vec_box`, `linkedlist`,
+`map_entry`, `large_enum_variant`, `large_stack_arrays`,
+`mutex_atomic`, and `await_holding_lock`. Their lint groups, MSRV,
 applicability, and known limitations must be checked before importing them into
 Doctor's compiler diagnostics. Do not enable all Pedantic, Nursery, or
 Restriction lints globally as a shortcut.
@@ -4950,6 +4985,7 @@ Primary references:
 - [Tokio tutorial](https://tokio.rs/tokio/tutorial)
 - [Serde deserializer lifetimes](https://serde.rs/lifetimes.html)
 - [Crossbeam CachePadded](https://docs.rs/crossbeam/latest/crossbeam/utils/struct.CachePadded.html)
+- [Pragmatic Rust Performance Guidelines](https://microsoft.github.io/rust-guidelines/guidelines/performance/)
 
 ### P-HTTP-IMMUTABLE-UNFINGERPRINTED-ASSET — Immutable caching requires a content-fingerprinted path
 
