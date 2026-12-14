@@ -474,6 +474,43 @@ claims and it is not a write-transaction capability. The decision only locks
 existing composition and rolls back its transaction, so a first read cannot
 publish an initial lifecycle cursor and invalidate its own request snapshot.
 
+### Focused external native HTTP regression
+
+Run the RBAC smoke from a RusToK checkout with Python 3.11+, Rust, OpenSSL,
+and PostgreSQL server tools available to a non-root user. It uses an isolated
+worktree for the test composition and fresh loopback PostgreSQL for each run.
+It does not change the original checkout or run the full CI suite.
+
+```bash
+(
+set -e
+runner="$PWD/crates/modules/rustok-rbac/scripts/smoke-external-native-rbac.py"
+scratch="$(mktemp -d)"
+trap 'if [ -e "$scratch/checkout/.git" ]; then git worktree remove --force "$scratch/checkout"; fi
+      rm -rf -- "$scratch"' EXIT
+python3 "$runner" prepare "$scratch/checkout"
+(
+  cd "$scratch/checkout"
+  export RUSTOK_MODULES_MANIFEST="$PWD/.rbac-smoke-modules.toml"
+  cargo tree --edges normal -p rustok-server --no-default-features \
+    --features mod-external_classifieds -i external-classifieds-native
+  CARGO_TARGET_DIR="$scratch/target" CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 \
+    cargo build --locked -p rustok-server --no-default-features \
+      --features mod-external_classifieds --bin rustok-server
+)
+python3 "$runner" run --server "$scratch/target/debug/rustok-server" \
+  --modules-manifest "$scratch/checkout/.rbac-smoke-modules.toml"
+)
+```
+
+Use `--pg-bin` and optionally `--pg-share` if the PostgreSQL tools are not
+discoverable through `pg_config`. The build and run must use the same module
+manifest. The external fixture declares its own permission and uses the
+public native decision port. The test logs in normally, requires the first
+native read to deny without creating a lifecycle cursor (no retries), then
+checks grant, revoke and replay. It exercises the native host, not promotion
+admission or deployment. The generated fixture is never a production module.
+
 The existing module-administration gate now covers roles with artifact or
 native grants, both when listing eligible roles and while holding the role or
 membership fences for an operation. An invitation carries no direct-session
