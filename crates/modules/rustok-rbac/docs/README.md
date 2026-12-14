@@ -465,7 +465,12 @@ even when a declaration is dormant. Its tenant-scoped request UUID may be
 replayed only against the exact original actor, role, key, and action. The
 stored operation and its one durable generation advance are committed in
 the same transaction as the change; no-op operations keep a receipt but do
-not advance the generation. V1 does not consume these native keys.
+not advance the generation. V1 does not consume these native keys. The composed
+host exposes `NativePermissionDecisionHandle` for native callers. It takes the
+user and tenant from the live direct request, checks registered module ownership
+and current tenant enablement, then resolves the exact persisted role grant under
+the credential, composition and actor role fences. It does not carry permission
+claims and it is not a write-transaction capability.
 
 The existing module-administration gate now covers roles with artifact or
 native grants, both when listing eligible roles and while holding the role or

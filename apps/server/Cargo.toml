@@ -272,6 +272,7 @@ rustok-index-ports.workspace = true
 rustok-search = { workspace = true, features = ["graphql"] }
 rustok-tenant.workspace = true
 rustok-rbac = { workspace = true, features = ["graphql"] }
+rustok-rbac-ports = { workspace = true, features = ["embedded"] }
 rustok-mcp = { workspace = true, optional = true, features = ["graphql", "persistence"] }
 rustok-ai = { workspace = true, features = ["graphql"], optional = true }
 rustok-runtime.workspace = true

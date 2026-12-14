@@ -46,6 +46,8 @@ mod m20261212_000003_seed_digital_key_secret_grant;
 mod m20261214_900001_create_rbac_native_role_permissions;
 mod m20261214_900002_create_rbac_native_grant_operations;
 mod membership_revision;
+mod native_permission_read;
+pub use native_permission_read::native_role_permission_granted_on;
 pub mod module;
 pub mod ports;
 pub mod presentation;

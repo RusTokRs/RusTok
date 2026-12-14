@@ -3,6 +3,9 @@
 #[cfg(feature = "embedded")]
 pub mod embedded;
 
+mod native_decision;
+pub use native_decision::{NativePermissionDecisionHandle, NativePermissionDecisionPort};
+
 mod native_key;
 pub use native_key::{InvalidNativePermissionKey, NativePermissionKey};
 

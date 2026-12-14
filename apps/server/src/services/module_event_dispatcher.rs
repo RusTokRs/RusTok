@@ -1010,6 +1010,12 @@ pub fn build_shared_runtime_extensions_with_host_providers(
     extensions.insert(rustok_rbac::graphql::RbacMutationAuthorityHandle(
         auth_admin_provider.clone(),
     ));
+    super::rbac_native_permission::install(
+        &mut extensions,
+        db.clone(),
+        registry.clone(),
+        auth_admin_provider.clone(),
+    );
     extensions.insert(rustok_auth::AuthAdminCredentialResolverHandle(
         auth_admin_provider.clone(),
     ));
@@ -1454,6 +1460,13 @@ mod tests {
                 &selected.port()
             ));
         }
+
+        let native_rbac = extensions
+            .apply_to_host_runtime(rustok_api::HostRuntimeContext::new(runtime_ctx.db_clone()))
+            .shared_get::<rustok_rbac_ports::NativePermissionDecisionHandle>()
+            .expect("native decision port should reach host runtime consumers");
+        let key = "native:partner_reports:approve".parse().unwrap();
+        assert!(native_rbac.0.allows(&key).await.is_err());
 
         assert!(extensions.contains::<rustok_auth::AuthLifecycleRuntime>());
         assert!(extensions.contains::<rustok_auth::AuthUserBackfillRuntime>());

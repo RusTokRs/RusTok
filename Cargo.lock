@@ -17427,6 +17427,7 @@ dependencies = [
  "rustok-product-relations",
  "rustok-profiles",
  "rustok-rbac",
+ "rustok-rbac-ports",
  "rustok-reactions",
  "rustok-region",
  "rustok-runtime",

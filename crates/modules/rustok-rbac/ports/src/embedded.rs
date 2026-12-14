@@ -12,7 +12,7 @@ const MAX_ACTIONS: usize = 128;
 
 /// Catalog of exact native permission keys, separated by the registered owner.
 /// The collection contains declarations only, never users, roles, or grants.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct NativePermissionDeclarations {
     by_module: BTreeMap<&'static str, BTreeSet<String>>,
 }
