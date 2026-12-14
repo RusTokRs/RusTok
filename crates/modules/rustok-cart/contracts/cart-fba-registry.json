@@ -3,7 +3,7 @@
   "module": "cart",
   "role": "provider",
   "status": "boundary_ready",
-  "contract_version": "cart.checkout.v2",
+  "contract_id": "cart.checkout",
   "ports": [
     {
       "name": "CartCheckoutPort",

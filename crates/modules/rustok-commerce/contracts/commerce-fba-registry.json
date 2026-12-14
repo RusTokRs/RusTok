@@ -164,7 +164,7 @@
     },
     {
       "module": "cart",
-      "contract_id": "cart.checkout.v2",
+      "contract_id": "cart.checkout",
       "registry": "crates/modules/rustok-cart/contracts/cart-fba-registry.json",
       "ports": [
         "CartCheckoutPort",

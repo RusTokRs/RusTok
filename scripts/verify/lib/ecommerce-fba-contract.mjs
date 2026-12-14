@@ -1,6 +1,7 @@
 import { productCatalogContractId } from './product-fba-contract.mjs';
 
 const currentIds = new Map([
+  ['cart', 'cart.checkout'],
   ['customer', 'customer.read_projection'],
   ['inventory', 'inventory.reservation'],
   ['pricing', 'pricing.read_projection'],

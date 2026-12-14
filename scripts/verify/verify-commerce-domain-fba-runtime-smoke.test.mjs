@@ -108,7 +108,7 @@ fs.writeFileSync(
 );
 expectFailure(missingLookupHelper, /commerce fba\.rs missing typed lookup helper/);
 
-const identitySurfaces = ['product', 'pricing', 'customer', 'inventory'].flatMap((module) => [
+const identitySurfaces = ['product', 'pricing', 'customer', 'inventory', 'cart'].flatMap((module) => [
   [`crates/modules/rustok-${module}/contracts/${module}-fba-registry.json`,
     (value) => value, `${module} runtime smoke contract identity drift`],
   [`crates/modules/rustok-${module}/contracts/evidence/${module}-runtime-contract-smoke.json`,
@@ -130,7 +130,8 @@ for (const [file, select, message] of identitySurfaces) {
     const filePath = path.join(root, file);
     const value = JSON.parse(fs.readFileSync(filePath, 'utf8'));
     const entry = select(value);
-    entry.contract_version = `${entry.contract_id}.v1`;
+    const retiredSuffix = entry.contract_id === 'cart.checkout' ? 'v2' : 'v1';
+    entry.contract_version = `${entry.contract_id}.${retiredSuffix}`;
     fs.writeFileSync(filePath, JSON.stringify(value));
     expectFailure(root, pattern);
 

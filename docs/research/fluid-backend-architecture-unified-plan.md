@@ -338,7 +338,7 @@ As of 2026-06-18 `product` added to the ecommerce provider track as a catalog re
 As of 2026-06-18 `customer` added to the ecommerce provider track as a customer read-projection provider: `CustomerReadPort`/`customer.read_projection`, registry `crates/modules/rustok-customer/contracts/customer-fba-registry.json` and static evidence `crates/modules/rustok-customer/contracts/evidence/customer-contract-test-static-matrix.json` are included in `npm run verify:ecommerce:fba` together with customer dependency in the commerce consumer registry.
 
 
-`cart` is an ecommerce provider through `CartCheckoutPort`/`cart.checkout.v2`, covering checkout snapshots and lifecycle writes. Its registry and static evidence are included in `npm run verify:ecommerce:fba` together with the cart dependency in the commerce consumer registry.
+`cart` is an ecommerce provider through `CartCheckoutPort`/`cart.checkout`, covering checkout snapshots and lifecycle writes. Its registry and static evidence are included in `npm run verify:ecommerce:fba` together with the cart dependency in the commerce consumer registry.
 
 As of 2026-06-18 `tax` added as a support provider track for cart tax calculation: `TaxCalculationPort`/`tax.calculation.v1`, registry `crates/modules/rustok-tax/contracts/tax-fba-registry.json` and static evidence `crates/modules/rustok-tax/contracts/evidence/tax-contract-test-static-matrix.json` are checked by the fast gate `npm run verify:tax:fba` without promotion to `boundary_ready` until runtime execution/fallback smoke.
 

@@ -3,7 +3,7 @@
   "generated_from": "crates/modules/rustok-cart/contracts/cart-fba-registry.json",
   "runner": "scripts/verify/verify-commerce-domain-fba-runtime-smoke.mjs",
   "status": "executable_no_compile",
-  "contract_version": "cart.checkout.v2",
+  "contract_id": "cart.checkout",
   "fallback_profiles": [
     "embedded_native",
     "graphql_checkout_compat",

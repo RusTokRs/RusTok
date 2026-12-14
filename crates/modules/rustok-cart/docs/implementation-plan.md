@@ -282,7 +282,7 @@ matrix is in
   completion and inventory-preflight release paths. Remote/fallback,
   context-update, and recovery execution remain open.
 - Structural shape: `core_transport_ui`
-- FBA provider contract: `CartCheckoutPort` / `cart.checkout.v2`, covering the
+- FBA provider contract: `CartCheckoutPort` / `cart.checkout`, covering the
   checkout snapshot plus context update and checkout lifecycle writes.
   in `crates/modules/rustok-cart/contracts/cart-fba-registry.json`.
 - Static and no-compile runtime evidence:
@@ -357,7 +357,7 @@ matrix is in
    fallback evidence before considering FBA promotion.
    **Depends on:** a commerce consumer and remote-adapter test environment.
    **Done when:** deadline, typed-error, degraded-mode, and snapshot parity are
-   proven for the published `cart.checkout.v2` contract, including write
+   proven for the published `cart.checkout` contract, including write
    idempotency, context update, lifecycle recovery, and degraded behavior.
 
 3. **Prove cart ports through live provider-consumer execution.**

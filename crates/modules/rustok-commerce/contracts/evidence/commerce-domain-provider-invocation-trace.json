@@ -138,7 +138,7 @@
       "consumer_module": "commerce",
       "provider_registry": "crates/modules/rustok-cart/contracts/cart-fba-registry.json",
       "runtime_contract_smoke": "crates/modules/rustok-cart/contracts/evidence/cart-runtime-contract-smoke.json",
-      "contract_id": "cart.checkout.v2",
+      "contract_id": "cart.checkout",
       "ports": ["CartCheckoutPort", "CartStorefrontPort", "CartPromotionPort"],
       "operations": [
         "read_cart_checkout_snapshot",
