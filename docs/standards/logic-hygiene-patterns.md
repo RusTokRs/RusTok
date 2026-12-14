@@ -4612,6 +4612,36 @@ Reference: [Tokio spawn_blocking](https://docs.rs/tokio/latest/tokio/task/fn.spa
 
 Reference: [std::sync::Mutex poisoning](https://doc.rust-lang.org/std/sync/struct.Mutex.html#poisoning).
 
+### P-RUST-NAN-COMPARISON — Use an explicit NaN predicate
+
+- **Category:** Numeric integrity. **Failure:** ordinary equality and ordering comparisons with NaN do not test whether a value is NaN.
+- **Canonical review:** use is_nan, is_finite or an explicit ordering policy according to the contract. Keep deliberate IEEE comparison behavior.
+
+### P-RUST-INTEGER-DIVISION-BEFORE-FLOAT — Preserve fractional results when intended
+
+- **Category:** Numeric precision. **Failure:** converting an integer quotient to float after division cannot recover its discarded remainder.
+- **Canonical review:** convert before dividing if a fractional result is required; preserve deliberate integer truncation and exact domain arithmetic.
+
+### P-RUST-LITERAL-OVERFLOW-POLICY — Review arithmetic that actually wraps or saturates
+
+- **Category:** Numeric integrity. **Failure:** wraparound or clamping can hide a violated range invariant when the mathematical result is outside the type range.
+- **Canonical review:** use an explicit checked error path for invalid overflow; retain documented modular, saturating or boundary-test semantics where intended.
+
+### P-RUST-UNCHECKED-ALLOCATION-SIZE — Validate size arithmetic before layout construction
+
+- **Category:** Memory sizing. **Failure:** a count-times-element-size expression may overflow before a layout constructor can validate it.
+- **Canonical review:** prefer Layout::array or checked size arithmetic with an explicit error path, unless the operands have a proven bound.
+
+### P-RUST-REVERSED-LITERAL-RANGE — Verify forward iteration bounds
+
+- **Category:** Boundary correctness. **Failure:** an ordinary forward integer range with descending endpoints is empty and does not perform descending iteration.
+- **Canonical review:** verify endpoints and inclusion, and reverse the appropriate ascending range when descending iteration is intended.
+
+### P-RUST-DURATION-UNIT-MISMATCH — Preserve time units across conversion boundaries
+
+- **Category:** Numeric and temporal integrity. **Failure:** reconstructing a duration using a different unit from the accessor without conversion changes its scale.
+- **Canonical review:** retain Duration or explicitly convert units and handle precision and range requirements.
+
 ### P-RUST-LOSSY-NUMERIC-CAST — Preserve range, sign, and precision
 
 - **Category:** Numeric integrity. **Logic dimensions:** calculation and boundary validation.
@@ -5166,6 +5196,13 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-REDUNDANT-ZERO-FILL: detects an adjacent zero fill on a mutable local initialized with [0u8; positive literal]. Actual generated stores are not measured.
 - P-RUST-REDUNDANT-UNSAFE-BLOCK: detects empty or literal-only unsafe blocks; skips test-only blocks and does not infer safety of calls or macros. Replaces missing-rationale findings in this narrow case.
 - P-RUST-MAYBEUNINIT-PROOF additionally distinguishes direct conventional uninit followed by assume_init-family methods or direct assume_init/assume_init_read UFCS; target validity is unresolved.
+
+- P-RUST-NAN-COMPARISON: detects ordinary comparison operators with explicitly spelled standard f32/f64 NaN constants. No float type resolution is performed.
+- P-RUST-INTEGER-DIVISION-BEFORE-FLOAT: detects a cast to conventional f32/f64 of a division of nonnegative fixed-width unsigned literals, with an explicit left suffix and a nonzero remainder. It excludes inferred, signed and target-dependent operands.
+- P-RUST-LITERAL-OVERFLOW-POLICY: detects wrapping/saturating add/sub/mul on explicit fixed-width unsigned literal receivers and compatible literal arguments when checked mathematical arithmetic falls outside the type range. Does not classify intentional overflow as a proven defect.
+- P-RUST-UNCHECKED-ALLOCATION-SIZE: detects qualified Layout::from_size_align whose size is the direct product of a local path and qualified size_of. Bounds and checked arithmetic elsewhere are not resolved.
+- P-RUST-REVERSED-LITERAL-RANGE: detects direct forward literal ranges with descending endpoints in for loops; excludes reverse adapters, equal endpoints, dynamic bounds and target-dependent typed operands.
+- P-RUST-DURATION-UNIT-MISMATCH: detects qualified std/core Duration constructors and directly nested qualified accessors with different units, optionally with a u64 cast. Explicit arithmetic conversions and unresolved methods are excluded.
 
 General async mutex guard lifetimes, generic abstraction cost, Deref intent,
 Default domain invariants, dynamic dispatch hotness, CPU-bound workload cost,

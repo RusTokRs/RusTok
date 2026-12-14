@@ -49,6 +49,8 @@ Native iterator and transformation review also recognizes cloning before filteri
 
 Native memory review also recognizes directly discarded Box/Rc/Arc into_raw results, immediately forgotten fresh owners, immediate raw ownership and ManuallyDrop round trips, repeated literal byte-array zero fills, and empty or literal-only unsafe blocks. The MaybeUninit proof rule distinguishes immediate uninit/assume_init from other initialization audit candidates. These checks do not resolve allocator contracts, pointer provenance, aliasing, type validity or arbitrary ownership flow.
 
+Native numeric review also detects direct NaN comparisons, non-integral literal unsigned division cast to float, literal arithmetic that exercises wrapping or saturation, direct count-times-size_of allocation layout products, reversed literal forward ranges in for loops, and mismatched units in qualified Duration accessor/constructor pairs. General overflow, inferred types, financial semantics, target widths and numeric precision remain owner or compiler review topics.
+
 Use `--only-new` with a Git base to gate new source findings and keep the
 ordinary diff report available for reviewing existing findings.
 

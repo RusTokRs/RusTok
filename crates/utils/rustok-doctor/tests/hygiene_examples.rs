@@ -2411,3 +2411,76 @@ fn fixture() { Box::into_raw(value); }
         .map(|(index, _)| index + 1).collect();
     assert_eq!(immediate, expected);
 }
+
+#[test]
+fn ast_rust_engineering_reviews_numeric_integrity() {
+    let source = r#"
+fn numbers() {
+    let nan = value == f64::NAN;
+    let unordered = core::f32::NAN < value;
+    let correct = value.is_nan();
+    let custom = value == custom::f64::NAN;
+    let fraction = (3u32 / 2) as f64;
+    let fraction2 = (5u8 / 2u8) as f32;
+    let exact = (4u32 / 2) as f64;
+    let floating = 3f64 / 2f64;
+    let inferred = (3 / 2) as f64;
+    let dynamic = (count / total) as f64;
+    let wrapped = 255u8.wrapping_add(1);
+    let clamped = 0u16.saturating_sub(1);
+    let product = 200u8.saturating_mul(2);
+    let huge = 340282366920938463463374607431768211455u128.wrapping_add(1);
+    let fits = 5u8.wrapping_add(1);
+    let intentional = counter.wrapping_add(1);
+    let target_dependent = 0usize.saturating_sub(1);
+    let signed = 127i8.saturating_add(1);
+    for _ in 10..2 {} // reversed
+    for _ in 10u32..=2u32 {} // reversed
+    for _ in (2..10).rev() {}
+    for _ in 2..2 {}
+    for _ in start..end {}
+    let layout = std::alloc::Layout::from_size_align(count * std::mem::size_of::<T>(), alignment);
+    let layout2 = core::alloc::Layout::from_size_align(core::mem::size_of::<T>() * count, alignment);
+    let checked = std::alloc::Layout::from_size_align(count.checked_mul(std::mem::size_of::<T>())?, alignment);
+    let typed = std::alloc::Layout::array::<T>(count);
+    let custom = custom::Layout::from_size_align(count * std::mem::size_of::<T>(), alignment);
+    let seconds = std::time::Duration::from_secs(std::time::Duration::as_millis(&delay) as u64);
+    let nanos = core::time::Duration::from_nanos(core::time::Duration::as_secs(&delay));
+    let matching = std::time::Duration::from_millis(std::time::Duration::as_millis(&delay) as u64);
+    let converted = std::time::Duration::from_secs((std::time::Duration::as_millis(&delay) / 1000) as u64);
+    let custom = std::time::Duration::from_secs(custom::Duration::as_millis(&delay) as u64);
+    text.push_str(&custom::format!("x"));
+    text.push_str(&format!("x"), 1);
+    text.push_str::<u8>(&format!("x"));
+    text.push_str(&std::format!("x")); // real append
+}
+#[cfg(test)]
+fn fixture() {
+    let _ = value == f64::NAN;
+    let _ = 255u8.wrapping_add(1);
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/numeric.rs"), source);
+    for (rule, expected) in [
+        ("P-RUST-NAN-COMPARISON", &["let nan =", "let unordered ="][..]),
+        ("P-RUST-INTEGER-DIVISION-BEFORE-FLOAT", &["let fraction =", "let fraction2 ="][..]),
+        ("P-RUST-LITERAL-OVERFLOW-POLICY", &["let wrapped =", "let clamped =", "let product =", "let huge ="][..]),
+        ("P-RUST-REVERSED-LITERAL-RANGE", &["for _ in 10..2", "for _ in 10u32..=2u32"][..]),
+        ("P-RUST-UNCHECKED-ALLOCATION-SIZE", &["let layout =", "let layout2 ="][..]),
+        ("P-RUST-DURATION-UNIT-MISMATCH", &["let seconds =", "let nanos ="][..]),
+        ("P-RUST-STRING-FORMAT-ALLOCATION", &["text.push_str(&std::format!"][..]),
+    ] {
+        let expected_lines: Vec<_> = source.lines().enumerate()
+            .filter(|(_, line)| expected.iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+            .map(|(index, _)| index + 1)
+            .collect();
+        let mut actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+            .map(|finding| {
+                assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+                assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+                finding.line
+            }).collect();
+        actual.sort_unstable();
+        assert_eq!(actual, expected_lines, "{rule}");
+    }
+}

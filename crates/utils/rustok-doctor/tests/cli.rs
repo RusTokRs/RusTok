@@ -110,6 +110,16 @@ fn coverage_reports_the_repository_catalog_and_detects_missing_documentation() {
     }
     assert_eq!(report["patterns"]["P-RUST-RAW-POINTER-ALIASING"], "owner_review");
     assert_eq!(report["patterns"]["P-RUST-UNBOUNDED-RAW-LIFETIME"], "owner_review");
+    for rule in [
+        "P-RUST-NAN-COMPARISON",
+        "P-RUST-INTEGER-DIVISION-BEFORE-FLOAT",
+        "P-RUST-LITERAL-OVERFLOW-POLICY",
+        "P-RUST-UNCHECKED-ALLOCATION-SIZE",
+        "P-RUST-REVERSED-LITERAL-RANGE",
+        "P-RUST-DURATION-UNIT-MISMATCH",
+    ] {
+        assert_eq!(report["patterns"][rule], "source", "{rule}");
+    }
     assert_eq!(report["patterns"]["P-RUST-LOCK-CONTENTION"], "owner_review");
     for rule in [
         "P-RUST-LARGE-STACK-ALLOCATION",

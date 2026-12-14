@@ -287,7 +287,9 @@ impl RustPatternVisitor<'_> {
     }
 
     fn check_string_format_append(&mut self, call: &ExprMethodCall) {
-        if call.method != "push_str" || !call.args.iter().any(is_borrowed_format_macro) {
+        if call.method != "push_str" || call.args.len() != 1 || call.turbofish.is_some()
+            || !call.args.first().is_some_and(is_borrowed_format_macro)
+        {
             return;
         }
         self.add(
@@ -752,6 +754,16 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
             self.visit_attribute(attribute);
         }
         self.visit_pat(&item.pat);
+        if reversed_literal_range(&item.expr) {
+            self.add(
+                item.expr.span().start().line,
+                RUST_REVERSED_LITERAL_RANGE,
+                "Descending Endpoints in Forward Range",
+                Severity::Medium,
+                "A for loop directly iterates a literal numeric range whose start exceeds its end. An ordinary forward integer range produces no elements.",
+                "Review the intended bounds. For descending iteration, construct the appropriate ascending range and reverse it; preserve endpoint inclusion and intentional empty ranges.",
+            );
+        }
         // The iterable expression is evaluated once per entry to this loop.
         self.visit_expr(&item.expr);
         self.loop_depth += 1;
@@ -899,6 +911,18 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     fn visit_expr_method_call(&mut self, item: &'ast ExprMethodCall) {
         let method = item.method.to_string();
         self.check_boolean_arguments(&item.args);
+        if item.attrs.is_empty() && item.args.len() == 1 && item.turbofish.is_none()
+            && let Some((primitive, policy)) = overflowing_literal_policy(item)
+        {
+            self.add(
+                item.span().start().line,
+                RUST_LITERAL_OVERFLOW_POLICY,
+                "Literal Arithmetic Invokes Overflow Policy",
+                Severity::Medium,
+                format!("Explicit {primitive} literal operands exceed the type range for this {policy} operation. The overflow behavior is exercised, not merely a defensive fallback."),
+                "Verify that wraparound or clamping is intentional. Use checked arithmetic and a typed error when overflow violates the numeric or domain contract.",
+            );
+        }
         if item.args.is_empty() && item.turbofish.is_none()
             && matches!(method.as_str(), "assume_init" | "assume_init_read" | "assume_init_ref" | "assume_init_mut" | "assume_init_drop")
             && fresh_uninitialized(&item.receiver)
@@ -1122,6 +1146,34 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         }
         if let Expr::Path(function) = item.func.as_ref() {
             let path = &function.path;
+            if function.qself.is_none() && item.attrs.is_empty() {
+                if item.args.len() == 1
+                    && let Some((input_unit, output_unit)) = item.args.first()
+                        .and_then(|argument| mismatched_duration_units(path, argument))
+                {
+                    self.add(
+                        item.span().start().line,
+                        RUST_DURATION_UNIT_MISMATCH,
+                        "Duration Reconstructed With Different Units",
+                        Severity::High,
+                        format!("A qualified Duration accessor returns {input_unit}, but its value is passed directly to a constructor expecting {output_unit}, without a unit conversion."),
+                        "Use the existing Duration, match the accessor and constructor units, or perform an explicit checked conversion. Review any integer cast and intended loss of sub-unit precision.",
+                    );
+                }
+                if item.args.len() == 2
+                    && path_matches(path, &["std::alloc::Layout::from_size_align", "core::alloc::Layout::from_size_align", "alloc::alloc::Layout::from_size_align"])
+                    && item.args.first().is_some_and(unchecked_size_product)
+                {
+                    self.add(
+                        item.span().start().line,
+                        RUST_UNCHECKED_ALLOCATION_SIZE,
+                        "Allocation Layout Size Multiplied Before Validation",
+                        Severity::High,
+                        "A dynamic count is multiplied by size_of directly in Layout::from_size_align. The constructor checks the resulting layout, not an overflow in the prior arithmetic.",
+                        "Use Layout::array for a typed array where appropriate, or checked_mul and propagate overflow before creating the layout. Keep direct multiplication only with a proven bound.",
+                    );
+                }
+            }
             if function.qself.is_none() && item.args.len() == 1
                 && item.args.first().is_some_and(|arg| json_round_trip(path, arg))
             {
@@ -1379,7 +1431,38 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         visit::visit_expr_assign(self, item);
     }
 
+    fn visit_expr_cast(&mut self, item: &'ast syn::ExprCast) {
+        if item.attrs.is_empty() && float_cast_target(&item.ty)
+            && let Expr::Binary(division) = strip_parens(&item.expr)
+            && matches!(&division.op, BinOp::Div(_))
+            && literal_integer_fraction(&division.left, &division.right)
+        {
+            self.add(
+                item.span().start().line,
+                RUST_INTEGER_DIVISION_BEFORE_FLOAT,
+                "Integer Division Truncates Before Floating Conversion",
+                Severity::Medium,
+                "A division of explicitly integer literal operands has a nonzero remainder, but only the already truncated result is cast to a floating-point type.",
+                "If a fractional result is intended, convert the operands before division. Keep truncation when the integer quotient is part of the contract, and use exact arithmetic for money or other exact values.",
+            );
+        }
+        visit::visit_expr_cast(self, item);
+    }
+
     fn visit_expr_binary(&mut self, item: &'ast syn::ExprBinary) {
+        if item.attrs.is_empty()
+            && matches!(&item.op, BinOp::Eq(_) | BinOp::Ne(_) | BinOp::Lt(_) | BinOp::Le(_) | BinOp::Gt(_) | BinOp::Ge(_))
+            && (explicit_nan(&item.left) || explicit_nan(&item.right))
+        {
+            self.add(
+                item.span().start().line,
+                RUST_NAN_COMPARISON,
+                "Direct Comparison With NaN",
+                Severity::High,
+                "An ordinary floating-point comparison with an explicit NaN constant does not test whether a value is NaN. NaN is unordered, and even equality with itself is false.",
+                "Use is_nan to test NaN, is_finite for finite-value requirements, or an explicit ordering policy when sorting. Preserve intentional IEEE comparison behavior.",
+            );
+        }
         if matches!(&item.op, BinOp::Eq(_) | BinOp::Ne(_) | BinOp::Gt(_))
             && iterator_count(&item.left) && is_zero(&item.right)
             || matches!(&item.op, BinOp::Eq(_) | BinOp::Ne(_) | BinOp::Lt(_))
@@ -1963,6 +2046,141 @@ fn format_rebuilds_prefix(left: &Expr, right: &Expr) -> bool {
         && matches!(args.first(), Some(Expr::Lit(literal))
             if matches!(&literal.lit, Lit::Str(pattern) if pattern.value() == "{}{}"))
         && args.iter().nth(1).and_then(local_path_name) == Some(name)
+}
+
+// Literal-only numeric checks intentionally avoid inferred types and target-dependent widths.
+fn unsigned_literal(expression: &Expr) -> Option<(u128, &str)> {
+    let Expr::Lit(literal) = strip_parens(expression) else {
+        return None;
+    };
+    let Lit::Int(number) = &literal.lit else {
+        return None;
+    };
+    Some((number.base10_parse().ok()?, number.suffix()))
+}
+
+fn unsigned_max(primitive: &str) -> Option<u128> {
+    match primitive {
+        "u8" => Some(u128::from(u8::MAX)),
+        "u16" => Some(u128::from(u16::MAX)),
+        "u32" => Some(u128::from(u32::MAX)),
+        "u64" => Some(u128::from(u64::MAX)),
+        "u128" => Some(u128::MAX),
+        _ => None,
+    }
+}
+
+fn explicit_unsigned_pair<'a>(left: &'a Expr, right: &'a Expr) -> Option<(u128, u128, &'a str, u128)> {
+    let (left, left_type) = unsigned_literal(left)?;
+    let (right, right_type) = unsigned_literal(right)?;
+    if !right_type.is_empty() && left_type != right_type {
+        return None;
+    }
+    let max = unsigned_max(left_type)?;
+    (left <= max && right <= max).then_some((left, right, left_type, max))
+}
+
+fn overflowing_literal_policy(call: &ExprMethodCall) -> Option<(&str, &'static str)> {
+    let (left, right, primitive, max) = explicit_unsigned_pair(&call.receiver, call.args.first()?)?;
+    let name = call.method.to_string();
+    let (operation, policy) = if let Some(operation) = name.strip_prefix("wrapping_") {
+        (operation, "wrapping")
+    } else if let Some(operation) = name.strip_prefix("saturating_") {
+        (operation, "saturating")
+    } else {
+        return None;
+    };
+    let result = match operation {
+        "add" => left.checked_add(right),
+        "sub" => left.checked_sub(right),
+        "mul" => left.checked_mul(right),
+        _ => return None,
+    };
+    (result.is_none_or(|value| value > max)).then_some((primitive, policy))
+}
+
+fn float_cast_target(ty: &Type) -> bool {
+    matches!(ty, Type::Path(path) if path.qself.is_none()
+        && path_matches(&path.path, &["f32", "f64", "std::primitive::f32", "std::primitive::f64",
+            "core::primitive::f32", "core::primitive::f64"]))
+}
+
+fn literal_integer_fraction(left: &Expr, right: &Expr) -> bool {
+    explicit_unsigned_pair(left, right)
+        .is_some_and(|(left, right, _, _)| right != 0 && left % right != 0)
+}
+
+fn explicit_nan(expression: &Expr) -> bool {
+    matches!(strip_parens(expression), Expr::Path(path) if path.qself.is_none()
+        && path_matches(&path.path, &[
+            "f32::NAN", "f64::NAN", "std::f32::NAN", "std::f64::NAN", "core::f32::NAN", "core::f64::NAN",
+            "std::primitive::f32::NAN", "std::primitive::f64::NAN", "core::primitive::f32::NAN", "core::primitive::f64::NAN",
+        ]))
+}
+
+fn reversed_literal_range(expression: &Expr) -> bool {
+    let Expr::Range(range) = strip_parens(expression) else {
+        return false;
+    };
+    let Some((start, end)) = range.start.as_deref().zip(range.end.as_deref()) else {
+        return false;
+    };
+    if let Some((left, right, _, _)) = explicit_unsigned_pair(start, end) {
+        return left > right;
+    }
+    matches!((unsigned_literal(start), unsigned_literal(end)),
+        (Some((left, "")), Some((right, ""))) if left > right && left <= i32::MAX as u128)
+}
+
+fn duration_unit(path: &Path, constructor: bool) -> Option<&'static str> {
+    let last = path.segments.last()?.ident.to_string();
+    let qualified = format!("std::time::Duration::{last}");
+    let core = format!("core::time::Duration::{last}");
+    if !path_matches(path, &[qualified.as_str(), core.as_str()]) {
+        return None;
+    }
+    match (constructor, last.as_str()) {
+        (true, "from_secs") | (false, "as_secs") => Some("seconds"),
+        (true, "from_millis") | (false, "as_millis") => Some("milliseconds"),
+        (true, "from_micros") | (false, "as_micros") => Some("microseconds"),
+        (true, "from_nanos") | (false, "as_nanos") => Some("nanoseconds"),
+        _ => None,
+    }
+}
+
+fn mismatched_duration_units(path: &Path, argument: &Expr) -> Option<(&'static str, &'static str)> {
+    let output = duration_unit(path, true)?;
+    let argument = match strip_parens(argument) {
+        Expr::Cast(cast) if matches!(cast.ty.as_ref(), Type::Path(ty)
+            if ty.qself.is_none() && ty.path.is_ident("u64")) => strip_parens(&cast.expr),
+        expression => expression,
+    };
+    let Expr::Call(call) = argument else {
+        return None;
+    };
+    let Expr::Path(accessor) = call.func.as_ref() else {
+        return None;
+    };
+    if accessor.qself.is_some() || call.args.len() != 1 {
+        return None;
+    }
+    let input = duration_unit(&accessor.path, false)?;
+    (input != output).then_some((input, output))
+}
+
+fn explicit_size_of(expression: &Expr) -> bool {
+    matches!(strip_parens(expression), Expr::Call(call) if call.args.is_empty()
+        && matches!(call.func.as_ref(), Expr::Path(function) if function.qself.is_none()
+            && path_matches(&function.path, &["std::mem::size_of", "core::mem::size_of"])))
+}
+
+fn unchecked_size_product(expression: &Expr) -> bool {
+    let Expr::Binary(product) = strip_parens(expression) else {
+        return false;
+    };
+    matches!(&product.op, BinOp::Mul(_))
+        && ((explicit_size_of(&product.left) && local_path_name(&product.right).is_some())
+            || (local_path_name(&product.left).is_some() && explicit_size_of(&product.right)))
 }
 
 fn scalar_inspection(call: &ExprMethodCall) -> bool {
@@ -2571,7 +2789,7 @@ fn is_borrowed_format_macro(expression: &Expr) -> bool {
     };
     matches!(
         strip_parens(&reference.expr),
-        Expr::Macro(mac) if mac.mac.path.segments.last().is_some_and(|segment| segment.ident == "format")
+        Expr::Macro(mac) if path_matches(&mac.mac.path, &["format", "std::format", "alloc::format"])
     )
 }
 
