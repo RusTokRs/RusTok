@@ -15,7 +15,7 @@ import Link from "@/shared/locale/shopper-navigation";
 import { storefrontGraphql } from "@/shared/lib/graphql.server";
 import { localizedPath } from "@/shared/seo/site";
 import { Button } from "@/shared/ui/base/button";
-import { fetchCatalogSearchOptions, fetchStorefrontProducts } from "../api/products";
+import { fetchShopCategoryOptions, fetchStorefrontProducts } from "../api/products";
 import type { StorefrontProductListResponse } from "../api/types";
 import { newestPublishedCatalogHref, newestPublishedCatalogSort } from "../catalog/pagination";
 import { buildShopCategoryCards, type ShopCategoryCard } from "../catalog/shop-categories";
@@ -46,8 +46,8 @@ interface ShopCatalogProps {
 }
 
 const loadShopCategories = cache((locale: string, tenantSlug: string | null) =>
-  fetchCatalogSearchOptions(storefrontGraphql, locale, tenantSlug)
-    .then((options) => buildShopCategoryCards(localizedPath(locale, "/products"), options.categoryOptions))
+  fetchShopCategoryOptions(storefrontGraphql, locale, tenantSlug)
+    .then((categories) => buildShopCategoryCards(localizedPath(locale, "/products"), categories))
     .catch(() => null),
 );
 const loadShopProducts = cache((locale: string, tenantSlug: string | null, fetchLimit: ShopNewProductCount) =>
@@ -76,13 +76,17 @@ function CategoryEntrances({ categories, t, retryHref }: {
     <nav aria-label={t("shopBrowseCategories")} className="space-y-3">
       <h2 className="text-lg font-semibold text-foreground">{t("shopBrowseCategories")}</h2>
       <ul className="grid grid-cols-1 list-none gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {categories.map(({ root, children }) => (
+        {categories.map(({ root, imageUrl, children }) => (
           <li key={root.id} className="min-w-0">
             <article className="h-full rounded-lg border border-border bg-card p-3 text-card-foreground transition-colors hover:border-primary/50 focus-within:border-primary">
               <h3>
                 <Link href={root.href} prefetch={false} className="flex min-h-11 items-center gap-3 rounded-md p-2 text-start text-sm font-semibold hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring">
-                  <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
-                    <Package size={20} aria-hidden="true" />
+                  <span className="inline-flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-md bg-muted text-muted-foreground">
+                    {imageUrl ? (
+                      // Media owns the delivery URL (tenant CDN or public proxy).
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={imageUrl} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />
+                    ) : <Package size={20} aria-hidden="true" />}
                   </span>
                   <span className="min-w-0 flex-1 break-words">{root.label}</span>
                   <ChevronRight size={16} className="shrink-0 text-muted-foreground rtl:rotate-180" aria-hidden="true" />

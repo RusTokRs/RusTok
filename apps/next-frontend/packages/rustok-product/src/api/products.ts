@@ -17,6 +17,7 @@ import {
 import type { storefrontGraphql } from "@/shared/lib/graphql";
 import type {
   ProductCatalogFacet,
+  ProductCatalogCategoryOption,
   ProductCatalogSearchOptions,
   StorefrontCatalogFilter,
   StorefrontProductDetail,
@@ -201,6 +202,14 @@ const STOREFRONT_CATALOG_SEARCH_OPTIONS_QUERY = `
   }
 `;
 
+const STOREFRONT_SHOP_CATEGORIES_QUERY = `
+  query StorefrontShopCategories($locale: String!) {
+    storefrontCatalogSearchOptions(locale: $locale, shopPreview: true) {
+      categoryOptions { value label name parentId imageUrl }
+    }
+  }
+`;
+
 /**
  * Bucket counts for typed EAV facets under the current storefront filter set.
  *
@@ -325,6 +334,28 @@ export async function fetchCatalogSearchOptions(
   const options = response.data?.storefrontCatalogSearchOptions;
   if (!options || !Array.isArray(options.categoryOptions) || !Array.isArray(options.attributeOptions))
     throw new Error("Catalog search options response is unavailable");
+  return options;
+}
+
+export async function fetchShopCategoryOptions(
+  graphql: ProductGraphqlExecutor,
+  locale: string,
+  tenantSlug: string | null,
+): Promise<ProductCatalogCategoryOption[]> {
+  const normLocale = locale.trim();
+  if (!normLocale) throw new Error("Shop categories require a locale");
+  const response = await graphql<{
+    storefrontCatalogSearchOptions: { categoryOptions: ProductCatalogCategoryOption[] };
+  }, { locale: string }>({
+    query: STOREFRONT_SHOP_CATEGORIES_QUERY,
+    variables: { locale: normLocale },
+    tenant: tenantSlug ?? undefined,
+  });
+  if (response.errors?.length) {
+    throw new Error(response.errors[0]?.message ?? "Shop categories query failed");
+  }
+  const options = response.data?.storefrontCatalogSearchOptions?.categoryOptions;
+  if (!Array.isArray(options)) throw new Error("Shop categories are unavailable");
   return options;
 }
 

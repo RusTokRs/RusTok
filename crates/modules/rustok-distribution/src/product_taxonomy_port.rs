@@ -212,6 +212,7 @@ impl ProductTaxonomyPort for TaxonomyProductTaxonomyPortAdapter {
                 description: c.description,
                 position: c.position,
                 available_locales: c.available_locales,
+                image_media_id: c.image_media_id.map(Into::into),
             })
             .collect())
     }

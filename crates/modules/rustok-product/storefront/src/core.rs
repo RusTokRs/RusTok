@@ -444,6 +444,7 @@ pub(crate) struct ShopCategoryLink {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct ShopCategoryCard {
     pub root: ShopCategoryLink,
+    pub image_url: Option<String>,
     pub children: Vec<ShopCategoryLink>,
 }
 
@@ -478,7 +479,7 @@ pub(crate) fn build_shop_category_cards(
         let short_name = category.name.trim();
         let label = if short_name.is_empty() { category.label.trim() } else { short_name };
         if !label.is_empty() {
-            rows.push((id, parent, label));
+            rows.push((id, parent, label, category.image_url.as_deref()));
         }
     }
 
@@ -488,14 +489,18 @@ pub(crate) fn build_shop_category_cards(
     };
     let mut roots = HashMap::new();
     let mut cards = Vec::new();
-    for &(id, _, label) in rows.iter()
-        .filter(|(id, parent, _)| parent.is_none() && !duplicate.contains(id))
+    for &(id, _, label, image_url) in rows.iter()
+        .filter(|(id, parent, _, _)| parent.is_none() && !duplicate.contains(id))
         .take(ROOT_LIMIT)
     {
         roots.insert(id, cards.len());
-        cards.push(ShopCategoryCard { root: link(id, label), children: Vec::new() });
+        cards.push(ShopCategoryCard {
+            root: link(id, label),
+            image_url: image_url.map(str::to_owned),
+            children: Vec::new(),
+        });
     }
-    for (id, parent, label) in rows {
+    for (id, parent, label, _) in rows {
         if duplicate.contains(&id) {
             continue;
         }
@@ -1302,6 +1307,7 @@ mod tests {
             ..Default::default()
         };
         let admitted = ProductCatalogCategoryOption {
+            image_url: None,
             value: primary.to_string(),
             label: "Одежда › Обувь".into(),
             name: "Обувь".into(),
@@ -1314,7 +1320,7 @@ mod tests {
             &route,
             primary,
             &[
-                ProductCatalogCategoryOption { value: filtered.to_string(), label: "Текущий фильтр".into(), name: "Фильтр".into(), parent_id: None },
+                ProductCatalogCategoryOption { image_url: None, value: filtered.to_string(), label: "Текущий фильтр".into(), name: "Фильтр".into(), parent_id: None },
                 admitted,
             ],
         );
@@ -1333,6 +1339,7 @@ mod tests {
     fn shop_category_cards_keep_owner_order_and_only_admitted_direct_children() {
         let id = uuid::Uuid::from_u128;
         let row = |own, parent: Option<u128>, name: &str| ProductCatalogCategoryOption {
+            image_url: None,
             value: id(own).to_string(),
             label: format!("Filter path {own}"),
             name: name.to_string(),
@@ -1373,6 +1380,7 @@ mod tests {
     fn category_navigation_uses_verified_direct_links_without_kept_filters() {
         let id = uuid::Uuid::from_u128;
         let row = |own, parent: Option<u128>, name: &str| ProductCatalogCategoryOption {
+            image_url: None,
             value: id(own).to_string(),
             parent_id: parent.map(|parent| id(parent).to_string()),
             name: name.into(),

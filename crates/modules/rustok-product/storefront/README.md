@@ -217,7 +217,12 @@ published products, reusing the catalog's product grid. Category cards show
 the root and at most three direct subcategory links in directory order, using
 the same data for the built-in and Page Builder Shop landings. Every link
 opens the normal catalog with `category_id`, so descendants follow the same
-Product rules. The category card icon is decorative, not category media. The preview does not fetch a selected
+Product rules. A root card uses its exact Taxonomy image reference only if
+Media is admitted for the active tenant and channel and returns a public delivery
+URL. Missing or unavailable images retain the decorative icon. The optional
+Shop read resolves at most eight roots and never exposes internal reference
+fields or performs image reads for ordinary catalog filters. Category image
+authoring is not yet exposed by the admin clients. The preview does not fetch a selected
 detail, quotes, or facets. A published dedicated New arrivals slot can show up
 to 4, 8, or 12 cards. Variants staged for the same landing share one bounded
 catalog request; the native and legacy combined previews still show up to eight.

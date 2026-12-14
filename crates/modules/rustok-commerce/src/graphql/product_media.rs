@@ -1,9 +1,12 @@
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use async_graphql::{ComplexObject, Context};
 use rustok_api::{PortActor, PortContext, RequestContext, TenantContext};
 use rustok_core::ModuleRuntimeExtensions;
-use rustok_product::media_presentation::{MediaPublicImageProvider, resolve_product_image_url};
+use rustok_product::{
+    media_presentation::{MediaPublicImageProvider, resolve_product_image_url, resolve_shop_category_image_urls},
+    services::StorefrontCategoryOption,
+};
 use uuid::Uuid;
 
 use super::{GqlProductImage, GqlProductListImage};
@@ -38,4 +41,30 @@ async fn resolve_url(ctx: &Context<'_>, media_id: Uuid, owner_url: &str) -> Opti
     ).with_deadline(Duration::from_secs(2));
     context.channel = request.and_then(|request| request.channel_slug.clone());
     resolve_product_image_url(media, context, media_id, owner_url).await
+}
+
+pub(super) async fn shop_category_images(
+    ctx: &Context<'_>,
+    context: PortContext,
+    categories: &[StorefrontCategoryOption],
+) -> HashMap<String, String> {
+    let read = async {
+        let request = ctx.data_opt::<RequestContext>()?;
+        if Uuid::parse_str(&context.tenant_id).ok() != Some(request.tenant_id) {
+            return None;
+        }
+        let db = ctx.data_opt::<sea_orm::DatabaseConnection>()?;
+        let extensions = ctx.data_opt::<Arc<ModuleRuntimeExtensions>>()?;
+        let media = extensions.get::<MediaPublicImageProvider>()?;
+        rustok_api::graphql::require_module_enabled(ctx, "media").await.ok()?;
+        for slug in ["product", "media"] {
+            if !crate::storefront_channel::is_module_enabled_for_request_channel(db, request, slug)
+                .await.ok()? {
+                return None;
+            }
+        }
+        Some(resolve_shop_category_image_urls(media, context, categories).await)
+    };
+    tokio::time::timeout(Duration::from_secs(2), read).await
+        .ok().flatten().unwrap_or_default()
 }

@@ -519,6 +519,7 @@ fn compose_taxonomy_category_list_records(
                 path: navigation.path.clone(),
                 kind: row.kind,
                 name: owner.name,
+                image_media_id: owner.image_media_id,
             }
             .try_into()
         })
@@ -887,6 +888,7 @@ mod tests {
             description: None,
             position: 0,
             available_locales: vec!["en".to_string()],
+            image_media_id: None,
         }
     }
 

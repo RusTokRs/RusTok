@@ -1316,8 +1316,13 @@ pub fn ShopCatalogCategories(locale: String, catalog_href: String) -> impl IntoV
                                             <Card class="h-full gap-0! rounded-lg p-3! shadow-none transition-colors hover:border-primary/50 focus-within:border-primary">
                                                 <h3>
                                                     <a href=card.root.href class="flex min-h-11 items-center gap-3 rounded-md p-2 text-start text-sm font-semibold hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring">
-                                                        <span class="inline-flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
-                                                            <Icon name=IconName::Package size=20 />
+                                                        <span class="inline-flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-md bg-muted text-muted-foreground">
+                                                            {match card.image_url {
+                                                                Some(url) => view! {
+                                                                    <img src=url alt="" loading="lazy" decoding="async" class="h-full w-full object-cover" />
+                                                                }.into_any(),
+                                                                None => view! { <Icon name=IconName::Package size=20 /> }.into_any(),
+                                                            }}
                                                         </span>
                                                         <span class="min-w-0 flex-1 break-words">{card.root.label}</span>
                                                         <Icon name=IconName::ChevronRight class="text-muted-foreground rtl:rotate-180" />

@@ -75,7 +75,9 @@ language takes precedence over built-in merchandising. Without an assignment,
 the Shop landing uses Product's public catalog to show up to eight top-level
 category cards and eight recently published products. Each category card links
 to its root and up to three immediate subcategories from the same admitted
-directory, without an extra catalog read. These links open the existing
+directory, without an extra catalog read. The Shop-only read can resolve
+Taxonomy's assigned image via the Media public-image provider for each shown
+root. Missing or denied images leave the existing category icon. These links open the existing
 category-filtered catalog, whose results include descendants; product links
 keep their existing detail routes. A nonempty New arrivals preview adds a
 direct link to the full catalog, newest publication first. The catalog action

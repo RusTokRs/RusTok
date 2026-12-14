@@ -53,6 +53,7 @@ pub struct ProductTaxonomyCategorySnapshot {
     pub description: Option<String>,
     pub position: i32,
     pub available_locales: Vec<String>,
+    pub image_media_id: Option<Uuid>,
 }
 
 /// Either an open database transaction or a connection pool handle.

@@ -535,6 +535,7 @@ impl ProductTaxonomyPort for FacetTaxonomyPort {
                 description: None,
                 position: 0,
                 available_locales: vec!["en-US".to_owned()],
+                image_media_id: None,
             })
             .collect())
     }

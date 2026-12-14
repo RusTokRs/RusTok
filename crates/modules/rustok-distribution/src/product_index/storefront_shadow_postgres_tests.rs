@@ -721,6 +721,7 @@ WHERE id = '{PRODUCT_A}';
                     description: None,
                     position: 0,
                     available_locales: vec!["en".to_owned()],
+                    image_media_id: None,
                 }
             })
             .collect())

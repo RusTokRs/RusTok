@@ -828,6 +828,7 @@ mod tests {
             description: None,
             position: 0,
             available_locales: vec!["en".to_string()],
+            image_media_id: None,
         }
     }
 

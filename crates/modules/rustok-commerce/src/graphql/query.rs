@@ -2349,10 +2349,12 @@ impl CommerceQuery {
             .map(|items| items.into_iter().map(Into::into).collect())
     }
 
+    /// Catalog filters; `shopPreview` requests bounded category imagery instead of attribute options.
     async fn storefront_catalog_search_options(
         &self,
         ctx: &Context<'_>,
         locale: String,
+        shop_preview: Option<bool>,
     ) -> Result<GqlProductCatalogSearchOptions> {
         require_module_enabled(ctx, PRODUCT_MODULE_SLUG).await?;
         super::require_storefront_channel_enabled(ctx).await?;
@@ -2389,34 +2391,45 @@ impl CommerceQuery {
                     "storefront_catalog_search_options",
                 ))
             })?;
-        let category_options = rustok_product::services::storefront_category_options(categories)
-            .into_iter()
+        let categories = rustok_product::services::storefront_category_options(categories);
+        let mut images = if shop_preview == Some(true) {
+            crate::graphql::product_media::shop_category_images(ctx, port_context.clone(), &categories).await
+        } else {
+            Default::default()
+        };
+        let category_options = categories.into_iter()
             .map(|category| GqlProductCatalogSearchOption {
+                image_url: images.remove(&category.value),
                 value: category.value,
                 label: category.label,
                 name: Some(category.name),
                 parent_id: category.parent_id,
             })
             .collect();
-        let attribute_options = schema_read_port
-            .list_attributes(port_context.clone())
-            .await
-            .map_err(|error| {
-                FieldError::from(crate::graphql::product_catalog::product_catalog_port_error(
-                    &port_context,
-                    error,
-                    "storefront_catalog_search_options",
-                ))
-            })?
-            .into_iter()
-            .filter_map(|attribute| attribute.into_search_filter_option())
-            .map(|(value, label)| GqlProductCatalogSearchOption {
-                value,
-                label,
-                name: None,
-                parent_id: None,
-            })
-            .collect();
+        let attribute_options = if shop_preview == Some(true) {
+            Vec::new()
+        } else {
+            schema_read_port
+                .list_attributes(port_context.clone())
+                .await
+                .map_err(|error| {
+                    FieldError::from(crate::graphql::product_catalog::product_catalog_port_error(
+                        &port_context,
+                        error,
+                        "storefront_catalog_search_options",
+                    ))
+                })?
+                .into_iter()
+                .filter_map(|attribute| attribute.into_search_filter_option())
+                .map(|(value, label)| GqlProductCatalogSearchOption {
+                    value,
+                    label,
+                    name: None,
+                    parent_id: None,
+                    image_url: None,
+                })
+                .collect()
+        };
 
         Ok(GqlProductCatalogSearchOptions {
             category_options,

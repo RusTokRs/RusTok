@@ -22,6 +22,7 @@ export interface ShopCategoryLink {
 
 export interface ShopCategoryCard {
   root: ShopCategoryLink;
+  imageUrl: string | null;
   children: ShopCategoryLink[];
 }
 
@@ -40,7 +41,7 @@ export function buildShopCategoryCards(
   catalogHref: string,
   options: ProductCatalogCategoryOption[],
 ): ShopCategoryCard[] {
-  const rows = new Map<string, { label: string; parent: string | null } | null>();
+  const rows = new Map<string, { label: string; parent: string | null; imageUrl: string | null } | null>();
   for (const option of options) {
     const id = categoryId(option?.value);
     if (!id) continue;
@@ -51,7 +52,8 @@ export function buildShopCategoryCards(
       rows.set(id, null);
       continue;
     }
-    rows.set(id, { label, parent });
+    const imageUrl = typeof option.imageUrl === "string" ? option.imageUrl.trim() || null : null;
+    rows.set(id, { label, parent, imageUrl });
   }
 
   const link = (id: string, label: string): ShopCategoryLink => ({
@@ -60,7 +62,7 @@ export function buildShopCategoryCards(
   const roots = new Map<string, ShopCategoryCard>();
   for (const [id, row] of rows) {
     if (!row || row.parent !== null) continue;
-    roots.set(id, { root: link(id, row.label), children: [] });
+    roots.set(id, { root: link(id, row.label), imageUrl: row.imageUrl, children: [] });
     if (roots.size === ROOT_LIMIT) break;
   }
   for (const [id, row] of rows) {

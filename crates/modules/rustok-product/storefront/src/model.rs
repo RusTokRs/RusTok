@@ -15,6 +15,8 @@ pub struct ProductCatalogCategoryOption {
     pub label: String,
     pub name: String,
     pub parent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_url: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]

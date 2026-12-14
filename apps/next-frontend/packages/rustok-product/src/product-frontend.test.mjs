@@ -13,6 +13,7 @@ import assert from "node:assert/strict";
 import { loadTypeScriptCore } from "../../../../../scripts/verify/ts-core-fixture.mjs";
 import {
   fetchCatalogSearchOptions,
+  fetchShopCategoryOptions,
   fetchStorefrontCatalogFacets,
   fetchStorefrontProducts,
   fetchStorefrontProduct,
@@ -92,6 +93,25 @@ test("shop category cards link the admitted roots and bounded direct children in
   assert.deepEqual(cards[0].children.map(({ label }) => label), ["Подкатегория", "Filter path 12", "Ещё"]);
   assert.equal(cards[0].children[0].href, `/ru/products?category_id=${id(11)}`);
   assert.ok(cards.slice(1).every(({ children }) => children.length === 0));
+});
+
+test("Shop category images use the separate category-only operation and the current storefront tenant", async () => {
+  const option = {
+    value: "99999999-0000-0000-0000-000000000001",
+    name: "Cameras",
+    label: "Cameras",
+    parentId: null,
+    imageUrl: "https://cdn.example/categories/cameras.webp",
+  };
+  const result = await fetchShopCategoryOptions(async ({ query, variables, tenant }) => {
+    assert.match(query, /shopPreview: true/);
+    assert.match(query, /categoryOptions \{ value label name parentId imageUrl \}/);
+    assert.doesNotMatch(query, /attributeOptions|imageMediaId/);
+    assert.deepEqual(variables, { locale: "en" });
+    assert.equal(tenant, "demo");
+    return { data: { storefrontCatalogSearchOptions: { categoryOptions: [option] } } };
+  }, "en", "demo");
+  assert.deepEqual(result, [option]);
 });
 
 test("the Shop new arrivals catalog link keeps exact publication sorting without carrying filters", () => {
