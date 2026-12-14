@@ -1,12 +1,12 @@
 import { readFileSync } from 'node:fs';
 
 const providerRegistrySchemaUrl = new URL(
-  '../../../crates/libs/rustok-fba/contracts/provider-registry-v1.schema.json',
+  '../../../crates/libs/rustok-fba/contracts/provider-registry.schema.json',
   import.meta.url,
 );
 
 export const FBA_PROVIDER_REGISTRY_SCHEMA_PATH =
-  'crates/libs/rustok-fba/contracts/provider-registry-v1.schema.json';
+  'crates/libs/rustok-fba/contracts/provider-registry.schema.json';
 
 export class FbaRegistryValidationError extends Error {
   constructor(message) {
@@ -39,6 +39,12 @@ function matchesType(value, type) {
 }
 
 function validateSchema(value, rule, schema, location, violations) {
+  if (rule === false) {
+    violations.push(`${location}: property is not allowed`);
+    return;
+  }
+  if (rule === true) return;
+
   if (rule.$ref) {
     const referencedRule = resolveReference(schema, rule.$ref);
     if (!referencedRule) {
@@ -98,7 +104,7 @@ function validateSchema(value, rule, schema, location, violations) {
 export function validateProviderRegistryBaseline({
   registry,
   expectedModule,
-  expectedContractVersion,
+  expectedContractId,
   allowedStatuses,
 }) {
   const schema = readProviderRegistrySchema();
@@ -108,9 +114,9 @@ export function validateProviderRegistryBaseline({
   if (registry?.module !== expectedModule) {
     violations.push(`$.module: expected ${expectedModule}, received ${display(registry?.module)}`);
   }
-  if (registry?.contract_version !== expectedContractVersion) {
+  if (registry?.contract_id !== expectedContractId) {
     violations.push(
-      `$.contract_version: expected ${expectedContractVersion}, received ${display(registry?.contract_version)}`,
+      `$.contract_id: expected ${expectedContractId}, received ${display(registry?.contract_id)}`,
     );
   }
   if (!allowedStatuses.includes(registry?.status)) {

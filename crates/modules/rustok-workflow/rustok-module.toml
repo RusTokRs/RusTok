@@ -36,7 +36,7 @@ nav_label = "Templates"
 
 [fba.provider]
 registry = "contracts/workflow-fba-registry.json"
-contract_version = "workflow.read_projection.v1"
+contract_id = "workflow.read_projection"
 context = "rustok_api::ports::PortContext"
 error = "rustok_api::ports::PortError"
 profiles = ["workflow_admin_read_projection"]

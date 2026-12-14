@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://rustok.dev/contracts/fba/provider-registry-v1.schema.json",
-  "title": "RusToK FBA provider registry v1 baseline",
+  "$id": "https://rustok.dev/contracts/fba/provider-registry.schema.json",
+  "title": "RusToK FBA provider registry baseline",
   "description": "Shared structural requirements for provider registries. Owner-specific semantics remain in module verifiers.",
   "type": "object",
   "required": [
@@ -9,7 +9,7 @@
     "module",
     "role",
     "status",
-    "contract_version",
+    "contract_id",
     "ports",
     "consumers",
     "evidence",
@@ -22,7 +22,8 @@
     "status": {
       "enum": ["not_started", "in_progress", "boundary_ready", "transport_verified"]
     },
-    "contract_version": { "$ref": "#/$defs/non_empty_string" },
+    "contract_id": { "$ref": "#/$defs/non_empty_string" },
+    "contract_version": false,
     "ports": {
       "type": "array",
       "minItems": 1,

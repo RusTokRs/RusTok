@@ -25,7 +25,8 @@ const contract = json(contractPath);
 assert(contract.generated_from === registryPath, 'runtime contract generated_from drift');
 assert(contract.runner === 'scripts/verify/verify-search-fba-runtime-contract.mjs', 'runtime contract runner drift');
 assert(contract.status === 'executable_no_compile', 'runtime contract status drift');
-assert(contract.contract_version === registry.contract_version, 'runtime contract version drift');
+assert([registry, contract].every((entry) =>
+  entry.contract_id === 'search.query' && !Object.hasOwn(entry, 'contract_version')), 'runtime contract identity drift');
 assert(registry.evidence.runtime_contract_smoke === contractPath, 'registry runtime contract evidence path drift');
 assert(registry.evidence.runtime_contract_smoke_runner === contract.runner, 'registry runtime contract runner drift');
 assert(registry.contract_tests.runtime_contract_smoke?.runner === contract.runner, 'registry contract_tests runtime runner drift');

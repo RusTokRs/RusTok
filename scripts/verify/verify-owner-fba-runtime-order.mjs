@@ -3,6 +3,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const ownerFbaModules = ['comments', 'rbac', 'workflow', 'region', 'media', 'outbox'];
+const currentContractIds = {
+  rbac: 'rbac.permission_decision',
+  workflow: 'workflow.read_projection',
+};
 const defaultRoot = process.env.OWNER_FBA_ROOT || process.cwd();
 
 export class OwnerFbaRuntimeOrderError extends Error {
@@ -76,7 +80,16 @@ export function verifyOwnerFbaRuntimeOrder({ root = defaultRoot, modules = owner
 
     if (!['in_progress', 'boundary_ready'].includes(registry.status)) fail(`${module} must remain boundary_ready before live execution`);
     if (smoke.status !== 'executable_no_compile') fail(`${module} smoke status drift`);
-    if (smoke.generated_from !== registryPath || smoke.contract_version !== registry.contract_version) fail(`${module} smoke identity drift`);
+    if (smoke.generated_from !== registryPath) fail(`${module} smoke identity drift`);
+    if (Object.hasOwn(currentContractIds, module)) {
+      const currentId = currentContractIds[module];
+      if ([registry, smoke].some((entry) =>
+        entry.contract_id !== currentId || Object.hasOwn(entry, 'contract_version'))) {
+        fail(`${module} smoke must use only the current contract identity`);
+      }
+    } else if (smoke.contract_version !== registry.contract_version) {
+      fail(`${module} smoke identity drift`);
+    }
     if (smoke.runner !== 'scripts/verify/verify-owner-fba-runtime-order.mjs') fail(`${module} smoke runner drift`);
     if (registry.evidence?.runtime_order_smoke !== smokePath) fail(`${module} registry smoke path drift`);
     if (registry.evidence?.runtime_order_smoke_runner !== smoke.runner) fail(`${module} registry smoke runner drift`);

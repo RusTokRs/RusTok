@@ -1,4 +1,4 @@
-//! Consumer contract for the RBAC owner’s v1 permission decisions.
+//! Consumer contracts for the RBAC owner’s platform and native permission decisions.
 
 #[cfg(feature = "embedded")]
 pub mod embedded;

@@ -3,7 +3,7 @@
   "generated_from": "crates/modules/rustok-search/contracts/search-fba-registry.json",
   "runner": "scripts/verify/verify-search-fba-runtime-contract.mjs",
   "status": "executable_no_compile",
-  "contract_version": "search.query.v1",
+  "contract_id": "search.query",
   "provider": "PgSearchEngine",
   "source_markers": {
     "provider_source": "crates/modules/rustok-search/src/ports.rs",

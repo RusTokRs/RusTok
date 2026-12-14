@@ -172,7 +172,7 @@ check. ID-only suggestion candidates are excluded for this profile.
 
 ## FBA provider boundary
 
-- `SearchQueryPort` and `SearchSuggestionPort` define `search.query.v1`.
+- `SearchQueryPort` and `SearchSuggestionPort` define `search.query`.
 - The in-process provider is `PgSearchEngine`; provider calls use shared read
   deadline semantics, locale fallback, and `PortError` mapping.
 - Provider registry:

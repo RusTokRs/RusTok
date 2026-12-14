@@ -176,9 +176,9 @@ has not taken the higher UUID, in both former orders. Compilation is pending.
 - Active contract-test profile: `in_process` only. Remote adapters and remote
   profile switching are deferred under the embedded-first platform plan.
 - The compatible provider-registry baseline is validated through
-  `crates/libs/rustok-fba/contracts/provider-registry-v1.schema.json` before
+  `crates/libs/rustok-fba/contracts/provider-registry.schema.json` before
   RBAC-specific semantic checks run.
-- FBA provider contract: `RbacPermissionDecisionPort` / `rbac.permission_decision.v1` in `crates/modules/rustok-rbac/contracts/rbac-fba-registry.json`.
+- FBA provider contract: `RbacPermissionDecisionPort` / `rbac.permission_decision` in `crates/modules/rustok-rbac/contracts/rbac-fba-registry.json`.
 - Static and runtime evidence: `crates/modules/rustok-rbac/contracts/evidence/rbac-contract-test-static-matrix.json` and `crates/modules/rustok-rbac/contracts/evidence/rbac-provider-runtime-order-smoke.json`.
 - Evidence: `scripts/verify/verify-rbac-admin-boundary.mjs` locks the admin boundary guardrail.
 
@@ -407,7 +407,7 @@ close the component.
 
 - FFA: `in_progress`
 - FBA: `boundary_ready`
-- Provider: `RbacPermissionDecisionPort` / `rbac.permission_decision.v1`
+- Provider: `RbacPermissionDecisionPort` / `rbac.permission_decision`
 - Promotion is blocked on composed-host, degraded-path, native operator, and same-SHA
   runtime evidence.
 
