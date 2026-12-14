@@ -13,6 +13,7 @@ use super::{
     ModuleStaticDistributionRecoveryRequest, ModuleStaticDistributionRolloutAuthorizer,
     ModuleStaticDistributionRolloutError, ModuleStaticDistributionRolloutRequest,
     ModuleStaticNativeDrainClaimCommand, ModuleStaticNativeDrainWorkItem,
+    ModuleStaticNativeLaunchClaimCommand, ModuleStaticNativeLaunchWorkItem,
     ModuleStaticNativePredecessorDrainCommand, ModuleStaticNativePredecessorDrainReceipt,
     SeaOrmModuleStaticDistributionRolloutService,
 };
@@ -22,6 +23,18 @@ use super::{
 /// desired rollouts, choose topology, or request recovery through this port.
 #[async_trait]
 pub trait ModuleStaticDistributionAgentPort: Send + Sync {
+    /// Only an authenticated native execution principal may retrieve a
+    /// successor launch; this never issues the worker or traffic assignment.
+    async fn claim_native_launch(
+        &self,
+        _command: ModuleStaticNativeLaunchClaimCommand,
+    ) -> Result<Option<ModuleStaticNativeLaunchWorkItem>, ModuleStaticDistributionRolloutError>
+    {
+        Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+            "native successor dispatch is not configured".into(),
+        ))
+    }
+
     /// Only the drain-supervisor transport may dispatch an authorized stop.
     async fn claim_native_drain(
         &self,
@@ -145,6 +158,14 @@ impl SeaOrmModuleStaticDistributionAgentService {
 
 #[async_trait]
 impl ModuleStaticDistributionAgentPort for SeaOrmModuleStaticDistributionAgentService {
+    async fn claim_native_launch(
+        &self,
+        command: ModuleStaticNativeLaunchClaimCommand,
+    ) -> Result<Option<ModuleStaticNativeLaunchWorkItem>, ModuleStaticDistributionRolloutError>
+    {
+        self.inner.claim_authenticated_native_launch(command).await
+    }
+
     async fn claim_native_drain(
         &self,
         command: ModuleStaticNativeDrainClaimCommand,

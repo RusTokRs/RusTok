@@ -95,3 +95,6 @@ claim, renew or report assignments. Only this scope can call
 `ClaimPredecessorDrain` and `RecordPredecessorDrain`; the transport derives
 node and actor from mTLS. The claim returns either no work or the owner's
 existing bounded stop dispatch; it cannot authorize maintenance.
+`ClaimSuccessorLaunch` is separately executable-scope only. Its node and
+actor come from the native execution certificate, and it consumes an
+independently recorded launch decision rather than an agent assertion.

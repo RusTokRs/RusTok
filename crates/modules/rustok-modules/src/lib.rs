@@ -493,6 +493,8 @@ pub use distribution_rollout::{
     ModuleStaticDistributionTopologyResolver, ModuleStaticDistributionTopologySnapshot,
     ModuleStaticDistributionTransitionKind, ModuleStaticNativeDrainAuthorizationCommand,
     ModuleStaticNativeDrainClaimCommand, ModuleStaticNativeDrainPlan, ModuleStaticNativeDrainWorkItem,
+    ModuleStaticNativeLaunchAuthorizationCommand, ModuleStaticNativeLaunchClaimCommand,
+    ModuleStaticNativeLaunchPlan, ModuleStaticNativeLaunchWorkItem,
     ModuleStaticNativePredecessorDrainCommand,
     ModuleStaticNativePredecessorDrainReceipt, ObservedStaticDistributionRollout,
     SeaOrmModuleStaticDistributionAgentService, SeaOrmModuleStaticDistributionRolloutService,

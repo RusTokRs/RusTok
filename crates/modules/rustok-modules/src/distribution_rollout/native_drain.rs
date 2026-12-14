@@ -217,7 +217,7 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
     }
 }
 
-async fn native_drain_transaction(
+pub(super) async fn native_drain_transaction(
     db: &DatabaseConnection,
 ) -> Result<DatabaseTransaction, ModuleStaticDistributionRolloutError> {
     let tx = crate::backend::begin_fenced_transaction(db)
@@ -229,12 +229,12 @@ async fn native_drain_transaction(
     Ok(tx)
 }
 
-struct NativeDrainHeads {
+pub(super) struct NativeDrainHeads {
     security_epoch: u64,
     state: ModuleDesiredObservedState,
 }
 
-async fn lock_native_drain_heads(
+pub(super) async fn lock_native_drain_heads(
     tx: &DatabaseTransaction,
 ) -> Result<NativeDrainHeads, ModuleStaticDistributionRolloutError> {
     let security_epoch = crate::SeaOrmSecurityEpochStore::load_registry_for_commit(tx)
@@ -250,7 +250,7 @@ async fn lock_native_drain_heads(
     })
 }
 
-async fn load_native_drain_plan(
+pub(super) async fn load_native_drain_plan(
     tx: &DatabaseTransaction,
     heads: &NativeDrainHeads,
     rollout_id: Uuid,
@@ -322,7 +322,7 @@ async fn load_native_drain_plan(
     })
 }
 
-fn native_drain_assignments<'a>(
+pub(super) fn native_drain_assignments<'a>(
     candidate: &'a ModuleStaticDistributionRollout,
     predecessor: &'a ModuleStaticDistributionRollout,
     node: &str,
@@ -559,6 +559,54 @@ async fn persist_authorization(
     } else {
         Err(ModuleStaticDistributionRolloutError::IdempotencyConflict)
     }
+}
+
+/// Returns the actual matching clean-exit record, not a caller assertion.
+pub(super) async fn load_launch_predecessor_receipt(
+    tx: &DatabaseTransaction,
+    plan: &ModuleStaticNativeDrainPlan,
+    node_id: &str,
+) -> Result<ModuleStaticNativePredecessorDrainReceipt, ModuleStaticDistributionRolloutError> {
+    let dispatch = load_authorization(tx, plan.candidate.rollout_id)
+        .await?
+        .filter(|authorization| authorization.plan_digest == plan.plan_digest)
+        .and_then(|authorization| authorization.dispatch)
+        .ok_or(ModuleStaticDistributionRolloutError::StaleRollout)?;
+    let (next, old) = native_drain_assignments(&plan.candidate, &plan.predecessor, node_id)?;
+    let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
+    let row = tx.query_one_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!("SELECT request_digest FROM module_static_native_predecessor_drains
+            WHERE rollout_id = {} AND predecessor_rollout_id = {} AND node_id = {} AND role = 'monolith'
+                AND candidate_observation_revision = {} AND predecessor_observation_revision = {}
+                AND candidate_artifact_digest = {} AND predecessor_artifact_digest = {}
+                AND idempotency_key = {} AND actor_id = {}",
+            backend.placeholder(1), backend.placeholder(2), backend.placeholder(3),
+            backend.placeholder(4), backend.placeholder(5), backend.placeholder(6),
+            backend.placeholder(7), backend.placeholder(8), backend.placeholder(9)),
+        vec![
+            backend.uuid_value(plan.candidate.rollout_id),
+            backend.uuid_value(plan.predecessor.rollout_id),
+            node_id.to_owned().into(),
+            revision_value(next.observation_revision)?,
+            revision_value(old.observation_revision)?,
+            next.candidate_artifact_digest.clone().into(),
+            old.candidate_artifact_digest.clone().into(),
+            backend.uuid_value(dispatch.key),
+            backend.uuid_value(dispatch.actor_id),
+        ],
+    )).await.map_err(store_error)?.ok_or(ModuleStaticDistributionRolloutError::InvalidTransition)?;
+    let evidence_digest: String = row.try_get("", "request_digest").map_err(store_error)?;
+    if !valid_digest(&evidence_digest) {
+        return Err(ModuleStaticDistributionRolloutError::ObservationIdentityMismatch);
+    }
+    Ok(ModuleStaticNativePredecessorDrainReceipt {
+        rollout_id: plan.candidate.rollout_id,
+        predecessor_rollout_id: plan.predecessor.rollout_id,
+        node_id: node_id.to_owned(),
+        idempotency_key: dispatch.key,
+        evidence_digest,
+    })
 }
 
 fn validate_command(

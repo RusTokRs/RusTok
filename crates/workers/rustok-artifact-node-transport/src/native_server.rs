@@ -6,7 +6,7 @@ use rustok_modules::{
     ModuleStaticDistributionAssignmentClaimCommand,
     ModuleStaticDistributionAssignmentHeartbeatCommand, ModuleStaticDistributionAssignmentReport,
     ModuleStaticDistributionRolloutError, ModuleStaticNativeDrainClaimCommand,
-    ModuleStaticNativePredecessorDrainCommand,
+    ModuleStaticNativeLaunchClaimCommand, ModuleStaticNativePredecessorDrainCommand,
 };
 use rustok_worker_transport::{WorkerAdmission, peer_certificate_fingerprint};
 use tonic::{Request, Response, Status};
@@ -17,10 +17,11 @@ use crate::proto::native_distribution_agent_service_server::{
 };
 use crate::proto::{
     ClaimAssignmentRequest, ClaimAssignmentResponse, ClaimPredecessorDrainRequest,
-    ClaimPredecessorDrainResponse, HeartbeatAssignmentRequest, HeartbeatAssignmentResponse,
-    NoAssignment, RecordPredecessorDrainRequest, RecordPredecessorDrainResponse,
-    ReportAssignmentRequest, ReportAssignmentResponse, claim_assignment_response,
-    claim_predecessor_drain_response,
+    ClaimPredecessorDrainResponse, ClaimSuccessorLaunchRequest, ClaimSuccessorLaunchResponse,
+    HeartbeatAssignmentRequest, HeartbeatAssignmentResponse, NoAssignment,
+    RecordPredecessorDrainRequest, RecordPredecessorDrainResponse, ReportAssignmentRequest,
+    ReportAssignmentResponse, claim_assignment_response, claim_predecessor_drain_response,
+    claim_successor_launch_response,
 };
 use crate::{
     ARTIFACT_NODE_AGENT_MAX_MESSAGE_SIZE, ModuleArtifactNodeAgentAuthenticator,
@@ -273,6 +274,49 @@ where
             })?,
         }))
     }
+    async fn claim_successor_launch(
+        &self,
+        request: Request<ClaimSuccessorLaunchRequest>,
+    ) -> Result<Response<ClaimSuccessorLaunchResponse>, Status> {
+        let principal = self.authenticate(&request)?;
+        let request = request.into_inner();
+        validate_protocol_revision(request.protocol_revision)?;
+        if !principal.can_execute || principal.can_drain {
+            return Err(Status::permission_denied(
+                "successor launch requires the native execution identity",
+            ));
+        }
+        let parse = |raw: &str| {
+            Uuid::parse_str(raw).map_err(|_| {
+                Status::invalid_argument("native launch command identifier is invalid")
+            })
+        };
+        let command = ModuleStaticNativeLaunchClaimCommand {
+            rollout_id: parse(&request.rollout_id)?,
+            signed_evidence_digest: request.signed_evidence_digest,
+            dispatch_key: parse(&request.dispatch_key)?,
+            node_id: principal.node_id,
+            actor_id: principal.actor_id,
+        };
+        let _permit = self.admission.acquire().await?;
+        let work = self
+            .port
+            .claim_native_launch(command)
+            .await
+            .map_err(native_owner_status)?;
+        let result = match work {
+            Some(work) => claim_successor_launch_response::Result::WorkItemJson(
+                serde_json::to_vec(&work)
+                    .map_err(|_| Status::internal("could not encode native launch work"))?,
+            ),
+            None => claim_successor_launch_response::Result::NoAssignment(NoAssignment {}),
+        };
+        Ok(Response::new(ClaimSuccessorLaunchResponse {
+            protocol_revision: NATIVE_DISTRIBUTION_AGENT_PROTOCOL_REVISION,
+            result: Some(result),
+        }))
+    }
+
     async fn claim_predecessor_drain(
         &self,
         request: Request<ClaimPredecessorDrainRequest>,

@@ -175,6 +175,12 @@ explicit reconciliation rather than restarting the handoff automatically.
 The stock installer still has no production host authority for creating the
 maintenance decision; prepared bytes alone cannot cause downtime. Successor
 worker and traffic admission are separate and not implemented by this hook.
+The agent library can claim the separately authorized successor through its
+execution connection and rehash the exact materialized monolith under the
+bounded dispatch. It checks the retained stop receipt and signed evidence
+digest, and revalidation cannot extend the deadline. The stock daemon does
+not start a successor from this preparation; its host-side signature,
+database binding, worker and traffic handoff are still required.
 
 On Linux, the ignored agent test
 `planned_stop_records_the_real_exit_without_failure_and_quarantines_uncertain_write`

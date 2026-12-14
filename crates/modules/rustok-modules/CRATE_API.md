@@ -256,8 +256,18 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   to a non-renewable window of up to 15 seconds. The owner revalidates the
   decision on each replay; no execution-lease credential is returned. Clean
   exit uses that same dispatch key, even if proof arrives after the window.
-  Neither dispatch nor exit receipt permits successor launch or traffic;
-  the production provider of the operator's maintenance decision remains open.
+  Neither dispatch nor exit receipt permits successor launch or traffic.
+- The separately authorized host methods `inspect_native_launch_plan`,
+  `authorize_native_launch`, and `verify_native_launch_decision` bind the
+  successor and its current security epoch to a committed matching stop
+  receipt and independent signed launch evidence. The host authorizer
+  defaults to deny and must verify the signer, operator and exact evidence on
+  the same transaction. The stored authorization expires within five minutes.
+  With the independently verified evidence digest, the native execution
+  principal can claim one exact successor dispatch bound to its node and
+  actor. It lasts at most 15 seconds, does not renew or transfer, and does
+  not grant the normal rollout assignment, worker startup, public traffic,
+  or recovery. The stock launcher still needs to consume it.
 - `SeaOrmModuleTransitionService` (via `ModuleControlPlane::transitions()`)
   owns durable transition checkpoints and the governed artifact transition:
   `start_governed_automatic_artifact_transition` accepts a

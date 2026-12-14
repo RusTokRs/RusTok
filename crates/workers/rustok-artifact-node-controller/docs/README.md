@@ -38,6 +38,10 @@ certificate cannot claim, renew or report native assignment work. Node and
 actor are taken from mTLS, not the payload. Dispatch is a single attempt with
 a bounded lease and exact replay, not permission to choose or start a replacement.
 The controller does not create the operator's maintenance decision.
+The separate `ClaimSuccessorLaunch` RPC requires the native execution
+identity, not the drain or preparation identity, and the exact signed
+evidence digest. It may dispatch only the current owner-authorized candidate
+after a recorded clean stop. This grant cannot claim workers or traffic.
 The dynamic agent framing is unchanged.
 
 ## Installer controller identity

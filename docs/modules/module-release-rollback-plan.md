@@ -1895,12 +1895,19 @@ backend preflight.
   and operator authority and defaults to deny. Invalidation advanced by
   the owner security epoch preempts stale decisions. A stale authorization
   cannot be overwritten in the same rollout. The production evidence
-  provider and successor permission remain unwired. The controller-to-agent
-  delivery is implemented: a drain-only supervisor can obtain one short,
-  non-renewable dispatch for its exact running predecessor. The opt-in agent
-  revalidates it immediately before withdrawing ingress; an absent or expired
-  dispatch leaves the old process serving. These checks are not stock update
-  acceptance.
+  provider remains unwired. The controller-to-agent stop delivery is
+  implemented: a drain-only supervisor can obtain one short, non-renewable
+  dispatch for its exact running predecessor. The opt-in agent revalidates
+  it immediately before withdrawing ingress. A missing or expired dispatch
+  leaves the old process serving. Successor launch now has a separate
+  operator-side Modules decision and a signed `rustok.core_update_launch`
+  document binding the exact stop, target executable, PostgreSQL identity,
+  instance, schema/recovery evidence and operations tools. The execution-only
+  controller RPC dispatches that already authorized launch once and only
+  inside its bounded window. The agent library checks the exact stop, evidence
+  and artifact, then revalidates without renewal. The stock daemon and host
+  still need to consume this dispatch and implement the separate worker and
+  traffic gates. These checks are not stock update acceptance.
   Implemented `WaveRolloutCoordinator` in `crates/modules/rustok-modules/src/wave_rollout.rs` (dual pre-staging
   barrier across all nodes before mutation, sequential canary/wave mutation, untouched cohort capacity
   retention, and bounded wave rollback). Status correction (2026-10-21):

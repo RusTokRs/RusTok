@@ -31,7 +31,7 @@ pub use native_readiness::{
     ManagedFirstInstall, ManagedFirstInstallTermination, ManagedNativeDrain, ManagedNativeExit,
     NativeCandidatePreflight, NativeCandidateStatus, NativeDrainRecordContext, NativeDrainReporter,
     NativePlannedDrain, NativeReadinessObserver, NativeServingHandoff, NativeServingObservation,
-    NativeServingStatus, PlannedDrainOutcome,
+    NativeServingStatus, NativeSuccessorLaunch, PlannedDrainOutcome,
 };
 pub use slot_supervisor::{
     DeploymentSlot, FencedWorkerGenerationCoordinator, HttpSsrSwitchingCoordinator,

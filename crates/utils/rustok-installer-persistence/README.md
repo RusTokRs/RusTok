@@ -138,3 +138,14 @@ same transaction. An existing active SuperAdmin can be reused after
 verification without changing credentials or grants. If an ordinary account
 already owns the configured email, choose an unused installer email or
 complete an explicit RBAC recovery separately; seeding never upgrades it.
+
+### Signed evidence for a native successor
+
+`CoreUpdateLaunch::verify_for_launch` accepts only the distinct
+`rustok.core_update_launch` contract, signed by the independently configured
+supervisor. It compares the current Modules plan and recorded stop with the
+exact node, rollout, artifact, operator, instance placement, measured PostgreSQL
+identity and signed operations-tool release. Signed schema/recovery evidence
+is mandatory. It produces only the command for a separately authorized
+Modules transaction; the stock installer and managed host do not yet issue
+or consume this decision. First-install evidence cannot stand in for it.

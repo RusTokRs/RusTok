@@ -5,6 +5,11 @@
 
 mod agent;
 mod native_drain;
+mod native_launch;
+pub use native_launch::{
+    ModuleStaticNativeLaunchAuthorizationCommand, ModuleStaticNativeLaunchClaimCommand,
+    ModuleStaticNativeLaunchPlan, ModuleStaticNativeLaunchWorkItem,
+};
 pub use native_drain::{
     ModuleStaticNativeDrainAuthorizationCommand, ModuleStaticNativeDrainClaimCommand,
     ModuleStaticNativeDrainPlan, ModuleStaticNativeDrainWorkItem,
@@ -306,6 +311,19 @@ pub trait ModuleStaticDistributionRolloutAuthorizer: Send + Sync {
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
         Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
             "native predecessor stop requires an authorized maintenance operation".into(),
+        ))
+    }
+
+    /// Verify the independently signed, current launch evidence and the
+    /// authenticated operator in the same transaction before owner locks.
+    /// A stop receipt or signed first-install preparation is not evidence.
+    async fn authorize_native_launch_intent(
+        &self,
+        _transaction: &DatabaseTransaction,
+        _command: &ModuleStaticNativeLaunchAuthorizationCommand,
+    ) -> Result<(), ModuleStaticDistributionRolloutError> {
+        Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+            "native successor launch requires separately verified execution evidence".into(),
         ))
     }
 
@@ -3804,6 +3822,31 @@ mod tests {
 
     #[async_trait::async_trait]
     impl super::ModuleStaticDistributionRolloutAuthorizer for TestNativeMaintenanceGate {
+        async fn authorize_native_launch_intent(
+            &self,
+            transaction: &sea_orm::DatabaseTransaction,
+            command: &super::ModuleStaticNativeLaunchAuthorizationCommand,
+        ) -> Result<(), ModuleStaticDistributionRolloutError> {
+            let backend = super::SupportedBackend::new(transaction.get_database_backend()).unwrap();
+            let found = transaction.query_one_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!("SELECT 1 FROM fixture_launch_approvals WHERE plan = {} AND evidence = {} AND actor = {}",
+                    backend.placeholder(1), backend.placeholder(2), backend.placeholder(3)),
+                vec![
+                    command.expected_launch_plan_digest.clone().into(),
+                    command.signed_evidence_digest.clone().into(),
+                    command.context.actor_id.to_string().into(),
+                ],
+            )).await.unwrap().is_some();
+            if found {
+                Ok(())
+            } else {
+                Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+                    "no launch approval".into(),
+                ))
+            }
+        }
+
         async fn authorize_native_drain_intent(
             &self,
             transaction: &sea_orm::DatabaseTransaction,
@@ -3917,6 +3960,7 @@ mod tests {
             "m20261021_000055_module_security_epoch",
             "m20261213_000324_native_predecessor_drains",
             "m20261214_000325_native_drain_authorizations",
+            "m20261214_000326_native_launch_authorizations",
         ] {
             let index = migrations.iter().position(|m| m.name() == name).unwrap();
             migrations.swap_remove(index).up(&schema).await.unwrap();
@@ -4217,27 +4261,65 @@ mod tests {
                     node_id: drain.node_id.clone(),
                     actor_id: Uuid::new_v4(),
                 };
-                assert!(service.claim_native_drain(dispatch.clone()).await.unwrap().is_none());
+                assert!(
+                    service
+                        .claim_native_drain(dispatch.clone())
+                        .await
+                        .unwrap()
+                        .is_none()
+                );
                 gate.authorize_native_drain(intent.clone()).await.unwrap();
                 gate.authorize_native_drain(intent.clone()).await.unwrap();
-                assert!(matches!(service.record_attested_native_predecessor_drain(drain.clone()).await,
-                    Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))));
-                assert!(service.claim_native_drain(ModuleStaticNativeDrainClaimCommand {
-                    node_id: "other-node".into(),
-                    ..dispatch.clone()
-                }).await.unwrap().is_none());
-                let work = service.claim_native_drain(dispatch.clone()).await.unwrap().unwrap();
+                assert!(matches!(
+                    service
+                        .record_attested_native_predecessor_drain(drain.clone())
+                        .await,
+                    Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))
+                ));
+                assert!(
+                    service
+                        .claim_native_drain(ModuleStaticNativeDrainClaimCommand {
+                            node_id: "other-node".into(),
+                            ..dispatch.clone()
+                        })
+                        .await
+                        .unwrap()
+                        .is_none()
+                );
+                let work = service
+                    .claim_native_drain(dispatch.clone())
+                    .await
+                    .unwrap()
+                    .unwrap();
                 assert!(work.remaining_window().is_some());
                 assert!(work.predecessor.assignments[0].active_claim_id.is_none());
                 assert!(work.predecessor.assignments[0].health_evidence.is_none());
-                let replay = service.claim_native_drain(dispatch.clone()).await.unwrap().unwrap();
+                let replay = service
+                    .claim_native_drain(dispatch.clone())
+                    .await
+                    .unwrap()
+                    .unwrap();
                 assert_eq!(replay.expires_at, work.expires_at);
-                assert!(service.claim_native_drain(ModuleStaticNativeDrainClaimCommand {
-                    dispatch_key: Uuid::new_v4(), ..dispatch.clone()
-                }).await.unwrap().is_none());
-                assert!(service.claim_native_drain(ModuleStaticNativeDrainClaimCommand {
-                    actor_id: Uuid::new_v4(), ..dispatch.clone()
-                }).await.unwrap().is_none());
+                assert!(
+                    service
+                        .claim_native_drain(ModuleStaticNativeDrainClaimCommand {
+                            dispatch_key: Uuid::new_v4(),
+                            ..dispatch.clone()
+                        })
+                        .await
+                        .unwrap()
+                        .is_none()
+                );
+                assert!(
+                    service
+                        .claim_native_drain(ModuleStaticNativeDrainClaimCommand {
+                            actor_id: Uuid::new_v4(),
+                            ..dispatch.clone()
+                        })
+                        .await
+                        .unwrap()
+                        .is_none()
+                );
                 drain.context.actor_id = dispatch.actor_id;
                 drain.context.idempotency_key = dispatch.dispatch_key;
                 let mut changed = intent.clone();
@@ -4280,17 +4362,35 @@ mod tests {
                             .await,
                         Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))
                     ));
-                    assert!(service.claim_native_drain(dispatch).await.unwrap().is_none());
+                    assert!(
+                        service
+                            .claim_native_drain(dispatch)
+                            .await
+                            .unwrap()
+                            .is_none()
+                    );
                     assert!(service.heartbeat_assignment(heartbeat).await.is_ok());
                     assert_eq!(load_rollout_state(db, false).await.unwrap(), state);
                     return;
                 }
+                assert!(
+                    gate.inspect_native_launch_plan(rollout_id, &claim_command.node_id)
+                        .await
+                        .is_err()
+                );
                 let changed_actor = ModuleStaticNativePredecessorDrainCommand {
-                    context: ModuleCommandContext { actor_id: Uuid::new_v4(), ..drain.context.clone() },
+                    context: ModuleCommandContext {
+                        actor_id: Uuid::new_v4(),
+                        ..drain.context.clone()
+                    },
                     ..drain.clone()
                 };
-                assert!(matches!(service.record_attested_native_predecessor_drain(changed_actor).await,
-                    Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))));
+                assert!(matches!(
+                    service
+                        .record_attested_native_predecessor_drain(changed_actor)
+                        .await,
+                    Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))
+                ));
                 // The owner cannot issue a fresh lease after the first dispatch
                 // expires; valid proof of an already started stop may arrive later.
                 db.execute_raw(Statement::from_sql_and_values(
@@ -4299,10 +4399,23 @@ mod tests {
                         backend.placeholder(1), backend.placeholder(2)),
                     vec![backend.datetime_value(Utc::now() - chrono::Duration::seconds(2)), backend.uuid_value(rollout_id)],
                 )).await.unwrap();
-                assert!(service.claim_native_drain(dispatch.clone()).await.unwrap().is_none());
-                assert!(service.claim_native_drain(ModuleStaticNativeDrainClaimCommand {
-                    dispatch_key: Uuid::new_v4(), ..dispatch
-                }).await.unwrap().is_none());
+                assert!(
+                    service
+                        .claim_native_drain(dispatch.clone())
+                        .await
+                        .unwrap()
+                        .is_none()
+                );
+                assert!(
+                    service
+                        .claim_native_drain(ModuleStaticNativeDrainClaimCommand {
+                            dispatch_key: Uuid::new_v4(),
+                            ..dispatch
+                        })
+                        .await
+                        .unwrap()
+                        .is_none()
+                );
                 let receipt = service
                     .record_attested_native_predecessor_drain(drain.clone())
                     .await
@@ -4314,6 +4427,16 @@ mod tests {
                         .unwrap(),
                     receipt
                 );
+                assert_eq!(load_rollout_state(db, false).await.unwrap(), state);
+                verify_launch_gate(
+                    db,
+                    &gate,
+                    &intent.context,
+                    rollout_id,
+                    &claim_command.node_id,
+                    &receipt,
+                )
+                .await;
                 assert_eq!(load_rollout_state(db, false).await.unwrap(), state);
             } else {
                 let failed = service
@@ -4340,6 +4463,225 @@ mod tests {
                     .is_none()
             );
         }
+    }
+
+    async fn verify_launch_gate(
+        db: &sea_orm::DatabaseConnection,
+        gate: &super::SeaOrmModuleStaticDistributionRolloutService<TestNativeMaintenanceGate, ()>,
+        operator: &ModuleCommandContext,
+        rollout_id: Uuid,
+        node_id: &str,
+        drain_receipt: &super::ModuleStaticNativePredecessorDrainReceipt,
+    ) {
+        use super::*;
+        let backend = SupportedBackend::new(db.get_database_backend()).unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE fixture_launch_approvals (plan TEXT, evidence TEXT, actor TEXT)",
+        )
+        .await
+        .unwrap();
+        let launch = gate
+            .inspect_native_launch_plan(rollout_id, node_id)
+            .await
+            .unwrap();
+        assert_eq!(&launch.drain_receipt, drain_receipt);
+        let mut command = ModuleStaticNativeLaunchAuthorizationCommand {
+            rollout_id,
+            node_id: node_id.to_owned(),
+            expected_launch_plan_digest: launch.launch_plan_digest.clone(),
+            signed_evidence_digest: digest('7'),
+            expires_at: Utc::now() + chrono::Duration::seconds(120),
+            context: operator.clone(),
+        };
+        command.context.idempotency_key = Uuid::new_v4();
+        let executor = SeaOrmModuleStaticDistributionAgentService::with_infrastructure(
+            db.clone(),
+            ControlPlaneInfrastructure::default(),
+        );
+        let dispatch = ModuleStaticNativeLaunchClaimCommand {
+            rollout_id,
+            signed_evidence_digest: command.signed_evidence_digest.clone(),
+            dispatch_key: Uuid::new_v4(),
+            node_id: node_id.to_owned(),
+            actor_id: Uuid::new_v4(),
+        };
+        assert!(
+            executor
+                .claim_native_launch(dispatch.clone())
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(matches!(
+            gate.authorize_native_launch(command.clone()).await,
+            Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))
+        ));
+        db.execute_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "INSERT INTO fixture_launch_approvals VALUES ({}, {}, {})",
+                backend.placeholder(1),
+                backend.placeholder(2),
+                backend.placeholder(3)
+            ),
+            vec![
+                command.expected_launch_plan_digest.clone().into(),
+                command.signed_evidence_digest.clone().into(),
+                command.context.actor_id.to_string().into(),
+            ],
+        ))
+        .await
+        .unwrap();
+        assert!(matches!(
+            gate.authorize_native_launch(ModuleStaticNativeLaunchAuthorizationCommand {
+                expires_at: Utc::now() - chrono::Duration::seconds(1),
+                ..command.clone()
+            })
+            .await,
+            Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))
+        ));
+        assert_eq!(
+            gate.authorize_native_launch(command.clone()).await.unwrap(),
+            launch
+        );
+        assert_eq!(
+            gate.verify_native_launch_decision(
+                rollout_id,
+                node_id,
+                &command.signed_evidence_digest,
+            )
+            .await
+            .unwrap(),
+            launch
+        );
+        assert!(matches!(
+            gate.verify_native_launch_decision(rollout_id, node_id, &digest('8'),)
+                .await,
+            Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))
+        ));
+        assert_eq!(
+            gate.authorize_native_launch(command.clone()).await.unwrap(),
+            launch
+        );
+        assert!(
+            executor
+                .claim_native_launch(ModuleStaticNativeLaunchClaimCommand {
+                    signed_evidence_digest: digest('8'),
+                    ..dispatch.clone()
+                })
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            executor
+                .claim_native_launch(ModuleStaticNativeLaunchClaimCommand {
+                    node_id: "other-node".into(),
+                    ..dispatch.clone()
+                })
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let issued = executor
+            .claim_native_launch(dispatch.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(issued.candidate, launch.candidate);
+        assert_eq!(issued.drain_receipt, *drain_receipt);
+        assert_eq!(
+            issued.signed_evidence_digest,
+            command.signed_evidence_digest
+        );
+        assert!(issued.remaining_window().is_some());
+        assert_eq!(
+            executor
+                .claim_native_launch(dispatch.clone())
+                .await
+                .unwrap()
+                .unwrap()
+                .expires_at,
+            issued.expires_at
+        );
+        assert!(
+            executor
+                .claim_native_launch(ModuleStaticNativeLaunchClaimCommand {
+                    actor_id: Uuid::new_v4(),
+                    ..dispatch.clone()
+                })
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            executor
+                .claim_native_launch(ModuleStaticNativeLaunchClaimCommand {
+                    dispatch_key: Uuid::new_v4(),
+                    ..dispatch.clone()
+                })
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            executor
+                .claim_assignment(ModuleStaticDistributionAssignmentClaimCommand {
+                    node_id: node_id.to_owned(),
+                    agent_id: "launch-executor".into(),
+                })
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        db.execute_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("UPDATE module_static_native_launch_authorizations SET dispatch_expires_at = {} WHERE rollout_id = {}",
+                backend.placeholder(1), backend.placeholder(2)),
+            vec![backend.datetime_value(Utc::now() - chrono::Duration::seconds(1)), backend.uuid_value(rollout_id)],
+        )).await.unwrap();
+        assert!(
+            executor
+                .claim_native_launch(dispatch.clone())
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            executor
+                .claim_native_launch(ModuleStaticNativeLaunchClaimCommand {
+                    dispatch_key: Uuid::new_v4(),
+                    ..dispatch.clone()
+                })
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let mut duplicate = command.clone();
+        duplicate.context.idempotency_key = Uuid::new_v4();
+        assert!(matches!(
+            gate.authorize_native_launch(duplicate).await,
+            Err(ModuleStaticDistributionRolloutError::IdempotencyConflict)
+        ));
+        crate::SeaOrmSecurityEpochStore::advance(
+            db,
+            "fixture launch authority preempted",
+            Utc::now(),
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            gate.authorize_native_launch(command).await,
+            Err(ModuleStaticDistributionRolloutError::StaleRollout)
+        ));
+        assert!(
+            executor
+                .claim_native_launch(dispatch)
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 
     async fn insert_staging_test_build(

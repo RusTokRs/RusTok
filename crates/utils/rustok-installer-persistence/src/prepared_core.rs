@@ -21,6 +21,7 @@ use rustok_modules::{
     ModuleStaticDistributionRolloutError, ModuleStaticDistributionRolloutRequest,
     ModuleStaticDistributionRolloutStatus, ModuleStaticDistributionTopologyResolveError,
     ModuleStaticDistributionTopologyResolver, ModuleStaticDistributionTopologySnapshot,
+    ModuleStaticNativeLaunchAuthorizationCommand, ModuleStaticNativeLaunchPlan,
     module_static_distribution_topology_digest,
 };
 use sea_orm::{
@@ -41,6 +42,7 @@ use crate::{
 };
 
 pub const CORE_INSTALL_PREPARATION_CONTRACT: &str = "rustok.core_install_preparation";
+pub const CORE_UPDATE_LAUNCH_CONTRACT: &str = "rustok.core_update_launch";
 const TARGET_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// PostgreSQL catalog/endpoint identity measured by the independent supervisor.
@@ -131,26 +133,11 @@ impl CoreInstallPreparation {
     /// must separately validate its own placement, role and database.
     pub fn verify_trusted_signature(&self, key: &str) -> Result<String, InstallExecutionError> {
         let payload = &self.payload;
-        let bytes = rustok_api::manifest_hash::canonical_json_bytes(payload)
-            .map_err(|_| error("cannot encode Core preparation evidence"))?;
-        let signing_key: [u8; 32] = STANDARD
-            .decode(key)
-            .ok()
-            .and_then(|bytes| bytes.try_into().ok())
-            .ok_or_else(|| error("invalid Core preparation signer key"))?;
-        let signature: [u8; 64] = STANDARD
-            .decode(&self.signature)
-            .ok()
-            .and_then(|bytes| bytes.try_into().ok())
-            .ok_or_else(|| error("invalid Core preparation signature"))?;
-        let verifying_key = VerifyingKey::from_bytes(&signing_key)
-            .map_err(|_| error("invalid Core preparation signer key"))?;
-        verifying_key
-            .verify_strict(&bytes, &Signature::from_bytes(&signature))
-            .map_err(|_| error("Core preparation signature is not trusted"))?;
+        let (signer_digest, evidence_digest) =
+            verify_core_supervisor_evidence(payload, key, &self.signature, "preparation")?;
         let now = Utc::now();
         if payload.contract != CORE_INSTALL_PREPARATION_CONTRACT
-            || payload.signer_key_digest != digest(&signing_key)
+            || payload.signer_key_digest != signer_digest
             || payload.preparation_id.is_nil()
             || payload.distribution_release_id.is_nil()
             || payload.node_id.is_nil()
@@ -167,8 +154,154 @@ impl CoreInstallPreparation {
                 "Core preparation identity, policy, or validity is invalid",
             ));
         }
-        Ok(digest(&bytes))
+        Ok(evidence_digest)
     }
+}
+
+/// Independent attestation for the exact successor, after the old process
+/// has exited and the signed schema/recovery checks have completed. This
+/// contract never bootstraps a database or runs migrations.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CoreUpdateLaunchPayload {
+    pub contract: String,
+    pub launch_plan_digest: String,
+    pub drain_evidence_digest: String,
+    pub rollout_id: Uuid,
+    pub predecessor_rollout_id: Uuid,
+    pub distribution_release_id: Uuid,
+    pub artifact_digest: String,
+    pub node_id: Uuid,
+    pub actor_id: Uuid,
+    pub policy_revision: String,
+    pub placement: InstancePlacement,
+    pub target: CoreInstallTarget,
+    pub operations_release_id: Uuid,
+    pub schema_evidence_digest: String,
+    pub recovery_evidence_digest: String,
+    pub signer_key_digest: String,
+    pub issued_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CoreUpdateLaunch {
+    pub payload: CoreUpdateLaunchPayload,
+    pub signature: String,
+}
+
+/// Exact values independently resolved by the trusted host/supervisor, not
+/// from the document being checked. The target is an observed existing
+/// database identity, not just a connection URL.
+pub struct CoreUpdateLaunchTrust<'a> {
+    pub supervisor_public_key: &'a str,
+    pub placement: &'a InstancePlacement,
+    pub target: &'a CoreInstallTarget,
+    pub operations_release_id: Uuid,
+}
+
+impl CoreUpdateLaunch {
+    /// Verify the document and bind its evidence to one Modules plan. The
+    /// returned command still needs the owner transaction and operator
+    /// authority; it is not a worker lease or a traffic permit.
+    pub fn verify_for_launch(
+        &self,
+        trust: CoreUpdateLaunchTrust<'_>,
+        plan: &ModuleStaticNativeLaunchPlan,
+        context: ModuleCommandContext,
+    ) -> Result<ModuleStaticNativeLaunchAuthorizationCommand, InstallExecutionError> {
+        let payload = &self.payload;
+        let (signer_digest, evidence_digest) = verify_core_supervisor_evidence(
+            payload,
+            trust.supervisor_public_key,
+            &self.signature,
+            "update launch",
+        )?;
+        let now = Utc::now();
+        if payload.contract != CORE_UPDATE_LAUNCH_CONTRACT
+            || payload.signer_key_digest != signer_digest
+            || payload.issued_at > now
+            || payload.expires_at <= now
+            || payload.expires_at - payload.issued_at
+                > chrono::Duration::seconds(
+                    ModuleStaticNativeLaunchAuthorizationCommand::MAX_LIFETIME_SECONDS,
+                )
+            || payload.operations_release_id.is_nil()
+            || !valid_digest(&payload.schema_evidence_digest)
+            || !valid_digest(&payload.recovery_evidence_digest)
+            || !valid_digest(&payload.drain_evidence_digest)
+            || !valid_digest(&payload.launch_plan_digest)
+            || !valid_digest(&payload.artifact_digest)
+            || context.tenant_id.is_some()
+            || context.validate().is_err()
+        {
+            return Err(error(
+                "Core update launch identity, evidence or validity is invalid",
+            ));
+        }
+
+        if payload.rollout_id.is_nil()
+            || payload.predecessor_rollout_id.is_nil()
+            || payload.distribution_release_id.is_nil()
+            || payload.node_id.is_nil()
+            || payload.rollout_id == payload.predecessor_rollout_id
+            || payload.launch_plan_digest != plan.launch_plan_digest
+            || payload.drain_evidence_digest != plan.drain_receipt.evidence_digest
+            || payload.rollout_id != plan.candidate.rollout_id
+            || payload.rollout_id != plan.drain_receipt.rollout_id
+            || payload.predecessor_rollout_id != plan.predecessor.rollout_id
+            || payload.predecessor_rollout_id != plan.drain_receipt.predecessor_rollout_id
+            || Some(payload.predecessor_rollout_id) != plan.candidate.predecessor_rollout_id
+            || payload.distribution_release_id != plan.candidate.distribution_release_id
+            || payload.artifact_digest != plan.candidate_artifact_digest
+            || payload.node_id.to_string() != plan.node_id
+            || plan.drain_receipt.node_id != plan.node_id
+            || payload.policy_revision != plan.candidate.policy_revision
+            || payload.actor_id != context.actor_id
+            || &payload.placement != trust.placement
+            || &payload.target != trust.target
+            || payload.operations_release_id != trust.operations_release_id
+        {
+            return Err(error(
+                "Core update launch differs from the exact owner plan or target",
+            ));
+        }
+        Ok(ModuleStaticNativeLaunchAuthorizationCommand {
+            rollout_id: payload.rollout_id,
+            node_id: plan.node_id.clone(),
+            expected_launch_plan_digest: payload.launch_plan_digest.clone(),
+            signed_evidence_digest: evidence_digest,
+            expires_at: payload.expires_at,
+            context,
+        })
+    }
+}
+
+fn verify_core_supervisor_evidence(
+    payload: &impl Serialize,
+    key: &str,
+    proof: &str,
+    kind: &str,
+) -> Result<(String, String), InstallExecutionError> {
+    let bytes = rustok_api::manifest_hash::canonical_json_bytes(payload)
+        .map_err(|_| error(format!("cannot encode Core {kind} evidence")))?;
+    let signing_key: [u8; 32] = STANDARD
+        .decode(key)
+        .ok()
+        .and_then(|bytes| bytes.try_into().ok())
+        .ok_or_else(|| error(format!("invalid Core {kind} signer key")))?;
+    let signature: [u8; 64] = STANDARD
+        .decode(proof)
+        .ok()
+        .and_then(|bytes| bytes.try_into().ok())
+        .ok_or_else(|| error(format!("invalid Core {kind} signature")))?;
+    let verifying_key = VerifyingKey::from_bytes(&signing_key)
+        .map_err(|_| error(format!("invalid Core {kind} signer key")))?;
+    verifying_key
+        .verify_strict(&bytes, &Signature::from_bytes(&signature))
+        .map_err(|_| error(format!("Core {kind} signature is not trusted")))?;
+    Ok((digest(&signing_key), digest(&bytes)))
 }
 
 /// Exact files already installed by the trusted host. The installer never
@@ -801,4 +934,220 @@ fn valid_digest(value: &str) -> bool {
 
 fn error(message: impl Into<String>) -> InstallExecutionError {
     InstallExecutionError::new(message)
+}
+
+#[cfg(test)]
+mod core_update_launch_tests {
+    use super::*;
+    use ed25519_dalek::{Signer, SigningKey};
+    use rustok_modules::{
+        ModuleStaticDistributionExecutorMode, ModuleStaticDistributionRolloutWorkIdentity,
+        ModuleStaticNativePredecessorDrainReceipt,
+    };
+
+    fn sign(payload: &CoreUpdateLaunchPayload, key: &SigningKey) -> CoreUpdateLaunch {
+        let bytes = rustok_api::manifest_hash::canonical_json_bytes(payload).unwrap();
+        CoreUpdateLaunch {
+            payload: payload.clone(),
+            signature: STANDARD.encode(key.sign(&bytes).to_bytes()),
+        }
+    }
+
+    #[test]
+    fn update_launch_signature_binds_owner_stop_target_artifact_and_operator() {
+        let signer = SigningKey::from_bytes(&[42; 32]);
+        let trusted = STANDARD.encode(signer.verifying_key().as_bytes());
+        let placement = InstancePlacement::new("portable-test-instance");
+        let target = CoreInstallTarget {
+            system_identifier: "1234".into(),
+            database_oid: 456,
+            database_name: "test_only".into(),
+            server_address: "127.0.0.1".into(),
+            server_port: 5544,
+        };
+        let predecessor = ModuleStaticDistributionRolloutWorkIdentity {
+            rollout_id: Uuid::new_v4(),
+            predecessor_rollout_id: None,
+            rollout_revision: 1,
+            status: ModuleStaticDistributionRolloutStatus::Converged,
+            distribution_release_id: Uuid::new_v4(),
+            distribution_release_revision: 1,
+            composition_revision: 1,
+            composition_digest: digest(b"old composition"),
+            bundle_reference: "cas://old".into(),
+            bundle_root_digest: digest(b"old bundle"),
+            role_set_digest: digest(b"old roles"),
+            policy_revision: "policy:fixture".into(),
+            executor_mode: ModuleStaticDistributionExecutorMode::StaticNative,
+        };
+        let candidate = ModuleStaticDistributionRolloutWorkIdentity {
+            rollout_id: Uuid::new_v4(),
+            predecessor_rollout_id: Some(predecessor.rollout_id),
+            rollout_revision: 2,
+            status: ModuleStaticDistributionRolloutStatus::Preparing,
+            distribution_release_id: Uuid::new_v4(),
+            distribution_release_revision: 2,
+            ..predecessor.clone()
+        };
+        let node_id = Uuid::new_v4();
+        let plan = ModuleStaticNativeLaunchPlan {
+            launch_plan_digest: digest(b"owner plan"),
+            node_id: node_id.to_string(),
+            candidate_artifact_digest: digest(b"replacement executable"),
+            drain_receipt: ModuleStaticNativePredecessorDrainReceipt {
+                rollout_id: candidate.rollout_id,
+                predecessor_rollout_id: predecessor.rollout_id,
+                node_id: node_id.to_string(),
+                idempotency_key: Uuid::new_v4(),
+                evidence_digest: digest(b"owner stop receipt"),
+            },
+            candidate,
+            predecessor,
+        };
+        let context = ModuleCommandContext {
+            actor_id: Uuid::new_v4(),
+            tenant_id: None,
+            trace_id: "update-launch-fixture".into(),
+            correlation_id: Uuid::new_v4(),
+            idempotency_key: Uuid::new_v4(),
+        };
+        let operations_release_id = Uuid::new_v4();
+        let now = Utc::now();
+        let payload = CoreUpdateLaunchPayload {
+            contract: CORE_UPDATE_LAUNCH_CONTRACT.into(),
+            launch_plan_digest: plan.launch_plan_digest.clone(),
+            drain_evidence_digest: plan.drain_receipt.evidence_digest.clone(),
+            rollout_id: plan.candidate.rollout_id,
+            predecessor_rollout_id: plan.predecessor.rollout_id,
+            distribution_release_id: plan.candidate.distribution_release_id,
+            artifact_digest: plan.candidate_artifact_digest.clone(),
+            node_id,
+            actor_id: context.actor_id,
+            policy_revision: plan.candidate.policy_revision.clone(),
+            placement: placement.clone(),
+            target: target.clone(),
+            operations_release_id,
+            schema_evidence_digest: digest(b"migrations and schema"),
+            recovery_evidence_digest: digest(b"verified recovery"),
+            signer_key_digest: digest(signer.verifying_key().as_bytes()),
+            issued_at: now - chrono::Duration::seconds(1),
+            expires_at: now + chrono::Duration::seconds(120),
+        };
+        let trust = || CoreUpdateLaunchTrust {
+            supervisor_public_key: &trusted,
+            placement: &placement,
+            target: &target,
+            operations_release_id,
+        };
+        let approved = sign(&payload, &signer);
+        assert_eq!(
+            approved
+                .verify_for_launch(trust(), &plan, context.clone())
+                .unwrap()
+                .expected_launch_plan_digest,
+            payload.launch_plan_digest,
+        );
+        let mut wrong_target = target.clone();
+        wrong_target.database_oid += 1;
+        assert!(
+            approved
+                .verify_for_launch(
+                    CoreUpdateLaunchTrust {
+                        target: &wrong_target,
+                        ..trust()
+                    },
+                    &plan,
+                    context.clone()
+                )
+                .is_err()
+        );
+        assert!(
+            approved
+                .verify_for_launch(
+                    CoreUpdateLaunchTrust {
+                        operations_release_id: Uuid::new_v4(),
+                        ..trust()
+                    },
+                    &plan,
+                    context.clone()
+                )
+                .is_err()
+        );
+        assert!(
+            approved
+                .verify_for_launch(
+                    trust(),
+                    &plan,
+                    ModuleCommandContext {
+                        actor_id: Uuid::new_v4(),
+                        ..context.clone()
+                    }
+                )
+                .is_err()
+        );
+
+        for invalid in [
+            CoreUpdateLaunchPayload {
+                artifact_digest: digest(b"different executable"),
+                ..payload.clone()
+            },
+            CoreUpdateLaunchPayload {
+                drain_evidence_digest: digest(b"other receipt"),
+                ..payload.clone()
+            },
+            CoreUpdateLaunchPayload {
+                contract: CORE_INSTALL_PREPARATION_CONTRACT.into(),
+                ..payload.clone()
+            },
+            CoreUpdateLaunchPayload {
+                expires_at: now,
+                ..payload.clone()
+            },
+            CoreUpdateLaunchPayload {
+                expires_at: now + chrono::Duration::minutes(30),
+                ..payload.clone()
+            },
+        ] {
+            assert!(
+                sign(&invalid, &signer)
+                    .verify_for_launch(trust(), &plan, context.clone())
+                    .is_err()
+            );
+        }
+        let bootstrap = CoreInstallPreparationPayload {
+            contract: CORE_INSTALL_PREPARATION_CONTRACT.into(),
+            preparation_id: Uuid::new_v4(),
+            placement: placement.clone(),
+            plan_checksum: digest(b"first-install plan"),
+            topology_checksum: digest(b"first-install topology"),
+            target: target.clone(),
+            distribution_release_id: payload.distribution_release_id,
+            artifact_digest: payload.artifact_digest.clone(),
+            backup_digest: digest(b"first-install backup"),
+            restore_evidence_reference: "fixture:restore".into(),
+            operations_release_id,
+            signer_key_digest: payload.signer_key_digest.clone(),
+            node_id,
+            actor_id: context.actor_id,
+            policy_revision: payload.policy_revision.clone(),
+            issued_at: payload.issued_at,
+            expires_at: payload.expires_at,
+        };
+        let bytes = rustok_api::manifest_hash::canonical_json_bytes(&bootstrap).unwrap();
+        let first_install = CoreInstallPreparation {
+            payload: bootstrap,
+            signature: STANDARD.encode(signer.sign(&bytes).to_bytes()),
+        };
+        assert!(first_install.verify_trusted_signature(&trusted).is_ok());
+        assert!(
+            serde_json::from_slice::<CoreUpdateLaunch>(
+                &serde_json::to_vec(&first_install).unwrap()
+            )
+            .is_err()
+        );
+
+        let mut tampered = approved;
+        tampered.payload.schema_evidence_digest = digest(b"changed without signing");
+        assert!(tampered.verify_for_launch(trust(), &plan, context).is_err());
+    }
 }

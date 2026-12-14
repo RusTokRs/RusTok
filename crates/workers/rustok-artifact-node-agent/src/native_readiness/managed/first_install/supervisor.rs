@@ -356,7 +356,8 @@ mod tests {
         ModuleStaticDistributionAssignmentReport, ModuleStaticDistributionAssignmentReportReceipt,
         ModuleStaticDistributionRollout, ModuleStaticDistributionRolloutError,
         ModuleStaticDistributionTransitionKind, ModuleStaticNativeDrainClaimCommand,
-        ModuleStaticNativeDrainWorkItem, ModuleStaticNativePredecessorDrainCommand,
+        ModuleStaticNativeDrainWorkItem, ModuleStaticNativeLaunchClaimCommand,
+        ModuleStaticNativeLaunchWorkItem, ModuleStaticNativePredecessorDrainCommand,
     };
     use rustok_worker_transport::{
         MutualTlsListenerConfig, PeerCertificateFingerprint, WorkerAdmission,
@@ -373,10 +374,53 @@ mod tests {
         replacement: ModuleStaticDistributionRollout,
         predecessor: ModuleStaticDistributionRollout,
         dispatch: Mutex<Option<ModuleStaticNativeDrainWorkItem>>,
+        successor: ModuleStaticDistributionAssignmentWorkItem,
+        launch_approved: std::sync::atomic::AtomicBool,
+        launch_dispatch: Mutex<Option<ModuleStaticNativeLaunchWorkItem>>,
     }
 
     #[async_trait]
     impl ModuleStaticDistributionAgentPort for Owner {
+        async fn claim_native_launch(
+            &self,
+            command: ModuleStaticNativeLaunchClaimCommand,
+        ) -> Result<Option<ModuleStaticNativeLaunchWorkItem>, ModuleStaticDistributionRolloutError>
+        {
+            use std::sync::atomic::Ordering;
+            if !self.launch_approved.load(Ordering::Acquire) {
+                return Ok(None);
+            }
+            assert_eq!(command.rollout_id, self.successor.rollout.rollout_id);
+            assert_eq!(command.node_id, self.active.assignment.node_id);
+            let record = self.drains.lock().unwrap()[0].clone();
+            let now = chrono::Utc::now();
+            let mut dispatch = self.launch_dispatch.lock().unwrap();
+            let work = dispatch.get_or_insert_with(|| ModuleStaticNativeLaunchWorkItem {
+                dispatch_key: command.dispatch_key,
+                candidate: self.successor.rollout.clone(),
+                candidate_artifact_digest: self
+                    .successor
+                    .assignment
+                    .candidate_artifact_digest
+                    .clone(),
+                launch_plan_digest: format!("sha256:{}", "d".repeat(64)),
+                signed_evidence_digest: command.signed_evidence_digest,
+                drain_receipt: ModuleStaticNativePredecessorDrainReceipt {
+                    rollout_id: record.rollout_id,
+                    predecessor_rollout_id: record.predecessor_rollout_id,
+                    node_id: record.node_id,
+                    idempotency_key: record.context.idempotency_key,
+                    evidence_digest: format!("sha256:{}", "a".repeat(64)),
+                },
+                issued_at: now,
+                expires_at: now + chrono::Duration::seconds(15),
+            });
+            assert_eq!(command.dispatch_key, work.dispatch_key);
+            let mut response = work.clone();
+            response.issued_at = now;
+            Ok(Some(response))
+        }
+
         async fn claim_native_drain(
             &self,
             command: ModuleStaticNativeDrainClaimCommand,
@@ -569,6 +613,9 @@ mod tests {
                 replacement: rollout(&next),
                 predecessor: rollout(&active),
                 dispatch: Mutex::new(None),
+                successor: next,
+                launch_approved: std::sync::atomic::AtomicBool::new(false),
+                launch_dispatch: Mutex::new(None),
             });
 
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -723,6 +770,34 @@ mod tests {
                 PlannedDrainOutcome::Recorded(receipt) => {
                     assert!(!reject_first);
                     assert_eq!(receipt.idempotency_key, recorded.context.idempotency_key);
+
+                    // A verified real stop is not itself launch permission.
+                    // Prove both the empty and positive replies over the
+                    // execution connection, not the drain certificate.
+                    let key = Uuid::new_v4();
+                    let signed = format!("sha256:{}", "c".repeat(64));
+                    assert!(
+                        observer
+                            .claim_successor_launch(&receipt, &signed, key)
+                            .await
+                            .unwrap()
+                            .is_none()
+                    );
+                    owner
+                        .launch_approved
+                        .store(true, std::sync::atomic::Ordering::Release);
+                    let mut offer = observer
+                        .claim_successor_launch(&receipt, &signed, key)
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(offer.work().drain_receipt, receipt);
+                    observer
+                        .revalidate_successor_launch(&mut offer)
+                        .await
+                        .unwrap();
+                    assert!(offer.is_live());
+                    assert_eq!(owner.reports.lock().unwrap().len(), 1);
                 }
                 PlannedDrainOutcome::Unacknowledged { mut plan, .. } => {
                     assert!(reject_first);

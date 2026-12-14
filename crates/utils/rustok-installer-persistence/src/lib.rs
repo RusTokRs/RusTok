@@ -21,7 +21,8 @@ pub use persistence::{
 };
 pub use prepared_core::{
     CORE_INSTALL_PREPARATION_CONTRACT, CoreInstallPreparation, CoreInstallPreparationPayload,
-    CoreInstallTarget, PreparedCoreFiles,
+    CoreInstallTarget, CoreUpdateLaunch, CoreUpdateLaunchPayload, CoreUpdateLaunchTrust,
+    PreparedCoreFiles, CORE_UPDATE_LAUNCH_CONTRACT,
 };
 pub use seaorm_ports::{
     SeaOrmInstallerApplyPorts, SeaOrmInstallerBootstrapPorts, SeaOrmInstallerPorts,

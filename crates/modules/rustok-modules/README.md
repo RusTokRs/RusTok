@@ -209,8 +209,13 @@ digests and cannot change the active composition or an existing intake record.
   The controller can dispatch an already approved stop once to a separately
   authenticated supervisor, with a non-renewable window of at most 15 seconds.
   The host-side authorizer still defaults to deny; the stock installer has
-  no production maintenance evidence provider. Successor worker and traffic
-  startup require a separate authorization.
+  no production maintenance evidence provider. Modules now separates
+  successor launch authorization (migration 000326) from the stop journal.
+  It requires the exact committed stop, unchanged owner state and epoch, and
+  verified signed successor evidence. The execution-only native RPC issues
+  at most one bounded dispatch for that decision; it cannot be renewed or
+  replayed by another supervisor. The stock launcher does not consume the
+  dispatch yet; worker and traffic gates remain closed.
 
 - Standalone snapshot restore cleanup now has a durable, separately authorized
   inventory/abandonment decision and explicit resumable provider cleanup with

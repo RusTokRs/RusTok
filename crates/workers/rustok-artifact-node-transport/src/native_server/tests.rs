@@ -105,12 +105,24 @@ struct RecordingPort {
     preparation_claims: Mutex<Vec<ModuleStaticDistributionAssignmentClaimCommand>>,
     heartbeats: Mutex<Vec<ModuleStaticDistributionAssignmentHeartbeatCommand>>,
     reports: Mutex<Vec<ModuleStaticDistributionAssignmentReport>>,
+    launch_claims: Mutex<Vec<ModuleStaticNativeLaunchClaimCommand>>,
     drain_claims: Mutex<Vec<ModuleStaticNativeDrainClaimCommand>>,
     drains: Mutex<Vec<ModuleStaticNativePredecessorDrainCommand>>,
 }
 
 #[async_trait]
 impl ModuleStaticDistributionAgentPort for RecordingPort {
+    async fn claim_native_launch(
+        &self,
+        command: ModuleStaticNativeLaunchClaimCommand,
+    ) -> Result<
+        Option<rustok_modules::ModuleStaticNativeLaunchWorkItem>,
+        ModuleStaticDistributionRolloutError,
+    > {
+        self.launch_claims.lock().unwrap().push(command);
+        Ok(None)
+    }
+
     async fn claim_native_drain(
         &self,
         command: ModuleStaticNativeDrainClaimCommand,
@@ -436,6 +448,44 @@ async fn native_rpc_requires_its_own_certificate_and_binds_claim_heartbeat_and_r
         tonic::Code::FailedPrecondition
     );
     assert_eq!(port.reports.lock().unwrap().last(), Some(&report));
+
+    let launch = ClaimSuccessorLaunchRequest {
+        protocol_revision: revision,
+        rollout_id: Uuid::new_v4().to_string(),
+        signed_evidence_digest: format!("sha256:{}", "a".repeat(64)),
+        dispatch_key: Uuid::new_v4().to_string(),
+    };
+    for client in [&mut unlisted, &mut allowed, &mut drainer] {
+        assert_eq!(
+            client
+                .claim_successor_launch(launch.clone())
+                .await
+                .unwrap_err()
+                .code(),
+            tonic::Code::PermissionDenied
+        );
+    }
+    assert!(port.launch_claims.lock().unwrap().is_empty());
+    assert!(matches!(
+        executor
+            .claim_successor_launch(launch.clone())
+            .await
+            .unwrap()
+            .into_inner()
+            .result,
+        Some(claim_successor_launch_response::Result::NoAssignment(_))
+    ));
+    {
+        let calls = port.launch_claims.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].actor_id, execution_principal.actor_id);
+        assert_eq!(calls[0].node_id, execution_principal.node_id);
+        assert_eq!(calls[0].dispatch_key.to_string(), launch.dispatch_key);
+        assert_eq!(
+            calls[0].signed_evidence_digest,
+            launch.signed_evidence_digest
+        );
+    }
 
     let drain_request = RecordPredecessorDrainRequest {
         protocol_revision: revision,
