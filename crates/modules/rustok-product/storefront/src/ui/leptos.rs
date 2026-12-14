@@ -464,13 +464,17 @@ fn SelectedProductCard(product: Option<ProductDetail>) -> impl IntoView {
             .any(|t| t.eq_ignore_ascii_case("bundle"));
 
     let gallery_product_id = product.id.clone();
-    let initial_photo = buyer.as_ref().and_then(|snapshot| {
-        crate::core::buyer::build_input(&product, &snapshot.route, &snapshot.input)
-            .ok()
-            .map(|input| crate::core::variant_gallery_index(
-                &product, crate::core::buyer::selected_variant(&product, &input.values),
-            ))
-    }).unwrap_or(0);
+    let initial_input = crate::core::buyer::route_input(&route_context).ok()
+        .and_then(|input| crate::core::buyer::build_input(&product, &route_context, &input).ok());
+    let initial_photo = initial_input.as_ref()
+        .map(|input| crate::core::variant_gallery_index(
+            &product, crate::core::buyer::selected_variant(&product, &input.values),
+        )).unwrap_or(0);
+    let share_variant = initial_input.as_ref()
+        .and_then(|input| crate::core::buyer::share_variant_id(&product, &input.values));
+    let share_href = crate::core::buyer::public_product_share_href(
+        &related_base, &product.id, share_variant,
+    );
     let bundle_label = crate::i18n::t(locale.as_deref(), "product.selected.bundle", "Bundle");
     let purchase_label = crate::i18n::t(
         locale.as_deref(),
@@ -505,6 +509,7 @@ fn SelectedProductCard(product: Option<ProductDetail>) -> impl IntoView {
                     </div>
                     <h3 class="break-words text-2xl font-bold text-foreground sm:text-3xl">{view_model.title}</h3>
                     <p class="break-words text-xs font-medium text-muted-foreground">{view_model.seller_boundary}</p>
+                    {share_href.map(|href| view! { <ProductShare href locale=locale.clone() /> })}
                 </header>
                 <div class="min-w-0 lg:col-start-1 lg:row-span-2 lg:row-start-1">
                     <ProductGallery images=view_model.gallery product_id=gallery_product_id selected=initial_photo locale=locale.clone() />
@@ -567,6 +572,53 @@ fn SelectedProductCard(product: Option<ProductDetail>) -> impl IntoView {
             })}
         </article>
     }.into_any()
+}
+
+#[component]
+fn ProductShare(href: String, locale: Option<String>) -> impl IntoView {
+    use rustok_ui_leptos::{Button, Icon, IconName, Input};
+
+    let locale = locale.as_deref();
+    let open = t(locale, "product.selected.shareOpen", "Open product link");
+    let copy = t(locale, "product.selected.shareCopy", "Copy product link");
+    let copied = t(locale, "product.selected.shareCopied", "Product link copied.");
+    let manual = t(locale, "product.selected.shareManual", "Couldn’t copy automatically. Copy the link below.");
+    let field = t(locale, "product.selected.shareField", "Product link");
+
+    view! {
+        <div
+            data-product-share="true"
+            data-product-share-href=href.clone()
+            data-product-share-generation="0"
+            data-product-share-copied=copied
+            data-product-share-manual-message=manual
+            class="min-w-0"
+        >
+            <span data-product-share-direct-shell="true">
+                <a
+                    data-product-share-direct="true"
+                    href=href
+                    class=button_classes(ButtonVariant::Outline, Size::Sm, None)
+                >{open}</a>
+            </span>
+            <span hidden data-product-share-copy-shell="true">
+                <Button variant=ButtonVariant::Outline size=Size::Sm attr:data-product-share-copy="true">
+                    <Icon name=IconName::Copy />
+                    {copy}
+                </Button>
+            </span>
+            <p data-product-share-status="true" role="status" aria-atomic="true" class="text-sm text-muted-foreground"></p>
+            <div hidden data-product-share-fallback="true">
+                <Input
+                    aria_label=field
+                    size=Size::Sm
+                    class="mt-1 max-w-full font-mono"
+                    attr:readonly=true
+                    attr:data-product-share-input="true"
+                />
+            </div>
+        </div>
+    }
 }
 
 #[component]

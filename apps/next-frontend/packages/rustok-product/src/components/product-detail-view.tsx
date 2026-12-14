@@ -24,6 +24,7 @@ import {
   buildProductSpecifications,
 } from "../catalog/specifications";
 import { storefrontCatalogReturnHref } from "../catalog/pagination";
+import { ProductShareLink } from "./product-share-link";
 import type { StorefrontProductImage, StorefrontProductVariant } from "../api/types";
 
 export type ProductDetailViewProps = ProductBuyerPanelProps;
@@ -278,6 +279,10 @@ export function ProductDetailView({
       : initialRoute?.selection.status === "selected"
         ? initialRoute.selection.variant
         : null;
+  const shareVariantId = selectedVariant &&
+    product.variants.some((variant) => variant.id === selectedVariant.id)
+      ? selectedVariant.id
+      : undefined;
   const preferredImageId = selectedVariant?.imageId ?? null;
   const isBundle =
     product.productType?.toLowerCase() === "bundle" ||
@@ -322,6 +327,12 @@ export function ProductDetailView({
             )}
           </div>
           <h1 className="break-words text-2xl font-bold text-foreground sm:text-3xl">{title}</h1>
+          <ProductShareLink
+            key={JSON.stringify([buyerProps.path, product.id, shareVariantId])}
+            path={buyerProps.path}
+            productId={product.id}
+            variantId={shareVariantId}
+          />
         </header>
         <div className="min-w-0 lg:col-start-1 lg:row-span-2 lg:row-start-1">
           <ProductGallery

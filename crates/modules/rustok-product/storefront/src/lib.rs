@@ -28,4 +28,4 @@ pub use ui::leptos::ProductView;
 pub use ui::buyer::mount_product_buyer;
 
 #[cfg(feature = "ssr")]
-pub const PRODUCT_GALLERY_BOOTSTRAP: &[u8] = include_bytes!("../assets/product-gallery.js");
+pub const PRODUCT_DETAIL_BOOTSTRAP: &[u8] = include_bytes!("../assets/product-detail.js");

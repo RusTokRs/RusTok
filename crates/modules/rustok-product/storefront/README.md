@@ -40,7 +40,11 @@ wires Cart SSR and the optional buyer assets explicitly.
   native dialog from the active SKU or thumbnail photo. Previous/next controls
   and arrows wrap only within the dialog; Escape closes it and focus returns
   to the opener. The dialog does not change buyer or thumbnail selection.
-  The asset is independent of Cart and the Product buyer WASM. Variant
+  The Product detail asset is independent of Cart and the Product buyer WASM.
+  The copy action shares a same-origin Product identity link with an optional
+  exact SKU; pricing, quantity, search, Cart and other session selectors are
+  excluded. The original link is usable without the asset, and a read-only
+  copy field is provided if Clipboard access is unavailable. Variant
   options are labeled controls backed by the Product owner's existing axis and
   quote state. A SKU can point to an attachment in that product’s gallery. The
   initial SSR selection and later exact SKU changes select that photo (or the

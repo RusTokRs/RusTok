@@ -45,6 +45,7 @@ pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl In
     let base = StoredValue::new(base);
     let snapshot = StoredValue::new(snapshot);
     let input = RwSignal::new(initial);
+    let buyer_section = NodeRef::<leptos::html::Section>::new();
     #[cfg(target_arch = "wasm32")]
     {
         let selection = Memo::new(move |_| {
@@ -77,6 +78,37 @@ pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl In
             selected
         });
     }
+    let sync_share_link = Callback::new(move |()| {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let Some(section) = buyer_section.get_untracked() else { return; };
+            let Ok(Some(article)) = section.closest("[data-product-detail-id]") else { return; };
+            snapshot.with_value(|snapshot| {
+                if article.get_attribute("data-product-detail-id").as_deref()
+                    != Some(snapshot.product.id.as_str())
+                {
+                    return;
+                }
+                let Ok(Some(root)) = article.query_selector("[data-product-share]") else { return; };
+                input.with_untracked(|input| {
+                    let variant = buyer::share_variant_id(&snapshot.product, &input.values);
+                    let Some(href) = buyer::public_product_share_href(
+                        &base.get_value(), &snapshot.product.id, variant,
+                    ) else { return; };
+                    if root.get_attribute("data-product-share-href").as_deref() == Some(href.as_str()) {
+                        return;
+                    }
+                    let generation = root.get_attribute("data-product-share-generation")
+                        .and_then(|value| value.parse::<u64>().ok()).unwrap_or_default().saturating_add(1);
+                    let _ = root.set_attribute("data-product-share-generation", &generation.to_string());
+                    let _ = root.set_attribute("data-product-share-href", &href);
+                    if let Ok(Some(link)) = root.query_selector("[data-product-share-direct]") {
+                        let _ = link.set_attribute("href", &href);
+                    }
+                });
+            });
+        }
+    });
     let generation = RwSignal::new(0_u64);
     let link_error = RwSignal::new(false);
     let saved_href = RwSignal::new(None::<(BuyerQuoteCycle, String, String)>);
@@ -277,11 +309,11 @@ pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl In
         });
     };
     view! {
-        <section class="mt-6 space-y-4 border-t border-border pt-5" data-product-buyer="true" aria-busy=move || quote.get().is_none() || cart.busy.try_get().unwrap_or(true)>
+        <section node_ref=buyer_section class="mt-6 space-y-4 border-t border-border pt-5" data-product-buyer="true" aria-busy=move || quote.get().is_none() || cart.busy.try_get().unwrap_or(true)>
             {move || (!interactive.get()).then(|| view! { <Alert>{labels.get_value().javascript}</Alert> })}
             <div class="space-y-3">
                 <For each=move || snapshot.with_value(|snapshot| snapshot.product.variant_axes.clone()) key=|axis| axis.attribute_id.clone()
-                    children=move |axis| view! { <BuyerAxisControl snapshot input generation attribute_id=axis.attribute_id label=axis.name locked /> } />
+                    children=move |axis| view! { <BuyerAxisControl snapshot input generation attribute_id=axis.attribute_id label=axis.name locked sync_share_link /> } />
             </div>
             <div class="grid gap-3 sm:grid-cols-2">
                 <div class="space-y-2" on:change=move |event| {
@@ -381,6 +413,7 @@ fn BuyerAxisControl(
     attribute_id: String,
     label: String,
     locked: Signal<bool>,
+    sync_share_link: Callback<()>,
 ) -> impl IntoView {
     let group_id = format!("product-axis-{attribute_id}");
     let attribute_id = StoredValue::new(attribute_id);
@@ -441,6 +474,7 @@ fn BuyerAxisControl(
                                     });
                                     if let Ok(next) = next {
                                         change_input(input, generation, next);
+                                        sync_share_link.run(());
                                     }
                                 })
                             >{label}</Button>

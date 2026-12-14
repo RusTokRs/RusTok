@@ -886,6 +886,16 @@ export type AppMessageKey =
   | 'Product.relatedProducts'
   | 'Product-selectVariant'
   | 'Product.selectVariant'
+  | 'Product-shareCopied'
+  | 'Product.shareCopied'
+  | 'Product-shareCopy'
+  | 'Product.shareCopy'
+  | 'Product-shareLabel'
+  | 'Product.shareLabel'
+  | 'Product-shareManual'
+  | 'Product.shareManual'
+  | 'Product-shareUnavailable'
+  | 'Product.shareUnavailable'
   | 'Product-shipping'
   | 'Product.shipping'
   | 'Product-sku'
@@ -1898,6 +1908,16 @@ export interface AppMessageArgs {
   'Product.relatedProducts'?: Record<string, never>;
   'Product-selectVariant'?: Record<string, never>;
   'Product.selectVariant'?: Record<string, never>;
+  'Product-shareCopied'?: Record<string, never>;
+  'Product.shareCopied'?: Record<string, never>;
+  'Product-shareCopy'?: Record<string, never>;
+  'Product.shareCopy'?: Record<string, never>;
+  'Product-shareLabel'?: Record<string, never>;
+  'Product.shareLabel'?: Record<string, never>;
+  'Product-shareManual'?: Record<string, never>;
+  'Product.shareManual'?: Record<string, never>;
+  'Product-shareUnavailable'?: Record<string, never>;
+  'Product.shareUnavailable'?: Record<string, never>;
   'Product-shipping'?: Record<string, never>;
   'Product.shipping'?: Record<string, never>;
   'Product-sku'?: Record<string, never>;
@@ -2911,6 +2931,16 @@ export interface AppMessages {
   'Product.relatedProducts': Record<string, never>;
   'Product-selectVariant': Record<string, never>;
   'Product.selectVariant': Record<string, never>;
+  'Product-shareCopied': Record<string, never>;
+  'Product.shareCopied': Record<string, never>;
+  'Product-shareCopy': Record<string, never>;
+  'Product.shareCopy': Record<string, never>;
+  'Product-shareLabel': Record<string, never>;
+  'Product.shareLabel': Record<string, never>;
+  'Product-shareManual': Record<string, never>;
+  'Product.shareManual': Record<string, never>;
+  'Product-shareUnavailable': Record<string, never>;
+  'Product.shareUnavailable': Record<string, never>;
   'Product-shipping': Record<string, never>;
   'Product.shipping': Record<string, never>;
   'Product-sku': Record<string, never>;

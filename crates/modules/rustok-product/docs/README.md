@@ -23,6 +23,17 @@ Displaying a photo uses the existing Product-authorized Media delivery URL.
 The viewer does not require Cart, Pricing, SEO, or Page Builder to be enabled
 and does not create a separate image endpoint.
 
+## Product share links
+
+The storefront shares Product identity, not the current browser address or
+buyer state. The link uses the current storefront locale and contains only the
+published Product identity and, if the option selection identifies one exact
+SKU, that variant's identity. An incomplete selection shares the Product alone.
+The link does not transmit quantity, currency, price-list selection, discovery
+filters, or Cart, checkout, payment and order references. Opening the link
+runs the normal owner and channel admission again; it neither imports the
+sender's quote nor writes to the recipient's Cart.
+
 ## Public SEO cover
 
 The first Product gallery attachment (position, then attachment ID) is the

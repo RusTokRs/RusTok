@@ -213,6 +213,40 @@ pub fn selected_variant<'a>(
         .find(|variant| tuple(variant) == *values)
 }
 
+/// Both share adapters call `build_input` before selection; it validates
+/// tuple uniqueness. Incomplete axes therefore yield only a Product link.
+pub(crate) fn share_variant_id<'a>(
+    product: &'a ProductDetail,
+    values: &BTreeMap<String, String>,
+) -> Option<&'a str> {
+    selected_variant(product, values).map(|variant| variant.id.as_str())
+}
+
+pub(crate) fn public_product_share_href(
+    base: &str,
+    product_id: &str,
+    variant_id: Option<&str>,
+) -> Option<String> {
+    // Use a route shape, not the current URL or buyer quote selectors.
+    let base = base.split(['?', '#']).next()?;
+    if !base.starts_with('/') || base.starts_with("//")
+        || base.chars().any(|ch| ch == '\\' || ch.is_control())
+    {
+        return None;
+    }
+    let product_id = uuid::Uuid::parse_str(product_id).ok().filter(|id| !id.is_nil())?;
+    let variant_id = variant_id
+        .and_then(|id| uuid::Uuid::parse_str(id).ok())
+        .filter(|id| !id.is_nil());
+    Some(rustok_ui_core::apply_ui_query_pairs(
+        base,
+        &[
+            ("product_id", Some(product_id.to_string())),
+            ("variant_id", variant_id.map(|id| id.to_string())),
+        ],
+    ))
+}
+
 pub fn build_input(
     product: &ProductDetail,
     route: &UiRouteContext,
@@ -856,6 +890,28 @@ mod tests {
         serde_json::from_value(serde_json::json!({"id": id(1), "status": "published", "tags": [], "translations": [],
             "variantAxes": [axis(10,11,12), axis(20,21,22)], "variants": [variant(3,11,21), variant(4,12,22)] })).unwrap()
     }
+    #[test]
+    fn share_links_keep_only_portable_product_and_variant_identity() {
+        let product = product();
+        let partial = BTreeMap::from([(id(10), id(11))]);
+        assert!(share_variant_id(&product, &partial).is_none());
+        let exact = BTreeMap::from([(id(10), id(11)), (id(20), id(21))]);
+        assert_eq!(share_variant_id(&product, &exact), Some(product.variants[0].id.as_str()));
+        assert_eq!(
+            public_product_share_href(
+                "/ru/modules/products?search=boots&currency=RUB&cart_id=secret#description",
+                &id(1),
+                Some(&id(2)),
+            ),
+            Some(format!("/ru/modules/products?product_id={}&variant_id={}", id(1), id(2))),
+        );
+        assert_eq!(
+            public_product_share_href("/ru/modules/products", &id(1), Some("unknown")),
+            Some(format!("/ru/modules/products?product_id={}", id(1))),
+        );
+        assert_eq!(public_product_share_href("//outside.example", &id(1), None), None);
+    }
+
     #[test]
     fn sparse_tuples_and_snapshot_route_identity_are_not_inferred_or_repaired() {
         let product = product();

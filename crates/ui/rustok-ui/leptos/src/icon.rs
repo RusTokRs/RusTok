@@ -49,6 +49,8 @@ pub enum IconName {
     ChevronRight,
     /// Chevron pointing up.
     ChevronUp,
+    /// Two overlapping sheets.
+    Copy,
     /// Open eye (visible).
     Eye,
     /// Crossed-out eye (hidden).
@@ -98,6 +100,10 @@ impl IconName {
             Self::ChevronLeft => &["m15 18-6-6 6-6"],
             Self::ChevronRight => &["m9 18 6-6-6-6"],
             Self::ChevronUp => &["m18 15-6-6-6 6"],
+            Self::Copy => &[
+                "M9 9h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2V9Z",
+                "M5 15a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2",
+            ],
             Self::Eye => &[
                 "M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0",
                 "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6",

@@ -28,6 +28,9 @@ Next.js storefront client package for the `rustok-product` module (`crates/modul
   After the Cart owner confirms the add, the drawer opens. The separate success
   notice and reopen control are scoped to the same buyer selection, Cart owner,
   and confirmed cart, and do not reuse the add button as a success indicator.
+- Product detail copies a same-origin link to the exact Product and, if selected, its exact
+  current SKU. The share link includes no buyer session, Cart, Pricing, or other route state.
+  A read-only selected field is provided when clipboard access is unavailable.
 - SEO-ready metadata and a responsive media gallery. Featured Product media starts selected;
   equal positions retain the owner's attachment order. Thumbnail radios and previous/next
   controls navigate the same gallery. A shared button opens a native, viewport-sized modal with independent image navigation, Escape dismissal, and an original-resolution link. The same original link remains the fallback when a modal cannot open.
