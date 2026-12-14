@@ -26,6 +26,47 @@ pub struct PagesQuery;
 
 #[Object(name = "PagesDomainQuery")]
 impl PagesQuery {
+    /// The assigned published homepage, with visitor visibility even for author sessions.
+    async fn storefront_home_page(
+        &self,
+        ctx: &Context<'_>,
+        locale: Option<String>,
+    ) -> Result<Option<GqlPublishedHomePage>> {
+        require_module_enabled(ctx, MODULE_SLUG).await?;
+        let db = ctx.data::<DatabaseConnection>()?;
+        let event_bus = ctx.data::<TransactionalEventBus>()?;
+        let tenant = ctx.data::<TenantContext>()?;
+        let tenant_id = query_tenant_id(
+            tenant,
+            ctx.data_opt::<AuthContext>().map(|auth| auth.tenant_id),
+            None,
+        )?;
+        let request = ctx.data_opt::<RequestContext>();
+        if request.is_some_and(|context| {
+            context.tenant_id != tenant_id
+                || context.channel_id.is_some() != context.channel_slug.is_some()
+        }) {
+            return Err(map_pages_error(crate::PagesError::forbidden(
+                "Invalid storefront homepage scope",
+            )));
+        }
+        ensure_public_pages_channel_enabled(db, request, false).await?;
+        let locale = resolve_graphql_locale(ctx, locale.as_deref());
+        PageService::new(db.clone(), event_bus.clone())
+            .storefront_home_with_cache(
+                tenant_id,
+                &locale,
+                &tenant.default_locale,
+                public_channel_slug(ctx).as_deref(),
+                ctx.data_opt::<PagesGraphqlRuntimeData>()
+                    .and_then(PagesGraphqlRuntimeData::cache)
+                    .cloned(),
+            )
+            .await
+            .map(|home| home.map(Into::into))
+            .map_err(map_pages_error)
+    }
+
     async fn page(
         &self,
         ctx: &Context<'_>,

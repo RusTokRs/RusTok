@@ -60,6 +60,10 @@
   are eligible. Authoring reads may resolve across channels. The response
   preserves the requested locale and uses the locale that owns the matched slug.
 - Published storefront output is selected through immutable landing artifacts.
+  `PageService::storefront_home` and GraphQL `storefrontHomePage(locale: String)`
+  resolve the optional `storefront_home_page_id` module setting for the admitted
+  tenant and channel. They return only the bound public landing and its localized
+  metadata. The storefront keeps its built-in home if there is no eligible page.
 - There is no public block entity, block service, block DTO or block mutation.
 
 ## Layout selection contract

@@ -175,6 +175,9 @@ test("home composition shows a retryable policy error when its own read fails", 
   const errorView = () => null;
   const translations = Object.assign(() => "", { raw: () => [] });
   const { api } = await load("../[locale]/page.tsx", {
+    react: { cache: (fn) => fn },
+    "next/link": { default: () => null },
+    "@rustok/pages-frontend": { fetchPublishedHomePage: () => assert.fail("home read without policy") },
     "lucide-react": {},
     "@rustok/next-fluent/server": { getTranslations: async () => translations },
     "@/modules": {
@@ -200,4 +203,68 @@ test("home composition shows a retryable policy error when its own read fails", 
     searchParams: Promise.resolve({}),
   });
   assert.equal(view.type, errorView);
+});
+
+test("home routes use the assigned publication only when Pages is effective", async () => {
+  const translations = Object.assign(() => "", { raw: () => [] });
+  const pageContent = () => null;
+  const rootSeo = {
+    route: { canonicalUrl: "/en" },
+    document: { title: "Generic", description: "Generic", robots: { index: true, follow: true } },
+  };
+  const assigned = {
+    title: "Spring collection",
+    description: "An assigned home",
+    landing: { locale: "fr", html: "<h1>Spring</h1>", css: "", artifactHash: "a".repeat(64) },
+  };
+  for (const effective of [true, false]) {
+    let ownerReads = 0;
+    const { api } = await load("../[locale]/page.tsx", {
+      react: { cache: (fn) => fn },
+      "next/link": { default: () => null },
+      "@rustok/pages-frontend": {
+        fetchPublishedHomePage: async (locale, tenant) => {
+          assert.deepEqual([locale, tenant], ["en", "demo"]);
+          ownerReads++;
+          return assigned;
+        },
+        PageBuilderContent: pageContent,
+      },
+      "lucide-react": {},
+      "@rustok/next-fluent/server": { getTranslations: async () => translations },
+      "@/modules": { getModulesForSlot: () => [] },
+      "@/shared/api/modules": {
+        getStorefrontTenantSlug: () => "demo",
+        fetchEnabledModules: async () => effective ? ["pages"] : [],
+      },
+      "@/shared/seo/metadata": {
+        buildSeoMetadata: (options) => options,
+        buildSeoStructuredDataScripts: () => [],
+      },
+      "@/shared/seo/runtime": { resolveSeoPageContextForRoute: async () => ({ context: rootSeo }) },
+      "@/shared/security/nonce": { getRequestCspNonce: async () => "request-nonce" },
+      "@/shared/lib/graphql": {},
+      "@/shared/ui/base/button": {},
+      "@/app/providers/module-policy-error": {},
+    });
+    const input = { params: Promise.resolve({ locale: "en" }), searchParams: Promise.resolve({}) };
+    const [view, metadata] = await Promise.all([api.default(input), api.generateMetadata(input)]);
+    assert.equal(metadata.path, "/");
+    assert.equal(metadata.context.route, rootSeo.route);
+    assert.equal(metadata.context.document.title, effective ? assigned.title : rootSeo.document.title);
+    const main = view.props.children;
+    if (effective) {
+      assert.equal(main.props.children.type, pageContent);
+      assert.deepEqual(main.props.children.props, {
+        html: assigned.landing.html,
+        css: assigned.landing.css,
+        contentLocale: assigned.landing.locale,
+        nonce: "request-nonce",
+      });
+      assert.ok(ownerReads > 0);
+    } else {
+      assert.equal(ownerReads, 0);
+      assert.notEqual(main.props.children.type, pageContent);
+    }
+  }
 });

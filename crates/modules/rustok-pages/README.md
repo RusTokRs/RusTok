@@ -72,6 +72,24 @@ channel visibility, deterministic published landing artifacts and page routes.
   Existing page drafts and published artifacts are not rewritten by a starter update.
 - Enforce `pages:*` permissions in adapters and services.
 
+## Storefront homepage
+
+In Admin → Modules → Pages settings, set `storefront_home_page_id` to the
+UUID of a Page Builder page with a reviewed publication. Leave it blank to
+use the built-in storefront homepage. The setting selects one page per
+tenant, with the ordinary locale fallback and channel visibility rules.
+Other published Pages remain available at their own URLs and can be selected
+later. Configure/publish the Page first; assignment alone never publishes
+it and never exposes a working copy.
+
+Next.js and Leptos render the assigned published landing at the root without
+changing the URL to the Page's slug. The storefront shell and its Commerce
+capabilities stay available independently. If Pages is disabled, the
+assignment is absent, or the page has no public landing for the request,
+the host keeps its built-in home. The public `storefrontHomePage` GraphQL
+query and the native Pages owner return only the safe published landing plus
+localized title and description, not the editable document.
+
 ## Architecture
 
 ```text

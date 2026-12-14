@@ -31,6 +31,7 @@
 - A page without a published landing (never published through the reviewed publish, or not published for the request locale or channel) renders the `pages.body.empty` state. There is no fallback content source.
 - Keeps the pages module GraphQL read contract active in parallel with the native path while rendering a slug-selected page and a small page directory.
 - Follows the generic storefront host contract: slots plus locale-aware module routes built from `UiRouteContext::module_route_base()`.
+- The hosted SSR root uses `read_published_storefront_home` for the optional Pages home assignment. The read uses the trusted request tenant and channel, and requires effective Pages admission without a tenant-slug fallback. Its published artifact is rendered by the same `PublishedLandingBody` in the shared storefront shell. Missing or unavailable assignments keep the standard host homepage.
 
 ## Entry points
 

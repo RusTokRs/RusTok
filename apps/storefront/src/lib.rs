@@ -259,7 +259,7 @@ use axum::response::{Html, IntoResponse, Response};
 #[cfg(feature = "ssr")]
 use axum::{Extension, Router, extract::Path, routing::get};
 #[cfg(feature = "ssr")]
-use leptos::prelude::{Owner, RenderHtml, provide_context};
+use leptos::prelude::{ChildrenFn, IntoAny, Owner, RenderHtml, provide_context};
 #[cfg(feature = "ssr")]
 use leptos::view;
 #[cfg(feature = "ssr")]
@@ -437,6 +437,26 @@ async fn render_shell_with_modules(
     enabled_modules: Vec<String>,
     csp_nonce: Option<&CspNonce>,
 ) -> String {
+    let published_home = if enabled_modules.iter().any(|module| module == "pages") {
+        rustok_pages_storefront::read_published_storefront_home(locale).await
+    } else {
+        None
+    };
+    render_shell_document(locale, query_params, enabled_modules, csp_nonce, published_home).await
+}
+
+#[cfg(feature = "ssr")]
+async fn render_shell_document(
+    locale: &str,
+    query_params: std::collections::HashMap<String, String>,
+    enabled_modules: Vec<String>,
+    csp_nonce: Option<&CspNonce>,
+    published_home: Option<rustok_pages_storefront::PublishedStorefrontHome>,
+) -> String {
+    let (title, description, landing) = published_home.map_or(
+        (None, None, None),
+        |home| (home.title, home.description, Some(home.landing)),
+    );
     let locale_owned = locale.to_string();
     // Pages can render a published landing in the home slot as well as on a module route.
     let surface_nonce = csp_nonce.and_then(|nonce| rustok_ui_core::UiCspNonce::new(nonce.as_str()));
@@ -449,12 +469,19 @@ async fn render_shell_with_modules(
                 provide_context(nonce);
             }
             let locale = locale_owned.clone();
+            let published_home = landing.map(|landing| -> ChildrenFn {
+                std::sync::Arc::new(move || {
+                    view! { <rustok_pages_storefront::PublishedLandingBody landing=landing.clone() /> }
+                        .into_any()
+                })
+            });
             let stream = view! {
                 <AuthProvider>
                     <StorefrontShell
                         locale=locale
                         enabled_modules=shell_modules
                         query_params=query_params
+                        published_home=published_home
                     />
                 </AuthProvider>
             }
@@ -464,14 +491,24 @@ async fn render_shell_with_modules(
             })
         })
         .await;
-    let modules_meta = format!(
+    let mut extra_head = format!(
         r#"<meta name="rustok-enabled-modules" content="{}" />"#,
         rustok_core::html_escape(&enabled_modules.join(","))
     );
+    if let Some(description) = description.as_deref().map(str::trim).filter(|value| !value.is_empty())
+    {
+        extra_head.push_str(&format!(
+            r#"<meta name="description" content="{}" />"#,
+            rustok_core::html_escape(description),
+        ));
+    }
     render_document(
         locale,
-        "RusToK Storefront",
-        &modules_meta,
+        title.as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or("RusToK Storefront"),
+        &extra_head,
         app_html,
         csp_nonce,
         &enabled_modules,
@@ -2084,6 +2121,40 @@ mod tests {
             assert!(!html.contains(fake), "{fake}");
         }
         assert!(html.contains("RusToK Storefront"));
+    }
+
+    #[tokio::test]
+    async fn assigned_home_keeps_the_shell_and_uses_published_metadata_once() {
+        let nonce = CspNonce::generate();
+        let home = rustok_pages_storefront::PublishedStorefrontHome {
+            title: Some("Spring <Store>".into()),
+            description: Some("Offers \"today\"".into()),
+            landing: rustok_pages_storefront::PublishedLanding {
+                locale: "en".into(),
+                html: "<h1>Published storefront home</h1><button data-fly-action='{}'>Go</button>".into(),
+                css: "h1 { color: red; }".into(),
+                artifact_hash: "fixture".into(),
+            },
+        };
+        let html = super::render_shell_document(
+            "ru",
+            HashMap::new(),
+            vec!["pages".into()],
+            Some(&nonce),
+            Some(home),
+        ).await;
+        assert!(html.contains(r#"<html lang="ru">"#));
+        assert!(html.contains("<title>Spring &lt;Store&gt;</title>"));
+        assert!(html.contains(r#"<meta name="description" content="Offers &quot;today&quot;" />"#));
+        assert!(html.contains("<header") && html.contains("<footer"));
+        assert!(html.contains(r#"data-rustok-cart-host="true""#));
+        assert!(html.contains("<h1>Published storefront home</h1>"));
+        assert_eq!(html.matches(r#"data-fly-page-body="true""#).count(), 1);
+        assert!(opening_tag(&html, r#"data-fly-page-body="true""#).contains(r#"lang="en""#));
+        assert_landing_nonce(&html, &nonce);
+        let response = storefront_html_response(html);
+        assert_eq!(response.headers()[CACHE_CONTROL], "private, no-store");
+        assert!(response.headers().get(ETAG).is_none());
     }
 
     #[tokio::test]

@@ -31,4 +31,6 @@ pub use model::PublishedLanding;
 pub use transport::{
     StorefrontPageRouteDecision, StorefrontPageRouteDisposition, resolve_storefront_page_route,
 };
+#[cfg(feature = "ssr")]
+pub use {model::PublishedStorefrontHome, transport::read_published_storefront_home};
 pub use ui::leptos::PagesView;

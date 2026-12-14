@@ -11,6 +11,65 @@ const MODULE_SLUG: &str = "pages";
 #[cfg(feature = "ssr")]
 use rustok_api::PLATFORM_FALLBACK_LOCALE;
 
+/// Resolve the assigned homepage inside a real storefront document request.
+/// Unlike the module's standalone transport, this accepts no tenant selector
+/// and never falls back to browser auth, environment, or default-tenant claims.
+#[cfg(feature = "ssr")]
+pub async fn read_published_storefront_home(
+    locale: &str,
+) -> Option<crate::model::PublishedStorefrontHome> {
+    use rustok_api::{
+        HostRuntimeContext, RequestContext, TenantContext, module_policy::SharedModuleEffectivePolicyReader,
+    };
+    use rustok_channel::ChannelService;
+    use rustok_core::events::TransactionalEventBus;
+    use rustok_pages::PageService;
+
+    let host = use_context::<HostRuntimeContext>()?;
+    let tenant = leptos_axum::extract::<TenantContext>().await.ok()?;
+    let request = leptos_axum::extract::<RequestContext>().await.ok()?;
+    if !tenant.is_active || tenant.id.is_nil() || request.tenant_id != tenant.id {
+        return None;
+    }
+    let policy = host.shared_get::<SharedModuleEffectivePolicyReader>()?;
+    let policy = policy.0.resolve(tenant.id).await.ok()?;
+    if !policy.decisions.iter().any(|decision| decision.module_slug == MODULE_SLUG && decision.enabled) {
+        return None;
+    }
+    let channel = match (request.channel_id, request.channel_slug.as_deref()) {
+        (Some(id), Some(slug)) if !id.is_nil() => {
+            let slug = normalize_channel_slug(Some(slug))?;
+            if !ChannelService::new(host.db_clone())
+                .is_module_enabled_for_tenant(tenant.id, id, MODULE_SLUG)
+                .await.ok()?
+            {
+                return None;
+            }
+            Some(slug)
+        }
+        (None, None) => None,
+        // Never widen a rejected or incomplete trusted channel selector.
+        _ => return None,
+    };
+    let locale = rustok_api::normalize_locale_tag(locale)?;
+    let default_locale = normalize_tenant_fallback_locale(&tenant.default_locale);
+    let events = host.shared_get::<TransactionalEventBus>()?;
+    match PageService::new(host.db_clone(), events)
+        .storefront_home(tenant.id, &locale, &default_locale, channel.as_deref())
+        .await
+    {
+        Ok(home) => home.map(|home| crate::model::PublishedStorefrontHome {
+            title: home.title,
+            description: home.description,
+            landing: published_landing(home.landing),
+        }),
+        Err(_) => {
+            tracing::warn!("Published Pages home is unavailable; serving the standard storefront home");
+            None
+        }
+    }
+}
+
 pub async fn fetch_storefront_pages_server(
     tenant_slug: Option<String>,
     page_slug: String,

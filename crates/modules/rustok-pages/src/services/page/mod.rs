@@ -27,6 +27,8 @@ mod route_history_import;
 mod schedule;
 #[cfg(feature = "runtime")]
 mod schedule_worker;
+mod storefront_home;
+pub use storefront_home::PublishedHomePage;
 mod symbols;
 pub(crate) use helpers::normalize_locale;
 pub(crate) use symbols::{

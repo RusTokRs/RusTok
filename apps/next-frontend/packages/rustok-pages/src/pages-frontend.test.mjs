@@ -11,7 +11,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { STOREFRONT_PAGE_QUERY, readStorefrontPage } from "./api/page-query.ts";
+import {
+  STOREFRONT_HOME_PAGE_QUERY,
+  STOREFRONT_PAGE_QUERY,
+  readStorefrontHomePage,
+  readStorefrontPage,
+} from "./api/page-query.ts";
 import { scopeLandingCss } from "./components/css-scope.ts";
 import { buyerHandoffHref, safeNavigationHref } from "./components/landing-bridge.ts";
 
@@ -183,6 +188,29 @@ test("readStorefrontPage fails on a GraphQL error even when partial data came wi
     /landing artifact integrity check failed/
   );
   assert.throws(() => readStorefrontPage({ errors: [{ message: "" }] }), /Page query failed/);
+});
+
+test("the assigned storefront home accepts only a complete published projection", () => {
+  assert.deepEqual(selectedFields(STOREFRONT_HOME_PAGE_QUERY, "landing"), [
+    "locale", "html", "css", "artifactHash",
+  ]);
+  assert.doesNotMatch(STOREFRONT_HOME_PAGE_QUERY, /\b(body|draft|pageBySlug)\b/);
+  const home = {
+    title: "Spring collection",
+    description: null,
+    landing: { locale: "en", html: "<h1>Spring</h1>", css: "", artifactHash: "a".repeat(64) },
+  };
+  assert.equal(readStorefrontHomePage({ data: { storefrontHomePage: home } }), home);
+  assert.equal(readStorefrontHomePage({ data: { storefrontHomePage: null } }), null);
+  assert.throws(() => readStorefrontHomePage({ data: {} }), /Invalid published home/);
+  assert.throws(() => readStorefrontHomePage({
+    data: { storefrontHomePage: home },
+    errors: [{ message: "partial" }],
+  }), /Published home query failed/);
+  for (const landing of [null, { ...home.landing, artifactHash: "" }, { ...home.landing, html: null }]) {
+    assert.throws(() => readStorefrontHomePage({ data: { storefrontHomePage: { ...home, landing } } }),
+      /Invalid published home landing/);
+  }
 });
 
 test("the storefront route renders the landing of the page read and nothing else", async () => {

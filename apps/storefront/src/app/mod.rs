@@ -83,7 +83,14 @@ fn StorefrontLayout(locale: String, body: AnyView) -> impl IntoView {
 }
 
 #[component]
-fn StorefrontShellContent(locale: String) -> impl IntoView {
+fn StorefrontShellContent(
+    locale: String,
+    published_home: Option<ChildrenFn>,
+) -> impl IntoView {
+    if let Some(render_home) = published_home {
+        let body = view! { <main class="w-full">{render_home()}</main> }.into_any();
+        return view! { <StorefrontLayout locale=locale body=body /> }.into_any();
+    }
     let strings = locale_strings(locale.as_str());
     let enabled_modules = use_enabled_modules().get_untracked();
     let catalog_href = catalog_href(&enabled_modules);
@@ -119,7 +126,7 @@ fn StorefrontShellContent(locale: String) -> impl IntoView {
     }
     .into_any();
 
-    view! { <StorefrontLayout locale=locale body=body /> }
+    view! { <StorefrontLayout locale=locale body=body /> }.into_any()
 }
 
 #[component]
@@ -178,9 +185,11 @@ pub fn StorefrontShell(
     enabled_modules: Vec<String>,
     query_params: HashMap<String, String>,
     #[prop(optional)] fetch_initial: bool,
+    #[prop(optional_no_strip)] published_home: Option<ChildrenFn>,
 ) -> impl IntoView {
     init_modules();
     let locale = StoredValue::new(locale);
+    let published_home = StoredValue::new(published_home);
 
     view! {
         <EnabledModulesProvider initial_modules=enabled_modules locale=locale.get_value() fetch_initial=fetch_initial>
@@ -190,7 +199,7 @@ pub fn StorefrontShell(
                 subpath=None
                 query_params=query_params.clone()
             >
-                <StorefrontShellContent locale=locale.get_value() />
+                <StorefrontShellContent locale=locale.get_value() published_home=published_home.get_value() />
             </ModuleRequestProvider>
         </EnabledModulesProvider>
     }

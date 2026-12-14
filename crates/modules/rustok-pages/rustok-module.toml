@@ -24,6 +24,10 @@ required_capabilities = ["preview", "tree", "properties", "publish"]
 contract = "grapesjs"
 contract_version = "1.1"
 
+[settings]
+storefront_home_page_id = { type = "string", default = "", max = 36, description = "UUID of the published Page Builder page used at the storefront root. Leave empty for the built-in home page." }
+builder = { type = "object", default = {}, description = "Existing Pages builder feature controls.", properties = { enabled = { type = "boolean" }, preview = { type = "object", properties = { enabled = { type = "boolean" } } }, properties = { type = "object", properties = { enabled = { type = "boolean" } } }, publish = { type = "object", properties = { enabled = { type = "boolean" } } }, inline_edit = { type = "object", properties = { enabled = { type = "boolean" } } } } }
+
 [crate]
 entry_type = "PagesModule"
 

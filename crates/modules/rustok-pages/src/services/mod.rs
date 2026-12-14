@@ -47,6 +47,7 @@ pub use page::{
 };
 #[cfg(feature = "runtime")]
 pub use page::{PageScheduledPublishWorkAdapter, PageScheduledPublishWorkRegistration};
+pub use page::PublishedHomePage;
 pub use page_builder_artifact::{PageBuilderArtifactService, PublishedLandingArtifact};
 pub use page_starter::{
     PageStarterRecord, PageStarterService, SavePageStarterInput, StarterPreview,

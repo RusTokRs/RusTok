@@ -112,3 +112,43 @@ export function readStorefrontPage(response: StorefrontPageResponse): PageDetail
   }
   return page;
 }
+
+export interface PublishedHomePage {
+  title: string | null;
+  description: string | null;
+  landing: PublishedLanding;
+}
+
+/** The assigned home is a public projection, never an authoring document. */
+export const STOREFRONT_HOME_PAGE_QUERY = `
+  query StorefrontHomePage($locale: String) {
+    storefrontHomePage(locale: $locale) {
+      title
+      description
+      landing { locale html css artifactHash }
+    }
+  }
+`;
+
+export function readStorefrontHomePage(response: {
+  data?: { storefrontHomePage?: PublishedHomePage | null };
+  errors?: { message: string }[];
+}): PublishedHomePage | null {
+  if (response.errors?.length) throw new Error("Published home query failed");
+  const home = response.data?.storefrontHomePage;
+  if (home === null) return null;
+  if (!home ||
+      (home.title !== null && typeof home.title !== "string") ||
+      (home.description !== null && typeof home.description !== "string")) {
+    throw new Error("Invalid published home response");
+  }
+  const { landing } = home;
+  if (!landing ||
+      typeof landing.locale !== "string" || !landing.locale.trim() ||
+      typeof landing.html !== "string" ||
+      typeof landing.css !== "string" ||
+      typeof landing.artifactHash !== "string" || !landing.artifactHash.trim()) {
+    throw new Error("Invalid published home landing");
+  }
+  return home;
+}

@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { cache, type ReactNode } from "react";
+import { fetchPublishedHomePage, PageBuilderContent } from "@rustok/pages-frontend";
 import Link from "next/link";
 import { CheckCircle2, Rocket, Sparkles } from "lucide-react";
 import { getTranslations } from "@rustok/next-fluent/server";
@@ -7,12 +9,13 @@ import { getModulesForSlot } from "@/modules";
 import {
   fetchEnabledModules,
   getStorefrontTenantSlug,
+  getStorefrontTenantId,
 } from "@/shared/api/modules";
 import {
   buildSeoMetadata,
   buildSeoStructuredDataScripts,
+  type SeoStructuredDataScript,
 } from "@/shared/seo/metadata";
-import { getStorefrontTenantId } from "@/shared/api/modules";
 import { resolveSeoPageContextForRoute } from "@/shared/seo/runtime";
 import { getRequestCspNonce } from "@/shared/security/nonce";
 import { storefrontGraphql } from "@/shared/lib/graphql";
@@ -20,6 +23,37 @@ import { Button } from "@/shared/ui/base/button";
 import { ModulePolicyError } from "@/app/providers/module-policy-error";
 
 const HOME_ROUTE = "/";
+const loadHomeEnabledModules = cache(fetchEnabledModules);
+
+async function loadAssignedHome(locale: string, tenantSlug: string | null, modules: readonly string[]) {
+  if (!modules.includes("pages")) return null;
+  try {
+    return await fetchPublishedHomePage(locale, tenantSlug);
+  } catch {
+    // A missing or unavailable optional landing preserves the built-in storefront home.
+    return null;
+  }
+}
+
+function HomeDocument({ children, scripts, nonce }: {
+  children: ReactNode;
+  scripts: SeoStructuredDataScript[];
+  nonce?: string;
+}) {
+  return (
+    <>
+      {children}
+      {scripts.map((script) => (
+        <script
+          key={script.key}
+          type="application/ld+json"
+          nonce={nonce}
+          dangerouslySetInnerHTML={{ __html: script.json }}
+        />
+      ))}
+    </>
+  );
+}
 
 async function resolveHomeSeoContext(locale: string) {
   return resolveSeoPageContextForRoute({
@@ -34,14 +68,33 @@ export async function generateMetadata({
   params: Promise<{ locale: string }>;
 }): Promise<Metadata> {
   const { locale } = await params;
-  const seoResolution = await resolveHomeSeoContext(locale);
+  const tenantSlug = getStorefrontTenantSlug();
+  const [seoResolution, assigned] = await Promise.all([
+    resolveHomeSeoContext(locale),
+    loadHomeEnabledModules(tenantSlug)
+      .then((modules) => loadAssignedHome(locale, tenantSlug, modules))
+      .catch(() => null),
+  ]);
+  const title = assigned?.title?.trim() || undefined;
+  const description = assigned?.description?.trim() || undefined;
+  const rootSeo = seoResolution.context;
+  const context = rootSeo && (title || description)
+    ? {
+        ...rootSeo,
+        document: {
+          ...rootSeo.document,
+          title: title ?? rootSeo.document.title,
+          description: description ?? rootSeo.document.description,
+        },
+      }
+    : rootSeo;
 
   return buildSeoMetadata({
     locale,
-    title: "RusToK Storefront",
-    description: "Next.js storefront for RusToK",
+    title,
+    description,
     path: HOME_ROUTE,
-    context: seoResolution.context,
+    context,
   });
 }
 
@@ -53,17 +106,40 @@ export default async function StorefrontHome({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { locale } = await params;
+  const tenantSlug = getStorefrontTenantSlug();
+  let enabledModules: string[];
+  try {
+    enabledModules = await loadHomeEnabledModules(tenantSlug);
+  } catch {
+    return <ModulePolicyError />;
+  }
+  const [assigned, seoResolution, nonce] = await Promise.all([
+    loadAssignedHome(locale, tenantSlug, enabledModules),
+    resolveHomeSeoContext(locale),
+    getRequestCspNonce(),
+  ]);
+  const structuredDataScripts = buildSeoStructuredDataScripts(seoResolution.context);
+
+  if (assigned) {
+    const { landing } = assigned;
+    return (
+      <HomeDocument scripts={structuredDataScripts} nonce={nonce}>
+        <main className="rustok-page-wrapper min-h-screen">
+          <PageBuilderContent
+            html={landing.html}
+            css={landing.css}
+            contentLocale={landing.locale}
+            nonce={nonce}
+          />
+        </main>
+      </HomeDocument>
+    );
+  }
+
   const resolvedSearchParams = await searchParams;
   const t = await getTranslations("Storefront");
   const features = (t as any).raw("features") as string[];
   const chips = (t as any).raw("chips") as string[];
-  const tenantSlug = getStorefrontTenantSlug();
-  let enabledModules: string[];
-  try {
-    enabledModules = await fetchEnabledModules(tenantSlug);
-  } catch {
-    return <ModulePolicyError />;
-  }
   const afterHeroSections = getModulesForSlot("home:afterHero", enabledModules);
   const afterCatalogSections = getModulesForSlot(
     "home:afterCatalog",
@@ -73,14 +149,8 @@ export default async function StorefrontHome({
     "home:beforeFooter",
     enabledModules,
   );
-  const seoResolution = await resolveHomeSeoContext(locale);
-  const structuredDataScripts = buildSeoStructuredDataScripts(
-    seoResolution.context,
-  );
-  const nonce = await getRequestCspNonce();
-
   return (
-    <>
+    <HomeDocument scripts={structuredDataScripts} nonce={nonce}>
       <main className="min-h-screen bg-background">
         <section className="mx-auto max-w-6xl px-6 py-16">
           <div className="grid gap-10 lg:grid-cols-[1.1fr_0.9fr] lg:items-center">
@@ -207,14 +277,6 @@ export default async function StorefrontHome({
           </section>
         ))}
       </main>
-      {structuredDataScripts.map((script) => (
-        <script
-          key={script.key}
-          type="application/ld+json"
-          nonce={nonce}
-          dangerouslySetInnerHTML={{ __html: script.json }}
-        />
-      ))}
-    </>
+    </HomeDocument>
   );
 }

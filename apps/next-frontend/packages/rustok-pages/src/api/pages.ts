@@ -8,16 +8,20 @@
  * You may not remove or alter this copyright notice or license header.
  */
 
+import { cache } from "react";
 import { storefrontGraphql } from "@/shared/lib/graphql";
 import {
   type PageDetail,
   type PageTranslation,
   type PublishedLanding,
+  type PublishedHomePage,
+  STOREFRONT_HOME_PAGE_QUERY,
+  readStorefrontHomePage,
   STOREFRONT_PAGE_QUERY,
   readStorefrontPage,
 } from "./page-query";
 
-export type { PageDetail, PageTranslation, PublishedLanding };
+export type { PageDetail, PageTranslation, PublishedLanding, PublishedHomePage };
 
 /**
  * Fetches a published page with its published landing in one request, so the
@@ -45,3 +49,19 @@ export async function fetchPublishedPage(
 
   return readStorefrontPage(response);
 }
+
+/** Body and metadata use the same owner read for a locale and tenant in this request. */
+export const fetchPublishedHomePage = cache(async (
+  locale: string,
+  tenantSlug: string | null,
+): Promise<PublishedHomePage | null> => {
+  const response = await storefrontGraphql<
+    { storefrontHomePage?: PublishedHomePage | null },
+    { locale: string }
+  >({
+    query: STOREFRONT_HOME_PAGE_QUERY,
+    variables: { locale },
+    tenant: tenantSlug ?? undefined,
+  });
+  return readStorefrontHomePage(response);
+});
