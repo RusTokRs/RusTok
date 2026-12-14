@@ -1,8 +1,10 @@
 //! Small PostgreSQL service-boundary baseline; never mounted on a storefront.
-use std::time::Instant;
+use std::{sync::Mutex, time::Instant};
 
 use serde_json::{Value, json};
 use tokio::task::JoinSet;
+use tracing::{Event, Subscriber, field, instrument::WithSubscriber};
+use tracing_subscriber::{Layer, layer::Context, prelude::*};
 
 use super::*;
 use crate::LocalizedEntityQuery;
@@ -55,6 +57,52 @@ impl Reading {
     }
 }
 
+#[derive(Clone, Default)]
+struct PlanSamples(Arc<Mutex<Vec<u64>>>);
+
+impl<S: Subscriber> Layer<S> for PlanSamples {
+    fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
+        if event.metadata().target() != "rustok_index::query_plan" {
+            return;
+        }
+        #[derive(Default)]
+        struct Elapsed(Option<u64>);
+        impl field::Visit for Elapsed {
+            fn record_debug(&mut self, _: &field::Field, _: &dyn std::fmt::Debug) {}
+            fn record_u64(&mut self, field: &field::Field, value: u64) {
+                if field.name() == "elapsed_ns" {
+                    self.0 = Some(value);
+                }
+            }
+        }
+        let mut elapsed = Elapsed::default();
+        event.record(&mut elapsed);
+        if let Some(ns) = elapsed.0 {
+            self.0.lock().expect("plan observer poisoned").push(ns);
+        }
+    }
+}
+
+async fn observe_plan_builds(
+    port: &PostgresIndexQueryPort,
+    reading: &Reading,
+) -> TestResult<Value> {
+    let samples = PlanSamples::default();
+    reading
+        .measure(port)
+        .with_subscriber(tracing_subscriber::registry().with(samples.clone()))
+        .await?;
+    let elapsed_ns = samples.0.lock().expect("plan observer poisoned");
+    // This is the current baseline: schema-readiness, SQL and decode each plan
+    // the same root. This localized fixture has no distinct any-locale probe.
+    assert_eq!(elapsed_ns.len(), 3, "{} root plan count", reading.name());
+    Ok(json!({
+        "query": reading.name(),
+        "plan_builds": elapsed_ns.len(),
+        "elapsed_ns": &*elapsed_ns,
+    }))
+}
+
 fn expected_title(id: u64, locale: &str) -> String {
     format!("Product {id:02} ({locale})")
 }
@@ -72,7 +120,7 @@ async fn postgres_m91_ordinary_and_localized_read_baseline() -> TestResult<()> {
     let db = PostgresTestDb::setup().await?;
     let outcome = read_baseline(&db).await;
     let cleanup = db.cleanup().await;
-    let profiles = outcome?;
+    let (profiles, planning) = outcome?;
     cleanup?;
     #[allow(clippy::print_stdout)]
     {
@@ -88,13 +136,14 @@ async fn postgres_m91_ordinary_and_localized_read_baseline() -> TestResult<()> {
                 "fallback_locale": LOCALE,
                 "p99": null,
                 "profiles": profiles,
+                "planning": planning,
             })
         );
     }
     Ok(())
 }
 
-async fn read_baseline(db: &PostgresTestDb) -> TestResult<Vec<Value>> {
+async fn read_baseline(db: &PostgresTestDb) -> TestResult<(Vec<Value>, [Value; 2])> {
     let schema = IndexSchema {
         reference: schema_ref("product"),
         locale_mode: LocaleMode::Required,
@@ -210,7 +259,12 @@ async fn read_baseline(db: &PostgresTestDb) -> TestResult<Vec<Value>> {
             }
         }
     }
-    Ok(profiles)
+    // Separate traced observations keep observer overhead out of latency profiles.
+    let planning = [
+        observe_plan_builds(&port, &ordinary).await?,
+        observe_plan_builds(&port, &localized).await?,
+    ];
+    Ok((profiles, planning))
 }
 
 async fn run_samples(

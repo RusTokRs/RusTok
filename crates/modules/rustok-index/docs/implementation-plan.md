@@ -5,9 +5,13 @@
 - Current milestone: `M9 - one logical plan, live joins and write cost`.
 - Baseline inspected on 2026-12-13 at `0e96b056d176`. This plan changes
   priorities. It does not switch traffic, stop a relay or change a schema.
-- **Next change** — instrument one ordinary and one localized materialized
-  query and the Direct control. Capture the existing Product write costs
-  on the same revision before changing either path.
+- **Current M9.1 scope.** The isolated stand has read latency for Direct
+  and the materialized query port, a single Product write pilot, and a
+  repository-backed consumer inventory. The next measurement counts calls
+  to the logical planner and records their duration for one ordinary root,
+  one localized root and a mounted Direct control. Keep these traced
+  observations separate from untraced latency profiles. Write contention
+  and actual provider enrollment remain unverified.
 - **Hold new copies.** Keep existing consumers and recovery obligations.
   Resume expansion only for an operation that passes the
   [admission criteria](#selective-materialization).
