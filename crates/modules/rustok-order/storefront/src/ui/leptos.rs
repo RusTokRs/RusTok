@@ -389,17 +389,20 @@ fn ScopedOrdersHistoryView(
         .map(|l| l.starts_with("ru"))
         .unwrap_or(false);
 
-    let (active_tab, set_active_tab) = signal("ALL".to_string());
+    const PAGE_SIZE: u64 = 30;
+    const MAX_PAGE: u64 = i32::MAX as u64;
+    let orders_base = route_context.module_route_base("orders");
+    let (history_query, set_history_query) = signal(("all".to_string(), 1_u64, 0_u64));
     let orders_resource = Resource::new_blocking(
-        move || active_tab.get(),
-        move |tab| async move {
+        move || history_query.get(),
+        move |query| async move {
             if !order_scope_is_current(auth, scope) {
-                return (tab, None);
+                return (query, None);
             }
-            let status = (tab != "ALL").then(|| tab.clone());
+            let status = (query.0 != "all").then(|| query.0.clone());
             let (token, tenant) = credentials.get_value();
-            let result = fetch_orders(Some(1), Some(30), status, token, tenant).await;
-            (tab, order_scope_is_current(auth, scope).then_some(result))
+            let result = fetch_orders(Some(query.1), Some(PAGE_SIZE), status, token, tenant).await;
+            (query, order_scope_is_current(auth, scope).then_some(result))
         },
     );
 
@@ -417,16 +420,15 @@ fn ScopedOrdersHistoryView(
 
                 // Filter tabs
                 <div class="flex flex-wrap gap-1.5 p-1 rounded-xl bg-muted/40 border border-border/60">
-                    {["ALL", "PENDING", "PROCESSING", "SHIPPED", "DELIVERED", "CANCELLED"].into_iter().map(|status| {
-                        let status_val = status.to_string();
-                        let status_val_btn = status_val.clone();
+                    {["all", "pending", "confirmed", "paid", "shipped", "delivered", "cancelled"].into_iter().map(|status| {
                         let label = match status {
-                            "ALL" => if is_ru { "Все" } else { "All" },
-                            "PENDING" => if is_ru { "Ожидают" } else { "Pending" },
-                            "PROCESSING" => if is_ru { "Сборка" } else { "Processing" },
-                            "SHIPPED" => if is_ru { "В пути" } else { "Shipped" },
-                            "DELIVERED" => if is_ru { "Доставлены" } else { "Delivered" },
-                            "CANCELLED" => if is_ru { "Отменены" } else { "Cancelled" },
+                            "all" => if is_ru { "Все" } else { "All" },
+                            "pending" => if is_ru { "Ожидают" } else { "Pending" },
+                            "confirmed" => if is_ru { "Подтверждены" } else { "Confirmed" },
+                            "paid" => if is_ru { "Оплачены" } else { "Paid" },
+                            "shipped" => if is_ru { "В пути" } else { "Shipped" },
+                            "delivered" => if is_ru { "Доставлены" } else { "Delivered" },
+                            "cancelled" => if is_ru { "Отменены" } else { "Cancelled" },
                             _ => status,
                         };
 
@@ -434,15 +436,16 @@ fn ScopedOrdersHistoryView(
                             <button
                                 type="button"
                                 class=move || {
-                                    if active_tab.get() == status_val {
+                                    if history_query.get().0 == status {
                                         "px-3 py-1 text-xs font-bold rounded-lg bg-background text-foreground shadow-xs transition cursor-pointer"
                                     } else {
                                         "px-3 py-1 text-xs font-semibold rounded-lg text-muted-foreground hover:text-foreground transition cursor-pointer"
                                     }
                                 }
+                                aria-pressed=move || (history_query.get().0 == status).to_string()
                                 on:click=move |_| {
-                                    if order_scope_is_current(auth, scope) {
-                                        set_active_tab.set(status_val_btn.clone());
+                                    if order_scope_is_current(auth, scope) && history_query.get_untracked().0 != status {
+                                        set_history_query.set((status.to_string(), 1, 0));
                                     }
                                 }
                             >
@@ -466,11 +469,16 @@ fn ScopedOrdersHistoryView(
                     if !order_scope_is_current(auth, scope) {
                         return None;
                     }
-                    orders_resource.get().and_then(|(tab, result)| {
-                        (tab == active_tab.get()).then_some(result).flatten()
+                    let orders_base = orders_base.clone();
+                    orders_resource.get().and_then(|(query, result)| {
+                        (query == history_query.get()).then_some(result).flatten()
                     }).map(|res| match res {
-                        Ok(data) => {
-                            if data.items.is_empty() {
+                        Ok(data) if data.page == history_query.get().1 && data.per_page == PAGE_SIZE => {
+                            let (tab, page, _) = history_query.get();
+                            let previous_tab = tab.clone();
+                            let has_previous = page > 1;
+                            let has_next = data.has_next && page < MAX_PAGE;
+                            let contents = if data.items.is_empty() {
                                 view! {
                                     <div class="rounded-2xl border border-dashed border-border/80 p-8 text-center">
                                         <div class="text-sm font-semibold text-foreground">
@@ -531,7 +539,7 @@ fn ScopedOrdersHistoryView(
                                                         } else {
                                                             view! {
                                                                 <a
-                                                                    href=format!("/orders?id={}", id_for_click)
+                                                                    href=format!("{orders_base}?{}", encode_ui_query_pairs(&[("order_id", id_for_click.as_str())]))
                                                                     class="inline-flex items-center rounded-xl bg-primary/10 border border-primary/25 px-3 py-1 text-xs font-semibold text-primary hover:bg-primary/20 transition"
                                                                 >
                                                                     {if is_ru { "Детали" } else { "Details" }}
@@ -544,11 +552,52 @@ fn ScopedOrdersHistoryView(
                                         }).collect_view()}
                                     </div>
                                 }.into_any()
-                            }
+                            };
+                            view! {
+                                {contents}
+                                {(has_previous || has_next).then(|| view! {
+                                    <nav aria-label=if is_ru { "Страницы заказов" } else { "Order pages" }
+                                        class="mt-6 flex flex-wrap items-center justify-center gap-3 border-t border-border pt-4 text-sm">
+                                        <button type="button" disabled=!has_previous
+                                            class="rounded-lg border border-border px-3 py-2 disabled:opacity-50"
+                                            on:click=move |_| {
+                                                if has_previous && order_scope_is_current(auth, scope) {
+                                                    let (active_tab, active_page, _) = history_query.get_untracked();
+                                                    if active_tab == previous_tab && active_page == page {
+                                                        set_history_query.set((active_tab, page - 1, 0));
+                                                    }
+                                                }
+                                            }>
+                                            {if is_ru { "Назад" } else { "Previous" }}
+                                        </button>
+                                        <span aria-current="page">{format!("{} {page}", if is_ru { "Страница" } else { "Page" })}</span>
+                                        <button type="button" disabled=!has_next
+                                            class="rounded-lg border border-border px-3 py-2 disabled:opacity-50"
+                                            on:click=move |_| {
+                                                if has_next && order_scope_is_current(auth, scope) {
+                                                    let (active_tab, active_page, _) = history_query.get_untracked();
+                                                    if active_tab == tab && active_page == page {
+                                                        set_history_query.set((active_tab, page + 1, 0));
+                                                    }
+                                                }
+                                            }>
+                                            {if is_ru { "Дальше" } else { "Next" }}
+                                        </button>
+                                    </nav>
+                                })}
+                            }.into_any()
                         }
-                        Err(err) => view! {
-                            <div class="rounded-2xl border border-destructive/20 bg-destructive/10 p-4 text-xs text-destructive">
-                                {err.to_string()}
+                        _ => view! {
+                            <div role="alert" class="space-y-3 rounded-xl border border-destructive/50 bg-card p-5 text-sm">
+                                <p>{if is_ru { "Не удалось загрузить историю заказов." } else { "Could not load order history." }}</p>
+                                <button type="button" class="rounded-lg border border-border px-3 py-2"
+                                    on:click=move |_| {
+                                        if order_scope_is_current(auth, scope) {
+                                            set_history_query.update(|query| query.2 = query.2.wrapping_add(1));
+                                        }
+                                    }>
+                                    {if is_ru { "Повторить" } else { "Retry" }}
+                                </button>
                             </div>
                         }.into_any()
                     })

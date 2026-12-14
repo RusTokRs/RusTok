@@ -5,8 +5,8 @@ Frontend module package for Storefront Order Tracking and Customer Order History
 ## Overview
 
 `@rustok/order-frontend` provides client-side order lookup, live lifecycle tracking, and customer order history components:
-- **`OrderView`**: Full-page order details and 5-stage lifecycle progress tracker (*Placed → Paid → Processing → Shipped → Delivered*), tracking code copier, financial summaries, line items breakdown, recipient address card, and printable receipt.
-- **`OrdersHistoryView`**: Customer portal view listing active and past orders, tab filters (*All, In Progress, Delivered, Cancelled*), quick order search, and order ID lookup for guest shoppers.
+- **`OrderView`**: Full-page Order details, recorded lifecycle events, tracking details, financial amounts, line items, and recipient address.
+- **`OrdersHistoryView`**: Authenticated history with owner-paginated status filters (30 orders per page), search within the shown page, and order-ID lookup. Lookup does not bypass ownership checks.
 
 ## GraphQL Contract
 
@@ -14,9 +14,11 @@ The package talks to backend GraphQL endpoints provided by `rustok-commerce`:
 - **`storefrontOrder(id: UUID!)`**: Fetch single order by UUID.
 - **`storefrontOrders(page: Int, perPage: Int, status: String)`**: Fetch paginated orders for the authenticated customer.
 
-## Local Storage Support
+## Session Scope
 
-For guest customers without an account, recent order IDs are securely remembered in `rustok_customer_recent_orders` and rendered in `OrdersHistoryView` with fast lookup.
+History uses the current storefront account and tenant. A refused session or
+failed read does not fall back to local order IDs. Page changes follow the
+owner's `hasNext` result; changing status returns to the first page.
 
 ## Usage
 
@@ -31,8 +33,8 @@ export default async function OrderPage({ params }) {
 }
 
 // Order history list
-export default function AccountOrdersPage({ locale, authToken }) {
-  return <OrdersHistoryView locale={locale} authToken={authToken} />;
+export default function AccountOrdersPage({ locale }) {
+  return <OrdersHistoryView locale={locale} />;
 }
 ```
 

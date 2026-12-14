@@ -9,7 +9,7 @@ mod tests {
         assert!(ui.contains("ScopedOrderView auth=auth.clone() scope=scope"));
         assert!(ui.contains("ScopedOrdersHistoryView auth=auth.clone() scope=scope"));
         assert!(ui.contains("id == current_id"));
-        assert!(ui.contains("tab == active_tab.get()"));
+        assert!(ui.contains("query == history_query.get()"));
         assert!(native.contains("shared_get::<CommerceOrderReadRuntime>()"));
         assert!(native.contains("auth.tenant_id != tenant.id"));
         assert!(native.contains("customer_id: Some(customer_id)"));

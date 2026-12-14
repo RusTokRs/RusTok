@@ -55,3 +55,8 @@ Order tracking presents milestones only when Order supplies their timestamps.
 Tracking numbers and carriers come from the owner; unrecorded delivery
 information is not estimated or synthesized. Displayed amounts remain the
 owner's exact decimal strings.
+
+Customer history requests 30 orders per page from the owner. Previous/Next use
+the current page and the owner's `has_next`; selecting a different status
+starts at page one. Only the current Auth scope and matching page/filter
+response may populate the list.

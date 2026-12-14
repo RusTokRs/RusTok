@@ -756,9 +756,14 @@ impl OrderService {
         }
 
         let total = query.clone().count(&self.db).await?;
+        let offset = page.saturating_sub(1).saturating_mul(per_page);
+        if offset >= total {
+            return Ok((Vec::new(), total));
+        }
         let orders = query
             .order_by_desc(entities::order::Column::CreatedAt)
-            .offset((page - 1) * per_page)
+            .order_by_desc(entities::order::Column::Id)
+            .offset(offset)
             .limit(per_page)
             .all(&self.db)
             .await?;
