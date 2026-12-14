@@ -1,8 +1,26 @@
 //! Index-owned operations shared by HTTP and embedded UI adapters.
-use rustok_api::{AuthContext, HostRuntimeContext, TenantContext};
+use rustok_core::rbac::{Permission, has_effective_permission};
 use rustok_index_ports::admin_http::*;
+use rustok_runtime::HostRuntimeContext;
+use uuid::Uuid;
 
 mod snapshot;
+
+// Built by the native host adapters from authenticated request context, not from wire input.
+pub struct IndexAdminActor {
+    pub user_id: Uuid,
+    pub tenant_id: Uuid,
+    pub permissions: Vec<Permission>,
+}
+
+// Resolved by the host independently of the authenticated token's tenant.
+pub struct IndexAdminTenant {
+    pub id: Uuid,
+    pub slug: String,
+    pub name: String,
+    pub default_locale: String,
+    pub is_active: bool,
+}
 
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
@@ -25,8 +43,8 @@ impl IndexAdminReplayStop {
 }
 
 fn validate_request_scope(
-    auth: &rustok_api::AuthContext,
-    tenant: &rustok_api::TenantContext,
+    auth: &IndexAdminActor,
+    tenant: &IndexAdminTenant,
 ) -> Result<(), AdminError> {
     if auth.tenant_id.is_nil()
         || tenant.id.is_nil()
@@ -41,8 +59,7 @@ fn validate_request_scope(
     Ok(())
 }
 
-fn authorize_bootstrap(auth: &rustok_api::AuthContext) -> Result<bool, AdminError> {
-    use rustok_api::{Permission, has_effective_permission};
+fn authorize_bootstrap(auth: &IndexAdminActor) -> Result<bool, AdminError> {
     if !has_effective_permission(&auth.permissions, &Permission::SETTINGS_READ) {
         return Err(AdminError::new("settings:read required to inspect Index"));
     }
@@ -53,8 +70,8 @@ fn authorize_bootstrap(auth: &rustok_api::AuthContext) -> Result<bool, AdminErro
 }
 
 fn authorize_operator(
-    auth: &rustok_api::AuthContext,
-    tenant: &rustok_api::TenantContext,
+    auth: &IndexAdminActor,
+    tenant: &IndexAdminTenant,
 ) -> Result<crate::IndexJobOperatorAuthority, AdminError> {
     crate::IndexJobOperatorAuthority::authorize(
         tenant.id,
@@ -66,7 +83,7 @@ fn authorize_operator(
 }
 
 fn replay_runtime(
-    host: &rustok_api::HostRuntimeContext,
+    host: &HostRuntimeContext,
 ) -> Result<crate::SharedIndexReplayRuntime, AdminError> {
     host.shared_get::<crate::SharedIndexReplayRuntime>()
         .ok_or_else(|| AdminError::new("Index replay runtime is unavailable"))
@@ -74,8 +91,8 @@ fn replay_runtime(
 
 fn operator_context(
     host: &HostRuntimeContext,
-    auth: &AuthContext,
-    tenant: &TenantContext,
+    auth: &IndexAdminActor,
+    tenant: &IndexAdminTenant,
 ) -> Result<
     (
         crate::IndexJobOperatorAuthority,
@@ -120,8 +137,8 @@ fn exact_job_id(input: &str) -> Result<uuid::Uuid, AdminError> {
 
 pub async fn fetch_bootstrap(
     host: &HostRuntimeContext,
-    auth: &AuthContext,
-    tenant: TenantContext,
+    auth: &IndexAdminActor,
+    tenant: IndexAdminTenant,
 ) -> Result<IndexAdminBootstrap, AdminError> {
     validate_request_scope(auth, &tenant)?;
     let can_manage = authorize_bootstrap(auth)?;
@@ -135,8 +152,8 @@ pub async fn fetch_bootstrap(
 
 pub async fn trigger_replay(
     host: &HostRuntimeContext,
-    auth: &AuthContext,
-    tenant: TenantContext,
+    auth: &IndexAdminActor,
+    tenant: IndexAdminTenant,
     input: TriggerReplayInput,
 ) -> Result<ReplayActionResult, AdminError> {
     use crate::IndexReplayRunStatus;
@@ -199,8 +216,8 @@ pub async fn trigger_replay(
 
 pub async fn cancel_job(
     host: &HostRuntimeContext,
-    auth: &AuthContext,
-    tenant: TenantContext,
+    auth: &IndexAdminActor,
+    tenant: IndexAdminTenant,
     input: CancelJobInput,
 ) -> Result<CancelActionResult, AdminError> {
     use crate::{IndexReplayCancelOutcome as Cancel, IndexReplayTerminalState as Terminal};
@@ -226,8 +243,8 @@ pub async fn cancel_job(
 
 pub async fn retry_job(
     host: &HostRuntimeContext,
-    auth: &AuthContext,
-    tenant: TenantContext,
+    auth: &IndexAdminActor,
+    tenant: IndexAdminTenant,
     input: RetryJobInput,
 ) -> Result<RetryActionResult, AdminError> {
     use crate::IndexJobRequeueOutcome;
@@ -265,28 +282,19 @@ pub async fn retry_job(
 
 #[cfg(test)]
 mod tests {
-    use rustok_api::{AuthContext, HostRuntimeContext, Permission, TenantContext};
-    use uuid::Uuid;
-
     use super::*;
 
-    fn scope(permissions: Vec<Permission>) -> (AuthContext, TenantContext) {
+    fn scope(permissions: Vec<Permission>) -> (IndexAdminActor, IndexAdminTenant) {
         let tenant_id = Uuid::new_v4();
-        let auth = AuthContext {
+        let auth = IndexAdminActor {
             user_id: Uuid::new_v4(),
-            session_id: Uuid::new_v4(),
             tenant_id,
             permissions,
-            client_id: None,
-            scopes: vec![],
-            grant_type: "user".into(),
         };
-        let tenant = TenantContext {
+        let tenant = IndexAdminTenant {
             id: tenant_id,
             name: "Fixture".into(),
             slug: "fixture".into(),
-            domain: None,
-            settings: serde_json::json!({}),
             default_locale: "en".into(),
             is_active: true,
         };
@@ -319,6 +327,20 @@ mod tests {
         tenant.is_active = true;
         auth.user_id = Uuid::nil();
         assert!(validate_request_scope(&auth, &tenant).is_err());
+    }
+
+    #[tokio::test]
+    async fn native_bootstrap_rejects_untrusted_scope_before_reading_storage() {
+        let host = HostRuntimeContext::new(sea_orm::DatabaseConnection::default());
+
+        let (actor, mut tenant) = scope(vec![Permission::SETTINGS_READ]);
+        tenant.id = Uuid::nil();
+        let err = fetch_bootstrap(&host, &actor, tenant).await.unwrap_err();
+        assert_eq!(err.to_string(), "Index admin access is denied");
+
+        let (actor, tenant) = scope(vec![Permission::MODULES_MANAGE]);
+        let err = fetch_bootstrap(&host, &actor, tenant).await.unwrap_err();
+        assert_eq!(err.to_string(), "settings:read required to inspect Index");
     }
 
     #[test]

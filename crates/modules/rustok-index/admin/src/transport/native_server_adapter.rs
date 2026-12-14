@@ -10,8 +10,8 @@ pub use rustok_index::admin_http::IndexAdminReplayStop;
 async fn backend_context() -> Result<
     (
         rustok_api::HostRuntimeContext,
-        rustok_api::AuthContext,
-        rustok_api::TenantContext,
+        rustok_index::admin_http::IndexAdminActor,
+        rustok_index::admin_http::IndexAdminTenant,
     ),
     ServerFnError,
 > {
@@ -23,7 +23,21 @@ async fn backend_context() -> Result<
         .map_err(ServerFnError::new)?;
     let host = use_context::<rustok_api::HostRuntimeContext>()
         .ok_or_else(|| ServerFnError::new("Index host runtime is unavailable"))?;
-    Ok((host, auth, tenant))
+    Ok((
+        host,
+        rustok_index::admin_http::IndexAdminActor {
+            user_id: auth.user_id,
+            tenant_id: auth.tenant_id,
+            permissions: auth.permissions,
+        },
+        rustok_index::admin_http::IndexAdminTenant {
+            id: tenant.id,
+            slug: tenant.slug,
+            name: tenant.name,
+            default_locale: tenant.default_locale,
+            is_active: tenant.is_active,
+        },
+    ))
 }
 
 #[server(prefix = "/api/fn", endpoint = "index/bootstrap", input = leptos::server_fn::codec::Json, client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient)]

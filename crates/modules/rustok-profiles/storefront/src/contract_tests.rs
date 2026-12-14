@@ -7,6 +7,8 @@ fn crate_api_defines_minimal_contract_sections() {
         "## Minimum Contract Set",
         "### Input DTOs/Commands",
         "### Domain Invariants",
+        "Native Auth Scope Binding",
+        "Follow Receipt Binding",
         "### Events / Outbox Side Effects",
         "### Errors / Failure Codes",
     ] {

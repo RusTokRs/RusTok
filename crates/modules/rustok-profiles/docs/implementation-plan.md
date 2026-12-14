@@ -39,7 +39,7 @@ now select or clear an avatar through a Media-owned list of recent ready
 uploads. The same form now uploads PNG, JPEG or WebP up to 512 KiB for
 users with Media create permission, through the Media owner endpoint.
 A successful upload selects a draft only; saving the avatar is a separate
-Profiles mutation. Banner editing is not exposed.
+Profiles mutation. Banner editing is not exposed. Native authenticated profile reads and owner mutations now bind the expected user ID and tenant slug and recheck both against the server request context; stale or missing auth scope fails closed. Follow receipts are also checked against the requested target and positive revision before UI state is updated.
 
 The storefront mounts `/modules/profiles?handle=<handle>`, supports SSR-first
 native and explicit GraphQL transports, package i18n, approved avatar/banner

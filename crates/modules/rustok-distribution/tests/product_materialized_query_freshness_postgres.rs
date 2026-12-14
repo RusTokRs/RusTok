@@ -1,6 +1,6 @@
 #![cfg(feature = "mod-product")]
 
-use std::{env, error::Error, sync::Arc};
+use std::{env, error::Error, sync::Arc, time::Instant};
 
 use rustok_api::Patch;
 
@@ -302,6 +302,7 @@ async fn verify_product_update_refreshes_all_locales(
     let catalog = CatalogService::new(writer.clone(), bus.clone());
     let actor = Uuid::new_v4();
     let vendor = "fan-out vendor";
+    let command_started = Instant::now();
     catalog
         .update_product(
             TENANT_ID,
@@ -313,6 +314,7 @@ async fn verify_product_update_refreshes_all_locales(
             },
         )
         .await?;
+    let owner_command_us = u64::try_from(command_started.elapsed().as_micros())?;
 
     let refreshes = ProductIndexLocaleRefreshSource::new(database.source.clone())
         .list(TENANT_ID, 0, 8)
@@ -326,7 +328,17 @@ async fn verify_product_update_refreshes_all_locales(
         .source
         .query_one_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
-            "SELECT product.index_revision
+            "SELECT product.index_revision,
+                    (SELECT count(*) FROM product_index_locale_refresh_ledger l
+                     WHERE l.tenant_id = $2 AND l.product_id = $3 AND l.root_event_id = $1)
+                      AS locale_refresh_rows,
+                    (SELECT count(*) FROM product_variant_index_refresh_ledger v
+                     WHERE v.tenant_id = $2 AND v.product_id = $3 AND v.root_event_id = $1)
+                      AS variant_refresh_rows,
+                    (SELECT count(*) FROM product_index_locale_refresh_ledger l
+                     JOIN sys_events published ON published.id = l.refresh_id
+                     WHERE l.tenant_id = $2 AND l.product_id = $3 AND l.root_event_id = $1)
+                      AS locale_outbox_rows_before_relay
              FROM sys_events event
              JOIN product_index_refresh_causes cause ON cause.root_event_id = event.id
              JOIN products product ON product.tenant_id = cause.tenant_id AND product.id = cause.product_id
@@ -338,6 +350,16 @@ async fn verify_product_update_refreshes_all_locales(
         .ok_or_else(|| std::io::Error::other("missing committed ProductUpdated cause"))?;
     let live_revision = u64::try_from(committed.try_get::<i64>("", "index_revision")?)?;
 
+    let locale_refresh_rows = committed.try_get::<i64>("", "locale_refresh_rows")?;
+    let variant_refresh_rows = committed.try_get::<i64>("", "variant_refresh_rows")?;
+    let locale_outbox_rows_before_relay =
+        committed.try_get::<i64>("", "locale_outbox_rows_before_relay")?;
+    assert_eq!(
+        (locale_refresh_rows, variant_refresh_rows, locale_outbox_rows_before_relay),
+        (3, 0, 0),
+        "vendor edit must record two live locales and one tombstone before relay"
+    );
+
     let last_sequence_no = refreshes
         .last()
         .expect("three locale targets")
@@ -347,6 +369,7 @@ async fn verify_product_update_refreshes_all_locales(
         CanonicalProductIndexRefreshEventFactory,
         bus.clone(),
     );
+    let mut locale_samples = Vec::with_capacity(refreshes.len());
     for refresh in refreshes {
         assert_eq!(refresh.root_event_id(), root_event_id);
         assert_eq!(refresh.product_id(), CONTROL_PRODUCT_ID);
@@ -355,8 +378,11 @@ async fn verify_product_update_refreshes_all_locales(
         if !deleted {
             assert_eq!(refresh.source_version(), live_revision);
         }
+        let relay_started = Instant::now();
+        let published = relay.publish_next_locale(TENANT_ID).await?;
+        let relay_publish_us = u64::try_from(relay_started.elapsed().as_micros())?;
         assert_eq!(
-            relay.publish_next_locale(TENANT_ID).await?,
+            published,
             ProductIndexRefreshRelayStepOutcome::Published {
                 sequence_no: refresh.sequence_no(),
                 refresh_id: refresh.refresh_id(),
@@ -392,6 +418,7 @@ async fn verify_product_update_refreshes_all_locales(
             *source_version,
             (),
         )?;
+        let apply_started = Instant::now();
         let outcome = persist_index_source_refresh(
             &runtime.mutations,
             runtime.schemas.registry(),
@@ -400,6 +427,13 @@ async fn verify_product_update_refreshes_all_locales(
             &delivery,
         )
         .await?;
+        let index_apply_us = u64::try_from(apply_started.elapsed().as_micros())?;
+        locale_samples.push(serde_json::json!({
+            "locale": locale,
+            "tombstone": deleted,
+            "relay_publish_us": relay_publish_us,
+            "index_apply_us": index_apply_us,
+        }));
         assert_eq!(
             outcome.mutation_outcome(),
             IndexReplayMutationOutcome::Applied
@@ -456,6 +490,18 @@ async fn verify_product_update_refreshes_all_locales(
     assert_eq!(
         restarted.publish_next_locale(TENANT_ID).await?,
         ProductIndexRefreshRelayStepOutcome::Idle { last_sequence_no }
+    );
+    println!(
+        "M91_PRODUCT_WRITE_PILOT {}",
+        serde_json::json!({
+            "profile": "embedded_product_vendor_edit_one_writer",
+            "owner_command_us": owner_command_us,
+            "committed_product_updated_rows": 1,
+            "locale_refresh_rows": locale_refresh_rows,
+            "variant_refresh_rows": variant_refresh_rows,
+            "locale_outbox_rows_before_relay": locale_outbox_rows_before_relay,
+            "locale_samples": locale_samples,
+        })
     );
     Ok(())
 }
@@ -794,7 +840,9 @@ CREATE TABLE tenants (
     id UUID PRIMARY KEY
 );
 CREATE TABLE oauth_apps (
-    id UUID PRIMARY KEY
+    id UUID PRIMARY KEY,
+    tenant_id UUID NOT NULL,
+    UNIQUE (tenant_id, id)
 );
 "#,
     )
