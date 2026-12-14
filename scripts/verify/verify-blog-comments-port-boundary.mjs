@@ -457,10 +457,12 @@ if (directBypasses.length > 0) {
   failures.push(`${servicePath}: direct CommentsService bypass ${directBypasses.sort().join('|')}`);
 }
 
+// Rustfmt may wrap a method chain between the lookup and its result check.
+const snapshotPolicyChains = snapshotPolicy.replace(/\s*\n\s*\.(?=await\b|is_some\()/g, '.');
 for (const smokeCase of fallbackEvidence?.fallback_smoke?.cases ?? []) {
   for (const marker of smokeCase.source_markers ?? []) requireMarker(service, marker, `${fallbackEvidencePath}:${smokeCase.operation}`);
   for (const marker of smokeCase.typed_error_markers ?? []) requireMarker(service, marker, `${fallbackEvidencePath}:${smokeCase.operation}:error`);
-  for (const marker of smokeCase.snapshot_markers ?? []) requireMarker(snapshotPolicy, marker, `${fallbackEvidencePath}:${smokeCase.operation}:snapshot`);
+  for (const marker of smokeCase.snapshot_markers ?? []) requireMarker(snapshotPolicyChains, marker, `${fallbackEvidencePath}:${smokeCase.operation}:snapshot`);
   if (!expectedOperations.includes(smokeCase.operation)) failures.push(`${fallbackEvidencePath}: unknown operation ${smokeCase.operation}`);
   if (!(evidence?.fallback_smoke?.degraded_modes ?? []).includes(smokeCase.degraded_mode)) {
     failures.push(`${fallbackEvidencePath}: degraded mode drift for ${smokeCase.operation}`);

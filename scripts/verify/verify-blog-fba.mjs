@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { isCurrentCommentsThreadContract, matchesBlogCommentsOperations } from './lib/comments-fba-contract.mjs';
 import { collectBlogFbaVerificationChainFailures } from './blog-fba-verification-chain.mjs';
-import { blogProjectionRestartWiringFailures, hasBlogProjectionRegistration } from './blog-comment-projection-wiring.mjs';
+import { blogProjectionRestartWiringFailures, hasBlogProjectionRegistration, hasBlogProjectionRevisionIncrement } from './blog-comment-projection-wiring.mjs';
 
 function read(path) { return fs.readFileSync(path, 'utf8'); }
 function json(path) { return JSON.parse(read(path)); }
@@ -297,6 +297,7 @@ if (registry.verification_chain?.source_gates?.comments_event_projection?.restar
 const snapshotInvalidation = projection.snapshot_invalidation ?? {};
 if (snapshotInvalidation.source !== 'blog_posts' || snapshotInvalidation.cursor !== 'latest committed comment_projection_revision for the tenant/post' || snapshotInvalidation.keying !== 'public snapshot identity includes projection_revision' || snapshotInvalidation.redis_enumeration !== false) fail('snapshot_invalidation registry drift');
 const projectionSource = read(projectionHandlerPath);
+if (!hasBlogProjectionRevisionIncrement(projectionSource)) fail('blog comment projection must advance the revision with checked_add(1)');
 const projectionRevisionMigration = readMigration(projectionRevisionMigrationPath);
 const snapshotSource = read('crates/modules/rustok-blog/src/integrations/public_comments_snapshot.rs');
 hasAll(projectionSource, [
@@ -312,7 +313,6 @@ hasAll(projectionSource, [
   'txn.rollback().await?;',
   'post.comment_count < 0',
   'checked_sub(post.comment_count)',
-  'post.comment_projection_revision.checked_add(1)',
   'persist_comment_projection_in_tx(&txn, &current_post, authoritative_count)',
   'persist_comment_projection_in_tx(&txn, &post, authoritative_count)',
   'blog_post::Column::CommentProjectionRevision',

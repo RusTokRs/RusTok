@@ -54,3 +54,23 @@ export function blogProjectionRestartWiringFailures(source) {
   }
   return failures;
 }
+
+export function hasBlogProjectionRevisionIncrement(source) {
+  return /\bpost\.comment_projection_revision\.checked_add\(1\)/.test(normalizeRust(source));
+}
+
+export function hasBlogProjectionRevisionWrite(source) {
+  return /\.col_expr\(blog_post::Column::CommentProjectionRevision,Expr::value\(next\),?\)/.test(normalizeRust(source));
+}
+
+export function blogProjectionProductionCode(source) {
+  const code = maskRustNonCode(source);
+  const tests = /#\[cfg\(test\)\]\s*mod tests\s*\{/.exec(code);
+  if (!tests) return code;
+  let depth = 1;
+  for (let i = tests.index + tests[0].length; i < code.length; i += 1) {
+    if (code[i] === '{') depth += 1;
+    if (code[i] === '}' && --depth === 0) return code.slice(0, tests.index) + code.slice(i + 1);
+  }
+  throw new Error('unterminated Blog comment projection tests module');
+}
