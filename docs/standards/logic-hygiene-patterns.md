@@ -4976,6 +4976,7 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-VEC-FRONT-REMOVE: detects .remove(0) syntactically inside a loop. Receiver types and loop trip counts are not resolved.
 - P-RUST-HASHMAP-DOUBLE-LOOKUP: detects if !receiver.contains_key(..) followed by receiver.insert(..) on the same syntactic receiver in the then-branch. It does not prove the receiver is a HashMap or that replacing the branch with Entry preserves evaluation order.
 - P-RUST-UNNECESSARY-BOXING: detects Box<Vec<_>>, Box<String>, Vec<Box<_>>, and direct Box::new(Vec/String constructor) forms. Recursive layout, pinning, ABI, and stable-address requirements still need review.
+- P-RUST-PACKED-LAYOUT-MISUSE: detects repr(packed) and repr(C, packed(N)) on structs and unions. It does not inspect field accesses or prove undefined behavior; packed layouts may be required by a wire format or external ABI.
 - P-RUST-LINKEDLIST-LOCALITY: detects LinkedList type paths and constructors. It does not prove that the workload is sequential or that node splicing is unnecessary.
 - P-RUST-TRANSMUTE-OVERUSE: detects calls named transmute or transmute_copy; it does not prove that a particular conversion is unsound.
 - P-RUST-MAYBEUNINIT-PROOF: detects assume_init family operations; it does not track which fields or elements were initialized.

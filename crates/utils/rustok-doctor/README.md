@@ -26,8 +26,8 @@ borrowed clone/owned-conversion candidates (including immediate
 read-only view chains), narrow DeserializeOwned/borrowed-input zero-copy
 opportunities, Box::leak lifetime escapes, temporary format! append,
 front-removal inside loops, a narrow contains_key/insert branch pattern,
-redundant collection boxing, LinkedList use, and unsafe memory/pinning
-operations. These are heuristic candidates, not type-resolved proofs. The
+redundant collection boxing, LinkedList use, packed struct/union layout
+risks, and unsafe memory/pinning operations. These are heuristic candidates, not type-resolved proofs. The
 native checks do not invoke Clippy. The existing explicit Cargo-diagnostics
 input remains a separate optional adapter.
 

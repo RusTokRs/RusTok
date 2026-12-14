@@ -1746,3 +1746,53 @@ fn run(value: String) {
         .collect();
     assert_eq!(lines, [3, 4]);
 }
+
+
+#[test]
+fn ast_rust_engineering_reports_packed_structs_and_unions_only() {
+    let source = r#"
+#[repr(packed)]
+struct Packed {
+    byte: u8,
+    word: u32,
+}
+#[repr(C, packed(2))]
+struct PackedC {
+    word: u16,
+    tail: u32,
+}
+#[repr(C)]
+struct NaturallyAligned {
+    byte: u8,
+    word: u32,
+}
+#[repr(align(64))]
+struct CacheAligned {
+    word: u64,
+}
+#[repr(C, packed)]
+union PackedUnion {
+    word: u32,
+    bytes: [u8; 4],
+}
+#[cfg(test)]
+#[repr(packed)]
+struct TestOnlyPacked {
+    value: u32,
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/layout.rs"), source);
+    let lines: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-PACKED-LAYOUT-MISUSE")
+        .map(|finding| finding.line)
+        .collect();
+    assert_eq!(lines, [2, 7, 21]);
+    assert!(
+        findings
+            .iter()
+            .filter(|finding| finding.pattern_id == "P-RUST-PACKED-LAYOUT-MISUSE")
+            .all(|finding| finding.confidence == rustok_doctor::Confidence::Heuristic
+                && finding.evidence == rustok_doctor::Evidence::Ast)
+    );
+}

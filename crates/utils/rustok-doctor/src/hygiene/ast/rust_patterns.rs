@@ -2,12 +2,13 @@ use super::{AstFinding, Severity, is_test_item};
 use crate::catalog::rule::*;
 use std::collections::BTreeSet;
 
+use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{
     BinOp, Expr, ExprCall, ExprForLoop, ExprIf, ExprLoop, ExprMethodCall, ExprPath, ExprWhile,
-    FnArg, GenericArgument, GenericParam, Lit, Member, Path, PathArguments, ReturnType, Signature,
-    Type, TypeParamBound, TypePath, UnOp, WherePredicate,
+    FnArg, GenericArgument, GenericParam, Lit, Member, Meta, Path, PathArguments, ReturnType,
+    Signature, Token, Type, TypeParamBound, TypePath, UnOp, WherePredicate,
 };
 
 pub(super) fn scan(file: &syn::File, source: &str) -> Vec<AstFinding> {
@@ -244,6 +245,38 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
             return;
         }
         visit::visit_item_impl(self, item);
+    }
+
+    fn visit_item_struct(&mut self, item: &'ast syn::ItemStruct) {
+        if let Some(line) = packed_repr_line(&item.attrs)
+            .filter(|_| !is_test_item(&item.attrs))
+        {
+            self.add(
+                line,
+                RUST_PACKED_LAYOUT_MISUSE,
+                "Packed Struct Layout",
+                Severity::Medium,
+                "repr(packed) reduces field alignment and can make fields unaligned. Creating ordinary references to unaligned fields is undefined behavior; this is a layout audit candidate, not proof that an unsafe access exists. Packed layouts may be required by a wire format or external ABI.",
+                "Use packed layout only for a documented wire-format or ABI requirement. Prefer naturally aligned in-memory types; when packed access is required, use value copies or raw-pointer unaligned operations and never create ordinary references to potentially unaligned fields.",
+            );
+        }
+        visit::visit_item_struct(self, item);
+    }
+
+    fn visit_item_union(&mut self, item: &'ast syn::ItemUnion) {
+        if let Some(line) = packed_repr_line(&item.attrs)
+            .filter(|_| !is_test_item(&item.attrs))
+        {
+            self.add(
+                line,
+                RUST_PACKED_LAYOUT_MISUSE,
+                "Packed Union Layout",
+                Severity::Medium,
+                "repr(packed) reduces field alignment and can make union fields unaligned. Creating ordinary references to unaligned fields is undefined behavior; this is a layout audit candidate, not proof that an unsafe access exists. Packed layouts may be required by a wire format or external ABI.",
+                "Use packed layout only for a documented wire-format or ABI requirement. Prefer naturally aligned in-memory types; when packed access is required, use value copies or raw-pointer unaligned operations and never create ordinary references to potentially unaligned fields.",
+            );
+        }
+        visit::visit_item_union(self, item);
     }
 
     fn visit_expr_for_loop(&mut self, item: &'ast ExprForLoop) {
@@ -609,6 +642,25 @@ fn receiver_mentions_pin(expression: &Expr) -> bool {
         },
         _ => false,
     }
+}
+
+fn packed_repr_line(attributes: &[syn::Attribute]) -> Option<usize> {
+    attributes.iter().find_map(|attribute| {
+        if !attribute.path().is_ident("repr") {
+            return None;
+        }
+        let metas = attribute
+            .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
+            .ok()?;
+        metas
+            .iter()
+            .any(|meta| match meta {
+                Meta::Path(path) => path.is_ident("packed"),
+                Meta::List(list) => list.path.is_ident("packed"),
+                Meta::NameValue(value) => value.path.is_ident("packed"),
+            })
+            .then(|| attribute.span().start().line)
+    })
 }
 
 fn is_read_only_borrow_method(method: &str) -> bool {
