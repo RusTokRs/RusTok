@@ -897,6 +897,33 @@ pub fn format_product_list_price_from(
     )
 }
 
+#[cfg(target_arch = "wasm32")]
+pub(super) fn reprice_recommendation_cards(
+    seed: &rustok_product_relations_storefront::ProductRecommendations,
+    fresh: Option<&rustok_product_relations_storefront::ProductRecommendations>,
+    currency: Option<&str>,
+) -> rustok_product_relations_storefront::ProductRecommendations {
+    use rustok_product_relations_storefront::{ProductRecommendations, RelatedProduct};
+    let group = |seed: &[RelatedProduct], fresh: Option<&[RelatedProduct]>| {
+        seed.iter().filter_map(|item| {
+            let verified = match fresh {
+                Some(fresh) => Some(fresh.iter().find(|product| product.id == item.id)?),
+                None => None,
+            };
+            let mut card = item.clone();
+            card.price_from = verified
+                .and_then(|product| product.price_from.as_ref())
+                .filter(|price| Some(price.currency_code.as_str()) == currency)
+                .cloned();
+            Some(card)
+        }).collect()
+    };
+    ProductRecommendations {
+        related: group(&seed.related, fresh.map(|result| result.related.as_slice())),
+        accessories: group(&seed.accessories, fresh.map(|result| result.accessories.as_slice())),
+    }
+}
+
 pub(super) fn related_product_links(
     route_base: &str,
     currency: Option<String>,

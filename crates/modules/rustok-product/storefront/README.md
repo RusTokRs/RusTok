@@ -47,6 +47,10 @@ wires Cart SSR and the optional buyer assets explicitly.
   scope, effective tenant/channel activation and the existing Media URL resolver.
   A standalone GraphQL client fetches the same Product Relations projection.
   Relation read failures or an empty result do not remove the Product detail.
+  The scoped buyer island updates these rails after explicit currency changes:
+  stale prices vanish immediately, links retain the new currency, and only
+  identity-matched quotes from the live Cart/auth scope can be displayed.
+  The original card order and images stay in place.
   The GraphQL adapter distinguishes a missing response field from an explicit null
   product. It decodes camelCase search options separately from the native payload.
   On wider screens, search and facets sit beside the results in a two-column layout;

@@ -63,6 +63,7 @@ export interface ProductBuyerPanelProps {
   initialError?: BuyerErrorCode | null;
   initialQuote?: StorefrontProductPricingDetail | null;
   localePaths?: Readonly<Record<string, string>>;
+  onExplicitCurrencyChange?: (currencyCode: string | null) => void;
   onSelectedVariantChange?: (variant: StorefrontProductVariant | null) => void;
 }
 
@@ -106,6 +107,7 @@ function ProductBuyerInteraction({
   initialQuote = null,
   localePaths = {},
   onSelectedVariantChange,
+  onExplicitCurrencyChange,
 }: ProductBuyerPanelProps & { initialRoute: BuyerRoute }) {
   const messages = useTranslations("Product");
   const cartMessages = useTranslations("Cart");
@@ -563,18 +565,20 @@ function ProductBuyerInteraction({
             id="product-buyer-currency"
             value={request.currencyCode ?? ""}
             disabled={cartState.isUpdating}
-            onChange={(event) =>
+            onChange={(event) => {
+              const currencyCode = event.target.value || undefined;
+              onExplicitCurrencyChange?.(currencyCode ?? null);
               setInput(
                 updateBuyerInput(input, {
                   request: {
                     ...request,
-                    currencyCode: event.target.value || undefined,
+                    currencyCode,
                     regionId: null,
                     priceListId: null,
                   },
                 }),
-              )
-            }
+              );
+            }}
           >
             <option value="">{messages("buyerNotSelected")}</option>
             {[

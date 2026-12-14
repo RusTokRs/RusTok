@@ -35,6 +35,7 @@ pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl In
         Ok(input) => input,
         Err(error) => return view! { <Alert>{buyer::error_message(error, snapshot.route.locale.as_deref())}</Alert> }.into_any(),
     };
+    let refresh_recommendations = use_context::<Callback<Option<String>>>();
     let labels = StoredValue::new(buyer::labels(snapshot.route.locale.as_deref()));
     let base = snapshot
         .route
@@ -283,7 +284,13 @@ pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl In
                     children=move |axis| view! { <BuyerAxisControl snapshot input generation attribute_id=axis.attribute_id label=axis.name locked /> } />
             </div>
             <div class="grid gap-3 sm:grid-cols-2">
-                <div class="space-y-2" on:change=move |event| change_input(input, generation, buyer::change_currency(&input.get_untracked(), event_target_value(&event)))>
+                <div class="space-y-2" on:change=move |event| {
+                    let next = buyer::change_currency(&input.get_untracked(), event_target_value(&event));
+                    if let Some(refresh) = refresh_recommendations {
+                        refresh.run(next.request.currency_code.clone());
+                    }
+                    change_input(input, generation, next);
+                }>
                     <Label r#for="product-buyer-currency">{labels.get_value().currency}</Label>
                     <Select id="product-buyer-currency" options=currency_options value=currency set_value=set_currency disabled=locked />
                 </div>
@@ -463,10 +470,20 @@ pub fn mount_product_buyer(
     if &snapshot.route.query != current_query {
         return Err("Product buyer route changed before the client mounted".to_string());
     }
+    let (refresh, clean_recommendations) =
+        super::recommendations::client::mount(&root, &snapshot, cart).unzip();
     root.set_inner_html("");
     let handle = mount_to(root, move || {
         provide_context(cart);
+        if let Some(refresh) = refresh {
+            provide_context(Callback::new(move |currency| refresh.change_currency(currency)));
+        }
         view! { <ProductBuyerInteraction snapshot /> }
     });
-    Ok(Box::new(move || drop(handle)))
+    Ok(Box::new(move || {
+        if let Some(clean_recommendations) = clean_recommendations {
+            clean_recommendations();
+        }
+        drop(handle);
+    }))
 }

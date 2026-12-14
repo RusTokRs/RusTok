@@ -133,3 +133,12 @@ Product owner's sellable variants qualifies for a minimum, and the amount and
 compare-at values come from the same Pricing result. There is no fallback to
 legacy Product prices or another currency. Unknown prices leave otherwise
 visible cards in place.
+
+On the Product page, changing the display currency refreshes the optional
+recommendation price observation without resetting the selected SKU, quantity
+or Cart. Cards and their merchant-defined ordering remain intact; a quote in
+the old currency leaves the screen immediately. A response must match the
+current Product and currency selection before its amounts can be displayed.
+The selected currency is used in recommendation links; clearing it removes
+prices and the currency from those links. An inferred buyer currency is not an
+explicit recommendation-price selection.

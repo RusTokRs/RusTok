@@ -168,15 +168,17 @@ export default async function ProductDetailPage({
           initialRoute={buyerRoute}
           initialError={buyerError}
           initialQuote={pricingData}
+          recommendations={
+            <Suspense fallback={null}>
+              <RelatedProductsSection
+                productId={product.id}
+                locale={locale}
+                tenantSlug={tenantSlug}
+                routeCurrency={query.currency}
+              />
+            </Suspense>
+          }
         />
-        <Suspense fallback={null}>
-          <RelatedProductsSection
-            productId={product.id}
-            locale={locale}
-            tenantSlug={tenantSlug}
-            routeCurrency={query.currency}
-          />
-        </Suspense>
       </div>
     </main>
   );

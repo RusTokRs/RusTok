@@ -437,12 +437,14 @@ fn SelectedProductCard(product: Option<ProductDetail>) -> impl IntoView {
     let related_currency = crate::core::buyer::route_input(&route_context)
         .ok()
         .and_then(|input| input.currency_code);
-    let related_links = crate::core::related_product_links(
-        &related_base, related_currency.clone(), std::mem::take(&mut product.related_products),
-    );
-    let accessory_links = crate::core::related_product_links(
-        &related_base, related_currency, std::mem::take(&mut product.accessories),
-    );
+    let recommendations = rustok_product_relations_storefront::ProductRecommendations {
+        related: std::mem::take(&mut product.related_products),
+        accessories: std::mem::take(&mut product.accessories),
+    };
+    let recommendation_seed = (!recommendations.related.is_empty() || !recommendations.accessories.is_empty())
+        .then(|| serde_json::to_string(&recommendations).ok())
+        .flatten();
+    let has_recommendations = !recommendations.related.is_empty() || !recommendations.accessories.is_empty();
     let view_model = build_selected_product_view_model(&product, locale.as_deref());
     #[cfg(feature = "ssr")]
     let tenant = use_context::<rustok_api::TenantContext>().map(|tenant| tenant.slug);
@@ -488,7 +490,7 @@ fn SelectedProductCard(product: Option<ProductDetail>) -> impl IntoView {
     let has_specs = !view_model.attributes.is_empty();
 
     view! {
-        <article class="min-w-0 space-y-6 rounded-xl border border-border bg-background p-4 sm:p-6">
+        <article data-product-detail-id=product.id.clone() class="min-w-0 space-y-6 rounded-xl border border-border bg-background p-4 sm:p-6">
             <div class="grid min-w-0 gap-5 lg:grid-cols-2 lg:gap-x-8">
                 <header class="min-w-0 space-y-2 lg:col-start-2 lg:row-start-1">
                     <div class="flex flex-wrap items-center gap-2 text-xs font-medium text-muted-foreground">
@@ -558,11 +560,11 @@ fn SelectedProductCard(product: Option<ProductDetail>) -> impl IntoView {
                     })}
                 </div>
             })}
-            <rustok_product_relations_storefront::RelatedProducts
-                items=accessory_links locale=locale.clone()
-                kind=rustok_product_relations_storefront::RecommendationKind::Accessories
-            />
-            <rustok_product_relations_storefront::RelatedProducts items=related_links locale=locale.clone() />
+            {has_recommendations.then(|| view! {
+                <div data-product-recommendations-seed=recommendation_seed class="space-y-6">
+                    {super::recommendations::rails(related_base, locale.clone(), related_currency, recommendations)}
+                </div>
+            })}
         </article>
     }.into_any()
 }

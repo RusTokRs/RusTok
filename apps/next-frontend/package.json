@@ -23,6 +23,7 @@
     "test:notifications": "node --experimental-strip-types --test packages/rustok-notifications/src/notifications-frontend.test.mjs",
     "test:order": "node --experimental-strip-types --test packages/rustok-order/src/order-frontend.test.mjs",
     "test:pricing": "node --experimental-strip-types --test packages/rustok-pricing/src/pricing-frontend.test.mjs",
+    "test:recommendations": "node --experimental-strip-types --test packages/rustok-product-relations/src/currency.test.mjs",
     "test:product": "node --experimental-strip-types --test packages/rustok-product/src/catalog/pricing.test.mjs packages/rustok-product/src/product-frontend.test.mjs",
     "test:profiles": "node --experimental-strip-types --test packages/rustok-profiles/src/profiles-frontend.test.mjs",
     "test:blog": "node --experimental-strip-types --test packages/rustok-blog/src/utils/comments-order.test.mjs packages/rustok-blog/src/utils/reading-time.test.mjs packages/rustok-blog/src/utils/reactions.test.mjs packages/rustok-blog/src/utils/preview-request.test.mjs packages/rustok-blog/src/utils/comments-pagination.test.mjs packages/rustok-blog/src/utils/search.test.mjs",

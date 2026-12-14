@@ -111,6 +111,36 @@ pub async fn fetch_products(
     })
 }
 
+#[cfg(target_arch = "wasm32")]
+pub(super) async fn refresh_recommendation_prices(
+    product_id: uuid::Uuid,
+    locale: Option<String>,
+    currency: Option<String>,
+) -> TransportResult<rustok_product_relations_storefront::ProductRecommendations> {
+    let native_locale = locale.clone();
+    let native_currency = currency.clone();
+    let detail = execute_selected_transport(
+        "product",
+        selected_transport_path(),
+        move || native_server_adapter::fetch_product_detail(
+            Some(product_id), None, native_locale, native_currency,
+        ),
+        move || graphql_adapter::fetch_product_detail(
+            Some(product_id), None, locale, currency,
+        ),
+    ).await?;
+    let Some(product) = detail else {
+        return Ok(rustok_product_relations_storefront::ProductRecommendations::default());
+    };
+    if product.id != product_id.to_string() {
+        return Err(storefront_identity_error("Product recommendation response identity mismatch"));
+    }
+    Ok(rustok_product_relations_storefront::ProductRecommendations {
+        related: product.related_products,
+        accessories: product.accessories,
+    })
+}
+
 /// Facet bucket counts for the requested attribute codes on the selected transport path.
 pub async fn fetch_catalog_facets(
     locale: String,

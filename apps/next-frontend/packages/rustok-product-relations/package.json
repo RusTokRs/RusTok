@@ -5,6 +5,10 @@
   "type": "module",
   "main": "./src/index.tsx",
   "types": "./src/index.tsx",
+  "exports": {
+    ".": "./src/index.tsx",
+    "./client": "./src/client.tsx"
+  },
   "license": "BUSL-1.1",
   "dependencies": {
     "@rustok/next-fluent": "github:RusTokRs/next-fluent#14f870bb900069762054dc882427c654a69822be",
