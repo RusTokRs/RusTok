@@ -22,7 +22,7 @@ async function mount(page: Page, allowedNonce: string): Promise<void> {
   const [actions, storefrontBridge, navigationBootstrap, cspSource] = await Promise.all([
     readFile(runtime, 'utf8'), readFile(bridge, 'utf8'), readFile(bootstrap, 'utf8'), readFile(securityHeaders, 'utf8'),
   ]);
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"></head><body>
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="rustok-enabled-modules" content="product,cart,commerce"></head><body>
     <div class="probe" data-testid="host-probe">Host</div>
     <section data-rustok-page-builder-storefront="true">
       <style data-fly-project-styles="true" nonce="${nonce}">

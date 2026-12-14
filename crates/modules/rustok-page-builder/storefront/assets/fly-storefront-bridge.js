@@ -5,6 +5,48 @@
   var state = window[STATE_KEY] || { installed: false, count: null };
   window[STATE_KEY] = state;
 
+  var productActions = new Set(["catalog:open", "add_to_cart", "cart:add", "buy_now"]);
+  var actionSelector = "[data-fly-action], [data-fly-host-product-disabled]";
+
+  function isProductEnabled() {
+    // This is the existing host projection, not an author-supplied payload or module list.
+    var nodes = document.querySelectorAll("meta[name='rustok-enabled-modules']");
+    if (nodes.length !== 1 || nodes[0].parentElement !== document.head) return false;
+    var content = nodes[0].getAttribute("content");
+    if (!content || content.length > 16384) return false;
+    var parts = content.split(",");
+    var seen = new Set();
+    for (var i = 0; i < parts.length; i++) {
+      var slug = parts[i];
+      if (!/^[a-z0-9](?:[a-z0-9_]{0,46}[a-z0-9])?$/.test(slug) || seen.has(slug)) return false;
+      seen.add(slug);
+    }
+    return seen.has("product");
+  }
+
+  function syncProductActions() {
+    var enabled = isProductEnabled();
+    var roots = document.querySelectorAll("[data-fly-page-body]");
+    for (var i = 0; i < roots.length; i++) {
+      var controls = roots[i].querySelectorAll(actionSelector);
+      for (var j = 0; j < controls.length; j++) {
+        var control = controls[j];
+        if (landingRoot(control) !== roots[i]) continue;
+        var action = null;
+        if (!enabled) {
+          try { action = JSON.parse(control.getAttribute("data-fly-action")); }
+          catch { /* Invalid actions have no host behavior. */ }
+        }
+        control.toggleAttribute("data-fly-host-product-disabled",
+          action?.kind === "emit_event" && productActions.has(action.event));
+      }
+      if (!enabled) {
+        var error = roots[i].parentElement?.querySelector(":scope > [data-fly-bridge-error='buyer_handoff_invalid']");
+        if (error) error.hidden = true;
+      }
+    }
+  }
+
   // With no Cart owner connected, an authored "0" is not evidence of an empty cart.
   // Re-run on each included script so multiple independently rendered landings synchronize.
   function syncCounters() {
@@ -15,6 +57,7 @@
     }
   }
   syncCounters();
+  syncProductActions();
   if (state.installed) return;
   state.installed = true;
 
@@ -22,18 +65,26 @@
   // counters in sync with the owner's last observation without reinstalling event listeners.
   var counterSelector = "[data-fly-island='cart_count']";
   var observer = new MutationObserver(function (records) {
+    var countersChanged = false;
+    var actionsChanged = false;
     for (var i = 0; i < records.length; i++) {
+      if (records[i].type === "attributes") actionsChanged = true;
       var added = records[i].addedNodes;
       for (var j = 0; j < added.length; j++) {
         var node = added[j];
-        if (node.nodeType === 1 && (node.matches(counterSelector) || node.querySelector(counterSelector))) {
-          syncCounters();
-          return;
-        }
+        if (node.nodeType !== 1) continue;
+        if (node.matches(counterSelector) || node.querySelector(counterSelector)) countersChanged = true;
+        if (node.matches(actionSelector) || node.querySelector(actionSelector)) actionsChanged = true;
       }
     }
+    if (countersChanged) syncCounters();
+    if (actionsChanged) syncProductActions();
   });
-  observer.observe(document.documentElement, { childList: true, subtree: true });
+  observer.observe(document.documentElement, {
+    childList: true, subtree: true, attributes: true, attributeFilter: ["data-fly-action"]
+  });
+  window.addEventListener("rustok:storefront:enabled-modules", syncProductActions);
+  window.addEventListener("pageshow", syncProductActions);
 
   function landingRoot(element) {
     return element && typeof element.closest === "function"
@@ -159,6 +210,7 @@
     // Named provider actions belong to their provider, not a similarly named host event.
     if (detail.kind !== "emit_event") return;
     var name = detail.event || "";
+    if (productActions.has(name) && !isProductEnabled()) return;
     var data = detail.payload || {};
 
     if (name === "add_to_cart" || name === "cart:add" || name === "buy_now") {

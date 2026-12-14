@@ -180,8 +180,10 @@ function App() {
       authRefused={!authAvailable} authScopeIsCurrent={isCurrent} enabled={enabled}>
       <SecondCartProbe />
     </CartProvider>}
-    <PageBuilderContent html={replacement
-      ? '<span data-fly-island="cart_count" data-testid="replacement-count">0</span>' : html} css="" />
+    <EnabledModulesClientProvider initialModules={['product']}>
+      <PageBuilderContent html={replacement
+        ? '<span data-fly-island="cart_count" data-testid="replacement-count">0</span>' : html} css="" />
+    </EnabledModulesClientProvider>
     {checkout && <div data-testid="checkout"><CheckoutView locale="ru" tenantSlug="acme" /></div>}
     {buyer && <div data-testid="buyer"><ProductBuyerPanel
       product={product} locale="ru" tenantSlug="acme"

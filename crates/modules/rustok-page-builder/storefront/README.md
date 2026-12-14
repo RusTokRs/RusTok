@@ -27,6 +27,13 @@ Product's normal module admission still applies. The built-in Product Showcase
 starter in Pages uses this action; no Product records or offers are embedded
 in the landing artifact.
 
+Both storefronts use the host's effective module projection. When Product is
+unavailable, they hide and ignore the typed catalog and Product buyer actions,
+including on already-published artifacts. No author payload can enable them.
+This is UI composition, not authorization: the Product route and owner still
+make their normal admission decisions. Cart controls, other provider actions
+and ordinary editorial links keep their own contracts.
+
 For an `emit_event` named `add_to_cart`, `cart:add` or `buy_now`, the payload must supply a
 non-nil UUID `variantId` and a root-relative `buyerHref` shaped as
 `/[locale]/products/[handle]` (or `/products/[handle]`); optional `quantity` is a positive i32,

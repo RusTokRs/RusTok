@@ -140,9 +140,12 @@ pub fn render_storefront_page_with_context(
 // 'none', unlike a style attribute on the wrapper. Authored CSS is scoped separately below.
 const LANDING_CONTAINMENT_CSS: &str = "section[data-rustok-page-builder-storefront],section[data-rustok-page-builder-inline-storefront]{isolation:isolate;contain:style layout}\n";
 
+const LANDING_CAPABILITY_CSS: &str =
+    "[data-fly-page-body] [data-fly-host-product-disabled]{display:none!important}";
+
 fn storefront_scoped_css(css: &str) -> String {
     format!(
-        "{LANDING_CONTAINMENT_CSS}{}",
+        "{LANDING_CONTAINMENT_CSS}{}\n{LANDING_CAPABILITY_CSS}",
         scope_landing_css(css, LANDING_SCOPE_SELECTOR)
     )
 }
