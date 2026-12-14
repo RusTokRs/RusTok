@@ -1,0 +1,29 @@
+name: Pricing public errors focused
+on:
+  push:
+    branches: [ci/pricing-public-errors-focused]
+permissions:
+  contents: read
+env:
+  PRICING_CANDIDATE: d65fcc56b60a3c246e571ab44d54fda89ad08018
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+jobs:
+  pricing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.PRICING_CANDIDATE }}
+          persist-credentials: false
+      - name: Confirm checkout
+        run: test "$(git rev-parse HEAD)" = "$PRICING_CANDIDATE"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+      - name: Pricing error policy tests
+        run: cargo test --locked --config 'profile.dev.package."*".opt-level=0' -p rustok-pricing --lib error::tests
+      - name: Pricing public owner port regressions
+        run: cargo test --locked --config 'profile.dev.package."*".opt-level=0' -p rustok-pricing --lib tests::ports::canonical_port
