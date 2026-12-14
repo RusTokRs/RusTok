@@ -50,10 +50,11 @@ const loadShopCategories = cache((locale: string, tenantSlug: string | null) =>
     .then((categories) => buildShopCategoryCards(localizedPath(locale, "/products"), categories))
     .catch(() => null),
 );
-const loadShopProducts = cache((locale: string, tenantSlug: string | null, fetchLimit: ShopNewProductCount) =>
+const loadShopProducts = cache((locale: string, tenantSlug: string | null, fetchLimit: ShopNewProductCount, categoryId: string | null) =>
   fetchStorefrontProducts(storefrontGraphql, locale, {
     page: 1,
     perPage: fetchLimit,
+    categoryId: categoryId ?? undefined,
     ...newestPublishedCatalogSort,
   }, tenantSlug).catch(() => null),
 );
@@ -111,12 +112,13 @@ function CategoryEntrances({ categories, t, retryHref }: {
   );
 }
 
-function NewProducts({ list, locale, retryHref, t, count = SHOP_LIMIT }: {
+function NewProducts({ list, locale, retryHref, t, count = SHOP_LIMIT, categoryId = null }: {
   list: StorefrontProductListResponse | null;
   locale: string;
   retryHref: string;
   t: ShopText;
   count?: ShopNewProductCount;
+  categoryId?: string | null;
 }) {
   const cards = list
     ? Array.from(new Map(list.items.map((item) => [item.id, item])).values()).slice(0, count)
@@ -127,7 +129,7 @@ function NewProducts({ list, locale, retryHref, t, count = SHOP_LIMIT }: {
         <h2 id="shop-new-products" className="text-xl font-semibold">{t("recentlyPublished")}</h2>
         {cards.length > 0 && (
           <Button asChild variant="outline" size="sm">
-            <Link href={newestPublishedCatalogHref(locale)} prefetch={false}>
+            <Link href={newestPublishedCatalogHref(locale, categoryId)} prefetch={false}>
               {t("viewAll")}
               <ChevronRight aria-hidden="true" className="size-4 rtl:rotate-180" />
             </Link>
@@ -162,17 +164,17 @@ export async function ShopCatalogCategories({ locale, tenantSlug, retryHref }: S
 }
 
 export async function ShopCatalogNewProducts({
-  locale, tenantSlug, retryHref, count = SHOP_LIMIT, fetchLimit = count,
-}: ShopCatalogProps & { count?: ShopNewProductCount; fetchLimit?: ShopNewProductCount }) {
-  const [list, t] = await Promise.all([loadShopProducts(locale, tenantSlug, fetchLimit), loadShopText(locale)]);
-  return <NewProducts list={list} locale={locale} retryHref={retryHref} t={t} count={count} />;
+  locale, tenantSlug, retryHref, count = SHOP_LIMIT, categoryId = null,
+}: ShopCatalogProps & { count?: ShopNewProductCount; categoryId?: string | null }) {
+  const [list, t] = await Promise.all([loadShopProducts(locale, tenantSlug, count, categoryId), loadShopText(locale)]);
+  return <NewProducts list={list} locale={locale} retryHref={retryHref} t={t} count={count} categoryId={categoryId} />;
 }
 
 /** The native Shop landing previews real channel-owned catalog data only. */
 export async function ShopCatalog({ locale, tenantSlug, retryHref }: ShopCatalogProps) {
   const [categories, list, t] = await Promise.all([
     loadShopCategories(locale, tenantSlug),
-    loadShopProducts(locale, tenantSlug, SHOP_LIMIT),
+    loadShopProducts(locale, tenantSlug, SHOP_LIMIT, null),
     loadShopText(locale),
   ]);
   return (

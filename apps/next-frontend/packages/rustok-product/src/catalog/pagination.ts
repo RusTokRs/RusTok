@@ -90,10 +90,11 @@ export function storefrontCatalogReturnHref(locale: string, search: string): str
   return catalogHref(path, storefrontCatalogContext(new URLSearchParams(search)));
 }
 
-/** Start at page one without carrying a landing, SKU or category selection into the catalog. */
-export function newestPublishedCatalogHref(locale: string): string {
+/** Start at page one with newest-first ordering and only the optional authored category. */
+export function newestPublishedCatalogHref(locale: string, categoryId: string | null = null): string {
   const { sortBy, sortDirection } = newestPublishedCatalogSort;
   return storefrontCatalogReturnHref(locale, new URLSearchParams({
+    ...(categoryId ? { category_id: categoryId } : {}),
     sort_by: sortBy,
     sort_direction: sortDirection,
   }).toString());

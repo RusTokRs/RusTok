@@ -41,11 +41,12 @@ impl CatalogListInput {
 }
 
 /// Use the same publication order as the Shop preview fetch on the full catalog route.
-pub(crate) fn newest_published_catalog_href(catalog_path: &str) -> String {
+pub(crate) fn newest_published_catalog_href(catalog_path: &str, category_id: Option<String>) -> String {
     let order = CatalogListInput::newest_published();
     apply_ui_query_pairs(catalog_path, &[
         ("sort_by", order.sort_by),
         ("sort_direction", order.sort_direction),
+        ("category_id", category_id),
     ])
 }
 
@@ -247,7 +248,12 @@ mod tests {
     fn shop_new_arrivals_link_uses_the_preview_order_on_explicit_and_short_paths() {
         let suffix = "?sort_by=published_at&sort_direction=desc";
         for path in ["/ru/modules/products", "/modules/products"] {
-            assert_eq!(newest_published_catalog_href(path), format!("{path}{suffix}"));
+            assert_eq!(newest_published_catalog_href(path, None), format!("{path}{suffix}"));
+            let category = "aaaaaaaa-1111-4444-abcd-111111111111";
+            assert_eq!(
+                newest_published_catalog_href(path, Some(category.into())),
+                format!("{path}{suffix}&category_id={category}"),
+            );
         }
         let order = CatalogListInput::newest_published();
         assert_eq!(normalize_sort_by(order.sort_by.clone()), order.sort_by);

@@ -69,9 +69,10 @@ pub(crate) async fn fetch_shop_categories(
     ).await
 }
 
-pub(crate) async fn fetch_shop_catalog(locale: String, limit: u64) -> TransportResult<ProductList> {
+pub(crate) async fn fetch_shop_catalog(locale: String, limit: u64, category_id: Option<String>) -> TransportResult<ProductList> {
     let request = FetchRequest { locale: Some(locale), ..Default::default() };
-    fetch_catalog_list(&request, CatalogListInput::newest_published(), 1, limit).await
+    let controls = CatalogListInput { category_id, ..CatalogListInput::newest_published() };
+    fetch_catalog_list(&request, controls, 1, limit).await
 }
 
 pub async fn fetch_products(

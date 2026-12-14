@@ -24,6 +24,18 @@ mod contract_tests;
 
 pub use css_scope::{LANDING_SCOPE_SELECTOR, scope_landing_css};
 pub use rustok_page_builder::shop_catalog_slot::ShopCatalogSlot;
+#[cfg(feature = "ssr")]
+mod shop_catalog;
+#[cfg(feature = "ssr")]
+pub use shop_catalog::discover_shop_catalog_sources;
+
+/// Exact identity shared by a host-rendered source and the authored slot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShopCatalogRequest {
+    pub kind: ShopCatalogSlot,
+    /// Canonical category ID for dedicated arrivals only.
+    pub category_id: Option<String>,
+}
 pub use localized_route::{
     LocalizedPageBuilderStorefront, StorefrontLocalizedRouteOutput,
     render_storefront_localized_request, render_storefront_localized_slug,
@@ -256,7 +268,7 @@ pub const FLY_STOREFRONT_BRIDGE_JS: &str = include_str!("../assets/fly-storefron
 /// Trusted, already rendered Product sections staged in a published Shop.
 pub struct ShopCatalogSources {
     pub locale: String,
-    pub sections: Vec<(ShopCatalogSlot, AnyView)>,
+    pub sections: Vec<(ShopCatalogRequest, AnyView)>,
 }
 
 /// Renders a pre-compiled, verified static landing artifact (SSR HTML and scoped CSS)
@@ -295,8 +307,9 @@ pub fn StaticLandingStorefront(
             <div data-fly-page-body="true" lang=content_locale inner_html=html></div>
             {shop_catalog.map(|catalog| view! {
                 <div data-rustok-shop-catalog-staging="true" class="space-y-6" hidden>
-                    {catalog.sections.into_iter().map(|(kind, body)| view! {
-                        <div data-rustok-shop-catalog-source=kind.marker() lang=catalog.locale.clone()>{body}</div>
+                    {catalog.sections.into_iter().map(|(request, body)| view! {
+                        <div data-rustok-shop-catalog-source=request.kind.marker()
+                            data-rustok-shop-category=request.category_id lang=catalog.locale.clone()>{body}</div>
                     }).collect_view()}
                 </div>
             })}

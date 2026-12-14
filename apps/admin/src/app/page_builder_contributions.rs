@@ -303,6 +303,11 @@ fn ResolvedPageBuilderContributionScope(
     permissions: Vec<String>,
     children: ChildrenFn,
 ) -> impl IntoView {
+    #[cfg(not(target_arch = "wasm32"))]
+    if rustok_pages_admin::pages_shop_catalog_modules_enabled(enabled_modules.iter().map(String::as_str)) {
+        provide_context(rustok_pages_admin::ShopCategoryDirectory(load_shop_category_options));
+    }
+
     let extensions = Vec::new();
     #[cfg(any(feature = "ui-blog", feature = "ui-forum"))]
     let mut extensions = extensions;
@@ -341,4 +346,22 @@ fn ResolvedPageBuilderContributionScope(
         }
         .into_any(),
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn load_shop_category_options(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    locale: String,
+) -> rustok_pages_admin::ShopCategoryDirectoryFuture {
+    Box::pin(async move {
+        rustok_product_admin::fetch_catalog_search_options(token, tenant_slug, locale)
+            .await
+            .map(|options| options.category_options.into_iter().map(|category| {
+                rustok_pages_admin::ShopCategoryOption {
+                    id: category.value,
+                    label: category.label,
+                }
+            }).collect())
+    })
 }

@@ -417,3 +417,13 @@ pages-builder-shop-new-products-settings = Настройки блока «Но�
 pages-builder-shop-new-products-count = Максимальное количество товаров
 pages-builder-shop-new-products-count-help = Настройка применяется после публикации главной магазина. Если блоков «Новинки» несколько, показывается первый доступный блок.
 pages-builder-shop-new-products-apply = Применить количество
+
+pages-builder-shop-new-products-category = Категория
+pages-builder-shop-new-products-category-choose = Выберите категорию
+pages-builder-shop-new-products-category-all = Все категории
+pages-builder-shop-new-products-category-unknown = Сохранённая категория недоступна. Выберите другую или сбросьте фильтр.
+pages-builder-shop-new-products-category-loading = Загружаем категории каталога…
+pages-builder-shop-new-products-category-unavailable = Категории каталога недоступны или у вас нет прав на просмотр.
+pages-builder-shop-new-products-category-empty = В каталоге нет структурных категорий.
+pages-builder-shop-new-products-category-apply = Применить категорию
+pages-builder-shop-new-products-category-reset = Сбросить фильтр по категории

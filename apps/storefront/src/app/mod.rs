@@ -200,23 +200,21 @@ fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl In
                         let slot_locale = locale.clone();
                         let slot_catalog = catalog_href.clone();
                         let shop_slot: rustok_pages_storefront::ShopCatalogSlotRenderer =
-                            std::sync::Arc::new(move |kinds| {
-                                let source = kinds.iter().filter_map(|kind| kind.product_count()).max()
-                                    .map(|limit| rustok_product_storefront::ShopNewProductsSource::new(slot_locale.clone(), limit));
-                                kinds.into_iter().filter_map(|kind| {
-                                    let body = if kind == ShopCatalogSlot::Categories {
+                            std::sync::Arc::new(move |requests| {
+                                requests.into_iter().filter_map(|request| {
+                                    let body = if request.kind == ShopCatalogSlot::Categories {
                                         view! {
                                             <rustok_product_storefront::ShopCatalogCategories locale=slot_locale.clone()
                                                 catalog_href=slot_catalog.clone() />
                                         }.into_any()
                                     } else {
-                                        let limit = kind.product_count()?;
+                                        let limit = request.kind.product_count()?;
                                         view! {
                                             <rustok_product_storefront::ShopNewProducts locale=slot_locale.clone()
-                                                catalog_href=slot_catalog.clone() limit source />
+                                                catalog_href=slot_catalog.clone() limit category_id=request.category_id.clone() />
                                         }.into_any()
                                     };
-                                    Some((kind, body))
+                                    Some((request, body))
                                 }).collect()
                             });
                         (render.0)(Some(fallback), Some(shop_slot))

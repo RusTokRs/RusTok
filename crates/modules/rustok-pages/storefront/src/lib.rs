@@ -25,7 +25,7 @@ pub use builder::PublishedLandingBody;
 #[cfg(feature = "ssr")]
 pub use builder::{
     PublishedStorefrontCategoryLayout, PublishedStorefrontSectionHome, ShopCatalogSlot,
-    ShopCatalogSlotRenderer,
+    ShopCatalogRequest, ShopCatalogSlotRenderer,
 };
 #[cfg(feature = "ssr")]
 pub use rustok_pages::{StorefrontSection, storefront_section_routes::StorefrontSectionLocaleRoute};

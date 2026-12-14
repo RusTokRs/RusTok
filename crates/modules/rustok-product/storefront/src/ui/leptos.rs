@@ -1353,30 +1353,21 @@ pub fn ShopCatalogCategories(locale: String, catalog_href: String) -> impl IntoV
     }
 }
 
-/// One bounded Product owner read shared by the variants staged for this landing.
-#[derive(Clone, Copy)]
-pub struct ShopNewProductsSource(Resource<transport::TransportResult<ProductList>>);
-
-impl ShopNewProductsSource {
-    pub fn new(locale: String, limit: u64) -> Self {
-        let limit = crate::core::normalize_shop_preview_limit(limit);
-        Self(Resource::new_blocking(
-            move || (locale.clone(), limit),
-            |(locale, limit)| transport::fetch_shop_catalog(locale, limit),
-        ))
-    }
-}
-
-/// Newest published cards, without category, detail or quote reads.
+/// Newest published cards (optionally scoped to a category), without detail or quote reads.
 #[component]
 pub fn ShopNewProducts(
     locale: String,
     catalog_href: String,
     #[prop(default = crate::core::SHOP_PREVIEW_LIMIT)] limit: u64,
-    #[prop(optional_no_strip)] source: Option<ShopNewProductsSource>,
+    #[prop(optional_no_strip)] category_id: Option<String>,
 ) -> impl IntoView {
     let limit = crate::core::normalize_shop_preview_limit(limit);
-    let products = source.unwrap_or_else(|| ShopNewProductsSource::new(locale.clone(), limit)).0;
+    let request_key = (locale.clone(), limit, category_id.clone());
+    let products = Resource::new_blocking(
+        move || request_key.clone(),
+        |(locale, limit, category_id)| transport::fetch_shop_catalog(locale, limit, category_id),
+    );
+    let category_id = StoredValue::new(category_id);
     let locale = StoredValue::new(locale);
     let catalog_href = StoredValue::new(catalog_href);
     let loading = move || locale.with_value(|locale| t(Some(locale), "product-shop-loading", "Loading catalog…"));
@@ -1394,7 +1385,7 @@ pub fn ShopNewProducts(
                         let title = t(Some(&locale), "product-shop-new-products", "New products");
                         let browse_catalog = (!view_model.items.is_empty()).then(|| {
                             let href = catalog_href.with_value(|href| {
-                                crate::catalog_controls::newest_published_catalog_href(href)
+                                crate::catalog_controls::newest_published_catalog_href(href, category_id.get_value())
                             });
                             let label = t(Some(&locale), "product-shop-view-all-products", "View all products");
                             view! {

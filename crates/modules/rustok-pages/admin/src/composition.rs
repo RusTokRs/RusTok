@@ -2121,9 +2121,33 @@ fn PagesFlyBuilder(
                     }.into_any();
                 }
                 #[cfg(not(target_arch = "wasm32"))]
-                provide_context(rustok_page_builder_admin::editor::SsrInspectorPropertySection(
-                    Arc::new(crate::shop_catalog_settings::shop_new_products_settings),
-                ));
+                {
+                    use crate::shop_catalog_settings::{ShopCategoryDirectory, shop_new_products_settings};
+                    let category_locale = document_locale.clone();
+                    let directory = use_context::<ShopCategoryDirectory>().filter(|_| can_edit);
+                    let categories = directory.map(|directory| Resource::new(
+                        move || {
+                            let allowed = current_user.get().is_some_and(|user| {
+                                crate::effective_permissions_grant(&user.permissions, "products:read")
+                            });
+                            (token.get(), tenant.get(), allowed)
+                        },
+                        move |(token, tenant, allowed)| {
+                            let locale = category_locale.clone();
+                            async move {
+                                if !allowed || tenant.is_none() {
+                                    return Err("Product category directory unavailable".to_owned());
+                                }
+                                (directory.0)(token, tenant, locale).await
+                            }
+                        },
+                    ));
+                    provide_context(rustok_page_builder_admin::editor::SsrInspectorPropertySection(
+                        Arc::new(move |controller, editable, locale| {
+                            shop_new_products_settings(controller, editable, locale, categories)
+                        }),
+                    ));
+                }
             }
             let page_id = page.id.clone();
             let locale_query = rustok_ui_core::encode_ui_query_pairs(&[(core::DOCUMENT_LOCALE_QUERY_KEY, &document_locale)]);

@@ -421,3 +421,13 @@ pages-builder-shop-new-products-settings = New arrivals settings
 pages-builder-shop-new-products-count = Maximum number of products
 pages-builder-shop-new-products-count-help = Applies after publishing the Shop homepage. If there are several New arrivals blocks, the first eligible block is shown.
 pages-builder-shop-new-products-apply = Apply count
+
+pages-builder-shop-new-products-category = Category
+pages-builder-shop-new-products-category-choose = Choose a category
+pages-builder-shop-new-products-category-all = All categories
+pages-builder-shop-new-products-category-unknown = The saved category is not available. Choose another or clear the filter.
+pages-builder-shop-new-products-category-loading = Loading Product categories…
+pages-builder-shop-new-products-category-unavailable = Product categories are unavailable or you do not have access.
+pages-builder-shop-new-products-category-empty = No structural categories are available.
+pages-builder-shop-new-products-category-apply = Apply category
+pages-builder-shop-new-products-category-reset = Clear category filter

@@ -13,35 +13,36 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
-  SHOP_CATALOG_ATTRIBUTE, SHOP_CATALOG_MARKERS, SHOP_NEW_PRODUCT_SLOTS,
-  type PublishedShopCatalogSlots, type ShopNewProductCount,
+  SHOP_CATALOG_ATTRIBUTE, SHOP_CATALOG_CATEGORY_ATTRIBUTE, SHOP_CATALOG_MARKERS, readShopArrival,
+  type PublishedShopCatalogSlots, type ShopArrival,
 } from "./shop-catalog-slots";
 
 const LANDING_BODY = '.fly-page-body[data-fly-page-body="true"]';
 const SELECTOR = `div[${SHOP_CATALOG_ATTRIBUTE}]`;
 type Targets = Partial<Record<keyof typeof SHOP_CATALOG_MARKERS, HTMLDivElement>> & {
-  newProducts?: { node: HTMLDivElement; count: ShopNewProductCount };
+  newProducts?: { node: HTMLDivElement; arrival: ShopArrival };
 };
 
 function firstEmptyTargets(body: HTMLDivElement): Targets {
   const targets: Targets = {};
   for (const node of body.querySelectorAll(SELECTOR)) {
-    if (!(node instanceof HTMLDivElement) || node.closest(LANDING_BODY) !== body ||
+    if (!(node instanceof HTMLDivElement) || node.closest("[data-fly-page-body]") !== body ||
+        body.contains(node.closest("[data-rustok-page-builder-storefront]")) ||
         node.childElementCount !== 0 || node.textContent?.trim()) continue;
     const marker = node.getAttribute(SHOP_CATALOG_ATTRIBUTE);
     switch (marker) {
       case SHOP_CATALOG_MARKERS.combined: targets.combined ??= node; break;
       case SHOP_CATALOG_MARKERS.categories: targets.categories ??= node; break;
       default: {
-        const arrival = SHOP_NEW_PRODUCT_SLOTS.find((slot) => slot.marker === marker);
-        if (arrival) targets.newProducts ??= { node, count: arrival.count };
+        const arrival = readShopArrival(marker, node.getAttribute(SHOP_CATALOG_CATEGORY_ATTRIBUTE));
+        if (arrival) targets.newProducts ??= { node, arrival };
       }
     }
   }
   return targets;
 }
 
-export function PublishedShopCatalogPortal({ locale, allowCombined, categories, newProducts }: PublishedShopCatalogSlots) {
+export function PublishedShopCatalogPortal({ locale, allowCombined, categories, newProducts, arrival }: PublishedShopCatalogSlots) {
   const anchor = useRef<HTMLSpanElement>(null);
   const [targets, setTargets] = useState<Targets>({});
 
@@ -69,12 +70,12 @@ export function PublishedShopCatalogPortal({ locale, allowCombined, categories, 
           {targets.categories && categories
             ? createPortal(<div lang={locale}>{categories}</div>, targets.categories)
             : null}
-          {arrivals && newProducts[arrivals.count]
-            ? createPortal(<div lang={locale}>{newProducts[arrivals.count]}</div>, arrivals.node)
+          {arrivals && newProducts && arrival?.count === arrivals.arrival.count && arrival?.categoryId === arrivals.arrival.categoryId
+            ? createPortal(<div lang={locale}>{newProducts}</div>, arrivals.node)
             : null}
         </>
       ) : allowCombined && targets.combined ? (
-        createPortal(<div lang={locale} className="space-y-8 border-t border-border pt-6">{categories}{newProducts[8]}</div>, targets.combined)
+        createPortal(<div lang={locale} className="space-y-8 border-t border-border pt-6">{categories}{newProducts}</div>, targets.combined)
       ) : null}
     </>
   );

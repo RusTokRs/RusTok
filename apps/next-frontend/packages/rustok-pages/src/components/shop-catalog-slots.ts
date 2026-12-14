@@ -11,6 +11,7 @@
 import type { ReactNode } from "react";
 
 export const SHOP_CATALOG_ATTRIBUTE = "data-rustok-shop-catalog";
+export const SHOP_CATALOG_CATEGORY_ATTRIBUTE = "data-rustok-shop-category";
 export const SHOP_CATALOG_MARKERS = {
   combined: "v1",
   categories: "categories-v1",
@@ -23,14 +24,29 @@ export const SHOP_NEW_PRODUCT_SLOTS = [
 ] as const;
 export type ShopNewProductCount = (typeof SHOP_NEW_PRODUCT_SLOTS)[number]["count"];
 
+export interface ShopArrival {
+  count: ShopNewProductCount;
+  categoryId: string | null;
+}
+
+export function readShopArrival(marker: string | null, category: string | null): ShopArrival | null {
+  const slot = SHOP_NEW_PRODUCT_SLOTS.find((entry) => entry.marker === marker);
+  if (!slot) return null;
+  if (category === null || category === "") return { count: slot.count, categoryId: null };
+  if (category.length !== 36 || category === "00000000-0000-0000-0000-000000000000" ||
+      !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(category)) return null;
+  return { count: slot.count, categoryId: category };
+}
+
 export interface ShopCatalogBlocks {
   categories?: ReactNode;
-  newProducts?: (count: ShopNewProductCount, fetchLimit: ShopNewProductCount) => ReactNode;
+  newProducts?: (arrival: ShopArrival) => ReactNode;
 }
 
 export interface PublishedShopCatalogSlots {
   categories?: ReactNode;
-  newProducts: Partial<Record<ShopNewProductCount, ReactNode>>;
+  newProducts?: ReactNode;
+  arrival: ShopArrival | null;
   locale: string;
   allowCombined: boolean;
 }
