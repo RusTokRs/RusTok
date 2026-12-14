@@ -72,11 +72,11 @@ channel visibility, deterministic published landing artifacts and page routes.
   Existing page drafts and published artifacts are not rewritten by a starter update.
 - Enforce `pages:*` permissions in adapters and services.
 
-## Storefront homepage
+## Website homepage
 
 In Admin → Modules → Pages settings, set `storefront_home_page_id` to the
 UUID of a Page Builder page with a reviewed publication. Leave it blank to
-use the built-in storefront homepage. The setting selects one page per
+use the built-in website homepage. The setting selects one page per
 tenant, with the ordinary locale fallback and channel visibility rules.
 Other published Pages remain available at their own URLs and can be selected
 later. Configure/publish the Page first; assignment alone never publishes
@@ -90,11 +90,27 @@ the host keeps its built-in home. The public `storefrontHomePage` GraphQL
 query and the native Pages owner return only the safe published landing plus
 localized title and description, not the editable document.
 
+## Section homepages
+
+The website root does not serve as the homepage of every installed section.
+Shop, Blog, and Forum each read `storefront_home_page_id` from their **own**
+module settings (Commerce, Blog, and Forum respectively). These independently
+select a published Page Builder page. The Forms module does not publish a section
+route, so it has no homepage assignment.
+
+The storefront mounts the optional publication only on that section's entry
+page. The separate Shop entry does not replace the Product catalog or checkout.
+Blog and Forum keep their own listings, filters and details. Pages and the
+section owner must be effectively enabled for the tenant and current channel
+(Shop also needs Product). The website homepage can still combine content from
+available modules; its assignment does not depend on Shop, Blog or Forum.
+Unavailable or unassigned section pages keep the ordinary section view.
+
 ## Storefront category layout
 
 In Admin → Modules → Pages settings, set `storefront_category_layout_page_id`
 to the UUID of a published Page Builder page. One assignment serves all
-verified structural categories for that tenant, with normal locale fallback
+verified structural categories for that tenant when Commerce and Product are enabled, with normal locale fallback
 and channel visibility. Use it for content above results, such as a banner,
 editorial copy, or links. Title, subcategory navigation, the live product grid,
 facets, sorting, paging, and canonical category URLs remain Product-owned.

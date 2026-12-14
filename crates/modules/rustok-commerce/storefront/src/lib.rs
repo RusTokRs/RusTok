@@ -11,7 +11,9 @@ mod model;
 mod transport;
 mod ui;
 
-pub use ui::CommerceView;
+pub use ui::{CommerceView, ShopHome, shop_home_title};
+#[cfg(feature = "ssr")]
+pub use transport::shop_home_channel_admitted;
 
 #[cfg(test)]
 mod contract_tests;

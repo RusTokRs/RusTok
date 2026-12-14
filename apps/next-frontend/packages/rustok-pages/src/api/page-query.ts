@@ -173,3 +173,22 @@ export function readStorefrontCategoryLayout(response: {
   assertPublishedLanding(landing);
   return landing;
 }
+
+export type StorefrontSection = "SHOP" | "BLOG" | "FORUM";
+
+export const STOREFRONT_SECTION_HOME_QUERY = `
+  query StorefrontSectionHome($section: StorefrontSection!, $locale: String) {
+    storefrontSectionHome(section: $section, locale: $locale) { locale html css artifactHash }
+  }
+`;
+
+export function readStorefrontSectionHome(response: {
+  data?: { storefrontSectionHome?: PublishedLanding | null };
+  errors?: { message: string }[];
+}): PublishedLanding | null {
+  if (response.errors?.length) throw new Error("Published section home query failed");
+  const landing = response.data?.storefrontSectionHome;
+  if (landing === null) return null;
+  assertPublishedLanding(landing);
+  return landing;
+}

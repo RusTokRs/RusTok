@@ -46,6 +46,8 @@ Next.js storefront client package for the `rustok-product` module (`crates/modul
 - Exact selected SKUs show a quantity-aware availability badge directly from Product, before
   Pricing or Cart resolves. The badge gives no stock counts or delivery promises and does not
   replace the buyer's separate purchase checks.
+- The localized Shop overview has its own `/shop` entry, admitted by Commerce and Product.
+  Its heading and link to the live /products catalog remain present with or without Pages decoration.
 - A verified category-specific catalog heading exposes its public owner label, immediate children,
   and the parent and all-catalog navigation. The structure comes from owner IDs, not display paths.
   Category navigation preserves valid currency only; the same recursive result query and flat

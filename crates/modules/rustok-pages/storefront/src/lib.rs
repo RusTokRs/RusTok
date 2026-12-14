@@ -23,7 +23,9 @@ mod ui;
 
 pub use builder::PublishedLandingBody;
 #[cfg(feature = "ssr")]
-pub use builder::PublishedStorefrontCategoryLayout;
+pub use builder::{PublishedStorefrontCategoryLayout, PublishedStorefrontSectionHome};
+#[cfg(feature = "ssr")]
+pub use rustok_pages::StorefrontSection;
 #[cfg(feature = "inline-edit")]
 pub use inline_edit::{
     PagesAuthenticatedInlineEditSurface, PagesInlineEditBootstrap, commit_pages_inline_edit,

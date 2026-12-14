@@ -52,11 +52,21 @@ follow-up is read.
 One optional tenant Pages assignment can supply shared published decoration for
 the storefront's verified Product categories. It is read via
 `storefrontCategoryLayout(locale)` only after Product admits the category and
-Pages and Product are effective. The artifact appears below the normal category
+Pages, Commerce and Product are effective. The artifact appears below the normal category
 heading and above the live Product filters and results. The ordinary scoped
 renderer, request CSP nonce and Fly bridge remain in use. No draft, raw
 category ID, buyer parameters, catalog metadata or result controls are used in
 selecting the artwork. Missing, failed and unpublished layouts are omitted.
+
+### Assigned section homes
+
+The Site root remains independent from the optional Shop, Blog and Forum
+publications. The corresponding base overview supplies a typed
+`storefrontSectionHome(section, locale)` query; Pages and the section's
+owning modules must be effective for the same tenant and channel. Shop's
+default route links to the separate live Product catalog. Blog and Forum
+mount published decoration alongside their normal listings only in the base
+view, never as a replacement for an owner listing, filter or detail route.
 
 ### Catalog handoff
 

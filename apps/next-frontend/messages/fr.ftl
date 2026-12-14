@@ -63,6 +63,7 @@ richText-redo = Rétablir
 richText-editor = Éditeur de texte enrichi
 
 Catalog-title = Catalogue de produits
+Catalog-shopTitle = Boutique
 Catalog-subtitle = Découvrez nos produits, leurs variantes et nos assortiments
 Catalog-viewAll = Voir tous les produits
 Catalog-searchPlaceholder = Rechercher dans le catalogue…

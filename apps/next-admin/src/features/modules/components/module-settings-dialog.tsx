@@ -9,10 +9,12 @@ import {
   type ReactNode
 } from 'react';
 import {
+  settingsStringInputs,
   formatSettingsJson,
   settingsChoices,
   mergeSettingsJson,
-  parseSettingsObject
+  redactSettingsKeys,
+  submitSettingsJson
 } from './module-settings-json';
 import { toast } from 'sonner';
 import { useTranslations } from '@rustok/next-fluent/client';
@@ -27,6 +29,8 @@ import {
   DialogHeader,
   DialogTitle
 } from '@/shared/ui/shadcn/dialog';
+import { Input } from '@/shared/ui/shadcn/input';
+import { Label } from '@/shared/ui/shadcn/label';
 import { Textarea } from '@/shared/ui/shadcn/textarea';
 import {
   Select,
@@ -52,6 +56,7 @@ interface PendingSettingsWrite {
   slug: string;
   settings: string;
   snapshot: string;
+  visibility: string;
   revision: number;
   key: string;
   opts: GqlOpts;
@@ -62,12 +67,14 @@ function matchesSettingsContext(
   operation: PendingSettingsWrite,
   slug: string,
   snapshot: string,
+  visibility: string,
   revision: number,
   opts: GqlOpts
 ) {
   return (
     operation.slug === slug &&
     operation.snapshot === snapshot &&
+    operation.visibility === visibility &&
     operation.revision === revision &&
     operation.opts.token === opts.token &&
     operation.opts.tenantSlug === opts.tenantSlug &&
@@ -91,6 +98,7 @@ interface ModuleSettingsDialogProps {
   ) => void;
   apiOpts?: GqlOpts;
   settingsSchema?: ModuleSettingField[];
+  enabledModules?: readonly string[];
   settingsFields?: (context: ModuleSettingsFieldsContext) => ReactNode;
 }
 
@@ -103,10 +111,50 @@ export function ModuleSettingsDialog({
   onSaved,
   apiOpts = {},
   settingsSchema = [],
+  enabledModules = [],
   settingsFields
 }: ModuleSettingsDialogProps) {
   const t = useTranslations('modules');
-  const [settingsText, setSettingsText] = useState(initialSettings);
+  const homeSettingLabels = {
+    pages: "settings.websiteHomepage",
+    commerce: "settings.shopHomepage",
+    blog: "settings.blogHomepage",
+    forum: "settings.forumHomepage"
+  } as const;
+  const homeSettingLabel = Object.hasOwn(homeSettingLabels, moduleSlug)
+    ? homeSettingLabels[moduleSlug as keyof typeof homeSettingLabels]
+    : undefined;
+  const activeModules = new Set(enabledModules);
+  const hiddenKeys = settingsSchema
+    .filter((field) => field.requiredModules?.some((module) => !activeModules.has(module)))
+    .map((field) => field.key).sort();
+  const visibility = JSON.stringify(hiddenKeys);
+  const visibleSchema = settingsSchema.filter((field) => !hiddenKeys.includes(field.key));
+  const draftScope = JSON.stringify([moduleSlug, initialSettings, expectedRevision, visibility]);
+  function initialDraft() {
+    try {
+      return formatSettingsJson(redactSettingsKeys(initialSettings, hiddenKeys), true);
+    } catch {
+      // Never reveal a potentially hidden owner field from an invalid document.
+      return hiddenKeys.length ? "" : initialSettings;
+    }
+  }
+  const initialText = initialDraft();
+  const [draft, setDraft] = useState(() => ({
+    visibility,
+    scope: draftScope,
+    text: initialText
+  }));
+  const visibilityChanged = draft.visibility !== visibility;
+  const settingsText = draft.scope === draftScope ? draft.text : initialText;
+  function setSettingsText(text: string) {
+    try {
+      text = redactSettingsKeys(text, hiddenKeys);
+    } catch {
+      // Permit editing incomplete JSON; submission always validates and redacts it.
+    }
+    setDraft({ visibility, scope: draftScope, text });
+  }
   const [isSaving, setIsSaving] = useState(false);
   // React state is not a synchronous mutex: two events can arrive before the
   // disabled button renders. This guard is in-memory, not durable recovery.
@@ -117,6 +165,7 @@ export function ModuleSettingsDialog({
   const currentContext = useRef({
     moduleSlug,
     initialSettings,
+    visibility,
     expectedRevision,
     apiOpts,
     open
@@ -125,6 +174,7 @@ export function ModuleSettingsDialog({
     currentContext.current = {
       moduleSlug,
       initialSettings,
+      visibility,
       expectedRevision,
       apiOpts,
       open
@@ -137,6 +187,7 @@ export function ModuleSettingsDialog({
           operation,
           moduleSlug,
           initialSettings,
+          visibility,
           expectedRevision,
           apiOpts
         ))
@@ -163,24 +214,24 @@ export function ModuleSettingsDialog({
         pendingWrite.current,
         moduleSlug,
         initialSettings,
+        visibility,
         expectedRevision,
         apiOpts
       ));
   const lockedDraft = writeUnconfirmed || contextChanged;
 
   useEffect(() => {
+    if (open && visibilityChanged) onOpenChange(false);
+  }, [onOpenChange, open, visibilityChanged]);
+
+  useEffect(() => {
+    if (open && visibilityChanged) return;
     setInvalidFields(new Set());
     if (pendingWrite.current) return;
     setWriteUnconfirmed(false);
-    try {
-      // Format with 2 spaces for readable editing
-      setSettingsText(formatSettingsJson(initialSettings, true));
-      setJsonError(null);
-    } catch {
-      // An empty or malformed owner snapshot is not an empty settings object.
-      setSettingsText(initialSettings);
-    }
-  }, [initialSettings, moduleSlug, open]);
+    setDraft({ visibility, scope: draftScope, text: initialText });
+    setJsonError(null);
+  }, [draftScope, initialText, open, visibility, visibilityChanged]);
 
   const handleFormatJson = () => {
     try {
@@ -195,13 +246,12 @@ export function ModuleSettingsDialog({
   };
 
   const handleSave = async () => {
-    if (savingRef.current || hasInvalidFields || contextChanged) return;
+    if (savingRef.current || hasInvalidFields || contextChanged || visibilityChanged) return;
     let operation = pendingWrite.current;
     if (!operation) {
       let normalized = settingsText.trim();
       try {
-        parseSettingsObject(normalized);
-        normalized = formatSettingsJson(normalized, false);
+        normalized = submitSettingsJson(normalized, initialSettings, hiddenKeys);
         setJsonError(null);
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Invalid JSON';
@@ -213,6 +263,7 @@ export function ModuleSettingsDialog({
         slug: moduleSlug,
         settings: normalized,
         snapshot: initialSettings,
+        visibility,
         revision: expectedRevision,
         key: crypto.randomUUID(),
         opts: { ...apiOpts },
@@ -241,6 +292,7 @@ export function ModuleSettingsDialog({
           operation,
           context.moduleSlug,
           context.initialSettings,
+          context.visibility,
           context.expectedRevision,
           context.apiOpts
         )
@@ -262,6 +314,7 @@ export function ModuleSettingsDialog({
           operation,
           context.moduleSlug,
           context.initialSettings,
+          context.visibility,
           context.expectedRevision,
           context.apiOpts
         )
@@ -280,7 +333,7 @@ export function ModuleSettingsDialog({
 
   return (
     <Dialog
-      open={open}
+      open={open && !visibilityChanged}
       onOpenChange={(nextOpen) => {
         if (!savingRef.current) onOpenChange(nextOpen);
       }}
@@ -304,7 +357,7 @@ export function ModuleSettingsDialog({
         <div className='space-y-3 py-2'>
           <Fragment key={JSON.stringify([moduleSlug, initialSettings, open])}>
             {!settingsFields &&
-              settingsChoices(settingsText, settingsSchema).map(
+              settingsChoices(settingsText, visibleSchema).map(
                 ({ key, description, options, value }) => (
                   <div key={key} className='space-y-1'>
                     <label
@@ -343,6 +396,31 @@ export function ModuleSettingsDialog({
                   </div>
                 )
               )}
+            {settingsStringInputs(
+              settingsText,
+              visibleSchema,
+              moduleSlug === "pages" ? ["storefront_home_page_id"] : []
+            ).map(
+              ({ key, description, value }) => (
+                <div key={key} className='space-y-1'>
+                  <Label htmlFor={`setting-${key}`}>
+                    {key === "storefront_home_page_id" && homeSettingLabel ? t(homeSettingLabel) : key}
+                  </Label>
+                  {description && (
+                    <p className='text-muted-foreground text-xs'>{description}</p>
+                  )}
+                  <Input
+                    id={`setting-${key}`}
+                    value={value}
+                    disabled={isSaving || lockedDraft}
+                    onChange={(event) => {
+                      setSettingsText(mergeSettingsJson(settingsText, { [key]: event.currentTarget.value }));
+                      setJsonError(null);
+                    }}
+                  />
+                </div>
+              )
+            )}
             {settingsFields?.({
               settingsText,
               onSettingsTextChange: setSettingsText,

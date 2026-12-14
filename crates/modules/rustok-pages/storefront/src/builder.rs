@@ -43,6 +43,28 @@ pub fn PublishedStorefrontCategoryLayout(locale: String) -> impl IntoView {
     }
 }
 
+/// Render the Pages-owned artifact, leaving the surrounding section owned by
+/// its normal module. This is only a trusted document SSR read.
+#[cfg(feature = "ssr")]
+#[component]
+pub fn PublishedStorefrontSectionHome(
+    locale: String,
+    section: rustok_pages::StorefrontSection,
+) -> impl IntoView {
+    view! {
+        <Suspense fallback=|| ()>
+            {move || {
+                let locale = locale.clone();
+                Suspend::new(async move {
+                    crate::transport::read_published_storefront_section_home(&locale, section)
+                        .await
+                        .map(|landing| view! { <PublishedLandingBody landing=landing /> })
+                })
+            }}
+        </Suspense>
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

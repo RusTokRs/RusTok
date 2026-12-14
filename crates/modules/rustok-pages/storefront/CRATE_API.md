@@ -5,6 +5,9 @@
   `read_published_storefront_category_layout` in the trusted Product/Pages
   request, then renders the optional `PublishedLanding` via the existing
   artifact bridge. Neither export is a browser server function.
+- `PublishedStorefrontSectionHome(locale, section)` (SSR) accepts a fixed
+  `StorefrontSection` and renders the separately assigned public artifact on
+  an admitted Shop, Blog or Forum overview.
 
 ## Minimum Contract Set
 

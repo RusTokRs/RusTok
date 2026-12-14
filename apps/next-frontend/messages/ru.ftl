@@ -63,6 +63,7 @@ richText-redo = Redo
 richText-editor = Rich text editor
 
 Catalog-title = Каталог товаров
+Catalog-shopTitle = Магазин
 Catalog-subtitle = Исследуйте нашу коллекцию товаров, вариантов и готовых наборов
 Catalog-viewAll = Смотреть весь каталог
 Catalog-searchPlaceholder = Поиск по каталогу товаров...

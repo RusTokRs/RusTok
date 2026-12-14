@@ -70,6 +70,10 @@
   landing authority. They return only the bound artifact, never page metadata,
   mutable source, or an alternative Product route. Product decides which
   requests qualify to mount the category decoration.
+- `PageService::storefront_section_home` and GraphQL
+  `storefrontSectionHome(section: StorefrontSection!, locale: String)` accept
+  only `SHOP`, `BLOG` or `FORUM`. The assigned Page ID is read from the owning
+  module's settings, not from the site-root assignment or the URL.
 - There is no public block entity, block service, block DTO or block mutation.
 
 ## Layout selection contract

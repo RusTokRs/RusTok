@@ -568,6 +568,71 @@ async fn render_module_page_with_nonce(
 }
 
 #[cfg(feature = "ssr")]
+fn section_home_for_document(
+    route_segment: &str,
+    query: &std::collections::HashMap<String, String>,
+    modules: &[String],
+) -> Option<rustok_pages_storefront::StorefrontSection> {
+    use rustok_pages_storefront::StorefrontSection;
+    let enabled = |slug: &str| modules.iter().any(|module| module == slug);
+    if !enabled("pages") {
+        return None;
+    }
+    let section = match route_segment {
+        "shop" if cfg!(feature = "ui-commerce") && enabled("product") => StorefrontSection::Shop,
+        "blog" if cfg!(feature = "ui-blog") && query.keys().all(|key| key == "lang") => StorefrontSection::Blog,
+        "forum" if cfg!(feature = "ui-forum") && query.keys().all(|key| key == "lang") => StorefrontSection::Forum,
+        _ => return None,
+    };
+    enabled(section.module_slug()).then_some(section)
+}
+
+#[cfg(all(feature = "ssr", feature = "ui-commerce"))]
+async fn shop_document_response(
+    locale: &str,
+    nonce: Option<&CspNonce>,
+    query: std::collections::HashMap<String, String>,
+) -> Response {
+    let Ok(modules) = read_storefront_modules().await else {
+        return policy_document_response(Err(()), locale, nonce);
+    };
+    if !modules.iter().any(|module| module == "commerce")
+        || !matches!(module_route_lookup("products", &modules), StorefrontPageLookup::Found(page) if page.module_slug == "product")
+        || !rustok_commerce_storefront::shop_home_channel_admitted().await
+    {
+        return module_route_not_found(locale, nonce);
+    }
+    storefront_html_response(
+        render_module_page_with_modules(locale, "shop", query, None, nonce, None, modules).await,
+    )
+}
+
+#[cfg(all(feature = "ssr", feature = "ui-commerce"))]
+fn with_shop_routes(router: Router) -> Router {
+    router
+        .route("/shop", get(
+            |nonce: Option<Extension<CspNonce>>,
+             admission: Option<Extension<rustok_api::SiteLocaleAdmission>>,
+             axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>| async move {
+                let locale = resolve_storefront_locale(None, &query, admission.as_ref().map(|Extension(policy)| policy));
+                shop_document_response(&locale, nonce.as_ref().map(|Extension(value)| value), query).await
+            },
+        ))
+        .route("/{locale}/shop", get(
+            |Path(prefix): Path<String>,
+             nonce: Option<Extension<CspNonce>>,
+             admission: Option<Extension<rustok_api::SiteLocaleAdmission>>,
+             axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>| async move {
+                let nonce = nonce.as_ref().map(|Extension(value)| value);
+                match resolve_localized_storefront_route(&prefix, &query, admission.as_ref().map(|Extension(policy)| policy), nonce) {
+                    Ok(locale) => shop_document_response(&locale, nonce, query).await,
+                    Err(response) => response,
+                }
+            },
+        ))
+}
+
+#[cfg(feature = "ssr")]
 async fn render_module_page_with_modules(
     locale: &str,
     route_segment: &str,
@@ -582,9 +647,13 @@ async fn render_module_page_with_modules(
     // The trusted per-response nonce must reach module-owned inline styles and scripts.
     let surface_nonce = csp_nonce.and_then(|nonce| rustok_ui_core::UiCspNonce::new(nonce.as_str()));
     let compose_category_layout = surface_nonce.is_some()
-        && ["pages", "product"]
+        && ["pages", "commerce", "product"]
             .iter()
             .all(|slug| enabled_modules.iter().any(|enabled| enabled.as_str() == *slug));
+
+    let section_home = surface_nonce.is_some()
+        .then(|| section_home_for_document(route_segment, &query_params, &enabled_modules))
+        .flatten();
 
     let owner = Owner::new();
     let page_modules = enabled_modules.clone();
@@ -604,6 +673,18 @@ async fn render_module_page_with_modules(
                     std::sync::Arc::new(move || {
                         view! {
                             <rustok_pages_storefront::PublishedStorefrontCategoryLayout locale=layout_locale.clone() />
+                        }.into_any()
+                    }),
+                ));
+            }
+            if let Some(section) = section_home {
+                let layout_locale = locale.clone();
+                provide_context(crate::app::StorefrontSectionDecoration(
+                    std::sync::Arc::new(move || {
+                        view! {
+                            <rustok_pages_storefront::PublishedStorefrontSectionHome
+                                locale=layout_locale.clone() section
+                            />
                         }.into_any()
                     }),
                 ));
@@ -633,6 +714,12 @@ async fn render_module_page_with_modules(
             }
         })
         .unwrap_or_else(|| "RusToK Module Storefront".to_string());
+    #[cfg(feature = "ui-commerce")]
+    let title = if route_segment == "shop" {
+        rustok_commerce_storefront::shop_home_title(locale)
+    } else {
+        title
+    };
     let head_html = seo_context
         .map(|context| build_seo_head(context, csp_nonce))
         .unwrap_or_default();
@@ -1463,6 +1550,8 @@ pub fn router(runtime: rustok_api::HostRuntimeContext) -> Router {
                 },
             ),
         );
+    #[cfg(feature = "ui-commerce")]
+    let documents = with_shop_routes(documents);
     #[cfg(feature = "ui-forum")]
     let documents = with_forum_routes(documents);
     let documents = documents

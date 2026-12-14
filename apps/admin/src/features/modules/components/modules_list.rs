@@ -156,6 +156,15 @@ fn setting_field_draft_value(
     }
 }
 
+fn visible_settings_schema(
+    schema: &[ModuleSettingField],
+    enabled: &HashSet<String>,
+) -> Vec<ModuleSettingField> {
+    schema.iter().filter(|field| {
+        field.required_modules.iter().all(|slug| enabled.contains(slug))
+    }).cloned().collect()
+}
+
 fn settings_snapshot_object(
     tenant_module: Option<&TenantModule>,
 ) -> Result<serde_json::Map<String, serde_json::Value>, String> {
@@ -1829,7 +1838,8 @@ pub fn ModulesList(
             (Some(previous), Some(current)) if previous.0 == current.0
         )
     });
-    let settings_display_schema = Signal::derive(move || {
+    let effective_settings_modules = crate::app::providers::enabled_modules::use_enabled_modules();
+    let settings_form_schema = Signal::derive(move || {
         if settings_draft_conflict.get() {
             settings_draft_scope
                 .get()
@@ -1838,6 +1848,12 @@ pub fn ModulesList(
         } else {
             selected_settings_schema.get()
         }
+    });
+    let settings_display_schema = Signal::derive(move || {
+        visible_settings_schema(&settings_form_schema.get(), &effective_settings_modules.get())
+    });
+    let settings_hide_raw = Signal::derive(move || {
+        settings_form_schema.get().len() != settings_display_schema.get().len()
     });
     let settings_snapshot_invalid = Signal::derive(move || {
         validate_settings_snapshot(
@@ -1854,6 +1870,8 @@ pub fn ModulesList(
             || settings_snapshot_invalid.get()
             || !settings_draft_current.get()
             || module_detail_loading.get()
+            || (settings_hide_raw.get()
+                && !schema_supports_generated_form(&settings_display_schema.get()))
         {
             return false;
         }
@@ -2001,7 +2019,8 @@ pub fn ModulesList(
 
         set_form_state.set(FormState::idle());
         set_success_message.set(None);
-        let settings_payload = if schema_supports_generated_form(&schema) {
+        let visible_schema = visible_settings_schema(&schema, &effective_settings_modules.get_untracked());
+        let settings_payload = if schema_supports_generated_form(&visible_schema) {
             let initial_draft = match build_settings_form_draft(&schema, tenant_module.as_ref()) {
                 Ok(draft) => draft,
                 Err(err) => {
@@ -2009,9 +2028,19 @@ pub fn ModulesList(
                     return;
                 }
             };
+            let draft = module_settings_form_draft.get_untracked();
+            if schema.iter().any(|field| {
+                !visible_schema.iter().any(|visible| visible.key == field.key)
+                    && draft.get(&field.key) != initial_draft.get(&field.key)
+            }) {
+                set_form_state.set(FormState::with_form_error(
+                    "An edited setting became unavailable. Discard the draft or re-enable its module.".to_string(),
+                ));
+                return;
+            }
             match schema_settings_payload(
-                &schema,
-                &module_settings_form_draft.get_untracked(),
+                &visible_schema,
+                &draft,
                 &initial_draft,
                 baseline,
             ) {
@@ -2021,8 +2050,10 @@ pub fn ModulesList(
                     return;
                 }
             }
-        } else {
+        } else if visible_schema.len() == schema.len() {
             module_settings_draft.get_untracked()
+        } else {
+            return;
         };
         let submitted_draft = StoredSettingsDraft {
             scope: (slug.clone(), tenant_module, schema),
@@ -2693,6 +2724,7 @@ pub fn ModulesList(
                             module: selected_module_detail.get().filter(|module| module.slug == selected_module_slug.get().unwrap_or_default()),
                             tenant_module: selected_tenant_module.get(),
                             settings_schema: settings_display_schema.get(),
+                            settings_hide_raw,
                             settings_form_supported,
                             settings_form_draft: Signal::derive(move || {
                                 module_settings_form_draft.get()
@@ -3030,6 +3062,7 @@ mod tests {
             object_keys: Vec::new(),
             item_type: None,
             shape: None,
+            required_modules: Vec::new(),
         }
     }
 

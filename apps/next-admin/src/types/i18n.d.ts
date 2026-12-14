@@ -1426,8 +1426,16 @@ export type AppMessageKey =
   | 'modules.section.core'
   | 'modules-section-optional'
   | 'modules.section.optional'
+  | 'modules-settings-blogHomepage'
+  | 'modules.settings.blogHomepage'
+  | 'modules-settings-forumHomepage'
+  | 'modules.settings.forumHomepage'
   | 'modules-settings-integer-invalid'
   | 'modules.settings.integer.invalid'
+  | 'modules-settings-shopHomepage'
+  | 'modules.settings.shopHomepage'
+  | 'modules-settings-websiteHomepage'
+  | 'modules.settings.websiteHomepage'
   | 'modules-settings-writeUnconfirmed'
   | 'modules.settings.writeUnconfirmed'
   | 'modules-subtitle'
@@ -4936,8 +4944,16 @@ export interface AppMessageArgs {
   'modules.section.core'?: Record<string, never>;
   'modules-section-optional'?: Record<string, never>;
   'modules.section.optional'?: Record<string, never>;
+  'modules-settings-blogHomepage'?: Record<string, never>;
+  'modules.settings.blogHomepage'?: Record<string, never>;
+  'modules-settings-forumHomepage'?: Record<string, never>;
+  'modules.settings.forumHomepage'?: Record<string, never>;
   'modules-settings-integer-invalid'?: Record<string, never>;
   'modules.settings.integer.invalid'?: Record<string, never>;
+  'modules-settings-shopHomepage'?: Record<string, never>;
+  'modules.settings.shopHomepage'?: Record<string, never>;
+  'modules-settings-websiteHomepage'?: Record<string, never>;
+  'modules.settings.websiteHomepage'?: Record<string, never>;
   'modules-settings-writeUnconfirmed'?: Record<string, never>;
   'modules.settings.writeUnconfirmed'?: Record<string, never>;
   'modules-subtitle'?: Record<string, never>;
@@ -8447,8 +8463,16 @@ export interface AppMessages {
   'modules.section.core': Record<string, never>;
   'modules-section-optional': Record<string, never>;
   'modules.section.optional': Record<string, never>;
+  'modules-settings-blogHomepage': Record<string, never>;
+  'modules.settings.blogHomepage': Record<string, never>;
+  'modules-settings-forumHomepage': Record<string, never>;
+  'modules.settings.forumHomepage': Record<string, never>;
   'modules-settings-integer-invalid': Record<string, never>;
   'modules.settings.integer.invalid': Record<string, never>;
+  'modules-settings-shopHomepage': Record<string, never>;
+  'modules.settings.shopHomepage': Record<string, never>;
+  'modules-settings-websiteHomepage': Record<string, never>;
+  'modules.settings.websiteHomepage': Record<string, never>;
   'modules-settings-writeUnconfirmed': Record<string, never>;
   'modules.settings.writeUnconfirmed': Record<string, never>;
   'modules-subtitle': Record<string, never>;

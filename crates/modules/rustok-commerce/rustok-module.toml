@@ -24,6 +24,9 @@ order = { version_req = ">=0.1.0" }
 payment = { version_req = ">=0.1.0" }
 fulfillment = { version_req = ">=0.1.0" }
 
+[settings]
+storefront_home_page_id = { type = "string", default = "", max = 36, description = "UUID of a published Page Builder page for the shop homepage, independent of the website homepage. Leave empty for the standard shop view." }
+
 [crate]
 entry_type = "CommerceModule"
 

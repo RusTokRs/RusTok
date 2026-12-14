@@ -21,6 +21,25 @@ use crate::model::{
 };
 use crate::{core, transport};
 
+/// The section index, not the Product catalog or Commerce checkout.
+#[component]
+pub fn ShopHome(locale: String, catalog_href: String, #[prop(optional_no_strip)] decoration: Option<AnyView>) -> impl IntoView {
+    use rustok_ui::{ButtonVariant, Size, button_classes};
+    view! {
+        <section class="mx-auto max-w-5xl space-y-6 px-4 py-8">
+            <h1 class="text-4xl font-bold text-foreground">{shop_home_title(&locale)}</h1>
+            {decoration}
+            <a href=catalog_href class=button_classes(ButtonVariant::Default, Size::Lg, None)>
+                {t(Some(&locale), "commerce-shop-open-catalog", "Browse the catalog")}
+            </a>
+        </section>
+    }
+}
+
+pub fn shop_home_title(locale: &str) -> String {
+    t(Some(locale), "commerce-shop-title", "Shop")
+}
+
 #[component]
 pub fn CommerceView() -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();

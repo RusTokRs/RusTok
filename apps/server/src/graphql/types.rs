@@ -1134,6 +1134,7 @@ pub struct RegistryModuleLifecycle {
 #[derive(SimpleObject, Clone)]
 pub struct ModuleSettingField {
     pub key: String,
+    pub required_modules: Vec<String>,
     #[graphql(name = "type")]
     pub value_type: String,
     pub required: bool,
@@ -1388,6 +1389,7 @@ impl From<rustok_api::ModuleSettingField> for ModuleSettingField {
     fn from(value: rustok_api::ModuleSettingField) -> Self {
         Self {
             key: value.key,
+            required_modules: value.required_modules,
             value_type: value.value_type,
             required: value.required,
             default_value: value.default_value,

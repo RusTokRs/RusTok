@@ -90,3 +90,6 @@ commerce-checkout-ownerDeliveryRequired = Выберите подтверждё�
 commerce-checkout-unconfirmed = Результат оформления не подтверждён. Проверьте заказы или повторите ту же отправку.
 
 commerce-checkout-deliveryCountryUnconfirmed = Новая страна доставки не подтверждена. Проверьте корзину, прежде чем повторять действие.
+
+commerce-shop-title = Магазин
+commerce-shop-open-catalog = Перейти в каталог

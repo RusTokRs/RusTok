@@ -14,6 +14,18 @@ use crate::modules::ManifestManager;
 use crate::services::platform_composition::PlatformCompositionService;
 use crate::services::rbac_service::RbacService;
 
+/// Host composition requirements for fields integrating Pages with another module.
+pub(crate) fn required_modules_for_setting(module_slug: &str, key: &str) -> &'static [&'static str] {
+    match (module_slug, key) {
+        ("pages", "storefront_category_layout_page_id") | ("commerce", "storefront_home_page_id") => {
+            &["pages", "commerce", "product"]
+        }
+        ("blog", "storefront_home_page_id") => &["pages", "blog"],
+        ("forum", "storefront_home_page_id") => &["pages", "forum"],
+        _ => &[],
+    }
+}
+
 pub(crate) struct ServerStaticModuleSettingsAdminReader {
     db: DatabaseConnection,
     registry: ModuleRegistry,
@@ -207,4 +219,31 @@ impl rustok_seo::SeoDefaultsAdminWriter for ServerSeoDefaultsAdminWriter {
 fn unavailable(error: impl Display) -> PortError {
     tracing::error!(error = %error, "Static module operator settings read failed");
     PortError::unavailable("INTERNAL_ERROR", "Module settings are unavailable")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::required_modules_for_setting;
+
+    #[test]
+    fn section_home_fields_are_optional_without_coupling_the_site_home() {
+        assert!(required_modules_for_setting("pages", "storefront_home_page_id").is_empty());
+        assert_eq!(
+            required_modules_for_setting("commerce", "storefront_home_page_id"),
+            &["pages", "commerce", "product"],
+        );
+        assert_eq!(
+            required_modules_for_setting("pages", "storefront_category_layout_page_id"),
+            &["pages", "commerce", "product"],
+        );
+        assert_eq!(
+            required_modules_for_setting("blog", "storefront_home_page_id"),
+            &["pages", "blog"],
+        );
+        assert_eq!(
+            required_modules_for_setting("forum", "storefront_home_page_id"),
+            &["pages", "forum"],
+        );
+        assert!(required_modules_for_setting("forms", "storefront_home_page_id").is_empty());
+    }
 }

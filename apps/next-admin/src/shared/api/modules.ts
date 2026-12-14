@@ -61,6 +61,7 @@ export interface ModuleSettingField {
   options: unknown[];
   description?: string | null;
   defaultValue?: unknown;
+  requiredModules?: string[];
 }
 
 export interface MarketplaceModule {
@@ -345,6 +346,7 @@ query TenantModuleSettings($slug: String!) {
       options
       description
       defaultValue
+      requiredModules
     }
   }
 }

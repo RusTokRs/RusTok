@@ -71,6 +71,12 @@ Local documentation for `apps/next-admin`.
 - opening module settings reads the current tenant module snapshot and its
   revision together; a failed or missing read blocks editing instead of
   substituting empty settings, and responses from a previous session are ignored.
+  Settings declaring required modules appear only while every required module
+  is effective in the current owner policy. Disabled values are omitted from
+  editor controls and JSON, but preserved losslessly from the last owner snapshot
+  when saving; manually supplied disabled values are discarded. Visibility changes
+  close the editor and invalidate pending UI receipts, so reopening obtains a
+  fresh snapshot.
   Formatting, submission and the Forum/Blog field merges preserve the number
   lexemes received by the editor instead of rounding unrelated large integers.
   Forum numeric controls display and write decimal integers losslessly; an

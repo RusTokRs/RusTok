@@ -371,6 +371,20 @@ impl ModuleLifecycleService {
                 }
             },
         )?;
+        let setting_requirements = settings_schema
+            .iter()
+            .filter_map(|(key, spec)| {
+                let required_modules =
+                    crate::services::static_module_settings_admin::required_modules_for_setting(
+                        module_slug, key,
+                    );
+                (!required_modules.is_empty()).then_some(rustok_modules::StaticSettingRequirement {
+                    key,
+                    required_modules,
+                    default_value: spec.default.as_ref(),
+                })
+            })
+            .collect::<Vec<_>>();
         let settings = validate_forum_module_settings(module_slug, settings)?;
         #[cfg(feature = "mod-seo")]
         if module_slug == "seo" {
@@ -379,15 +393,18 @@ impl ModuleLifecycleService {
         }
 
         let state = writer
-            .update_static_normalized_settings(ModuleLifecycleSettingsCommand {
-                tenant_id,
-                module_slug: module_slug.to_string(),
-                settings,
-                context,
-                expected_revision,
-                expected_enabled: None,
-                expected_settings: None,
-            })
+            .update_static_settings_with_requirements(
+                ModuleLifecycleSettingsCommand {
+                    tenant_id,
+                    module_slug: module_slug.to_string(),
+                    settings,
+                    context,
+                    expected_revision,
+                    expected_enabled: None,
+                    expected_settings: None,
+                },
+                &setting_requirements,
+            )
             .await
             .map_err(map_lifecycle_writer_settings_error)?;
         Ok(ModuleLifecycleStateSnapshot {

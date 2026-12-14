@@ -139,6 +139,7 @@ pub struct ModuleDetailPanelInput {
     pub module: Option<MarketplaceModule>,
     pub tenant_module: Option<TenantModule>,
     pub settings_schema: Vec<ModuleSettingField>,
+    pub settings_hide_raw: Signal<bool>,
     pub settings_form_supported: Signal<bool>,
     pub settings_form_draft: Signal<HashMap<String, String>>,
     pub settings_draft: Signal<String>,
@@ -165,6 +166,7 @@ pub fn ModuleDetailPanel(input: ModuleDetailPanelInput) -> impl IntoView {
         module,
         tenant_module,
         settings_schema,
+        settings_hide_raw,
         settings_form_supported,
         settings_form_draft,
         settings_draft,
@@ -2314,6 +2316,8 @@ pub fn ModuleDetailPanel(input: ModuleDetailPanelInput) -> impl IntoView {
                                             <p class="text-sm text-muted-foreground">
                                                 {if settings_form_supported.get() {
                                                     tr(locale, "This module exposes schema-driven tenant settings from rustok-module.toml.", "This module exposes schema-driven tenant settings from rustok-module.toml.")
+                                                } else if settings_hide_raw.get() {
+                                                    tr(locale, "Enable the corresponding modules to edit their settings.", "Чтобы изменить эти настройки, включите соответствующие модули.")
                                                 } else if settings_editable.get() {
                                                     tr(locale, "Persist raw JSON settings for the current tenant. The payload is stored in tenant_modules.settings.", "Сохраняйте raw JSON-настройки для текущего tenant. Payload хранится в tenant_modules.settings.")
                                                 } else {
@@ -2364,14 +2368,20 @@ pub fn ModuleDetailPanel(input: ModuleDetailPanelInput) -> impl IntoView {
                                     </div>
                                     <Show
                                         when=move || settings_form_supported.get() && !settings_schema_for_body.get_value().is_empty()
-                                        fallback=move || view! {
+                                        fallback=move || if settings_hide_raw.get() {
+                                            view! {
+                                                <p class="mt-3 text-sm text-muted-foreground">
+                                                    {tr(locale, "Some settings require their corresponding modules to be enabled.", "Некоторые настройки доступны только при включении соответствующих модулей.")}
+                                                </p>
+                                            }.into_any()
+                                        } else { view! {
                                             <textarea
                                                 class="mt-3 min-h-48 w-full rounded-lg border border-border bg-background px-3 py-3 font-mono text-sm text-card-foreground shadow-sm outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20 disabled:cursor-not-allowed disabled:opacity-70"
                                                 prop:value=move || settings_draft.get()
                                                 disabled=move || !settings_editable.get() || settings_saving.get()
                                                 on:input=move |event| on_settings_input.run(event_target_value(&event))
                                             ></textarea>
-                                        }
+                                        }.into_any() }
                                     >
                                         <div class="mt-4 grid gap-4 md:grid-cols-2">
                                             {move || {
@@ -2599,6 +2609,8 @@ pub fn ModuleDetailPanel(input: ModuleDetailPanelInput) -> impl IntoView {
                                                     selected_slug_for_body.get_value(),
                                                     tr(locale, "Complex fields accept JSON per field.", "Сложные поля принимают JSON по каждому полю.")
                                                 )
+                                            } else if settings_hide_raw.get() {
+                                                String::new()
                                             } else {
                                                 format!(
                                                     "{} `{}`.",

@@ -1,5 +1,13 @@
 # rustok-commerce
 
+## Storefront section homepage
+
+The optional Shop homepage is distinct from both the website root and the
+Product catalog. Set the Commerce module's `storefront_home_page_id` to the
+UUID of a published Page Builder page. The storefront exposes `/shop` with
+Commerce and Product admitted; the assignment field also requires Pages.
+The assignment does not change catalog, cart or checkout routes.
+
 ## Build features
 
 The default `server` feature enables the Commerce runtime and its migrations.

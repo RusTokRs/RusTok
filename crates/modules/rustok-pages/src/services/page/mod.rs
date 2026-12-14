@@ -28,7 +28,7 @@ mod schedule;
 #[cfg(feature = "runtime")]
 mod schedule_worker;
 mod storefront_home;
-pub use storefront_home::PublishedHomePage;
+pub use storefront_home::{PublishedHomePage, StorefrontSection};
 mod symbols;
 pub(crate) use helpers::normalize_locale;
 pub(crate) use symbols::{

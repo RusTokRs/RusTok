@@ -20,7 +20,11 @@ Leptos storefront UI package for the `rustok-commerce` module.
 
 ## Entry Points
 
-- `CommerceView` - root storefront view rendered from the host storefront slot registry.
+- `CommerceView` - checkout workspace rendered from the host storefront slot registry.
+- `ShopHome` - locale-aware `/shop` section overview. It links to the Product catalog
+  without rendering a second product grid or changing checkout. The host admits it
+  only with Commerce and Product enabled for the active tenant and channel and may
+  compose the published Pages artifact there.
 
 ## Interactions
 

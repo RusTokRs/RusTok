@@ -24,6 +24,24 @@ use super::{PageService, normalize_locale};
 const STOREFRONT_HOME_PAGE_ID: &str = "storefront_home_page_id";
 const STOREFRONT_CATEGORY_LAYOUT_PAGE_ID: &str = "storefront_category_layout_page_id";
 
+/// Fixed storefront sections with independent root assignments in their owning modules.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StorefrontSection {
+    Shop,
+    Blog,
+    Forum,
+}
+
+impl StorefrontSection {
+    pub const fn module_slug(self) -> &'static str {
+        match self {
+            Self::Shop => "commerce",
+            Self::Blog => "blog",
+            Self::Forum => "forum",
+        }
+    }
+}
+
 /// Public homepage content; deliberately has no editor document or routing slug.
 #[derive(Clone, Debug)]
 pub struct PublishedHomePage {
@@ -55,7 +73,7 @@ impl PageService {
         cache: Option<PagesCacheReadRuntime>,
     ) -> PagesResult<Option<PublishedHomePage>> {
         let Some(page_id) = self
-            .storefront_assigned_page_id(tenant_id, STOREFRONT_HOME_PAGE_ID)
+            .storefront_assigned_page_id(tenant_id, "pages", STOREFRONT_HOME_PAGE_ID)
             .await?
         else {
             return Ok(None);
@@ -130,21 +148,68 @@ impl PageService {
         cache: Option<PagesCacheReadRuntime>,
     ) -> PagesResult<Option<PublishedLandingArtifact>> {
         let Some(page_id) = self
-            .storefront_assigned_page_id(tenant_id, STOREFRONT_CATEGORY_LAYOUT_PAGE_ID)
+            .storefront_assigned_page_id(tenant_id, "pages", STOREFRONT_CATEGORY_LAYOUT_PAGE_ID)
             .await?
         else {
             return Ok(None);
         };
+        self.storefront_assigned_landing(
+            tenant_id, page_id, locale, default_locale, channel_slug, cache,
+        )
+        .await
+    }
+
+    /// Read only the released Pages artifact assigned by the admitted section owner.
+    pub async fn storefront_section_home(
+        &self,
+        tenant_id: Uuid,
+        section: StorefrontSection,
+        locale: &str,
+        default_locale: &str,
+        channel_slug: Option<&str>,
+    ) -> PagesResult<Option<PublishedLandingArtifact>> {
+        self.storefront_section_home_with_cache(
+            tenant_id, section, locale, default_locale, channel_slug, None,
+        )
+        .await
+    }
+
+    pub(crate) async fn storefront_section_home_with_cache(
+        &self,
+        tenant_id: Uuid,
+        section: StorefrontSection,
+        locale: &str,
+        default_locale: &str,
+        channel_slug: Option<&str>,
+        cache: Option<PagesCacheReadRuntime>,
+    ) -> PagesResult<Option<PublishedLandingArtifact>> {
+        let Some(page_id) = self
+            .storefront_assigned_page_id(tenant_id, section.module_slug(), STOREFRONT_HOME_PAGE_ID)
+            .await?
+        else {
+            return Ok(None);
+        };
+        self.storefront_assigned_landing(
+            tenant_id, page_id, locale, default_locale, channel_slug, cache,
+        )
+        .await
+    }
+
+    async fn storefront_assigned_landing(
+        &self,
+        tenant_id: Uuid,
+        page_id: Uuid,
+        locale: &str,
+        default_locale: &str,
+        channel_slug: Option<&str>,
+        cache: Option<PagesCacheReadRuntime>,
+    ) -> PagesResult<Option<PublishedLandingArtifact>> {
         let locale = normalize_locale(locale)?;
         let default_locale = normalize_locale(default_locale)?;
         PageBuilderArtifactService::new(self.db.clone())
             .with_cache(cache)
             .load_public_bound_artifact_with_fallback(
-                tenant_id,
-                page_id,
-                &locale,
-                Some(&default_locale),
-                channel_slug,
+                tenant_id, page_id, &locale, Some(&default_locale), channel_slug,
             )
             .await
     }
@@ -152,10 +217,11 @@ impl PageService {
     async fn storefront_assigned_page_id(
         &self,
         tenant_id: Uuid,
+        module_slug: &str,
         setting: &str,
     ) -> PagesResult<Option<Uuid>> {
         let Some(module) = TenantService::new(self.db.clone())
-            .find_tenant_module(tenant_id, "pages")
+            .find_tenant_module(tenant_id, module_slug)
             .await?
         else {
             return Ok(None);

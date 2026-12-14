@@ -19,6 +19,7 @@ import { canAdvanceSearchPage } from '../utils/search';
 
 export interface BlogListingViewProps {
   locale: string;
+  sectionHome?: React.ReactNode;
   searchQuery?: string;
   selectedCategory?: string;
   selectedTag?: string;
@@ -35,6 +36,7 @@ export interface BlogListingViewProps {
 
 export async function BlogListingView({
   locale,
+  sectionHome,
   searchQuery,
   selectedCategory,
   selectedTag,
@@ -77,6 +79,8 @@ export async function BlogListingView({
             <span>RSS</span>
           </Link>
         </div>
+
+        {sectionHome}
 
         {/* Search & Filters */}
         <div className="space-y-4">

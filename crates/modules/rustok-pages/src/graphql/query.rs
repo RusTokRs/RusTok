@@ -1,7 +1,7 @@
-use async_graphql::{Context, ErrorExtensions, Object, Result};
+use async_graphql::{Context, Enum, ErrorExtensions, Object, Result};
 use rustok_api::{
     AuthContext, RequestContext, TenantContext, graphql::require_module_enabled,
-    graphql::resolve_graphql_locale,
+    graphql::resolve_graphql_locale, graphql::require_modules_enabled,
 };
 use rustok_channel::ChannelService;
 use rustok_core::SecurityContext;
@@ -21,6 +21,24 @@ use super::types::*;
 
 const MODULE_SLUG: &str = "pages";
 
+#[derive(Clone, Copy, Debug, Enum, Eq, PartialEq)]
+#[graphql(name = "StorefrontSection")]
+pub enum GqlStorefrontSection {
+    Shop,
+    Blog,
+    Forum,
+}
+
+impl From<GqlStorefrontSection> for crate::StorefrontSection {
+    fn from(section: GqlStorefrontSection) -> Self {
+        match section {
+            GqlStorefrontSection::Shop => Self::Shop,
+            GqlStorefrontSection::Blog => Self::Blog,
+            GqlStorefrontSection::Forum => Self::Forum,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct PagesQuery;
 
@@ -32,7 +50,7 @@ impl PagesQuery {
         ctx: &Context<'_>,
         locale: Option<String>,
     ) -> Result<Option<GqlPublishedHomePage>> {
-        let scope = storefront_assignment_scope(ctx).await?;
+        let scope = storefront_assignment_scope(ctx, &[]).await?;
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
@@ -49,13 +67,46 @@ impl PagesQuery {
             .map_err(map_pages_error)
     }
 
+    /// Released content assigned to a module's own section homepage, not to the site root.
+    async fn storefront_section_home(
+        &self,
+        ctx: &Context<'_>,
+        section: GqlStorefrontSection,
+        locale: Option<String>,
+    ) -> Result<Option<GqlPublishedLanding>> {
+        let section = crate::StorefrontSection::from(section);
+        let owner_slug = section.module_slug();
+        let modules = [owner_slug, "product"];
+        let required = if section == crate::StorefrontSection::Shop {
+            &modules[..]
+        } else {
+            &modules[..1]
+        };
+        let scope = storefront_assignment_scope(ctx, required).await?;
+        let db = ctx.data::<DatabaseConnection>()?;
+        let event_bus = ctx.data::<TransactionalEventBus>()?;
+        let locale = resolve_graphql_locale(ctx, locale.as_deref());
+        PageService::new(db.clone(), event_bus.clone())
+            .storefront_section_home_with_cache(
+                scope.tenant_id,
+                section,
+                &locale,
+                &scope.default_locale,
+                scope.channel_slug.as_deref(),
+                assigned_landing_cache(ctx),
+            )
+            .await
+            .map(|landing| landing.map(Into::into))
+            .map_err(map_pages_error)
+    }
+
     /// The tenant's optional published decoration for Product category views.
     async fn storefront_category_layout(
         &self,
         ctx: &Context<'_>,
         locale: Option<String>,
     ) -> Result<Option<GqlPublishedLanding>> {
-        let scope = storefront_assignment_scope(ctx).await?;
+        let scope = storefront_assignment_scope(ctx, &["commerce", "product"]).await?;
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
@@ -489,8 +540,12 @@ struct StorefrontAssignmentScope {
     channel_slug: Option<String>,
 }
 
-async fn storefront_assignment_scope(ctx: &Context<'_>) -> Result<StorefrontAssignmentScope> {
-    require_module_enabled(ctx, MODULE_SLUG).await?;
+async fn storefront_assignment_scope(
+    ctx: &Context<'_>,
+    section_modules: &[&str],
+) -> Result<StorefrontAssignmentScope> {
+    let modules = [MODULE_SLUG].into_iter().chain(section_modules.iter().copied()).collect::<Vec<_>>();
+    require_modules_enabled(ctx, &modules).await?;
     let tenant = ctx.data::<TenantContext>()?;
     let tenant_id = query_tenant_id(
         tenant,
@@ -512,7 +567,10 @@ async fn storefront_assignment_scope(ctx: &Context<'_>) -> Result<StorefrontAssi
             "Invalid storefront Pages assignment scope",
         )));
     }
-    ensure_public_pages_channel_enabled(ctx.data::<DatabaseConnection>()?, request, false).await?;
+    let db = ctx.data::<DatabaseConnection>()?;
+    for module in modules {
+        ensure_public_channel_module_enabled(db, request, module).await?;
+    }
     Ok(StorefrontAssignmentScope {
         tenant_id,
         default_locale: tenant.default_locale.clone(),
@@ -646,7 +704,14 @@ async fn ensure_public_pages_channel_enabled(
     if is_author {
         return Ok(());
     }
+    ensure_public_channel_module_enabled(db, request_context, MODULE_SLUG).await
+}
 
+async fn ensure_public_channel_module_enabled(
+    db: &DatabaseConnection,
+    request_context: Option<&RequestContext>,
+    module_slug: &str,
+) -> Result<()> {
     let Some(request_context) = request_context else {
         return Ok(());
     };
@@ -655,7 +720,7 @@ async fn ensure_public_pages_channel_enabled(
     };
 
     let enabled = ChannelService::new(db.clone())
-        .is_module_enabled_for_tenant(request_context.tenant_id, channel_id, MODULE_SLUG)
+        .is_module_enabled_for_tenant(request_context.tenant_id, channel_id, module_slug)
         .await
         .map_err(|error| {
             async_graphql::Error::new(format!("Channel module check failed: {error}"))
@@ -669,7 +734,7 @@ async fn ensure_public_pages_channel_enabled(
     let channel_label = request_channel_label(request_context);
     let resolution_source = request_channel_resolution_source(request_context);
     Err(async_graphql::Error::new(format!(
-        "Module '{MODULE_SLUG}' is not enabled for channel '{channel_label}' (resolved via {resolution_source})"
+        "Module '{module_slug}' is not enabled for channel '{channel_label}' (resolved via {resolution_source})"
     ))
     .extend_with(|_, ext| ext.set("code", "MODULE_NOT_ENABLED")))
 }

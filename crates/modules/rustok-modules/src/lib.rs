@@ -608,6 +608,7 @@ pub use lifecycle_writer::{
     ModuleLifecycleSettingsCommand, ModuleLifecycleSettingsResult, ModuleLifecycleToggleCommand,
     SharedStaticModuleLifecycleReader, StaticModuleLifecycleReader,
     StaticModuleLifecycleReaderError, TenantModuleOverrideSnapshot,
+    StaticSettingRequirement,
 };
 pub use marketplace::{
     MODULE_MARKETPLACE_DEFAULT_LIMIT, MODULE_MARKETPLACE_MAX_LIMIT,

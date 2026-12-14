@@ -37,7 +37,7 @@ pub async fn read_published_storefront_home(
 /// It is request-only: no browser endpoint, tenant selector, or fallback credentials.
 #[cfg(feature = "ssr")]
 pub async fn read_published_storefront_category_layout(locale: &str) -> Option<PublishedLanding> {
-    let scope = trusted_storefront_pages_scope(locale, &[MODULE_SLUG, "product"]).await?;
+    let scope = trusted_storefront_pages_scope(locale, &[MODULE_SLUG, "commerce", "product"]).await?;
     match scope.service
         .storefront_category_layout(scope.tenant.id, &scope.locale, &scope.default_locale, scope.channel.as_deref())
         .await
@@ -45,6 +45,30 @@ pub async fn read_published_storefront_category_layout(locale: &str) -> Option<P
         Ok(artifact) => artifact.map(published_landing),
         Err(_) => {
             tracing::warn!("Published Pages category layout is unavailable; serving the standard Product category");
+            None
+        }
+    }
+}
+
+/// Read the published layout for an independently assigned section root.
+#[cfg(feature = "ssr")]
+pub async fn read_published_storefront_section_home(
+    locale: &str,
+    section: rustok_pages::StorefrontSection,
+) -> Option<PublishedLanding> {
+    let required_modules = [MODULE_SLUG, section.module_slug()];
+    let modules = if section == rustok_pages::StorefrontSection::Shop {
+        &[MODULE_SLUG, "commerce", "product"][..]
+    } else {
+        &required_modules
+    };
+    let scope = trusted_storefront_pages_scope(locale, modules).await?;
+    match scope.service.storefront_section_home(
+        scope.tenant.id, section, &scope.locale, &scope.default_locale, scope.channel.as_deref(),
+    ).await {
+        Ok(artifact) => artifact.map(published_landing),
+        Err(_) => {
+            tracing::warn!(section = section.module_slug(), "Published section home unavailable; serving the standard section");
             None
         }
     }

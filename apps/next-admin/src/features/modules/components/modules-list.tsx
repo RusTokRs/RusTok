@@ -98,6 +98,7 @@ import { ModuleUpdateCard } from './module-update-card';
 import { TransitionControlCard, type TransitionAction } from './transition-control-card';
 import { RecoveryWorkspace } from './recovery-workspace';
 import { ModuleSettingsDialog } from './module-settings-dialog';
+import { useEnabledModulesContext } from '@/shared/lib/enabled-modules-context';
 import { ForumModuleSettingsFields } from './module-settings-fields/forum';
 import { BlogModuleSettingsFields } from './module-settings-fields/blog';
 
@@ -257,6 +258,7 @@ export function ModulesList({
   buildHistory: initialBuildHistory,
   loadErrors = []
 }: ModulesListProps) {
+  const { enabledModules } = useEnabledModulesContext();
   const [modules, setModules] = useState(initialModules);
   const [marketplaceCatalog, setMarketplaceCatalog] = useState(
     initialMarketplaceModules
@@ -1718,6 +1720,7 @@ export function ModulesList({
           moduleSlug={settingsDialog.slug}
           initialSettings={settingsDialog.settings}
           settingsSchema={settingsDialog.settingsSchema}
+          enabledModules={enabledModules}
           expectedRevision={settingsDialog.revision}
           open={settingsDialog.open}
           onOpenChange={(open) => {

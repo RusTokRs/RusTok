@@ -15,6 +15,9 @@ import {
   type PageTranslation,
   type PublishedLanding,
   type PublishedHomePage,
+  type StorefrontSection,
+  STOREFRONT_SECTION_HOME_QUERY,
+  readStorefrontSectionHome,
   STOREFRONT_HOME_PAGE_QUERY,
   STOREFRONT_CATEGORY_LAYOUT_QUERY,
   readStorefrontCategoryLayout,
@@ -23,7 +26,7 @@ import {
   readStorefrontPage,
 } from "./page-query";
 
-export type { PageDetail, PageTranslation, PublishedLanding, PublishedHomePage };
+export type { PageDetail, PageTranslation, PublishedLanding, PublishedHomePage, StorefrontSection };
 
 /**
  * Fetches a published page with its published landing in one request, so the
@@ -82,4 +85,20 @@ export const fetchPublishedCategoryLayout = cache(async (
     tenant: tenantSlug,
   });
   return readStorefrontCategoryLayout(response);
+});
+
+export const fetchPublishedSectionHome = cache(async (
+  section: StorefrontSection,
+  locale: string,
+  tenantSlug: string,
+): Promise<PublishedLanding | null> => {
+  const response = await storefrontGraphql<
+    { storefrontSectionHome?: PublishedLanding | null },
+    { section: StorefrontSection; locale: string }
+  >({
+    query: STOREFRONT_SECTION_HOME_QUERY,
+    variables: { section, locale },
+    tenant: tenantSlug,
+  });
+  return readStorefrontSectionHome(response);
 });

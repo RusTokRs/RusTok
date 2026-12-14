@@ -79,6 +79,13 @@ pub struct ModuleLifecycleDbWriter<'a> {
     )>,
 }
 
+/// Host-declared prerequisites for changing a static module setting.
+pub struct StaticSettingRequirement<'a> {
+    pub key: &'a str,
+    pub required_modules: &'a [&'a str],
+    pub default_value: Option<&'a serde_json::Value>,
+}
+
 /// Owner-owned view of one explicit tenant module override. Effective
 /// availability remains a separate `ModuleEffectivePolicy` decision.
 #[derive(Clone, Debug, PartialEq)]
@@ -664,6 +671,16 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
         &self,
         command: ModuleLifecycleSettingsCommand,
     ) -> Result<ModuleLifecycleSettingsResult, ModuleLifecycleDbWriterError> {
+        self.update_static_settings_with_requirements(command, &[]).await
+    }
+
+    /// Keeps dormant fields unchanged unless their prerequisites are effective.
+    /// Completed receipt replay precedes this admission check.
+    pub async fn update_static_settings_with_requirements(
+        &self,
+        command: ModuleLifecycleSettingsCommand,
+        requirements: &[StaticSettingRequirement<'_>],
+    ) -> Result<ModuleLifecycleSettingsResult, ModuleLifecycleDbWriterError> {
         validate_settings_command(&command)?;
         let catalog = self.definition_catalog()?;
         let definition = catalog.get(&command.module_slug).ok_or_else(|| {
@@ -818,6 +835,32 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
             )
             .await?;
             return Err(error);
+        }
+
+        let changed_fields: Vec<_> = requirements
+            .iter()
+            .filter(|field| {
+                command.settings.get(field.key) != current_settings.get(field.key).or(field.default_value)
+            })
+            .collect();
+        if !changed_fields.is_empty() {
+            let admission = self.effective_policy(command.tenant_id).await.and_then(|policy| {
+                if let Some(field) = changed_fields.iter().find(|field| {
+                    field.required_modules.iter().any(|slug| !policy.contains(slug))
+                }) {
+                    return Err(ModuleLifecycleDbWriterError::InvalidSettingsCommand(format!(
+                        "Setting '{}' is unavailable while its required modules are disabled",
+                        field.key,
+                    )));
+                }
+                Ok(())
+            });
+            if let Err(error) = admission {
+                self.abandon_static_settings_operation(
+                    lease, command.tenant_id, &command.module_slug, &error,
+                ).await?;
+                return Err(error);
+            }
         }
 
         // A PostgreSQL transaction may have read the receipt before waiting

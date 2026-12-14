@@ -142,14 +142,32 @@ pub fn StorefrontRouteNotFound(locale: String) -> impl IntoView {
     }
 }
 
+/// Optional published decoration selected by the hosted document route.
+#[derive(Clone)]
+pub(crate) struct StorefrontSectionDecoration(pub ChildrenFn);
+
 #[component]
 fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl IntoView {
     let enabled_modules = use_enabled_modules().get_untracked();
+    let decoration = use_context::<StorefrontSectionDecoration>().map(|render| (render.0)());
+    #[cfg(all(feature = "ssr", feature = "ui-commerce"))]
+    if route_segment == "shop" {
+        let body = match catalog_href(&enabled_modules) {
+            Some(catalog_href) => view! {
+                <main>
+                    <rustok_commerce_storefront::ShopHome locale=locale.clone() catalog_href decoration />
+                </main>
+            }.into_any(),
+            None => view! { <StorefrontRouteNotFound locale=locale.clone() /> }.into_any(),
+        };
+        return view! { <StorefrontLayout locale body /> }.into_any();
+    }
     let body = match page_for_route_segment(route_segment.as_str(), Some(&enabled_modules)) {
         StorefrontPageLookup::Found(page) => {
             if page.full_width {
                 view! {
                     <main class="w-full px-2 sm:px-6 py-4">
+                        {decoration}
                         {(page.render)()}
                     </main>
                 }
@@ -164,6 +182,7 @@ fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl In
                                 </p>
                                 <h1 class="text-4xl font-bold text-foreground">{page.title}</h1>
                             </div>
+                            {decoration}
                             {(page.render)()}
                         </section>
                     </main>
@@ -176,7 +195,7 @@ fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl In
         }
     };
 
-    view! { <StorefrontLayout locale=locale body=body /> }
+    view! { <StorefrontLayout locale=locale body=body /> }.into_any()
 }
 
 #[component]

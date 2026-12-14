@@ -24,7 +24,7 @@ export async function PublishedCategoryLayout({
   if (!tenantSlug) return null;
   try {
     const enabled = await fetchEnabledModules(tenantSlug);
-    if (!enabled.includes("pages") || !enabled.includes("product")) return null;
+    if (!["pages", "product", "commerce"].every((slug) => enabled.includes(slug))) return null;
     const landing = await fetchPublishedCategoryLayout(locale, tenantSlug);
     if (!landing) return null;
     const nonce = await getRequestCspNonce();

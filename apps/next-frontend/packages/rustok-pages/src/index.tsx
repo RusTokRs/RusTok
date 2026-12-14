@@ -12,3 +12,4 @@ export * from "./api/pages";
 export * from "./components/page-builder-content";
 export * from "./components/fly-action-bridge";
 export * from "./components/published-category-layout";
+export * from "./components/published-section-home";
