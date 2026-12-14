@@ -26,6 +26,7 @@ import {
 import { storefrontCatalogReturnHref } from "../catalog/pagination";
 import { storefrontProductTranslation } from "../catalog/localized-product";
 import { ProductShareLink } from "./product-share-link";
+import { ProductDetailSections } from "./product-detail-sections";
 import type { StorefrontProductImage, StorefrontProductVariant } from "../api/types";
 
 export type ProductDetailViewProps = ProductBuyerPanelProps;
@@ -357,37 +358,32 @@ export function ProductDetailView({
 
       {(hasDescription || hasSpecs || product.tags.length > 0) && (
         <div className="space-y-6 rounded-xl border border-border bg-card p-4 sm:p-6">
-          {hasDescription && hasSpecs && (
-            <nav aria-label={t("pageSections")} className="flex flex-wrap gap-2 border-b border-border pb-3">
-              <Button asChild size="sm" variant="outline">
-                <a href={`#${descriptionId}`}>{t("description")}</a>
-              </Button>
-              <Button asChild size="sm" variant="outline">
-                <a href={`#${specsId}`}>{specificationLabels.title}</a>
-              </Button>
-            </nav>
-          )}
-          {hasDescription && (
-            <section id={descriptionId} className="scroll-mt-24 space-y-3">
-              <h2 className="text-lg font-semibold text-foreground">{t("description")}</h2>
-              <p className="whitespace-pre-line break-words text-sm leading-7 text-muted-foreground">
-                {translation?.description}
-              </p>
-            </section>
-          )}
-          {hasSpecs && (
-            <section id={specsId} className="scroll-mt-24 space-y-3">
-              <h2 className="text-lg font-semibold text-foreground">{specificationLabels.title}</h2>
-              <dl className="divide-y divide-border rounded-lg border border-border">
-                {specifications.map((row) => (
-                  <div key={row.code} className="grid min-w-0 gap-1 px-4 py-3 text-sm sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] sm:gap-4">
-                    <dt className="break-words font-medium text-foreground">{row.label}</dt>
-                    <dd className="break-words text-muted-foreground">{row.value}</dd>
-                  </div>
-                ))}
-              </dl>
-            </section>
-          )}
+          <ProductDetailSections
+            label={t("pageSections")}
+            description={hasDescription ? {
+              id: descriptionId,
+              title: t("description"),
+              content: (
+                <p className="whitespace-pre-line break-words text-sm leading-7 text-muted-foreground">
+                  {translation?.description}
+                </p>
+              ),
+            } : undefined}
+            specifications={hasSpecs ? {
+              id: specsId,
+              title: specificationLabels.title,
+              content: (
+                <dl className="divide-y divide-border rounded-lg border border-border">
+                  {specifications.map((row) => (
+                    <div key={row.code} className="grid min-w-0 gap-1 px-4 py-3 text-sm sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] sm:gap-4">
+                      <dt className="break-words font-medium text-foreground">{row.label}</dt>
+                      <dd className="break-words text-muted-foreground">{row.value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              ),
+            } : undefined}
+          />
           {product.tags.length > 0 && (
             <ul className="flex flex-wrap gap-2">
               {product.tags.map((tag, index) => (

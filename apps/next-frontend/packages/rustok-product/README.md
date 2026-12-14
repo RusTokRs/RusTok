@@ -85,3 +85,8 @@ The Product page shows links to the description and specifications when both
 are present. These links and the full content work without hydration. Empty
 descriptions and specification rows are not rendered. The SKU gallery
 selection uses only the same deliverable photos shown by the gallery.
+
+When both description and specifications contain content, Product detail progressively
+enhances its existing fragment links into accessible tabs. SSR keeps both sections and
+matching external fragments still reveal their panels after hydration. Tab interaction
+stays local and does not change the buyer URL; a lone section remains standalone.

@@ -1,5 +1,5 @@
-// Product visual adapter for the native photo dialog and portable-link clipboard
-// action. It deliberately does not change buyer, thumbnail, URL or Cart state.
+// Product visual adapter for the native photo dialog, portable-link clipboard
+// action, and progressive information tabs. Never changes buyer or Cart state.
 const galleries = new WeakMap();
 
 function enhance(root) {
@@ -177,6 +177,121 @@ function enhanceShare(root) {
     return controls;
 }
 
+const detailTabRoots = "[data-product-detail-tabs]";
+const detailTabs = new WeakMap();
+
+function enhanceDetailTabs(root) {
+    if (detailTabs.has(root)) return detailTabs.get(root);
+    const list = root.querySelector("[data-product-detail-tab-list]");
+    const tabs = Array.from(list?.querySelectorAll("[data-product-detail-tab]") ?? []);
+    const panels = Array.from(root.querySelectorAll("[data-product-detail-tab-panel]"));
+    if (!list || tabs.length !== 2 || panels.length !== 2) return null;
+
+    const pairs = tabs.map((tab) => [
+        tab,
+        panels.find((panel) => panel.id === tab.dataset.productDetailTab),
+    ]);
+    if (pairs.some(([tab, panel]) => !tab.id || !panel || !panel.id)
+        || pairs[0][1] === pairs[1][1]) return null;
+
+    function activate(index, focus = false) {
+        pairs.forEach(([tab, panel], tabIndex) => {
+            const active = tabIndex === index;
+            tab.tabIndex = active ? 0 : -1;
+            tab.setAttribute("aria-selected", String(active));
+            panel.hidden = !active;
+            panel.tabIndex = active ? 0 : -1;
+        });
+        if (focus) tabs[index].focus();
+    }
+
+    function syncHash(initial = false) {
+        let fragment = "";
+        try {
+            fragment = decodeURIComponent(window.location.hash.slice(1));
+        } catch {
+            // Invalid escapes never become a selector or trigger a panel change.
+        }
+        const index = pairs.findIndex(([, panel]) => fragment === panel.id);
+        if (index < 0) {
+            if (initial) activate(Math.max(0, tabs.indexOf(document.activeElement)));
+            return;
+        }
+        const panel = pairs[index][1];
+        const shouldScroll = initial || panel.hidden;
+        activate(index);
+        if (shouldScroll) panel.scrollIntoView({ block: "start" });
+    }
+
+    const controls = {
+        click(tab) {
+            const index = tabs.indexOf(tab);
+            if (index < 0) return false;
+            activate(index, true);
+            return true;
+        },
+        syncHash,
+    };
+    detailTabs.set(root, controls);
+
+    list.setAttribute("role", "tablist");
+    list.setAttribute("aria-orientation", "horizontal");
+    pairs.forEach(([tab, panel]) => {
+        tab.setAttribute("role", "tab");
+        tab.setAttribute("aria-controls", panel.id);
+        panel.setAttribute("role", "tabpanel");
+        panel.setAttribute("aria-labelledby", tab.id);
+    });
+    list.addEventListener("keydown", (event) => {
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
+            || !(event.target instanceof Element)) return;
+        const index = tabs.indexOf(event.target.closest("[data-product-detail-tab]"));
+        if (index < 0) return;
+        const rtl = getComputedStyle(list).direction === "rtl";
+        switch (event.key) {
+            case "ArrowLeft":
+            case "ArrowRight": {
+                event.preventDefault();
+                const step = (event.key === "ArrowRight") !== rtl ? 1 : -1;
+                activate((index + step + tabs.length) % tabs.length, true);
+                break;
+            }
+            case "Home":
+            case "End":
+                event.preventDefault();
+                activate(event.key === "Home" ? 0 : tabs.length - 1, true);
+                break;
+            case "Enter":
+            case " ":
+                event.preventDefault();
+                activate(index, true);
+                break;
+        }
+    });
+    syncHash(true);
+    return controls;
+}
+
+for (const root of document.querySelectorAll(detailTabRoots)) enhanceDetailTabs(root);
+// Trunk can insert a detail after the independent browser adapter loads.
+// Hosted SSR already contains its Product DOM in #app.
+if (!document.getElementById("app")) {
+    const productTabMounts = new MutationObserver((records) => {
+        for (const record of records) {
+            for (const node of record.addedNodes) {
+                if (!(node instanceof Element)) continue;
+                const root = node.closest(detailTabRoots);
+                if (root) enhanceDetailTabs(root);
+                else for (const nested of node.querySelectorAll(detailTabRoots)) enhanceDetailTabs(nested);
+            }
+        }
+    });
+    productTabMounts.observe(document.body, { childList: true, subtree: true });
+}
+window.addEventListener("hashchange", () => {
+    for (const root of document.querySelectorAll(detailTabRoots)) enhanceDetailTabs(root)?.syncHash();
+});
+
 const dialogAvailable = typeof HTMLDialogElement !== "undefined";
 if (dialogAvailable) {
     for (const root of document.querySelectorAll("[data-product-gallery]")) enhance(root);
@@ -185,6 +300,8 @@ for (const root of document.querySelectorAll("[data-product-share]")) enhanceSha
 
 document.addEventListener("focusin", (event) => {
     if (!(event.target instanceof Element)) return;
+    const tabs = event.target.closest(detailTabRoots);
+    if (tabs) enhanceDetailTabs(tabs);
     const gallery = event.target.closest("[data-product-gallery]");
     if (dialogAvailable && gallery) enhance(gallery);
     const share = event.target.closest("[data-product-share]");
@@ -193,6 +310,12 @@ document.addEventListener("focusin", (event) => {
 document.addEventListener("click", (event) => {
     if (event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey
         || event.metaKey || event.shiftKey || !(event.target instanceof Element)) return;
+    const tab = event.target.closest("[data-product-detail-tab]");
+    const tabs = tab?.closest(detailTabRoots);
+    if (tabs && enhanceDetailTabs(tabs)?.click(tab)) {
+        event.preventDefault();
+        return;
+    }
     const shareTrigger = event.target.closest("[data-product-share-copy], [data-product-share-direct]");
     const share = shareTrigger?.closest("[data-product-share]");
     const shareControls = share && enhanceShare(share);

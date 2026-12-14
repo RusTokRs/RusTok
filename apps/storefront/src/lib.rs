@@ -332,7 +332,8 @@ fn render_document(
     };
     let product_detail_bootstrap = if enabled_modules.iter().any(|module| module == "product")
         && (app_html.contains(r#"data-product-gallery="true""#)
-            || app_html.contains(r#"data-product-share="true""#))
+            || app_html.contains(r#"data-product-share="true""#)
+            || app_html.contains(r#"data-product-detail-tabs="true""#))
     {
         csp_nonce.map(|nonce| {
             format!(
@@ -1654,6 +1655,14 @@ mod tests {
             "en", "Title", "", share.into(), Some(&nonce), &product,
         );
         assert!(share_html.contains("/assets/product-detail.js"));
+        let tabs = r#"<div data-product-detail-tabs="true"></div>"#;
+        let tab_html = super::render_document(
+            "en", "Title", "", tabs.into(), Some(&nonce), &product,
+        );
+        assert!(tab_html.contains("/assets/product-detail.js"));
+        assert!(!tab_html.contains("/assets/product-buyer-bootstrap.js"));
+        assert!(!super::render_document("en", "Title", "", tabs.into(), None, &product)
+            .contains("/assets/product-detail.js"));
         assert!(!share_html.contains("/assets/product-buyer-bootstrap.js"));
         assert!(!gallery_html.contains("/assets/product-buyer-bootstrap.js"));
         assert!(!super::render_document("en", "Title", "", gallery.into(), Some(&nonce), &[])

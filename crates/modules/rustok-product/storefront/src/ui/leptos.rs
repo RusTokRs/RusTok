@@ -512,6 +512,7 @@ fn SelectedProductCard(product: Option<ProductDetail>, category: Option<UiBreadc
     let specs_id = format!("product-specifications-{}", product.id);
     let has_description = view_model.description.is_some();
     let has_specs = !view_model.attributes.is_empty();
+    let has_tabs = has_description && has_specs;
 
     view! {
         <article data-product-detail-id=product.id.clone() class="min-w-0 space-y-6 rounded-xl border border-border bg-background p-4 sm:p-6">
@@ -554,25 +555,27 @@ fn SelectedProductCard(product: Option<ProductDetail>, category: Option<UiBreadc
             </div>
 
             {(has_description || has_specs).then(|| view! {
-                <div class="space-y-6 rounded-xl border border-border bg-card p-4 sm:p-6">
-                    {(has_description && has_specs).then(|| view! {
-                        <nav aria-label=about_label class="flex flex-wrap gap-2 border-b border-border pb-3">
-                            <a href=format!("#{description_id}") class=button_classes(ButtonVariant::Outline, Size::Sm, None)>
-                                {description_label.clone()}
-                            </a>
-                            <a href=format!("#{specs_id}") class=button_classes(ButtonVariant::Outline, Size::Sm, None)>
-                                {view_model.attributes_label.clone()}
-                            </a>
-                        </nav>
+                <div
+                    data-product-detail-tabs=has_tabs.then_some("true")
+                    class="space-y-6 rounded-xl border border-border bg-card p-4 sm:p-6"
+                >
+                    {has_tabs.then(|| view! {
+                        <ProductInformationTabs
+                            label=about_label
+                            description_id=description_id.clone()
+                            description_label=description_label.clone()
+                            specs_id=specs_id.clone()
+                            specs_label=view_model.attributes_label.clone()
+                        />
                     })}
                     {view_model.description.map(|description| view! {
-                        <section id=description_id class="scroll-mt-24 space-y-3">
+                        <section id=description_id data-product-detail-tab-panel=has_tabs.then_some("true") class="scroll-mt-24 space-y-3">
                             <h4 class="text-lg font-semibold text-foreground">{description_label}</h4>
                             <p class="whitespace-pre-line break-words text-sm leading-7 text-muted-foreground">{description}</p>
                         </section>
                     })}
                     {has_specs.then(|| view! {
-                        <section id=specs_id class="scroll-mt-24 space-y-3">
+                        <section id=specs_id data-product-detail-tab-panel=has_tabs.then_some("true") class="scroll-mt-24 space-y-3">
                             <h4 class="text-lg font-semibold text-foreground">{view_model.attributes_label}</h4>
                             <dl class="divide-y divide-border rounded-lg border border-border">
                                 {view_model.attributes.into_iter().map(|attribute| view! {
@@ -596,6 +599,40 @@ fn SelectedProductCard(product: Option<ProductDetail>, category: Option<UiBreadc
             })}
         </article>
     }.into_any()
+}
+
+#[component]
+fn ProductInformationTabs(
+    label: String,
+    description_id: String,
+    description_label: String,
+    specs_id: String,
+    specs_label: String,
+) -> impl IntoView {
+    use rustok_ui::{Orientation, tabs_list_classes, tabs_trigger_classes};
+
+    let list_class = tabs_list_classes(
+        Orientation::Horizontal,
+        Some("h-auto! max-w-full flex-wrap justify-start! gap-1"),
+    );
+    let tab_class = tabs_trigger_classes(
+        false,
+        false,
+        Some("min-w-0 max-w-full whitespace-normal! aria-selected:bg-background aria-selected:font-semibold aria-selected:text-foreground aria-selected:shadow-xs"),
+    );
+    view! {
+        <nav aria-label=label data-product-detail-tab-list="true" class=list_class>
+            <a
+                id=format!("{description_id}-tab")
+                href=format!("#{description_id}")
+                data-product-detail-tab=description_id
+                class=tab_class.clone()
+            >{description_label}</a>
+            <a id=format!("{specs_id}-tab") href=format!("#{specs_id}") data-product-detail-tab=specs_id class=tab_class>
+                {specs_label}
+            </a>
+        </nav>
+    }
 }
 
 #[component]

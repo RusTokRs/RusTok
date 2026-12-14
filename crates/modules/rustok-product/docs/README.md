@@ -23,6 +23,16 @@ Displaying a photo uses the existing Product-authorized Media delivery URL.
 The viewer does not require Cart, Pricing, SEO, or Page Builder to be enabled
 and does not create a separate image endpoint.
 
+## Product detail sections
+
+When both the localized description and the public specifications exist,
+the Product storefront enhances their two linked sections into tabs.
+Without JavaScript both sections remain rendered with ordinary fragment
+links. The existing description and specification fragments still open
+the matching panel; using the tabs does not write the buyer URL or change
+the selected SKU, quote, quantity or Cart. A lone section remains a normal
+section; blank or non-public content does not create a tab.
+
 ## Product detail breadcrumbs
 
 The Product storefront renders a locale-aware trail from Home and Catalog to

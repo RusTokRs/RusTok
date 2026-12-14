@@ -31,6 +31,12 @@ wires Cart SSR and the optional buyer assets explicitly.
   A primary category appears only if its exact ID resolves in the existing
   Product catalog options. Its link carries only the category filter, while
   the current entry uses the same localized title as the detail header.
+  When description and specifications are both present, the Product detail
+  adapter enhances their fragment anchors into a keyboard-operable tab list.
+  Description is the default; direct section fragments select the corresponding
+  panel, while ordinary tab activation never changes the URL or buyer state.
+  Both sections and their anchors remain accessible without JavaScript, and
+  a single available section is rendered by itself.
   Prices and compare-at labels come from Product's
   catalog snapshot, not from the buyer quote. The published Page Builder Product
   Showcase can open this route via the host's locale-aware `catalog:open` action.
