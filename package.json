@@ -7,6 +7,7 @@
     "verify:commerce:return-restock-identity": "node scripts/verify/verify-commerce-return-restock-identity.mjs",
     "test:verify:commerce:return-restock-identity": "node scripts/verify/verify-commerce-return-restock-identity.test.mjs",
     "verify:pricing:public-error": "node scripts/verify/verify-pricing-public-error.mjs",
+    "test:verify:pricing:public-error": "node --test scripts/verify/verify-pricing-public-error.test.mjs",
     "verify:product:error-boundary": "node scripts/verify/verify-product-error-boundary.mjs",
     "verify:product:variant-patches": "node scripts/verify/verify-product-variant-patches.mjs",
     "verify:product:shipping-admission": "node scripts/verify/verify-product-shipping-admission.mjs",
