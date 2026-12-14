@@ -8,11 +8,11 @@ use uuid::Uuid;
 
 use rustok_core::Error;
 use rustok_core::events::{EventHandler, HandlerResult};
-use rustok_core::search_projection::SOURCE_REINDEX_TARGET_PREFIX;
 use rustok_events::{
     ContractEventEnvelope, ContractEventPayload, DomainEvent, EventEnvelope,
     InventoryReservationEvent,
 };
+use rustok_search_ports::embedded::SOURCE_REINDEX_TARGET_PREFIX;
 use rustok_telemetry::metrics;
 use tracing::Instrument;
 

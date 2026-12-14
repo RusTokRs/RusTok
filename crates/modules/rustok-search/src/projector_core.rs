@@ -858,17 +858,17 @@ mod tests {
         }
     }
 
-    struct FixtureOwner(Vec<rustok_core::search_projection::SearchConsistencyEntry>);
+    struct FixtureOwner(Vec<rustok_search_ports::embedded::SearchConsistencyEntry>);
 
     #[async_trait::async_trait]
-    impl rustok_core::search_projection::SearchConsistencyReadPort for FixtureOwner {
+    impl rustok_search_ports::embedded::SearchConsistencyReadPort for FixtureOwner {
         async fn page(
             &self,
             _transaction: &DatabaseTransaction,
             _tenant_id: Uuid,
-            after: Option<&rustok_core::search_projection::SearchConsistencyKey>,
+            after: Option<&rustok_search_ports::embedded::SearchConsistencyKey>,
             limit: usize,
-        ) -> Result<Vec<rustok_core::search_projection::SearchConsistencyEntry>> {
+        ) -> Result<Vec<rustok_search_ports::embedded::SearchConsistencyEntry>> {
             Ok(self.0.iter()
                 .filter(|entry| after.is_none_or(|after| &entry.key() > after))
                 .take(limit).cloned().collect())
@@ -907,9 +907,10 @@ mod tests {
         .await
         .unwrap();
 
-        use rustok_core::{ModuleRuntimeExtensions, search_projection::{
+        use rustok_core::ModuleRuntimeExtensions;
+        use rustok_search_ports::embedded::{
             ContentSearchConsistencyPort, ProductSearchConsistencyPort,
-        }};
+        };
         let mut extensions = ModuleRuntimeExtensions::default();
         extensions.insert(SearchNativeProjectionScopes::default());
         let absent = SearchDiagnosticsService::snapshot(&db, tenant_id, &extensions).await.unwrap();
@@ -961,7 +962,7 @@ mod tests {
         );
         // Include drafts and advance over more than one owner page.
         let draft_rows = (1..=101).map(|id| {
-            rustok_core::search_projection::SearchConsistencyEntry {
+            rustok_search_ports::embedded::SearchConsistencyEntry {
                 document_id: Uuid::from_u128(id),
                 locale: "en".into(),
                 source_module: "content".into(),

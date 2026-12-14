@@ -1216,11 +1216,11 @@ mod tests {
     struct MetricsOwner(Vec<uuid::Uuid>);
 
     #[async_trait::async_trait]
-    impl rustok_core::search_projection::SearchConsistencyReadPort for MetricsOwner {
+    impl rustok_search_ports::embedded::SearchConsistencyReadPort for MetricsOwner {
         async fn page(
             &self, _tx: &sea_orm::DatabaseTransaction, _tenant: uuid::Uuid,
-            _after: Option<&rustok_core::search_projection::SearchConsistencyKey>, _limit: usize,
-        ) -> rustok_core::Result<Vec<rustok_core::search_projection::SearchConsistencyEntry>> {
+            _after: Option<&rustok_search_ports::embedded::SearchConsistencyKey>, _limit: usize,
+        ) -> rustok_core::Result<Vec<rustok_search_ports::embedded::SearchConsistencyEntry>> {
             unreachable!("bootstrap metrics must not scan individual documents")
         }
 
@@ -1239,7 +1239,7 @@ mod tests {
         content: Option<Vec<uuid::Uuid>>,
         product: Option<Vec<uuid::Uuid>>,
     ) {
-        use rustok_core::search_projection::{ContentSearchConsistencyPort, ProductSearchConsistencyPort};
+        use rustok_search_ports::embedded::{ContentSearchConsistencyPort, ProductSearchConsistencyPort};
         let mut extensions = rustok_core::ModuleRuntimeExtensions::default();
         extensions.insert(rustok_search::SearchNativeProjectionScopes {
             content: content.is_some(),

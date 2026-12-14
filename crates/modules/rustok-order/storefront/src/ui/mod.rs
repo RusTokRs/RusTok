@@ -1,5 +1,5 @@
 pub mod leptos;
 
 pub use leptos::{
-    OrderCheckoutCompleteButton, OrderCheckoutResultCard, OrderView, OrdersHistoryView,
+    OrderCheckoutCompleteButton, OrderCheckoutReceipt, OrderCheckoutResultCard, OrderView, OrdersHistoryView,
 };

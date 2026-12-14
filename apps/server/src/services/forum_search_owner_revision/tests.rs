@@ -5,8 +5,8 @@ use rustok_api::{PortError, SharedStaticModuleSettingsReader, StaticModuleSettin
 use rustok_core::{
     MigrationSource, ModuleRuntimeExtensions, SecurityContext, UserRole,
     events::{DomainEvent, EventBus, EventDispatcher, EventHandler, HandlerResult, TransactionalEventBus},
-    search_projection::SearchProjectionSourceFactory,
 };
+use rustok_search::projection_source::SearchProjectionSourceFactory;
 use rustok_events::{ContractEventEnvelope, ContractEventPayload, EventEnvelope};
 use rustok_events_module::{ContractDelivery, IggyConsumerRuntime, OfflineContractDrainObserver, OfflineOwnerRouteSettlement, journal_module_delivery};
 use rustok_forum::{CategoryService, CreateCategoryInput, ForumModule, ForumSearchProjectionSourceFactory};

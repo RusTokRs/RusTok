@@ -10,7 +10,7 @@ mod i18n;
 pub mod transport;
 mod ui;
 
-pub use ui::{PaymentCollectionActionButton, PaymentCollectionCard, PaymentView};
+pub use ui::{PaymentCheckoutReceiptStatus, PaymentCollectionActionButton, PaymentCollectionCard, PaymentView};
 
 #[cfg(test)]
 mod contract_tests;

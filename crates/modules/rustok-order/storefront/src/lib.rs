@@ -15,7 +15,7 @@ pub use model::{
     StorefrontCustomerAddress, StorefrontOrder, StorefrontOrderAdjustment, StorefrontOrderLineItem,
     StorefrontOrdersResponse,
 };
-pub use ui::{OrderCheckoutCompleteButton, OrderCheckoutResultCard, OrderView, OrdersHistoryView};
+pub use ui::{OrderCheckoutCompleteButton, OrderCheckoutReceipt, OrderCheckoutResultCard, OrderView, OrdersHistoryView};
 
 #[cfg(test)]
 mod contract_tests;

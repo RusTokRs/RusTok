@@ -20,11 +20,11 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use rustok_content::entities::node::ContentStatus;
-use rustok_core::search_projection::{
+use rustok_core::{Error, Result};
+use rustok_search_ports::embedded::{
     MAX_SEARCH_PROJECTION_PAGE_SIZE, SearchProjectionDocument, SearchProjectionPage,
     SearchProjectionSource, SearchProjectionSourceFactory,
 };
-use rustok_core::{Error, Result};
 
 use crate::entities::{
     page, page_channel_visibility, page_published_landing_artifact, page_static_landing_artifact,

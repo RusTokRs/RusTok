@@ -1,7 +1,7 @@
 use async_trait::async_trait;
-use rustok_core::{
-    Error, Result,
-    search_projection::{SearchConsistencyEntry, SearchConsistencyKey, SearchConsistencyReadPort},
+use rustok_core::{Error, Result};
+use rustok_search_ports::embedded::{
+    SearchConsistencyEntry, SearchConsistencyKey, SearchConsistencyReadPort,
 };
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, FromQueryResult, Statement};
 use uuid::Uuid;

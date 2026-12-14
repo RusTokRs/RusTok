@@ -86,7 +86,7 @@ impl RusToKModule for PagesModule {
         &self,
         extensions: &mut ModuleRuntimeExtensions,
     ) -> rustok_core::Result<()> {
-        rustok_core::search_projection::register_search_projection_source(
+        rustok_search_ports::embedded::register_search_projection_source(
             extensions,
             search_projection::PageSearchProjectionSourceFactory,
         )

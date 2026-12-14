@@ -9,14 +9,11 @@
  */
 
 import type { Metadata } from "next";
-import { cookies } from "next/headers";
 import { setRequestLocale } from "@rustok/next-fluent/server";
-import { storefrontGraphql } from "@/shared/lib/graphql";
-import { getStorefrontTenantSlug } from "@/shared/api/modules";
 import { buildSeoMetadata } from "@/shared/seo/metadata";
 import { resolveSeoPageContextForRoute } from "@/shared/seo/runtime";
-import { fetchStorefrontOrders, OrdersHistoryView } from "@rustok/order-frontend";
-import { ADMIN_TOKEN_KEY } from "@rustok/ui-auth/browser";
+import { OrdersHistoryView } from "@rustok/order-frontend";
+import { ModuleGuard } from "@/app/providers/module-guard";
 
 interface AccountOrdersPageProps {
   params: Promise<{ locale: string }>;
@@ -50,23 +47,11 @@ export default async function AccountOrdersPage({
 }: AccountOrdersPageProps) {
   const { locale } = await params;
   setRequestLocale(locale);
-  const tenantSlug = getStorefrontTenantSlug();
-
-  const cookieStore = await cookies();
-  const token = cookieStore.get(ADMIN_TOKEN_KEY)?.value ?? null;
-
-  const ordersData = token
-    ? await fetchStorefrontOrders(storefrontGraphql, { perPage: 25 }, tenantSlug, token)
-    : null;
-
   return (
-    <main className="min-h-screen bg-background">
-      <OrdersHistoryView
-        initialOrders={ordersData?.items ?? []}
-        locale={locale}
-        tenantSlug={tenantSlug}
-        authToken={token}
-      />
-    </main>
+    <ModuleGuard slug="order">
+      <main className="min-h-screen bg-background">
+        <OrdersHistoryView locale={locale} />
+      </main>
+    </ModuleGuard>
   );
 }

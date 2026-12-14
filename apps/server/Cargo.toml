@@ -349,6 +349,7 @@ rustok-digiseller-connector = { workspace = true, optional = true }
 rustok-digital-key = { workspace = true, optional = true, features = ["server"] }
 
 [dev-dependencies]
+rustok-search-ports = { workspace = true, features = ["embedded"] }
 leptos.workspace = true
 leptos_axum.workspace = true
 rustok-index-admin = { path = "../../crates/modules/rustok-index/admin", default-features = false, features = ["ssr"] }

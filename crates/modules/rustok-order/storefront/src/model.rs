@@ -70,36 +70,53 @@ impl StorefrontOrder {
             return None;
         }
 
-        #[derive(Deserialize)]
-        struct RawMetadata {
-            #[serde(default, rename = "fullName")]
+        #[derive(Default, Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Contact {
             full_name: Option<String>,
-            #[serde(default)]
             email: Option<String>,
-            #[serde(default)]
             phone: Option<String>,
-            #[serde(default, rename = "countryCode")]
+        }
+
+        #[derive(Default, Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Shipping {
             country_code: Option<String>,
-            #[serde(default)]
             city: Option<String>,
-            #[serde(default, rename = "streetAddress")]
             street_address: Option<String>,
-            #[serde(default, rename = "postalCode")]
             postal_code: Option<String>,
-            #[serde(default)]
             notes: Option<String>,
         }
 
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct RawMetadata {
+            customer: Option<Contact>,
+            shipping_address: Option<Shipping>,
+            #[serde(flatten)]
+            legacy_contact: Contact,
+            #[serde(flatten)]
+            legacy_shipping: Shipping,
+        }
+
+        fn field(current: Option<String>, legacy: Option<String>) -> Option<String> {
+            current
+                .filter(|value| !value.trim().is_empty())
+                .or_else(|| legacy.filter(|value| !value.trim().is_empty()))
+        }
+
         let parsed: RawMetadata = serde_json::from_str(&self.metadata).ok()?;
+        let contact = parsed.customer.unwrap_or_default();
+        let shipping = parsed.shipping_address.unwrap_or_default();
         Some(StorefrontCustomerAddress {
-            full_name: parsed.full_name.filter(|s| !s.trim().is_empty()),
-            email: parsed.email.filter(|s| !s.trim().is_empty()),
-            phone: parsed.phone.filter(|s| !s.trim().is_empty()),
-            country_code: parsed.country_code.filter(|s| !s.trim().is_empty()),
-            city: parsed.city.filter(|s| !s.trim().is_empty()),
-            street_address: parsed.street_address.filter(|s| !s.trim().is_empty()),
-            postal_code: parsed.postal_code.filter(|s| !s.trim().is_empty()),
-            notes: parsed.notes.filter(|s| !s.trim().is_empty()),
+            full_name: field(contact.full_name, parsed.legacy_contact.full_name),
+            email: field(contact.email, parsed.legacy_contact.email),
+            phone: field(contact.phone, parsed.legacy_contact.phone),
+            country_code: field(shipping.country_code, parsed.legacy_shipping.country_code),
+            city: field(shipping.city, parsed.legacy_shipping.city),
+            street_address: field(shipping.street_address, parsed.legacy_shipping.street_address),
+            postal_code: field(shipping.postal_code, parsed.legacy_shipping.postal_code),
+            notes: field(shipping.notes, parsed.legacy_shipping.notes),
         })
     }
 }

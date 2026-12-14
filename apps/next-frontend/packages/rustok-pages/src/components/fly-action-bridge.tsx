@@ -17,7 +17,13 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useTranslations } from "@rustok/next-fluent";
 import { useCart } from "@rustok/cart-frontend";
-import { installLandingBridge, type LandingBridgeError } from "./landing-bridge";
+import { useStorefrontModuleEnabled } from "@/shared/lib/enabled-modules-context";
+import {
+  installLandingBridge,
+  LANDING_CONTROL_SELECTOR,
+  syncLandingCommerceActions,
+  type LandingBridgeError,
+} from "./landing-bridge";
 
 export type { FlyActionDetail } from "./landing-bridge";
 
@@ -25,9 +31,16 @@ export function FlyActionBridge() {
   const router = useRouter();
   const { locale } = useParams<{ locale: string }>();
   const cart = useCart();
+  const productEnabled = useStorefrontModuleEnabled("product");
   const messages = useTranslations("PageBuilder");
   const [error, setError] = useState<LandingBridgeError | null>(null);
   const marker = useRef<HTMLSpanElement>(null);
+  const errorDisabled = (error === "buyer_handoff_invalid" && (!productEnabled || !cart.enabled))
+    || (error === "catalog_handoff_invalid" && !productEnabled)
+    || (error === "cart_unavailable" && !cart.enabled);
+  if (errorDisabled) {
+    setError(null);
+  }
 
   // Refresh handlers and counters before a committed capability change can be observed by
   // the browser or another host layout effect; the previous closure must not handle that scope.
@@ -48,32 +61,40 @@ export function FlyActionBridge() {
       }
     };
     syncCounters();
-    // React can replace the injected landing HTML while preserving this island. Synchronize new
-    // counters even if the Cart context itself did not change; disconnect on every cleanup.
+    syncLandingCommerceActions(root, productEnabled, cart.enabled);
+    // HTML replacement need not remount the island. Only observe authored action attributes;
+    // the bridge's own availability marker must not reschedule this observer.
     const observer = new MutationObserver((records) => {
+      let countersChanged = false;
+      let actionsChanged = false;
       for (const record of records) {
+        if (record.type === "attributes") {
+          actionsChanged = true;
+          countersChanged ||= record.attributeName === "data-fly-island";
+        }
         for (const node of record.addedNodes) {
-          if (node.nodeType === 1) {
-            const element = node as Element;
-            if (element.matches(selector) || element.querySelector(selector)) {
-              syncCounters();
-              return;
-            }
-          }
+          if (node.nodeType !== 1) continue;
+          const element = node as Element;
+          countersChanged ||= element.matches(selector) || !!element.querySelector(selector);
+          actionsChanged ||= element.matches(LANDING_CONTROL_SELECTOR) || !!element.querySelector(LANDING_CONTROL_SELECTOR);
         }
       }
+      if (countersChanged) syncCounters();
+      if (actionsChanged) syncLandingCommerceActions(root, productEnabled, cart.enabled);
     });
-    observer.observe(root, { childList: true, subtree: true });
+    observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-fly-action", "data-fly-island"] });
     const runCartAction = (action: () => void) => {
-      if (!cart.enabled) {
-        setError("cart_unavailable");
-        return;
-      }
       setError(null);
       action();
     };
     const removeBridge = installLandingBridge(root, {
-      openCatalog: () => router.push(locale ? `/${encodeURIComponent(locale)}/products` : "/products"),
+      isProductEnabled: () => productEnabled,
+      isCartEnabled: () => cart.enabled,
+      openCatalog(query) {
+        const path = locale ? `/${encodeURIComponent(locale)}/products` : "/products";
+        const search = query.toString();
+        router.push(search ? `${path}?${search}` : path);
+      },
       openCart: () => runCartAction(cart.openCart),
       closeCart: () => runCartAction(cart.closeCart),
       toggleCart: () => runCartAction(cart.toggleCart),
@@ -92,14 +113,15 @@ export function FlyActionBridge() {
       observer.disconnect();
       removeBridge();
     };
-  }, [cart, locale, router]);
+  }, [cart, locale, productEnabled, router]);
 
   return (
     <>
       <span ref={marker} hidden aria-hidden="true" />
-      {error && (
+      {error && !errorDisabled && (
         <p role="alert" data-fly-bridge-error={error}>
-          {messages(error === "buyer_handoff_invalid" ? "buyerHandoffError" : "cartUnavailable")}
+          {messages(error === "buyer_handoff_invalid" ? "buyerHandoffError" :
+            error === "catalog_handoff_invalid" ? "catalogHandoffError" : "cartUnavailable")}
         </p>
       )}
     </>

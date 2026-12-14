@@ -7,8 +7,14 @@ Frontend module package for the Storefront Shopping Cart in RusToK Next.js.
 `@rustok/cart-frontend` provides client-side cart management and presentation components:
 - **`CartProvider` & `useCart()`**: Reactive Cart observation, tenant/actor-scoped local references and GraphQL mutations. The host's Cart capability and auth readiness/refusal participate in the committed asynchronous scope fence, including when the same actor returns after an interruption. Unmount invalidates captured actions; it does not cancel a transmitted request.
 - **`CartDrawer`**: Shows confirmed line items, a pending state during reads/writes, or an explicit disabled/restore/unconfirmed/auth error with inspection and local reset where available; it never presents an unknown Cart as empty or stale totals as current while a mutation is pending.
+  The browser modal keeps the cart items and the pinned order summary separate.
+  It displays the owner's decimal strings without re-rounding, and removing the
+  last unit is an explicit Remove action rather than a decrement.
 - **`CartTrigger`**: Floating or inline control with a confirmed, pending or unknown count; it is disabled when the capability is off.
 - **`CheckoutView`**: Does not present or start checkout while Cart is disabled, restoring, updating or unconfirmed. It does not fence or cancel a checkout already transmitted; see its remaining limitations below.
+  Each Fulfillment delivery group uses its own owner-confirmed selection.
+  Totals are the Cart snapshot, not a client estimate; completion stays
+  unavailable while shipping selection or the delivery country is unresolved.
 
 ## GraphQL Contract
 
@@ -53,12 +59,9 @@ The real host supplies these values from its shared auth and enabled-module cont
   Inspection is only a snapshot and cannot prove that a lost request has finished; an explicit local
   reset does not undo or cancel it. A failed create without a confirmed reference cannot be
   inspected. The owner reference is preserved on failed reads.
-- `CheckoutView` still synthesizes fallback shipping choices and uses floating-point presentation
-  arithmetic. Checkout generates a new idempotency key per call (including retry) and lacks a
-  durable recovery/scope-fencing protocol for uncertain completion. Unlike other Cart operations,
-  `completeStorefrontCheckout` does not accept the provider's bearer token; signed-in completion
-  needs an explicit owner/host authorization contract and live verification. These are pre-existing
-  checkout gaps, not resolved by the Cart observation guard; do not treat the current UI as
-  production-ready.
-- The targeted React browser harness fakes router, translations and GraphQL. Real host navigation,
-  authorization, checkout, and cross-client/deployment evidence remain outstanding.
+- Checkout submits with the current Cart scope and bearer. For the same tab and
+  Cart reference it stores only an attempt key and request digest, not the form
+  contents. After an unconfirmed reply, an unchanged explicit retry uses that
+  key; a changed request is refused. This is not a cross-tab lock, a cancellation,
+  or a durable client recovery flow if the tab or Cart reference is gone. Order
+  status and live authorization still require owner verification.

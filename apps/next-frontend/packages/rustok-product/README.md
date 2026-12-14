@@ -26,12 +26,19 @@ Next.js storefront client package for the `rustok-product` module (`crates/modul
   confirmed Product selection and route, including after creating a new cart. Navigation can
   stop that unsent line add, not a request that was already transmitted.
 - SEO-ready metadata generation and responsive media gallery with aspect-ratio containment.
+- Catalog cards link to the pinned Product identity and carry the explicit display
+  currency into the buyer route. They do not copy a SKU or quote selectors from
+  another product, and the prices on the grid remain catalog snapshots.
 - Catalog rows and optional search options load independently. Missing or incomplete GraphQL
   responses are not empty results. When optional filters or counts fail, the catalog warns
   without hiding published rows. The detail read treats explicit null as a missing product,
   not an omitted response field. Catalog pagination changes only the URL page, falls back to
   page one for malformed values, and provides a way back from empty later pages. A grid used
   as an embedded preview does not produce links to another route's pagination.
+  The full catalog shows the result range even on a single page. Resetting filters
+  clears paging and discovery controls without removing the display currency.
+  The results toolbar offers all four owner-supported date orders; selecting one
+  keeps the filters and currency in the URL and returns to the first page.
 
 ## Verification
 

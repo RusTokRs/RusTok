@@ -12,7 +12,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
-import { installLandingBridge } from './components/landing-bridge.ts';
+import { installLandingBridge, syncLandingCommerceActions } from './components/landing-bridge.ts';
 
 const rustBridge = await readFile(new URL('../../../../../crates/modules/rustok-page-builder/storefront/assets/fly-storefront-bridge.js', import.meta.url), 'utf8');
 
@@ -29,7 +29,7 @@ class Element {
       if (selector.includes('data-fly-page-body') && node.attributes.root) return node;
       if (selector === 'a' && node.attributes.tag === 'a') return node;
       if (selector === '[data-fly-action]' && node.attributes['data-fly-action']) return node;
-      if (selector === "[data-fly-island='cart_trigger']" && node.attributes.island === 'cart_trigger') return node;
+      if (selector === "[data-fly-island='cart_trigger']" && node.attributes['data-fly-island'] === 'cart_trigger') return node;
     }
     return null;
   }
@@ -39,6 +39,10 @@ class Element {
   }
   getAttribute(name) { return this.attributes[name] ?? null; }
   hasAttribute(name) { return name in this.attributes; }
+  toggleAttribute(name, force) {
+    if (force) this.attributes[name] = '';
+    else delete this.attributes[name];
+  }
   addEventListener(name, callback) { this.listeners[name] = callback; }
   removeEventListener(name) { delete this.listeners[name]; }
   querySelectorAll() { return this.candidates || []; }
@@ -47,13 +51,19 @@ class Element {
 
 globalThis.Element = Element;
 
-function fixture(host, reducedMotion = false) {
+function fixture(host, reducedMotion = false, initialModules = "product,cart,commerce") {
+  let modules = initialModules;
   const catalogHref = host === 'next' ? '/ru/products' : '/ru/modules/products';
   const wrapper = new Element();
   const marker = new Element({ 'data-fly-host-catalog-href': catalogHref }, wrapper);
   wrapper.querySelector = (selector) =>
     selector === ':scope > [data-fly-host-catalog-href]' ? marker : null;
   const root = new Element({ root: true }, wrapper);
+  const errors = [];
+  root.dispatchEvent = (event) => {
+    if (event.type === "fly:bridge-error") errors.push(event.detail.code);
+    return true;
+  };
   const link = new Element({ tag: 'a', href: '#inside' }, root);
   const inner = new Element({ id: 'inside' }, root);
   const nestedRoot = new Element({ root: true }, root);
@@ -61,37 +71,67 @@ function fixture(host, reducedMotion = false) {
   inner.scrolls = [];
   nested.scrolls = [];
   root.candidates = [inner, nested];
+  const buy = new Element({ 'data-fly-action': '{"kind":"emit_event","event":"buy_now"}' }, root);
+  const catalog = new Element({ 'data-fly-action': '{"kind":"emit_event","event":"catalog:open"}' }, root);
+  const openCart = new Element({ 'data-fly-action': '{"kind":"emit_event","event":"cart:open"}' }, root);
+  const trigger = new Element({ 'data-fly-island': 'cart_trigger' }, root);
+  const count = new Element({ 'data-fly-island': 'cart_count' }, root);
+  const provider = new Element({ 'data-fly-island': 'cart_trigger', 'data-fly-action': '{"kind":"provider_action","action":"open"}' }, root);
+  const initialCandidates = root.querySelectorAll.bind(root);
+  root.querySelectorAll = (selector) => selector.includes('data-fly-action')
+    ? [buy, catalog, openCart, trigger, count, provider] : initialCandidates(selector);
   const navigations = [];
+  const cartEvents = [];
   const view = {
     matchMedia: () => ({ matches: reducedMotion }),
     location: { origin: 'https://example.test', assign: (href) => navigations.push(href) },
     listeners: {},
     addEventListener(name, callback) { this.listeners[name] = callback; },
-    dispatchEvent() { return true; },
+    dispatchEvent(event) {
+      if (["rustok:cart:open", "rustok:cart:close", "rustok:cart:toggle"].includes(event.type)) {
+        cartEvents.push(event.type);
+        return false;
+      }
+      return true;
+    },
   };
   root.ownerDocument = inner.ownerDocument = nested.ownerDocument = { defaultView: view };
+  const head = new Element();
+  const meta = { parentElement: head, getAttribute: () => modules };
   const document = {
-    documentElement: {}, listeners: {},
-    querySelectorAll() { return []; },
+    head, documentElement: {}, listeners: {},
+    querySelectorAll(selector) {
+      if (selector.startsWith('meta')) return [meta];
+      if (selector === '[data-fly-page-body]') return [root];
+      return [];
+    },
     addEventListener(name, callback) { this.listeners[name] = callback; },
   };
+  const productEnabled = () => modules.split(",").includes("product");
+  const cartEnabled = () => modules.split(",").includes("cart")
+    && (host === "next" || modules.split(",").includes("commerce"));
   if (host === 'next') {
+    syncLandingCommerceActions(root, productEnabled(), cartEnabled());
     installLandingBridge(root, {
-      openCatalog: () => navigations.push(catalogHref),
-      openCart() {}, closeCart() {}, toggleCart() {},
-      navigate: (href) => navigations.push(href), reportError() {}, clearError() {},
+      isProductEnabled: productEnabled,
+      isCartEnabled: cartEnabled,
+      openCatalog: (query) => navigations.push(query.size ? `${catalogHref}?${query}` : catalogHref),
+      openCart() { cartEvents.push("rustok:cart:open"); },
+      closeCart() { cartEvents.push("rustok:cart:close"); },
+      toggleCart() { cartEvents.push("rustok:cart:toggle"); },
+      navigate: (href) => navigations.push(href), reportError: (error) => errors.push(error), clearError() {},
     });
   } else {
     runInNewContext(rustBridge, {
-      window: view, document, URL, URLSearchParams,
+      window: view, document, URL, URLSearchParams, TextEncoder,
       MutationObserver: class { observe() {} },
       CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options?.detail; } },
     });
   }
-  const click = (href) => {
+  const click = (href, target = link) => {
     link.attributes.href = href;
     const event = {
-      target: link, button: 0, defaultPrevented: false,
+      target, button: 0, defaultPrevented: false,
       preventDefault() { this.defaultPrevented = true; },
     };
     (host === 'next' ? root.listeners.click : document.listeners.click)(event);
@@ -102,7 +142,13 @@ function fixture(host, reducedMotion = false) {
     (host === 'next' ? root.listeners['fly:action'] : view.listeners['fly:action'])(event);
   };
   const navigate = (href) => emit('navigate', { href });
-  return { click, emit, navigate, navigations, catalogHref, inner, nested, link };
+  const changeModules = (value) => {
+    modules = value;
+    if (host === 'next') syncLandingCommerceActions(root, productEnabled(), cartEnabled());
+    else view.listeners['rustok:storefront:enabled-modules']({ detail: "product" });
+  };
+  return { click, emit, navigate, navigations, catalogHref, inner, nested, link, buy, catalog, openCart,
+    trigger, count, provider, cartEvents, changeModules, errors };
 }
 
 for (const host of ['next', 'leptos']) {
@@ -112,6 +158,59 @@ for (const host of ['next', 'leptos']) {
     assert.deepEqual(navigations, []);
     emit('catalog:open', { href: '/other' });
     assert.deepEqual(navigations, [catalogHref]);
+  });
+  test(`${host}: catalog action projects only valid filters onto the host route`, () => {
+    const { emit, navigations, catalogHref, errors } = fixture(host);
+    const categoryId = "AAAAAAAA-1111-4111-8111-111111111111";
+    emit("catalog:open", { categoryId, search: "  Café & tea  ", href: "/another", page: 9 });
+    const expected = new URLSearchParams({ category_id: categoryId.toLowerCase(), search: "Café & tea" });
+    assert.deepEqual(navigations, [`${catalogHref}?${expected}`]);
+    for (const payload of [
+      { categoryId: "bad", search: "tea" },
+      { categoryId: "00000000-0000-0000-0000-000000000000" },
+      { search: "é".repeat(512) },
+      { search: "  " },
+      ["tea"],
+    ]) {
+      emit("catalog:open", payload);
+    }
+    assert.equal(navigations.length, 1);
+    assert.deepEqual(errors, Array(5).fill("catalog_handoff_invalid"));
+  });
+  test(`${host}: Product controls follow the host projection, not a landing event`, () => {
+    const { buy, emit, navigations, catalogHref, changeModules } = fixture(host, false, "cart,commerce");
+    const purchase = { buyerHref: "/ru/products/cup", variantId: "11111111-1111-4111-8111-111111111111" };
+    assert.equal(buy.hasAttribute("data-fly-host-product-disabled"), true);
+    emit("buy_now", purchase, "emit_event", buy);
+    emit("catalog:open", {});
+    assert.deepEqual(navigations, []);
+    changeModules("product,cart,commerce");
+    assert.equal(buy.hasAttribute("data-fly-host-product-disabled"), false);
+    emit("catalog:open", {});
+    assert.deepEqual(navigations, [catalogHref]);
+    changeModules("cart,commerce");
+    assert.equal(buy.hasAttribute("data-fly-host-product-disabled"), true);
+    emit("catalog:open", {});
+    assert.deepEqual(navigations, [catalogHref]);
+  });
+  test(`${host}: disabling Cart hides only Cart-dependent controls and blocks their events`, () => {
+    const f = fixture(host, false, "product,commerce");
+    const marked = (node) => node.hasAttribute("data-fly-host-cart-disabled");
+    for (const control of [f.buy, f.openCart, f.trigger, f.count]) assert.equal(marked(control), true);
+    for (const control of [f.catalog, f.provider, f.link]) assert.equal(marked(control), false);
+    const purchase = { buyerHref: "/ru/products/cup", variantId: "11111111-1111-4111-8111-111111111111" };
+    f.emit("buy_now", purchase, "emit_event", f.buy);
+    f.emit("cart:open", {}, "emit_event", f.openCart);
+    assert.equal(f.click("#inside", f.trigger).defaultPrevented, true);
+    assert.deepEqual(f.cartEvents, []);
+    assert.deepEqual(f.navigations, []);
+    f.emit("catalog:open", {}, "emit_event", f.catalog);
+    assert.deepEqual(f.navigations, [f.catalogHref]);
+    f.changeModules("product,cart,commerce");
+    for (const control of [f.buy, f.openCart, f.trigger, f.count]) assert.equal(marked(control), false);
+    f.emit("open_cart", {}, "emit_event", f.openCart);
+    assert.equal(f.click("#inside", f.trigger).defaultPrevented, true);
+    assert.deepEqual(f.cartEvents, ["rustok:cart:open", "rustok:cart:toggle"]);
   });
   test(`${host}: fragments cannot escape the landing, including missing or malformed targets`, () => {
     const { click, navigate, navigations, inner, nested } = fixture(host);
@@ -170,9 +269,15 @@ test('leptos: cached cart observations cannot survive auth or page lifecycle cha
       return true;
     },
   };
+  const head = {};
+  let modules = "product,cart,commerce";
   const document = {
+    head,
     documentElement: {},
-    querySelectorAll() { return [counter]; },
+    querySelectorAll(selector) {
+      if (selector.startsWith("meta")) return [{ parentElement: head, getAttribute: () => modules }];
+      return selector.includes("cart_count") ? [counter] : [];
+    },
     addEventListener() {},
   };
   runInNewContext(rustBridge, {
@@ -210,4 +315,10 @@ test('leptos: cached cart observations cannot survive auth or page lifecycle cha
   assert.equal(requests, 3);
   assert.equal(counter.textContent, '0');
   assert.equal(confirmed(), true);
+  modules = "product,commerce";
+  window.listeners["rustok:storefront:enabled-modules"]({});
+  publish(30);
+  assert.equal(counter.textContent, "—");
+  window.listeners.focus({});
+  assert.equal(requests, 3);
 });

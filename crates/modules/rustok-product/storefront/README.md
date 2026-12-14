@@ -22,7 +22,11 @@ wires Cart SSR and the optional buyer assets explicitly.
 - Render the public catalog rail and selected product detail for the current
   tenant. A selected-product read failure is shown in the detail pane while the
   catalog grid continues to show the published results from the selected transport.
-  Cards use the shared Leptos UI primitives; the published Page Builder Product
+  Catalog cards use the shared Leptos UI primitives, a two-column mobile grid,
+  and a single link to open the selected buyer panel. That link retains catalog
+  search, filters, sorting, page and display currency without copying the previous
+  product's SKU or quote selectors. Prices and compare-at labels come from Product's
+  catalog snapshot, not from the buyer quote. The published Page Builder Product
   Showcase can open this route via the host's locale-aware `catalog:open` action.
   Product detail places the owner-ordered photo gallery beside the existing
   buyer panel on wide screens and stacks them on small screens. Thumbnail
@@ -31,7 +35,12 @@ wires Cart SSR and the optional buyer assets explicitly.
   purchase links continue to use the existing SKU and quantity handoff.
   The GraphQL adapter distinguishes a missing response field from an explicit null
   product. It decodes camelCase search options separately from the native payload.
-  Facet failures leave the already loaded category options usable. The rail passes the URL page
+  On wider screens, search and facets sit beside the results in a two-column layout;
+  on phones, the same panel precedes the grid. Resetting filters returns to the first
+  page and keeps the display currency. The results toolbar exposes the four
+  owner-supported date orders using links that preserve filters and currency and
+  return to the first page without hydration. Facet failures leave the already loaded
+  category options usable. The rail passes the URL page
   to both native and GraphQL list reads (12 rows per page), while facet counts ignore pagination.
   Page links preserve the query. An empty later page links back to page one.
   Storefront core owns the localized navigation and empty-page labels.

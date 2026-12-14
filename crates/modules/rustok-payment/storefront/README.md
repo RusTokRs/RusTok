@@ -30,3 +30,7 @@ Module-owned storefront UI package for `rustok-payment`.
 
 - [CRATE_API.md](CRATE_API.md)
 - See the platform documentation map in [`../../../docs/index.md`](../../../../docs/index.md).
+
+`PaymentCheckoutReceiptStatus` shows the captured, authorized, pending, or
+cancelled state returned by Payment at checkout. An unrecognized state stays
+unconfirmed; an authorization is not payment capture.

@@ -38,6 +38,7 @@ utoipa = { workspace = true, optional = true }
 uuid = { workspace = true, optional = true }
 rustok-content = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
+rustok-search-ports = { workspace = true, features = ["embedded"], optional = true }
 rustok-events = { workspace = true, optional = true }
 rustok-moderation = { workspace = true, optional = true }
 rustok-notifications = { workspace = true, optional = true }
@@ -67,6 +68,7 @@ tower.workspace = true
 default = ["server"]
 migrations = ["dep:async-trait", "dep:flex", "dep:rustok-api", "dep:serde", "dep:uuid", "dep:rustok-core", "dep:sea-orm", "dep:sea-orm-migration"]
 server = [
+    "dep:rustok-search-ports",
     "migrations",
     "flex/attached",
     "dep:anyhow",

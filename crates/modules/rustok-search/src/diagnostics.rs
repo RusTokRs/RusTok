@@ -11,13 +11,10 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
-use rustok_core::{
-    Error, ModuleRuntimeExtensions, Result,
-    search_projection::{
-        ContentSearchConsistencyPort, MAX_SEARCH_PROJECTION_PAGE_SIZE,
-        ProductSearchConsistencyPort, SearchConsistencyEntry, SearchConsistencyKey,
-        SearchConsistencyReadPort,
-    },
+use rustok_core::{Error, ModuleRuntimeExtensions, Result};
+use rustok_search_ports::embedded::{
+    ContentSearchConsistencyPort, MAX_SEARCH_PROJECTION_PAGE_SIZE, ProductSearchConsistencyPort,
+    SearchConsistencyEntry, SearchConsistencyKey, SearchConsistencyReadPort,
 };
 
 use crate::projector::{CORE_NODE_SCOPE_SQL, CORE_PRODUCT_SCOPE_SQL, SearchNativeProjectionScopes};

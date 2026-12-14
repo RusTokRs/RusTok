@@ -6,5 +6,9 @@ export default function CheckoutLayout({
 }: {
   children: ReactNode;
 }) {
-  return <ModuleGuard slug="cart">{children}</ModuleGuard>;
+  return (
+    <ModuleGuard slug="commerce">
+      <ModuleGuard slug="cart">{children}</ModuleGuard>
+    </ModuleGuard>
+  );
 }

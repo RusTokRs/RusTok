@@ -10,330 +10,219 @@
 
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
 import Link from "next/link";
 import { useTranslations } from "@rustok/next-fluent";
-import {
-  ArrowRight,
-  Loader2,
-  Minus,
-  Package,
-  Plus,
-  ShoppingBag,
-  Trash2,
-  X,
-} from "lucide-react";
+import { ArrowRight, Loader2, Minus, Package, Plus, ShoppingBag, Trash2, X } from "lucide-react";
 import { useCart } from "../context/cart-context";
 
 interface CartDrawerProps {
   locale?: string;
+  catalogHref?: string;
+  checkoutEnabled?: boolean;
 }
 
-export function CartDrawer({ locale = "ru" }: CartDrawerProps) {
+// Cart returns decimal strings. Don't round them or turn a missing/invalid number into zero.
+function hasPositiveAmount(amount: string) {
+  return /^\d+(?:\.\d+)?$/.test(amount) && /[1-9]/.test(amount);
+}
+
+const actionClass =
+  "inline-flex size-10 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50";
+
+export function CartDrawer({ locale = "ru", catalogHref, checkoutEnabled = false }: CartDrawerProps) {
   const {
-    cart,
-    isOpen,
-    isLoading,
-    isUpdating,
-    enabled,
-    itemCount,
-    reference,
-    actionError,
-    closeCart,
-    updateQuantity,
-    removeItem,
-    refreshCart,
-    clearCart,
+    cart, isOpen, isLoading, isUpdating, enabled, itemCount, reference, actionError,
+    closeCart, updateQuantity, removeItem, refreshCart, clearCart,
   } = useCart();
-
-  const messages = useTranslations("Cart");
+  const t = useTranslations("Cart");
+  const titleId = useId();
+  const drawerRef = useRef<HTMLDialogElement>(null);
   const uncertain = !enabled || actionError === "auth" || actionError === "restore" || actionError === "unconfirmed";
-  const isRu = locale === "ru";
-  const drawerRef = useRef<HTMLDivElement>(null);
+  const pending = isLoading || isUpdating;
+  const lines = cart?.lineItems ?? [];
+  const deliveryGroups = cart?.deliveryGroups ?? [];
+  const shippingSelected = deliveryGroups.length > 0 &&
+    deliveryGroups.every((group) => group.selectedShippingOptionId);
 
-  // Close on Escape key press
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && isOpen) {
-        closeCart();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, closeCart]);
-
-  // Prevent background body scroll when drawer is open
-  useEffect(() => {
-    if (isOpen) {
-      document.body.classList.add("overflow-hidden");
-    } else {
-      document.body.classList.remove("overflow-hidden");
-    }
+    const dialog = drawerRef.current;
+    if (!dialog || !isOpen) return;
+    if (!dialog.open) dialog.showModal();
+    const body = document.body;
+    const shouldUnlock = !body.classList.contains("overflow-hidden");
+    if (shouldUnlock) body.classList.add("overflow-hidden");
     return () => {
-      document.body.classList.remove("overflow-hidden");
+      if (dialog.open) dialog.close();
+      if (shouldUnlock) body.classList.remove("overflow-hidden");
     };
   }, [isOpen]);
 
-  if (!isOpen) {
-    return null;
-  }
-
-  const lineItems = cart?.lineItems ?? [];
-  const currencyCode = cart?.currencyCode ?? "RUB";
-
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden" role="dialog" aria-modal="true">
-      {/* Backdrop */}
-      <div
-        className="fixed inset-0 bg-black/60 backdrop-blur-xs transition-opacity animate-in fade-in duration-300"
-        onClick={closeCart}
-      />
-
-      {/* Drawer Container */}
-      <div className="fixed inset-y-0 right-0 max-w-full flex pl-10">
-        <div
-          ref={drawerRef}
-          className="w-screen max-w-md bg-card border-l border-border shadow-2xl flex flex-col h-full animate-in slide-in-from-right duration-300"
-        >
-          {/* Header */}
-          <div className="flex items-center justify-between border-b border-border px-6 py-4.5 bg-muted/20">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary/10 text-primary">
-                <ShoppingBag className="h-5 w-5" />
-              </div>
-              <div>
-                <h2 className="text-base font-bold text-foreground">
-                  {isRu ? "Корзина покупок" : "Shopping Cart"}
-                </h2>
+    <dialog
+      ref={drawerRef}
+      aria-labelledby={titleId}
+      onCancel={(event) => {
+        event.preventDefault();
+        closeCart();
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) closeCart();
+      }}
+      className="fixed inset-y-0 right-0 left-auto rtl:right-auto rtl:left-0 m-0 h-dvh max-h-none w-full max-w-md border-0 border-s border-solid border-border bg-card p-0 text-foreground shadow-2xl backdrop:bg-black/60"
+    >
+      {isOpen && (
+        <div className="flex h-full min-h-0 flex-col">
+          <header className="flex shrink-0 items-center justify-between gap-4 border-b border-border px-4 py-3 sm:px-6">
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                <ShoppingBag aria-hidden="true" className="size-5" />
+              </span>
+              <div className="min-w-0">
+                <h2 id={titleId} className="text-lg font-semibold">{t("title")}</h2>
                 <p className="text-xs text-muted-foreground">
                   {uncertain
-                    ? messages("stateUnknown")
-                    : isLoading || isUpdating
-                      ? messages("loading")
-                      : itemCount > 0
-                        ? isRu
-                          ? `${itemCount} шт. в заказе`
-                          : `${itemCount} items in order`
-                        : isRu
-                          ? "Пока пусто"
-                          : "Currently empty"}
+                    ? t("stateUnknown")
+                    : pending ? t("loading") : cart
+                      ? (itemCount > 0 ? t("itemsCount", { count: itemCount }) : t("currentlyEmpty"))
+                      : t("noReference")}
                 </p>
               </div>
             </div>
-
-            <button
-              type="button"
-              onClick={closeCart}
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground transition"
-              aria-label="Close cart"
-            >
-              <X className="h-4 w-4" />
+            <button type="button" onClick={closeCart} className={actionClass} aria-label={t("close")}>
+              <X aria-hidden="true" className="size-5" />
             </button>
-          </div>
+          </header>
 
-          {/* Body Content */}
-          <div className="flex-1 overflow-y-auto p-6 space-y-4">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-5 sm:px-6" aria-busy={pending}>
             {uncertain ? (
               <div className="space-y-3 rounded-lg border border-destructive p-4 text-sm">
                 <p role="alert">
-                  {messages(!enabled ? "disabledError" : actionError === "auth" ? "authError" :
+                  {t(!enabled ? "disabledError" : actionError === "auth" ? "authError" :
                     actionError === "restore" ? "restoreError" : "unconfirmedError")}
                 </p>
                 {enabled && reference && actionError !== "auth" && (
                   <button type="button" disabled={isUpdating} onClick={() => void refreshCart()}
                     className="rounded-lg border border-border px-3 py-2 disabled:opacity-50">
-                    {messages("inspect")}
+                    {t("inspect")}
                   </button>
                 )}
                 {enabled && ((!!reference && actionError === "restore") || actionError === "unconfirmed") && (
                   <>
-                    <p className="text-xs text-muted-foreground">{messages("forgetWarning")}</p>
+                    <p className="text-xs text-muted-foreground">{t("forgetWarning")}</p>
                     <button type="button" disabled={isUpdating} onClick={clearCart}
                       className="rounded-lg border border-border px-3 py-2 disabled:opacity-50">
-                      {messages("forgetReference")}
+                      {t("forgetReference")}
                     </button>
                   </>
                 )}
               </div>
-            ) : isLoading || isUpdating ? (
-              <div role="status" className="flex h-full flex-col items-center justify-center space-y-3 py-16 text-muted-foreground">
-                <Loader2 className="h-8 w-8 animate-spin text-primary" />
-                <p className="text-xs font-medium">{messages("loading")}</p>
+            ) : pending ? (
+              <div role="status" className="grid min-h-40 place-content-center justify-items-center gap-3 text-sm text-muted-foreground">
+                <Loader2 aria-hidden="true" className="size-7 animate-spin text-primary" />
+                <p>{t("loading")}</p>
               </div>
-            ) : lineItems.length === 0 ? (
-              <div className="flex h-full flex-col items-center justify-center text-center space-y-4 py-16">
-                <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-muted/60 text-muted-foreground">
-                  <ShoppingBag className="h-8 w-8 stroke-1" />
-                </div>
-                <div className="space-y-1">
-                  <h3 className="text-base font-semibold text-foreground">
-                    {isRu ? "Ваша корзина пуста" : "Your cart is empty"}
-                  </h3>
-                  <p className="text-xs text-muted-foreground max-w-[240px]">
-                    {isRu
-                      ? "Выберите интересующие вас товары или наборы в каталоге"
-                      : "Explore our catalog to find products and curated bundles"}
-                  </p>
-                </div>
-                <Link
-                  href={`/${locale}/products`}
-                  onClick={closeCart}
-                  className="mt-2 inline-flex items-center gap-2 rounded-xl bg-primary px-5 py-2.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90 transition shadow-xs"
-                >
-                  {isRu ? "Перейти в каталог" : "Browse Catalog"}
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </Link>
+            ) : lines.length === 0 ? (
+              <div className="grid min-h-56 place-content-center justify-items-center gap-3 text-center">
+                <ShoppingBag aria-hidden="true" className="size-10 text-muted-foreground" />
+                <h3 className="font-semibold">{t(cart ? "empty" : "noReference")}</h3>
+                <p className="max-w-64 text-sm text-muted-foreground">{t("emptySubtitle")}</p>
+                {catalogHref ? (
+                  <Link href={catalogHref} onClick={closeCart}
+                    className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90">
+                    {t("browseCatalog")}
+                    <ArrowRight aria-hidden="true" className="size-4 rtl:rotate-180" />
+                  </Link>
+                ) : (
+                  <button type="button" onClick={closeCart}
+                    className="min-h-10 rounded-lg border border-border px-4 text-sm font-semibold hover:bg-accent">
+                    {t("continueShopping")}
+                  </button>
+                )}
               </div>
             ) : (
-              <div className="space-y-3">
-                {lineItems.map((item) => {
-                  const unitPriceNum = parseFloat(item.unitPrice) || 0;
-                  const totalPriceNum = parseFloat(item.totalPrice) || 0;
-
-                  return (
-                    <div
-                      key={item.id}
-                      className="group relative flex gap-3.5 rounded-2xl border border-border bg-background/50 p-3.5 shadow-xs transition hover:border-border/80"
-                    >
-                      {/* Product Item Icon / Thumbnail */}
-                      <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl bg-muted/60 text-muted-foreground">
-                        <Package className="h-8 w-8" />
-                      </div>
-
-                      {/* Item Details */}
-                      <div className="flex flex-1 flex-col justify-between">
-                        <div className="pr-6">
-                          <h4 className="text-xs font-semibold text-foreground line-clamp-2">
-                            {item.title}
-                          </h4>
-                          {item.sku && (
-                            <p className="mt-0.5 text-[10px] text-muted-foreground font-mono">
-                              SKU: {item.sku}
-                            </p>
-                          )}
-                          <p className="mt-1 text-xs font-medium text-muted-foreground">
-                            {unitPriceNum.toFixed(2)} {item.currencyCode}
-                          </p>
+              <ul className="space-y-3">
+                {lines.map((item) => (
+                  <li key={item.id} className="flex items-start gap-3 rounded-xl border border-border bg-background p-3">
+                    <span className="flex size-12 shrink-0 items-center justify-center rounded-lg bg-muted/60 text-muted-foreground">
+                      <Package aria-hidden="true" className="size-6" />
+                    </span>
+                    <div className="min-w-0 flex-1 space-y-2">
+                      <div className="flex items-start justify-between gap-1">
+                        <div className="min-w-0">
+                          <h3 className="break-words text-sm font-semibold">{item.title}</h3>
+                          {item.sku && <p className="break-all text-xs text-muted-foreground">SKU: {item.sku}</p>}
+                          <p className="text-xs text-muted-foreground">{t("unitPrice")}: {item.unitPrice} {item.currencyCode}</p>
                         </div>
-
-                        {/* Stepper & Line Total */}
-                        <div className="mt-2 flex items-center justify-between">
-                          <div className="inline-flex h-7 items-center rounded-lg border border-border bg-card px-1">
-                            <button
-                              type="button"
-                              disabled={isUpdating}
-                              onClick={() =>
-                                void updateQuantity(item.id, item.quantity - 1)
-                              }
-                              className="flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground transition disabled:opacity-50"
-                              aria-label="Decrease quantity"
-                            >
-                              <Minus className="h-3 w-3" />
-                            </button>
-                            <span className="w-7 text-center text-xs font-semibold text-foreground">
-                              {item.quantity}
-                            </span>
-                            <button
-                              type="button"
-                              disabled={isUpdating}
-                              onClick={() =>
-                                void updateQuantity(item.id, item.quantity + 1)
-                              }
-                              className="flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground transition disabled:opacity-50"
-                              aria-label="Increase quantity"
-                            >
-                              <Plus className="h-3 w-3" />
-                            </button>
-                          </div>
-
-                          <span className="text-xs font-bold text-foreground">
-                            {totalPriceNum.toFixed(2)} {item.currencyCode}
-                          </span>
-                        </div>
+                        <button type="button" onClick={() => void removeItem(item.id)}
+                          className={`${actionClass} hover:text-destructive`} aria-label={`${t("remove")}: ${item.title}`}>
+                          <Trash2 aria-hidden="true" className="size-4" />
+                        </button>
                       </div>
-
-                      {/* Remove Button */}
-                      <button
-                        type="button"
-                        disabled={isUpdating}
-                        onClick={() => void removeItem(item.id)}
-                        className="absolute top-3 right-3 text-muted-foreground hover:text-destructive transition disabled:opacity-50"
-                        title={isRu ? "Удалить" : "Remove"}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="inline-flex items-center rounded-lg border border-border" role="group" aria-label={`${t("quantity")}: ${item.title}`}>
+                          <button type="button" disabled={item.quantity <= 1}
+                            onClick={() => void updateQuantity(item.id, item.quantity - 1)}
+                            className={actionClass} aria-label={t("decrease")}>
+                            <Minus aria-hidden="true" className="size-4" />
+                          </button>
+                          <span className="min-w-7 px-1 text-center text-sm font-semibold tabular-nums">{item.quantity}</span>
+                          <button type="button" disabled={item.quantity >= 2_147_483_647}
+                            onClick={() => void updateQuantity(item.id, item.quantity + 1)}
+                            className={actionClass} aria-label={t("increase")}>
+                            <Plus aria-hidden="true" className="size-4" />
+                          </button>
+                        </div>
+                        <span className="break-all text-sm font-semibold tabular-nums">{item.totalPrice} {item.currencyCode}</span>
+                      </div>
                     </div>
-                  );
-                })}
-              </div>
+                  </li>
+                ))}
+              </ul>
             )}
           </div>
 
-          {/* Footer with Totals and CTA */}
-          {!isLoading && !isUpdating && !uncertain && lineItems.length > 0 && cart && (
-            <div className="border-t border-border bg-muted/20 p-6 space-y-4">
-              <div className="space-y-2 text-xs">
-                <div className="flex justify-between text-muted-foreground">
-                  <span>{isRu ? "Подитог" : "Subtotal"}</span>
-                  <span className="font-medium text-foreground">
-                    {parseFloat(cart.subtotalAmount || "0").toFixed(2)}{" "}
-                    {currencyCode}
-                  </span>
+          {!pending && !uncertain && lines.length > 0 && cart && (
+            <footer className="shrink-0 space-y-3 border-t border-border bg-card px-4 py-4 sm:px-6">
+              <dl className="space-y-2 text-sm tabular-nums">
+                <div className="flex justify-between gap-3">
+                  <dt>{t("subtotal")}</dt>
+                  <dd className="break-all text-end">{cart.subtotalAmount} {cart.currencyCode}</dd>
                 </div>
-
-                {parseFloat(cart.adjustmentTotal || "0") > 0 && (
-                  <div className="flex justify-between text-destructive">
-                    <span>{isRu ? "Скидка" : "Discount"}</span>
-                    <span>
-                      -{parseFloat(cart.adjustmentTotal).toFixed(2)}{" "}
-                      {currencyCode}
-                    </span>
+                {hasPositiveAmount(cart.adjustmentTotal) && (
+                  <div className="flex justify-between gap-3 text-destructive">
+                    <dt>{t("discount")}</dt>
+                    <dd className="break-all text-end">−{cart.adjustmentTotal} {cart.currencyCode}</dd>
                   </div>
                 )}
-
-                <div className="flex justify-between text-muted-foreground">
-                  <span>{isRu ? "Доставка" : "Shipping"}</span>
-                  <span className="italic">
-                    {parseFloat(cart.shippingTotal || "0") > 0
-                      ? `${parseFloat(cart.shippingTotal).toFixed(2)} ${currencyCode}`
-                      : isRu
-                      ? "Рассчитывается при оформлении"
-                      : "Calculated at checkout"}
-                  </span>
+                <div className="flex justify-between gap-3 text-muted-foreground">
+                  <dt>{t("shipping")}</dt>
+                  <dd className="text-end">
+                    {hasPositiveAmount(cart.shippingTotal) || shippingSelected
+                      ? `${cart.shippingTotal} ${cart.currencyCode}`
+                      : t("calculatedAtCheckout")}
+                  </dd>
                 </div>
-
-                <div className="flex justify-between border-t border-border pt-2 text-sm font-bold text-foreground">
-                  <span>{isRu ? "Итого к оплате" : "Total"}</span>
-                  <span className="text-base text-primary">
-                    {parseFloat(cart.totalAmount || "0").toFixed(2)}{" "}
-                    {currencyCode}
-                  </span>
+                <div className="flex justify-between gap-3 border-t border-border pt-2 font-semibold">
+                  <dt>{t("total")}</dt>
+                  <dd className="break-all text-end">{cart.totalAmount} {cart.currencyCode}</dd>
                 </div>
-              </div>
-
-              {/* Action Buttons */}
-              <div className="space-y-2 pt-1">
-                <Link
-                  href={`/${locale}/checkout`}
-                  onClick={closeCart}
-                  className="w-full inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-primary text-sm font-semibold text-primary-foreground hover:bg-primary/90 transition shadow-xs"
-                >
-                  {isRu ? "Оформить заказ" : "Proceed to Checkout"}
-                  <ArrowRight className="h-4 w-4" />
+              </dl>
+              {checkoutEnabled && (
+                <Link href={`/${locale}/checkout`} onClick={closeCart}
+                  className="flex min-h-11 items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90">
+                  {t("proceedToCheckout")}
+                  <ArrowRight aria-hidden="true" className="size-4 rtl:rotate-180" />
                 </Link>
-
-                <button
-                  type="button"
-                  onClick={closeCart}
-                  className="w-full h-9 inline-flex items-center justify-center rounded-xl text-xs font-semibold text-muted-foreground hover:text-foreground hover:bg-muted/40 transition"
-                >
-                  {isRu ? "Продолжить покупки" : "Continue Shopping"}
-                </button>
-              </div>
-            </div>
+              )}
+              <button type="button" className="min-h-9 w-full rounded-lg text-sm text-muted-foreground hover:bg-accent"
+                onClick={closeCart}>
+                {t("continueShopping")}
+              </button>
+            </footer>
           )}
         </div>
-      </div>
-    </div>
+      )}
+    </dialog>
   );
 }

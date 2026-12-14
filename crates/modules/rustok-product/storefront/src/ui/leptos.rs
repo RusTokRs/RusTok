@@ -1,6 +1,6 @@
 use crate::catalog_controls::{
     build_catalog_facet_labels, build_catalog_list_input, build_catalog_search_labels,
-    serialize_attribute_filters,
+    normalize_sort_by, normalize_sort_direction, serialize_attribute_filters,
 };
 use crate::core::{
     CatalogFacetFiltersViewModel, build_catalog_facet_codes,
@@ -10,12 +10,13 @@ use crate::core::{
     catalog_page_href, catalog_page_targets, catalog_pagination_labels, parse_catalog_page,
     resolve_route_segment,
 };
-use crate::model::{ProductDetail, ProductList, StorefrontProductsData};
+use crate::i18n::t;
+use crate::model::{ProductDetail, ProductList};
 use crate::transport;
 use leptos::prelude::*;
 use leptos_ui_routing::read_route_query_value;
-use rustok_ui_core::UiRouteContext;
-use rustok_ui_leptos::{Card, CardContent, CardFooter};
+use rustok_ui_core::{UiRouteContext, apply_ui_query_pairs};
+use rustok_ui_leptos::{Card, CardContent};
 
 #[component]
 pub fn ProductView() -> impl IntoView {
@@ -60,6 +61,19 @@ pub fn ProductView() -> impl IntoView {
     let facet_route_base = route_context
         .module_route_base(resolve_route_segment(route_context.route_segment.as_deref()).as_str());
     let facet_labels = build_catalog_facet_labels(route_input.locale.as_deref());
+    let filters_label = facet_labels.title.clone();
+    let reset_label = facet_labels.clear_label.clone();
+    let reset_href = (catalog_input.search.is_some()
+        || catalog_input.category_id.is_some()
+        || !catalog_input.attribute_filters.is_empty()
+        || current_sort_by != "published_at"
+        || current_sort_direction != "desc")
+        .then(|| {
+            apply_ui_query_pairs(
+                &facet_route_base,
+                &[("currency", catalog_input.currency_code.clone())],
+            )
+        });
     let facet_controls = catalog_input.clone();
     let support_controls = catalog_input.clone();
     let catalog_options_resource = Resource::new_blocking(
@@ -91,12 +105,6 @@ pub fn ProductView() -> impl IntoView {
     let attribute_filters_label = control_labels.attribute_filters_label;
     let attribute_filters_placeholder = control_labels.attribute_filters_placeholder;
     let attribute_filters_help = control_labels.attribute_filters_help;
-    let sort_by_label = control_labels.sort_by_label;
-    let sort_by_published_at = control_labels.sort_by_published_at;
-    let sort_by_created_at = control_labels.sort_by_created_at;
-    let sort_direction_label = control_labels.sort_direction_label;
-    let sort_direction_desc = control_labels.sort_direction_desc;
-    let sort_direction_asc = control_labels.sort_direction_asc;
     let submit_label = control_labels.submit;
     let category_fallback_value = current_category_id.clone();
     let category_fallback_label = all_categories.clone();
@@ -111,6 +119,7 @@ pub fn ProductView() -> impl IntoView {
     let shell = build_shell_view_model(route_input.locale.as_deref());
     let category_load_error = shell.load_error.clone();
     let facets_load_error = shell.load_error.clone();
+    let detail_load_error = shell.load_error.clone();
     let fetch_request = build_fetch_request(&route_input);
 
     let page = parse_catalog_page(route_context.query_value("page"));
@@ -128,152 +137,156 @@ pub fn ProductView() -> impl IntoView {
                 <h2 class="text-3xl font-semibold text-card-foreground">{shell.title}</h2>
                 <p class="text-sm text-muted-foreground">{shell.subtitle}</p>
             </div>
-            <form method="get" class="mt-6 grid items-start gap-4 rounded-2xl border border-border bg-background p-4 sm:grid-cols-2 lg:grid-cols-3">
-                <div class="min-w-0 space-y-2">
-                    <label for="product-catalog-search" class="text-sm font-medium text-foreground">
-                        {search_label}
-                    </label>
-                    <input
-                        id="product-catalog-search"
-                        name="search"
-                        type="search"
-                        value=current_search
-                        placeholder=search_placeholder
-                        class="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground outline-none transition focus:border-ring focus:ring-2 focus:ring-ring/20"
-                    />
-                </div>
-                <div class="min-w-0 space-y-2">
-                    <label for="product-catalog-category" class="text-sm font-medium text-foreground">
-                        {category_label}
-                    </label>
-                    <Suspense fallback=move || view! {
-                        <select
-                            id="product-catalog-category"
-                            name="category_id"
-                            class="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground"
-                        >
-                            <option value=category_fallback_value.clone()>{category_fallback_label.clone()}</option>
-                        </select>
-                    }>
+            <Suspense fallback=|| view! { <div class="mt-6 h-48 animate-pulse rounded-2xl bg-muted"></div> }>
+                {move || {
+                    let load_error = detail_load_error.clone();
+                    Suspend::new(async move {
+                        let Ok(data) = resource.await else {
+                            // The catalog column reports the list failure once.
+                            return ().into_any();
+                        };
+                        view! {
+                            <div id="product-details" class="mt-6 scroll-mt-24">
+                                {match data.selected_product {
+                                    Ok(product) => view! { <SelectedProductCard product /> }.into_any(),
+                                    Err(error) => view! { <ProductTransportErrorMessage context=load_error error /> }.into_any(),
+                                }}
+                            </div>
+                        }.into_any()
+                    })
+                }}
+            </Suspense>
+            <div class="mt-6 grid min-w-0 items-start gap-5 lg:grid-cols-[15rem_minmax(0,1fr)] xl:gap-6">
+                <aside aria-label=filters_label class="min-w-0 space-y-4 rounded-lg border border-border bg-card p-4">
+                    <form method="get" class="grid items-start gap-4 sm:grid-cols-2 lg:grid-cols-1">
+                        <div class="min-w-0 space-y-2">
+                            <label for="product-catalog-search" class="text-sm font-medium text-foreground">
+                                {search_label}
+                            </label>
+                            <input
+                                id="product-catalog-search"
+                                name="search"
+                                type="search"
+                                value=current_search
+                                placeholder=search_placeholder
+                                class="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground outline-none transition focus:border-ring focus:ring-2 focus:ring-ring/20"
+                            />
+                        </div>
+                        <div class="min-w-0 space-y-2">
+                            <label for="product-catalog-category" class="text-sm font-medium text-foreground">
+                                {category_label}
+                            </label>
+                            <Suspense fallback=move || view! {
+                                <select
+                                    id="product-catalog-category"
+                                    name="category_id"
+                                    class="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground"
+                                >
+                                    <option value=category_fallback_value.clone()>{category_fallback_label.clone()}</option>
+                                </select>
+                            }>
+                                {move || {
+                                    let selected_category_id = category_options_selected.clone();
+                                    let all_categories = category_options_all_label.clone();
+                                    let load_error = category_load_error.clone();
+                                    Suspend::new(async move {
+                                        let options = match catalog_options_resource.await {
+                                            Ok(options) => options,
+                                            Err(error) => return view! {
+                                                <input type="hidden" name="category_id" value=selected_category_id />
+                                                <ProductTransportErrorMessage context=load_error error />
+                                            }.into_any(),
+                                        };
+                                        view! {
+                                            <select
+                                                id="product-catalog-category"
+                                                name="category_id"
+                                                class="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground outline-none transition focus:border-ring focus:ring-2 focus:ring-ring/20"
+                                            >
+                                                <option value="" selected=selected_category_id.is_empty()>{all_categories}</option>
+                                                {options.category_options.into_iter().map(|option| {
+                                                    let selected = option.value == selected_category_id;
+                                                    view! {
+                                                        <option value=option.value selected=selected>{option.label}</option>
+                                                    }
+                                                }).collect_view()}
+                                            </select>
+                                        }.into_any()
+                                    })
+                                }}
+                            </Suspense>
+                        </div>
+                        <div class="min-w-0 space-y-2">
+                            <label for="product-catalog-attribute-filters" class="text-sm font-medium text-foreground">
+                                {attribute_filters_label}
+                            </label>
+                            <input
+                                id="product-catalog-attribute-filters"
+                                name="attribute_filters"
+                                type="text"
+                                value=current_attribute_filters
+                                placeholder=attribute_filters_placeholder
+                                class="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground outline-none transition focus:border-ring focus:ring-2 focus:ring-ring/20"
+                            />
+                            <p class="text-xs text-muted-foreground">{attribute_filters_help}</p>
+                        </div>
+                        <input type="hidden" name="sort_by" value=current_sort_by />
+                        <input type="hidden" name="sort_direction" value=current_sort_direction />
+                        {currency.map(|value| view! { <input type="hidden" name="currency" value=value /> })}
+                        {region_id.map(|value| view! { <input type="hidden" name="region_id" value=value /> })}
+                        {price_list_id.map(|value| view! { <input type="hidden" name="price_list_id" value=value /> })}
+                        {channel_id.map(|value| view! { <input type="hidden" name="channel_id" value=value /> })}
+                        {channel_slug.map(|value| view! { <input type="hidden" name="channel_slug" value=value /> })}
+                        {quantity.map(|value| view! { <input type="hidden" name="quantity" value=value /> })}
+                        <div class="flex flex-wrap items-center gap-3 self-end">
+                            <button
+                                type="submit"
+                                class="inline-flex h-10 items-center justify-center rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground transition hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                            >
+                                {submit_label}
+                            </button>
+                            {reset_href.map(|href| view! {
+                                <a class="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground" href=href>{reset_label}</a>
+                            })}
+                        </div>
+                    </form>
+                    <Suspense fallback=move || view! { <div class="h-24 animate-pulse rounded-lg bg-muted"></div> }>
                         {move || {
-                            let selected_category_id = category_options_selected.clone();
-                            let all_categories = category_options_all_label.clone();
-                            let load_error = category_load_error.clone();
+                            let facet_route_base = facet_route_base.clone();
+                            let facet_controls = facet_controls.clone();
+                            let facet_labels = facet_labels.clone();
+                            let load_error = facets_load_error.clone();
                             Suspend::new(async move {
-                                let options = match catalog_options_resource.await {
-                                    Ok(options) => options,
-                                    Err(error) => return view! {
-                                        <input type="hidden" name="category_id" value=selected_category_id />
-                                        <ProductTransportErrorMessage context=load_error error />
-                                    }.into_any(),
+                                let facets = match catalog_facets_resource.await {
+                                    Some(Ok(facets)) => facets,
+                                    Some(Err(error)) => return view! { <ProductTransportErrorMessage context=load_error error /> }.into_any(),
+                                    None => return ().into_any(),
                                 };
-                                view! {
-                                    <select
-                                        id="product-catalog-category"
-                                        name="category_id"
-                                        class="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground outline-none transition focus:border-ring focus:ring-2 focus:ring-ring/20"
-                                    >
-                                        <option value="" selected=selected_category_id.is_empty()>{all_categories}</option>
-                                        {options.category_options.into_iter().map(|option| {
-                                            let selected = option.value == selected_category_id;
-                                            view! {
-                                                <option value=option.value selected=selected>{option.label}</option>
-                                            }
-                                        }).collect_view()}
-                                    </select>
-                                }.into_any()
+                                let view_model = build_catalog_facet_filters_view_model(
+                                    facet_route_base.as_str(),
+                                    facets.as_slice(),
+                                    &facet_controls,
+                                    facet_labels,
+                                );
+                                view! { <CatalogFacetFilters view_model /> }.into_any()
+                            })
+                        }}
+                    </Suspense>
+                </aside>
+                <div class="min-w-0">
+                    <Suspense fallback=|| view! { <div class="grid grid-cols-2 gap-3 sm:grid-cols-3"><div class="h-48 animate-pulse rounded-lg bg-muted"></div><div class="h-48 animate-pulse rounded-lg bg-muted"></div></div> }>
+                        {move || {
+                            let resource = resource;
+                            let load_error = shell.load_error.clone();
+                            Suspend::new(async move {
+                                match resource.await {
+                                    Ok(data) => view! { <CatalogRail catalog=data.products /> }.into_any(),
+                                    Err(err) => view! { <ProductTransportErrorMessage context=load_error error=err /> }.into_any(),
+                                }
                             })
                         }}
                     </Suspense>
                 </div>
-                <div class="min-w-0 space-y-2">
-                    <label for="product-catalog-attribute-filters" class="text-sm font-medium text-foreground">
-                        {attribute_filters_label}
-                    </label>
-                    <input
-                        id="product-catalog-attribute-filters"
-                        name="attribute_filters"
-                        type="text"
-                        value=current_attribute_filters
-                        placeholder=attribute_filters_placeholder
-                        class="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground outline-none transition focus:border-ring focus:ring-2 focus:ring-ring/20"
-                    />
-                    <p class="text-xs text-muted-foreground">{attribute_filters_help}</p>
-                </div>
-                <div class="min-w-0 space-y-2">
-                    <label for="product-catalog-sort-by" class="text-sm font-medium text-foreground">
-                        {sort_by_label}
-                    </label>
-                    <select
-                        id="product-catalog-sort-by"
-                        name="sort_by"
-                        class="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground outline-none transition focus:border-ring focus:ring-2 focus:ring-ring/20"
-                    >
-                        <option value="published_at" selected=current_sort_by == "published_at">{sort_by_published_at}</option>
-                        <option value="created_at" selected=current_sort_by == "created_at">{sort_by_created_at}</option>
-                    </select>
-                </div>
-                <div class="min-w-0 space-y-2">
-                    <label for="product-catalog-sort-direction" class="text-sm font-medium text-foreground">
-                        {sort_direction_label}
-                    </label>
-                    <select
-                        id="product-catalog-sort-direction"
-                        name="sort_direction"
-                        class="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground outline-none transition focus:border-ring focus:ring-2 focus:ring-ring/20"
-                    >
-                        <option value="desc" selected=current_sort_direction == "desc">{sort_direction_desc}</option>
-                        <option value="asc" selected=current_sort_direction == "asc">{sort_direction_asc}</option>
-                    </select>
-                </div>
-                {currency.map(|value| view! { <input type="hidden" name="currency" value=value /> })}
-                {region_id.map(|value| view! { <input type="hidden" name="region_id" value=value /> })}
-                {price_list_id.map(|value| view! { <input type="hidden" name="price_list_id" value=value /> })}
-                {channel_id.map(|value| view! { <input type="hidden" name="channel_id" value=value /> })}
-                {channel_slug.map(|value| view! { <input type="hidden" name="channel_slug" value=value /> })}
-                {quantity.map(|value| view! { <input type="hidden" name="quantity" value=value /> })}
-                <button
-                    type="submit"
-                    class="inline-flex h-10 items-center justify-center self-end rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground transition hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                >
-                    {submit_label}
-                </button>
-            </form>
-            <Suspense fallback=move || view! { <div class="mt-6 h-24 animate-pulse rounded-2xl bg-muted"></div> }>
-                {move || {
-                    let facet_route_base = facet_route_base.clone();
-                    let facet_controls = facet_controls.clone();
-                    let facet_labels = facet_labels.clone();
-                    let load_error = facets_load_error.clone();
-                    Suspend::new(async move {
-                        let facets = match catalog_facets_resource.await {
-                            Some(Ok(facets)) => facets,
-                            Some(Err(error)) => return view! { <ProductTransportErrorMessage context=load_error error /> }.into_any(),
-                            None => return ().into_any(),
-                        };
-                        let view_model = build_catalog_facet_filters_view_model(
-                            facet_route_base.as_str(),
-                            facets.as_slice(),
-                            &facet_controls,
-                            facet_labels,
-                        );
-                        view! { <CatalogFacetFilters view_model /> }.into_any()
-                    })
-                }}
-            </Suspense>
-            <div class="mt-8">
-                <Suspense fallback=|| view! { <div class="space-y-4"><div class="h-48 animate-pulse rounded-3xl bg-muted"></div><div class="grid gap-3 md:grid-cols-3"><div class="h-28 animate-pulse rounded-2xl bg-muted"></div><div class="h-28 animate-pulse rounded-2xl bg-muted"></div><div class="h-28 animate-pulse rounded-2xl bg-muted"></div></div></div> }>
-                    {move || {
-                        let resource = resource;
-                        let load_error = shell.load_error.clone();
-                        Suspend::new(async move {
-                            match resource.await {
-                                Ok(data) => view! { <ProductShowcase data /> }.into_any(),
-                                Err(err) => view! { <ProductTransportErrorMessage context=load_error error=err /> }.into_any(),
-                            }
-                        })
-                    }}
-                </Suspense>
             </div>
         </section>
     }.into_any()
@@ -297,7 +310,7 @@ pub fn CatalogFacetFilters(view_model: CatalogFacetFiltersViewModel) -> impl Int
     let facets = view_model.facets;
 
     view! {
-        <section class="mt-6 rounded-2xl border border-border bg-background p-4">
+        <section class="border-t border-border pt-3">
             <div class="flex items-center justify-between gap-3">
                 <h3 class="text-sm font-medium text-foreground">{title}</h3>
                 {clear_href.map(|href| {
@@ -312,7 +325,7 @@ pub fn CatalogFacetFilters(view_model: CatalogFacetFiltersViewModel) -> impl Int
                     }
                 })}
             </div>
-            <div class="mt-3 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            <div class="mt-3 grid gap-4 sm:grid-cols-2 lg:grid-cols-1">
                 {facets.into_iter().map(|facet| {
                     let facet_clear_label = facet.clear_label.clone();
                     let facet_clear_href = facet.clear_href.clone();
@@ -389,27 +402,6 @@ fn ProductTransportErrorMessage(
             data-product-transport-graphql-error=evidence.graphql_error
         >
             {evidence.message}
-        </div>
-    }
-}
-
-#[component]
-fn ProductShowcase(data: StorefrontProductsData) -> impl IntoView {
-    let route_context = use_context::<UiRouteContext>().unwrap_or_default();
-    view! {
-        <div class="grid min-w-0 gap-8">
-            {match data.selected_product {
-                Ok(product) => view! {
-                    <SelectedProductCard product=product />
-                }.into_any(),
-                Err(error) => view! {
-                    <ProductTransportErrorMessage
-                        context=build_shell_view_model(route_context.locale.as_deref()).load_error
-                        error
-                    />
-                }.into_any(),
-            }}
-            <CatalogRail catalog=data.products />
         </div>
     }
 }
@@ -584,6 +576,54 @@ fn ProductGallery(
 }
 
 #[component]
+fn CatalogSortMenu(route_context: UiRouteContext, catalog_base: String) -> impl IntoView {
+    let locale = route_context.locale.as_deref();
+    let by = normalize_sort_by(read_route_query_value(&route_context, "sort_by"));
+    let direction =
+        normalize_sort_direction(read_route_query_value(&route_context, "sort_direction"));
+    let active = (
+        by.as_deref().unwrap_or("published_at"),
+        direction.as_deref().unwrap_or("desc"),
+    );
+    let page_one = catalog_page_href(&route_context, &catalog_base, 1);
+    let options = [
+        ("published_at", "desc", "product-list-sortPublishedNewest", "Publication date: newest first"),
+        ("published_at", "asc", "product-list-sortPublishedOldest", "Publication date: oldest first"),
+        ("created_at", "desc", "product-list-sortCreatedNewest", "Creation date: newest first"),
+        ("created_at", "asc", "product-list-sortCreatedOldest", "Creation date: oldest first"),
+    ].map(|(by, direction, key, fallback)| (by, direction, t(locale, key, fallback)));
+    let sort_label = t(locale, "product-list-sortByLabel", "Sort by");
+    let active_index = options.iter()
+        .position(|(by, direction, _)| (*by, *direction) == active)
+        .unwrap_or(0);
+    let active_label = options[active_index].2.clone();
+
+    view! {
+        <details class="ms-auto min-w-0 text-sm">
+            <summary class="cursor-pointer rounded px-2 py-1 font-medium hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring">
+                {sort_label}": "{active_label}
+            </summary>
+            <ul class="mt-1 space-y-1 rounded-lg border border-border bg-background p-1">
+                {options.into_iter().enumerate().map(|(index, (by, direction, label))| {
+                    let choice = if index == active_index {
+                        view! { <span aria-current="true" class="block rounded bg-accent px-2 py-1 font-medium">{label}</span> }.into_any()
+                    } else {
+                        let href = apply_ui_query_pairs(
+                            &page_one,
+                            &[("sort_by", Some(by.to_owned())), ("sort_direction", Some(direction.to_owned()))],
+                        );
+                        view! {
+                            <a href=href class="block rounded px-2 py-1 hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring">{label}</a>
+                        }.into_any()
+                    };
+                    view! { <li>{choice}</li> }
+                }).collect_view()}
+            </ul>
+        </details>
+    }
+}
+
+#[component]
 fn CatalogRail(catalog: ProductList) -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let locale = route_context.locale.clone();
@@ -609,6 +649,18 @@ fn CatalogRail(catalog: ProductList) -> impl IntoView {
     let next = next.map(|target| catalog_page_href(&route_context, &module_route_base, target));
     let pagination = catalog_pagination_labels(locale.as_deref());
 
+    let results_title = view_model.title;
+    let total_label = view_model.total_label;
+    let toolbar = view! {
+        <div class="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-border bg-card px-4 py-3">
+            <div class="flex flex-wrap items-baseline gap-x-2 pt-1">
+                <h3 class="text-sm font-semibold text-card-foreground">{results_title}</h3>
+                <span class="text-sm text-muted-foreground">{total_label}</span>
+            </div>
+            <CatalogSortMenu route_context=route_context.clone() catalog_base=module_route_base />
+        </div>
+    };
+
     if view_model.show_empty_state {
         let empty_message = if previous.is_some() {
             pagination.empty_page
@@ -616,87 +668,91 @@ fn CatalogRail(catalog: ProductList) -> impl IntoView {
             view_model.empty_message
         };
         return view! {
-            <article class="space-y-2 rounded-3xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
-                <p>{empty_message}</p>
-                {previous.map(|href| view! { <a class="underline" href=href>{pagination.first_page}</a> })}
-            </article>
+            <div class="space-y-4">
+                {toolbar}
+                <article class="space-y-2 rounded-3xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
+                    <p>{empty_message}</p>
+                    {previous.map(|href| view! { <a class="underline" href=href>{pagination.first_page}</a> })}
+                </article>
+            </div>
         }.into_any();
     }
 
     let has_links = previous.is_some() || next.is_some();
-    let open_label = view_model.open_label.clone();
     let price_missing_label = view_model.price_missing_label.clone();
-    let is_ru = locale.as_deref() == Some("ru");
+    let sale_label = t(locale.as_deref(), "product-list-sale", "Sale");
+    let bundle_label = t(locale.as_deref(), "product-selected-bundle", "Bundle");
+    // Keep the discovery state on this combined list/detail route, not the previous SKU or quote.
+    let catalog_query = [
+        "search",
+        "category_id",
+        "attribute_filters",
+        "sort_by",
+        "sort_direction",
+        "page",
+        "currency",
+    ]
+    .map(|key| (key, read_route_query_value(&route_context, key)));
 
     view! {
         <div class="space-y-4">
-            <div class="flex items-center justify-between gap-3">
-                <h3 class="text-lg font-semibold text-card-foreground">{view_model.title.clone()}</h3>
-                <span class="text-sm text-muted-foreground">
-                    {view_model.total_label.clone()}
-                </span>
-            </div>
-            <ul role="list" class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+            {toolbar}
+            <ul role="list" class="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4">
                 {view_model.items.into_iter().map(|product| {
-                    let open_label = open_label.clone();
-                    let is_item_bundle = product.product_type.eq_ignore_ascii_case("bundle");
-                    let image_block = match product.image_url.as_deref() {
-                        Some(image_url) => {
-                            let image_alt = product.image_alt.clone();
-                            let image_url = image_url.to_string();
-                            view! {
-                                <div class="flex aspect-4/3 w-full items-center justify-center overflow-hidden bg-muted/40">
-                                    <img class="h-full w-full object-contain" src=image_url alt=image_alt loading="lazy" />
-                                </div>
-                            }.into_any()
-                        }
-                        None => view! { <div aria-hidden="true" class="aspect-4/3 w-full bg-muted/40"></div> }.into_any(),
-                    };
+                    let href = format!("{}#product-details", apply_ui_query_pairs(&product.href, &catalog_query));
+                    let sale = product.on_sale.then(|| sale_label.clone());
+                    let bundle = product.is_bundle.then(|| bundle_label.clone());
+                    let price_missing_label = price_missing_label.clone();
                     view! {
                         <li class="min-w-0">
                             <article class="h-full">
-                                <Card class="h-full gap-0! overflow-hidden py-0! transition hover:border-primary/40 focus-within:border-primary/40">
-                                    {image_block}
-                                    <CardContent class="flex-1 px-4! pt-4">
-                                        <div class="flex items-center justify-between gap-2">
-                                            <div class="text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">{product.product_type}</div>
-                                            {if is_item_bundle {
+                                <Card class="h-full gap-0! overflow-hidden rounded-lg py-0! transition hover:border-primary/50 focus-within:border-primary">
+                                    <a href=href class="group flex h-full flex-col rounded-lg -outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring">
+                                        <div class="relative flex aspect-square items-center justify-center bg-muted/30 p-3 sm:p-5">
+                                            {if let Some(image_url) = product.image_url {
                                                 view! {
-                                                    <span class="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
-                                                        {if is_ru { "Комплект" } else { "Bundle" }}
-                                                    </span>
+                                                    <img class="h-full w-full object-contain" src=image_url alt=product.image_alt loading="lazy" />
                                                 }.into_any()
                                             } else {
-                                                view! { <span class="hidden" /> }.into_any()
-                                            }}
-                                        </div>
-                                        <h4 class="mt-2 break-words text-base font-semibold text-card-foreground">{product.title}</h4>
-                                        <p class="mt-2 text-sm text-muted-foreground">{product.vendor}</p>
-                                        <p class="mt-1 text-xs text-muted-foreground">{product.seller_boundary}</p>
-                                        <div class="mt-3 flex items-center gap-2">
-                                            {match product.price_label {
-                                                Some(price_label) => view! {
-                                                    <span class="text-base font-semibold text-card-foreground">{price_label}</span>
-                                                }.into_any(),
-                                                None => view! {
-                                                    <span class="text-xs text-muted-foreground">{price_missing_label.clone()}</span>
-                                                }.into_any(),
-                                            }}
-                                            {if product.on_sale {
                                                 view! {
-                                                    <span class="rounded-full bg-destructive/10 px-2 py-0.5 text-[10px] font-semibold text-destructive">
-                                                        {if is_ru { "Скидка" } else { "Sale" }}
-                                                    </span>
+                                                    <svg aria-hidden="true" class="size-10 text-muted-foreground" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                                                        <path d="m12 2 9 5v10l-9 5-9-5V7l9-5Zm0 10 9-5m-9 5L3 7m9 5v10"/>
+                                                    </svg>
+                                                }.into_any()
+                                            }}
+                                            {if sale.is_some() || bundle.is_some() {
+                                                view! {
+                                                    <div class="absolute inset-s-2 top-2 flex flex-wrap gap-1">
+                                                        {sale.map(|label| view! {
+                                                            <span class="rounded bg-destructive px-1.5 py-0.5 text-xs font-medium text-destructive-foreground">{label}</span>
+                                                        })}
+                                                        {bundle.map(|label| view! {
+                                                            <span class="rounded bg-secondary px-1.5 py-0.5 text-xs font-medium text-secondary-foreground">{label}</span>
+                                                        })}
+                                                    </div>
                                                 }.into_any()
                                             } else {
-                                                view! { <span class="hidden" /> }.into_any()
+                                                ().into_any()
                                             }}
                                         </div>
-                                    </CardContent>
-                                    <CardFooter class="flex flex-wrap items-center justify-between gap-3 px-4! py-4">
-                                        <span class="text-xs text-muted-foreground">{product.published_at}</span>
-                                        <a class="inline-flex text-sm font-medium text-primary hover:underline focus-visible:underline" href=product.href>{open_label}</a>
-                                    </CardFooter>
+                                        <CardContent class="flex flex-1 flex-col gap-1 p-3! sm:p-4!">
+                                            <p class="break-words text-xs text-muted-foreground">{product.vendor}</p>
+                                            <h4 class="line-clamp-2 break-words text-sm font-semibold text-card-foreground group-hover:underline group-focus-visible:underline">{product.title}</h4>
+                                            <div class="mt-auto flex flex-wrap items-baseline gap-x-2 pt-2">
+                                                {match product.price_label {
+                                                    Some(price_label) => view! {
+                                                        <span class="break-words text-sm font-bold tabular-nums text-card-foreground">{price_label}</span>
+                                                    }.into_any(),
+                                                    None => view! {
+                                                        <span class="text-xs text-muted-foreground">{price_missing_label}</span>
+                                                    }.into_any(),
+                                                }}
+                                                {product.compare_at_price_label.map(|label| view! {
+                                                    <del class="text-xs tabular-nums text-muted-foreground">{label}</del>
+                                                })}
+                                            </div>
+                                        </CardContent>
+                                    </a>
                                 </Card>
                             </article>
                         </li>

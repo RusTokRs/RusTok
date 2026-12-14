@@ -17,15 +17,16 @@ import { storefrontProductHref } from "../api/products";
 interface ProductCardProps {
   product: StorefrontProductListItem;
   locale: string;
+  currencyCode?: string;
 }
 
-export async function ProductCard({ product, locale }: ProductCardProps) {
+export async function ProductCard({ product, locale, currencyCode }: ProductCardProps) {
   const t = await forLocale(locale, "Catalog");
   const productText = await forLocale(locale, "Product");
   const isBundle =
     product.productType?.toLowerCase() === "bundle" ||
     product.tags.some((tag) => tag.toLowerCase() === "bundle");
-  const productUrl = storefrontProductHref(locale, product.handle, product.id);
+  const productUrl = storefrontProductHref(locale, product.handle, product.id, currencyCode);
   const price = product.priceFrom;
 
   return (
@@ -66,7 +67,7 @@ export async function ProductCard({ product, locale }: ProductCardProps) {
           {product.vendor && (
             <p className="break-words text-xs text-muted-foreground">{product.vendor}</p>
           )}
-          <h3 className="line-clamp-2 break-words text-sm font-medium text-foreground group-hover:underline">
+          <h3 className="line-clamp-2 break-words text-sm font-semibold text-foreground group-hover:underline group-focus-visible:underline">
             {product.title}
           </h3>
           {product.tags.length > 0 && (
@@ -77,7 +78,7 @@ export async function ProductCard({ product, locale }: ProductCardProps) {
           <div className="mt-auto flex flex-wrap items-baseline gap-x-2 pt-2">
             {price ? (
               <>
-                <span className="text-sm font-semibold tabular-nums text-foreground">
+                <span className="break-words text-sm font-bold tabular-nums text-foreground">
                   {t("fromPrice")} {price.amount} {price.currencyCode}
                 </span>
                 {price.onSale && price.compareAtAmount && (

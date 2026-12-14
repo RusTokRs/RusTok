@@ -29,6 +29,7 @@ rustok-channel-ports = { workspace = true, optional = true }
 rustok-comments = { workspace = true, default-features = false, features = ["ports"], optional = true }
 rustok-content = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
+rustok-search-ports = { workspace = true, features = ["embedded"], optional = true }
 rustok-events = { workspace = true, optional = true }
 rustok-outbox-storage = { workspace = true, optional = true }
 rustok-profiles-ports = { workspace = true, optional = true }
@@ -66,6 +67,7 @@ tokio.workspace = true
 default = ["server"]
 migrations = ["dep:async-trait", "dep:rustok-core", "dep:sea-orm", "dep:sea-orm-migration"]
 server = [
+    "dep:rustok-search-ports",
     "migrations",
     "dep:async-graphql",
     "dep:axum",

@@ -28,6 +28,7 @@ import {
   buildCatalogFacetFiltersView,
   buildCatalogFacetLabels,
 } from "../catalog/facets";
+import { resetCatalogFilters } from "../catalog/pagination";
 
 interface ProductFiltersProps {
   categoryOptions: ProductCatalogSearchOption[];
@@ -92,7 +93,9 @@ export function ProductFilters({
 
   const resetAll = () => {
     startTransition(() => {
-      router.push(`/${locale}/products`);
+      router.push(
+        resetCatalogFilters(`/${locale}/products`, new URLSearchParams(searchParams.toString())),
+      );
     });
   };
 
@@ -153,35 +156,6 @@ export function ProductFilters({
                   {opt.label}
                 </option>
               ))}
-            </NativeSelect>
-          </div>
-
-          {/* Sort By Selector */}
-          <div className="min-w-0">
-            <NativeSelect
-              aria-label={t("sortBy")}
-              value={`${currentSortBy}:${currentSortDirection}`}
-              onChange={(e) => {
-                const [by, dir] = e.target.value.split(":");
-                const params = new URLSearchParams(searchParams.toString());
-                params.set("sort_by", by);
-                params.set("sort_direction", dir);
-                params.delete("page");
-                startTransition(() => {
-                  router.push(`/${locale}/products?${params.toString()}`);
-                });
-              }}
-              className="h-10 min-w-0"
-            >
-              <option value="published_at:desc">
-                {t("sortNewest")}
-              </option>
-              <option value="published_at:asc">
-                {t("sortOldest")}
-              </option>
-              <option value="created_at:desc">
-                {t("sortCreated")}
-              </option>
             </NativeSelect>
           </div>
 

@@ -429,6 +429,9 @@ pub fn SsrActionsFormsPanel(runtime: AdminEditorRuntime) -> impl IntoView {
                             <input name="action" value=action_values.action placeholder="Provider action" class="rounded border border-input bg-background px-2 py-1 text-xs"/>
                         </div>
                         <textarea name="payload_json" class="min-h-20 rounded border border-input bg-background px-2 py-1 font-mono text-xs" placeholder="Payload/input JSON">{action_values.payload_json}</textarea>
+                        <p class="text-xs text-muted-foreground">
+                            "For the " <code>"catalog:open"</code> " event, leave the payload empty to open the full catalog. Set " <code>"categoryId"</code> " (category UUID), " <code>"search"</code> " (product title), or both to prefilter it."
+                        </p>
                         <div class="grid grid-cols-2 gap-2">
                             <input name="target_id" value=action_values.target_id placeholder="Target component id (toggle/scroll/animate)" class="rounded border border-input bg-background px-2 py-1 text-xs"/>
                             <select name="animation" class="rounded border border-input bg-background px-2 py-1 text-xs">

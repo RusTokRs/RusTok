@@ -177,7 +177,7 @@ pub fn EnabledModulesProvider(
     view! {
         {move || match state.get() {
             AvailabilityState::Ready => {
-                let _ = projection.get();
+                provide_context(rustok_ui_core::UiEnabledModules(projection.get()));
                 children().into_any()
             },
             AvailabilityState::Loading => view! {

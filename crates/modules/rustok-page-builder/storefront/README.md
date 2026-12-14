@@ -19,13 +19,32 @@ Published pages use `StaticLandingStorefront` to avoid an `<iframe>`. CSS rule c
 
 ### Catalog, purchase and Cart bridge
 
-A published landing can open the live Product catalog using the Fly custom
-action `{"kind":"emit_event","event":"catalog:open"}`. It takes no payload.
+A published landing can open the live Product catalog using **Emit event** with
+the event name `catalog:open`. Leave the payload empty to open the full catalog,
+or pass one or both public filters in **Payload/input JSON**:
+
+```json
+{"categoryId":"11111111-1111-4111-8111-111111111111","search":"coffee"}
+```
+
 The host uses its active route locale, not the landing content locale: Next.js
-opens `/[locale]/products` and Leptos opens `/[locale]/modules/products`.
-Product's normal module admission still applies. The built-in Product Showcase
-starter in Pages uses this action; no Product records or offers are embedded
-in the landing artifact.
+opens `/[locale]/products` and Leptos opens `/[locale]/modules/products`. Both
+serialize the optional non-nil category UUID as `category_id` and the optional
+trimmed title search as `search` (1–1022 UTF-8 bytes, no control characters).
+Invalid filters show local feedback instead of navigating; other payload keys
+cannot choose a route or set buyer parameters. The catalog opens on page one,
+and Product still owns tenant admission, search, and category filtering. The
+built-in Product Showcase starter uses the unfiltered action; no Product
+records or offers are embedded in its artifact.
+
+Both storefronts use the host's effective module projection, not the artifact.
+Catalog actions require Product; purchase actions require Product and an active
+Cart. When Cart is disabled, its typed controls, legacy Cart trigger and count
+are hidden and its actions are ignored, including on already-published pages.
+Next.js uses the Cart provider's capability; Leptos follows its host composition
+and requires both Cart and Commerce to mount Cart. Provider actions and ordinary
+editorial links keep their own contracts. The module owners still authorize
+requests independently of the presentation layer.
 
 For an `emit_event` named `add_to_cart`, `cart:add` or `buy_now`, the payload must supply a
 non-nil UUID `variantId` and a root-relative `buyerHref` shaped as
@@ -45,11 +64,12 @@ currency and does not call Cart's add mutation. Invalid payloads show localized 
 Provider actions are left to their provider rather than interpreted as host events.
 
 Cart open/close/toggle requests are cancelable `rustok:cart:{open,close,toggle}` events; an actual
-host consumer must acknowledge an accepted request with `preventDefault()`. Without acknowledgement
-the landing reports `cart_unavailable`. A Cart owner can broadcast `rustok:cart:updated` with a
+host consumer must acknowledge an accepted request with `preventDefault()`. If the
+Cart capability is enabled but no consumer acknowledges a request, the landing
+reports `cart_unavailable`. A Cart owner can broadcast `rustok:cart:updated` with a
 non-negative safe-integer `count` (or `itemCount`), or `{status: "unknown"}` to invalidate a previous
 observation on a scope/restore change. Counts start unknown (`—`); on install the bridge asks the
-owner for its current observation with `rustok:cart:request-count`, and newly inserted landing
+enabled owner for its current observation with `rustok:cart:request-count`, and newly inserted landing
 bodies are synchronized. The Leptos bridge also retires cached counts on Auth
 or tenant notifications, relevant storage changes and pagehide; focus/pageshow
 reset to unknown and request a fresh owner observation. Without an owner they

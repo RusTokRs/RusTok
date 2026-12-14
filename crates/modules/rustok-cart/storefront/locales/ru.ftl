@@ -55,6 +55,7 @@ cart-drawer-subtotal = Промежуточный итог
 cart-drawer-discount = Скидка
 cart-drawer-shipping = Доставка
 cart-drawer-total = Итого к оплате
+cart-drawer-unitPrice = Цена за единицу
 cart-trigger-label = Корзина
 cart-drawer-noReference = Корзина ещё не выбрана.
 cart-drawer-viewCart = Открыть корзину

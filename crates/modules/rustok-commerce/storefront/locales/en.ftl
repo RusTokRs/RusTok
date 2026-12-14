@@ -85,3 +85,10 @@ commerce-surface-region-title = Regions
 commerce-surface-subtitle = Discovery and cart editing now belong to split modules. Commerce stays here only where flows still cross cart, region, pricing, order, and fulfillment boundaries.
 commerce-surface-title = Module-owned storefront surfaces
 commerce-title = Commerce orchestration hub
+
+commerce-checkout-ownerSubtotal = Subtotal
+commerce-checkout-ownerDiscount = Discount
+commerce-checkout-ownerShipping = Shipping
+commerce-checkout-ownerTotal = Total
+commerce-checkout-ownerDeliveryRequired = Choose a confirmed shipping method for each delivery group.
+commerce-checkout-unconfirmed = The order result is unconfirmed. Check your orders or retry this same checkout.

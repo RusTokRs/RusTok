@@ -13,3 +13,5 @@ export * from "./api/order";
 export * from "./components/order-view";
 export * from "./components/orders-history-view";
 
+
+export { CheckoutReceipt } from "./components/checkout-receipt";

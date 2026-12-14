@@ -25,7 +25,8 @@ function rejectMarker(source, marker, label) {
   if (source.includes(marker)) failures.push(`${label}: forbidden ${marker}`);
 }
 
-const capabilityPath = "crates/libs/rustok-core/src/search_projection.rs";
+const capabilityPath = "crates/modules/rustok-search/ports/src/embedded.rs";
+const dataPath = "crates/modules/rustok-search/ports/src/lib.rs";
 const searchFacadePath = "crates/modules/rustok-search/src/projection_source.rs";
 const projectorPath = "crates/modules/rustok-search/src/projection_driver.rs";
 const ingestionPath = "crates/modules/rustok-search/src/ingestion.rs";
@@ -45,6 +46,7 @@ const upstreamPath = "crates/modules/rustok-forum/contracts/forum-public-discove
 const notePath = "crates/modules/rustok-forum/docs/forum-20bj-search-projection.md";
 
 const capability = read(capabilityPath);
+const projectionData = read(dataPath);
 const searchFacade = read(searchFacadePath);
 const projector = read(projectorPath);
 const ingestion = read(ingestionPath);
@@ -78,7 +80,6 @@ for (const [label, source, assign] of [
 }
 
 for (const marker of [
-  "pub struct SearchProjectionDocument",
   "pub trait SearchProjectionSource",
   "pub trait SearchProjectionSourceFactory",
   "pub struct SearchProjectionSourceRegistry",
@@ -92,7 +93,8 @@ for (const marker of [
 for (const forbidden of ["search_documents", "ForumPublicDiscoveryService", "SearchProjectionDriver"]) {
   rejectMarker(capability, forbidden, capabilityPath);
 }
-requireMarker(searchFacade, "pub use rustok_core::search_projection::*;", searchFacadePath);
+requireMarker(projectionData, "pub struct SearchProjectionDocument", dataPath);
+requireMarker(searchFacade, "pub use rustok_search_ports::embedded::{", searchFacadePath);
 
 for (const marker of [
   "pub async fn get_public_storefront_visible_with_locale_fallback",
@@ -126,7 +128,7 @@ for (const marker of [
   'const FORUM_REPLY_ENTITY_TYPE: &str = "forum_reply"',
   'document_key: format!("forum_reply:{reply_id}:{locale}")',
   '"kind": "forum_reply"',
-  "rustok_core::search_projection",
+  "rustok_search_ports::embedded",
 ]) {
   requireMarker(provider, marker, providerPath);
 }

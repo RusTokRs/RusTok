@@ -39,3 +39,10 @@ order-tab-cancelled = Отменены
 order-copy-tracking = Скопировать трек-номер
 order-copied = Скопировано!
 order-not-found = Заказ с указанным номером не найден. Пожалуйста, проверьте номер заказа.
+
+order-receipt-title = Заказ создан
+order-receipt-number = Номер заказа
+order-receipt-status = Статус заказа
+order-receipt-total = Сумма заказа
+order-receipt-track = Открыть заказ
+order-receipt-catalog = Продолжить покупки

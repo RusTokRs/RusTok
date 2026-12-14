@@ -39,3 +39,10 @@ order-tab-cancelled = Cancelled
 order-copy-tracking = Copy tracking number
 order-copied = Copied!
 order-not-found = No order found matching the provided ID. Please verify your order reference.
+
+order-receipt-title = Order created
+order-receipt-number = Order number
+order-receipt-status = Order status
+order-receipt-total = Order total
+order-receipt-track = View order
+order-receipt-catalog = Continue shopping

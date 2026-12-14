@@ -21,6 +21,8 @@ export { scopeLandingCss };
  */
 const LANDING_CONTAINMENT_CSS =
   ".fly-page-container{isolation:isolate;contain:style layout}";
+const LANDING_CAPABILITY_CSS =
+  ".fly-page-body [data-fly-host-product-disabled],.fly-page-body [data-fly-host-cart-disabled]{display:none!important}";
 
 export interface PageBuilderContentProps {
   html: string;
@@ -43,7 +45,7 @@ export function PageBuilderContent({
   // published page, where client hooks are unavailable. It is cheap enough to
   // compute once per request and stays deterministic across SSR and hydration.
   const scopedCss = scopeLandingCss(css, ".fly-page-container");
-  const landingCss = `${LANDING_CONTAINMENT_CSS}\n${scopedCss}`;
+  const landingCss = `${LANDING_CONTAINMENT_CSS}\n${scopedCss}\n${LANDING_CAPABILITY_CSS}`;
 
   return (
     <div className={`fly-page-container ${className}`}>

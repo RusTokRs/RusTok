@@ -19,10 +19,12 @@ export interface FlyActionDetail {
   input?: Record<string, unknown>;
 }
 
-export type LandingBridgeError = "buyer_handoff_invalid" | "cart_unavailable";
+export type LandingBridgeError = "buyer_handoff_invalid" | "catalog_handoff_invalid" | "cart_unavailable";
 
 export interface LandingBridgeHandlers {
-  openCatalog(): void;
+  isProductEnabled(): boolean;
+  isCartEnabled(): boolean;
+  openCatalog(query: URLSearchParams): void;
   openCart(): void;
   closeCart(): void;
   toggleCart(): void;
@@ -54,6 +56,36 @@ export function safeNavigationHref(raw: unknown): string | null {
   return null;
 }
 
+function isNonNilUuid(value: unknown): value is string {
+  return typeof value === "string" &&
+    /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value) &&
+    !/^0{8}(?:-0{4}){3}-0{12}$/.test(value);
+}
+
+/** Project only public Product filters onto a catalog route chosen by the host. */
+function catalogActionQuery(payload: unknown): URLSearchParams | null {
+  if (payload == null) return new URLSearchParams();
+  if (typeof payload !== "object" || Array.isArray(payload)) return null;
+  const data = payload as Record<string, unknown>;
+  const query = new URLSearchParams();
+  if (Object.hasOwn(data, "categoryId")) {
+    if (!isNonNilUuid(data.categoryId)) return null;
+    query.set("category_id", data.categoryId.toLowerCase());
+  }
+  if (Object.hasOwn(data, "search")) {
+    if (typeof data.search !== "string") return null;
+    const search = data.search.trim();
+    // Match Product's public title-search budget before serializing it into a URL.
+    if (!search || search.length > 1022 || new TextEncoder().encode(search).length > 1022) return null;
+    for (const character of search) {
+      const code = character.charCodeAt(0);
+      if (code < 32 || (code >= 127 && code <= 159)) return null;
+    }
+    query.set("search", search);
+  }
+  return query;
+}
+
 /**
  * A landing has no owner-confirmed Product/Pricing quote. Hand off the exact SKU and quantity to
  * a host-supplied Product buyer URL instead of creating a cart with invented pricing context.
@@ -63,9 +95,7 @@ export function buyerHandoffHref(data: Record<string, unknown>, origin: string):
   const href = data.buyerHref;
   const variant = data.variantId;
   if (typeof href !== "string" || !href.startsWith("/") || !safeNavigationHref(href) ||
-      typeof variant !== "string" ||
-      !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(variant) ||
-      /^0{8}(?:-0{4}){3}-0{12}$/.test(variant)) return null;
+      !isNonNilUuid(variant)) return null;
   const rawQuantity = data.quantity === undefined ? 1 : data.quantity;
   if ((typeof rawQuantity !== "number" &&
        (typeof rawQuantity !== "string" || !/^[0-9]{1,10}$/.test(rawQuantity))) ||
@@ -110,6 +140,43 @@ function belongsToLanding(element: Element, root: HTMLElement): boolean {
   return element.closest(LANDING_ROOT) === root;
 }
 
+const PURCHASE_ACTIONS = new Set(["add_to_cart", "cart:add", "buy_now"]);
+const CART_ACTIONS = new Set(["cart:open", "open_cart", "cart:close", "close_cart", "cart:toggle", "toggle_cart"]);
+const CART_TRIGGER_SELECTOR = "[data-fly-island='cart_trigger']";
+export const LANDING_CONTROL_SELECTOR =
+  `[data-fly-action], ${CART_TRIGGER_SELECTOR}, [data-fly-island='cart_count'], [data-fly-host-product-disabled], [data-fly-host-cart-disabled]`;
+
+function requiresProduct(event: string): boolean {
+  return event === "catalog:open" || PURCHASE_ACTIONS.has(event);
+}
+
+function requiresCart(event: string): boolean {
+  return PURCHASE_ACTIONS.has(event) || CART_ACTIONS.has(event);
+}
+
+/** The host capability projection changes controls without changing the published artifact. */
+export function syncLandingCommerceActions(
+  root: HTMLElement,
+  productEnabled: boolean,
+  cartEnabled: boolean,
+): void {
+  for (const control of root.querySelectorAll(LANDING_CONTROL_SELECTOR)) {
+    if (!belongsToLanding(control, root)) continue;
+    let action: FlyActionDetail | null = null;
+    const raw = control.getAttribute("data-fly-action");
+    if (raw && (!productEnabled || !cartEnabled)) {
+      try { action = JSON.parse(raw); } catch { /* Invalid actions have no host behavior. */ }
+    }
+    const event = action?.kind === "emit_event" ? action.event ?? "" : "";
+    const island = control.getAttribute("data-fly-island");
+    control.toggleAttribute("data-fly-host-product-disabled", !productEnabled && requiresProduct(event));
+    // An authored action takes precedence over the legacy cart_trigger click adapter.
+    control.toggleAttribute("data-fly-host-cart-disabled", !cartEnabled && (
+      requiresCart(event) || island === "cart_count" || (island === "cart_trigger" && !raw)
+    ));
+  }
+}
+
 // Fragment navigation must never fall through to the document's global ID lookup.
 function scrollLandingFragment(root: HTMLElement, href: string): void {
   let id: string;
@@ -136,9 +203,11 @@ export function installLandingBridge(root: HTMLElement, handlers: LandingBridgeH
     // Provider actions belong to their named provider, not to a similarly named host event.
     if (!detail || detail.kind !== "emit_event") return;
     const eventName = detail.event || "";
+    if ((requiresProduct(eventName) && !handlers.isProductEnabled()) ||
+        (requiresCart(eventName) && !handlers.isCartEnabled())) return;
     const data = detail.payload || {};
 
-    if (eventName === "add_to_cart" || eventName === "cart:add" || eventName === "buy_now") {
+    if (PURCHASE_ACTIONS.has(eventName)) {
       const href = buyerHandoffHref(data, root.ownerDocument.defaultView?.location.origin ?? "");
       if (!href) {
         handlers.reportError("buyer_handoff_invalid");
@@ -147,8 +216,13 @@ export function installLandingBridge(root: HTMLElement, handlers: LandingBridgeH
       handlers.clearError();
       handlers.navigate(href);
     } else if (eventName === "catalog:open") {
+      const query = catalogActionQuery(detail.payload);
+      if (!query) {
+        handlers.reportError("catalog_handoff_invalid");
+        return;
+      }
       handlers.clearError();
-      handlers.openCatalog();
+      handlers.openCatalog(query);
     } else if (eventName === "cart:open" || eventName === "open_cart") {
       handlers.openCart();
     } else if (eventName === "cart:close" || eventName === "close_cart") {
@@ -166,7 +240,7 @@ export function installLandingBridge(root: HTMLElement, handlers: LandingBridgeH
     const target = event.target;
     if (!(target instanceof Element) || !belongsToLanding(target, root) || event.defaultPrevented ||
         event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    const trigger = target.closest("[data-fly-island='cart_trigger']");
+    const trigger = target.closest(CART_TRIGGER_SELECTOR);
     // A Fly action on the same click will be handled by the canonical runtime at document
     // level. Let that action own the click instead of toggling the cart twice.
     const action = target.closest("[data-fly-action]");
@@ -181,7 +255,7 @@ export function installLandingBridge(root: HTMLElement, handlers: LandingBridgeH
     }
     if (trigger && root.contains(trigger)) {
       event.preventDefault();
-      handlers.toggleCart();
+      if (handlers.isCartEnabled()) handlers.toggleCart();
       return;
     }
     const anchor = target.closest("a");

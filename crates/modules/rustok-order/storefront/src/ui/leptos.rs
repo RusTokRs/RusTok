@@ -1,10 +1,10 @@
 use leptos::prelude::*;
 use rustok_auth_ui::{model::ClientAuthScope, ui::leptos::AuthContext};
-use rustok_ui_core::UiRouteContext;
+use rustok_ui_core::{UiEnabledModules, UiRouteContext, encode_ui_query_pairs};
 
 use crate::core::{
     OrderCheckoutActionLabels, OrderCheckoutResultData, OrderCheckoutResultLabels,
-    build_order_checkout_result_view_model_with_locale, build_order_tracking_steps,
+    build_order_checkout_result_view_model_with_locale, observed_order_events,
     localize_status, order_checkout_action_label, order_status_badge_style,
 };
 use crate::i18n::t;
@@ -137,12 +137,12 @@ fn ScopedOrderView(auth: AuthContext, scope: ClientAuthScope) -> impl IntoView {
                         (id == current_id).then_some(result).flatten()
                     }).map(|result| match result {
                         Ok(Some(order)) => {
-                            let steps = build_order_tracking_steps(&order.status, is_ru);
+                            let events = observed_order_events(&order, is_ru);
                             let status_badge_cls = order_status_badge_style(&order.status);
                             let status_text = localize_status(loc.as_deref(), &order.status);
                             let address_opt = order.parse_delivery_address();
-                            let tracking = order.tracking_number.clone();
-                            let carrier = order.carrier.clone().unwrap_or_else(|| if is_ru { "Курьерская служба" } else { "Standard Express" }.to_string());
+                            let tracking = order.tracking_number.as_deref().map(str::trim).filter(|value| !value.is_empty()).map(str::to_string);
+                            let carrier = order.carrier.as_deref().map(str::trim).filter(|value| !value.is_empty()).map(str::to_string);
                             let currency = order.currency_code.clone();
 
                             view! {
@@ -168,47 +168,19 @@ fn ScopedOrderView(auth: AuthContext, scope: ClientAuthScope) -> impl IntoView {
                                         </div>
                                     </div>
 
-                                    // Tracking Stepper
-                                    <div>
-                                        <div class="grid grid-cols-1 gap-3 sm:grid-cols-5">
-                                            {steps.into_iter().map(|step| {
-                                                let is_active = step.active;
-                                                let is_completed = step.completed;
-                                                let card_class = if is_active {
-                                                    "flex flex-col p-4 rounded-2xl border border-primary bg-primary/5 ring-1 ring-primary shadow-xs"
-                                                } else if is_completed {
-                                                    "flex flex-col p-4 rounded-2xl border border-border/80 bg-background/60"
-                                                } else {
-                                                    "flex flex-col p-4 rounded-2xl border border-border/40 bg-muted/20 opacity-60"
-                                                };
-                                                let badge_class = if is_completed || is_active {
-                                                    "flex h-7 w-7 items-center justify-center rounded-xl bg-primary text-primary-foreground text-xs font-bold"
-                                                } else {
-                                                    "flex h-7 w-7 items-center justify-center rounded-xl bg-muted text-muted-foreground text-xs font-bold"
-                                                };
-
-                                                view! {
-                                                    <div class=card_class>
-                                                        <div class="flex items-center justify-between mb-2">
-                                                            <div class=badge_class>
-                                                                {if is_completed { "✓" } else { "●" }}
-                                                            </div>
-                                                            <span class="text-[10px] font-bold text-muted-foreground">
-                                                                {format!("0{}", step.step)}
-                                                            </span>
-                                                        </div>
-                                                        <div class="text-sm font-bold text-foreground">
-                                                            {step.title}
-                                                        </div>
-                                                        <div class="mt-1 text-xs text-muted-foreground">
-                                                            {step.description}
-                                                        </div>
-                                                    </div>
-                                                }
-                                            }).collect_view()}
-                                        </div>
-                                    </div>
-
+                                    {(!events.is_empty()).then(|| view! {
+                                        <section class="space-y-3">
+                                            <h4 class="text-base font-semibold">{if is_ru { "События заказа" } else { "Order events" }}</h4>
+                                            <ol class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                                                {events.into_iter().map(|(title, date)| view! {
+                                                    <li class="rounded-xl border border-border p-3">
+                                                        <div class="text-sm font-semibold">{title}</div>
+                                                        <time datetime=date.clone() class="mt-1 block break-all text-xs text-muted-foreground">{date}</time>
+                                                    </li>
+                                                }).collect_view()}
+                                            </ol>
+                                        </section>
+                                    })}
                                     // Order Line Items List
                                     <div class="rounded-2xl border border-border/80 bg-background/60 p-5">
                                         <h4 class="text-sm font-bold text-foreground mb-4">
@@ -252,7 +224,7 @@ fn ScopedOrderView(auth: AuthContext, scope: ClientAuthScope) -> impl IntoView {
                                                 {if is_ru { "Доставка и получатель" } else { "Delivery & Recipient" }}
                                             </div>
                                             <div class="text-sm text-foreground">
-                                                <div class="font-semibold">{carrier}</div>
+                                                {carrier.map(|carrier| view! { <div class="font-semibold">{carrier}</div> })}
                                                 {if let Some(ref tr) = tracking {
                                                     let tr_val = tr.clone();
                                                     view! {
@@ -288,7 +260,7 @@ fn ScopedOrderView(auth: AuthContext, scope: ClientAuthScope) -> impl IntoView {
                                                 } else {
                                                     view! {
                                                         <div class="text-xs text-muted-foreground mt-1">
-                                                            {if is_ru { "Трек-номер будет доступен после отправки" } else { "Tracking available once shipped" }}
+                                                            {if is_ru { "Трек-номер не предоставлен." } else { "No tracking number provided." }}
                                                         </div>
                                                     }.into_any()
                                                 }}
@@ -306,7 +278,7 @@ fn ScopedOrderView(auth: AuthContext, scope: ClientAuthScope) -> impl IntoView {
                                         // Financial Summary
                                         <div class="rounded-2xl border border-border/80 bg-background/50 p-5 space-y-2.5">
                                             <div class="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-3">
-                                                {if is_ru { "Итог к оплате" } else { "Payment Summary" }}
+                                                {if is_ru { "Суммы заказа" } else { "Order amounts" }}
                                             </div>
                                             <div class="flex justify-between text-xs text-muted-foreground">
                                                 <span>{if is_ru { "Товары:" } else { "Subtotal:" }}</span>
@@ -316,7 +288,7 @@ fn ScopedOrderView(auth: AuthContext, scope: ClientAuthScope) -> impl IntoView {
                                                 <span>{if is_ru { "Доставка:" } else { "Shipping:" }}</span>
                                                 <span>{order.shipping_total} " " {currency.clone()}</span>
                                             </div>
-                                            {if !order.adjustment_total.is_empty() && order.adjustment_total != "0" {
+                                            {if order.adjustment_total.bytes().any(|byte| matches!(byte, b'1'..=b'9')) {
                                                 view! {
                                                     <div class="flex justify-between text-xs text-emerald-600">
                                                         <span>{if is_ru { "Скидки:" } else { "Adjustments:" }}</span>
@@ -344,13 +316,9 @@ fn ScopedOrderView(auth: AuthContext, scope: ClientAuthScope) -> impl IntoView {
                         Ok(None) => {
                             if current_id.is_empty() || current_id == "pending" {
                                 view! {
-                                    <OrderCheckoutResultCard
-                                        result=OrderCheckoutResultData {
-                                            order_id: current_id,
-                                            order_status: "PROCESSING".to_string(),
-                                        }
-                                        labels=labels
-                                    />
+                                    <p class="rounded-xl border border-dashed border-border p-4 text-sm text-muted-foreground">
+                                        {if is_ru { "Выберите заказ из истории или введите его номер." } else { "Choose an order from your history or enter its number." }}
+                                    </p>
                                 }.into_any()
                             } else {
                                 view! {
@@ -421,17 +389,20 @@ fn ScopedOrdersHistoryView(
         .map(|l| l.starts_with("ru"))
         .unwrap_or(false);
 
-    let (active_tab, set_active_tab) = signal("ALL".to_string());
+    const PAGE_SIZE: u64 = 30;
+    const MAX_PAGE: u64 = i32::MAX as u64;
+    let orders_base = route_context.module_route_base("orders");
+    let (history_query, set_history_query) = signal(("all".to_string(), 1_u64, 0_u64));
     let orders_resource = Resource::new_blocking(
-        move || active_tab.get(),
-        move |tab| async move {
+        move || history_query.get(),
+        move |query| async move {
             if !order_scope_is_current(auth, scope) {
-                return (tab, None);
+                return (query, None);
             }
-            let status = (tab != "ALL").then(|| tab.clone());
+            let status = (query.0 != "all").then(|| query.0.clone());
             let (token, tenant) = credentials.get_value();
-            let result = fetch_orders(Some(1), Some(30), status, token, tenant).await;
-            (tab, order_scope_is_current(auth, scope).then_some(result))
+            let result = fetch_orders(Some(query.1), Some(PAGE_SIZE), status, token, tenant).await;
+            (query, order_scope_is_current(auth, scope).then_some(result))
         },
     );
 
@@ -449,16 +420,15 @@ fn ScopedOrdersHistoryView(
 
                 // Filter tabs
                 <div class="flex flex-wrap gap-1.5 p-1 rounded-xl bg-muted/40 border border-border/60">
-                    {["ALL", "PENDING", "PROCESSING", "SHIPPED", "DELIVERED", "CANCELLED"].into_iter().map(|status| {
-                        let status_val = status.to_string();
-                        let status_val_btn = status_val.clone();
+                    {["all", "pending", "confirmed", "paid", "shipped", "delivered", "cancelled"].into_iter().map(|status| {
                         let label = match status {
-                            "ALL" => if is_ru { "Все" } else { "All" },
-                            "PENDING" => if is_ru { "Ожидают" } else { "Pending" },
-                            "PROCESSING" => if is_ru { "Сборка" } else { "Processing" },
-                            "SHIPPED" => if is_ru { "В пути" } else { "Shipped" },
-                            "DELIVERED" => if is_ru { "Доставлены" } else { "Delivered" },
-                            "CANCELLED" => if is_ru { "Отменены" } else { "Cancelled" },
+                            "all" => if is_ru { "Все" } else { "All" },
+                            "pending" => if is_ru { "Ожидают" } else { "Pending" },
+                            "confirmed" => if is_ru { "Подтверждены" } else { "Confirmed" },
+                            "paid" => if is_ru { "Оплачены" } else { "Paid" },
+                            "shipped" => if is_ru { "В пути" } else { "Shipped" },
+                            "delivered" => if is_ru { "Доставлены" } else { "Delivered" },
+                            "cancelled" => if is_ru { "Отменены" } else { "Cancelled" },
                             _ => status,
                         };
 
@@ -466,15 +436,16 @@ fn ScopedOrdersHistoryView(
                             <button
                                 type="button"
                                 class=move || {
-                                    if active_tab.get() == status_val {
+                                    if history_query.get().0 == status {
                                         "px-3 py-1 text-xs font-bold rounded-lg bg-background text-foreground shadow-xs transition cursor-pointer"
                                     } else {
                                         "px-3 py-1 text-xs font-semibold rounded-lg text-muted-foreground hover:text-foreground transition cursor-pointer"
                                     }
                                 }
+                                aria-pressed=move || (history_query.get().0 == status).to_string()
                                 on:click=move |_| {
-                                    if order_scope_is_current(auth, scope) {
-                                        set_active_tab.set(status_val_btn.clone());
+                                    if order_scope_is_current(auth, scope) && history_query.get_untracked().0 != status {
+                                        set_history_query.set((status.to_string(), 1, 0));
                                     }
                                 }
                             >
@@ -498,11 +469,16 @@ fn ScopedOrdersHistoryView(
                     if !order_scope_is_current(auth, scope) {
                         return None;
                     }
-                    orders_resource.get().and_then(|(tab, result)| {
-                        (tab == active_tab.get()).then_some(result).flatten()
+                    let orders_base = orders_base.clone();
+                    orders_resource.get().and_then(|(query, result)| {
+                        (query == history_query.get()).then_some(result).flatten()
                     }).map(|res| match res {
-                        Ok(data) => {
-                            if data.items.is_empty() {
+                        Ok(data) if data.page == history_query.get().1 && data.per_page == PAGE_SIZE => {
+                            let (tab, page, _) = history_query.get();
+                            let previous_tab = tab.clone();
+                            let has_previous = page > 1;
+                            let has_next = data.has_next && page < MAX_PAGE;
+                            let contents = if data.items.is_empty() {
                                 view! {
                                     <div class="rounded-2xl border border-dashed border-border/80 p-8 text-center">
                                         <div class="text-sm font-semibold text-foreground">
@@ -563,7 +539,7 @@ fn ScopedOrdersHistoryView(
                                                         } else {
                                                             view! {
                                                                 <a
-                                                                    href=format!("/orders?id={}", id_for_click)
+                                                                    href=format!("{orders_base}?{}", encode_ui_query_pairs(&[("order_id", id_for_click.as_str())]))
                                                                     class="inline-flex items-center rounded-xl bg-primary/10 border border-primary/25 px-3 py-1 text-xs font-semibold text-primary hover:bg-primary/20 transition"
                                                                 >
                                                                     {if is_ru { "Детали" } else { "Details" }}
@@ -576,11 +552,52 @@ fn ScopedOrdersHistoryView(
                                         }).collect_view()}
                                     </div>
                                 }.into_any()
-                            }
+                            };
+                            view! {
+                                {contents}
+                                {(has_previous || has_next).then(|| view! {
+                                    <nav aria-label=if is_ru { "Страницы заказов" } else { "Order pages" }
+                                        class="mt-6 flex flex-wrap items-center justify-center gap-3 border-t border-border pt-4 text-sm">
+                                        <button type="button" disabled=!has_previous
+                                            class="rounded-lg border border-border px-3 py-2 disabled:opacity-50"
+                                            on:click=move |_| {
+                                                if has_previous && order_scope_is_current(auth, scope) {
+                                                    let (active_tab, active_page, _) = history_query.get_untracked();
+                                                    if active_tab == previous_tab && active_page == page {
+                                                        set_history_query.set((active_tab, page - 1, 0));
+                                                    }
+                                                }
+                                            }>
+                                            {if is_ru { "Назад" } else { "Previous" }}
+                                        </button>
+                                        <span aria-current="page">{format!("{} {page}", if is_ru { "Страница" } else { "Page" })}</span>
+                                        <button type="button" disabled=!has_next
+                                            class="rounded-lg border border-border px-3 py-2 disabled:opacity-50"
+                                            on:click=move |_| {
+                                                if has_next && order_scope_is_current(auth, scope) {
+                                                    let (active_tab, active_page, _) = history_query.get_untracked();
+                                                    if active_tab == tab && active_page == page {
+                                                        set_history_query.set((active_tab, page + 1, 0));
+                                                    }
+                                                }
+                                            }>
+                                            {if is_ru { "Дальше" } else { "Next" }}
+                                        </button>
+                                    </nav>
+                                })}
+                            }.into_any()
                         }
-                        Err(err) => view! {
-                            <div class="rounded-2xl border border-destructive/20 bg-destructive/10 p-4 text-xs text-destructive">
-                                {err.to_string()}
+                        _ => view! {
+                            <div role="alert" class="space-y-3 rounded-xl border border-destructive/50 bg-card p-5 text-sm">
+                                <p>{if is_ru { "Не удалось загрузить историю заказов." } else { "Could not load order history." }}</p>
+                                <button type="button" class="rounded-lg border border-border px-3 py-2"
+                                    on:click=move |_| {
+                                        if order_scope_is_current(auth, scope) {
+                                            set_history_query.update(|query| query.2 = query.2.wrapping_add(1));
+                                        }
+                                    }>
+                                    {if is_ru { "Повторить" } else { "Retry" }}
+                                </button>
                             </div>
                         }.into_any()
                     })
@@ -669,23 +686,68 @@ pub fn OrderCheckoutResultCard(
                 </div>
             </div>
 
-            <div class="mt-6 grid gap-4 sm:grid-cols-2">
-                <div class="rounded-2xl border border-border/70 bg-background/50 p-4">
-                    <div class="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                        {view_model.order_status_label}
-                    </div>
-                    <div class="mt-2 text-base font-bold text-foreground break-all">
-                        {view_model.order_status}
-                    </div>
+        </article>
+    }
+}
+
+/// Receipt facts from the completed Order response. This does not infer a delivery date,
+/// send mail, or report payment capture.
+#[component]
+pub fn OrderCheckoutReceipt(
+    order_id: String,
+    order_status: String,
+    total_amount: String,
+    currency_code: String,
+) -> impl IntoView {
+    let route = use_context::<UiRouteContext>().unwrap_or_default();
+    let locale = route.locale.as_deref();
+    let status = localize_status(locale, &order_status);
+    let modules = use_context::<UiEnabledModules>();
+    let auth = use_context::<AuthContext>();
+    let order_href = (modules.as_ref().is_some_and(|modules| modules.0.contains("order"))
+        && auth.is_some_and(|auth| auth.is_authenticated()))
+        .then(|| format!(
+            "{}?{}",
+            route.module_route_base("orders"),
+            encode_ui_query_pairs(&[("order_id", order_id.as_str())]),
+        ));
+    let catalog_href = modules
+        .is_some_and(|modules| modules.0.contains("product"))
+        .then(|| route.module_route_base("products"));
+    let title = t(locale, "order-receipt-title", "Order created");
+    let number_label = t(locale, "order-receipt-number", "Order number");
+    let status_label = t(locale, "order-receipt-status", "Order status");
+    let total_label = t(locale, "order-receipt-total", "Order total");
+    let order_link = t(locale, "order-receipt-track", "View order");
+    let catalog_link = t(locale, "order-receipt-catalog", "Continue shopping");
+    view! {
+        <article class="rounded-2xl border border-border bg-card p-5 sm:p-8">
+            <header class="border-b border-border pb-5">
+                <h3 class="text-2xl font-bold text-foreground">
+                    {title}
+                </h3>
+            </header>
+            <dl class="mt-5 grid gap-5 sm:grid-cols-2">
+                <div class="min-w-0">
+                    <dt class="text-sm text-muted-foreground">{number_label}</dt>
+                    <dd class="break-all font-mono text-sm text-foreground">{order_id}</dd>
                 </div>
-                <div class="rounded-2xl border border-border/70 bg-background/50 p-4">
-                    <div class="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                        "Fulfillment & Delivery"
-                    </div>
-                    <div class="mt-2 text-sm text-foreground">
-                        "Standard Express Logistics (1–3 business days)"
-                    </div>
+                <div>
+                    <dt class="text-sm text-muted-foreground">{status_label}</dt>
+                    <dd class="text-foreground">{status}</dd>
                 </div>
+                <div>
+                    <dt class="text-sm text-muted-foreground">{total_label}</dt>
+                    <dd class="font-semibold tabular-nums text-foreground">{total_amount}" "{currency_code}</dd>
+                </div>
+            </dl>
+            <div class="mt-6 flex flex-wrap gap-3 border-t border-border pt-5">
+                {order_href.map(|href| view! {
+                    <a class="inline-flex min-h-11 items-center rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90" href=href>{order_link}</a>
+                })}
+                {catalog_href.map(|href| view! {
+                    <a class="inline-flex min-h-11 items-center rounded-lg border border-border px-4 text-sm font-semibold text-foreground hover:bg-accent" href=href>{catalog_link}</a>
+                })}
             </div>
         </article>
     }

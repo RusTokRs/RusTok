@@ -27,7 +27,7 @@ Rather than isolating the public storefront within a sandboxed `<iframe>`, `@rus
 2. **Client Island (`FlyActionBridge` + canonical `fly-actions.js`):**
    - Side-effect imports `components/fly-actions.js` — a byte-exact copy of the canonical runtime asset the Rust storefront inlines (`crates/ui/fly/browser/assets/fly-actions.js`); it self-starts idempotently (SSR-safe) and exposes `globalThis.FlyActions`.
    - Natively handles DOM actions: `toggle_visibility`, `switch_tab`, `toggle_accordion`, `switch_slide` (incl. touch/swipe), `scroll_to`, `animate`. Targets and group traversal stay within the nearest landing, including when the host or another landing nests a group. Scroll and animation actions respect the target document's reduced-motion preference.
-   - Handles host `emit_event` actions only; provider actions stay with their provider. Cart open/close/toggle use the actual Cart capability; a disabled Cart reports localized feedback and its count is unknown, not zero. Handler and counter updates occur in a layout effect so they reflect a committed capability change before subsequent host layout effects.
+   - Handles host `emit_event` actions only; provider actions stay with their provider. Cart open/close/toggle use the actual Cart capability. While Cart is disabled, its controls and count are hidden and purchase handoffs are ignored; Product-only catalog links still work. An enabled Cart with an unconfirmed count displays it as unknown, not zero. Handler and counter updates occur in a layout effect so they reflect a committed capability change before subsequent host layout effects.
    - `add_to_cart`, `cart:add` and `buy_now` navigate to the Product buyer rather than mutating Cart from unpriced landing data. Same-context fragment links and `navigate` events resolve only inside their landing: missing, empty or malformed fragments never fall through to the host document. Fragment scrolling honors reduced motion; safe root-relative links use Next client routing.
 
 - `PageBuilderContent` — React Component rendering scoped HTML + CSS + client action bridge.
@@ -35,6 +35,13 @@ Rather than isolating the public storefront within a sandboxed `<iframe>`, `@rus
 - `scopeLandingCss` — Utility wrapping styles with `@scope (.fly-page-container)` and remapping root selectors.
 - `fly-actions.js` — Vendored byte-exact copy of the canonical action runtime asset (`crates/ui/fly/browser/assets/fly-actions.js`); imported for side effects only, typed by the sibling `fly-actions.d.ts` (`tsc` resolves `.js` → `.d.ts`; `allowJs` stays `false`). Never edit the copy by hand — re-copy it from the crate and keep `npm run verify:fly-actions-parity` green.
 - `fetchPublishedPage` — One GraphQL read of the published page and its landing; returns `null` when no published page matches the slug and throws on any GraphQL error. `PageDetail`, `PageTranslation` and `PublishedLanding` are its types.
+
+### Catalog handoff
+
+The Product-gated `catalog:open` event opens the current locale's Product
+catalog. Its optional `categoryId` and `search` payload fields become public
+Product filters; the landing cannot supply a destination or buyer parameters.
+See the [shared bridge contract](../../../../crates/modules/rustok-page-builder/storefront/README.md#catalog-purchase-and-cart-bridge).
 
 ### Shared purchase handoff
 
@@ -52,7 +59,7 @@ same payload to its `/[locale]/modules/products?handle=…` route. Duplicate que
 `handle`, `variant_id`, `quantity`, `cart_id` or `axis.*` are refused. Product validates the SKU
 and price context and asks for confirmation. A landing is not an authoritative price quote, and
 the bridge does not call `addItem` or infer a locale, currency or product variant. See the
-[Leptos bridge contract](../../../../crates/modules/rustok-page-builder/storefront/README.md#purchase-and-cart-bridge).
+[Leptos bridge contract](../../../../crates/modules/rustok-page-builder/storefront/README.md#catalog-purchase-and-cart-bridge).
 
 ## Caching
 

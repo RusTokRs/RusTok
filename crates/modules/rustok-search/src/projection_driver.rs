@@ -8,10 +8,10 @@ use sea_orm::{
 use uuid::Uuid;
 
 use rustok_api::locale::MAX_LOCALE_TAG_LEN;
-use rustok_core::search_projection::{
+use rustok_core::{Error, Result};
+use rustok_search_ports::{
     MAX_SEARCH_PROJECTION_DOCUMENTS_PER_ENTITY, SearchProjectionRefreshScope,
 };
-use rustok_core::{Error, Result};
 use rustok_telemetry::metrics;
 
 use crate::projector::{

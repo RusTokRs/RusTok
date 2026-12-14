@@ -14,20 +14,14 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
-  Calendar,
   CheckCircle2,
   Clock,
   Copy,
   CreditCard,
-  ExternalLink,
-  HelpCircle,
   MapPin,
   Package,
-  PackageCheck,
   Printer,
-  ShieldCheck,
   Truck,
-  User,
   XCircle,
 } from "lucide-react";
 import type { Order, OrderMetadataParsed } from "../api/types";
@@ -56,72 +50,24 @@ export function OrderView({
     }
   }, [order?.metadata]);
 
-  // Order status normalization & stepper calculation
-  const status = (order?.status || "PENDING").toUpperCase();
-
+  const status = order?.status.trim().toUpperCase();
   const isCancelled = status === "CANCELLED";
+  const events = [
+    { key: "created", title: isRu ? "Заказ создан" : "Order created", date: order?.createdAt },
+    { key: "confirmed", title: isRu ? "Заказ подтверждён" : "Order confirmed", date: order?.confirmedAt },
+    { key: "paid", title: isRu ? "Оплата зафиксирована" : "Payment recorded", date: order?.paidAt },
+    { key: "shipped", title: isRu ? "Отправка зафиксирована" : "Shipment recorded", date: order?.shippedAt },
+    { key: "delivered", title: isRu ? "Доставка зафиксирована" : "Delivery recorded", date: order?.deliveredAt },
+    { key: "cancelled", title: isRu ? "Заказ отменён" : "Order cancelled", date: order?.cancelledAt },
+  ].filter((event) => event.date && Number.isFinite(Date.parse(event.date)));
 
-  const currentStep = useMemo(() => {
-    switch (status) {
-      case "PENDING":
-        return 1;
-      case "CONFIRMED":
-      case "PAID":
-        return 2;
-      case "PROCESSING":
-        return 3;
-      case "SHIPPED":
-        return 4;
-      case "DELIVERED":
-        return 5;
-      default:
-        return 1;
-    }
-  }, [status]);
-
-  const steps = [
-    {
-      step: 1,
-      title: isRu ? "Оформлен" : "Order Placed",
-      desc: isRu ? "Заказ получен системой" : "Order received",
-      icon: Clock,
-      date: order?.createdAt,
-    },
-    {
-      step: 2,
-      title: isRu ? "Оплачен" : "Payment Confirmed",
-      desc: isRu ? "Оплата подтверждена" : "Payment processed",
-      icon: CreditCard,
-      date: order?.paidAt || order?.confirmedAt,
-    },
-    {
-      step: 3,
-      title: isRu ? "Сборка" : "Processing",
-      desc: isRu ? "Комплектуется на складе" : "Packing items",
-      icon: Package,
-      date: order?.updatedAt,
-    },
-    {
-      step: 4,
-      title: isRu ? "В пути" : "In Transit",
-      desc: isRu ? "Передан в службу доставки" : "Handed to courier",
-      icon: Truck,
-      date: order?.shippedAt,
-    },
-    {
-      step: 5,
-      title: isRu ? "Доставлен" : "Delivered",
-      desc: isRu ? "Вручен получателю" : "Successfully delivered",
-      icon: PackageCheck,
-      date: order?.deliveredAt,
-    },
-  ];
-
-  const handleCopyTracking = (code: string) => {
-    if (typeof navigator !== "undefined" && navigator.clipboard) {
-      void navigator.clipboard.writeText(code);
+  const handleCopyTracking = async (code: string) => {
+    try {
+      await navigator.clipboard.writeText(code);
       setCopiedTracking(true);
       setTimeout(() => setCopiedTracking(false), 2000);
+    } catch {
+      setCopiedTracking(false);
     }
   };
 
@@ -131,12 +77,9 @@ export function OrderView({
     }
   };
 
-  const currencyCode = order?.currencyCode || (isRu ? "RUB" : "USD");
-  const subtotal = parseFloat(order?.subtotalAmount || "0");
-  const discount = parseFloat(order?.adjustmentTotal || "0");
-  const shipping = parseFloat(order?.shippingTotal || "0");
-  const tax = parseFloat(order?.taxTotal || "0");
-  const total = parseFloat(order?.totalAmount || "0");
+  const currencyCode = order?.currencyCode ?? "";
+  const hasPositiveAmount = (amount?: string) =>
+    !!amount && /^\d+(?:\.\d+)?$/.test(amount) && /[1-9]/.test(amount);
 
   const customerName =
     parsedMetadata?.customer?.fullName ||
@@ -147,28 +90,27 @@ export function OrderView({
   const shippingCity = parsedMetadata?.shippingAddress?.city || "";
   const shippingStreet = parsedMetadata?.shippingAddress?.streetAddress || "";
   const shippingCountry =
-    parsedMetadata?.shippingAddress?.countryCode || (isRu ? "RU" : "US");
+    parsedMetadata?.shippingAddress?.countryCode || "";
   const shippingPostal = parsedMetadata?.shippingAddress?.postalCode || "";
 
   const paymentMethodLabel = useMemo(() => {
     const raw =
       order?.paymentMethod ||
-      parsedMetadata?.paymentMethod ||
-      "card";
-    switch (raw.toLowerCase()) {
+      parsedMetadata?.paymentMethod;
+    switch (raw?.toLowerCase()) {
       case "cod":
         return isRu ? "Оплата при получении (COD)" : "Cash on Delivery";
       case "transfer":
         return isRu ? "Банковский перевод" : "Bank Transfer";
       case "card":
-      default:
         return isRu ? "Банковская карта онлайн" : "Credit or Debit Card";
+      default:
+        return raw;
     }
   }, [order?.paymentMethod, parsedMetadata?.paymentMethod, isRu]);
 
-  const trackingNumber =
-    order?.trackingNumber || (order?.id ? `TRK-${order.id.slice(0, 8).toUpperCase()}` : null);
-  const carrier = order?.carrier || (isRu ? "Курьерская служба" : "Standard Logistics");
+  const trackingNumber = order?.trackingNumber?.trim() || null;
+  const carrier = order?.carrier?.trim() || null;
 
   // Fallback if order not found in DB
   if (!order) {
@@ -239,7 +181,12 @@ export function OrderView({
               ) : (
                 <>
                   <Clock className="h-3.5 w-3.5" />
-                  {isRu ? "В обработке" : "In Progress"}
+                  {({
+                    PENDING: isRu ? "Ожидает подтверждения" : "Awaiting confirmation",
+                    CONFIRMED: isRu ? "Подтверждён" : "Confirmed",
+                    PAID: isRu ? "Оплачен" : "Paid",
+                    SHIPPED: isRu ? "Отправлен" : "Shipped",
+                  } as Record<string, string>)[status ?? ""] ?? (isRu ? "Статус не подтверждён" : "Status not confirmed")}
                 </>
               )}
             </span>
@@ -253,103 +200,44 @@ export function OrderView({
             className="inline-flex h-9 items-center justify-center gap-2 rounded-xl border border-border bg-card px-3 text-xs font-semibold text-foreground hover:bg-muted transition cursor-pointer"
           >
             <Printer className="h-3.5 w-3.5" />
-            <span>{isRu ? "Печать квитанции" : "Print Receipt"}</span>
+            <span>{isRu ? "Печать заказа" : "Print order"}</span>
           </button>
         </div>
       </div>
 
       {/* Main Grid: Status Tracker & Content */}
       <div className="space-y-8">
-        {/* Status Tracker Bar (Timeline) */}
-        {!isCancelled && (
-          <div className="rounded-3xl border border-border bg-card p-6 sm:p-8 shadow-xs">
-            <div className="mb-6 flex items-center justify-between">
-              <h2 className="text-base font-bold text-foreground">
-                {isRu ? "Статус выполнения заказа" : "Order Progress Tracking"}
-              </h2>
+        {(events.length > 0 || trackingNumber) && (
+          <section className="rounded-3xl border border-border bg-card p-5 shadow-xs sm:p-8">
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+              <h2 className="text-base font-bold text-foreground">{isRu ? "События заказа" : "Order events"}</h2>
               {trackingNumber && (
-                <div className="flex items-center gap-2 text-xs">
-                  <span className="text-muted-foreground">
-                    {isRu ? "Трек-номер:" : "Tracking:"}
-                  </span>
-                  <span className="font-mono font-semibold text-foreground">
-                    {trackingNumber}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => handleCopyTracking(trackingNumber)}
-                    className="p-1 text-muted-foreground hover:text-foreground transition cursor-pointer"
-                    title={isRu ? "Скопировать" : "Copy"}
-                  >
-                    <Copy className="h-3.5 w-3.5" />
+                <div className="flex min-w-0 items-center gap-2 text-xs">
+                  <span className="break-all font-mono font-semibold text-foreground">{trackingNumber}</span>
+                  <button type="button" onClick={() => void handleCopyTracking(trackingNumber)}
+                    className="shrink-0 rounded p-2 text-muted-foreground hover:text-foreground"
+                    aria-label={isRu ? "Скопировать трек-номер" : "Copy tracking number"}>
+                    <Copy aria-hidden="true" className="size-4" />
                   </button>
-                  {copiedTracking && (
-                    <span className="text-emerald-500 font-semibold text-[10px]">
-                      {isRu ? "Скопировано!" : "Copied!"}
-                    </span>
-                  )}
+                  {copiedTracking && <span role="status">{isRu ? "Скопировано" : "Copied"}</span>}
                 </div>
               )}
             </div>
-
-            {/* Stepper Graphic */}
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-5 relative">
-              {steps.map((st, idx) => {
-                const Icon = st.icon;
-                const isPassed = currentStep >= st.step;
-                const isCurrent = currentStep === st.step;
-
-                return (
-                  <div
-                    key={st.step}
-                    className={`relative flex flex-col p-4 rounded-2xl border transition ${
-                      isCurrent
-                        ? "border-primary bg-primary/5 ring-1 ring-primary shadow-xs"
-                        : isPassed
-                        ? "border-border/80 bg-background/60"
-                        : "border-border/40 bg-muted/20 opacity-60"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between mb-2">
-                      <div
-                        className={`flex h-8 w-8 items-center justify-center rounded-xl text-xs font-bold ${
-                          isPassed
-                            ? "bg-primary text-primary-foreground"
-                            : "bg-muted text-muted-foreground"
-                        }`}
-                      >
-                        <Icon className="h-4 w-4" />
-                      </div>
-                      <span className="text-[11px] font-bold text-muted-foreground">
-                        0{st.step}
-                      </span>
-                    </div>
-
-                    <h3 className="text-sm font-bold text-foreground">
-                      {st.title}
-                    </h3>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      {st.desc}
-                    </p>
-
-                    {st.date && (
-                      <span className="mt-3 text-[10px] text-muted-foreground/90 font-mono">
-                        {new Date(st.date).toLocaleDateString(locale, {
-                          month: "short",
-                          day: "numeric",
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
-                      </span>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+            <ol className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {events.map((event) => (
+                <li key={event.key} className="rounded-xl border border-border p-3">
+                  <h3 className="text-sm font-semibold">{event.title}</h3>
+                  <time dateTime={event.date ?? undefined} className="mt-1 block text-xs text-muted-foreground">
+                    {event.date ? new Date(event.date).toLocaleString(locale, {
+                      dateStyle: "medium", timeStyle: "short",
+                    }) : null}
+                  </time>
+                </li>
+              ))}
+            </ol>
+          </section>
         )}
 
-        {/* 2-Columns Details Layout */}
         <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
           {/* Left Column: Items & Customer Details (8 cols) */}
           <div className="space-y-6 lg:col-span-7 xl:col-span-8">
@@ -386,7 +274,7 @@ export function OrderView({
                           <span>•</span>
                           <span>
                             {item.quantity} x{" "}
-                            {parseFloat(item.unitPrice || "0").toFixed(2)}{" "}
+                            {item.unitPrice}{" "}
                             {item.currencyCode || currencyCode}
                           </span>
                         </div>
@@ -395,7 +283,7 @@ export function OrderView({
 
                     <div className="text-right sm:text-right w-full sm:w-auto">
                       <span className="text-sm font-bold text-foreground">
-                        {parseFloat(item.totalPrice || "0").toFixed(2)}{" "}
+                        {item.totalPrice}{" "}
                         {item.currencyCode || currencyCode}
                       </span>
                     </div>
@@ -445,34 +333,20 @@ export function OrderView({
                 </div>
 
                 <div className="mt-4 space-y-2 text-sm">
-                  <div>
-                    <span className="text-xs text-muted-foreground block">
-                      {isRu ? "Перевозчик" : "Carrier"}
-                    </span>
-                    <span className="font-semibold text-foreground">
-                      {carrier}
-                    </span>
-                  </div>
-
-                  {trackingNumber && (
+                  {carrier && (
                     <div>
-                      <span className="text-xs text-muted-foreground block">
-                        {isRu ? "Трек-номер отправления" : "Tracking Number"}
-                      </span>
-                      <span className="font-mono text-xs font-bold text-primary">
-                        {trackingNumber}
-                      </span>
+                      <span className="text-xs text-muted-foreground block">{isRu ? "Перевозчик" : "Carrier"}</span>
+                      <span className="font-semibold text-foreground">{carrier}</span>
                     </div>
                   )}
-
-                  <div>
-                    <span className="text-xs text-muted-foreground block">
-                      {isRu ? "Ориентировочный срок" : "Estimated Arrival"}
-                    </span>
-                    <span className="text-xs font-medium text-foreground">
-                      {isRu ? "1–3 рабочих дня" : "1–3 business days"}
-                    </span>
-                  </div>
+                  {trackingNumber ? (
+                    <div>
+                      <span className="text-xs text-muted-foreground block">{isRu ? "Трек-номер отправления" : "Tracking number"}</span>
+                      <span className="break-all font-mono text-xs font-bold text-primary">{trackingNumber}</span>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">{isRu ? "Трек-номер не предоставлен." : "No tracking number provided."}</p>
+                  )}
                 </div>
               </div>
             </div>
@@ -483,22 +357,22 @@ export function OrderView({
             {/* Price Breakdown Card */}
             <div className="rounded-3xl border border-border bg-card p-6 shadow-xs">
               <h3 className="text-base font-bold text-foreground pb-4 border-b border-border/80">
-                {isRu ? "Финансовая сводка" : "Payment Summary"}
+                {isRu ? "Суммы заказа" : "Order amounts"}
               </h3>
 
               <div className="mt-4 space-y-2.5 text-xs">
                 <div className="flex justify-between text-muted-foreground">
                   <span>{isRu ? "Товары" : "Subtotal"}</span>
                   <span className="font-medium text-foreground">
-                    {subtotal.toFixed(2)} {currencyCode}
+                    {order.subtotalAmount} {currencyCode}
                   </span>
                 </div>
 
-                {discount > 0 && (
+                {hasPositiveAmount(order.adjustmentTotal) && (
                   <div className="flex justify-between text-destructive">
                     <span>{isRu ? "Скидка" : "Discount"}</span>
                     <span className="font-semibold">
-                      -{discount.toFixed(2)} {currencyCode}
+                      -{order.adjustmentTotal} {currencyCode}
                     </span>
                   </div>
                 )}
@@ -506,82 +380,33 @@ export function OrderView({
                 <div className="flex justify-between text-muted-foreground">
                   <span>{isRu ? "Доставка" : "Shipping"}</span>
                   <span className="font-medium text-foreground">
-                    {shipping === 0
-                      ? isRu
-                        ? "Бесплатно"
-                        : "Free"
-                      : `${shipping.toFixed(2)} ${currencyCode}`}
+                    {order.shippingTotal} {currencyCode}
                   </span>
                 </div>
 
-                {tax > 0 && (
+                {hasPositiveAmount(order.taxTotal) && (
                   <div className="flex justify-between text-muted-foreground">
                     <span>{isRu ? "НДС / Налог" : "Tax"}</span>
                     <span className="font-medium text-foreground">
-                      {tax.toFixed(2)} {currencyCode}
+                      {order.taxTotal} {currencyCode}
                     </span>
                   </div>
                 )}
 
                 <div className="flex justify-between border-t border-border pt-3 text-sm font-extrabold text-foreground">
-                  <span>{isRu ? "Итого оплачено" : "Total Amount"}</span>
+                  <span>{isRu ? "Сумма заказа" : "Total Amount"}</span>
                   <span className="text-lg text-primary">
-                    {total.toFixed(2)} {currencyCode}
+                    {order.totalAmount} {currencyCode}
                   </span>
                 </div>
               </div>
 
-              {/* Payment Method Badge */}
-              <div className="mt-6 rounded-2xl border border-border/80 bg-background/50 p-4">
-                <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
-                  <CreditCard className="h-4 w-4 text-primary" />
+              {paymentMethodLabel && (
+                <div className="mt-6 flex items-center gap-2 rounded-xl border border-border bg-background p-3 text-xs font-semibold">
+                  <CreditCard aria-hidden="true" className="size-4 text-primary" />
                   <span>{paymentMethodLabel}</span>
                 </div>
-                <div className="mt-1 flex items-center justify-between text-[11px] text-muted-foreground">
-                  <span>{isRu ? "Статус оплаты:" : "Payment Status:"}</span>
-                  <span className="font-bold text-emerald-600 dark:text-emerald-400">
-                    {order.paidAt
-                      ? isRu
-                        ? "Оплачено"
-                        : "Paid"
-                      : isRu
-                      ? "Ожидает оплаты"
-                      : "Pending"}
-                  </span>
-                </div>
-              </div>
-
-              {/* Help & Support CTA */}
-              <div className="mt-6 border-t border-border/60 pt-4 text-xs text-muted-foreground">
-                <div className="flex items-center gap-2">
-                  <HelpCircle className="h-4 w-4 text-primary shrink-0" />
-                  <span>
-                    {isRu
-                      ? "Возникли вопросы по заказу? Наша поддержка работает 24/7."
-                      : "Have questions about your order? Support is available 24/7."}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {/* Guarantees Box */}
-            <div className="rounded-3xl border border-border bg-card p-6 shadow-xs space-y-3 text-xs text-muted-foreground">
-              <div className="flex items-center gap-2.5">
-                <ShieldCheck className="h-4 w-4 text-emerald-500 shrink-0" />
-                <span className="text-foreground font-semibold">
-                  {isRu
-                    ? "Гарантия подлинности и качества"
-                    : "Authenticity and Quality Guarantee"}
-                </span>
-              </div>
-              <div className="flex items-center gap-2.5">
-                <Package className="h-4 w-4 text-primary shrink-0" />
-                <span>
-                  {isRu
-                    ? "14 дней на возврат товара"
-                    : "14-day hassle-free return policy"}
-                </span>
-              </div>
+              )}
             </div>
           </div>
         </div>

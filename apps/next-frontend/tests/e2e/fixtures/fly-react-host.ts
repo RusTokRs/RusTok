@@ -20,6 +20,7 @@ export function useSearchParams() {
 // Only external host capabilities are faked; CartProvider and PageBuilderContent are real.
 const router = { push: (href: string) => window.flyHarness.navigation.push(href) };
 export function useRouter() { return router; }
+export function useParams() { return { locale: "ru" }; }
 export function useTranslations() { return (key: string) => key; }
 
 export async function storefrontGraphql(request: { query: string; variables?: unknown }) {

@@ -21,7 +21,7 @@ async function mount(page: Page): Promise<void> {
     body: '<!doctype html><html><body></body></html>',
   }));
   await page.goto('https://landing.test/page');
-  await page.setContent(`<!doctype html><html><body>
+  await page.setContent(`<!doctype html><html><head><meta name="rustok-enabled-modules" content="product,cart,commerce"></head><body>
     <a href="#destination" data-testid="host-link">Host link</a>
     <div id="destination" data-testid="host-destination">Host destination</div>
     <span data-fly-island="cart_count" data-testid="host-count">host</span>
@@ -66,6 +66,8 @@ async function installNext(page: Page): Promise<void> {
     const state = window as unknown as BridgeTestWindow;
     state.bridgeEvents = [];
     const handlers = (name: string) => ({
+      isProductEnabled: () => true,
+      isCartEnabled: () => true,
       openCatalog: () => state.bridgeEvents.push([name, 'openCatalog']),
       openCart: () => state.bridgeEvents.push([name, 'openCart']),
       closeCart: () => state.bridgeEvents.push([name, 'closeCart']),

@@ -46,3 +46,17 @@ switch/browser verification.
 
 - [CRATE_API.md](CRATE_API.md)
 - See the platform documentation map in [`../../../docs/index.md`](../../../../docs/index.md).
+
+`OrderCheckoutReceipt` presents the Order owner's confirmed ID, status and
+total. The order lookup link needs an enabled Order module and an authenticated
+session. Delivery estimates are not displayed without owner data.
+
+Order tracking presents milestones only when Order supplies their timestamps.
+Tracking numbers and carriers come from the owner; unrecorded delivery
+information is not estimated or synthesized. Displayed amounts remain the
+owner's exact decimal strings.
+
+Customer history requests 30 orders per page from the owner. Previous/Next use
+the current page and the owner's `has_next`; selecting a different status
+starts at page one. Only the current Auth scope and matching page/filter
+response may populate the list.

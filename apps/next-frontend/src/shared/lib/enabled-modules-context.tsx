@@ -90,3 +90,8 @@ export function useEnabledModulesContext() {
 
   return context;
 }
+
+/** Optional consumers fail closed outside the storefront module projection. */
+export function useStorefrontModuleEnabled(slug: string): boolean {
+  return React.useContext(EnabledModulesContext)?.enabledModules.includes(slug) ?? false;
+}

@@ -10,30 +10,55 @@
 
 "use client";
 
-import { useMemo, useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import { useTranslations } from "@rustok/next-fluent";
+import { CheckoutReceipt } from "@rustok/order-frontend";
+import { useStorefrontModuleEnabled } from "@/shared/lib/enabled-modules-context";
 import {
   AlertCircle,
   ArrowLeft,
-  CheckCircle2,
   CreditCard,
   HelpCircle,
   Loader2,
   Lock,
   Package,
   ShieldCheck,
-  Truck,
   Wallet,
 } from "lucide-react";
-import { storefrontGraphql } from "@/shared/lib/graphql";
-import { completeStorefrontCheckout } from "../api/cart";
 import type {
-  CartShippingOptionSummary,
+  CartDeliveryGroup,
+  StorefrontShippingSelectionInput,
   CompleteCheckoutResult,
+  CompleteStorefrontCheckoutInput,
   CustomerShippingAddress,
 } from "../api/types";
 import { useCart } from "../context/cart-context";
+
+function hasPositiveAmount(value: string): boolean {
+  return /^\d+(?:\.\d+)?$/.test(value) && /[1-9]/.test(value);
+}
+
+function confirmedOption(group: CartDeliveryGroup) {
+  return group.availableShippingOptions.find(
+    (option) => option.active && option.id === group.selectedShippingOptionId,
+  );
+}
+
+function selectionFor(group: CartDeliveryGroup, optionId: string): StorefrontShippingSelectionInput {
+  return {
+    shippingProfileSlug: group.shippingProfileSlug,
+    sellerId: group.sellerId ?? null,
+    selectedShippingOptionId: optionId,
+  };
+}
+
+function ambiguousPlatformGroup(group: CartDeliveryGroup, groups: CartDeliveryGroup[]): boolean {
+  // The current public input interprets a missing seller as a wildcard.
+  return !group.sellerId && groups.some(
+    (other) => other !== group && other.shippingProfileSlug === group.shippingProfileSlug,
+  );
+}
 
 export interface CheckoutViewProps {
   locale?: string;
@@ -42,15 +67,17 @@ export interface CheckoutViewProps {
 
 export function CheckoutView({
   locale = "ru",
-  tenantSlug = null,
 }: CheckoutViewProps) {
   const isRu = locale.toLowerCase().startsWith("ru");
   const messages = useTranslations("Cart");
-  const { enabled, cart, isLoading, isUpdating, actionError, openCart, clearCart, selectShippingOption } = useCart();
+  const checkoutText = useTranslations("Checkout");
+  const orderEnabled = useStorefrontModuleEnabled("order");
+  const productEnabled = useStorefrontModuleEnabled("product");
+  const paymentEnabled = useStorefrontModuleEnabled("payment");
+  const { enabled, cart, isLoading, isUpdating, actionError, openCart, checkoutIdentity, completeCheckout, selectShippingOption } = useCart();
   const uncertain = !enabled || actionError === "auth" || actionError === "restore" || actionError === "unconfirmed";
 
-  // Form State
-  const [formData, setFormData] = useState<CustomerShippingAddress>({
+  const initialFormData = (): CustomerShippingAddress => ({
     fullName: "",
     email: cart?.email || "",
     phone: "",
@@ -61,61 +88,42 @@ export function CheckoutView({
     paymentMethod: "card",
     notes: "",
   });
+  const [formData, setFormData] = useState(initialFormData);
+  const [formIdentity, setFormIdentity] = useState(checkoutIdentity);
 
-  const [selectedShippingOptionId, setSelectedShippingOptionId] =
-    useState<string>(cart?.selectedShippingOptionId || "");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const submitting = useRef(false);
+  const [unconfirmedInput, setUnconfirmedInput] = useState<CompleteStorefrontCheckoutInput | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [completedOrder, setCompletedOrder] =
     useState<CompleteCheckoutResult | null>(null);
 
-  const isValidUuid = (value: string | null | undefined): value is string =>
-    typeof value === "string" &&
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-      value.trim(),
-    );
+  // A Checkout view can survive an Auth change without unmounting.
+  if (formIdentity !== checkoutIdentity) {
+    setFormIdentity(checkoutIdentity);
+    setFormData(initialFormData());
+    setUnconfirmedInput(null);
+    setCompletedOrder(null);
+    setErrorMessage(null);
+  }
 
-  // Available shipping options from cart delivery groups (never invent fake non-UUID options)
-  const availableShippingOptions: CartShippingOptionSummary[] = useMemo(() => {
-    if (!cart?.deliveryGroups || cart.deliveryGroups.length === 0) {
-      return [];
-    }
-
-    const options: CartShippingOptionSummary[] = [];
-    for (const group of cart.deliveryGroups) {
-      for (const option of group.availableShippingOptions) {
-        if (!options.some((o) => o.id === option.id)) {
-          options.push(option);
-        }
-      }
-    }
-    return options;
-  }, [cart?.deliveryGroups]);
-
-  // Set default shipping option if not selected
-  const activeShippingId =
-    selectedShippingOptionId ||
-    cart?.selectedShippingOptionId ||
-    availableShippingOptions[0]?.id ||
-    "";
-
-  const selectedShippingOption =
-    availableShippingOptions.find((o) => o.id === activeShippingId) ||
-    availableShippingOptions[0] ||
-    null;
-
-  const currencyCode = cart?.currencyCode || (isRu ? "RUB" : "USD");
-
-  const subtotal = parseFloat(cart?.subtotalAmount || "0");
-  const discount = parseFloat(cart?.adjustmentTotal || "0");
-  const taxAmount = parseFloat(cart?.taxTotal || "0");
-  const shippingAmount = selectedShippingOption
-    ? parseFloat(selectedShippingOption.amount || "0")
-    : parseFloat(cart?.shippingTotal || "0");
-  const grandTotal =
-    selectedShippingOption && selectedShippingOption.id !== (cart?.selectedShippingOptionId || "")
-      ? Math.max(0, subtotal - discount + shippingAmount + taxAmount)
-      : parseFloat(cart?.totalAmount || "0");
+  const deliveryGroups = cart?.deliveryGroups;
+  const shippingSelections = deliveryGroups?.flatMap((group) => {
+    const selected = confirmedOption(group);
+    return selected ? [selectionFor(group, selected.id)] : [];
+  });
+  const countryMatches = !cart?.countryCode || formData.countryCode === cart.countryCode;
+  const deliveryReady = countryMatches && deliveryGroups !== undefined &&
+    shippingSelections?.length === deliveryGroups.length &&
+    !deliveryGroups.some((group) => ambiguousPlatformGroup(group, deliveryGroups));
+  const currencyCode = cart?.currencyCode ?? "";
+  const deliveryMessage = !countryMatches ? "Update the cart delivery country before checking out."
+    : deliveryGroups === undefined ? "Delivery options could not be confirmed."
+      : "Choose a confirmed shipping method for each delivery group.";
+  const deliveryMessageRu = !countryMatches ? "Укажите страну доставки в корзине перед оформлением."
+    : deliveryGroups === undefined ? "Не удалось подтвердить варианты доставки."
+      : "Выберите подтверждённый способ доставки для каждой группы.";
+  const deliveryError = isRu ? deliveryMessageRu : deliveryMessage;
 
   const handleInputChange = (
     e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>,
@@ -124,15 +132,27 @@ export function CheckoutView({
     setFormData((prev) => ({ ...prev, [name]: value }));
   };
 
-  const handleShippingOptionChange = async (optionId: string) => {
-    setSelectedShippingOptionId(optionId);
-    if (cart?.id && isValidUuid(optionId)) {
-      await selectShippingOption(optionId);
+  const handleShippingOptionChange = async (index: number, optionId: string) => {
+    const group = deliveryGroups?.[index];
+    if (!deliveryGroups || !group || !countryMatches || ambiguousPlatformGroup(group, deliveryGroups) ||
+        !group.availableShippingOptions.some((option) => option.active && option.id === optionId)) return;
+    const selections = deliveryGroups.flatMap((current, i) => {
+      const id = i === index ? optionId : confirmedOption(current)?.id;
+      return id ? [selectionFor(current, id)] : [];
+    });
+    // The owner replaces the selection set. Keep the other confirmed choices; never
+    // assign a group another group's rate or overwrite an ambiguous seller scope.
+    if (deliveryGroups.some((current) => confirmedOption(current) && ambiguousPlatformGroup(current, deliveryGroups))) return;
+    if (!(await selectShippingOption(undefined, selections))) {
+      setErrorMessage(deliveryError);
+    } else {
+      setErrorMessage(null);
     }
   };
 
   const handleSubmitOrder = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting.current) return;
     // A stale or currently mutating Cart observation is not a checkout authorization.
     if (uncertain || isLoading || isUpdating) {
       setErrorMessage(messages("stateUnknown"));
@@ -144,6 +164,15 @@ export function CheckoutView({
           ? "Корзина пуста. Невозможно оформить заказ."
           : "Cart is empty. Cannot complete checkout.",
       );
+      return;
+    }
+
+    if (unconfirmedInput && unconfirmedInput.cartId !== cart.id) {
+      setErrorMessage(isRu ? "Корзина изменилась. Проверьте статус предыдущего заказа." : "The cart changed. Check the status of your previous order.");
+      return;
+    }
+    if (!deliveryReady && !unconfirmedInput) {
+      setErrorMessage(deliveryError);
       return;
     }
 
@@ -179,6 +208,7 @@ export function CheckoutView({
       return;
     }
 
+    submitting.current = true;
     setIsSubmitting(true);
     setErrorMessage(null);
 
@@ -196,59 +226,24 @@ export function CheckoutView({
           streetAddress: formData.streetAddress.trim(),
           postalCode: formData.postalCode.trim(),
         },
-        shippingMethod: {
-          id: activeShippingId,
-          name: selectedShippingOption?.name,
-          amount: selectedShippingOption?.amount,
-        },
         paymentMethod: formData.paymentMethod,
         notes: formData.notes?.trim() || null,
       });
 
-      // Prepare shipping selections for backend using valid option UUIDs only
-      const resolvedOptionUuid = isValidUuid(activeShippingId)
-        ? activeShippingId
-        : null;
-      const shippingSelections = (cart.deliveryGroups ?? [])
-        .map((group) => {
-          const groupOptionId = isValidUuid(group.selectedShippingOptionId)
-            ? group.selectedShippingOptionId
-            : resolvedOptionUuid;
-          if (!groupOptionId) return null;
-          return {
-            shippingProfileSlug: group.shippingProfileSlug,
-            sellerId: group.sellerId ?? null,
-            selectedShippingOptionId: groupOptionId,
-          };
-        })
-        .filter(
-          (
-            selection,
-          ): selection is {
-            shippingProfileSlug: string;
-            sellerId: string | null;
-            selectedShippingOptionId: string;
-          } => selection !== null,
-        );
+      const input = unconfirmedInput ?? {
+        cartId: cart.id,
+        shippingSelections: shippingSelections?.length ? shippingSelections : undefined,
+        countryCode: formData.countryCode,
+        locale,
+        createFulfillment: true,
+        metadata: checkoutMetadata,
+      };
+      const response = await completeCheckout(input);
 
-      const result = await completeStorefrontCheckout(
-        storefrontGraphql,
-        {
-          cartId: cart.id,
-          shippingOptionId: resolvedOptionUuid,
-          shippingSelections:
-            shippingSelections.length > 0 ? shippingSelections : undefined,
-          countryCode: formData.countryCode,
-          locale,
-          createFulfillment: true,
-          metadata: checkoutMetadata,
-        },
-        tenantSlug,
-      );
-
-      if (result) {
+      if (response.status === "confirmed") {
+        const result = response.result;
+        setUnconfirmedInput(null);
         setCompletedOrder(result);
-        clearCart();
         try {
           if (typeof window !== "undefined") {
             const raw = localStorage.getItem("rustok_customer_recent_orders");
@@ -260,128 +255,53 @@ export function CheckoutView({
         } catch {
           // ignore localStorage error
         }
+      } else if (response.status === "unconfirmed") {
+        setUnconfirmedInput(input);
+        setErrorMessage(isRu
+          ? "Сервер не подтвердил результат. Проверьте заказы или повторите ту же отправку без изменения данных."
+          : "The outcome is unconfirmed. Check your orders or retry this same submission without editing it.");
+      } else if (response.status === "different_request") {
+        setErrorMessage(isRu
+          ? "Для этой корзины уже есть отправка с другими данными. Сначала проверьте статус заказа."
+          : "This cart already has a submission with different details. Check its order status first.");
       } else {
-        setErrorMessage(
-          isRu
-            ? "Не удалось завершить оформление. Пожалуйста, попробуйте снова."
-            : "Failed to complete checkout. Please try again.",
-        );
+        setErrorMessage(messages("stateUnknown"));
       }
-    } catch (err: unknown) {
-      console.error("Checkout error:", err);
-      const message =
-        err instanceof Error ? err.message : String(err);
-      setErrorMessage(
-        message ||
-          (isRu
-            ? "Произошла ошибка при оформлении заказа. Проверьте данные и повторите."
-            : "An error occurred while placing the order. Please verify details and retry."),
-      );
     } finally {
+      submitting.current = false;
       setIsSubmitting(false);
     }
   };
 
-  // 1. Success confirmation screen
+  // A completed Order response confirms creation, not a payment capture or email delivery.
   if (completedOrder) {
-    const order = completedOrder.order;
-    return (
-      <div className="mx-auto max-w-3xl px-4 py-16 sm:px-6">
-        <div className="overflow-hidden rounded-3xl border border-border bg-card p-8 shadow-sm text-center">
-          <div className="mx-auto mb-6 flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-500/10 text-emerald-500">
-            <CheckCircle2 className="h-10 w-10" />
-          </div>
-
-          <span className="inline-flex items-center rounded-full bg-emerald-500/10 px-3 py-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-            {isRu ? "Заказ успешно оформлен" : "Order Placed Successfully"}
-          </span>
-
-          <h1 className="mt-4 text-3xl font-extrabold tracking-tight text-foreground sm:text-4xl">
-            {isRu ? "Спасибо за покупку!" : "Thank You for Your Order!"}
-          </h1>
-
-          <p className="mt-2 text-sm text-muted-foreground">
-            {isRu
-              ? `Мы отправили подтверждение на адрес ${formData.email}. Наш менеджер свяжется с вами для уточнения деталей.`
-              : `A confirmation email has been sent to ${formData.email}. We will update you with delivery progress.`}
-          </p>
-
-          <div className="mt-8 rounded-2xl border border-border/80 bg-background/50 p-6 text-left">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-              {isRu ? "Информация о заказе" : "Order Details"}
-            </h3>
-
-            <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 text-sm">
-              <div>
-                <span className="text-xs text-muted-foreground block">
-                  {isRu ? "Номер заказа" : "Order ID"}
-                </span>
-                <span className="font-mono font-semibold text-foreground">
-                  {order.id}
-                </span>
-              </div>
-
-              <div>
-                <span className="text-xs text-muted-foreground block">
-                  {isRu ? "Статус заказа" : "Status"}
-                </span>
-                <span className="inline-flex items-center rounded-md bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
-                  {order.status}
-                </span>
-              </div>
-
-              <div>
-                <span className="text-xs text-muted-foreground block">
-                  {isRu ? "Получатель" : "Customer"}
-                </span>
-                <span className="font-medium text-foreground">
-                  {formData.fullName} ({formData.phone})
-                </span>
-              </div>
-
-              <div>
-                <span className="text-xs text-muted-foreground block">
-                  {isRu ? "Адрес доставки" : "Shipping Destination"}
-                </span>
-                <span className="font-medium text-foreground">
-                  {formData.city}, {formData.streetAddress}
-                  {formData.postalCode ? `, ${formData.postalCode}` : ""}
-                </span>
-              </div>
-
-              <div className="sm:col-span-2 border-t border-border pt-3 flex justify-between items-center font-bold">
-                <span>{isRu ? "Итого к оплате" : "Total Amount"}</span>
-                <span className="text-base text-primary">
-                  {parseFloat(order.totalAmount || String(grandTotal)).toFixed(2)}{" "}
-                  {order.currencyCode || currencyCode}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-3">
-            <Link
-              href={`/${locale}/orders/${order.id}`}
-              className="w-full sm:w-auto inline-flex h-11 items-center justify-center rounded-xl bg-primary px-6 text-sm font-semibold text-primary-foreground hover:bg-primary/90 transition shadow-xs"
-            >
-              {isRu ? "Отследить заказ" : "Track Order Status"}
-            </Link>
-            <Link
-              href={`/${locale}/products`}
-              className="w-full sm:w-auto inline-flex h-11 items-center justify-center rounded-xl border border-border px-6 text-sm font-semibold text-foreground hover:bg-muted transition"
-            >
-              {isRu ? "Продолжить покупки" : "Continue Shopping"}
-            </Link>
-            <Link
-              href={`/${locale}`}
-              className="w-full sm:w-auto inline-flex h-11 items-center justify-center rounded-xl border border-border px-6 text-sm font-semibold text-foreground hover:bg-muted transition"
-            >
-              {isRu ? "На главную" : "Back to Home"}
-            </Link>
-          </div>
-        </div>
-      </div>
-    );
+    const { order, paymentCollection } = completedOrder;
+    const paymentKey = (() => {
+      switch (paymentCollection?.status) {
+        case "pending": return "receiptPaymentPending";
+        case "authorized": return "receiptPaymentAuthorized";
+        case "captured": return "receiptPaymentCaptured";
+        case "cancelled": return "receiptPaymentCancelled";
+        default: return "receiptPaymentUnknown";
+      }
+    })();
+    const links = [
+      ...(orderEnabled ? [{ href: `/${locale}/orders/${encodeURIComponent(order.id)}`, label: checkoutText("receiptTrack") }] : []),
+      ...(productEnabled ? [{ href: `/${locale}/products`, label: messages("continueShopping") }] : []),
+      { href: `/${locale}`, label: checkoutText("receiptHome") },
+    ];
+    return <CheckoutReceipt
+      order={order}
+      paymentStatus={paymentEnabled ? checkoutText(paymentKey) : undefined}
+      labels={{
+        title: checkoutText("receiptTitle"),
+        orderId: checkoutText("receiptOrderId"),
+        orderStatus: checkoutText("receiptOrderStatus"),
+        total: checkoutText("receiptTotal"),
+        paymentStatus: checkoutText("receiptPaymentStatus"),
+      }}
+      links={links}
+    />;
   }
 
   // 2. A failed restore or unconfirmed mutation is not an empty/checkout-ready cart.
@@ -402,7 +322,7 @@ export function CheckoutView({
   }
 
   // 3. Loading state, including a Cart mutation whose result has not arrived yet.
-  if (isLoading || isUpdating) {
+  if (isLoading || (isUpdating && !isSubmitting)) {
     return (
       <div className="mx-auto max-w-4xl px-4 py-24 text-center">
         <Loader2 className="mx-auto h-8 w-8 animate-spin text-primary" />
@@ -481,7 +401,7 @@ export function CheckoutView({
 
       <form onSubmit={handleSubmitOrder} className="grid grid-cols-1 gap-8 lg:grid-cols-12">
         {/* Left Column: Checkout Inputs (8 cols) */}
-        <div className="space-y-8 lg:col-span-7 xl:col-span-8">
+        <fieldset disabled={isSubmitting || unconfirmedInput !== null} className="space-y-8 lg:col-span-7 xl:col-span-8">
           {/* Section 1: Contact Information */}
           <div className="rounded-3xl border border-border bg-card p-6 sm:p-8 shadow-xs">
             <div className="flex items-center gap-3 border-b border-border/60 pb-4">
@@ -665,59 +585,40 @@ export function CheckoutView({
               </h2>
             </div>
 
-            <div className="mt-6 space-y-3">
-              {availableShippingOptions.length === 0 ? (
-                <p className="rounded-2xl border border-dashed border-border bg-background/60 p-4 text-xs text-muted-foreground">
-                  {isRu
-                    ? "Доступные способы доставки рассчитываются по адресу и региону корзины."
-                    : "Available shipping methods are calculated from the cart region and delivery groups."}
-                </p>
-              ) : (
-                availableShippingOptions.map((option) => {
-                  const isSelected = option.id === activeShippingId;
-                  const optionPrice = parseFloat(option.amount || "0");
-                  return (
-                    <label
-                      key={option.id}
-                      onClick={() => handleShippingOptionChange(option.id)}
-                      className={`flex items-center justify-between p-4 rounded-2xl border transition cursor-pointer ${
-                        isSelected
-                          ? "border-primary bg-primary/5 ring-1 ring-primary"
-                          : "border-border bg-background/60 hover:bg-muted/40"
-                      }`}
-                    >
-                      <div className="flex items-center gap-3">
-                        <input
-                          type="radio"
-                          name="shippingOption"
-                          checked={isSelected}
-                          onChange={() => handleShippingOptionChange(option.id)}
-                          className="h-4 w-4 text-primary focus:ring-primary"
-                        />
-                        <div>
-                          <span className="text-sm font-semibold text-foreground block">
-                            {option.name}
-                          </span>
-                          <span className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5">
-                            <Truck className="h-3 w-3" />
-                            {option.providerId}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="text-right">
-                        <span className="text-sm font-bold text-foreground">
-                          {optionPrice === 0
-                            ? isRu
-                              ? "Бесплатно"
-                              : "Free"
-                            : `${optionPrice.toFixed(2)} ${option.currencyCode || currencyCode}`}
-                        </span>
-                      </div>
-                    </label>
-                  );
-                })
+            <div className="mt-6 space-y-4">
+              {!deliveryReady && <p role="status" className="text-sm text-muted-foreground">{deliveryError}</p>}
+              {deliveryGroups?.length === 0 && (
+                <p className="text-sm text-muted-foreground">{isRu ? "Доставка не требуется." : "No shipping is required."}</p>
               )}
+              {deliveryGroups?.map((group, index) => {
+                const selected = confirmedOption(group);
+                const options = group.availableShippingOptions.filter((option) => option.active);
+                const ambiguous = ambiguousPlatformGroup(group, deliveryGroups ?? []);
+                return (
+                  <fieldset key={JSON.stringify([group.shippingProfileSlug, group.sellerId])}
+                    disabled={!countryMatches || ambiguous || isSubmitting || isUpdating}
+                    className="min-w-0 space-y-2 rounded-xl border border-border p-3 sm:p-4">
+                    <legend className="px-1 text-sm font-semibold">
+                      {isRu ? `Группа доставки ${index + 1}` : `Delivery group ${index + 1}`} · {group.shippingProfileSlug}
+                    </legend>
+                    {(options.length === 0 || ambiguous) && (
+                      <p className="text-sm text-muted-foreground">
+                        {isRu ? "Нет доступного способа доставки для этой группы." : "No shipping option is available for this group."}
+                      </p>
+                    )}
+                    {!ambiguous && options.map((option) => (
+                      <label key={option.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-3 text-sm">
+                        <span className="flex min-w-0 items-center gap-2">
+                          <input type="radio" name={`shippingOption-${index}`} checked={selected?.id === option.id}
+                            onChange={() => void handleShippingOptionChange(index, option.id)} />
+                          <span className="break-words">{option.name}</span>
+                        </span>
+                        <span className="font-semibold tabular-nums">{option.amount} {option.currencyCode}</span>
+                      </label>
+                    ))}
+                  </fieldset>
+                );
+              })}
             </div>
           </div>
 
@@ -804,7 +705,7 @@ export function CheckoutView({
               })}
             </div>
           </div>
-        </div>
+        </fieldset>
 
         {/* Right Column: Order Summary & Placement (4 cols) */}
         <div className="lg:col-span-5 xl:col-span-4">
@@ -823,11 +724,11 @@ export function CheckoutView({
                     </span>
                     <span className="text-muted-foreground block">
                       {item.quantity} x{" "}
-                      {parseFloat(item.unitPrice || "0").toFixed(2)} {currencyCode}
+                      {item.unitPrice} {item.currencyCode}
                     </span>
                   </div>
                   <span className="font-bold text-foreground shrink-0">
-                    {parseFloat(item.totalPrice || "0").toFixed(2)} {currencyCode}
+                    {item.totalPrice} {item.currencyCode}
                   </span>
                 </div>
               ))}
@@ -838,15 +739,15 @@ export function CheckoutView({
               <div className="flex justify-between text-muted-foreground">
                 <span>{isRu ? "Товары" : "Subtotal"}</span>
                 <span className="font-medium text-foreground">
-                  {subtotal.toFixed(2)} {currencyCode}
+                  {cart.subtotalAmount} {currencyCode}
                 </span>
               </div>
 
-              {discount > 0 && (
+              {hasPositiveAmount(cart.adjustmentTotal) && (
                 <div className="flex justify-between text-destructive">
                   <span>{isRu ? "Скидка" : "Discount"}</span>
                   <span className="font-semibold">
-                    -{discount.toFixed(2)} {currencyCode}
+                    -{cart.adjustmentTotal} {currencyCode}
                   </span>
                 </div>
               )}
@@ -854,19 +755,15 @@ export function CheckoutView({
               <div className="flex justify-between text-muted-foreground">
                 <span>{isRu ? "Доставка" : "Shipping"}</span>
                 <span className="font-medium text-foreground">
-                  {shippingAmount === 0
-                    ? isRu
-                      ? "Бесплатно"
-                      : "Free"
-                    : `${shippingAmount.toFixed(2)} ${currencyCode}`}
+                  {deliveryReady ? `${cart.shippingTotal} ${currencyCode}` : "—"}
                 </span>
               </div>
 
-              {taxAmount > 0 && (
+              {deliveryReady && hasPositiveAmount(cart.taxTotal) && (
                 <div className="flex justify-between text-muted-foreground">
                   <span>{isRu ? "Налоги" : "Taxes"}</span>
                   <span className="font-medium text-foreground">
-                    {taxAmount.toFixed(2)} {currencyCode}
+                    {cart.taxTotal} {currencyCode}
                   </span>
                 </div>
               )}
@@ -874,7 +771,7 @@ export function CheckoutView({
               <div className="flex justify-between border-t border-border pt-3 text-sm font-extrabold text-foreground">
                 <span>{isRu ? "Итого к оплате" : "Total Amount"}</span>
                 <span className="text-lg text-primary">
-                  {grandTotal.toFixed(2)} {currencyCode}
+                  {deliveryReady ? `${cart.totalAmount} ${currencyCode}` : "—"}
                 </span>
               </div>
             </div>
@@ -883,7 +780,7 @@ export function CheckoutView({
             <div className="mt-6 pt-2">
               <button
                 type="submit"
-                disabled={isSubmitting}
+                disabled={isSubmitting || (!deliveryReady && !unconfirmedInput)}
                 className="w-full inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-primary text-sm font-bold text-primary-foreground hover:bg-primary/95 transition shadow-sm disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
               >
                 {isSubmitting ? (
@@ -893,9 +790,11 @@ export function CheckoutView({
                   </>
                 ) : (
                   <span>
-                    {isRu
-                      ? `Подтвердить заказ (${grandTotal.toFixed(2)} ${currencyCode})`
-                      : `Place Order (${grandTotal.toFixed(2)} ${currencyCode})`}
+                    {unconfirmedInput
+                      ? (isRu ? "Повторить ту же отправку" : "Retry the same submission")
+                      : deliveryReady
+                      ? (isRu ? `Подтвердить заказ (${cart.totalAmount} ${currencyCode})` : `Place Order (${cart.totalAmount} ${currencyCode})`)
+                      : (isRu ? "Подтвердить заказ" : "Place Order")}
                   </span>
                 )}
               </button>

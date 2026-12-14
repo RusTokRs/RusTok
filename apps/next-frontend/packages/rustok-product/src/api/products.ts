@@ -40,9 +40,17 @@ export function storefrontProductPath(locale: string, handle: string): string {
   return `/${encodeURIComponent(locale)}/products/${encodeURIComponent(handle)}`;
 }
 
-export function storefrontProductHref(locale: string, handle: string, id: string): string {
+export function storefrontProductHref(
+  locale: string,
+  handle: string,
+  id: string,
+  currencyCode?: string,
+): string {
   const productId = parsePricingUuid(id);
-  return `${storefrontProductPath(locale, handle.trim() || productId)}?product_id=${productId}`;
+  const query = new URLSearchParams({ product_id: productId });
+  const currency = currencyCode?.trim().toUpperCase();
+  if (currency && /^[A-Z]{3}$/.test(currency)) query.set("currency", currency);
+  return `${storefrontProductPath(locale, handle.trim() || productId)}?${query}`;
 }
 
 const STOREFRONT_PRODUCTS_QUERY = `

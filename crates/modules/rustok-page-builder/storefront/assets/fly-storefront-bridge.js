@@ -5,16 +5,87 @@
   var state = window[STATE_KEY] || { installed: false, count: null };
   window[STATE_KEY] = state;
 
+  var purchaseActions = new Set(["add_to_cart", "cart:add", "buy_now"]);
+  var cartActions = new Set(["cart:open", "open_cart", "cart:close", "close_cart", "cart:toggle", "toggle_cart"]);
+  var cartTriggerSelector = "[data-fly-island='cart_trigger']";
+  var controlSelector = "[data-fly-action], " + cartTriggerSelector +
+    ", [data-fly-island='cart_count'], [data-fly-host-product-disabled], [data-fly-host-cart-disabled]";
+
+  function requiresProduct(name) {
+    return name === "catalog:open" || purchaseActions.has(name);
+  }
+
+  function requiresCart(name) {
+    return purchaseActions.has(name) || cartActions.has(name);
+  }
+
+  function enabledModules() {
+    // This is the existing host projection, not an author-supplied payload or module list.
+    var nodes = document.querySelectorAll("meta[name='rustok-enabled-modules']");
+    if (nodes.length !== 1 || nodes[0].parentElement !== document.head) return new Set();
+    var content = nodes[0].getAttribute("content");
+    if (!content || content.length > 16384) return new Set();
+    var parts = content.split(",");
+    var seen = new Set();
+    for (var i = 0; i < parts.length; i++) {
+      var slug = parts[i];
+      if (!/^[a-z0-9](?:[a-z0-9_]{0,46}[a-z0-9])?$/.test(slug) || seen.has(slug)) return new Set();
+      seen.add(slug);
+    }
+    return seen;
+  }
+
+  function cartAvailable(modules) {
+    // The Leptos host's Cart UI is composed only when both owners are enabled.
+    return modules.has("cart") && modules.has("commerce");
+  }
+
+  function syncCommerceActions() {
+    var modules = enabledModules();
+    var productEnabled = modules.has("product");
+    var cartEnabled = cartAvailable(modules);
+    var roots = document.querySelectorAll("[data-fly-page-body]");
+    for (var i = 0; i < roots.length; i++) {
+      var controls = roots[i].querySelectorAll(controlSelector);
+      for (var j = 0; j < controls.length; j++) {
+        var control = controls[j];
+        if (landingRoot(control) !== roots[i]) continue;
+        var raw = control.getAttribute("data-fly-action");
+        var action = null;
+        if (raw && (!productEnabled || !cartEnabled)) {
+          try { action = JSON.parse(raw); } catch { /* Invalid actions have no host behavior. */ }
+        }
+        var name = action?.kind === "emit_event" ? action.event || "" : "";
+        var island = control.getAttribute("data-fly-island");
+        control.toggleAttribute("data-fly-host-product-disabled", !productEnabled && requiresProduct(name));
+        // An authored action takes precedence over the legacy cart_trigger click adapter.
+        control.toggleAttribute("data-fly-host-cart-disabled", !cartEnabled && (
+          requiresCart(name) || island === "cart_count" || (island === "cart_trigger" && !raw)
+        ));
+      }
+      var errors = roots[i].parentElement?.querySelectorAll(":scope > [data-fly-bridge-error]");
+      for (var k = 0; errors && k < errors.length; k++) {
+        var code = errors[k].getAttribute("data-fly-bridge-error");
+        if ((!cartEnabled && (code === "cart_unavailable" || code === "buyer_handoff_invalid")) ||
+            (!productEnabled && (code === "buyer_handoff_invalid" || code === "catalog_handoff_invalid"))) {
+          errors[k].hidden = true;
+        }
+      }
+    }
+  }
+
   // With no Cart owner connected, an authored "0" is not evidence of an empty cart.
   // Re-run on each included script so multiple independently rendered landings synchronize.
   function syncCounters() {
     var counters = document.querySelectorAll("[data-fly-page-body] [data-fly-island='cart_count']");
+    if (!cartAvailable(enabledModules())) state.count = null;
     for (var i = 0; i < counters.length; i++) {
       counters[i].textContent = state.count === null ? "—" : String(state.count);
       counters[i].setAttribute("data-fly-cart-count-status", state.count === null ? "unknown" : "confirmed");
     }
   }
   syncCounters();
+  syncCommerceActions();
   if (state.installed) return;
   state.installed = true;
 
@@ -22,18 +93,33 @@
   // counters in sync with the owner's last observation without reinstalling event listeners.
   var counterSelector = "[data-fly-island='cart_count']";
   var observer = new MutationObserver(function (records) {
+    var countersChanged = false;
+    var actionsChanged = false;
     for (var i = 0; i < records.length; i++) {
+      if (records[i].type === "attributes") {
+        actionsChanged = true;
+        if (records[i].attributeName === "data-fly-island") countersChanged = true;
+      }
       var added = records[i].addedNodes;
       for (var j = 0; j < added.length; j++) {
         var node = added[j];
-        if (node.nodeType === 1 && (node.matches(counterSelector) || node.querySelector(counterSelector))) {
-          syncCounters();
-          return;
-        }
+        if (node.nodeType !== 1) continue;
+        if (node.matches(counterSelector) || node.querySelector(counterSelector)) countersChanged = true;
+        if (node.matches(controlSelector) || node.querySelector(controlSelector)) actionsChanged = true;
       }
     }
+    if (countersChanged) syncCounters();
+    if (actionsChanged) syncCommerceActions();
   });
-  observer.observe(document.documentElement, { childList: true, subtree: true });
+  observer.observe(document.documentElement, {
+    childList: true, subtree: true, attributes: true, attributeFilter: ["data-fly-action", "data-fly-island"]
+  });
+  window.addEventListener("rustok:storefront:enabled-modules", function () {
+    syncCommerceActions();
+    // Dropping the capability invalidates a count even before the Cart owner responds.
+    if (!cartAvailable(enabledModules())) forgetCount();
+  });
+  window.addEventListener("pageshow", syncCommerceActions);
 
   function landingRoot(element) {
     return element && typeof element.closest === "function"
@@ -87,13 +173,39 @@
 
   // Keep this handoff in lockstep with the Next storefront. An authored landing has no
   // owner-confirmed price; the Product buyer validates/quotes and asks for confirmation.
+  function isNonNilUuid(value) {
+    return typeof value === "string" &&
+      /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value) &&
+      !/^0{8}(?:-0{4}){3}-0{12}$/.test(value);
+  }
+
+  // Only the host may choose a route. Mirror the Next bridge's public filter allowlist.
+  function catalogActionQuery(payload) {
+    if (payload == null) return new URLSearchParams();
+    if (typeof payload !== "object" || Array.isArray(payload)) return null;
+    var query = new URLSearchParams();
+    if (Object.hasOwn(payload, "categoryId")) {
+      if (!isNonNilUuid(payload.categoryId)) return null;
+      query.set("category_id", payload.categoryId.toLowerCase());
+    }
+    if (Object.hasOwn(payload, "search")) {
+      if (typeof payload.search !== "string") return null;
+      var search = payload.search.trim();
+      if (!search || search.length > 1022 || new TextEncoder().encode(search).length > 1022) return null;
+      for (var character of search) {
+        var code = character.charCodeAt(0);
+        if (code < 32 || (code >= 127 && code <= 159)) return null;
+      }
+      query.set("search", search);
+    }
+    return query;
+  }
+
   function buyerHandoffHref(data) {
     var href = data.buyerHref;
     var variant = data.variantId;
     if (typeof href !== "string" || !href.startsWith("/") || !safeNavigationHref(href) ||
-        typeof variant !== "string" ||
-        !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(variant) ||
-        /^0{8}(?:-0{4}){3}-0{12}$/.test(variant)) return null;
+        !isNonNilUuid(variant)) return null;
     var rawQuantity = data.quantity === undefined ? 1 : data.quantity;
     if ((typeof rawQuantity !== "number" &&
          (typeof rawQuantity !== "string" || !/^[0-9]{1,10}$/.test(rawQuantity))) ||
@@ -159,9 +271,12 @@
     // Named provider actions belong to their provider, not a similarly named host event.
     if (detail.kind !== "emit_event") return;
     var name = detail.event || "";
+    var modules = enabledModules();
+    if ((requiresProduct(name) && !modules.has("product")) ||
+        (requiresCart(name) && !cartAvailable(modules))) return;
     var data = detail.payload || {};
 
-    if (name === "add_to_cart" || name === "cart:add" || name === "buy_now") {
+    if (purchaseActions.has(name)) {
       var buyerHref = buyerHandoffHref(data);
       if (!buyerHref) {
         reportError(root, "buyer_handoff_invalid");
@@ -174,10 +289,14 @@
       // or a matching marker within the landing's HTML.
       var marker = root.parentElement?.querySelector(":scope > [data-fly-host-catalog-href]");
       var catalogHref = marker?.getAttribute("data-fly-host-catalog-href");
-      if (catalogHref) {
-        reportError(root, null);
-        window.location.assign(catalogHref);
+      if (!catalogHref) return;
+      var query = catalogActionQuery(detail.payload);
+      if (!query) {
+        reportError(root, "catalog_handoff_invalid");
+        return;
       }
+      reportError(root, null);
+      window.location.assign(query.size ? catalogHref + "?" + query.toString() : catalogHref);
     } else if (name === "cart:open" || name === "open_cart") {
       cartAction(root, "open");
     } else if (name === "cart:close" || name === "close_cart") {
@@ -196,7 +315,7 @@
     var root = landingRoot(target);
     if (!root || event.defaultPrevented || event.button !== 0 || event.metaKey ||
         event.ctrlKey || event.shiftKey || event.altKey) return;
-    var trigger = target.closest("[data-fly-island='cart_trigger']");
+    var trigger = target.closest(cartTriggerSelector);
     // The canonical action runtime handles a co-located Fly action; do not toggle twice.
     var action = target.closest("[data-fly-action]");
     if (action && root.contains(action)) {
@@ -210,7 +329,7 @@
     }
     if (trigger && root.contains(trigger)) {
       event.preventDefault();
-      cartAction(root, "toggle");
+      if (cartAvailable(enabledModules())) cartAction(root, "toggle");
       return;
     }
     var anchor = target.closest("a");
@@ -245,7 +364,9 @@
   }
   function requestCurrentCount() {
     forgetCount();
-    window.dispatchEvent(new CustomEvent("rustok:cart:request-count"));
+    if (cartAvailable(enabledModules())) {
+      window.dispatchEvent(new CustomEvent("rustok:cart:request-count"));
+    }
   }
   window.addEventListener("rustok:auth:scope-change", forgetCount);
   window.addEventListener("rustok:storefront:tenant-changed", forgetCount);
