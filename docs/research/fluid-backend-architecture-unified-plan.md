@@ -335,7 +335,7 @@ As of 2026-06-29 `order` is promoted to `boundary_ready`: `crates/modules/rustok
 As of 2026-06-18 `product` added to the ecommerce provider track as a catalog read provider: `ProductCatalogReadPort`/`product.catalog_read`, registry `crates/modules/rustok-product/contracts/product-fba-registry.json` and static evidence `crates/modules/rustok-product/contracts/evidence/product-contract-test-static-matrix.json` are included in `npm run verify:ecommerce:fba` together with product dependency in the commerce consumer registry.
 
 
-As of 2026-06-18 `customer` added to the ecommerce provider track as a customer read-projection provider: `CustomerReadPort`/`customer.read_projection.v1`, registry `crates/modules/rustok-customer/contracts/customer-fba-registry.json` and static evidence `crates/modules/rustok-customer/contracts/evidence/customer-contract-test-static-matrix.json` are included in `npm run verify:ecommerce:fba` together with customer dependency in the commerce consumer registry.
+As of 2026-06-18 `customer` added to the ecommerce provider track as a customer read-projection provider: `CustomerReadPort`/`customer.read_projection`, registry `crates/modules/rustok-customer/contracts/customer-fba-registry.json` and static evidence `crates/modules/rustok-customer/contracts/evidence/customer-contract-test-static-matrix.json` are included in `npm run verify:ecommerce:fba` together with customer dependency in the commerce consumer registry.
 
 
 `cart` is an ecommerce provider through `CartCheckoutPort`/`cart.checkout.v2`, covering checkout snapshots and lifecycle writes. Its registry and static evidence are included in `npm run verify:ecommerce:fba` together with the cart dependency in the commerce consumer registry.

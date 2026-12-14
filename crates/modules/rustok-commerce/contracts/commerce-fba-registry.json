@@ -145,7 +145,7 @@
     },
     {
       "module": "customer",
-      "contract_id": "customer.read_projection.v1",
+      "contract_id": "customer.read_projection",
       "registry": "crates/modules/rustok-customer/contracts/customer-fba-registry.json",
       "ports": [
         "CustomerReadPort"

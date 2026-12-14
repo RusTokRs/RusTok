@@ -3,7 +3,7 @@
   "module": "customer",
   "role": "provider",
   "status": "boundary_ready",
-  "contract_version": "customer.read_projection.v1",
+  "contract_id": "customer.read_projection",
   "ports": [
     {
       "name": "CustomerReadPort",

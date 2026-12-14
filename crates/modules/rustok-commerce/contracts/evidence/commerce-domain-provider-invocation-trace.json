@@ -110,7 +110,7 @@
       "consumer_module": "commerce",
       "provider_registry": "crates/modules/rustok-customer/contracts/customer-fba-registry.json",
       "runtime_contract_smoke": "crates/modules/rustok-customer/contracts/evidence/customer-runtime-contract-smoke.json",
-      "contract_id": "customer.read_projection.v1",
+      "contract_id": "customer.read_projection",
       "ports": ["CustomerReadPort"],
       "operations": [
         "read_customer_projection",
