@@ -24,13 +24,20 @@ import {
 import { storefrontGraphql } from "@/shared/lib/graphql";
 import {
   addStorefrontCartLineItem,
+  completeStorefrontCheckout,
   createStorefrontCart,
   fetchStorefrontCart,
   removeStorefrontCartLineItem,
   updateStorefrontCartLineItemQuantity,
   updateStorefrontCartShipping,
 } from "../api/cart";
-import type { Cart, CartPricingExpectation, StorefrontShippingSelectionInput } from "../api/types";
+import type {
+  Cart,
+  CartPricingExpectation,
+  CompleteCheckoutResult,
+  CompleteStorefrontCheckoutInput,
+  StorefrontShippingSelectionInput,
+} from "../api/types";
 import {
   UNSCOPED_CART_STORAGE_KEY,
   cartMatchesPricingExpectation,
@@ -47,6 +54,10 @@ export type CartActionError =
   | "context"
   | "invalid"
   | "unconfirmed";
+export type CheckoutAttemptResult =
+  | { status: "confirmed"; result: CompleteCheckoutResult }
+  | { status: "blocked" | "different_request" | "unconfirmed" };
+
 export interface CartContextValue {
   /** Whether the host enabled the Cart module for this tenant. */
   enabled: boolean;
@@ -75,6 +86,8 @@ export interface CartContextValue {
     shippingOptionId: string | undefined,
     shippingSelections?: StorefrontShippingSelectionInput[],
   ) => Promise<boolean>;
+  checkoutIdentity: object;
+  completeCheckout: (input: CompleteStorefrontCheckoutInput) => Promise<CheckoutAttemptResult>;
   clearCart: () => void;
 }
 
@@ -177,6 +190,7 @@ export function CartProvider({
     () => ({ tenant: tenantSlug, token: authToken, locale, enabled, authReady, authRefused }),
     [tenantSlug, authToken, locale, enabled, authReady, authRefused],
   );
+  const checkoutIdentity = useMemo(() => ({ enabled: scope.enabled }), [scope]);
   const [session, setSession] = useState<Session>({
     scope,
     cart: null,
@@ -647,6 +661,79 @@ export function CartProvider({
       ),
     [mutate, scope],
   );
+  const completeCheckout = useCallback(
+    async (input: CompleteStorefrontCheckoutInput): Promise<CheckoutAttemptResult> => {
+      const storageKey = current?.storageKey;
+      if (!storageKey || !scopeCurrent() || !cart || cart.id !== input.cartId ||
+          cart.status !== "active" || !cart.lineItems.length || inFlight.current ||
+          blockedScope.current === scope || isLoading) return { status: "blocked" };
+
+      // Reserve synchronously so a second click (or another Cart provider in this tab)
+      // cannot transmit while the request fingerprint is being computed.
+      const release = beginMutation(storageKey);
+      if (!release) return { status: "blocked" };
+      const op = { scope };
+      inFlight.current = op;
+      setOperation(op);
+      let transmitted = false;
+      try {
+        if (window.localStorage.getItem(cartMutationMarkerKey(storageKey)) !== null)
+          return { status: "blocked" };
+        const fingerprintBytes = await globalThis.crypto.subtle.digest(
+          "SHA-256", new TextEncoder().encode(JSON.stringify(input)),
+        );
+        if (!scopeCurrent() || window.localStorage.getItem(storageKey) !== cart.id ||
+            window.localStorage.getItem(cartMutationMarkerKey(storageKey)) !== null)
+          return { status: "blocked" };
+        const fingerprint = Array.from(new Uint8Array(fingerprintBytes), (byte) =>
+          byte.toString(16).padStart(2, "0")).join("");
+        const attemptKey = `${storageKey}:checkout-attempt:${cart.id}`;
+        const previous = window.sessionStorage.getItem(attemptKey);
+        let idempotencyKey: string;
+        if (previous === null) {
+          idempotencyKey = globalThis.crypto.randomUUID();
+          // Persist only a random key and request digest, never contact data or a bearer.
+          window.sessionStorage.setItem(attemptKey, `${idempotencyKey}:${fingerprint}`);
+        } else {
+          const [key, previousFingerprint, ...extra] = previous.split(":");
+          if (extra.length || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(key) || previousFingerprint !== fingerprint)
+            return { status: "different_request" };
+          idempotencyKey = key;
+        }
+
+        transmitted = true;
+        const result = await completeStorefrontCheckout(
+          storefrontGraphql, input, idempotencyKey, scope.tenant, scope.token,
+        );
+        if (!scopeCurrent()) return { status: "blocked" };
+        if (!result?.order.id || result.cart?.id !== cart.id) return { status: "unconfirmed" };
+
+        // Leave a different reference alone. This is a local check, not a cross-tab lock.
+        try {
+          if (window.localStorage.getItem(storageKey) === cart.id) {
+            window.localStorage.setItem(storageKey, "");
+          }
+        } catch {
+          // A local cleanup failure cannot turn a confirmed Order response into failure.
+        }
+        setSession((previousSession) => previousSession.scope === scope &&
+          previousSession.cart?.id === cart.id
+          ? { ...previousSession, cart: null, storedId: null, loading: false }
+          : previousSession);
+        return { status: "confirmed", result };
+      } catch {
+        return { status: transmitted && scopeCurrent() ? "unconfirmed" : "blocked" };
+      } finally {
+        release();
+        if (inFlight.current === op) {
+          inFlight.current = null;
+          setOperation(null);
+        }
+      }
+    },
+    [cart, current, isLoading, scope, scopeCurrent],
+  );
+
   const clearCart = useCallback(() => {
     if (!enabled || !scopeCurrent() || inFlight.current || !current?.storageKey) return;
     try {
@@ -683,6 +770,8 @@ export function CartProvider({
       removeItem,
       refreshCart,
       selectShippingOption,
+      checkoutIdentity,
+      completeCheckout,
       clearCart,
     }),
     [
@@ -702,6 +791,8 @@ export function CartProvider({
       removeItem,
       refreshCart,
       selectShippingOption,
+      checkoutIdentity,
+      completeCheckout,
       clearCart,
     ],
   );

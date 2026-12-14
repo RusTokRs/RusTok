@@ -59,11 +59,9 @@ The real host supplies these values from its shared auth and enabled-module cont
   Inspection is only a snapshot and cannot prove that a lost request has finished; an explicit local
   reset does not undo or cancel it. A failed create without a confirmed reference cannot be
   inspected. The owner reference is preserved on failed reads.
-- Checkout generates a new idempotency key per call (including retry) and lacks a
-  durable recovery/scope-fencing protocol for uncertain completion. Unlike other Cart operations,
-  `CheckoutView` does not pass the provider's bearer token to the completion transport; signed-in completion
-  needs an explicit owner/host authorization contract and live verification. These are pre-existing
-  checkout gaps, not resolved by the Cart observation guard; do not treat the current UI as
-  production-ready.
-- The targeted React browser harness fakes router, translations and GraphQL. Real host navigation,
-  authorization, checkout, and cross-client/deployment evidence remain outstanding.
+- Checkout submits with the current Cart scope and bearer. For the same tab and
+  Cart reference it stores only an attempt key and request digest, not the form
+  contents. After an unconfirmed reply, an unchanged explicit retry uses that
+  key; a changed request is refused. This is not a cross-tab lock, a cancellation,
+  or a durable client recovery flow if the tab or Cart reference is gone. Order
+  status and live authorization still require owner verification.

@@ -21,6 +21,7 @@ use crate::{core, transport};
 pub fn CommerceView() -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let selected_locale = route_context.locale.clone();
+    let selected_locale_for_checkout = selected_locale.clone();
     let route_state = core::build_storefront_route_state(read_route_query_value(
         &route_context,
         core::SELECTED_CART_QUERY_KEY,
@@ -37,6 +38,9 @@ pub fn CommerceView() -> impl IntoView {
     let (action_busy, set_action_busy) = signal(false);
     let (action_error, set_action_error) = signal(Option::<String>::None);
     let (completion, set_completion) = signal(Option::<StorefrontCheckoutCompletion>::None);
+    // The Order button can remount when Commerce refreshes its read-side workspace.
+    // Keep the submitted Order request, including its key, at the route owner.
+    let checkout_attempt = StoredValue::new(Option::<CompleteCheckoutRequest>::None);
 
     let resource = Resource::new_blocking(
         move || {
@@ -57,6 +61,9 @@ pub fn CommerceView() -> impl IntoView {
     let on_create_payment_collection = {
         let action_error_label = action_error_label.clone();
         Callback::new(move |request: PaymentCollectionCreateRequest| {
+            if action_busy.get_untracked() {
+                return;
+            }
             let action_error_label = action_error_label.clone();
             set_action_busy.set(true);
             set_action_error.set(None);
@@ -81,6 +88,9 @@ pub fn CommerceView() -> impl IntoView {
                 crate::model::StorefrontCheckoutCart,
                 FulfillmentSelectShippingOptionRequest,
             )| {
+                if action_busy.get_untracked() {
+                    return;
+                }
                 let action_error_label = action_error_label.clone();
                 set_action_busy.set(true);
                 set_action_error.set(None);
@@ -109,22 +119,33 @@ pub fn CommerceView() -> impl IntoView {
     };
 
     let on_complete_checkout = {
-        let action_error_label = action_error_label.clone();
+        let unconfirmed = t(
+            selected_locale_for_checkout.as_deref(),
+            "commerce-checkout-unconfirmed",
+            "The order result is unconfirmed. Check your orders or retry this same checkout.",
+        );
         Callback::new(move |request: CompleteCheckoutRequest| {
-            let action_error_label = action_error_label.clone();
+            if action_busy.get_untracked() || completion.get_untracked().is_some() {
+                return;
+            }
+            let request = match checkout_attempt.get_value() {
+                Some(previous) if previous.cart_id == request.cart_id => previous,
+                Some(_) => return,
+                None => {
+                    checkout_attempt.set_value(Some(request.clone()));
+                    request
+                }
+            };
+            let unconfirmed = unconfirmed.clone();
             set_action_busy.set(true);
             set_action_error.set(None);
-            set_completion.set(None);
             spawn_local(async move {
                 match transport::complete_storefront_checkout(request).await {
                     Ok(result) => {
                         set_completion.set(Some(result));
                         set_refresh_nonce.update(|value| *value += 1);
                     }
-                    Err(err) => set_action_error.set(Some(core::error_with_context(
-                        action_error_label.as_str(),
-                        &err.to_string(),
-                    ))),
+                    Err(_) => set_action_error.set(Some(unconfirmed)),
                 }
                 set_action_busy.set(false);
             });

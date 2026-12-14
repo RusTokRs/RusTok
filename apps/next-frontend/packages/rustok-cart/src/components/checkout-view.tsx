@@ -10,7 +10,7 @@
 
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import { useTranslations } from "@rustok/next-fluent";
 import {
@@ -25,12 +25,11 @@ import {
   ShieldCheck,
   Wallet,
 } from "lucide-react";
-import { storefrontGraphql } from "@/shared/lib/graphql";
-import { completeStorefrontCheckout } from "../api/cart";
 import type {
   CartDeliveryGroup,
   StorefrontShippingSelectionInput,
   CompleteCheckoutResult,
+  CompleteStorefrontCheckoutInput,
   CustomerShippingAddress,
 } from "../api/types";
 import { useCart } from "../context/cart-context";
@@ -67,15 +66,13 @@ export interface CheckoutViewProps {
 
 export function CheckoutView({
   locale = "ru",
-  tenantSlug = null,
 }: CheckoutViewProps) {
   const isRu = locale.toLowerCase().startsWith("ru");
   const messages = useTranslations("Cart");
-  const { enabled, cart, isLoading, isUpdating, actionError, openCart, clearCart, selectShippingOption } = useCart();
+  const { enabled, cart, isLoading, isUpdating, actionError, openCart, checkoutIdentity, completeCheckout, selectShippingOption } = useCart();
   const uncertain = !enabled || actionError === "auth" || actionError === "restore" || actionError === "unconfirmed";
 
-  // Form State
-  const [formData, setFormData] = useState<CustomerShippingAddress>({
+  const initialFormData = (): CustomerShippingAddress => ({
     fullName: "",
     email: cart?.email || "",
     phone: "",
@@ -86,11 +83,24 @@ export function CheckoutView({
     paymentMethod: "card",
     notes: "",
   });
+  const [formData, setFormData] = useState(initialFormData);
+  const [formIdentity, setFormIdentity] = useState(checkoutIdentity);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const submitting = useRef(false);
+  const [unconfirmedInput, setUnconfirmedInput] = useState<CompleteStorefrontCheckoutInput | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [completedOrder, setCompletedOrder] =
     useState<CompleteCheckoutResult | null>(null);
+
+  // A Checkout view can survive an Auth change without unmounting.
+  if (formIdentity !== checkoutIdentity) {
+    setFormIdentity(checkoutIdentity);
+    setFormData(initialFormData());
+    setUnconfirmedInput(null);
+    setCompletedOrder(null);
+    setErrorMessage(null);
+  }
 
   const deliveryGroups = cart?.deliveryGroups;
   const shippingSelections = deliveryGroups?.flatMap((group) => {
@@ -137,7 +147,7 @@ export function CheckoutView({
 
   const handleSubmitOrder = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isSubmitting) return;
+    if (submitting.current) return;
     // A stale or currently mutating Cart observation is not a checkout authorization.
     if (uncertain || isLoading || isUpdating) {
       setErrorMessage(messages("stateUnknown"));
@@ -152,7 +162,11 @@ export function CheckoutView({
       return;
     }
 
-    if (!deliveryReady) {
+    if (unconfirmedInput && unconfirmedInput.cartId !== cart.id) {
+      setErrorMessage(isRu ? "Корзина изменилась. Проверьте статус предыдущего заказа." : "The cart changed. Check the status of your previous order.");
+      return;
+    }
+    if (!deliveryReady && !unconfirmedInput) {
       setErrorMessage(deliveryError);
       return;
     }
@@ -189,6 +203,7 @@ export function CheckoutView({
       return;
     }
 
+    submitting.current = true;
     setIsSubmitting(true);
     setErrorMessage(null);
 
@@ -210,22 +225,20 @@ export function CheckoutView({
         notes: formData.notes?.trim() || null,
       });
 
-      const result = await completeStorefrontCheckout(
-        storefrontGraphql,
-        {
-          cartId: cart.id,
-          shippingSelections: shippingSelections?.length ? shippingSelections : undefined,
-          countryCode: formData.countryCode,
-          locale,
-          createFulfillment: true,
-          metadata: checkoutMetadata,
-        },
-        tenantSlug,
-      );
+      const input = unconfirmedInput ?? {
+        cartId: cart.id,
+        shippingSelections: shippingSelections?.length ? shippingSelections : undefined,
+        countryCode: formData.countryCode,
+        locale,
+        createFulfillment: true,
+        metadata: checkoutMetadata,
+      };
+      const response = await completeCheckout(input);
 
-      if (result) {
+      if (response.status === "confirmed") {
+        const result = response.result;
+        setUnconfirmedInput(null);
         setCompletedOrder(result);
-        clearCart();
         try {
           if (typeof window !== "undefined") {
             const raw = localStorage.getItem("rustok_customer_recent_orders");
@@ -237,24 +250,20 @@ export function CheckoutView({
         } catch {
           // ignore localStorage error
         }
+      } else if (response.status === "unconfirmed") {
+        setUnconfirmedInput(input);
+        setErrorMessage(isRu
+          ? "Сервер не подтвердил результат. Проверьте заказы или повторите ту же отправку без изменения данных."
+          : "The outcome is unconfirmed. Check your orders or retry this same submission without editing it.");
+      } else if (response.status === "different_request") {
+        setErrorMessage(isRu
+          ? "Для этой корзины уже есть отправка с другими данными. Сначала проверьте статус заказа."
+          : "This cart already has a submission with different details. Check its order status first.");
       } else {
-        setErrorMessage(
-          isRu
-            ? "Не удалось завершить оформление. Пожалуйста, попробуйте снова."
-            : "Failed to complete checkout. Please try again.",
-        );
+        setErrorMessage(messages("stateUnknown"));
       }
-    } catch (err: unknown) {
-      console.error("Checkout error:", err);
-      const message =
-        err instanceof Error ? err.message : String(err);
-      setErrorMessage(
-        message ||
-          (isRu
-            ? "Произошла ошибка при оформлении заказа. Проверьте данные и повторите."
-            : "An error occurred while placing the order. Please verify details and retry."),
-      );
     } finally {
+      submitting.current = false;
       setIsSubmitting(false);
     }
   };
@@ -379,7 +388,7 @@ export function CheckoutView({
   }
 
   // 3. Loading state, including a Cart mutation whose result has not arrived yet.
-  if (isLoading || isUpdating) {
+  if (isLoading || (isUpdating && !isSubmitting)) {
     return (
       <div className="mx-auto max-w-4xl px-4 py-24 text-center">
         <Loader2 className="mx-auto h-8 w-8 animate-spin text-primary" />
@@ -458,7 +467,7 @@ export function CheckoutView({
 
       <form onSubmit={handleSubmitOrder} className="grid grid-cols-1 gap-8 lg:grid-cols-12">
         {/* Left Column: Checkout Inputs (8 cols) */}
-        <div className="space-y-8 lg:col-span-7 xl:col-span-8">
+        <fieldset disabled={isSubmitting || unconfirmedInput !== null} className="space-y-8 lg:col-span-7 xl:col-span-8">
           {/* Section 1: Contact Information */}
           <div className="rounded-3xl border border-border bg-card p-6 sm:p-8 shadow-xs">
             <div className="flex items-center gap-3 border-b border-border/60 pb-4">
@@ -762,7 +771,7 @@ export function CheckoutView({
               })}
             </div>
           </div>
-        </div>
+        </fieldset>
 
         {/* Right Column: Order Summary & Placement (4 cols) */}
         <div className="lg:col-span-5 xl:col-span-4">
@@ -837,7 +846,7 @@ export function CheckoutView({
             <div className="mt-6 pt-2">
               <button
                 type="submit"
-                disabled={isSubmitting || !deliveryReady}
+                disabled={isSubmitting || (!deliveryReady && !unconfirmedInput)}
                 className="w-full inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-primary text-sm font-bold text-primary-foreground hover:bg-primary/95 transition shadow-sm disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
               >
                 {isSubmitting ? (
@@ -847,7 +856,9 @@ export function CheckoutView({
                   </>
                 ) : (
                   <span>
-                    {deliveryReady
+                    {unconfirmedInput
+                      ? (isRu ? "Повторить ту же отправку" : "Retry the same submission")
+                      : deliveryReady
                       ? (isRu ? `Подтвердить заказ (${cart.totalAmount} ${currencyCode})` : `Place Order (${cart.totalAmount} ${currencyCode})`)
                       : (isRu ? "Подтвердить заказ" : "Place Order")}
                   </span>

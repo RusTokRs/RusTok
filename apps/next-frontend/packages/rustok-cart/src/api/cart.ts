@@ -398,37 +398,20 @@ const COMPLETE_STOREFRONT_CHECKOUT_MUTATION = `
 export async function completeStorefrontCheckout(
   graphql: CartGraphqlExecutor,
   input: CompleteStorefrontCheckoutInput,
+  idempotencyKey: string,
   tenantSlug?: string | null,
   token?: string | null,
 ): Promise<CompleteCheckoutResult | null> {
-  const idempotencyKey =
-    typeof crypto !== "undefined" && crypto.randomUUID
-      ? crypto.randomUUID()
-      : `checkout-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+  const response = await graphql<
+    { completeStorefrontCheckout: CompleteCheckoutResult },
+    { idempotencyKey: string; input: CompleteStorefrontCheckoutInput }
+  >({
+    query: COMPLETE_STOREFRONT_CHECKOUT_MUTATION,
+    variables: { idempotencyKey, input },
+    tenant: tenantSlug ?? undefined,
+    token: token ?? undefined,
+  });
 
-  try {
-    const response = await graphql<
-      {
-        completeStorefrontCheckout: CompleteCheckoutResult;
-      },
-      {
-        idempotencyKey: string;
-        input: CompleteStorefrontCheckoutInput;
-      }
-    >({
-      query: COMPLETE_STOREFRONT_CHECKOUT_MUTATION,
-      variables: {
-        idempotencyKey,
-        input,
-      },
-      tenant: tenantSlug ?? undefined,
-      token: token ?? undefined,
-    });
-
-    assertCartResponse(response);
-    return response.data?.completeStorefrontCheckout ?? null;
-  } catch (error) {
-    console.error("Failed to complete storefront checkout:", error);
-    throw error;
-  }
+  assertCartResponse(response);
+  return response.data?.completeStorefrontCheckout ?? null;
 }
