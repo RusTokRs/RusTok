@@ -36,6 +36,13 @@ Rather than isolating the public storefront within a sandboxed `<iframe>`, `@rus
 - `fly-actions.js` — Vendored byte-exact copy of the canonical action runtime asset (`crates/ui/fly/browser/assets/fly-actions.js`); imported for side effects only, typed by the sibling `fly-actions.d.ts` (`tsc` resolves `.js` → `.d.ts`; `allowJs` stays `false`). Never edit the copy by hand — re-copy it from the crate and keep `npm run verify:fly-actions-parity` green.
 - `fetchPublishedPage` — One GraphQL read of the published page and its landing; returns `null` when no published page matches the slug and throws on any GraphQL error. `PageDetail`, `PageTranslation` and `PublishedLanding` are its types.
 
+### Catalog handoff
+
+The Product-gated `catalog:open` event opens the current locale's Product
+catalog. Its optional `categoryId` and `search` payload fields become public
+Product filters; the landing cannot supply a destination or buyer parameters.
+See the [shared bridge contract](../../../../crates/modules/rustok-page-builder/storefront/README.md#catalog-purchase-and-cart-bridge).
+
 ### Shared purchase handoff
 
 A landing `emit_event` for `add_to_cart`, `cart:add` or `buy_now` supplies a non-nil UUID
@@ -52,7 +59,7 @@ same payload to its `/[locale]/modules/products?handle=…` route. Duplicate que
 `handle`, `variant_id`, `quantity`, `cart_id` or `axis.*` are refused. Product validates the SKU
 and price context and asks for confirmation. A landing is not an authoritative price quote, and
 the bridge does not call `addItem` or infer a locale, currency or product variant. See the
-[Leptos bridge contract](../../../../crates/modules/rustok-page-builder/storefront/README.md#purchase-and-cart-bridge).
+[Leptos bridge contract](../../../../crates/modules/rustok-page-builder/storefront/README.md#catalog-purchase-and-cart-bridge).
 
 ## Caching
 

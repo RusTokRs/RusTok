@@ -19,13 +19,23 @@ Published pages use `StaticLandingStorefront` to avoid an `<iframe>`. CSS rule c
 
 ### Catalog, purchase and Cart bridge
 
-A published landing can open the live Product catalog using the Fly custom
-action `{"kind":"emit_event","event":"catalog:open"}`. It takes no payload.
+A published landing can open the live Product catalog using **Emit event** with
+the event name `catalog:open`. Leave the payload empty to open the full catalog,
+or pass one or both public filters in **Payload/input JSON**:
+
+```json
+{"categoryId":"11111111-1111-4111-8111-111111111111","search":"coffee"}
+```
+
 The host uses its active route locale, not the landing content locale: Next.js
-opens `/[locale]/products` and Leptos opens `/[locale]/modules/products`.
-Product's normal module admission still applies. The built-in Product Showcase
-starter in Pages uses this action; no Product records or offers are embedded
-in the landing artifact.
+opens `/[locale]/products` and Leptos opens `/[locale]/modules/products`. Both
+serialize the optional non-nil category UUID as `category_id` and the optional
+trimmed title search as `search` (1–1022 UTF-8 bytes, no control characters).
+Invalid filters show local feedback instead of navigating; other payload keys
+cannot choose a route or set buyer parameters. The catalog opens on page one,
+and Product still owns tenant admission, search, and category filtering. The
+built-in Product Showcase starter uses the unfiltered action; no Product
+records or offers are embedded in its artifact.
 
 Both storefronts use the host's effective module projection. When Product is
 unavailable, they hide and ignore the typed catalog and Product buyer actions,

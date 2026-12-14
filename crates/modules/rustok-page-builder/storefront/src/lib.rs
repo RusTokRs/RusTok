@@ -162,6 +162,7 @@ fn LandingBridgeFeedback() -> impl IntoView {
     view! {
         <span data-fly-host-catalog-href=catalog_href hidden></span>
         <p data-fly-bridge-error="buyer_handoff_invalid" role="alert" hidden>{messages.buyer_handoff_error}</p>
+        <p data-fly-bridge-error="catalog_handoff_invalid" role="alert" hidden>{messages.catalog_handoff_error}</p>
         <p data-fly-bridge-error="cart_unavailable" role="alert" hidden>{messages.cart_unavailable}</p>
     }
 }

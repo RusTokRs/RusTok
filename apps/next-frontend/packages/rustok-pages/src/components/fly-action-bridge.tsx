@@ -35,7 +35,8 @@ export function FlyActionBridge() {
   const messages = useTranslations("PageBuilder");
   const [error, setError] = useState<LandingBridgeError | null>(null);
   const marker = useRef<HTMLSpanElement>(null);
-  if (!productEnabled && error === "buyer_handoff_invalid") {
+  const productError = error === "buyer_handoff_invalid" || error === "catalog_handoff_invalid";
+  if (!productEnabled && productError) {
     setError(null);
   }
 
@@ -87,7 +88,11 @@ export function FlyActionBridge() {
     };
     const removeBridge = installLandingBridge(root, {
       isProductEnabled: () => productEnabled,
-      openCatalog: () => router.push(locale ? `/${encodeURIComponent(locale)}/products` : "/products"),
+      openCatalog(query) {
+        const path = locale ? `/${encodeURIComponent(locale)}/products` : "/products";
+        const search = query.toString();
+        router.push(search ? `${path}?${search}` : path);
+      },
       openCart: () => runCartAction(cart.openCart),
       closeCart: () => runCartAction(cart.closeCart),
       toggleCart: () => runCartAction(cart.toggleCart),
@@ -111,9 +116,10 @@ export function FlyActionBridge() {
   return (
     <>
       <span ref={marker} hidden aria-hidden="true" />
-      {error && (error !== "buyer_handoff_invalid" || productEnabled) && (
+      {error && (!productError || productEnabled) && (
         <p role="alert" data-fly-bridge-error={error}>
-          {messages(error === "buyer_handoff_invalid" ? "buyerHandoffError" : "cartUnavailable")}
+          {messages(error === "buyer_handoff_invalid" ? "buyerHandoffError" :
+            error === "catalog_handoff_invalid" ? "catalogHandoffError" : "cartUnavailable")}
         </p>
       )}
     </>

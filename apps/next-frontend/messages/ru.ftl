@@ -90,6 +90,7 @@ Catalog-previousPage = Предыдущая страница
 Catalog-nextPage = Следующая страница
 Catalog-pageStatus = Показано { $first }–{ $last } из { $total } товаров
 PageBuilder-buyerHandoffError = Ссылка для покупки неполна или недействительна. Свяжитесь с магазином или откройте страницу товара.
+PageBuilder-catalogHandoffError = В этой ссылке на каталог указаны недействительные фильтры.
 PageBuilder-cartUnavailable = Корзина недоступна на этой витрине.
 Product-addToCart = Добавить в корзину
 Product-addedToCart = Добавлено в корзину!

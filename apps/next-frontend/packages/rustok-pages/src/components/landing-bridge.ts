@@ -19,11 +19,11 @@ export interface FlyActionDetail {
   input?: Record<string, unknown>;
 }
 
-export type LandingBridgeError = "buyer_handoff_invalid" | "cart_unavailable";
+export type LandingBridgeError = "buyer_handoff_invalid" | "catalog_handoff_invalid" | "cart_unavailable";
 
 export interface LandingBridgeHandlers {
   isProductEnabled(): boolean;
-  openCatalog(): void;
+  openCatalog(query: URLSearchParams): void;
   openCart(): void;
   closeCart(): void;
   toggleCart(): void;
@@ -55,6 +55,36 @@ export function safeNavigationHref(raw: unknown): string | null {
   return null;
 }
 
+function isNonNilUuid(value: unknown): value is string {
+  return typeof value === "string" &&
+    /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value) &&
+    !/^0{8}(?:-0{4}){3}-0{12}$/.test(value);
+}
+
+/** Project only public Product filters onto a catalog route chosen by the host. */
+function catalogActionQuery(payload: unknown): URLSearchParams | null {
+  if (payload == null) return new URLSearchParams();
+  if (typeof payload !== "object" || Array.isArray(payload)) return null;
+  const data = payload as Record<string, unknown>;
+  const query = new URLSearchParams();
+  if (Object.hasOwn(data, "categoryId")) {
+    if (!isNonNilUuid(data.categoryId)) return null;
+    query.set("category_id", data.categoryId.toLowerCase());
+  }
+  if (Object.hasOwn(data, "search")) {
+    if (typeof data.search !== "string") return null;
+    const search = data.search.trim();
+    // Match Product's public title-search budget before serializing it into a URL.
+    if (!search || search.length > 1022 || new TextEncoder().encode(search).length > 1022) return null;
+    for (const character of search) {
+      const code = character.charCodeAt(0);
+      if (code < 32 || (code >= 127 && code <= 159)) return null;
+    }
+    query.set("search", search);
+  }
+  return query;
+}
+
 /**
  * A landing has no owner-confirmed Product/Pricing quote. Hand off the exact SKU and quantity to
  * a host-supplied Product buyer URL instead of creating a cart with invented pricing context.
@@ -64,9 +94,7 @@ export function buyerHandoffHref(data: Record<string, unknown>, origin: string):
   const href = data.buyerHref;
   const variant = data.variantId;
   if (typeof href !== "string" || !href.startsWith("/") || !safeNavigationHref(href) ||
-      typeof variant !== "string" ||
-      !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(variant) ||
-      /^0{8}(?:-0{4}){3}-0{12}$/.test(variant)) return null;
+      !isNonNilUuid(variant)) return null;
   const rawQuantity = data.quantity === undefined ? 1 : data.quantity;
   if ((typeof rawQuantity !== "number" &&
        (typeof rawQuantity !== "string" || !/^[0-9]{1,10}$/.test(rawQuantity))) ||
@@ -168,8 +196,13 @@ export function installLandingBridge(root: HTMLElement, handlers: LandingBridgeH
       handlers.clearError();
       handlers.navigate(href);
     } else if (eventName === "catalog:open") {
+      const query = catalogActionQuery(detail.payload);
+      if (!query) {
+        handlers.reportError("catalog_handoff_invalid");
+        return;
+      }
       handlers.clearError();
-      handlers.openCatalog();
+      handlers.openCatalog(query);
     } else if (eventName === "cart:open" || eventName === "open_cart") {
       handlers.openCart();
     } else if (eventName === "cart:close" || eventName === "close_cart") {

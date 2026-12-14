@@ -41,8 +41,10 @@
           action?.kind === "emit_event" && productActions.has(action.event));
       }
       if (!enabled) {
-        var error = roots[i].parentElement?.querySelector(":scope > [data-fly-bridge-error='buyer_handoff_invalid']");
-        if (error) error.hidden = true;
+        var errors = roots[i].parentElement?.querySelectorAll(
+          ":scope > [data-fly-bridge-error='buyer_handoff_invalid'], :scope > [data-fly-bridge-error='catalog_handoff_invalid']"
+        );
+        for (var k = 0; errors && k < errors.length; k++) errors[k].hidden = true;
       }
     }
   }
@@ -138,13 +140,39 @@
 
   // Keep this handoff in lockstep with the Next storefront. An authored landing has no
   // owner-confirmed price; the Product buyer validates/quotes and asks for confirmation.
+  function isNonNilUuid(value) {
+    return typeof value === "string" &&
+      /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value) &&
+      !/^0{8}(?:-0{4}){3}-0{12}$/.test(value);
+  }
+
+  // Only the host may choose a route. Mirror the Next bridge's public filter allowlist.
+  function catalogActionQuery(payload) {
+    if (payload == null) return new URLSearchParams();
+    if (typeof payload !== "object" || Array.isArray(payload)) return null;
+    var query = new URLSearchParams();
+    if (Object.hasOwn(payload, "categoryId")) {
+      if (!isNonNilUuid(payload.categoryId)) return null;
+      query.set("category_id", payload.categoryId.toLowerCase());
+    }
+    if (Object.hasOwn(payload, "search")) {
+      if (typeof payload.search !== "string") return null;
+      var search = payload.search.trim();
+      if (!search || search.length > 1022 || new TextEncoder().encode(search).length > 1022) return null;
+      for (var character of search) {
+        var code = character.charCodeAt(0);
+        if (code < 32 || (code >= 127 && code <= 159)) return null;
+      }
+      query.set("search", search);
+    }
+    return query;
+  }
+
   function buyerHandoffHref(data) {
     var href = data.buyerHref;
     var variant = data.variantId;
     if (typeof href !== "string" || !href.startsWith("/") || !safeNavigationHref(href) ||
-        typeof variant !== "string" ||
-        !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(variant) ||
-        /^0{8}(?:-0{4}){3}-0{12}$/.test(variant)) return null;
+        !isNonNilUuid(variant)) return null;
     var rawQuantity = data.quantity === undefined ? 1 : data.quantity;
     if ((typeof rawQuantity !== "number" &&
          (typeof rawQuantity !== "string" || !/^[0-9]{1,10}$/.test(rawQuantity))) ||
@@ -226,10 +254,14 @@
       // or a matching marker within the landing's HTML.
       var marker = root.parentElement?.querySelector(":scope > [data-fly-host-catalog-href]");
       var catalogHref = marker?.getAttribute("data-fly-host-catalog-href");
-      if (catalogHref) {
-        reportError(root, null);
-        window.location.assign(catalogHref);
+      if (!catalogHref) return;
+      var query = catalogActionQuery(detail.payload);
+      if (!query) {
+        reportError(root, "catalog_handoff_invalid");
+        return;
       }
+      reportError(root, null);
+      window.location.assign(query.size ? catalogHref + "?" + query.toString() : catalogHref);
     } else if (name === "cart:open" || name === "open_cart") {
       cartAction(root, "open");
     } else if (name === "cart:close" || name === "close_cart") {
