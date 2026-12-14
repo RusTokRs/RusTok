@@ -64,6 +64,8 @@ for owner review. It does not resolve Rust types, expand macros, run rustc, or
 follow interprocedural data flow. If a file cannot be parsed as a complete Rust
 source file, AST-only checks are skipped and lexical checks continue.
 
+The central hygiene catalog also includes a curated Rust engineering inventory covering ownership and borrowing, zero-copy boundaries, allocations and collections, cache locality and layout, async/concurrency, API design, and unsafe invariants. These catalog-only entries are reported as `owner_review`; they do not imply an automatic source detector. Upstream Clippy names are reference candidates, not automatically enabled Doctor diagnostics.
+
 The AST pass currently emits heuristic findings for cancellation-unsafe method
 calls in select! branch futures (excluding generic read/write names because
 those also identify cancellation-safe I/O methods), manual unsafe Send/Sync
