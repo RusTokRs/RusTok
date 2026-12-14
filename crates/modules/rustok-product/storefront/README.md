@@ -35,7 +35,10 @@ wires Cart SSR and the optional buyer assets explicitly.
   purchase links continue to use the existing SKU and quantity handoff.
   The GraphQL adapter distinguishes a missing response field from an explicit null
   product. It decodes camelCase search options separately from the native payload.
-  Facet failures leave the already loaded category options usable. The rail passes the URL page
+  On wider screens, search and facets sit beside the results in a two-column layout;
+  on phones, the same panel precedes the grid. Resetting filters returns to the first
+  page and keeps the display currency. Facet failures leave the already loaded
+  category options usable. The rail passes the URL page
   to both native and GraphQL list reads (12 rows per page), while facet counts ignore pagination.
   Page links preserve the query. An empty later page links back to page one.
   Storefront core owns the localized navigation and empty-page labels.

@@ -28,6 +28,7 @@ import {
   buildCatalogFacetFiltersView,
   buildCatalogFacetLabels,
 } from "../catalog/facets";
+import { resetCatalogFilters } from "../catalog/pagination";
 
 interface ProductFiltersProps {
   categoryOptions: ProductCatalogSearchOption[];
@@ -92,7 +93,9 @@ export function ProductFilters({
 
   const resetAll = () => {
     startTransition(() => {
-      router.push(`/${locale}/products`);
+      router.push(
+        resetCatalogFilters(`/${locale}/products`, new URLSearchParams(searchParams.toString())),
+      );
     });
   };
 

@@ -16,7 +16,7 @@ import type {
   ProductCatalogSearchOption,
   StorefrontProductListItem,
 } from "../api/types";
-import { catalogPageHref, catalogPageTargets } from "../catalog/pagination";
+import { catalogPageHref, catalogPageTargets, resetCatalogFilters } from "../catalog/pagination";
 import { ProductCard } from "./product-card";
 import { ProductFilters } from "./product-filters";
 
@@ -70,6 +70,13 @@ export async function ProductGrid({
   const nextHref = pagination && next !== null
     ? catalogPageHref(pagination.path, pagination.query, next)
     : null;
+  const resetHref = pagination
+    ? resetCatalogFilters(pagination.path, pagination.query)
+    : showFilters ? `/${locale}/products` : `/${locale}`;
+  const hasFilters = Boolean(currentSearch || currentCategory)
+    || currentAttributeFilters.length > 0
+    || currentSortBy !== "published_at"
+    || currentSortDirection !== "desc";
   const pageLinkClass = "inline-flex h-9 w-9 items-center justify-center rounded-xl border border-border bg-card text-foreground transition hover:bg-accent";
 
   return (
@@ -101,23 +108,26 @@ export async function ProductGrid({
               <Link href={previousHref} className="mt-4 text-sm underline">
                 {t("firstPage")}
               </Link>
-            ) : (
-              <>
-                {(currentSearch ||
-                  currentCategory ||
-                  currentAttributeFilters.length > 0) && (
-                  <Link
-                    href={showFilters ? `/${locale}/products` : `/${locale}`}
-                    className="mt-4 inline-flex h-9 items-center justify-center rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground shadow-xs hover:bg-primary/90 transition"
-                  >
-                    {t("resetFilters")}
-                  </Link>
-                )}
-              </>
+            ) : hasFilters && (
+              <Link
+                href={resetHref}
+                className="mt-4 inline-flex h-9 items-center justify-center rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground shadow-xs hover:bg-primary/90 transition"
+              >
+                {t("resetFilters")}
+              </Link>
             )}
           </div>
         ) : (
           <>
+            {pagination && (
+              <p className="rounded-lg border border-border bg-card px-4 py-3 text-sm text-muted-foreground">
+                {t("pageStatus", {
+                  first: (currentPage - 1) * perPage + 1,
+                  last: (currentPage - 1) * perPage + products.length,
+                  total,
+                })}
+              </p>
+            )}
             <ul className="grid list-none grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4">
               {products.map((product) => (
                 <li key={product.id} className="min-w-0">
@@ -128,15 +138,7 @@ export async function ProductGrid({
 
             {/* Pagination Controls */}
             {(previousHref || nextHref) && (
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-t border-border pt-6">
-                <div className="text-xs text-muted-foreground">
-                  {t("pageStatus", {
-                    first: (currentPage - 1) * perPage + 1,
-                    last: Math.min(currentPage * perPage, total),
-                    total,
-                  })}
-                </div>
-
+              <div className="flex justify-end border-t border-border pt-4">
                 <nav aria-label={t("pageNavigation")} className="flex items-center gap-2">
                   {previousHref && (
                     <Link

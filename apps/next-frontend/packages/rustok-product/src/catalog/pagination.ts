@@ -20,20 +20,40 @@ export function parseCatalogPage(value: string | string[] | undefined): number {
     : 1;
 }
 
-export function catalogPageHref(
-  path: string,
-  query: Record<string, string | string[] | undefined>,
-  page: number,
-): string {
+type CatalogQuery = Record<string, string | string[] | undefined>;
+
+function catalogQueryParams(query: CatalogQuery | URLSearchParams): URLSearchParams {
+  if (query instanceof URLSearchParams) return new URLSearchParams(query);
   const params = new URLSearchParams();
   for (const [key, raw] of Object.entries(query)) {
-    if (key === "page" || raw === undefined) continue;
+    if (raw === undefined) continue;
     for (const value of typeof raw === "string" ? [raw] : raw)
       params.append(key, value);
   }
+  return params;
+}
+
+function catalogHref(path: string, params: URLSearchParams): string {
+  const query = params.toString();
+  return query ? `${path}?${query}` : path;
+}
+
+export function catalogPageHref(path: string, query: CatalogQuery, page: number): string {
+  const params = catalogQueryParams(query);
   if (page > 1) params.set("page", String(page));
-  const search = params.toString();
-  return search ? `${path}?${search}` : path;
+  else params.delete("page");
+  return catalogHref(path, params);
+}
+
+// Clearing discovery controls must not discard currency or other unrelated route context.
+export function resetCatalogFilters(path: string, query: CatalogQuery | URLSearchParams): string {
+  const params = catalogQueryParams(query);
+  for (const key of [
+    "search", "category_id", "sort_by", "sort_direction", "attribute_filters", "page",
+  ]) {
+    params.delete(key);
+  }
+  return catalogHref(path, params);
 }
 
 export function catalogPageTargets(
