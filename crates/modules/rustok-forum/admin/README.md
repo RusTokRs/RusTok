@@ -123,7 +123,10 @@ Split and Fork admit reply candidates only for the current source/locale.
 
 User reports, cases and decisions remain in the Moderation-owned queue under
 the [accepted report ADR](../../../../DECISIONS/2026-10-09-forum-user-reports-via-moderation.md).
-Forum does not implement a duplicate report queue.
+Forum does not implement a duplicate report queue. Report intake is wired through
+`ForumModerationReportPort`, but the repository currently has no
+`rustok-moderation/admin` Leptos surface for report/case triage; that UI
+remains a Moderation-owned product gap, not a Forum Admin route.
 
 ## Editor frame lifecycle
 
