@@ -8,6 +8,7 @@
 import {
   useEffect,
   useInsertionEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -27,6 +28,7 @@ import {
 } from "../api/products";
 import type {
   StorefrontProductDetail,
+  StorefrontProductVariant,
   StorefrontProductPricingDetail,
 } from "../api/types";
 import {
@@ -61,6 +63,7 @@ export interface ProductBuyerPanelProps {
   initialError?: BuyerErrorCode | null;
   initialQuote?: StorefrontProductPricingDetail | null;
   localePaths?: Readonly<Record<string, string>>;
+  onSelectedVariantChange?: (variant: StorefrontProductVariant | null) => void;
 }
 
 export function ProductBuyerPanel(props: ProductBuyerPanelProps) {
@@ -102,6 +105,7 @@ function ProductBuyerInteraction({
   initialRoute,
   initialQuote = null,
   localePaths = {},
+  onSelectedVariantChange,
 }: ProductBuyerPanelProps & { initialRoute: BuyerRoute }) {
   const messages = useTranslations("Product");
   const cartMessages = useTranslations("Cart");
@@ -124,6 +128,10 @@ function ProductBuyerInteraction({
   );
   const input = buyerInputInScope(storedInput, scope, initialRoute);
   const { selection, request, quantityText } = input;
+  const selectedVariant = selection.status === "selected" ? selection.variant : null;
+  useLayoutEffect(() => {
+    onSelectedVariantChange?.(selectedVariant);
+  }, [onSelectedVariantChange, selectedVariant]);
   const axes = useMemo(
     () => buyerAxisViews(product, selection.values),
     [product, selection.values],

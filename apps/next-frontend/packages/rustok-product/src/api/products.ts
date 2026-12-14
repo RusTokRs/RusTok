@@ -102,6 +102,7 @@ const STOREFRONT_PRODUCT_QUERY = `
       tags
       publishedAt
       images {
+        id
         mediaId
         url
         altText
@@ -119,6 +120,7 @@ const STOREFRONT_PRODUCT_QUERY = `
       }
       variants {
         id
+        imageId
         title
         sku
         combinationIdentity

@@ -266,3 +266,13 @@ owner-supplied public URL (including Media’s checksum-bound image route),
 not a storage key or a synthesized versioned path. If Media cannot resolve a
 deliverable image for that tenant, the corresponding photo is omitted by the
 storefront without changing Product’s persisted order.
+
+### Variant photo selection
+
+Variant reads expose nullable `image_id` (`imageId` in GraphQL), the ID of an
+attachment already in the same Product's gallery, not a Media asset ID.
+Variant updates reuse the owner revision and write receipt: omit the field to
+preserve the current choice, set it to an attachment UUID, or send null to use
+the Product cover. Removing an attachment clears every dependent Variant in
+the same Product transaction. Variant images share the gallery's Media
+retention, visibility and delivery path; no additional Media reference is held.

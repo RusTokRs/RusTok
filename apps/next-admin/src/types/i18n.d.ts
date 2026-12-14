@@ -1900,6 +1900,14 @@ export type AppMessageKey =
   | 'product.mediaGallery.hint'
   | 'product-mediaGallery-makeCover'
   | 'product.mediaGallery.makeCover'
+  | 'product-mediaGallery-variantImage'
+  | 'product.mediaGallery.variantImage'
+  | 'product-mediaGallery-variantImageOption'
+  | 'product.mediaGallery.variantImageOption'
+  | 'product-mediaGallery-variantImageUnavailable'
+  | 'product.mediaGallery.variantImageUnavailable'
+  | 'product-mediaGallery-variantUseCover'
+  | 'product.mediaGallery.variantUseCover'
   | 'product-variantCreate-addPrice'
   | 'product.variantCreate.addPrice'
   | 'product-variantCreate-amount'
@@ -5402,6 +5410,14 @@ export interface AppMessageArgs {
   'product.mediaGallery.hint'?: Record<string, never>;
   'product-mediaGallery-makeCover'?: Record<string, never>;
   'product.mediaGallery.makeCover'?: Record<string, never>;
+  'product-mediaGallery-variantImage'?: Record<string, never>;
+  'product.mediaGallery.variantImage'?: Record<string, never>;
+  'product-mediaGallery-variantImageOption': { 'number': string | number | Date };
+  'product.mediaGallery.variantImageOption': { 'number': string | number | Date };
+  'product-mediaGallery-variantImageUnavailable'?: Record<string, never>;
+  'product.mediaGallery.variantImageUnavailable'?: Record<string, never>;
+  'product-mediaGallery-variantUseCover'?: Record<string, never>;
+  'product.mediaGallery.variantUseCover'?: Record<string, never>;
   'product-variantCreate-addPrice'?: Record<string, never>;
   'product.variantCreate.addPrice'?: Record<string, never>;
   'product-variantCreate-amount'?: Record<string, never>;
@@ -8905,6 +8921,14 @@ export interface AppMessages {
   'product.mediaGallery.hint': Record<string, never>;
   'product-mediaGallery-makeCover': Record<string, never>;
   'product.mediaGallery.makeCover': Record<string, never>;
+  'product-mediaGallery-variantImage': Record<string, never>;
+  'product.mediaGallery.variantImage': Record<string, never>;
+  'product-mediaGallery-variantImageOption': { 'number': string | number | Date };
+  'product.mediaGallery.variantImageOption': { 'number': string | number | Date };
+  'product-mediaGallery-variantImageUnavailable': Record<string, never>;
+  'product.mediaGallery.variantImageUnavailable': Record<string, never>;
+  'product-mediaGallery-variantUseCover': Record<string, never>;
+  'product.mediaGallery.variantUseCover': Record<string, never>;
   'product-variantCreate-addPrice': Record<string, never>;
   'product.variantCreate.addPrice': Record<string, never>;
   'product-variantCreate-amount': Record<string, never>;

@@ -10,7 +10,7 @@
 
 "use client";
 
-import { useId, useMemo, useState } from "react";
+import { useCallback, useId, useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, ChevronLeft, ChevronRight, Maximize2, Package } from "lucide-react";
 import { Button } from "@/shared/ui/base/button";
@@ -24,16 +24,18 @@ import {
   buildProductSpecifications,
 } from "../catalog/specifications";
 import { storefrontCatalogReturnHref } from "../catalog/pagination";
-import type { StorefrontProductImage } from "../api/types";
+import type { StorefrontProductImage, StorefrontProductVariant } from "../api/types";
 
 export type ProductDetailViewProps = ProductBuyerPanelProps;
 
 function ProductGallery({
   images: ownerImages,
   title,
+  preferredImageId,
 }: {
   images: StorefrontProductImage[];
   title: string;
+  preferredImageId: string | null;
 }) {
   const t = useTranslations("Product");
   const group = useId();
@@ -43,8 +45,11 @@ function ProductGallery({
     [ownerImages],
   );
   // One Media asset can back more than one Product attachment (with different alt text).
-  const [selectedIndex, setSelectedIndex] = useState(0);
-  const activeIndex = selectedIndex < images.length ? selectedIndex : 0;
+  const [manualImageId, setManualImageId] = useState<string | null>(null);
+  const activeIndex = Math.max(
+    0,
+    images.findIndex((image) => image.id === (manualImageId ?? preferredImageId)),
+  );
   const active = images[activeIndex];
   const frame = "aspect-square min-w-0 items-center justify-center overflow-hidden rounded-xl border border-border bg-muted/30 p-4 sm:p-6";
 
@@ -60,7 +65,7 @@ function ProductGallery({
   // The owner orders the published media, including the featured item first.
   const move = (offset: number) => {
     const target = (activeIndex + offset + images.length) % images.length;
-    setSelectedIndex(target);
+    setManualImageId(images[target].id);
   };
   const canOpenImage =
     active.url.startsWith("https://") ||
@@ -113,14 +118,14 @@ function ProductGallery({
             {images.map((image, index) => {
               const id = `${group}-${index}`;
               return (
-                <div key={id} className="shrink-0">
+                <div key={image.id} className="shrink-0">
                   <input
                     id={id}
                     className="peer sr-only"
                     name={group}
                     type="radio"
                     checked={activeIndex === index}
-                    onChange={() => setSelectedIndex(index)}
+                    onChange={() => setManualImageId(image.id)}
                   />
                   <label
                     htmlFor={id}
@@ -149,6 +154,22 @@ export function ProductDetailView({
   ...buyerProps
 }: ProductDetailViewProps) {
   const t = useTranslations("Product");
+  const initialRoute = buyerProps.initialRoute;
+  const [observedVariant, setObservedVariant] = useState<{
+    product: typeof product;
+    route: typeof initialRoute;
+    variant: StorefrontProductVariant | null;
+  } | null>(null);
+  const onSelectedVariantChange = useCallback((variant: StorefrontProductVariant | null) => {
+    setObservedVariant({ product, route: initialRoute, variant });
+  }, [product, initialRoute]);
+  const selectedVariant =
+    observedVariant?.product === product && observedVariant.route === initialRoute
+      ? observedVariant.variant
+      : initialRoute?.selection.status === "selected"
+        ? initialRoute.selection.variant
+        : null;
+  const preferredImageId = selectedVariant?.imageId ?? null;
   const isBundle =
     product.productType?.toLowerCase() === "bundle" ||
     product.tags.some((tag) => tag.toLowerCase() === "bundle");
@@ -192,11 +213,21 @@ export function ProductDetailView({
           <h1 className="break-words text-2xl font-bold text-foreground sm:text-3xl">{title}</h1>
         </header>
         <div className="min-w-0 lg:col-start-1 lg:row-span-2 lg:row-start-1">
-          <ProductGallery key={product.id} images={product.images ?? []} title={title} />
+          <ProductGallery
+            key={JSON.stringify([product.id, selectedVariant?.id, preferredImageId])}
+            images={product.images ?? []}
+            title={title}
+            preferredImageId={preferredImageId}
+          />
         </div>
         <div className="min-w-0 space-y-3 self-start rounded-xl border border-border bg-card p-4 sm:p-6 lg:col-start-2 lg:row-start-2">
           <h2 className="text-lg font-semibold text-foreground">{t("purchaseTitle")}</h2>
-          <ProductBuyerPanel {...buyerProps} product={product} locale={locale} />
+          <ProductBuyerPanel
+            {...buyerProps}
+            product={product}
+            locale={locale}
+            onSelectedVariantChange={onSelectedVariantChange}
+          />
         </div>
       </div>
 

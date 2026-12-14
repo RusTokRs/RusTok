@@ -72,6 +72,10 @@ pub struct PriceInput {
 /// Nullable fields distinguish omission (Keep), null (Clear), and a concrete value (Set).
 #[derive(Debug, Clone, Serialize, Deserialize, Default, ToSchema, Validate)]
 pub struct UpdateVariantInput {
+    /// Optional cover override using an attachment from this Product's gallery.
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    #[schema(value_type = Option<Uuid>)]
+    pub image_id: Patch<Uuid>,
     #[serde(default, skip_serializing_if = "Patch::is_keep")]
     #[schema(value_type = Option<String>)]
     pub sku: Patch<String>,
@@ -118,7 +122,8 @@ impl UpdateVariantInput {
     /// Inventory quantity is deliberately excluded: it uses its own expected quantity
     /// snapshot and must not advance ProductVariant business or Index revisions.
     pub fn has_catalog_changes(&self) -> bool {
-        self.sku.is_changed()
+        self.image_id.is_changed()
+            || self.sku.is_changed()
             || self.barcode.is_changed()
             || self.shipping_profile_slug.is_changed()
             || self.prices.is_some()
@@ -144,6 +149,8 @@ pub struct VariantResponse {
     /// ProductVariant business revision used by optimistic update/delete commands.
     pub revision: String,
     pub product_id: Uuid,
+    #[serde(default)]
+    pub image_id: Option<Uuid>,
     pub sku: Option<String>,
     pub barcode: Option<String>,
     pub shipping_profile_slug: Option<String>,
@@ -311,6 +318,7 @@ mod patch_tests {
     #[test]
     fn missing_nullable_variant_fields_keep_their_values() {
         let input: UpdateVariantInput = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert!(input.image_id.is_keep());
         assert!(input.sku.is_keep());
         assert!(input.barcode.is_keep());
         assert!(input.shipping_profile_slug.is_keep());
@@ -318,6 +326,7 @@ mod patch_tests {
         assert!(input.weight_unit.is_keep());
         let json = serde_json::to_value(input).unwrap();
         for field in [
+            "image_id",
             "sku",
             "barcode",
             "shipping_profile_slug",
@@ -334,10 +343,11 @@ mod patch_tests {
     #[test]
     fn explicit_nulls_clear_every_nullable_variant_field() {
         let json = serde_json::json!({
-            "sku": null, "barcode": null, "shipping_profile_slug": null,
+            "image_id": null, "sku": null, "barcode": null, "shipping_profile_slug": null,
             "weight": null, "weight_unit": null,
         });
         let input: UpdateVariantInput = serde_json::from_value(json).unwrap();
+        assert_eq!(input.image_id, Patch::Clear);
         assert_eq!(input.sku, Patch::Clear);
         assert_eq!(input.barcode, Patch::Clear);
         assert_eq!(input.shipping_profile_slug, Patch::Clear);
@@ -345,6 +355,7 @@ mod patch_tests {
         assert_eq!(input.weight_unit, Patch::Clear);
         let json = serde_json::to_value(input).unwrap();
         for field in [
+            "image_id",
             "sku",
             "barcode",
             "shipping_profile_slug",

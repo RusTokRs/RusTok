@@ -228,6 +228,8 @@ pub struct VariantAxisValue {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ProductVariant {
     pub id: String,
+    #[serde(rename = "imageId", default)]
+    pub image_id: Option<String>,
     pub revision: String,
     pub sku: Option<String>,
     pub barcode: Option<String>,
@@ -401,6 +403,8 @@ pub struct VariantDraft {
 /// Update-only intent. Creation continues to use VariantDraft.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct VariantUpdateDraft {
+    #[serde(rename = "imageId", default, skip_serializing_if = "rustok_api::Patch::is_keep")]
+    pub image_id: rustok_api::Patch<String>,
     #[serde(default, skip_serializing_if = "rustok_api::Patch::is_keep")]
     pub sku: rustok_api::Patch<String>,
     #[serde(default, skip_serializing_if = "rustok_api::Patch::is_keep")]
@@ -583,7 +587,8 @@ impl VariantUpdateDraft {
     /// A non-empty `prices` buffer alone is not a replacement: callers must set
     /// `prices_changed` so an untouched snapshot cannot be replayed accidentally.
     pub fn has_changes(&self) -> bool {
-        self.sku.is_changed()
+        self.image_id.is_changed()
+            || self.sku.is_changed()
             || self.barcode.is_changed()
             || self.shipping_profile_slug.is_changed()
             || self.weight.is_changed()
@@ -596,6 +601,22 @@ impl VariantUpdateDraft {
             || self.prices_changed
             || self.inventory_quantity.is_some()
             || self.inventory_policy.is_some()
+    }
+
+    pub(crate) fn with_image_selection(
+        mut self,
+        original: &ProductVariant,
+        value: String,
+        gallery: &[ProductImage],
+    ) -> Option<Self> {
+        let patch = Self::edited_text_if_changed(value, original.image_id.as_deref());
+        if let rustok_api::Patch::Set(id) = &patch
+            && !gallery.iter().any(|image| image.id == *id)
+        {
+            return None;
+        }
+        self.image_id = patch;
+        Some(self)
     }
 
     fn edited_text_if_changed(value: String, current: Option<&str>) -> rustok_api::Patch<String> {
@@ -995,6 +1016,7 @@ mod variant_update_draft_tests {
 
     fn original_variant() -> ProductVariant {
         ProductVariant {
+            image_id: None,
             id: "variant-1".to_owned(),
             revision: "1".to_owned(),
             sku: Some("SKU-1".to_owned()),

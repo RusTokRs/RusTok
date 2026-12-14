@@ -198,6 +198,7 @@ export function isVariantUpdateInput(
       'inventoryQuantity',
       'expectedInventoryQuantity',
       'expectedRevision',
+      'imageId',
       'inventoryPolicy'
     ])
   )
@@ -212,6 +213,7 @@ export function isVariantUpdateInput(
     !optionalShortText(value.weight) ||
     !optionalShortText(value.weightUnit) ||
     !isVariantRevision(value.expectedRevision) ||
+    (value.imageId !== undefined && value.imageId !== null && !isVariantId(value.imageId)) ||
     (value.expectedInventoryQuantity !== undefined &&
       (!Number.isInteger(value.expectedInventoryQuantity) ||
         (value.expectedInventoryQuantity as number) < -2147483648 ||

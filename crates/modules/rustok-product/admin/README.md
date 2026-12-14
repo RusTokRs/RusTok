@@ -382,3 +382,8 @@ moves an existing attachment to the front using the existing full-order write.
 Both operations replay the exact saved Product write; the remaining images keep
 their relative order. The catalog thumbnail and the first image on the product
 page read that same persisted order.
+
+The exact SKU editor can assign a photo from the same Product gallery. Save
+only that variant to persist the attachment; choosing the Product cover clears
+the assignment through the existing Variant update journal. The Product
+gallery remains the media owner, and this control does not upload a new photo.

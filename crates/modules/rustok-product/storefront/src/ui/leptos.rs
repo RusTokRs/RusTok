@@ -449,7 +449,14 @@ fn SelectedProductCard(product: Option<ProductDetail>) -> impl IntoView {
             .iter()
             .any(|t| t.eq_ignore_ascii_case("bundle"));
 
-    let gallery_id = format!("product-gallery-{}", product.id);
+    let gallery_product_id = product.id.clone();
+    let initial_photo = buyer.as_ref().and_then(|snapshot| {
+        crate::core::buyer::build_input(&product, &snapshot.route, &snapshot.input)
+            .ok()
+            .map(|input| crate::core::variant_gallery_index(
+                &product, crate::core::buyer::selected_variant(&product, &input.values),
+            ))
+    }).unwrap_or(0);
     let bundle_label = crate::i18n::t(locale.as_deref(), "product.selected.bundle", "Bundle");
     let purchase_label = crate::i18n::t(
         locale.as_deref(),
@@ -480,7 +487,7 @@ fn SelectedProductCard(product: Option<ProductDetail>) -> impl IntoView {
                     <p class="break-words text-xs font-medium text-muted-foreground">{view_model.seller_boundary}</p>
                 </header>
                 <div class="min-w-0 lg:col-start-1 lg:row-span-2 lg:row-start-1">
-                    <ProductGallery images=view_model.gallery group=gallery_id locale=locale.clone() />
+                    <ProductGallery images=view_model.gallery product_id=gallery_product_id selected=initial_photo locale=locale.clone() />
                 </div>
                 <div class="min-w-0 space-y-3 self-start rounded-xl border border-border bg-card p-4 sm:p-6 lg:col-start-2 lg:row-start-2">
                     <h4 class="text-lg font-semibold text-foreground">{purchase_label}</h4>
@@ -526,7 +533,8 @@ fn SelectedProductCard(product: Option<ProductDetail>) -> impl IntoView {
 #[component]
 fn ProductGallery(
     images: Vec<crate::core::SelectedProductImageViewModel>,
-    group: String,
+    product_id: String,
+    selected: usize,
     locale: Option<String>,
 ) -> impl IntoView {
     const FRAME: &str = "aspect-square min-w-0 items-center justify-center overflow-hidden rounded-xl border border-border bg-muted/30 p-4 sm:p-6";
@@ -543,27 +551,28 @@ fn ProductGallery(
     }
     if let [image] = images.as_slice() {
         return view! {
-            <ProductGalleryImage image=image.clone() frame=format!("flex {FRAME}") enlarge_label />
+            <ProductGalleryImage image=image.clone() frame=format!("flex {FRAME}") eager=true enlarge_label />
         }.into_any();
     }
 
     let title = crate::i18n::t(locale, "product.selected.galleryTitle", "Product photos");
     let image_label = crate::i18n::t(locale, "product.selected.galleryImage", "Image");
+    let group = format!("product-gallery-{product_id}");
     // Native radios work in the SSR host before any buyer assets load. Each radio,
     // full image and thumbnail label are siblings so the peer selectors stay local.
     view! {
         <fieldset class="grid min-w-0 grid-cols-4 gap-2 sm:grid-cols-6">
             <legend class="sr-only">{title}</legend>
             {images.into_iter().enumerate().map(|(index, image)| {
-                let id = format!("{group}-{index}");
+                let id = crate::core::gallery_radio_id(&product_id, index);
                 let label = format!("{image_label} {}: {}", index + 1, image.alt_text);
                 let thumb_url = image.url.clone();
-                let featured = image.is_primary;
+                let featured = selected == index;
                 let enlarge_label = enlarge_label.clone();
                 view! {
                     <div class="contents">
                         <input id=id.clone() name=group.clone() type="radio" class="peer sr-only" checked=featured />
-                        <ProductGalleryImage image frame=format!("col-span-full row-start-1 hidden peer-checked:flex {FRAME}") enlarge_label />
+                        <ProductGalleryImage image frame=format!("col-span-full row-start-1 hidden peer-checked:flex {FRAME}") eager=featured enlarge_label />
                         <label for=id class="flex aspect-square min-w-0 cursor-pointer items-center justify-center overflow-hidden rounded-lg border border-border bg-card p-1.5 hover:border-primary peer-checked:border-primary peer-checked:ring-1 peer-checked:ring-primary peer-focus-visible:ring-2 peer-focus-visible:ring-ring">
                             <span class="sr-only">{label}</span>
                             <img src=thumb_url alt="" loading="lazy" class="h-full w-full object-contain" />
@@ -579,6 +588,7 @@ fn ProductGallery(
 fn ProductGalleryImage(
     image: crate::core::SelectedProductImageViewModel,
     frame: String,
+    eager: bool,
     enlarge_label: String,
 ) -> impl IntoView {
     view! {
@@ -586,8 +596,8 @@ fn ProductGalleryImage(
             <img
                 src=image.url
                 alt=image.alt_text
-                loading=if image.is_primary { "eager" } else { "lazy" }
-                attr:fetchpriority=if image.is_primary { "high" } else { "auto" }
+                loading=if eager { "eager" } else { "lazy" }
+                attr:fetchpriority=if eager { "high" } else { "auto" }
                 class="h-full w-full object-contain"
             />
             {image.enlarge_href.map(|href| view! {

@@ -44,6 +44,38 @@ pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl In
     let base = StoredValue::new(base);
     let snapshot = StoredValue::new(snapshot);
     let input = RwSignal::new(initial);
+    #[cfg(target_arch = "wasm32")]
+    {
+        let selection = Memo::new(move |_| {
+            snapshot.with_value(|snapshot| {
+                input.with(|input| {
+                    buyer::selected_variant(&snapshot.product, &input.values)
+                        .map(|variant| variant.id.clone())
+                })
+            })
+        });
+        // SSR already chose the initial photo. Subsequent SKU changes leave the
+        // gallery's native thumbnail navigation independent of buyer quote changes.
+        Effect::new(move |previous: Option<Option<String>>| {
+            let selected = selection.get();
+            if previous.as_ref().is_some_and(|previous| previous != &selected) {
+                snapshot.with_value(|snapshot| {
+                    let variant = snapshot.product.variants.iter().find(|variant| Some(&variant.id) == selected.as_ref());
+                    let index = crate::core::variant_gallery_index(&snapshot.product, variant);
+                    let id = crate::core::gallery_radio_id(&snapshot.product.id, index);
+                    use wasm_bindgen::JsCast;
+                    if let Some(radio) = web_sys::window()
+                        .and_then(|window| window.document())
+                        .and_then(|document| document.get_element_by_id(&id))
+                        .and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok())
+                    {
+                        radio.click();
+                    }
+                });
+            }
+            selected
+        });
+    }
     let generation = RwSignal::new(0_u64);
     let link_error = RwSignal::new(false);
     let saved_href = RwSignal::new(None::<(BuyerQuoteCycle, String, String)>);

@@ -269,6 +269,27 @@ pub struct SelectedProductImageViewModel {
     pub is_primary: bool,
 }
 
+fn ordered_product_images(product: &ProductDetail) -> Vec<&crate::model::ProductImage> {
+    let mut images = product.images.iter().collect::<Vec<_>>();
+    // Stable ties retain Product's upstream attachment order, not Media identity.
+    images.sort_by_key(|image| image.position);
+    images
+}
+
+pub(super) fn variant_gallery_index(product: &ProductDetail, variant: Option<&crate::model::ProductVariant>) -> usize {
+    let Some(image_id) = variant.and_then(|variant| variant.image_id.as_deref()) else {
+        return 0;
+    };
+    ordered_product_images(product)
+        .iter()
+        .position(|image| image.id.as_deref() == Some(image_id))
+        .unwrap_or(0)
+}
+
+pub(super) fn gallery_radio_id(product_id: &str, index: usize) -> String {
+    format!("product-gallery-{product_id}-{index}")
+}
+
 // An image source is not automatically safe to expose as a navigation target.
 fn gallery_enlarge_href(source: &str) -> Option<String> {
     let source = source.trim();
@@ -1354,6 +1375,7 @@ mod tests {
             title: "Trail boot".to_string(),
             handle: "trail-boot".to_string(),
             primary_image: Some(crate::model::ProductImage {
+                id: None,
                 media_id: "00000000-0000-0000-0000-000000000001".to_string(),
                 url: "/api/v1/media/00000000-0000-0000-0000-000000000001".to_string(),
                 alt_text: Some("Trail boot side view".to_string()),
@@ -1514,12 +1536,14 @@ mod tests {
             published_at: Some("2026-05-29T00:00:00Z".to_string()),
             images: vec![
                 ProductImage {
+                    id: None,
                     media_id: "8b5d3d0e-6f4f-4d63-9d80-1f2c3a4b5c6d".to_string(),
                     url: "/api/v1/media/8b5d3d0e-6f4f-4d63-9d80-1f2c3a4b5c6d".to_string(),
                     alt_text: Some("Trail boot side view".to_string()),
                     position: 0,
                 },
                 ProductImage {
+                    id: None,
                     media_id: "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d".to_string(),
                     url: "/api/v1/media/1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d".to_string(),
                     alt_text: None,
@@ -1534,6 +1558,7 @@ mod tests {
             }],
             variant_axes: Vec::new(),
             variants: vec![ProductVariant {
+                image_id: None,
                 id: "variant-1".to_string(),
                 title: "Default".to_string(),
                 sku: Some("BOOT-1".to_string()),

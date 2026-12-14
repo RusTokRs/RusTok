@@ -170,6 +170,7 @@ pub(crate) fn map_owner_product_image(
     value: rustok_product::StorefrontProductListImage,
 ) -> ProductImage {
     ProductImage {
+        id: None,
         media_id: value.media_id.to_string(),
         url: value.url,
         alt_text: value.alt_text,

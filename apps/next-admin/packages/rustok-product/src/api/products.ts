@@ -62,6 +62,7 @@ query ProductAdminProductDetail($tenantId: UUID!, $id: UUID!, $locale: String) {
     variants {
       id
       revision
+      imageId
       sku
       barcode
       shippingProfileSlug
@@ -145,6 +146,7 @@ mutation ProductAdminUpdateProduct($idempotencyKey: String!, $id: UUID!, $input:
     variants {
       id
       revision
+      imageId
       sku
       barcode
       shippingProfileSlug
@@ -185,6 +187,7 @@ mutation ProductAdminCreateVariant($idempotencyKey: String!, $productId: UUID!, 
   createProductVariant(idempotencyKey: $idempotencyKey, productId: $productId, input: $input) {
     id
     revision
+    imageId
     sku
     barcode
     title
@@ -207,6 +210,7 @@ mutation ProductAdminUpdateVariant($idempotencyKey: String!, $id: UUID!, $input:
   updateProductVariant(idempotencyKey: $idempotencyKey, id: $id, input: $input) {
     id
     revision
+    imageId
     sku
     barcode
     title
@@ -318,6 +322,7 @@ export type { CreateVariantInput } from './types';
 
 /** Omit a nullable field to keep it; null clears it; a value replaces it. */
 export type UpdateVariantInput = {
+  imageId?: string | null;
   axisValues?: VariantAxisValueInput[];
   sku?: string | null;
   barcode?: string | null;

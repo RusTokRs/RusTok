@@ -1762,6 +1762,7 @@ export function ProductEditorPage({
                 ) : (
                   <ProductVariantsCard
                     variants={variants}
+                    images={images}
                     axes={initialProduct?.variantAxes ?? []}
                     creationDraft={variantCreationDraft}
                     onAddVariant={

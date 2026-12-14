@@ -3300,6 +3300,7 @@ mod tests {
             }],
             variant_axes: Vec::new(),
             variants: vec![crate::model::ProductVariant {
+                image_id: None,
                 id: "variant-1".to_string(),
                 revision: "1".to_string(),
                 sku: Some("COAT-1".to_string()),
@@ -3639,6 +3640,7 @@ mod tests {
             }],
             variant_axes: Vec::new(),
             variants: vec![crate::model::ProductVariant {
+                image_id: None,
                 id: "variant-1".to_string(),
                 revision: "1".to_string(),
                 sku: Some("COAT-1".to_string()),
@@ -4092,6 +4094,7 @@ mod tests {
             }],
             variant_axes: Vec::new(),
             variants: vec![crate::model::ProductVariant {
+                image_id: None,
                 id: "variant-1".to_string(),
                 revision: "1".to_string(),
                 sku: None,
@@ -4274,6 +4277,7 @@ mod tests {
         assert_eq!(rows[0].sku, "COAT-1");
 
         product.variants.push(crate::model::ProductVariant {
+                image_id: None,
             id: "variant-2".to_string(),
             revision: "1".to_string(),
             sku: Some("COAT-BLK-M".to_string()),

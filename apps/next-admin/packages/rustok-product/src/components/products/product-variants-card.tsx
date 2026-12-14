@@ -66,7 +66,7 @@ import {
   Globe,
   Coins
 } from 'lucide-react';
-import type { ProductVariant, ProductVariantPrice } from '../../api/types';
+import type { ProductImage, ProductVariant, ProductVariantPrice } from '../../api/types';
 import { MAX_INVENTORY_QUANTITY } from '../../limits';
 
 interface PriceRowDraft {
@@ -88,6 +88,7 @@ const SUPPORTED_CURRENCIES = [
 
 interface ProductVariantsCardProps {
   variants: ProductVariant[];
+  images?: ProductImage[];
   axes?: VariantAxisConfig[];
   onAddVariant?: (variant: CreateVariantInput) => Promise<void>;
   onUpdateVariant?: (id: string, variant: UpdateVariantInput) => Promise<void>;
@@ -99,6 +100,7 @@ interface ProductVariantsCardProps {
 
 export function ProductVariantsCard({
   variants,
+  images = [],
   axes = [],
   onAddVariant,
   onUpdateVariant,
@@ -108,6 +110,7 @@ export function ProductVariantsCard({
 }: ProductVariantsCardProps) {
   const combinationsCopy = useTranslations('product.combinations');
   const creationCopy = useTranslations('product.variantCreate');
+  const mediaCopy = useTranslations('product.mediaGallery');
   const combinationAxes = React.useCallback(
     () => savedCombinationAxes(axes),
     [axes]
@@ -128,6 +131,9 @@ export function ProductVariantsCard({
   const [formPrices, setFormPrices] = React.useState<PriceRowDraft[]>([]);
   const [formStock, setFormStock] = React.useState('0');
   const [formPolicy, setFormPolicy] = React.useState('deny');
+  const [formImageId, setFormImageId] = React.useState<string | null>(null);
+  const galleryOptions = [...images].sort((left, right) => left.position - right.position);
+  const selectedImage = galleryOptions.find((image) => image.id === formImageId);
 
   const openAddDialog = () => {
     setError(null);
@@ -174,6 +180,7 @@ export function ProductVariantsCard({
     setError(null);
     setEditingVariant(variant);
     setFormSku(variant.sku || '');
+    setFormImageId(variant.imageId ?? null);
     setFormAxisValues(variant.axisValues);
     setFormBarcode(variant.barcode || '');
     setFormShippingProfile(variant.shippingProfileSlug ?? '');
@@ -333,6 +340,7 @@ export function ProductVariantsCard({
           sku: formSku,
           barcode: formBarcode,
           shippingProfileSlug: formShippingProfile,
+          imageId: formImageId,
           inventoryQuantity: qty,
           inventoryPolicy: formPolicy,
           prices: formPrices
@@ -711,6 +719,42 @@ export function ProductVariantsCard({
                   }
                 />
               </div>
+              {editingVariant && (
+                <div className='space-y-1.5'>
+                  <Label htmlFor='var-image'>{mediaCopy('variantImage')}</Label>
+                  <Select
+                    value={formImageId ?? 'cover'}
+                    disabled={disabled || isBusy}
+                    onValueChange={(value) => setFormImageId(value === 'cover' ? null : value)}
+                  >
+                    <SelectTrigger id='var-image' className='w-full'>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value='cover'>{mediaCopy('variantUseCover')}</SelectItem>
+                      {formImageId && !selectedImage && (
+                        <SelectItem value={formImageId} disabled>
+                          {mediaCopy('variantImageUnavailable')}
+                        </SelectItem>
+                      )}
+                      {galleryOptions.map((image, index) => (
+                        <SelectItem key={image.id} value={image.id}>
+                          {mediaCopy('variantImageOption', { number: index + 1 })}
+                          {image.altText?.trim() ? ' · ' + image.altText.trim() : ''}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  {selectedImage && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={selectedImage.url}
+                      alt={selectedImage.altText ?? ''}
+                      className='size-20 rounded border object-contain'
+                    />
+                  )}
+                </div>
+              )}
               {!editingVariant && formAxisValues.length > 0 && (
                 <div className='space-y-2'>
                   <p>

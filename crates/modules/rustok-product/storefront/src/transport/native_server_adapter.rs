@@ -133,6 +133,7 @@ pub(super) fn map_product_detail(value: rustok_product::dto::ProductResponse) ->
             .images
             .into_iter()
             .map(|image| ProductImage {
+                id: Some(image.id.to_string()),
                 media_id: image.media_id.to_string(),
                 url: image.url,
                 alt_text: image.alt_text,
@@ -172,6 +173,7 @@ pub(super) fn map_product_detail(value: rustok_product::dto::ProductResponse) ->
             .variants
             .into_iter()
             .map(|item| ProductVariant {
+                image_id: item.image_id.map(|id| id.to_string()),
                 id: item.id.to_string(),
                 title: item.title,
                 sku: item.sku,

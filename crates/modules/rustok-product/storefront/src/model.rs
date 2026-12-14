@@ -89,6 +89,8 @@ pub struct ProductListItem {
 /// Catalog-card media summary resolved by the Product owner.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ProductImage {
+    #[serde(default)]
+    pub id: Option<String>,
     #[serde(rename = "mediaId")]
     pub media_id: String,
     pub url: String,
@@ -216,6 +218,8 @@ pub struct ProductTranslation {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ProductVariant {
     pub id: String,
+    #[serde(rename = "imageId", default)]
+    pub image_id: Option<String>,
     pub title: String,
     pub sku: Option<String>,
     #[serde(rename = "inventoryQuantity")]

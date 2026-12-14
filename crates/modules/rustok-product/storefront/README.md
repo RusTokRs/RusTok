@@ -37,8 +37,11 @@ wires Cart SSR and the optional buyer assets explicitly.
   in Product's order loads eagerly; other main images are lazy. Full-size photo
   links are available for safe web or root-relative media sources. Variant
   options are labeled controls backed by the Product owner's existing axis and
-  quote state. The gallery belongs to the product, not an individual SKU;
-  Page Builder purchase links continue to use the existing SKU and quantity handoff.
+  quote state. A SKU can point to an attachment in that product’s gallery. The
+  initial SSR selection and later exact SKU changes select that photo (or the
+  product cover when none is assigned); shoppers can then browse thumbnails
+  independently. Page Builder purchase links continue to use the existing SKU
+  and quantity handoff.
   The GraphQL adapter distinguishes a missing response field from an explicit null
   product. It decodes camelCase search options separately from the native payload.
   On wider screens, search and facets sit beside the results in a two-column layout;

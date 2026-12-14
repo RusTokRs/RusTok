@@ -38,6 +38,7 @@ fn valid_update_request(request: &str) -> bool {
         return false;
     }
     if !draft.has_changes()
+        || matches!(&draft.image_id, rustok_api::Patch::Set(id) if !valid_uuid(id))
         || draft
             .expected_revision
             .as_deref()

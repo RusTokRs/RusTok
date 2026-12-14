@@ -1749,6 +1749,7 @@ mod public_channel_inventory_tests {
             id: Uuid::new_v4(),
             revision: "1".to_owned(),
             product_id: Uuid::new_v4(),
+            image_id: None,
             sku: None,
             barcode: None,
             shipping_profile_slug: None,

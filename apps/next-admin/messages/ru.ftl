@@ -1899,5 +1899,9 @@ email-notAvailable = Недоступно
 
 product-mediaGallery-hint = Первое изображение показывается как обложка в каталоге и на странице товара.
 product-mediaGallery-cover = Обложка
+product-mediaGallery-variantImage = Основное фото SKU
+product-mediaGallery-variantUseCover = Использовать обложку товара
+product-mediaGallery-variantImageOption = Фото { $number }
+product-mediaGallery-variantImageUnavailable = Фото недоступно
 product-mediaGallery-makeCover = Сделать обложкой
 product-mediaGallery-attachAsCover = Добавить как обложку
