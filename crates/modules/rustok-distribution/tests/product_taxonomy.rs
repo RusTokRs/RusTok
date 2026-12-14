@@ -484,3 +484,60 @@ async fn product_category_copy_preserves_taxonomy_presentation_and_routes() {
     assert_eq!(categories[0].slug, "footwear");
     assert_eq!(categories[0].name, "Footwear");
 }
+
+#[tokio::test]
+async fn category_thumbnail_admin_needs_the_live_structural_product_row() -> TestResult<()> {
+    use rustok_api::PortErrorKind;
+    use rustok_product::category_image_admin::{CategoryImageScope, CategoryImageWrite};
+
+    let db = setup_database().await?;
+    let port = in_process_product_taxonomy_port(db.clone());
+    let tenant_id = Uuid::new_v4();
+    let category_id = Uuid::new_v4();
+    let scope = || CategoryImageScope {
+        tenant_id,
+        security: SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4())),
+        media: None,
+    };
+    let txn = db.begin().await?;
+    sync_module_category_in_tx(&txn, tenant_id, SyncModuleCategoryInput {
+        category_id,
+        module_scope: "product".into(),
+        canonical_key: format!("product-category-{category_id}"),
+        locale: "en".into(),
+        name: "Cameras".into(),
+        slug: "cameras".into(),
+        aliases: Vec::new(),
+        description: None,
+        parent_id: None,
+        position: 0,
+        icon_key: None,
+        color: None,
+    }).await?;
+    txn.commit().await?;
+
+    assert_eq!(port.read_category_image(scope(), category_id).await.unwrap_err().kind, PortErrorKind::NotFound);
+
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "INSERT INTO catalog_categories (id, tenant_id, code, path) VALUES ($1, $2, 'cameras', 'cameras')",
+        vec![category_id.into(), tenant_id.into()],
+    )).await?;
+    let loaded = port.read_category_image(scope(), category_id).await?;
+    assert_eq!(loaded.category_id, category_id);
+    assert_eq!(loaded.revision, 0);
+
+    let clear = CategoryImageWrite { expected_revision: loaded.revision, image_media_id: None };
+    let saved = port.write_category_image(scope(), category_id, clear).await?;
+    assert_eq!(saved, loaded);
+    let stale = CategoryImageWrite { expected_revision: 1, ..clear };
+    assert_eq!(port.write_category_image(scope(), category_id, stale).await.unwrap_err().kind, PortErrorKind::Conflict);
+
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "UPDATE catalog_categories SET deleted_at = CURRENT_TIMESTAMP WHERE tenant_id = $1 AND id = $2",
+        vec![tenant_id.into(), category_id.into()],
+    )).await?;
+    assert_eq!(port.write_category_image(scope(), category_id, clear).await.unwrap_err().kind, PortErrorKind::NotFound);
+    Ok(())
+}

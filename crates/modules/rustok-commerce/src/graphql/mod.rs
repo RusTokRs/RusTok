@@ -1,4 +1,5 @@
 mod brand_media;
+mod category_image_admin;
 #[cfg(feature = "marketplace-financial")]
 mod marketplace_financial;
 mod mutations;

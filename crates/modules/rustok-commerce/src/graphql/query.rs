@@ -2349,6 +2349,13 @@ impl CommerceQuery {
             .map(|items| items.into_iter().map(Into::into).collect())
     }
 
+    async fn product_category_image(
+        &self, ctx: &Context<'_>, locale: String, category_id: Uuid,
+    ) -> Result<crate::graphql::category_image_admin::GqlProductCategoryImage> {
+        crate::graphql::category_image_admin::read(ctx, &locale, category_id)
+            .await.map_err(Into::into)
+    }
+
     /// Catalog filters; `shopPreview` requests bounded category imagery instead of attribute options.
     async fn storefront_catalog_search_options(
         &self,
