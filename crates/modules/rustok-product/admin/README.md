@@ -9,6 +9,25 @@ Leptos admin UI package for the `rustok-product` module.
 
 For full public interface and contract definitions, see [CRATE_API.md](CRATE_API.md).
 
+## Category image admin contract
+
+Product category image reads and writes dispatch through one admitted Product
+use case. Commerce GraphQL exposes `productCategoryImage` and
+`setProductCategoryImage`; the native admin server functions use
+`product/admin/category-image` and `product/admin/set-category-image`.
+The selected embedded Product and Taxonomy owners admit only a live structural
+category in the authenticated tenant. Assigning an image also requires the
+effective Media module, Media read permission, and a deliverable public image.
+A clear must be explicit: GraphQL passes `imageMediaId: null`; native uses
+`clear`. Revisions are decimal strings across transports. On a stale revision
+the editor must reload, not retry with the latest revision automatically.
+The routed Categories workspace embeds the Media-owned public image picker for
+an admitted structural category. A selected file or removal remains a local
+draft until **Save**. Failed or stale saves never update the stored selection.
+Changing authenticated scope or category discards the local draft and any late
+response. The picker does not upload a new file or write Product media
+attachments.
+
 ## Responsibilities
 
 - Exposes the product catalog admin root view used by `apps/admin`.

@@ -61,7 +61,8 @@ pub use category_delete::TaxonomyCategoryDeleteCleanupPort;
 pub use category_hierarchy::{MAX_TAXONOMY_CATEGORY_DEPTH, lock_category_hierarchy_writer_in_tx};
 #[cfg(feature = "server")]
 pub use category_presentation::{
-    TAXONOMY_CATEGORY_ICON_KEY_MAX_BYTES, TaxonomyCategoryMediaReferenceValidator,
+    PreparedModuleCategoryImage, TAXONOMY_CATEGORY_ICON_KEY_MAX_BYTES,
+    TaxonomyCategoryMediaReferenceValidator, apply_prepared_module_category_image_in_tx,
     normalize_taxonomy_category_color, normalize_taxonomy_category_icon_key,
 };
 #[cfg(feature = "server")]

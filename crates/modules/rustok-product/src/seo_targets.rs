@@ -157,12 +157,15 @@ impl SeoTargetProvider for ProductSeoTargetProvider {
             .map(|projection| (projection.id, projection))
             .collect::<HashMap<_, _>>();
         let mut public_covers = if visible_public_ids.is_some() {
+            // Resolve the borrowed map lookups before entering the async loader.
+            let selected: Vec<_> = request
+                .target_ids
+                .iter()
+                .filter_map(|id| by_id.get(id))
+                .collect();
             load_public_covers(
                 runtime,
-                request
-                    .target_ids
-                    .iter()
-                    .filter_map(|id: &Uuid| by_id.get(id)),
+                selected,
                 request.tenant_id,
                 request.locale,
                 request.default_locale,

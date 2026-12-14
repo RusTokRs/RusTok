@@ -1499,6 +1499,19 @@ impl CommerceCatalogMutation {
         Ok(true)
     }
 
+    async fn set_product_category_image(
+        &self,
+        ctx: &Context<'_>,
+        locale: String,
+        category_id: Uuid,
+        expected_revision: String,
+        image_media_id: MaybeUndefined<Uuid>,
+    ) -> Result<crate::graphql::category_image_admin::GqlProductCategoryImage> {
+        crate::graphql::category_image_admin::write(
+            ctx, &locale, category_id, &expected_revision, image_media_id,
+        ).await
+    }
+
     async fn create_catalog_category(
         &self,
         ctx: &Context<'_>,

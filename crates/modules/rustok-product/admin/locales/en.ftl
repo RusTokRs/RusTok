@@ -364,3 +364,16 @@ product-media-projectionUnavailable = Product images are unavailable. Saved Medi
 
 product-document-recoveryUnavailable = Product recovery is unavailable. Reload without clearing browser storage.
 product-document-pending = The Product write is unresolved. Retry the saved request before editing.
+
+product-category-image-title = Category image
+product-category-image-close = Close
+product-category-image-current = Current image asset
+product-category-image-none = No image
+product-category-image-selected = Selection to save
+product-category-image-save = Save image
+product-category-image-clear = Select no image
+product-category-image-reload = Reload image
+product-category-image-loading = Loading category image…
+product-category-image-load-error = Could not load the category image.
+product-category-image-save-error = Could not confirm the change. Reload the image before editing again.
+product-category-image-saved = Category image saved.

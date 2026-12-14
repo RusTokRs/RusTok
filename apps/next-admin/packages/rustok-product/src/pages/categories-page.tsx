@@ -1,7 +1,8 @@
 'use client';
 
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 import { useLocale } from '@rustok/next-fluent/client';
+import { useEnabledModulesContext } from '@/shared/lib/enabled-modules-context';
 import { useAdminQuery } from '@/shared/hooks/use-admin-query';
 import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
 import {
@@ -13,12 +14,22 @@ import {
 } from '@/shared/ui/shadcn/card';
 import { createCatalogCategory, listCatalogCategories } from '../api/categories';
 import type { CreateCatalogCategoryPayload } from '../api/types';
+import { getCategoryImagePermissions } from '../api/category-image';
+import { CategoryImageDialog, type CategoryImagePickerRenderer } from '../components/categories/category-image-dialog';
 import { CategoriesTable } from '../components/categories/categories-table';
 import { CategoryCreateDialog } from '../components/categories/category-create-dialog';
 
-export function CategoriesPage() {
+export function CategoriesPage({ renderImagePicker }: { renderImagePicker?: CategoryImagePickerRenderer } = {}) {
   const { scope, graphqlScope, loading } = useDashboardSessionScope();
   const locale = useLocale();
+  const { enabledModules } = useEnabledModulesContext();
+  const [intent, setIntent] = useState<{ scopeKey: string; locale: string; id: string } | null>(null);
+  const canManageModule = enabledModules.includes('product') && enabledModules.includes('taxonomy') && enabledModules.includes('media');
+  const loadPermissions = useCallback(() => graphqlScope && canManageModule
+    ? getCategoryImagePermissions(graphqlScope)
+    : Promise.resolve({ manage: false, choose: false }), [graphqlScope, canManageModule]);
+  const { result: imagePermissions } = useAdminQuery(loadPermissions, { retainResultOnReload: false });
+
   const load = useCallback(async () => {
     if (!graphqlScope) throw new Error('Sign in to manage categories.');
     return listCatalogCategories(graphqlScope, locale);
@@ -28,6 +39,10 @@ export function CategoriesPage() {
   if (result.status === 'error') return <p role='alert'>{result.message}</p>;
   if (!graphqlScope) return null;
   const categories = result.data;
+  const imageAccess = imagePermissions.status === 'ready' ? imagePermissions.data : null;
+  const activeCategory = canManageModule && imageAccess?.manage && intent && intent.scopeKey === scope?.key && intent.locale === locale
+    ? categories.find((category) => category.id === intent.id && category.kind === 'structural')
+    : undefined;
   async function onCreateCategory(payload: CreateCatalogCategoryPayload) {
     if (!graphqlScope) throw new Error('Sign in to manage categories.');
     await createCatalogCategory(graphqlScope, payload, locale);
@@ -60,9 +75,22 @@ export function CategoriesPage() {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <CategoriesTable categories={categories} />
+            <CategoriesTable categories={categories} onEditImage={canManageModule && imageAccess?.manage && scope
+              ? (id) => setIntent({ scopeKey: scope.key, locale, id })
+              : undefined} />
           </CardContent>
         </Card>
+        {activeCategory && (
+          <CategoryImageDialog
+            key={JSON.stringify([scope?.key, locale, activeCategory.id])}
+            category={activeCategory}
+            opts={graphqlScope}
+            locale={locale}
+            canChoose={imageAccess?.choose === true && Boolean(renderImagePicker)}
+            renderImagePicker={renderImagePicker}
+            onClose={() => setIntent(null)}
+          />
+        )}
     </div>
   );
 }

@@ -35,6 +35,14 @@ pub trait TaxonomyCategoryMediaReferenceValidator: Send + Sync {
     ) -> TaxonomyResult<()>;
 }
 
+/// Bound Taxonomy authorization and Media validation. Only the owner can
+/// create this value; the embedding adapter consumes it under its own row lock.
+pub struct PreparedModuleCategoryImage<'a> {
+    tenant_id: Uuid,
+    target: TaxonomyModuleCategoryImageTarget<'a>,
+    input: SetTaxonomyModuleCategoryImageInput,
+}
+
 impl TaxonomyService {
     /// Read the canonical presentation owned by a shared Category.
     ///
@@ -140,6 +148,23 @@ impl TaxonomyService {
         input: SetTaxonomyModuleCategoryImageInput,
         media_validator: Option<&dyn TaxonomyCategoryMediaReferenceValidator>,
     ) -> TaxonomyResult<TaxonomyCategoryPresentation> {
+        let prepared = self.prepare_module_category_image(tenant_id, security, target, input, media_validator)
+            .await?;
+        let txn = self.database().begin().await?;
+        let result = apply_prepared_module_category_image_in_tx(&txn, prepared).await?;
+        txn.commit().await?;
+        Ok(result)
+    }
+
+    /// Validate before the calling adapter opens its write transaction.
+    pub async fn prepare_module_category_image<'a>(
+        &self,
+        tenant_id: Uuid,
+        security: &SecurityContext,
+        target: TaxonomyModuleCategoryImageTarget<'a>,
+        input: SetTaxonomyModuleCategoryImageInput,
+        media_validator: Option<&dyn TaxonomyCategoryMediaReferenceValidator>,
+    ) -> TaxonomyResult<PreparedModuleCategoryImage<'a>> {
         enforce_module_category_presentation_scope(security, Action::Update)?;
         if input.expected_revision < 0 {
             return Err(TaxonomyError::validation(
@@ -155,24 +180,26 @@ impl TaxonomyService {
         load_module_category_for_image(self.database(), tenant_id, target, None).await?;
         validate_media_references(media_validator, tenant_id, input.image_media_id, None).await?;
 
-        let txn = self.database().begin().await?;
-        // Both presentation writers serialize on the term. Recheck the exact
-        // owner here so a concurrent delete or reassignment cannot pass CAS.
-        load_module_category_for_image(&txn, tenant_id, target, Some(LockType::Update)).await?;
-        let existing = category_presentation_row(&txn, tenant_id, target.term_id).await?;
-        let composed = SetTaxonomyCategoryPresentationInput {
-            icon_key: existing.as_ref().and_then(|row| row.icon_key.clone()),
-            color: existing.as_ref().and_then(|row| row.color.clone()),
-            cover_media_id: existing.as_ref().and_then(|row| row.cover_media_id.map(Into::into)),
-            image_media_id: input.image_media_id,
-            expected_revision: Some(input.expected_revision),
-        };
-        let result = persist_category_presentation(
-            &txn, tenant_id, target.term_id, existing, composed,
-        ).await?;
-        txn.commit().await?;
-        Ok(result)
+        Ok(PreparedModuleCategoryImage { tenant_id, target, input })
     }
+}
+
+/// Recheck and update the exact Taxonomy owner in the embedding transaction.
+pub async fn apply_prepared_module_category_image_in_tx(
+    txn: &DatabaseTransaction,
+    prepared: PreparedModuleCategoryImage<'_>,
+) -> TaxonomyResult<TaxonomyCategoryPresentation> {
+    let PreparedModuleCategoryImage { tenant_id, target, input } = prepared;
+    load_module_category_for_image(txn, tenant_id, target, Some(LockType::Update)).await?;
+    let existing = category_presentation_row(txn, tenant_id, target.term_id).await?;
+    let composed = SetTaxonomyCategoryPresentationInput {
+        icon_key: existing.as_ref().and_then(|row| row.icon_key.clone()),
+        color: existing.as_ref().and_then(|row| row.color.clone()),
+        cover_media_id: existing.as_ref().and_then(|row| row.cover_media_id.map(Into::into)),
+        image_media_id: input.image_media_id,
+        expected_revision: Some(input.expected_revision),
+    };
+    persist_category_presentation(txn, tenant_id, target.term_id, existing, composed).await
 }
 
 async fn category_presentation_row<C: ConnectionTrait>(

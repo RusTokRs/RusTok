@@ -1983,3 +1983,16 @@ pages-homepages-picker-empty = Подходящих опубликованных
 pages-homepages-picker-previous = Предыдущие результаты
 pages-homepages-picker-next = Следующие результаты
 pages-homepages-picker-retry = Повторить поиск
+
+product-categoryImage-title = Изображение категории
+product-categoryImage-edit = Изменить изображение
+product-categoryImage-loading = Загружаем изображение категории…
+product-categoryImage-loadError = Не удалось загрузить изображение категории.
+product-categoryImage-reload = Обновить
+product-categoryImage-selected = Выбранное изображение:
+product-categoryImage-none = Изображение категории не выбрано.
+product-categoryImage-clear = Удалить изображение
+product-categoryImage-save = Сохранить изображение
+product-categoryImage-saved = Изображение категории сохранено.
+product-categoryImage-conflict = Изображение изменилось. Обновите данные перед повторным редактированием.
+product-categoryImage-saveError = Не удалось подтвердить изменение. Обновите данные перед повторной попыткой.

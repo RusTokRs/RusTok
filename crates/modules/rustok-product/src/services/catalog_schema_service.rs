@@ -27,6 +27,7 @@ pub use attribute_lifecycle::{
     UpdateAttributeDefinitionInput,
 };
 mod categories;
+pub use categories::product_category_image_owner_key;
 pub(crate) mod effective_forms;
 pub(crate) mod policy;
 mod schemas;

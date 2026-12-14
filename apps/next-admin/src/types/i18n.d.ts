@@ -1968,6 +1968,30 @@ export type AppMessageKey =
   | 'product.catalog.sortDirection'
   | 'product-catalog-truncated'
   | 'product.catalog.truncated'
+  | 'product-categoryImage-clear'
+  | 'product.categoryImage.clear'
+  | 'product-categoryImage-conflict'
+  | 'product.categoryImage.conflict'
+  | 'product-categoryImage-edit'
+  | 'product.categoryImage.edit'
+  | 'product-categoryImage-loadError'
+  | 'product.categoryImage.loadError'
+  | 'product-categoryImage-loading'
+  | 'product.categoryImage.loading'
+  | 'product-categoryImage-none'
+  | 'product.categoryImage.none'
+  | 'product-categoryImage-reload'
+  | 'product.categoryImage.reload'
+  | 'product-categoryImage-save'
+  | 'product.categoryImage.save'
+  | 'product-categoryImage-saved'
+  | 'product.categoryImage.saved'
+  | 'product-categoryImage-saveError'
+  | 'product.categoryImage.saveError'
+  | 'product-categoryImage-selected'
+  | 'product.categoryImage.selected'
+  | 'product-categoryImage-title'
+  | 'product.categoryImage.title'
   | 'product-categoryRuleHint'
   | 'product.categoryRuleHint'
   | 'product-categoryRuleLabel'
@@ -5628,6 +5652,30 @@ export interface AppMessageArgs {
   'product.catalog.sortDirection'?: Record<string, never>;
   'product-catalog-truncated'?: Record<string, never>;
   'product.catalog.truncated'?: Record<string, never>;
+  'product-categoryImage-clear'?: Record<string, never>;
+  'product.categoryImage.clear'?: Record<string, never>;
+  'product-categoryImage-conflict'?: Record<string, never>;
+  'product.categoryImage.conflict'?: Record<string, never>;
+  'product-categoryImage-edit'?: Record<string, never>;
+  'product.categoryImage.edit'?: Record<string, never>;
+  'product-categoryImage-loadError'?: Record<string, never>;
+  'product.categoryImage.loadError'?: Record<string, never>;
+  'product-categoryImage-loading'?: Record<string, never>;
+  'product.categoryImage.loading'?: Record<string, never>;
+  'product-categoryImage-none'?: Record<string, never>;
+  'product.categoryImage.none'?: Record<string, never>;
+  'product-categoryImage-reload'?: Record<string, never>;
+  'product.categoryImage.reload'?: Record<string, never>;
+  'product-categoryImage-save'?: Record<string, never>;
+  'product.categoryImage.save'?: Record<string, never>;
+  'product-categoryImage-saved'?: Record<string, never>;
+  'product.categoryImage.saved'?: Record<string, never>;
+  'product-categoryImage-saveError'?: Record<string, never>;
+  'product.categoryImage.saveError'?: Record<string, never>;
+  'product-categoryImage-selected'?: Record<string, never>;
+  'product.categoryImage.selected'?: Record<string, never>;
+  'product-categoryImage-title'?: Record<string, never>;
+  'product.categoryImage.title'?: Record<string, never>;
   'product-categoryRuleHint'?: Record<string, never>;
   'product.categoryRuleHint'?: Record<string, never>;
   'product-categoryRuleLabel'?: Record<string, never>;
@@ -9289,6 +9337,30 @@ export interface AppMessages {
   'product.catalog.sortDirection': Record<string, never>;
   'product-catalog-truncated': Record<string, never>;
   'product.catalog.truncated': Record<string, never>;
+  'product-categoryImage-clear': Record<string, never>;
+  'product.categoryImage.clear': Record<string, never>;
+  'product-categoryImage-conflict': Record<string, never>;
+  'product.categoryImage.conflict': Record<string, never>;
+  'product-categoryImage-edit': Record<string, never>;
+  'product.categoryImage.edit': Record<string, never>;
+  'product-categoryImage-loadError': Record<string, never>;
+  'product.categoryImage.loadError': Record<string, never>;
+  'product-categoryImage-loading': Record<string, never>;
+  'product.categoryImage.loading': Record<string, never>;
+  'product-categoryImage-none': Record<string, never>;
+  'product.categoryImage.none': Record<string, never>;
+  'product-categoryImage-reload': Record<string, never>;
+  'product.categoryImage.reload': Record<string, never>;
+  'product-categoryImage-save': Record<string, never>;
+  'product.categoryImage.save': Record<string, never>;
+  'product-categoryImage-saved': Record<string, never>;
+  'product.categoryImage.saved': Record<string, never>;
+  'product-categoryImage-saveError': Record<string, never>;
+  'product.categoryImage.saveError': Record<string, never>;
+  'product-categoryImage-selected': Record<string, never>;
+  'product.categoryImage.selected': Record<string, never>;
+  'product-categoryImage-title': Record<string, never>;
+  'product.categoryImage.title': Record<string, never>;
   'product-categoryRuleHint': Record<string, never>;
   'product.categoryRuleHint': Record<string, never>;
   'product-categoryRuleLabel': Record<string, never>;
