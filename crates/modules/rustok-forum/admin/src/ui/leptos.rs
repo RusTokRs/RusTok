@@ -1597,11 +1597,11 @@ fn HistoricalQuotePreview(
                 && !removed_ids.with(|ids| revision.with_value(|id| ids.contains(id))),
         )
     });
-    let generation = RwSignal::new(0_u64);
+    let generation = RwSignal::new(uuid::Uuid::new_v4());
     let state = RwSignal::new(None);
     Effect::new(move |_| {
         scope.get();
-        generation.update(|value| *value = value.wrapping_add(1));
+        generation.set(uuid::Uuid::new_v4());
         state.set(None);
     });
     let toggle = move |_| {
@@ -1610,7 +1610,7 @@ fn HistoricalQuotePreview(
         if !captured.5 || captured.0.is_none() || captured.2.is_none() {
             return;
         }
-        let request = generation.get_untracked().wrapping_add(1);
+        let request = uuid::Uuid::new_v4();
         generation.set(request);
         if state.with_untracked(|value: &Option<(_, HistoricalPreviewState)>| {
             value

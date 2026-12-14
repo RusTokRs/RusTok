@@ -321,6 +321,14 @@ mod tests {
     }
 
     #[test]
+    fn historical_quote_preview_uses_a_non_repeating_request_identity() {
+        let source = include_str!("leptos.rs");
+        assert!(source.contains("let generation = RwSignal::new(uuid::Uuid::new_v4());"));
+        assert!(source.contains("let request = uuid::Uuid::new_v4();"));
+        assert!(!source.contains("generation.get_untracked().wrapping_add(1)"));
+    }
+
+    #[test]
     fn admin_ui_locale_uses_the_shared_canonical_locale_contract() {
         assert_eq!(forum_admin_ui_locale(Some(" ar_sa ")), "ar-SA");
         assert_eq!(forum_admin_ui_locale(Some("pt_br")), "pt-BR");
