@@ -1,0 +1,45 @@
+name: Blog Search PostgreSQL probe
+on:
+  push:
+    branches: ["ci/blog-search-postgres-5a02a93"]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+jobs:
+  blog-search:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: rustok_search_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: local-ci-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d rustok_search_test"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+      - name: Run Blog projection scenarios on real PostgreSQL
+        shell: bash
+        env:
+          RUSTOK_SEARCH_TEST_DATABASE_URL: postgresql://postgres:local-ci-only@127.0.0.1:5432/rustok_search_test
+        run: |
+          set -o pipefail
+          test "$(git rev-parse HEAD^)" = 5a02a93d0ab5a75be92d84f54ab828e014e591a4
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/blog-search-postgres-probe.yml
+          cargo test --locked -p rustok-search --test blog_projection_postgres_test --config 'profile.dev.package."*".opt-level=0' -- --nocapture 2>&1 | tee "$RUNNER_TEMP/blog-search-postgres.log"
+          grep -E 'test result: ok\. 8 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/blog-search-postgres.log"
+          ! grep -F 'skipping Blog search projection lifecycle test' "$RUNNER_TEMP/blog-search-postgres.log"
