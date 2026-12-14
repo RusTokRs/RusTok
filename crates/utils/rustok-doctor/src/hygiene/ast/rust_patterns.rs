@@ -1,4 +1,4 @@
-use super::{is_test_item, AstFinding, Severity};
+use super::{AstFinding, Severity, is_test_item};
 use crate::catalog::rule::*;
 use std::collections::BTreeSet;
 
@@ -217,7 +217,11 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
 
         if matches!(
             method.as_str(),
-            "assume_init" | "assume_init_read" | "assume_init_ref" | "assume_init_mut" | "assume_init_drop"
+            "assume_init"
+                | "assume_init_read"
+                | "assume_init_ref"
+                | "assume_init_mut"
+                | "assume_init_drop"
         ) {
             self.add(
                 item.span().start().line,
@@ -250,7 +254,10 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     fn visit_expr_call(&mut self, item: &'ast ExprCall) {
         if let Expr::Path(function) = item.func.as_ref() {
             let path = &function.path;
-            let last = path.segments.last().map(|segment| segment.ident.to_string());
+            let last = path
+                .segments
+                .last()
+                .map(|segment| segment.ident.to_string());
 
             if matches!(last.as_deref(), Some("transmute" | "transmute_copy")) {
                 self.add(
@@ -276,7 +283,13 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
 
             if matches!(
                 last.as_deref(),
-                Some("assume_init" | "assume_init_read" | "assume_init_ref" | "assume_init_mut" | "assume_init_drop")
+                Some(
+                    "assume_init"
+                        | "assume_init_read"
+                        | "assume_init_ref"
+                        | "assume_init_mut"
+                        | "assume_init_drop"
+                )
             ) {
                 self.add(
                     item.span().start().line,
@@ -301,7 +314,11 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 );
             }
 
-            if path.segments.iter().any(|segment| segment.ident == "LinkedList") {
+            if path
+                .segments
+                .iter()
+                .any(|segment| segment.ident == "LinkedList")
+            {
                 self.add(
                     item.span().start().line,
                     RUST_LINKEDLIST_LOCALITY,
@@ -373,7 +390,8 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
 
         if let Some(inner) = first_type_argument(&last.arguments) {
             let inner_name = simple_type_name(inner);
-            let redundant = (name == "Box" && matches!(inner_name.as_deref(), Some("Vec" | "String")))
+            let redundant = (name == "Box"
+                && matches!(inner_name.as_deref(), Some("Vec" | "String")))
                 || (name == "Vec" && inner_name.as_deref() == Some("Box"));
             if redundant {
                 self.add(
@@ -463,9 +481,7 @@ fn expr_identity(expression: &Expr) -> Option<String> {
             Some(format!("{base}.{member}"))
         }
         Expr::Reference(reference) => expr_identity(&reference.expr),
-        Expr::Unary(unary) if matches!(&unary.op, UnOp::Deref(_)) => {
-            expr_identity(&unary.expr)
-        }
+        Expr::Unary(unary) if matches!(&unary.op, UnOp::Deref(_)) => expr_identity(&unary.expr),
         Expr::MethodCall(call)
             if matches!(
                 call.method.to_string().as_str(),
@@ -494,7 +510,7 @@ fn is_borrowed_format_macro(expression: &Expr) -> bool {
     };
     matches!(
         strip_parens(&reference.expr),
-        Expr::Macro(mac) if mac.path.segments.last().is_some_and(|segment| segment.ident == "format")
+        Expr::Macro(mac) if mac.mac.path.segments.last().is_some_and(|segment| segment.ident == "format")
     )
 }
 
@@ -518,7 +534,12 @@ fn is_box_new(path: &Path) -> bool {
 
 fn is_heap_collection_constructor(expression: &Expr) -> bool {
     match strip_parens(expression) {
-        Expr::Macro(mac) => mac.path.segments.last().is_some_and(|segment| segment.ident == "vec"),
+        Expr::Macro(mac) => mac
+            .mac
+            .path
+            .segments
+            .last()
+            .is_some_and(|segment| segment.ident == "vec"),
         Expr::Call(call) => {
             let Expr::Path(function) = call.func.as_ref() else {
                 return false;
@@ -536,10 +557,7 @@ fn is_heap_collection_constructor(expression: &Expr) -> bool {
                     "new" | "with_capacity" | "from" | "from_iter"
                 )
         }
-        Expr::MethodCall(call) => matches!(
-            call.method.to_string().as_str(),
-            "to_vec" | "to_owned"
-        ),
+        Expr::MethodCall(call) => matches!(call.method.to_string().as_str(), "to_vec" | "to_owned"),
         _ => false,
     }
 }
@@ -558,5 +576,8 @@ fn simple_type_name(ty: &Type) -> Option<String> {
     let Type::Path(path) = ty else {
         return None;
     };
-    path.path.segments.last().map(|segment| segment.ident.to_string())
+    path.path
+        .segments
+        .last()
+        .map(|segment| segment.ident.to_string())
 }

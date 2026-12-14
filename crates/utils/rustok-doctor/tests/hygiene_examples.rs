@@ -1413,7 +1413,6 @@ fn production() -> Result<(), DatabaseError> {
     );
 }
 
-
 #[test]
 fn ast_rust_engineering_reports_borrowed_clone_and_owned_conversion_candidates() {
     let source = r#"
