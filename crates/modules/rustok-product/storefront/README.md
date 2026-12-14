@@ -37,9 +37,12 @@ wires Cart SSR and the optional buyer assets explicitly.
   panel, while ordinary tab activation never changes the URL or buyer state.
   Both sections and their anchors remain accessible without JavaScript, and
   a single available section is rendered by itself.
-  Prices and compare-at labels come from Product's
+  Catalog card prices and compare-at labels come from Product's
   catalog snapshot, not from the buyer quote. The published Page Builder Product
   Showcase can open this route via the host's locale-aware `catalog:open` action.
+  Product detail puts the title and available vendor above the current Pricing
+  quote, followed by SKU options. Quantity and Add to cart share a wrapping row;
+  Checkout remains scoped to the confirmed Cart.
   Product detail places the owner-ordered photo gallery beside the existing
   buyer panel on wide screens and stacks them on small screens. Inside the gallery,
   compact thumbnails run vertically beside the large photo on wide screens and

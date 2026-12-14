@@ -37,6 +37,9 @@ Next.js storefront client package for the `rustok-product` module (`crates/modul
   After the Cart owner confirms the add, the drawer opens. The separate success
   notice and reopen control are scoped to the same buyer selection, Cart owner,
   and confirmed cart, and do not reuse the add button as a success indicator.
+- Product detail puts the title and available vendor above the current Pricing quote.
+  The quote and compare-at price precede SKU controls. Quantity and Add to cart
+  share a wrapping row; Checkout still requires the same confirmed Cart.
 - Product detail copies a same-origin link to the exact Product and, if selected, its exact
   current SKU. The share link includes no buyer session, Cart, Pricing, or other route state.
   A read-only selected field is provided when clipboard access is unavailable.

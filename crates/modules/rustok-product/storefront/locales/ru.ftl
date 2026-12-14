@@ -63,7 +63,6 @@ product-selected-pricingOwnershipNote = Catalog snapshot остаётся в pro
 product-selected-pricingPreview = preview из pricing-модуля
 product-selected-quantity = qty
 product-selected-region = регион
-product-selected-unscheduled = запланировано позже
 product-selected-attributes = Характеристики
 product-selected-galleryTitle = Фотографии товара
 product-selected-galleryImage = Фото
@@ -76,7 +75,6 @@ product-selected-bundle = Комплект
 product-selected-attributeYes = Да
 product-selected-attributeNo = Нет
 product-selected-untitled = Товар без названия
-product-selected-vendorFallback = независимый бренд
 product-subtitle = Опубликованные товары: выбор существующего SKU по осям и актуальная цена через выбранный native- или GraphQL-транспорт.
 product-title = Опубликованный каталог из product-модуля
 

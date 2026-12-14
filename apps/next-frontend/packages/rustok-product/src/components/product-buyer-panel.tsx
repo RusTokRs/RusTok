@@ -497,7 +497,30 @@ function ProductBuyerInteraction({
   } as const;
 
   return (
-    <section className="space-y-5 border-t border-border pt-5">
+    <section className="space-y-5">
+      <div aria-live="polite" aria-atomic="true" aria-busy={status === "pending"} className="space-y-2">
+        {view.price && (
+          <div className="flex flex-wrap items-baseline gap-3">
+            <p className="text-3xl font-bold tabular-nums text-foreground">
+              {view.price.amount} {view.price.currencyCode}
+            </p>
+            {view.price.onSale && view.price.compareAtAmount && (
+              <del className="text-base tabular-nums text-muted-foreground">
+                {view.price.compareAtAmount} {view.price.currencyCode}
+              </del>
+            )}
+          </div>
+        )}
+        <p id="product-buyer-status" className="text-sm text-muted-foreground">
+          {messages(statuses[view.status])}
+        </p>
+        {data?.resolvedAt && view.price && (
+          <p className="text-xs text-muted-foreground">
+            {messages("buyerObservation")}{" "}
+            <time dateTime={data.resolvedAt}>{data.resolvedAt}</time>
+          </p>
+        )}
+      </div>
       {axes.map((axis) => {
         const chooseAxisValue = (value: string) =>
           setInput(
@@ -610,7 +633,7 @@ function ProductBuyerInteraction({
           )}
         </div>
       </div>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="max-w-52">
         <div className="space-y-2">
           <Label
             htmlFor="product-buyer-currency"
@@ -650,7 +673,36 @@ function ProductBuyerInteraction({
               ))}
           </NativeSelect>
         </div>
-        <div className="space-y-2">
+      </div>
+      {linkFailed && <p role="alert">{messages("buyerLinkError")}</p>}
+      {!cartState.enabled && (
+        <p role="status">{cartMessages("disabledError")}</p>
+      )}
+      {cartState.actionError && (
+        <div
+          role="alert"
+          className="space-y-2 rounded-lg border border-destructive p-3 text-sm"
+        >
+          <p>{messages(errors[cartState.actionError])}</p>
+          <Button
+            variant="outline"
+            onClick={() => {
+              cartState.openCart();
+              void cartState.refreshCart();
+            }}
+          >
+            {messages("buyerInspectCart")}
+          </Button>
+          {(cartState.actionError === "restore" ||
+            cartState.actionError === "unconfirmed") && (
+            <Button variant="outline" onClick={cartState.clearCart}>
+              {messages("buyerResetCartReference")}
+            </Button>
+          )}
+        </div>
+      )}
+      <div className="flex flex-col items-start gap-3 border-t border-border pt-4 sm:flex-row sm:flex-wrap sm:items-end">
+        <div className="min-w-0 max-w-full space-y-2">
           <Label
             htmlFor="product-buyer-quantity"
             className="text-sm font-medium"
@@ -700,57 +752,14 @@ function ProductBuyerInteraction({
             </Button>
           </div>
         </div>
-      </div>
-      <div aria-live="polite" aria-atomic="true" aria-busy={status === "pending"} className="space-y-2">
-        {view.price && (
-          <div className="flex flex-wrap items-baseline gap-3">
-            <p className="text-3xl font-bold">
-              {view.price.amount} {view.price.currencyCode}
-            </p>
-            {view.price.onSale && view.price.compareAtAmount && (
-              <del className="text-muted-foreground">
-                {view.price.compareAtAmount} {view.price.currencyCode}
-              </del>
-            )}
-          </div>
-        )}
-        <p id="product-buyer-status" className="text-sm text-muted-foreground">
-          {messages(statuses[view.status])}
-        </p>
-        {data?.resolvedAt && view.price && (
-          <p className="text-xs text-muted-foreground">
-            {messages("buyerObservation")}{" "}
-            <time dateTime={data.resolvedAt}>{data.resolvedAt}</time>
-          </p>
-        )}
-      </div>
-      {linkFailed && <p role="alert">{messages("buyerLinkError")}</p>}
-      {!cartState.enabled && (
-        <p role="status">{cartMessages("disabledError")}</p>
-      )}
-      {cartState.actionError && (
-        <div
-          role="alert"
-          className="space-y-2 rounded-lg border border-destructive p-3 text-sm"
+        <Button
+          className="min-h-11 px-6"
+          onClick={() => void add()}
+          disabled={!linkReady || !cartCanStartPurchase || !view.canPurchase}
         >
-          <p>{messages(errors[cartState.actionError])}</p>
-          <Button
-            variant="outline"
-            onClick={() => {
-              cartState.openCart();
-              void cartState.refreshCart();
-            }}
-          >
-            {messages("buyerInspectCart")}
-          </Button>
-          {(cartState.actionError === "restore" ||
-            cartState.actionError === "unconfirmed") && (
-            <Button variant="outline" onClick={cartState.clearCart}>
-              {messages("buyerResetCartReference")}
-            </Button>
-          )}
-        </div>
-      )}
+          {cartState.isUpdating ? messages("buyerAdding") : messages("addToCart")}
+        </Button>
+      </div>
       {addConfirmed && (
         <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-muted/40 p-3">
           <p role="status" className="text-sm font-medium text-foreground">{messages("addedToCart")}</p>
@@ -766,13 +775,7 @@ function ProductBuyerInteraction({
           )}
         </div>
       )}
-      <div className="flex flex-wrap gap-2">
-        <Button
-          onClick={() => void add()}
-          disabled={!linkReady || !cartCanStartPurchase || !view.canPurchase}
-        >
-          {cartState.isUpdating ? messages("buyerAdding") : messages("addToCart")}
-        </Button>
+      <div className="flex flex-wrap items-center gap-2 empty:hidden">
         {view.status === "unavailable" && (
           <Button
             variant="outline"

@@ -410,6 +410,8 @@ export function ProductDetailView({
   const hasSpecs = specifications.length > 0;
   const descriptionId = `product-description-${product.id}`;
   const specsId = `product-specifications-${product.id}`;
+  const purchaseId = `product-purchase-${product.id}`;
+  const vendor = product.vendor?.trim();
   const catalogReturnHref = storefrontCatalogReturnHref(locale, buyerProps.initialSearch);
 
   return (
@@ -424,25 +426,25 @@ export function ProductDetailView({
         </Link>
       )}
 
-      <div className="grid min-w-0 gap-5 lg:grid-cols-2 lg:gap-x-8">
-        <header className="min-w-0 space-y-2 lg:col-start-2 lg:row-start-1">
-          <div className="flex flex-wrap items-center gap-2">
-            {product.vendor && (
-              <p className="text-sm font-medium text-muted-foreground">{product.vendor}</p>
+      <div className="grid min-w-0 gap-5 lg:grid-cols-2 lg:grid-rows-[auto_1fr] lg:gap-x-8">
+        <header className="min-w-0 space-y-3 lg:col-start-2 lg:row-start-1">
+          <h1 className="break-words text-2xl font-medium tracking-tight text-foreground">{title}</h1>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+            {vendor && (
+              <p className="min-w-0 break-words text-sm font-medium text-muted-foreground">{vendor}</p>
             )}
             {isBundle && (
               <span className="rounded bg-secondary px-2 py-1 text-xs font-medium text-secondary-foreground">
                 {t("bundleBadge")}
               </span>
             )}
+            <ProductShareLink
+              key={JSON.stringify([buyerProps.path, product.id, shareVariantId])}
+              path={buyerProps.path}
+              productId={product.id}
+              variantId={shareVariantId}
+            />
           </div>
-          <h1 className="break-words text-2xl font-bold text-foreground sm:text-3xl">{title}</h1>
-          <ProductShareLink
-            key={JSON.stringify([buyerProps.path, product.id, shareVariantId])}
-            path={buyerProps.path}
-            productId={product.id}
-            variantId={shareVariantId}
-          />
         </header>
         <div className="min-w-0 lg:col-start-1 lg:row-span-2 lg:row-start-1">
           <ProductGallery
@@ -452,15 +454,15 @@ export function ProductDetailView({
             preferredImageId={preferredImageId}
           />
         </div>
-        <div className="min-w-0 space-y-3 self-start rounded-xl border border-border bg-card p-4 sm:p-6 lg:col-start-2 lg:row-start-2">
-          <h2 className="text-lg font-semibold text-foreground">{t("purchaseTitle")}</h2>
+        <section aria-labelledby={purchaseId} className="min-w-0 self-start border-t border-border pt-4 lg:col-start-2 lg:row-start-2">
+          <h2 id={purchaseId} className="sr-only">{t("purchaseTitle")}</h2>
           <ProductBuyerPanel
             {...buyerProps}
             product={product}
             locale={locale}
             onSelectedVariantChange={onSelectedVariantChange}
           />
-        </div>
+        </section>
       </div>
 
       {(hasDescription || hasSpecs || product.tags.length > 0) && (

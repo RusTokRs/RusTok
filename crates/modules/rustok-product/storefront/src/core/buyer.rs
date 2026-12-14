@@ -78,9 +78,16 @@ pub struct BuyerAxisView {
     pub options: Vec<BuyerAxisOptionView>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BuyerPriceView {
+    pub current: String,
+    pub compare_at: Option<(String, String)>,
+    pub discount: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BuyerView {
     pub currencies: Vec<String>,
-    pub price: Option<String>,
+    pub price: Option<BuyerPriceView>,
     pub observed_at: Option<String>,
     pub status: String,
     pub can_purchase: bool,
@@ -633,13 +640,24 @@ pub fn build_view(
     BuyerView {
         currencies,
         price: price.map(|price| {
-            super::format_product_price(
-                locale,
-                &price.currency_code,
-                &price.amount,
-                price.compare_at_amount.as_deref(),
-                price.discount_percent.as_deref(),
-            )
+            let compare_at = price.compare_at_amount.as_deref()
+                .filter(|amount| price.on_sale && !amount.trim().is_empty())
+                .map(|amount| {
+                    let amount = format!("{} {amount}", price.currency_code);
+                    let label = crate::i18n::format(
+                        locale,
+                        "product.selected.compareAt",
+                        Some(&rustok_ui_i18n::fluent_args!("value" => amount.clone())),
+                        &format!("Compare-at price: {amount}"),
+                    );
+                    (amount, label)
+                });
+            BuyerPriceView {
+                current: format!("{} {}", price.currency_code, price.amount),
+                compare_at,
+                discount: price.discount_percent.as_deref().filter(|value| price.on_sale && !value.trim().is_empty())
+                    .map(|value| format!("-{value}%")),
+            }
         }),
         observed_at: quote.and_then(|quote| quote.resolved_at.clone()),
         status: t(

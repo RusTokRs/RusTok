@@ -632,27 +632,28 @@ fn SelectedProductCard(product: Option<ProductDetail>, category: Option<UiBreadc
     view! {
         <article data-product-detail-id=product.id.clone() class="min-w-0 space-y-6 rounded-xl border border-border bg-background p-4 sm:p-6">
             <ProductBreadcrumbs label=breadcrumb_label crumbs=breadcrumbs />
-            <div class="grid min-w-0 gap-5 lg:grid-cols-2 lg:gap-x-8">
+            <div class="grid min-w-0 gap-5 lg:grid-cols-2 lg:grid-rows-[auto_1fr] lg:gap-x-8 lg:gap-y-3">
                 <header class="min-w-0 space-y-2 lg:col-start-2 lg:row-start-1">
-                    <div class="flex flex-wrap items-center gap-2 text-xs font-medium text-muted-foreground">
-                        {view_model.metadata_items.into_iter().map(|item| view! {
-                            <span>{item}</span>
-                        }).collect_view()}
-                        {is_bundle.then(|| view! {
-                            <span class="rounded bg-secondary px-2 py-1 text-xs font-medium text-secondary-foreground">
-                                {bundle_label}
-                            </span>
-                        })}
-                    </div>
-                    <h3 class="break-words text-2xl font-bold text-foreground sm:text-3xl">{view_model.title}</h3>
-                    <p class="break-words text-xs font-medium text-muted-foreground">{view_model.seller_boundary}</p>
-                    {share_href.map(|href| view! { <ProductShare href locale=locale.clone() /> })}
+                    <h3 class="break-words text-2xl font-medium text-foreground">{view_model.title}</h3>
+                    {(view_model.vendor.is_some() || is_bundle || share_href.is_some()).then(|| view! {
+                        <div class="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+                            {view_model.vendor.map(|vendor| view! {
+                                <bdi dir="auto" class="min-w-0 break-words">{vendor}</bdi>
+                            })}
+                            {is_bundle.then(|| view! {
+                                <span class="rounded bg-secondary px-2 py-1 text-xs font-medium text-secondary-foreground">
+                                    {bundle_label}
+                                </span>
+                            })}
+                            {share_href.map(|href| view! { <ProductShare href locale=locale.clone() /> })}
+                        </div>
+                    })}
                 </header>
                 <div class="min-w-0 lg:col-start-1 lg:row-span-2 lg:row-start-1">
                     <ProductGallery images=view_model.gallery product_id=gallery_product_id selected=initial_photo locale=locale.clone() />
                 </div>
-                <div class="min-w-0 space-y-3 self-start rounded-xl border border-border bg-card p-4 sm:p-6 lg:col-start-2 lg:row-start-2">
-                    <h4 class="text-lg font-semibold text-foreground">{purchase_label}</h4>
+                <div class="min-w-0 space-y-3 self-start border-t border-border pt-4 lg:col-start-2 lg:row-start-2">
+                    <h4 class="sr-only">{purchase_label}</h4>
                     {match buyer {
                         Some(snapshot) => view! { <super::buyer::ProductBuyerIsland snapshot /> }.into_any(),
                         None => {

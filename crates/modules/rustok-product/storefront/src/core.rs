@@ -239,11 +239,7 @@ pub struct SelectedProductEmptyViewModel {
 pub struct SelectedProductViewModel {
     /// Owner-resolved product gallery for the detail panel.
     pub gallery: Vec<SelectedProductImageViewModel>,
-    pub product_type: String,
-    pub vendor: String,
-    pub published_at: String,
-    pub metadata_items: Vec<String>,
-    pub seller_boundary: String,
+    pub vendor: Option<String>,
     pub title: String,
     pub description: Option<String>,
     /// Header of the specifications block ("Specifications").
@@ -696,22 +692,9 @@ pub fn build_selected_product_view_model(
         .and_then(|item| item.description.as_deref())
         .filter(|text| !text.trim().is_empty())
         .map(str::to_owned);
-    let product_type = product
-        .product_type
-        .clone()
-        .unwrap_or_else(|| t(locale, "product.selected.catalog", "catalog"));
-    let vendor = product.vendor.clone().unwrap_or_else(|| {
-        t(
-            locale,
-            "product.selected.vendorFallback",
-            "independent label",
-        )
-    });
-    let published_at = product
-        .published_at
-        .clone()
-        .unwrap_or_else(|| t(locale, "product.selected.unscheduled", "scheduled later"));
-    let metadata_items = vec![product_type.clone(), vendor.clone(), published_at.clone()];
+    // Vendor is an actual optional catalog value, not a surrogate Brand.
+    let vendor = product.vendor.as_deref().map(str::trim)
+        .filter(|name| !name.is_empty()).map(str::to_owned);
     // The owner sends display-ready values; only the boolean vocabulary needs the locale, because
     // it is the one value the owner cannot phrase (its i18n lives with the storefronts).
     let attributes = product
@@ -759,11 +742,7 @@ pub fn build_selected_product_view_model(
 
     SelectedProductViewModel {
         gallery,
-        product_type,
         vendor,
-        published_at,
-        metadata_items,
-        seller_boundary: format_seller_boundary(locale, product.seller_id.as_deref()),
         title,
         description,
         attributes_label: t(locale, "product.selected.attributes", "Specifications"),
@@ -796,36 +775,6 @@ pub fn format_seller_boundary(locale: Option<&str>, seller_id: Option<&str>) -> 
             "seller id: unassigned",
         ),
     }
-}
-
-pub fn format_product_price(
-    locale: Option<&str>,
-    currency_code: &str,
-    amount: &str,
-    compare_at_amount: Option<&str>,
-    discount_percent: Option<&str>,
-) -> String {
-    let mut label = if let Some(compare_at_amount) = compare_at_amount {
-        format!(
-            "{} {} ({})",
-            currency_code,
-            amount,
-            crate::i18n::format(
-                locale,
-                "product.selected.compareAt",
-                Some(&rustok_ui_i18n::fluent_args!("value" => compare_at_amount.to_string())),
-                "compare-at {value}",
-            ),
-        )
-    } else {
-        format!("{currency_code} {amount}")
-    };
-
-    if let Some(discount_percent) = discount_percent.filter(|value| !value.trim().is_empty()) {
-        label.push_str(format!(" (-{discount_percent}%)").as_str());
-    }
-
-    label
 }
 
 #[allow(dead_code)]
@@ -2431,8 +2380,7 @@ mod tests {
         };
         let view_model = build_selected_product_view_model(&product, Some("en"));
 
-        assert_eq!(view_model.product_type, "Boots");
-        assert_eq!(view_model.vendor, "Acme");
+        assert_eq!(view_model.vendor.as_deref(), Some("Acme"));
         assert_eq!(view_model.gallery.len(), 2);
         assert_eq!(
             view_model.gallery[0].url,
@@ -2449,18 +2397,8 @@ mod tests {
         assert!(view_model.gallery[0].is_primary);
         assert!(!view_model.gallery[1].is_primary);
         assert_eq!(view_model.gallery[1].alt_text, "Trail boot 2".to_string());
-        assert_eq!(view_model.published_at, "2026-05-29T00:00:00Z");
-        assert_eq!(
-            view_model.metadata_items,
-            vec![
-                "Boots".to_string(),
-                "Acme".to_string(),
-                "2026-05-29T00:00:00Z".to_string(),
-            ],
-        );
         assert_eq!(view_model.title, "Trail boot");
         assert_eq!(view_model.description.as_deref(), Some("Ready for mud"));
-        assert_eq!(view_model.seller_boundary, "seller id: seller-1");
         assert_eq!(view_model.attributes_label, "Specifications");
         assert_eq!(view_model.attributes.len(), 2);
         assert_eq!(view_model.attributes[0].code, "material");

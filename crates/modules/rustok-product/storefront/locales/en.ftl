@@ -64,7 +64,6 @@ product-selected-pricingOwnershipNote = Catalog snapshot stays product-owned; re
 product-selected-pricingPreview = Pricing module preview
 product-selected-quantity = qty
 product-selected-region = region
-product-selected-unscheduled = scheduled later
 product-selected-attributes = Specifications
 product-selected-galleryTitle = Product photos
 product-selected-galleryImage = Image
@@ -77,7 +76,6 @@ product-selected-bundle = Bundle
 product-selected-attributeYes = Yes
 product-selected-attributeNo = No
 product-selected-untitled = Untitled product
-product-selected-vendorFallback = independent label
 product-subtitle = Published products with sparse SKU selection and authoritative price observations through the selected native or GraphQL transport.
 product-title = Published catalog from the product module
 
