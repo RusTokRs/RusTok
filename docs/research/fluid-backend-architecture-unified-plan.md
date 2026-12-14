@@ -304,7 +304,7 @@ determine what a status can establish.
 2. **Central status:** `docs/modules/registry.md` contains a synchronized readiness board row
    with the same FBA status and a link to the local plan.
 3. **Runtime metadata:** `rustok-module.toml` or module-owned machine-readable registry
-   captures the provider/consumer dependency profile, contract versions, degraded modes and
+   captures the provider/consumer dependency profile, contract identity, degraded modes and
    toggle/fallback profiles if the module participates in a provider/consumer track.
 4. **Contract location:** published DTO, port and error contracts live in the owner's
    nested `<owner-package>-ports` package. Shared platform primitives belong in foundation
@@ -376,7 +376,7 @@ On 2026-06-20 Index v1 introduced a read-model/rebuild provider track. The destr
 
 As of 2026-06-20 `outbox` added as a provider track for relay worker control boundary: `OutboxRelayPort`/`outbox.relay_control.v1`, registry `crates/modules/rustok-outbox/contracts/outbox-fba-registry.json` and static evidence `crates/modules/rustok-outbox/contracts/evidence/outbox-contract-test-static-matrix.json` are checked by the fast gate `npm run verify:outbox:fba` without promotion to `boundary_ready` until runtime contract/fallback smoke.
 
-As of 2026-06-20 `email` added as a provider track for transactional delivery boundary: `EmailDeliveryPort`/`email.delivery.v1`, registry `crates/modules/rustok-email/contracts/email-fba-registry.json` and evidence `crates/modules/rustok-email/contracts/evidence/email-contract-test-static-matrix.json` are checked by gate `npm run verify:email:fba`; as of 2026-06-29 targeted delivery-port tests executed via `cargo test -p rustok-email --lib`, disabled-provider noop fallback marked `runtime_verified`, and status promoted to `boundary_ready`; the current no-compile package `scripts/verify/verify-foundation-fba-runtime-smoke.mjs` adds source-locked fallback smoke `crates/modules/rustok-email/contracts/evidence/email-runtime-fallback-smoke.json` for disabled noop/SMTP delivery profiles without running compilation.
+As of 2026-06-20 `email` added as a provider track for transactional delivery boundary: `EmailDeliveryPort`/`email.delivery`, registry `crates/modules/rustok-email/contracts/email-fba-registry.json` and evidence `crates/modules/rustok-email/contracts/evidence/email-contract-test-static-matrix.json` are checked by gate `npm run verify:email:fba`; as of 2026-06-29 targeted delivery-port tests executed via `cargo test -p rustok-email --lib`, disabled-provider noop fallback marked `runtime_verified`, and status promoted to `boundary_ready`; the current no-compile package `scripts/verify/verify-foundation-fba-runtime-smoke.mjs` adds source-locked fallback smoke `crates/modules/rustok-email/contracts/evidence/email-runtime-fallback-smoke.json` for disabled noop/SMTP delivery profiles without running compilation.
 
 The structure check on the current state revealed one fixed gap: `page_builder` already
 had FBA provider metadata and registry but was absent from the readiness board and had no local

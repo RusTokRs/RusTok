@@ -4,7 +4,7 @@
   "status": "no_compile_source_locked_runtime_fallback_smoke",
   "generated_from": "crates/modules/rustok-email/contracts/email-fba-registry.json",
   "runner": "scripts/verify/verify-foundation-fba-runtime-smoke.mjs",
-  "contract_version": "email.delivery.v1",
+  "contract_id": "email.delivery",
   "profiles": [
     "embedded_disabled_noop",
     "embedded_smtp"

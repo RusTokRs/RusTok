@@ -54,4 +54,17 @@ emailSmoke.profiles = emailSmoke.profiles.slice(1);
 fs.writeFileSync(emailSmokePath, `${JSON.stringify(emailSmoke, null, 2)}\n`);
 expectFailure(emailFallbackDrift, /email fallback profiles drift/);
 
+const emailVersioned = fixture();
+const emailVersionedPath = path.join(emailVersioned, 'crates/modules/rustok-email/contracts/evidence/email-runtime-fallback-smoke.json');
+const versionedSmoke = JSON.parse(fs.readFileSync(emailVersionedPath, 'utf8'));
+versionedSmoke.contract_version = `${versionedSmoke.contract_id}.v1`;
+fs.writeFileSync(emailVersionedPath, `${JSON.stringify(versionedSmoke, null, 2)}
+`);
+expectFailure(emailVersioned, /email smoke must use only the unversioned contract identity/);
+
+delete versionedSmoke.contract_id;
+fs.writeFileSync(emailVersionedPath, `${JSON.stringify(versionedSmoke, null, 2)}
+`);
+expectFailure(emailVersioned, /email smoke registry\/contract identity drift/);
+
 console.log('foundation FBA runtime smoke fixture regressions passed');

@@ -22,7 +22,7 @@ governs admission of durable asynchronous integration.
 
 ## Decision
 
-The original sender was replaced by `email.delivery.v1` without changing
+The original sender was replaced by `email.delivery` without changing
 the opt-in notification or intake semantics.
 
 Add a first-party **`rustok-forms` module** owning form submission intake and triage:

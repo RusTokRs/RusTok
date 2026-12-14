@@ -67,13 +67,20 @@ impl crate::EmailService {
     }
 }
 
+// Fixed delivery namespace. Contract display names must not change the
+// correlation identity emitted for a given tenant and idempotency key.
+const DELIVERY_MESSAGE_ID_NAMESPACE: uuid::Uuid =
+    uuid::Uuid::from_u128(0x5b08aeee_cce0_5e67_9072_805ee86a70b4);
+
 /// Stable, tenant-scoped correlation identity, not a relay deduplication guarantee.
 fn delivery_message_id(context: &PortContext) -> Result<String, PortError> {
     let key = context.idempotency_key.as_deref().ok_or_else(|| {
-        PortError::validation("email.idempotency_required", "email delivery requires an idempotency key")
+        PortError::validation(
+            "email.idempotency_required",
+            "email delivery requires an idempotency key",
+        )
     })?;
-    let namespace = uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, b"rustok.email.delivery.v1");
-    let tenant = uuid::Uuid::new_v5(&namespace, context.tenant_id.as_bytes());
+    let tenant = uuid::Uuid::new_v5(&DELIVERY_MESSAGE_ID_NAMESPACE, context.tenant_id.as_bytes());
     let identity = uuid::Uuid::new_v5(&tenant, key.as_bytes());
     Ok(format!("<{identity}@delivery.rustok.invalid>"))
 }
