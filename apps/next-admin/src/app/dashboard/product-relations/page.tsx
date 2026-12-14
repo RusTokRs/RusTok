@@ -7,7 +7,10 @@
  */
 
 import { PageContainer } from '@/widgets/app-shell';
-import { ProductRelations, ProductSelector } from '@rustok/product-relations-admin';
+import {
+  ProductRelations,
+  ProductSelector
+} from '@rustok/product-relations-admin';
 import Link from 'next/link';
 
 export const metadata = {
@@ -32,10 +35,14 @@ export default async function ProductRelationsRoute({
     >
       {typeof productId === 'string' && productId ? (
         <div className='space-y-4'>
-          <Link className='underline' href='/dashboard/product-relations'>Choose another product</Link>
+          <Link className='underline' href='/dashboard/product-relations'>
+            Choose another product
+          </Link>
           <ProductRelations productId={productId} />
         </div>
-      ) : <ProductSelector query={typeof q === 'string' ? q : ''} />}
+      ) : (
+        <ProductSelector query={typeof q === 'string' ? q : ''} />
+      )}
     </PageContainer>
   );
 }

@@ -49,7 +49,9 @@ function filterNavItem(
 
   const filteredChildren =
     item.items
-      ?.map((child) => filterNavItem(child, role, enabledModules, allowedCapabilities))
+      ?.map((child) =>
+        filterNavItem(child, role, enabledModules, allowedCapabilities)
+      )
       .filter((child): child is NavItem => Boolean(child)) ?? [];
 
   if (filteredChildren.length === 0 && item.url === '#') {
@@ -69,6 +71,8 @@ export function filterNavItems(
   allowedCapabilities: ReadonlySet<string>
 ): NavItem[] {
   return items
-    .map((item) => filterNavItem(item, role, enabledModules, allowedCapabilities))
+    .map((item) =>
+      filterNavItem(item, role, enabledModules, allowedCapabilities)
+    )
     .filter((item): item is NavItem => Boolean(item));
 }

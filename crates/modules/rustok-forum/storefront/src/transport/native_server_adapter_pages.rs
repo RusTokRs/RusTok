@@ -8,6 +8,7 @@
 
 use leptos::prelude::*;
 
+use super::ForumAudience;
 use super::graphql_adapter::ApiError;
 use crate::model::{ForumReplyPage, ForumTopicPage};
 
@@ -17,27 +18,9 @@ use super::native_server_adapter::{
     server_error,
 };
 
-pub async fn fetch_storefront_forum_topic_page_server(
-    category_id: Option<String>,
-    after: String,
-    locale: Option<String>,
-    read_state_available: bool,
-    selection: crate::model::ForumTopicSelection,
-) -> Result<ForumTopicPage, ApiError> {
-    storefront_forum_topic_page_native(category_id, after, locale, read_state_available, selection)
-        .await
-        .map_err(|error| ApiError::ServerFn(error.to_string()))
-}
 
-pub async fn fetch_storefront_forum_reply_page_server(
-    topic_id: String,
-    after: String,
-    locale: Option<String>,
-) -> Result<ForumReplyPage, ApiError> {
-    storefront_forum_reply_page_native(topic_id, after, locale)
-        .await
-        .map_err(|error| ApiError::ServerFn(error.to_string()))
-}
+
+
 
 /// One more page of the topic list the surface already holds.
 ///
@@ -53,6 +36,7 @@ async fn storefront_forum_topic_page_native(
     locale: Option<String>,
     read_state_available: bool,
     selection: crate::model::ForumTopicSelection,
+    audience: Option<ForumAudience>,
 ) -> Result<ForumTopicPage, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
@@ -77,6 +61,9 @@ async fn storefront_forum_topic_page_native(
             .await
             .map_err(ServerFnError::new)?
             .0;
+        if audience.as_ref().is_some_and(|audience| !audience.admits(auth.as_ref(), &tenant)) {
+            return Err(ServerFnError::new("Forum session unavailable"));
+        }
         let request = leptos_axum::extract::<RequestContext>()
             .await
             .map_err(ServerFnError::new)?;
@@ -200,12 +187,56 @@ async fn storefront_forum_topic_page_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (category_id, after, locale, read_state_available, selection);
+        let _ = (category_id, after, locale, read_state_available, selection, audience);
         Err(ServerFnError::new(
             "forum/storefront-topic-page requires the `ssr` feature",
         ))
     }
 }
+
+pub(crate) async fn fetch_storefront_forum_topic_page_scoped_server(
+    audience: ForumAudience,
+    category_id: Option<String>,
+    after: String,
+    locale: Option<String>,
+    read_state_available: bool,
+    selection: crate::model::ForumTopicSelection,
+) -> Result<ForumTopicPage, ApiError> {
+    let result = if audience.is_authenticated() {
+        storefront_forum_topic_page_authenticated_native(category_id, after, locale, read_state_available, selection, audience).await
+    } else {
+        storefront_forum_topic_page_native(category_id, after, locale, read_state_available, selection, Some(audience)).await
+    };
+    result.map_err(|error| ApiError::ServerFn(error.to_string()))
+}
+
+#[server(
+    prefix = "/api/fn",
+    endpoint = "forum/storefront-topic-page-authenticated",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
+)]
+async fn storefront_forum_topic_page_authenticated_native(
+    category_id: Option<String>,
+    after: String,
+    locale: Option<String>,
+    read_state_available: bool,
+    selection: crate::model::ForumTopicSelection,
+    audience: ForumAudience,
+) -> Result<ForumTopicPage, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        if !audience.is_authenticated() {
+            return Err(ServerFnError::new("Forum session unavailable"));
+        }
+        storefront_forum_topic_page_native(category_id, after, locale, read_state_available, selection, Some(audience)).await
+    }
+    #[cfg(not(feature = "ssr"))]
+    {
+        let _ = (category_id, after, locale, read_state_available, selection, audience);
+        Err(ServerFnError::new("Forum session unavailable"))
+    }
+}
+
 
 /// One more page of replies for the opened topic, on the same audience variant and approved-status
 /// filter the first page used.
@@ -214,6 +245,7 @@ async fn storefront_forum_reply_page_native(
     topic_id: String,
     after: String,
     locale: Option<String>,
+    audience: Option<ForumAudience>,
 ) -> Result<ForumReplyPage, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
@@ -238,6 +270,9 @@ async fn storefront_forum_reply_page_native(
             .await
             .map_err(ServerFnError::new)?
             .0;
+        if audience.as_ref().is_some_and(|audience| !audience.admits(auth.as_ref(), &tenant)) {
+            return Err(ServerFnError::new("Forum session unavailable"));
+        }
         let request = leptos_axum::extract::<RequestContext>()
             .await
             .map_err(ServerFnError::new)?;
@@ -337,9 +372,49 @@ async fn storefront_forum_reply_page_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (topic_id, after, locale);
+        let _ = (topic_id, after, locale, audience);
         Err(ServerFnError::new(
             "forum/storefront-reply-page requires the `ssr` feature",
         ))
     }
 }
+
+pub(crate) async fn fetch_storefront_forum_reply_page_scoped_server(
+    audience: ForumAudience,
+    topic_id: String,
+    after: String,
+    locale: Option<String>,
+) -> Result<ForumReplyPage, ApiError> {
+    let result = if audience.is_authenticated() {
+        storefront_forum_reply_page_authenticated_native(topic_id, after, locale, audience).await
+    } else {
+        storefront_forum_reply_page_native(topic_id, after, locale, Some(audience)).await
+    };
+    result.map_err(|error| ApiError::ServerFn(error.to_string()))
+}
+
+#[server(
+    prefix = "/api/fn",
+    endpoint = "forum/storefront-reply-page-authenticated",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
+)]
+async fn storefront_forum_reply_page_authenticated_native(
+    topic_id: String,
+    after: String,
+    locale: Option<String>,
+    audience: ForumAudience,
+) -> Result<ForumReplyPage, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        if !audience.is_authenticated() {
+            return Err(ServerFnError::new("Forum session unavailable"));
+        }
+        storefront_forum_reply_page_native(topic_id, after, locale, Some(audience)).await
+    }
+    #[cfg(not(feature = "ssr"))]
+    {
+        let _ = (topic_id, after, locale, audience);
+        Err(ServerFnError::new("Forum session unavailable"))
+    }
+}
+

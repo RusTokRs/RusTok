@@ -204,10 +204,12 @@ pub fn FormInput(
             value=initial_html_value
             list=list
             prop:value=move || value.get()
-            on:input=on_input_handler
-            on:change=on_change_handler
-            on:blur=on_blur_handler
-            on:focus=on_focus_handler
+            {.. (
+                leptos::ev::on(leptos::ev::input, on_input_handler),
+                leptos::ev::on(leptos::ev::change, on_change_handler),
+                leptos::ev::on(leptos::ev::blur, on_blur_handler),
+                leptos::ev::on(leptos::ev::focus, on_focus_handler),
+            )}
             disabled=move || is_disabled.get()
             required=required
             readonly=readonly

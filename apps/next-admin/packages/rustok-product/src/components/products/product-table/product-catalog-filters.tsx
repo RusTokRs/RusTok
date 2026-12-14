@@ -96,11 +96,13 @@ export function ProductCatalogFilters({
   }
 
   return (
-    <section className='space-y-4 rounded-lg border bg-card p-4'>
+    <section className='bg-card space-y-4 rounded-lg border p-4'>
       <div className='flex flex-wrap items-start justify-between gap-3'>
         <div>
           <h2 className='text-sm font-semibold'>{t('filters')}</h2>
-          <p className='text-muted-foreground text-xs'>{t('filtersDescription')}</p>
+          <p className='text-muted-foreground text-xs'>
+            {t('filtersDescription')}
+          </p>
         </div>
         <Link
           href={buildHref([], true)}
@@ -127,7 +129,7 @@ export function ProductCatalogFilters({
             key={categoryId ?? ''}
             name='category_id'
             defaultValue={categoryId ?? ''}
-            className='border-input bg-background ring-offset-background focus-visible:ring-ring h-9 w-full rounded-md border px-3 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2'
+            className='border-input bg-background ring-offset-background focus-visible:ring-ring h-9 w-full rounded-md border px-3 text-sm shadow-sm focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none'
           >
             <option value=''>{t('allCategories')}</option>
             {categoryOptions.map((option) => (
@@ -154,7 +156,7 @@ export function ProductCatalogFilters({
             key={sortBy ?? 'published_at'}
             name='sort_by'
             defaultValue={sortBy ?? 'published_at'}
-            className='border-input bg-background ring-offset-background focus-visible:ring-ring h-9 w-full rounded-md border px-3 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2'
+            className='border-input bg-background ring-offset-background focus-visible:ring-ring h-9 w-full rounded-md border px-3 text-sm shadow-sm focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none'
           >
             <option value='published_at'>{t('publishedAt')}</option>
             <option value='created_at'>{t('createdAt')}</option>
@@ -167,7 +169,7 @@ export function ProductCatalogFilters({
             key={sortDirection ?? 'desc'}
             name='sort_direction'
             defaultValue={sortDirection ?? 'desc'}
-            className='border-input bg-background ring-offset-background focus-visible:ring-ring h-9 w-full rounded-md border px-3 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2'
+            className='border-input bg-background ring-offset-background focus-visible:ring-ring h-9 w-full rounded-md border px-3 text-sm shadow-sm focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none'
           >
             <option value='desc'>{t('newestFirst')}</option>
             <option value='asc'>{t('oldestFirst')}</option>
@@ -178,7 +180,8 @@ export function ProductCatalogFilters({
           <Button type='submit'>{t('apply')}</Button>
           {attributeOptions.length > 0 && (
             <p className='text-muted-foreground self-center text-xs'>
-              {t('availableAttributes')}: {attributeOptions.map((item) => item.value).join(', ')}
+              {t('availableAttributes')}:{' '}
+              {attributeOptions.map((item) => item.value).join(', ')}
             </p>
           )}
         </div>
@@ -206,7 +209,7 @@ export function ProductCatalogFilters({
                           <Link
                             href={toggleFacetValue(facet.code, item.value)}
                             aria-current={selected ? 'true' : undefined}
-                            className={`flex items-center justify-between gap-2 rounded px-2 py-1 text-xs hover:bg-muted ${selected ? 'bg-muted font-semibold' : ''}`}
+                            className={`hover:bg-muted flex items-center justify-between gap-2 rounded px-2 py-1 text-xs ${selected ? 'bg-muted font-semibold' : ''}`}
                           >
                             <span>{item.label || item.value}</span>
                             <span className='text-muted-foreground tabular-nums'>

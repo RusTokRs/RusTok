@@ -47,14 +47,20 @@ enum ModalState {
     SecretRevealed { secret: String, rotated: bool },
 }
 
+fn oauth_labels() -> impl Fn(&str, &str) -> String + Copy {
+    let locale = StoredValue::new(use_context::<UiRouteContext>().unwrap_or_default().locale);
+    move |key, fallback| locale.with_value(|locale| t(locale.as_deref(), key, fallback))
+}
+
 #[component]
 pub fn AppTypeBadge(app_type: AppType) -> impl IntoView {
+    let label = oauth_labels();
     let (variant, label) = match app_type {
-        AppType::Embedded => (BadgeVariant::Secondary, "Embedded"),
-        AppType::FirstParty => (BadgeVariant::Default, "First Party"),
-        AppType::Mobile => (BadgeVariant::Default, "Mobile"),
-        AppType::Service => (BadgeVariant::Outline, "Service"),
-        AppType::ThirdParty => (BadgeVariant::Warning, "Third Party"),
+        AppType::Embedded => (BadgeVariant::Secondary, label("oauthApps.form.typeEmbedded", "Embedded")),
+        AppType::FirstParty => (BadgeVariant::Default, label("oauthApps.form.typeFirstParty", "First Party")),
+        AppType::Mobile => (BadgeVariant::Default, label("oauthApps.form.typeMobile", "Mobile")),
+        AppType::Service => (BadgeVariant::Outline, label("oauthApps.form.typeService", "Service")),
+        AppType::ThirdParty => (BadgeVariant::Warning, label("oauthApps.form.typeThirdParty", "Third Party")),
     };
 
     view! {
@@ -72,6 +78,7 @@ pub fn OAuthAppsList(
     on_rotate_secret: Callback<OAuthApp>,
     on_revoke_app: Callback<OAuthApp>,
 ) -> impl IntoView {
+    let label = oauth_labels();
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let locale = route_context.locale;
     let is_ru = locale
@@ -157,11 +164,11 @@ pub fn OAuthAppsList(
                 view! {
                     <div class="text-xs space-y-1 py-1">
                         <div>
-                            <span class="font-medium text-foreground">"Scopes: "</span>
+                            <span class="font-medium text-foreground">{format!("{}: ", label("oauthApps.form.scopes", "Scopes"))}</span>
                             <span class="text-muted-foreground">{scopes}</span>
                         </div>
                         <div>
-                            <span class="font-medium text-foreground">"Grants: "</span>
+                            <span class="font-medium text-foreground">{format!("{}: ", label("oauthApps.form.grants", "Grant Types"))}</span>
                             <span class="text-muted-foreground">{grants}</span>
                         </div>
                     </div>
@@ -206,21 +213,21 @@ pub fn OAuthAppsList(
                             disabled=Signal::derive(move || !can_edit)
                             on_click=Callback::new(move |_| on_edit.run(app_for_edit.clone()))
                         >
-                            "Edit"
+                            {label("oauthApps.form.edit", "Edit")}
                         </Button>
                         <Button
                             class="h-7 bg-transparent px-2.5 text-xs text-foreground shadow-none ring-1 ring-border hover:bg-accent disabled:opacity-40"
                             disabled=Signal::derive(move || !can_rotate)
                             on_click=Callback::new(move |_| on_rotate.run(app_for_rotate.clone()))
                         >
-                            "Rotate Secret"
+                            {label("oauthApps.form.rotate", "Rotate Secret")}
                         </Button>
                         <Button
                             class="h-7 bg-destructive px-2.5 text-xs text-destructive-foreground hover:bg-destructive/90 disabled:opacity-40"
                             disabled=Signal::derive(move || !can_revoke)
                             on_click=Callback::new(move |_| on_revoke.run(app_for_revoke.clone()))
                         >
-                            "Revoke"
+                            {label("oauthApps.form.revoke", "Revoke")}
                         </Button>
                     </div>
                 }
@@ -288,6 +295,7 @@ pub fn CreateAppForm(
     on_success: impl Fn(CreateOAuthAppResult) + Send + Sync + 'static + Clone,
     on_cancel: impl Fn() + Send + Sync + 'static + Clone,
 ) -> impl IntoView {
+    let label = oauth_labels();
     let (name, set_name) = signal(String::new());
     let (slug, set_slug) = signal(String::new());
     let (description, set_description) = signal(String::new());
@@ -366,32 +374,32 @@ pub fn CreateAppForm(
 
     view! {
         <div class="space-y-4">
-            <h3 class="text-lg font-medium">"Create New Connected App"</h3>
+            <h3 class="text-lg font-medium">{label("oauthApps.form.createTitle", "Create New Connected App")}</h3>
             <fieldset disabled=move || submitting.get() || unconfirmed.get() class="space-y-4">
 
             <FormField name="name" id="oauth-create-name">
 
-                <FormLabel>{"App Name"}</FormLabel>
+                <FormLabel>{label("oauthApps.form.name", "App Name")}</FormLabel>
 
                 <FormInput value=name on_input=move |value: String| set_name.set(value) placeholder="My Integration" />
 
             </FormField>
             <FormField name="slug" id="oauth-create-slug">
-                <FormLabel>{"Slug / Bundle ID"}</FormLabel>
+                <FormLabel>{label("oauthApps.form.slug", "Slug / Bundle ID")}</FormLabel>
                 <FormInput value=slug on_input=move |value: String| set_slug.set(value) placeholder="com.example.app" />
             </FormField>
             <FormField name="icon_url" id="oauth-create-icon-url">
-                <FormLabel>{"Icon URL"}</FormLabel>
+                <FormLabel>{label("oauthApps.form.icon", "Icon URL")}</FormLabel>
                 <FormInput value=icon_url on_input=move |value: String| set_icon_url.set(value) placeholder="https://example.com/icon.png" input_type="url" />
             </FormField>
 
             <FormField name="description" id="oauth-create-description">
-                <FormLabel>"Description"</FormLabel>
+                <FormLabel>{label("oauthApps.form.description", "Description")}</FormLabel>
                 <FormTextarea value=description on_input=move |value: String| set_description.set(value) rows=3 />
             </FormField>
 
             <div class="flex flex-col gap-2">
-                <label for="oauth-create-app-type" class="text-sm font-medium">"App Type"</label>
+                <label for="oauth-create-app-type" class="text-sm font-medium">{label("oauthApps.form.type", "App Type")}</label>
                 <select id="oauth-create-app-type"
                     class="h-10 rounded-md border border-input bg-background px-3 py-2 text-sm"
                     prop:value=app_type
@@ -404,40 +412,40 @@ pub fn CreateAppForm(
                         set_granted_permissions.set(String::new());
                     }
                 >
-                    <option value="ThirdParty">"Third Party"</option>
-                    <option value="Mobile">"Mobile"</option>
-                    <option value="Service">"Service"</option>
+                    <option value="ThirdParty">{label("oauthApps.form.typeThirdParty", "Third Party")}</option>
+                    <option value="Mobile">{label("oauthApps.form.typeMobile", "Mobile")}</option>
+                    <option value="Service">{label("oauthApps.form.typeService", "Service")}</option>
                 </select>
             </div>
 
             <FormField name="redirect_uris" id="oauth-create-redirect-uris">
-                <FormLabel>"Redirect URIs"</FormLabel>
-                <FormTextarea value=redirect_uris on_input=move |value: String| set_redirect_uris.set(value) rows=3 placeholder="One URI per line; use HTTPS for web apps" class="font-mono" />
+                <FormLabel>{label("oauthApps.form.redirect", "Redirect URIs")}</FormLabel>
+                <FormTextarea value=redirect_uris on_input=move |value: String| set_redirect_uris.set(value) rows=3 placeholder={label("oauthApps.form.redirectHint", "One URI per line; use HTTPS for web apps")} class="font-mono" />
             </FormField>
 
             <FormField name="scopes" id="oauth-create-scopes">
-                <FormLabel>"Scopes"</FormLabel>
+                <FormLabel>{label("oauthApps.form.scopes", "Scopes")}</FormLabel>
                 <FormTextarea value=scopes on_input=move |value: String| set_scopes.set(value) rows=3 class="font-mono" />
             </FormField>
 
             <FormField name="grant_types" id="oauth-create-grant-types">
-                <FormLabel>"Grant Types"</FormLabel>
+                <FormLabel>{label("oauthApps.form.grants", "Grant Types")}</FormLabel>
                 <FormTextarea value=grant_types on_input=move |value: String| set_grant_types.set(value) rows=3 class="font-mono" />
             </FormField>
 
 
             <div class="flex flex-col gap-2">
                 <label class="text-sm font-medium" for="oauth-granted-permissions">
-                    "Granted Permissions"
+                    {label("oauthApps.form.permissions", "Granted Permissions")}
                 </label>
                 <textarea
                     id="oauth-granted-permissions"
                     class="min-h-20 rounded-md border border-input bg-background px-3 py-2 text-sm font-mono"
                     prop:value=granted_permissions
-                    placeholder="One permission per line (resource:action)"
+                    placeholder={label("oauthApps.form.permissionsPlaceholder", "One permission per line (resource:action)")}
                     on:input=move |ev| set_granted_permissions.set(event_target_value(&ev))
                 />
-                <p class="text-sm text-muted-foreground">"Required for client_credentials. Scopes are configured separately."</p>
+                <p class="text-sm text-muted-foreground">{label("oauthApps.form.permissionsHint", "Required for client_credentials. Scopes are configured separately.")}</p>
             </div>
 
             </fieldset>
@@ -452,7 +460,7 @@ pub fn CreateAppForm(
                     disabled=Signal::derive(move || submitting.get() || unconfirmed.get())
                     on_click=Callback::new(move |_| submit())
                 >
-                    {move || if submitting.get() { "Creating..." } else { "Create App" }}
+                    {move || if submitting.get() { label("oauthApps.form.creating", "Creating...") } else { label("oauthApps.form.create", "Create App") }}
                 </Button>
                 <Button
                     class="bg-transparent text-foreground shadow-none ring-1 ring-border hover:bg-accent"
@@ -461,7 +469,7 @@ pub fn CreateAppForm(
                         if submitting.try_get_untracked() == Some(false) { on_cancel(); }
                     })
                 >
-                    "Cancel"
+                    {label("oauthApps.form.cancel", "Cancel")}
                 </Button>
             </div>
         </div>
@@ -476,6 +484,7 @@ pub fn EditAppForm(
     on_success: impl Fn(OAuthApp) + Send + Sync + 'static + Clone,
     on_cancel: impl Fn() + Send + Sync + 'static + Clone,
 ) -> impl IntoView {
+    let label = oauth_labels();
     let (name, set_name) = signal(app.name.clone());
     let (description, set_description) = signal(app.description.clone().unwrap_or_default());
     let (icon_url, set_icon_url) = signal(app.icon_url.clone().unwrap_or_default());
@@ -550,54 +559,54 @@ pub fn EditAppForm(
 
     view! {
         <div class="space-y-4">
-            <h3 class="text-lg font-medium">"Edit App Connection"</h3>
+            <h3 class="text-lg font-medium">{label("oauthApps.form.editTitle", "Edit App Connection")}</h3>
             <fieldset disabled=move || submitting.get() || unconfirmed.get() class="space-y-4">
 
             <FormField name="name" id="oauth-edit-name">
 
-                <FormLabel>{"App Name"}</FormLabel>
+                <FormLabel>{label("oauthApps.form.name", "App Name")}</FormLabel>
 
                 <FormInput value=name on_input=move |value: String| set_name.set(value) placeholder="My Integration" />
 
             </FormField>
             <FormField name="icon_url" id="oauth-edit-icon-url">
-                <FormLabel>{"Icon URL"}</FormLabel>
+                <FormLabel>{label("oauthApps.form.icon", "Icon URL")}</FormLabel>
                 <FormInput value=icon_url on_input=move |value: String| set_icon_url.set(value) placeholder="https://example.com/icon.png" input_type="url" />
             </FormField>
 
             <FormField name="description" id="oauth-edit-description">
-                <FormLabel>"Description"</FormLabel>
+                <FormLabel>{label("oauthApps.form.description", "Description")}</FormLabel>
                 <FormTextarea value=description on_input=move |value: String| set_description.set(value) rows=3 />
             </FormField>
 
             <FormField name="redirect_uris" id="oauth-edit-redirect-uris">
-                <FormLabel>"Redirect URIs"</FormLabel>
-                <FormTextarea value=redirect_uris on_input=move |value: String| set_redirect_uris.set(value) rows=3 placeholder="One URI per line; use HTTPS for web apps" class="font-mono" />
+                <FormLabel>{label("oauthApps.form.redirect", "Redirect URIs")}</FormLabel>
+                <FormTextarea value=redirect_uris on_input=move |value: String| set_redirect_uris.set(value) rows=3 placeholder={label("oauthApps.form.redirectHint", "One URI per line; use HTTPS for web apps")} class="font-mono" />
             </FormField>
 
             <FormField name="scopes" id="oauth-edit-scopes">
-                <FormLabel>"Scopes"</FormLabel>
+                <FormLabel>{label("oauthApps.form.scopes", "Scopes")}</FormLabel>
                 <FormTextarea value=scopes on_input=move |value: String| set_scopes.set(value) rows=3 class="font-mono" />
             </FormField>
 
             <FormField name="grant_types" id="oauth-edit-grant-types">
-                <FormLabel>"Grant Types"</FormLabel>
+                <FormLabel>{label("oauthApps.form.grants", "Grant Types")}</FormLabel>
                 <FormTextarea value=grant_types on_input=move |value: String| set_grant_types.set(value) rows=3 class="font-mono" />
             </FormField>
 
 
             <div class="flex flex-col gap-2">
                 <label class="text-sm font-medium" for="oauth-granted-permissions">
-                    "Granted Permissions"
+                    {label("oauthApps.form.permissions", "Granted Permissions")}
                 </label>
                 <textarea
                     id="oauth-granted-permissions"
                     class="min-h-20 rounded-md border border-input bg-background px-3 py-2 text-sm font-mono"
                     prop:value=granted_permissions
-                    placeholder="One permission per line (resource:action)"
+                    placeholder={label("oauthApps.form.permissionsPlaceholder", "One permission per line (resource:action)")}
                     on:input=move |ev| set_granted_permissions.set(event_target_value(&ev))
                 />
-                <p class="text-sm text-muted-foreground">"Required for client_credentials. Scopes are configured separately."</p>
+                <p class="text-sm text-muted-foreground">{label("oauthApps.form.permissionsHint", "Required for client_credentials. Scopes are configured separately.")}</p>
             </div>
 
             </fieldset>
@@ -612,7 +621,7 @@ pub fn EditAppForm(
                     disabled=Signal::derive(move || submitting.get() || unconfirmed.get())
                     on_click=Callback::new(move |_| submit())
                 >
-                    {move || if submitting.get() { "Saving..." } else { "Save Changes" }}
+                    {move || if submitting.get() { label("oauthApps.form.saving", "Saving...") } else { label("oauthApps.form.save", "Save Changes") }}
                 </Button>
                 <Button
                     class="bg-transparent text-foreground shadow-none ring-1 ring-border hover:bg-accent"
@@ -621,7 +630,7 @@ pub fn EditAppForm(
                         if submitting.try_get_untracked() == Some(false) { on_cancel(); }
                     })
                 >
-                    "Cancel"
+                    {label("oauthApps.form.cancel", "Cancel")}
                 </Button>
             </div>
         </div>
@@ -642,6 +651,7 @@ pub fn RotateSecretDialog(
     on_success: impl Fn(String) + Send + Sync + 'static + Clone,
     on_cancel: impl Fn() + Send + Sync + 'static + Clone,
 ) -> impl IntoView {
+    let label = oauth_labels();
     use SecretRotationDialogState::{Pending, Ready, SignInRequired, Unconfirmed};
 
     let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
@@ -701,13 +711,13 @@ pub fn RotateSecretDialog(
 
     view! {
         <div class="space-y-4">
-            <h3 class="text-lg font-medium">"Rotate Client Secret"</h3>
+            <h3 class="text-lg font-medium">{label("oauthApps.form.rotateTitle", "Rotate Client Secret")}</h3>
             <p class="text-sm text-slate-500">
                 "Rotate the secret for "<span class="font-semibold">{name}</span>"."
                 <br/>
-                "The old secret stops working immediately. Tokens for confidential access are revoked."
+                {label("oauthApps.form.rotationNotice", "The old secret stops working immediately. Tokens for confidential access are revoked.")}
                 <br/>
-                "First-party browser sign-ins are not affected."
+                {label("oauthApps.form.rotationBrowser", "First-party browser sign-ins are not affected.")}
             </p>
 
             <div class="text-sm text-destructive" role="alert">
@@ -724,7 +734,7 @@ pub fn RotateSecretDialog(
                     disabled=Signal::derive(move || matches!(state.get(), Pending | Unconfirmed))
                     on_click=Callback::new(move |_| rotate())
                 >
-                    {move || if state.get() == Pending { "Rotating..." } else { "Rotate Secret" }}
+                    {move || if state.get() == Pending { label("oauthApps.form.rotating", "Rotating...") } else { label("oauthApps.form.rotate", "Rotate Secret") }}
                 </Button>
                 <Button
                     class="bg-transparent text-foreground shadow-none ring-1 ring-border hover:bg-accent"
@@ -735,7 +745,7 @@ pub fn RotateSecretDialog(
                         }
                     })
                 >
-                    {move || if state.get() == Unconfirmed { close_label.clone() } else { "Cancel".to_string() }}
+                    {move || if state.get() == Unconfirmed { close_label.clone() } else { label("oauthApps.form.cancel", "Cancel") }}
                 </Button>
             </div>
         </div>
@@ -750,6 +760,7 @@ pub fn RevokeAppDialog(
     on_success: impl Fn() + Send + Sync + 'static + Clone,
     on_cancel: impl Fn() + Send + Sync + 'static + Clone,
 ) -> impl IntoView {
+    let label = oauth_labels();
     let name = app.name.clone();
     let (submitting, set_submitting) = signal(false);
     let (error, set_error) = signal(None::<String>);
@@ -798,7 +809,7 @@ pub fn RevokeAppDialog(
 
     view! {
         <div class="space-y-4">
-            <h3 class="text-lg font-medium text-red-600">"Revoke OAuth Application"</h3>
+            <h3 class="text-lg font-medium text-red-600">{label("oauthApps.form.revokeTitle", "Revoke OAuth Application")}</h3>
             <p class="text-sm text-slate-500">
                 "Revoke access for "<span class="font-semibold">{name}</span>" and invalidate all active tokens."
             </p>
@@ -815,7 +826,7 @@ pub fn RevokeAppDialog(
                     disabled=Signal::derive(move || submitting.get() || unconfirmed.get())
                     on_click=Callback::new(move |_| revoke())
                 >
-                    {move || if submitting.get() { "Revoking..." } else { "Revoke Application" }}
+                    {move || if submitting.get() { label("oauthApps.form.revoking", "Revoking...") } else { label("oauthApps.form.revokeSubmit", "Revoke Application") }}
                 </Button>
                 <Button
                     class="bg-transparent text-foreground shadow-none ring-1 ring-border hover:bg-accent"
@@ -824,7 +835,7 @@ pub fn RevokeAppDialog(
                         if submitting.try_get_untracked() == Some(false) { on_cancel(); }
                     })
                 >
-                    "Cancel"
+                    {label("oauthApps.form.cancel", "Cancel")}
                 </Button>
             </div>
         </div>

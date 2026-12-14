@@ -9,6 +9,7 @@ import { CircleDot, Text } from 'lucide-react';
 import Link from 'next/link';
 import type { ProductListItem } from '../../../api/types';
 import { CellAction } from './cell-action';
+import type { CatalogOperation } from '../../../catalog-batch';
 
 export const STATUS_OPTIONS = [
   { label: 'Active / Published', value: 'active' },
@@ -175,3 +176,24 @@ export const columns: ColumnDef<StockFeatures, ProductListItem, any>[] = [
     size: 50
   }
 ];
+
+/** Keep the shared column contract and bind owner actions only on the mounted catalog. */
+export function catalogColumns(
+  blocked: boolean,
+  onOperation: (operation: CatalogOperation, ids: string[]) => Promise<boolean>
+): typeof columns {
+  return columns.map((column) =>
+    column.id === 'actions'
+      ? {
+          ...column,
+          cell: ({ row }) => (
+            <CellAction
+              data={row.original}
+              blocked={blocked}
+              onOperation={onOperation}
+            />
+          )
+        }
+      : column
+  );
+}

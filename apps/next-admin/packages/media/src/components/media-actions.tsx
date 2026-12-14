@@ -15,7 +15,8 @@ export function MediaActions({
       disabled={disabled}
       aria-busy={pending}
       onClick={() => {
-        if (disabled || !window.confirm('Delete this media asset permanently?')) return;
+        if (disabled || !window.confirm('Delete this media asset permanently?'))
+          return;
         onDelete();
       }}
     >

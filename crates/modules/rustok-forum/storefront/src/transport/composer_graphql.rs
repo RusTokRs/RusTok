@@ -7,6 +7,7 @@
 use rustok_api::RichTextDocument;
 use serde::{Deserialize, Serialize};
 
+use super::ForumAuth;
 use super::graphql_adapter::{ApiError, request};
 use crate::core::forum_storefront_quote_target_kind;
 use crate::model::{
@@ -110,6 +111,7 @@ fn composer_quote_inputs(
 }
 
 pub async fn create_storefront_topic_graphql(
+    scope: Option<ForumAuth>,
     draft: CreateStorefrontForumTopicDraft,
 ) -> Result<StorefrontForumCreatedTopic, ApiError> {
     let body = RichTextDocument::from_plain_text(draft.body_text.as_str());
@@ -119,6 +121,7 @@ pub async fn create_storefront_topic_graphql(
         ));
     }
     let response: CreateStorefrontForumTopicResponse = request(
+        scope,
         CREATE_STOREFRONT_FORUM_TOPIC_MUTATION,
         CreateTopicVariables {
             tenant_id: None,
@@ -141,6 +144,7 @@ pub async fn create_storefront_topic_graphql(
 }
 
 pub async fn create_storefront_reply_graphql(
+    scope: Option<ForumAuth>,
     draft: CreateStorefrontForumReplyDraft,
 ) -> Result<StorefrontForumCreatedReply, ApiError> {
     let content = RichTextDocument::from_plain_text(draft.body_text.as_str());
@@ -150,6 +154,7 @@ pub async fn create_storefront_reply_graphql(
         ));
     }
     let response: CreateStorefrontForumReplyResponse = request(
+        scope,
         CREATE_STOREFRONT_FORUM_REPLY_MUTATION,
         CreateReplyVariables {
             tenant_id: None,

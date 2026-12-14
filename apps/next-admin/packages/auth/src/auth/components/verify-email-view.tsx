@@ -85,7 +85,11 @@ export default function VerifyEmailView({
           result = 'unusable-token';
         } else {
           toast.error(
-            t(error.reason === 'rate-limited' ? 'verifyRateLimited' : 'verifyRejected')
+            t(
+              error.reason === 'rate-limited'
+                ? 'verifyRateLimited'
+                : 'verifyRejected'
+            )
           );
           busy.current = false;
           return;
@@ -105,12 +109,15 @@ export default function VerifyEmailView({
   };
 
   return (
-    <main className='flex min-h-screen items-center justify-center bg-muted/30 p-6'>
-      <section className='w-full max-w-md space-y-6 rounded-xl border bg-card p-8 shadow-sm'>
+    <main className='bg-muted/30 flex min-h-screen items-center justify-center p-6'>
+      <section className='bg-card w-full max-w-md space-y-6 rounded-xl border p-8 shadow-sm'>
         <div className='space-y-2'>
           <h1 className='text-2xl font-semibold'>{t('verifyTitle')}</h1>
           {outcome ? (
-            <p role={outcome === 'confirmed' ? 'status' : 'alert'} className='text-sm'>
+            <p
+              role={outcome === 'confirmed' ? 'status' : 'alert'}
+              className='text-sm'
+            >
               {t(
                 outcome === 'confirmed'
                   ? 'verifyConfirmed'
@@ -120,7 +127,7 @@ export default function VerifyEmailView({
               )}
             </p>
           ) : (
-            <p className='text-sm text-muted-foreground'>
+            <p className='text-muted-foreground text-sm'>
               {t('verifySubtitle')}
             </p>
           )}
@@ -162,24 +169,26 @@ export default function VerifyEmailView({
 
             {!outcome && (
               <div className='border-t pt-5'>
-              <form onSubmit={onConfirm} className='space-y-4'>
-                <div className='space-y-2'>
-                  <Label htmlFor='verification-token'>
-                    {t('verifyTokenLabel')}
-                  </Label>
-                  <Input
-                    id='verification-token'
-                    value={token}
-                    onChange={(event) => setToken(event.target.value)}
-                    disabled={isLoading}
-                    autoComplete='one-time-code'
-                    required
-                  />
-                </div>
-                <Button type='submit' className='w-full' disabled={isLoading}>
-                  {isLoading ? t('verifyConfirm') + '...' : t('verifyConfirm')}
-                </Button>
-              </form>
+                <form onSubmit={onConfirm} className='space-y-4'>
+                  <div className='space-y-2'>
+                    <Label htmlFor='verification-token'>
+                      {t('verifyTokenLabel')}
+                    </Label>
+                    <Input
+                      id='verification-token'
+                      value={token}
+                      onChange={(event) => setToken(event.target.value)}
+                      disabled={isLoading}
+                      autoComplete='one-time-code'
+                      required
+                    />
+                  </div>
+                  <Button type='submit' className='w-full' disabled={isLoading}>
+                    {isLoading
+                      ? t('verifyConfirm') + '...'
+                      : t('verifyConfirm')}
+                  </Button>
+                </form>
               </div>
             )}
           </>

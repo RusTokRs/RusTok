@@ -44,7 +44,7 @@ pub fn order_action_eligibility(status: &str) -> OrderActionEligibility {
         can_mark_paid: s == "confirmed",
         can_ship: s == "paid",
         can_deliver: s == "shipped",
-        can_cancel: !matches!(s.as_str(), "delivered" | "cancelled"),
+        can_cancel: matches!(s.as_str(), "pending" | "confirmed" | "paid" | "shipped"),
     }
 }
 
@@ -339,6 +339,21 @@ mod tests {
         let cmd =
             prepare_cancel_order_command(&exact_reason).expect("exact length reason must pass");
         assert_eq!(cmd.reason.as_deref(), Some(exact_reason.as_str()));
+    }
+
+    #[test]
+    fn unknown_order_status_disables_all_actions() {
+        for status in ["", "provider_custom", "unknown"] {
+            assert_eq!(
+                order_action_eligibility(status),
+                OrderActionEligibility {
+                    can_mark_paid: false,
+                    can_ship: false,
+                    can_deliver: false,
+                    can_cancel: false,
+                }
+            );
+        }
     }
 
     #[test]

@@ -14,7 +14,10 @@ import { graphqlRequest } from '@/shared/api/graphql';
 import { useRbacReadAccess } from '@/shared/lib/rbac-read-access';
 import { roleHistoryHref } from '@/shared/lib/rbac-history-route';
 import { useIsModuleEnabled } from '@/shared/hooks/use-enabled-modules';
-import { useDashboardSessionScope, type DashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
+import {
+  useDashboardSessionScope,
+  type DashboardSessionScope
+} from '@/shared/hooks/use-dashboard-session-scope';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAdminQuery } from '@/shared/hooks/use-admin-query';
@@ -47,15 +50,29 @@ export default function UserDetailView({ userId }: { userId: string }) {
   const { scope, loading } = useDashboardSessionScope();
   if (loading) return <p role='status'>{t('detail.loading')}</p>;
   if (!scope) return <p role='alert'>{t('toast.detail.load.error')}</p>;
-  return <UserDetailSession key={JSON.stringify([scope.key, userId])} userId={userId} scope={scope} />;
+  return (
+    <UserDetailSession
+      key={JSON.stringify([scope.key, userId])}
+      userId={userId}
+      scope={scope}
+    />
+  );
 }
 
-function UserDetailSession({ userId, scope }: { userId: string; scope: DashboardSessionScope }) {
+function UserDetailSession({
+  userId,
+  scope
+}: {
+  userId: string;
+  scope: DashboardSessionScope;
+}) {
   const t = useTranslations('users');
   const access = useRbacReadAccess();
-  const canAssignUserRoles = access.canAssignUserRoles && access.scope?.key === scope.key;
+  const canAssignUserRoles =
+    access.canAssignUserRoles && access.scope?.key === scope.key;
   const rbacEnabled = useIsModuleEnabled('rbac');
-  const canReadRoleHistory = rbacEnabled && access.canReadRoleHistory && access.scope?.key === scope.key;
+  const canReadRoleHistory =
+    rbacEnabled && access.canReadRoleHistory && access.scope?.key === scope.key;
   const { tenantSlug, tenantId, sessionId } = scope;
   const opts = useMemo(
     () => ({ tenantSlug, tenantId, expectedSessionId: sessionId }),
@@ -66,21 +83,29 @@ function UserDetailSession({ userId, scope }: { userId: string; scope: Dashboard
   const [isEditing, setIsEditing] = useState(false);
   const [editName, setEditName] = useState('');
   const [unconfirmed, setUnconfirmed] = useState(false);
-  const { submitting: isSaving, pending, mounted, submit } = useAdminSubmission();
+  const {
+    submitting: isSaving,
+    pending,
+    mounted,
+    submit
+  } = useAdminSubmission();
   useEffect(() => {
     if (!canAssignUserRoles) setRoleDialogOpen(false);
   }, [canAssignUserRoles]);
 
   const loadUser = useCallback(async () => {
-    const data = await graphqlRequest<{ id: string }, { user: UserDetail | null }>(
-      USER_QUERY, { id: userId }, undefined, tenantSlug, opts
-    );
+    const data = await graphqlRequest<
+      { id: string },
+      { user: UserDetail | null }
+    >(USER_QUERY, { id: userId }, undefined, tenantSlug, opts);
     if (data.user && data.user.id.toLowerCase() !== userId.toLowerCase()) {
       throw new Error('User identity mismatch');
     }
     return data.user;
   }, [userId, tenantSlug, opts]);
-  const { result, reload } = useAdminQuery(loadUser, { retainResultOnReload: false });
+  const { result, reload } = useAdminQuery(loadUser, {
+    retainResultOnReload: false
+  });
   const user = result.status === 'ready' ? result.data : null;
 
   const handleSave = async () => {
@@ -96,10 +121,14 @@ function UserDetailSession({ userId, scope }: { userId: string; scope: Dashboard
         const data = await graphqlRequest<object, { updateUser: UserDetail }>(
           UPDATE_USER_MUTATION,
           { id: userId, input: { name: trimmedName } },
-          undefined, tenantSlug, opts
+          undefined,
+          tenantSlug,
+          opts
         );
-        if (data.updateUser?.id !== user.id ||
-            data.updateUser.name !== (trimmedName || null)) {
+        if (
+          data.updateUser?.id !== user.id ||
+          data.updateUser.name !== (trimmedName || null)
+        ) {
           throw new Error('User update receipt mismatch');
         }
         if (mounted.current) toast.success(t('toast.detail.update.success'));
@@ -126,13 +155,18 @@ function UserDetailSession({ userId, scope }: { userId: string; scope: Dashboard
         >(
           UPDATE_USER_MUTATION,
           { id: userId, input: { status: 'INACTIVE' } },
-          undefined, tenantSlug, opts
+          undefined,
+          tenantSlug,
+          opts
         );
-        if (data.updateUser?.id !== user.id ||
-            data.updateUser.status.toUpperCase() !== 'INACTIVE') {
+        if (
+          data.updateUser?.id !== user.id ||
+          data.updateUser.status.toUpperCase() !== 'INACTIVE'
+        ) {
           throw new Error('User status receipt mismatch');
         }
-        if (mounted.current) toast.success(t('toast.detail.deactivate.success'));
+        if (mounted.current)
+          toast.success(t('toast.detail.deactivate.success'));
       } catch {
         if (mounted.current) setUnconfirmed(true);
       } finally {
@@ -141,15 +175,37 @@ function UserDetailSession({ userId, scope }: { userId: string; scope: Dashboard
     });
   };
 
-  const recoveryNotice = unconfirmed
-    ? <p role='alert' className='text-destructive text-sm'>{t('detail.mutationUnconfirmed')}</p>
-    : null;
+  const recoveryNotice = unconfirmed ? (
+    <p role='alert' className='text-destructive text-sm'>
+      {t('detail.mutationUnconfirmed')}
+    </p>
+  ) : null;
   if (result.status === 'loading')
-    return <>{recoveryNotice}<p role='status'>{t('detail.loading')}</p></>;
+    return (
+      <>
+        {recoveryNotice}
+        <p role='status'>{t('detail.loading')}</p>
+      </>
+    );
   if (result.status === 'error')
-    return <>{recoveryNotice}<p role='alert'>{t('toast.detail.load.error')}</p><Button onClick={reload}>{t('detail.reload')}</Button></>;
-  if (!user) return <>{recoveryNotice}<p role='status'>{t('detail.empty')}</p></>;
-  const historyHref = canReadRoleHistory && user.id === userId.toLowerCase() ? roleHistoryHref(user.id) : null;
+    return (
+      <>
+        {recoveryNotice}
+        <p role='alert'>{t('toast.detail.load.error')}</p>
+        <Button onClick={reload}>{t('detail.reload')}</Button>
+      </>
+    );
+  if (!user)
+    return (
+      <>
+        {recoveryNotice}
+        <p role='status'>{t('detail.empty')}</p>
+      </>
+    );
+  const historyHref =
+    canReadRoleHistory && user.id === userId.toLowerCase()
+      ? roleHistoryHref(user.id)
+      : null;
 
   return (
     <div className='space-y-4'>
@@ -160,21 +216,41 @@ function UserDetailSession({ userId, scope }: { userId: string; scope: Dashboard
         </Button>
         {!isEditing && (
           <>
-            <Button size='sm' onClick={() => { setEditName(user.name ?? ''); setUnconfirmed(false); setIsEditing(true); }} disabled={isSaving || roleDialogOpen}>
+            <Button
+              size='sm'
+              onClick={() => {
+                setEditName(user.name ?? '');
+                setUnconfirmed(false);
+                setIsEditing(true);
+              }}
+              disabled={isSaving || roleDialogOpen}
+            >
               {t('detail.edit')}
             </Button>
             {canAssignUserRoles && (
-              <Button size='sm' variant='outline' onClick={() => setRoleDialogOpen(true)} disabled={isSaving || roleDialogOpen}>
+              <Button
+                size='sm'
+                variant='outline'
+                onClick={() => setRoleDialogOpen(true)}
+                disabled={isSaving || roleDialogOpen}
+              >
                 {t('action.change.role')}
               </Button>
             )}
             {historyHref && !isSaving && !roleDialogOpen && (
               <Button variant='outline' size='sm' asChild>
-                <Link href={historyHref} prefetch={false}>{t('detail.roleHistory')}</Link>
+                <Link href={historyHref} prefetch={false}>
+                  {t('detail.roleHistory')}
+                </Link>
               </Button>
             )}
             {user.status !== 'INACTIVE' && (
-              <Button size='sm' variant='destructive' onClick={handleDisable} disabled={isSaving || roleDialogOpen}>
+              <Button
+                size='sm'
+                variant='destructive'
+                onClick={handleDisable}
+                disabled={isSaving || roleDialogOpen}
+              >
                 {t('detail.deactivate')}
               </Button>
             )}

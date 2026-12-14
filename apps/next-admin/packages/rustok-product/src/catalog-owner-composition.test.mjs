@@ -40,9 +40,16 @@ test('the Product editor reads only enabled catalog owners', async () => {
   );
 
   const disabled = await loader({ locale: 'en' }, 'product', {
-    brand: false, bundles: false, relations: false
+    brand: false,
+    bundles: false,
+    relations: false
   });
-  assert.deepEqual(calls, ['categories', 'product', 'site-languages', 'attributes']);
+  assert.deepEqual(calls, [
+    'categories',
+    'product',
+    'site-languages',
+    'attributes'
+  ]);
   assert.equal(disabled.languageSelection, languageSelection);
   assert.equal(disabled.brands, undefined);
   assert.equal(disabled.bundles.value, null);
@@ -50,7 +57,16 @@ test('the Product editor reads only enabled catalog owners', async () => {
 
   calls.length = 0;
   await loader({ locale: 'en' }, 'product', {
-    brand: true, bundles: false, relations: true
+    brand: true,
+    bundles: false,
+    relations: true
   });
-  assert.deepEqual(calls, ['categories', 'brand', 'product', 'site-languages', 'attributes', 'relations']);
+  assert.deepEqual(calls, [
+    'categories',
+    'brand',
+    'product',
+    'site-languages',
+    'attributes',
+    'relations'
+  ]);
 });

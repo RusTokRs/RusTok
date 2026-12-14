@@ -1,7 +1,8 @@
 import { graphqlRequest } from '@/shared/api/graphql';
 import type { OAuthAppSession } from './api';
 
-const ACCESS_FIELDS = 'generation signer { kid algorithm verificationOnly { kid algorithm } }';
+const ACCESS_FIELDS =
+  'generation signer { kid algorithm verificationOnly { kid algorithm } }';
 const STATUS = `query AccessSigningStatus { accessJwtSigningStatus { ${ACCESS_FIELDS} } }`;
 const REVIEW = `
   query AccessSigningReview($generation: String!, $kid: String!) {
@@ -22,17 +23,23 @@ export type AccessSigningReview = {
   devAccessJwtActivationAvailable?: boolean;
 };
 
-export function accessSigningReview(session: OAuthAppSession, selection?: AccessSigningSelection) {
-  return graphqlRequest<AccessSigningSelection | undefined, AccessSigningReview>(
-    selection ? REVIEW : STATUS,
-    selection,
-    undefined,
-    session.tenantSlug,
-    { tenantId: session.tenantId, expectedSessionId: session.expectedSessionId }
-  );
+export function accessSigningReview(
+  session: OAuthAppSession,
+  selection?: AccessSigningSelection
+) {
+  return graphqlRequest<
+    AccessSigningSelection | undefined,
+    AccessSigningReview
+  >(selection ? REVIEW : STATUS, selection, undefined, session.tenantSlug, {
+    tenantId: session.tenantId,
+    expectedSessionId: session.expectedSessionId
+  });
 }
 
-export function reviewedArguments(review: AccessSigningReview, selection: AccessSigningSelection) {
+export function reviewedArguments(
+  review: AccessSigningReview,
+  selection: AccessSigningSelection
+) {
   const status = review.accessJwtSigningStatus;
   if (
     review.isolatedAccessJwtPromotionReady !== true ||
@@ -60,12 +67,12 @@ export async function activateAccessSigning(
   session: OAuthAppSession,
   selection: AccessSigningSelection
 ) {
-  const response = await graphqlRequest<AccessSigningSelection, { activateDevAccessJwt: string }>(
-    ACTIVATE,
-    selection,
-    undefined,
-    session.tenantSlug,
-    { tenantId: session.tenantId, expectedSessionId: session.expectedSessionId }
-  );
+  const response = await graphqlRequest<
+    AccessSigningSelection,
+    { activateDevAccessJwt: string }
+  >(ACTIVATE, selection, undefined, session.tenantSlug, {
+    tenantId: session.tenantId,
+    expectedSessionId: session.expectedSessionId
+  });
   return response.activateDevAccessJwt;
 }

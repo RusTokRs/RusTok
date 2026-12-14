@@ -18,16 +18,28 @@ const operations = {
   split: ForumTopicSplit
 };
 
-export function ForumTopicOperation({ operation }: { operation: keyof typeof operations }) {
+export function ForumTopicOperation({
+  operation
+}: {
+  operation: keyof typeof operations;
+}) {
   const { graphqlScope, scope, loading } = useDashboardSessionScope();
   const load = useCallback(async () => {
     if (!graphqlScope) throw new Error('Sign in to manage forum topics.');
     return listForumTopics(graphqlScope);
   }, [graphqlScope]);
   const { result, reload } = useAdminQuery(load);
-  if (loading || result.status === 'loading') return <p role='status'>Loading topics…</p>;
+  if (loading || result.status === 'loading')
+    return <p role='status'>Loading topics…</p>;
   if (result.status === 'error') return <p role='alert'>{result.message}</p>;
   if (!graphqlScope) return null;
   const Workspace = operations[operation];
-  return <Workspace key={scope?.key} topics={result.data} gqlOpts={graphqlScope} onChanged={reload} />;
+  return (
+    <Workspace
+      key={scope?.key}
+      topics={result.data}
+      gqlOpts={graphqlScope}
+      onChanged={reload}
+    />
+  );
 }

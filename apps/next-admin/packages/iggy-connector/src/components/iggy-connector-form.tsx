@@ -65,7 +65,8 @@ export function IggyConnectorForm({
 
   const [hasExternalEdits, setHasExternalEdits] = useState(false);
   const local = bundledState(configuration);
-  const ready = !isPending && isReadyForProfile(configuration, mode, hasExternalEdits);
+  const ready =
+    !isPending && isReadyForProfile(configuration, mode, hasExternalEdits);
 
   useEffect(() => {
     onReadinessChange?.(ready);
@@ -234,9 +235,7 @@ export function IggyConnectorForm({
               </label>
               {tlsEnabled && (
                 <label className='space-y-2'>
-                  <span className='text-sm font-medium'>
-                    {t('tls.domain')}
-                  </span>
+                  <span className='text-sm font-medium'>{t('tls.domain')}</span>
                   <input
                     value={tlsDomain}
                     onChange={(event) => setTlsDomain(event.target.value)}

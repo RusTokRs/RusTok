@@ -62,7 +62,9 @@ export function EventsForm({
   );
 
   const canSave = canSaveProfile(profile, configuration, iggyReady);
-  const selectableProfile = deliveryProfiles.some((option) => option.value === profile);
+  const selectableProfile = deliveryProfiles.some(
+    (option) => option.value === profile
+  );
 
   function selectProfile(nextProfile: string) {
     if (nextProfile === profile) return;
@@ -101,7 +103,11 @@ export function EventsForm({
             disabled={isPending}
           >
             <SelectTrigger aria-label={t('transport.label')} className='w-80'>
-              <SelectValue placeholder={selectedProfile ? t(selectedProfile.label) : profile} />
+              <SelectValue
+                placeholder={
+                  selectedProfile ? t(selectedProfile.label) : profile
+                }
+              />
             </SelectTrigger>
             <SelectContent>
               {deliveryProfiles.map((option) => (
@@ -192,13 +198,17 @@ export function EventsForm({
             </dd>
             {status.pendingEvents !== null && (
               <>
-                <dt className='text-muted-foreground'>{t('status.pendingEvents')}</dt>
+                <dt className='text-muted-foreground'>
+                  {t('status.pendingEvents')}
+                </dt>
                 <dd className='font-medium'>{status.pendingEvents}</dd>
               </>
             )}
             {status.dlqEvents !== null && (
               <>
-                <dt className='text-muted-foreground'>{t('status.dlqEvents')}</dt>
+                <dt className='text-muted-foreground'>
+                  {t('status.dlqEvents')}
+                </dt>
                 <dd className='font-medium'>{status.dlqEvents}</dd>
               </>
             )}

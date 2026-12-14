@@ -33,13 +33,17 @@ function shortDigest(digest?: string | null): string {
   return digest;
 }
 
-export type TransitionAction = { kind: 'finalize' } | { kind: 'rollback'; reason: string };
+export type TransitionAction =
+  { kind: 'finalize' } | { kind: 'rollback'; reason: string };
 
 interface TransitionControlCardProps {
   checkpoint: ModuleTransitionCheckpoint;
   retentionHolds?: RetentionHold[];
   busy: boolean;
-  onAction: (checkpoint: ModuleTransitionCheckpoint, action: TransitionAction) => void;
+  onAction: (
+    checkpoint: ModuleTransitionCheckpoint,
+    action: TransitionAction
+  ) => void;
 }
 
 export function TransitionControlCard({
@@ -58,9 +62,11 @@ export function TransitionControlCard({
   const isConverged = checkpoint.state === 'CONVERGED';
   const recoveryLimitReached = checkpoint.recoveryAttemptCount >= 1;
   const isPastPointOfNoReturn = checkpoint.state === 'POINT_OF_NO_RETURN';
-  const revisionKnown = Number.isSafeInteger(checkpoint.revision) && checkpoint.revision > 0;
+  const revisionKnown =
+    Number.isSafeInteger(checkpoint.revision) && checkpoint.revision > 0;
   const canRollback =
-    revisionKnown && (isObserving || isInterventionRequired) &&
+    revisionKnown &&
+    (isObserving || isInterventionRequired) &&
     Boolean(checkpoint.predecessorDigest) &&
     !recoveryLimitReached;
 
@@ -79,10 +85,12 @@ export function TransitionControlCard({
     }
   })();
 
-  const handleFinalizeTransition = () => onAction(checkpoint, { kind: 'finalize' });
+  const handleFinalizeTransition = () =>
+    onAction(checkpoint, { kind: 'finalize' });
   const handleRollback = () => {
     const reason = rollbackReason.trim();
-    if (!isBusy && canRollback && reason) onAction(checkpoint, { kind: 'rollback', reason });
+    if (!isBusy && canRollback && reason)
+      onAction(checkpoint, { kind: 'rollback', reason });
   };
 
   return (

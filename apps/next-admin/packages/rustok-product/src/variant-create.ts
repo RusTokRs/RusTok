@@ -178,8 +178,7 @@ const lifecycleRefusals = new Set([
 /** Only owner-finalized Product decisions may release a persisted variant attempt. */
 export const isVariantLifecycleRefusalCode = (
   value: unknown
-): value is string =>
-  typeof value === 'string' && lifecycleRefusals.has(value);
+): value is string => typeof value === 'string' && lifecycleRefusals.has(value);
 
 /** Strict, bounded wire validation for a sparse update request frozen in the journal. */
 export function isVariantUpdateInput(
@@ -255,8 +254,7 @@ export function isVariantUpdateInput(
   }
 
   if (value.prices !== undefined) {
-    if (!Array.isArray(value.prices) || value.prices.length > 64)
-      return false;
+    if (!Array.isArray(value.prices) || value.prices.length > 64) return false;
     for (const price of value.prices) {
       if (
         !object(price) ||

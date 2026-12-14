@@ -107,6 +107,8 @@ pub async fn complete_checkout(
 
 pub async fn fetch_order(
     order_id: String,
+    token: Option<String>,
+    tenant: Option<String>,
 ) -> Result<Option<crate::model::StorefrontOrder>, UiTransportError> {
     let native_id = order_id.clone();
     let graphql_id = order_id;
@@ -114,7 +116,7 @@ pub async fn fetch_order(
         "order",
         selected_transport_path(),
         move || native_server_adapter::fetch_order(native_id),
-        move || async move { graphql_adapter::fetch_storefront_order(graphql_id).await },
+        move || async move { graphql_adapter::fetch_storefront_order(graphql_id, token, tenant).await },
     )
     .await
 }
@@ -123,6 +125,8 @@ pub async fn fetch_orders(
     page: Option<u64>,
     per_page: Option<u64>,
     status: Option<String>,
+    token: Option<String>,
+    tenant: Option<String>,
 ) -> Result<crate::model::StorefrontOrdersResponse, UiTransportError> {
     let native_status = status.clone();
     let graphql_status = status;
@@ -131,7 +135,7 @@ pub async fn fetch_orders(
         selected_transport_path(),
         move || native_server_adapter::fetch_orders(page, per_page, native_status),
         move || async move {
-            graphql_adapter::fetch_storefront_orders(page, per_page, graphql_status).await
+            graphql_adapter::fetch_storefront_orders(page, per_page, graphql_status, token, tenant).await
         },
     )
     .await

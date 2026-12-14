@@ -158,20 +158,20 @@ test("fails when deactivation promotes a default outside its transaction", () =>
     write(
       SERVICE,
       original(SERVICE).replace(
-        "self.promote_oldest_active_channel(&txn, tenant_id, now)",
-        "self.promote_oldest_active_channel(&self.db, tenant_id, now)",
+        "self.promote_locked_channel(&txn, successor, now)",
+        "self.promote_locked_channel(&self.db, successor, now)",
       ),
     );
-  }, "set_channel_active must promote the oldest active channel in the same transaction");
+  }, "set_channel_active must promote the successor after the old default is retired");
 });
 
 test("fails when the default pointer is set before it is cleared", () => {
   expectFailure(({ write, original }) => {
     const source = original(SERVICE);
     const start = source.indexOf("async fn replace_default_channel(");
-    const clear = source.indexOf("        let clear = channel::Entity::update_many()", start);
-    const promote = source.indexOf("        let mut active: channel::ActiveModel = target.into();", clear);
-    const after = source.indexOf("        self.publish_index_refresh(&txn, tenant_id, channel_id, false)", promote);
+    const clear = source.indexOf("        let previous = channel::Entity::find()", start);
+    const promote = source.indexOf("        let promoted = self.promote_locked_channel(&txn, target, now).await?;", clear);
+    const after = source.indexOf("        // Build the mutation receipt", promote);
     assert.ok(start >= 0 && start < clear && clear < promote && promote < after);
     write(
       SERVICE,
@@ -180,7 +180,7 @@ test("fails when the default pointer is set before it is cleared", () => {
         source.slice(clear, promote) +
         source.slice(after),
     );
-  }, "replace_default_channel clears the previous default");
+  }, "manual default replacement demotes the old default");
 });
 
 test("fails when remove_resolution_rule goes back to ActiveModel::delete", () => {
@@ -237,16 +237,16 @@ test("fails when a target write goes back to a blanket TargetAlreadyExists", () 
   }, "must not answer every unique violation as TargetAlreadyExists");
 });
 
-test("fails when any target type collision is reported as a duplicate", () => {
+test("fails when a non-web target claim can match another channel", () => {
   expectFailure(({ write, original }) => {
     write(
       SERVICE,
       original(SERVICE).replace(
-        "Ok(Some(_)) if target_type == ChannelTargetType::WebDomain => {",
-        "Ok(Some(_)) => {",
+        "if target_type != ChannelTargetType::WebDomain {",
+        "if target_type == ChannelTargetType::WebDomain {",
       ),
     );
-  }, "only a web host collision may be reported as a duplicate target");
+  }, "only web host claims may match a different channel");
 });
 
 test("fails when a bind upsert reads the row back outside its transaction", () => {
@@ -254,8 +254,8 @@ test("fails when a bind upsert reads the row back outside its transaction", () =
     write(
       SERVICE,
       original(SERVICE).replace(
-        "            .filter(channel_module_binding::Column::ModuleSlug.eq(&module_slug))\n            .one(&txn)",
-        "            .filter(channel_module_binding::Column::ModuleSlug.eq(&module_slug))\n            .one(&self.db)",
+        "        let model = selection\n            .one(&txn)",
+        "        let model = selection\n            .one(&self.db)",
       ),
     );
   }, "must read the row back from the same transaction");
@@ -319,4 +319,23 @@ test("fails when REST stops answering 409 for the typed conflict", () => {
       original(CONTROLLER).replace("ChannelError::Conflict(_) =>", "ChannelError::Validation(_) =>"),
     );
   }, "REST maps the conflict");
+});
+
+
+test("fails when an unchecked target entrypoint bypasses the checked write", () => {
+  expectFailure(({ write, original }) => {
+    write(SERVICE, original(SERVICE).replace(
+      "self.add_target_checked(channel_id, input, None).await",
+      "self.other_add_target(channel_id, input).await",
+    ));
+  }, "add_target delegates to its checked write path");
+});
+
+test("fails when a locale edit compares normalized rather than observed text", () => {
+  expectFailure(({ write, original }) => {
+    write(SERVICE, original(SERVICE).replace(
+      "&edit.expected.as_str(),",
+      "&edit.expected.trim(),",
+    ));
+  }, "locale edits compare the exact stored value");
 });

@@ -366,7 +366,7 @@ fn derives_build_execution_plan_from_manifest() {
     assert_eq!(admin_build.artifact_kind, FrontendArtifactKind::Directory);
     assert_eq!(
         admin_build.command,
-        "trunk build --release --no-default-features --features hydrate"
+        "trunk build --release --no-default-features --features csr"
     );
 
     let storefront_build = plan
@@ -418,7 +418,7 @@ fn blog_install_selection_controls_native_and_leptos_build_features() {
     assert_eq!(before.cargo_features, without_blog);
     assert_eq!(
         after.admin_build.unwrap().cargo_features,
-        ["hydrate", "ui-blog"]
+        ["csr", "ui-blog"]
     );
     assert_eq!(
         after.storefront_build.unwrap().cargo_features,
@@ -468,7 +468,7 @@ fn forum_install_selection_preserves_shared_taxonomy_and_blog() {
     assert_eq!(
         removed.admin_build.unwrap().cargo_features,
         [
-            "hydrate",
+            "csr",
             "ui-blog",
             "ui-forms",
             "ui-ai",
@@ -480,7 +480,7 @@ fn forum_install_selection_preserves_shared_taxonomy_and_blog() {
     assert_eq!(
         restored.admin_build.unwrap().cargo_features,
         [
-            "hydrate",
+            "csr",
             "ui-blog",
             "ui-forum",
             "ui-forms",

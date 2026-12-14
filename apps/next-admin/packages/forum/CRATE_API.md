@@ -42,7 +42,7 @@
 3. **No Self-Targeting:** Topic merge, fork, and range moves disallow source and target topic identity equality (`sourceTopicId !== targetTopicId`).
 4. **Draft Safety:** In-flight reply and topic drafts are guarded against accidental erasure on transient network or validation failures.
 5. **Complete Administrative Reads:** Category trees and Fork/Split reply lists are rejected when pagination metadata, cursors or item identities show an incomplete snapshot.
-5. **Parity with Leptos Admin:** Category management, topic lifecycle actions, and discussion restructuring maintain functional parity with `crates/modules/rustok-forum/admin`.
+6. **Parity with Leptos Admin:** Category management, topic lifecycle actions, and discussion restructuring maintain functional parity with `crates/modules/rustok-forum/admin`.
 
 ## Dependencies & Boundaries
 

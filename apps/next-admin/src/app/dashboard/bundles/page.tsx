@@ -26,7 +26,10 @@ type PageProps = {
 export default async function ProductBundlesRoute({ searchParams }: PageProps) {
   const { search, status, bundleType, page } = await searchParams;
   const requestedPage = Number(page);
-  const currentPage = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
+  const currentPage =
+    Number.isSafeInteger(requestedPage) && requestedPage > 0
+      ? requestedPage
+      : 1;
 
   return (
     <PageContainer
@@ -34,7 +37,12 @@ export default async function ProductBundlesRoute({ searchParams }: PageProps) {
       pageDescription='Manage fixed product bundles, configurable kits, and package discounts across the catalog.'
     >
       <Suspense fallback={<p role='status'>Loading bundles…</p>}>
-        <BundlesPage search={search} status={status} bundleType={bundleType} page={currentPage} />
+        <BundlesPage
+          search={search}
+          status={status}
+          bundleType={bundleType}
+          page={currentPage}
+        />
       </Suspense>
     </PageContainer>
   );

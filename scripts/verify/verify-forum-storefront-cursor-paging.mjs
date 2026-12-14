@@ -92,11 +92,11 @@ requireText(
 // One façade per list, selected by build profile, and paging is a canonical module (the transport
 // still stitches some legacy files with include!, new ones must not).
 const transport = read(paths.transport);
-requireText(transport, "pub async fn fetch_storefront_forum_topic_page(", "topic page façade");
-requireText(transport, "pub async fn fetch_storefront_forum_reply_page(", "reply page façade");
+requireText(transport, "pub(crate) async fn fetch_storefront_forum_topic_page(", "topic page façade");
+requireText(transport, "pub(crate) async fn fetch_storefront_forum_reply_page(", "reply page façade");
 requireText(
   transport,
-  "native_server_adapter_pages::fetch_storefront_forum_topic_page_server(",
+  "native_server_adapter_pages::fetch_storefront_forum_topic_page_scoped_server(",
   "topic page native transport"
 );
 requireText(
@@ -106,7 +106,7 @@ requireText(
 );
 requireText(
   transport,
-  "native_server_adapter_pages::fetch_storefront_forum_reply_page_server(",
+  "native_server_adapter_pages::fetch_storefront_forum_reply_page_scoped_server(",
   "reply page native transport"
 );
 requireText(
@@ -197,7 +197,8 @@ requireText(
 requireText(ui, "let (category_id, topic_id, locale, _, selection) = requested_key.clone();", "initial fetch captures request identity");
 requireText(ui, ".map(|data| (requested_key, data))", "initial fetch returns request identity");
 requireText(ui, "Ok((page_key, data))", "initial response consumes request identity");
-requireText(ui, "if forum_page_is_current(resource_key, &page_key)", "read-state availability ignores stale initial results");
+requireText(ui, "if !forum_page_is_current(resource_key, &page_key)", "read-state availability ignores stale initial results");
+requireText(ui, "if !scope.current()", "initial and continuation reads must reject a retired Auth generation");
 requireText(ui, "page_key: ForumResourceKey", "showcase receives the fetched identity");
 requireText(ui, "let topic_page_key = page_key;", "paging uses the fetched identity");
 forbidText(ui, "let topic_page_key = resource_key.get_untracked();", "a retained result cannot adopt a new request identity");

@@ -104,7 +104,11 @@ export async function fetchActivePriceLists(
     },
     opts.token,
     opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale: opts.locale }
+    {
+      tenantId: opts.tenantId,
+      expectedSessionId: opts.expectedSessionId,
+      locale: opts.locale
+    }
   );
 
   return data.storefrontActivePriceLists || [];
@@ -115,7 +119,11 @@ export async function upsertVariantPrice(
   variantId: string,
   input: UpsertVariantPriceInput
 ): Promise<ProductVariantPrice> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Unauthorized');
   }
 
@@ -149,7 +157,11 @@ export async function upsertVariantPrice(
     },
     opts.token,
     opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale: opts.locale }
+    {
+      tenantId: opts.tenantId,
+      expectedSessionId: opts.expectedSessionId,
+      locale: opts.locale
+    }
   );
 
   const raw = data.updateAdminPricingVariantPrice;
@@ -172,7 +184,11 @@ export async function previewVariantDiscount(
   variantId: string,
   input: VariantDiscountInput
 ): Promise<PricingAdjustmentPreview> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Unauthorized');
   }
 
@@ -193,7 +209,11 @@ export async function previewVariantDiscount(
     },
     opts.token,
     opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale: opts.locale }
+    {
+      tenantId: opts.tenantId,
+      expectedSessionId: opts.expectedSessionId,
+      locale: opts.locale
+    }
   );
 
   return data.previewAdminPricingVariantDiscount;
@@ -204,7 +224,11 @@ export async function applyVariantDiscount(
   variantId: string,
   input: VariantDiscountInput
 ): Promise<PricingAdjustmentPreview> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Unauthorized');
   }
 
@@ -225,7 +249,11 @@ export async function applyVariantDiscount(
     },
     opts.token,
     opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale: opts.locale }
+    {
+      tenantId: opts.tenantId,
+      expectedSessionId: opts.expectedSessionId,
+      locale: opts.locale
+    }
   );
 
   return requireOwnerResult(

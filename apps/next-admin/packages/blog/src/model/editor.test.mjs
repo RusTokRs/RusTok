@@ -317,10 +317,17 @@ test('post write acknowledgement never performs a second privileged detail query
     { tenantId: 'tenant-a' }
   );
   assert.equal(calls.length, 1);
-  assert.deepEqual(calls[0].variables.input, { commandId: command, version: 8, categoryId: 'b' });
+  assert.deepEqual(calls[0].variables.input, {
+    commandId: command,
+    version: 8,
+    categoryId: 'b'
+  });
   assert.match(calls[0].query, /mutation UpdatePost/);
   await assert.rejects(
-    api(async () => ({ updatePost: false })).updatePost('p', { commandId: command, version: 8 }),
+    api(async () => ({ updatePost: false })).updatePost('p', {
+      commandId: command,
+      version: 8
+    }),
     /rejected/
   );
 });
@@ -430,17 +437,42 @@ test('journal refuses corrupt scope, unavailable storage and a lost predecessor'
 test('edit journal recovers the original patch and source revision after reload', () => {
   const storage = creationStorage();
   const first = new PostEditJournal(storage, actor, tenant, other);
-  const patch = { version: 8, locale: 'fr', title: 'Original edit', excerpt: null, content: doc('Retained') };
+  const patch = {
+    version: 8,
+    locale: 'fr',
+    title: 'Original edit',
+    excerpt: null,
+    content: doc('Retained')
+  };
   first.prepare(patch, () => command);
   patch.title = 'Mutated';
   patch.content.content.length = 0;
   const recovered = new PostEditJournal(storage, actor, tenant, other);
-  assert.deepEqual(recovered.prepare({ version: 9, title: 'New snapshot' }, () => {
-    throw new Error('Must not allocate a replacement ID');
-  }), { commandId: command, version: 8, locale: 'fr', title: 'Original edit', excerpt: null, content: doc('Retained') });
-  assert.equal(new PostEditJournal(storage, actor, tenant, command).request, undefined);
-  assert.equal(new PostEditJournal(storage, other, tenant, other).request, undefined);
-  assert.equal(new PostEditJournal(storage, actor, other, other).request, undefined);
+  assert.deepEqual(
+    recovered.prepare({ version: 9, title: 'New snapshot' }, () => {
+      throw new Error('Must not allocate a replacement ID');
+    }),
+    {
+      commandId: command,
+      version: 8,
+      locale: 'fr',
+      title: 'Original edit',
+      excerpt: null,
+      content: doc('Retained')
+    }
+  );
+  assert.equal(
+    new PostEditJournal(storage, actor, tenant, command).request,
+    undefined
+  );
+  assert.equal(
+    new PostEditJournal(storage, other, tenant, other).request,
+    undefined
+  );
+  assert.equal(
+    new PostEditJournal(storage, actor, other, other).request,
+    undefined
+  );
   recovered.clear();
   assert.throws(() => first.clear(), /predecessor changed/);
   assert.equal(recovered.prepare({ version: 9 }, () => other).commandId, other);
@@ -455,7 +487,10 @@ test('edit journal rejects malformed target, scope and revision', () => {
   const record = JSON.parse(raw);
   record.post_id = command;
   storage.setItem(key, JSON.stringify(record));
-  assert.throws(() => new PostEditJournal(storage, actor, tenant, other), /scope changed/);
+  assert.throws(
+    () => new PostEditJournal(storage, actor, tenant, other),
+    /scope changed/
+  );
 });
 
 // Atomic in-memory port for journal state-machine tests. Browser IDB transaction
@@ -464,7 +499,9 @@ function moderationStorage() {
   const data = new Map();
   return {
     data,
-    async read(key) { return data.get(key) ?? null; },
+    async read(key) {
+      return data.get(key) ?? null;
+    },
     async compareExchange(key, expected, replacement) {
       if ((data.get(key) ?? null) !== expected) return false;
       if (replacement === null) data.delete(key);
@@ -473,43 +510,147 @@ function moderationStorage() {
     }
   };
 }
-const decision = { id: command, expectedRevision: '9007199254740993', status: 'SPAM', locale: 'en' };
+const decision = {
+  id: command,
+  expectedRevision: '9007199254740993',
+  status: 'SPAM',
+  locale: 'en'
+};
 
 test('moderation journal recovers exact target, decision, locale and command ID after a lost reply', async () => {
   const storage = moderationStorage();
-  const initial = await ModerationJournal.open(storage, creationStorage(), actor, tenant, other);
+  const initial = await ModerationJournal.open(
+    storage,
+    creationStorage(),
+    actor,
+    tenant,
+    other
+  );
   const sent = await initial.prepare(decision, () => other);
   // A fresh tab has empty sessionStorage, but shares the durable store.
-  const restored = await ModerationJournal.open(storage, creationStorage(), actor, tenant, other);
+  const restored = await ModerationJournal.open(
+    storage,
+    creationStorage(),
+    actor,
+    tenant,
+    other
+  );
   assert.deepEqual(restored.request, sent);
-  assert.deepEqual(await restored.prepare({ ...decision, expectedRevision: '9007199254740994', status: 'APPROVED', locale: 'fr' }, () => {
-    throw new Error('Must not allocate another moderation ID');
-  }), sent);
-  assert.equal((await ModerationJournal.open(storage, creationStorage(), other, tenant, other)).request, undefined);
-  assert.equal((await ModerationJournal.open(storage, creationStorage(), actor, other, other)).request, undefined);
-  assert.equal((await ModerationJournal.open(storage, creationStorage(), actor, tenant, command)).request, undefined);
+  assert.deepEqual(
+    await restored.prepare(
+      {
+        ...decision,
+        expectedRevision: '9007199254740994',
+        status: 'APPROVED',
+        locale: 'fr'
+      },
+      () => {
+        throw new Error('Must not allocate another moderation ID');
+      }
+    ),
+    sent
+  );
+  assert.equal(
+    (
+      await ModerationJournal.open(
+        storage,
+        creationStorage(),
+        other,
+        tenant,
+        other
+      )
+    ).request,
+    undefined
+  );
+  assert.equal(
+    (
+      await ModerationJournal.open(
+        storage,
+        creationStorage(),
+        actor,
+        other,
+        other
+      )
+    ).request,
+    undefined
+  );
+  assert.equal(
+    (
+      await ModerationJournal.open(
+        storage,
+        creationStorage(),
+        actor,
+        tenant,
+        command
+      )
+    ).request,
+    undefined
+  );
   await restored.clear();
   await assert.rejects(initial.clear(), /predecessor changed/);
-  assert.equal((await restored.prepare({ ...decision, status: 'TRASH' }, () => command)).commandId, command);
+  assert.equal(
+    (await restored.prepare({ ...decision, status: 'TRASH' }, () => command))
+      .commandId,
+    command
+  );
 });
 
 test('retired moderation completion cannot clear a reopened journal with the same command', async () => {
   const storage = moderationStorage();
-  const initial = await ModerationJournal.open(storage, creationStorage(), actor, tenant, other);
+  const initial = await ModerationJournal.open(
+    storage,
+    creationStorage(),
+    actor,
+    tenant,
+    other
+  );
   const sent = await initial.prepare(decision, () => other);
-  const reopened = await ModerationJournal.open(storage, creationStorage(), actor, tenant, other);
+  const reopened = await ModerationJournal.open(
+    storage,
+    creationStorage(),
+    actor,
+    tenant,
+    other
+  );
   assert.deepEqual(reopened.request, sent);
   assert.equal(await initial.acknowledgeIfCurrent(null), false);
   assert.equal(await initial.acknowledgeIfCurrent(reopened), false);
-  assert.deepEqual(await reopened.prepare(decision, () => { throw new Error('must replay'); }), sent);
+  assert.deepEqual(
+    await reopened.prepare(decision, () => {
+      throw new Error('must replay');
+    }),
+    sent
+  );
   assert.equal(await reopened.acknowledgeIfCurrent(reopened), true);
-  assert.equal((await ModerationJournal.open(storage, creationStorage(), actor, tenant, other)).request, undefined);
+  assert.equal(
+    (
+      await ModerationJournal.open(
+        storage,
+        creationStorage(),
+        actor,
+        tenant,
+        other
+      )
+    ).request,
+    undefined
+  );
 });
 
 test('moderation journal retains uncertainty but allows a new decision after a confirmed rejection', async () => {
   const storage = moderationStorage();
-  const journal = await ModerationJournal.open(storage, creationStorage(), actor, tenant, other);
-  const input = { id: command, expectedRevision: '42', status: 'APPROVED', locale: 'en' };
+  const journal = await ModerationJournal.open(
+    storage,
+    creationStorage(),
+    actor,
+    tenant,
+    other
+  );
+  const input = {
+    id: command,
+    expectedRevision: '42',
+    status: 'APPROVED',
+    locale: 'en'
+  };
   const sent = await journal.prepare(input, () => command);
   for (const error of [
     new Error('timeout'),
@@ -519,29 +660,79 @@ test('moderation journal retains uncertainty but allows a new decision after a c
     false
   ]) {
     assert.equal(isDurablePostRejection(error), false);
-    assert.deepEqual((await ModerationJournal.open(storage, creationStorage(), actor, tenant, other)).request, sent);
+    assert.deepEqual(
+      (
+        await ModerationJournal.open(
+          storage,
+          creationStorage(),
+          actor,
+          tenant,
+          other
+        )
+      ).request,
+      sent
+    );
   }
   assert.equal(isDurablePostRejection({ outcome: 'rejected' }), true);
   await journal.clear();
-  assert.equal((await journal.prepare({ ...input, status: 'SPAM' }, () => other)).commandId, other);
+  assert.equal(
+    (await journal.prepare({ ...input, status: 'SPAM' }, () => other))
+      .commandId,
+    other
+  );
 });
 
 test('two tabs cannot replace one another or erase a newer command', async () => {
   const storage = moderationStorage();
-  const a = await ModerationJournal.open(storage, creationStorage(), actor, tenant, other);
-  const b = await ModerationJournal.open(storage, creationStorage(), actor, tenant, other);
+  const a = await ModerationJournal.open(
+    storage,
+    creationStorage(),
+    actor,
+    tenant,
+    other
+  );
+  const b = await ModerationJournal.open(
+    storage,
+    creationStorage(),
+    actor,
+    tenant,
+    other
+  );
   const results = await Promise.allSettled([
     a.prepare(decision, () => command),
     b.prepare({ ...decision, status: 'TRASH' }, () => other)
   ]);
-  assert.equal(results.filter((result) => result.status === 'fulfilled').length, 1);
+  assert.equal(
+    results.filter((result) => result.status === 'fulfilled').length,
+    1
+  );
   const winner = results[0].status === 'fulfilled' ? a : b;
-  const retry = await ModerationJournal.open(storage, creationStorage(), actor, tenant, other);
+  const retry = await ModerationJournal.open(
+    storage,
+    creationStorage(),
+    actor,
+    tenant,
+    other
+  );
   assert.deepEqual(retry.request, winner.request);
   await retry.clear();
-  const next = await retry.prepare({ ...decision, status: 'APPROVED' }, () => actor);
+  const next = await retry.prepare(
+    { ...decision, status: 'APPROVED' },
+    () => actor
+  );
   await assert.rejects(winner.clear(), /predecessor changed/);
-  assert.deepEqual((await ModerationJournal.open(storage, creationStorage(), actor, tenant, other)).request, next);
+  assert.deepEqual(
+    (
+      await ModerationJournal.open(
+        storage,
+        creationStorage(),
+        actor,
+        tenant,
+        other
+      )
+    ).request,
+    next
+  );
 });
 
 test('migration keeps exact old command and refuses conflicting records', async () => {
@@ -549,23 +740,51 @@ test('migration keeps exact old command and refuses conflicting records', async 
   const legacy = creationStorage();
   const key = `rustok:blog:moderation:next:${tenant}:${actor}:${other}`;
   const first = { ...decision, commandId: command };
-  const raw = JSON.stringify({ scope: { actor_id: actor, tenant_id: tenant }, post_id: other, input: first });
+  const raw = JSON.stringify({
+    scope: { actor_id: actor, tenant_id: tenant },
+    post_id: other,
+    input: first
+  });
   legacy.setItem(key, raw);
-  const restored = await ModerationJournal.open(storage, legacy, actor, tenant, other);
+  const restored = await ModerationJournal.open(
+    storage,
+    legacy,
+    actor,
+    tenant,
+    other
+  );
   assert.deepEqual(restored.request, first);
   assert.equal(legacy.getItem(key), null);
   assert.equal(await storage.read(key), raw);
-  const conflicting = JSON.stringify({ scope: { actor_id: actor, tenant_id: tenant }, post_id: other, input: { ...first, commandId: other } });
+  const conflicting = JSON.stringify({
+    scope: { actor_id: actor, tenant_id: tenant },
+    post_id: other,
+    input: { ...first, commandId: other }
+  });
   legacy.setItem(key, conflicting);
-  await assert.rejects(ModerationJournal.open(storage, legacy, actor, tenant, other), /Conflicting retained/);
+  await assert.rejects(
+    ModerationJournal.open(storage, legacy, actor, tenant, other),
+    /Conflicting retained/
+  );
   assert.equal(await storage.read(key), raw);
   assert.equal(legacy.getItem(key), conflicting);
 });
 
 test('failed durable admission never produces a sendable moderation command', async () => {
   const storage = moderationStorage();
-  const journal = await ModerationJournal.open(storage, creationStorage(), actor, tenant, other);
-  storage.compareExchange = async () => { throw new Error('transaction aborted'); };
-  await assert.rejects(journal.prepare(decision, () => command), /transaction aborted/);
+  const journal = await ModerationJournal.open(
+    storage,
+    creationStorage(),
+    actor,
+    tenant,
+    other
+  );
+  storage.compareExchange = async () => {
+    throw new Error('transaction aborted');
+  };
+  await assert.rejects(
+    journal.prepare(decision, () => command),
+    /transaction aborted/
+  );
   assert.equal(journal.request, undefined);
 });

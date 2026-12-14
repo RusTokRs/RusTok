@@ -80,12 +80,24 @@ test('category administration archives with manage permission and excludes archi
   assert.ok(!categoryTreeAdminSource.includes('deleteAdminCategory'));
   assert.ok(categoryTreeAdminSource.includes('!category.isArchived'));
   assert.ok(categoryTreeAdminSource.includes('!node.isArchived'));
-  assert.ok(categoryTreeAdminSource.includes('flatCategories.some((item) => item.parentId === category.id)'));
+  assert.ok(
+    categoryTreeAdminSource.includes(
+      'flatCategories.some((item) => item.parentId === category.id)'
+    )
+  );
   assert.ok(categoryTreeAdminSource.includes('hasActiveFilter || isFirst'));
   assert.ok(categoryTreeAdminSource.includes('hasActiveFilter || isLast'));
   assert.ok(categoryTreeAdminSource.includes('movingCategoryId !== null'));
-  assert.ok(categoryTreeAdminSource.includes('finally {\n      setMovingCategoryId(null);'));
-  assert.ok(categoryEditorDialogSource.includes('disabled={isSubmitting || isArchiving}'));
+  assert.ok(
+    categoryTreeAdminSource.includes(
+      'finally {\n      setMovingCategoryId(null);'
+    )
+  );
+  assert.ok(
+    categoryEditorDialogSource.includes(
+      'disabled={isSubmitting || isArchiving}'
+    )
+  );
 });
 
 test('forumNav specifies correct plugin group and 8 permission-guarded sub-routes', () => {
@@ -387,55 +399,160 @@ const topicEditor = loadTsModule('./core/topic-editor.ts', {
 });
 
 test('topic editor never seeds a missing translation from fallback content or tags', () => {
-  const body = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'English' }] }] };
+  const body = {
+    type: 'doc',
+    content: [
+      { type: 'paragraph', content: [{ type: 'text', text: 'English' }] }
+    ]
+  };
   const detail = {
-    requestedLocale: 'ru', effectiveLocale: 'en', categoryId: 'category-a',
+    requestedLocale: 'ru',
+    effectiveLocale: 'en',
+    categoryId: 'category-a',
     quoteRevisionId: '9223372036854775807',
-    savedQuotes: [{ targetKind: 'topic', targetId: 'target', revisionId: '42', locale: 'en' }],
-    title: 'English', slug: 'english', tags: ['english-tag'], body: { document: body }
+    savedQuotes: [
+      {
+        targetKind: 'topic',
+        targetId: 'target',
+        revisionId: '42',
+        locale: 'en'
+      }
+    ],
+    title: 'English',
+    slug: 'english',
+    tags: ['english-tag'],
+    body: { document: body }
   };
   const fallback = topicEditor.topicEditorSeed(detail, 'ru', 'other');
-  assert.deepEqual(fallback.fields, { locale: 'ru', categoryId: 'category-a', title: '', slug: '', tags: '' });
+  assert.deepEqual(fallback.fields, {
+    locale: 'ru',
+    categoryId: 'category-a',
+    title: '',
+    slug: '',
+    tags: ''
+  });
   assert.deepEqual(fallback.body, emptyRichTextDocument());
   assert.equal(fallback.expectedSourceRevisionId, '0');
   assert.deepEqual(fallback.savedQuotes, []);
   assert.equal(topicEditor.topicEditorTagsPatch(fallback, ''), undefined);
-  assert.throws(() => topicEditor.topicEditorSeed(detail, 'de', 'other'), /requested locale/);
-  const exact = topicEditor.topicEditorSeed({ ...detail, effectiveLocale: 'ru' }, 'ru', 'other');
+  assert.throws(
+    () => topicEditor.topicEditorSeed(detail, 'de', 'other'),
+    /requested locale/
+  );
+  const exact = topicEditor.topicEditorSeed(
+    { ...detail, effectiveLocale: 'ru' },
+    'ru',
+    'other'
+  );
   assert.equal(exact.body, body);
   assert.equal(exact.expectedSourceRevisionId, '9223372036854775807');
   assert.deepEqual(exact.savedQuotes, detail.savedQuotes);
-  assert.deepEqual(topicEditor.toggleTopicQuoteRemoval(exact, [], '42'), ['42']);
-  assert.deepEqual(topicEditor.toggleTopicQuoteRemoval(exact, ['42'], '42'), []);
+  assert.deepEqual(topicEditor.toggleTopicQuoteRemoval(exact, [], '42'), [
+    '42'
+  ]);
+  assert.deepEqual(
+    topicEditor.toggleTopicQuoteRemoval(exact, ['42'], '42'),
+    []
+  );
   assert.deepEqual(topicEditor.toggleTopicQuoteRemoval(exact, [], '43'), []);
   assert.deepEqual(topicEditor.toggleTopicQuoteRemoval(fallback, [], '42'), []);
-  assert.equal(topicEditor.topicEditorIsDirty(exact, exact.fields, exact.body, true, ['42']), true);
-  for (const quoteRevisionId of [null, undefined, '0', '01', '9223372036854775808', 42]) {
-    assert.equal(topicEditor.topicEditorSeed({ ...detail, effectiveLocale: 'ru', quoteRevisionId }, 'ru', 'other').expectedSourceRevisionId, null);
+  assert.equal(
+    topicEditor.topicEditorIsDirty(exact, exact.fields, exact.body, true, [
+      '42'
+    ]),
+    true
+  );
+  for (const quoteRevisionId of [
+    null,
+    undefined,
+    '0',
+    '01',
+    '9223372036854775808',
+    42
+  ]) {
+    assert.equal(
+      topicEditor.topicEditorSeed(
+        { ...detail, effectiveLocale: 'ru', quoteRevisionId },
+        'ru',
+        'other'
+      ).expectedSourceRevisionId,
+      null
+    );
   }
   assert.equal(exact.fields.title, 'English');
-  assert.equal(topicEditor.topicEditorTagsPatch(exact, ' english-tag '), undefined);
+  assert.equal(
+    topicEditor.topicEditorTagsPatch(exact, ' english-tag '),
+    undefined
+  );
   assert.deepEqual(topicEditor.topicEditorTagsPatch(exact, ''), []);
 });
 
 test('candidate locale alone is not dirty but any localized draft blocks switching', () => {
   const seed = topicEditor.topicEditorSeed(null, 'en', 'category-a');
-  assert.equal(topicEditor.topicEditorIsDirty(seed, { ...seed.fields, locale: 'ru', categoryId: 'category-b' }, seed.body, false), false);
-  assert.equal(topicEditor.topicEditorIsDirty(seed, { ...seed.fields, title: 'draft' }, seed.body, false), true);
-  assert.equal(topicEditor.topicEditorIsDirty(seed, { ...seed.fields, tags: 'draft' }, seed.body, false), true);
-  const changedBody = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Draft' }] }] };
-  assert.equal(topicEditor.topicEditorIsDirty(seed, seed.fields, changedBody, false), true);
+  assert.equal(
+    topicEditor.topicEditorIsDirty(
+      seed,
+      { ...seed.fields, locale: 'ru', categoryId: 'category-b' },
+      seed.body,
+      false
+    ),
+    false
+  );
+  assert.equal(
+    topicEditor.topicEditorIsDirty(
+      seed,
+      { ...seed.fields, title: 'draft' },
+      seed.body,
+      false
+    ),
+    true
+  );
+  assert.equal(
+    topicEditor.topicEditorIsDirty(
+      seed,
+      { ...seed.fields, tags: 'draft' },
+      seed.body,
+      false
+    ),
+    true
+  );
+  const changedBody = {
+    type: 'doc',
+    content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Draft' }] }]
+  };
+  assert.equal(
+    topicEditor.topicEditorIsDirty(seed, seed.fields, changedBody, false),
+    true
+  );
   assert.equal(topicEditor.topicContentLocale(''), undefined);
   assert.equal(topicEditor.topicContentLocale('a'.repeat(65)), undefined);
 });
 
 test('historical preview rejects another target, locale or revision without a numeric conversion', () => {
-  const reference = { targetKind: 'reply', targetId: 'target', revisionId: '9223372036854775807', locale: 'ru' };
-  const exact = { ...reference, title: null, contentPlainText: 'Historical body' };
+  const reference = {
+    targetKind: 'reply',
+    targetId: 'target',
+    revisionId: '9223372036854775807',
+    locale: 'ru'
+  };
+  const exact = {
+    ...reference,
+    title: null,
+    contentPlainText: 'Historical body'
+  };
   assert.equal(topicEditor.verifiedHistoricalQuote(reference, exact), exact);
-  for (const patch of [{ targetId: 'other' }, { targetKind: 'topic' }, { locale: 'en' },
-    { revisionId: '9223372036854775806' }, { title: 'Unexpected title' }, { contentPlainText: null }]) {
-    assert.equal(topicEditor.verifiedHistoricalQuote(reference, { ...exact, ...patch }), null);
+  for (const patch of [
+    { targetId: 'other' },
+    { targetKind: 'topic' },
+    { locale: 'en' },
+    { revisionId: '9223372036854775806' },
+    { title: 'Unexpected title' },
+    { contentPlainText: null }
+  ]) {
+    assert.equal(
+      topicEditor.verifiedHistoricalQuote(reference, { ...exact, ...patch }),
+      null
+    );
   }
   assert.equal(topicEditor.verifiedHistoricalQuote(reference, null), null);
 });

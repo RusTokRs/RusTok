@@ -21,17 +21,34 @@ test('product admin pagination retains valid server page requests', () => {
 
 test('product admin pagination bounds excessive and nonrepresentable inputs', () => {
   assert.deepEqual(
-    normalizeProductAdminPagination({ page: Number.MAX_SAFE_INTEGER, perPage: 999 }),
+    normalizeProductAdminPagination({
+      page: Number.MAX_SAFE_INTEGER,
+      perPage: 999
+    }),
     { page: MAX_PRODUCT_ADMIN_PAGE, perPage: MAX_PRODUCT_ADMIN_PAGE_SIZE }
   );
   assert.deepEqual(
-    normalizeProductAdminPagination({ page: '9999999999999999999999999', perPage: '101' }),
+    normalizeProductAdminPagination({
+      page: '9999999999999999999999999',
+      perPage: '101'
+    }),
     { page: MAX_PRODUCT_ADMIN_PAGE, perPage: MAX_PRODUCT_ADMIN_PAGE_SIZE }
   );
 });
 
 test('product admin pagination refuses malformed, negative, zero and fractional values', () => {
-  for (const invalid of ['0', '-3', '1.5', '1e3', 'NaN', '', 0, -1, 1.5, Infinity]) {
+  for (const invalid of [
+    '0',
+    '-3',
+    '1.5',
+    '1e3',
+    'NaN',
+    '',
+    0,
+    -1,
+    1.5,
+    Infinity
+  ]) {
     assert.equal(normalizeProductAdminPagination({ page: invalid }).page, 1);
     assert.equal(
       normalizeProductAdminPagination({ perPage: invalid }).perPage,

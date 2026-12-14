@@ -26,6 +26,7 @@ server = [
     "dep:anyhow",
     "dep:flex-ports",
     "dep:hex",
+    "dep:percent-encoding",
     "dep:regex",
     "dep:rust_decimal",
     "dep:rustok-channel-ports",
@@ -84,6 +85,7 @@ tokio = { workspace = true, optional = true }
 tokio-stream = { version = "0.1", features = ["net"], optional = true }
 unicode-normalization = { workspace = true, optional = true }
 url = { workspace = true, optional = true }
+percent-encoding = { workspace = true, optional = true }
 utoipa = { workspace = true, features = ["uuid", "chrono", "decimal"], optional = true }
 uuid = { workspace = true, optional = true }
 validator = { workspace = true, optional = true }

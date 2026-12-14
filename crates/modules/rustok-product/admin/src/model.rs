@@ -267,6 +267,15 @@ pub struct ProductImage {
     #[serde(rename = "altText")]
     pub alt_text: Option<String>,
     pub position: i32,
+    #[serde(default)]
+    pub translations: Vec<ProductImageTranslation>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ProductImageTranslation {
+    pub locale: String,
+    #[serde(rename = "altText")]
+    pub alt_text: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -638,7 +647,8 @@ pub struct UpdateProductImageDraft {
     pub locale: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProductDraft {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub variant_axes: Vec<VariantAxisDraft>,

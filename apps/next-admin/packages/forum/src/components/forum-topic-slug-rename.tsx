@@ -19,7 +19,10 @@ import ar from '../locales/ar.json';
 import en from '../locales/en.json';
 import ru from '../locales/ru.json';
 
-type ClientGqlOpts = Pick<GqlOpts, 'tenantId' | 'tenantSlug' | 'expectedSessionId'>;
+type ClientGqlOpts = Pick<
+  GqlOpts,
+  'tenantId' | 'tenantSlug' | 'expectedSessionId'
+>;
 
 function forumTopicSlugRenameCopy(locale: string) {
   const normalizedLocale = locale.toLowerCase();

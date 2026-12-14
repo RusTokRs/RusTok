@@ -858,6 +858,23 @@ mod tests {
         }
     }
 
+    struct FixtureOwner(Vec<rustok_core::search_projection::SearchConsistencyEntry>);
+
+    #[async_trait::async_trait]
+    impl rustok_core::search_projection::SearchConsistencyReadPort for FixtureOwner {
+        async fn page(
+            &self,
+            _transaction: &DatabaseTransaction,
+            _tenant_id: Uuid,
+            after: Option<&rustok_core::search_projection::SearchConsistencyKey>,
+            limit: usize,
+        ) -> Result<Vec<rustok_core::search_projection::SearchConsistencyEntry>> {
+            Ok(self.0.iter()
+                .filter(|entry| after.is_none_or(|after| &entry.key() > after))
+                .take(limit).cloned().collect())
+        }
+    }
+
     #[tokio::test]
     #[ignore = "requires an isolated RUSTOK_SEARCH_TEST_DATABASE_URL"]
     async fn postgres_core_projection_preserves_module_local_node_and_product() {
@@ -872,13 +889,7 @@ mod tests {
                 payload jsonb NOT NULL DEFAULT '{}', is_public bool NOT NULL DEFAULT true,
                 status text NOT NULL DEFAULT 'published', title text NOT NULL DEFAULT '',
                 indexed_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
-            );
-            CREATE TEMP TABLE nodes (
-                id uuid, tenant_id uuid, kind text, status text, deleted_at timestamptz, updated_at timestamptz
-            );
-            CREATE TEMP TABLE node_translations (id uuid, node_id uuid, locale text, title text);
-            CREATE TEMP TABLE products (id uuid, tenant_id uuid, status text, updated_at timestamptz);
-            CREATE TEMP TABLE product_translations (id uuid, product_id uuid, locale text, title text);",
+            );",
         )
         .await
         .unwrap();
@@ -896,7 +907,20 @@ mod tests {
         .await
         .unwrap();
 
-        let before = SearchDiagnosticsService::snapshot(&db, tenant_id)
+        use rustok_core::{ModuleRuntimeExtensions, search_projection::{
+            ContentSearchConsistencyPort, ProductSearchConsistencyPort,
+        }};
+        let mut extensions = ModuleRuntimeExtensions::default();
+        extensions.insert(SearchNativeProjectionScopes::default());
+        let absent = SearchDiagnosticsService::snapshot(&db, tenant_id, &extensions).await.unwrap();
+        assert_eq!(absent.orphaned_documents, 0);
+
+        extensions.insert(SearchNativeProjectionScopes::ALL);
+        assert!(SearchDiagnosticsService::snapshot(&db, tenant_id, &extensions).await.is_err());
+        extensions.insert(ContentSearchConsistencyPort(std::sync::Arc::new(FixtureOwner(Vec::new()))));
+        extensions.insert(ProductSearchConsistencyPort(std::sync::Arc::new(FixtureOwner(Vec::new()))));
+
+        let before = SearchDiagnosticsService::snapshot(&db, tenant_id, &extensions)
             .await
             .unwrap();
         assert_eq!(
@@ -917,7 +941,7 @@ mod tests {
             .unwrap();
         projector.delete_product(tenant_id, id).await.unwrap();
 
-        let after = SearchDiagnosticsService::snapshot(&db, tenant_id)
+        let after = SearchDiagnosticsService::snapshot(&db, tenant_id, &extensions)
             .await
             .unwrap();
         assert_eq!(
@@ -930,11 +954,30 @@ mod tests {
         );
         assert_eq!(after.orphaned_documents, 0);
         assert!(
-            SearchDiagnosticsService::consistency_issues(&db, tenant_id, 10)
+            SearchDiagnosticsService::consistency_issues(&db, tenant_id, 10, &extensions)
                 .await
                 .unwrap()
                 .is_empty()
         );
+        // Include drafts and advance over more than one owner page.
+        let draft_rows = (1..=101).map(|id| {
+            rustok_core::search_projection::SearchConsistencyEntry {
+                document_id: Uuid::from_u128(id),
+                locale: "en".into(),
+                source_module: "content".into(),
+                status: "draft".into(),
+                title: "Unpublished draft".into(),
+                updated_at: chrono::Utc::now(),
+            }
+        }).collect();
+        extensions.insert(ContentSearchConsistencyPort(std::sync::Arc::new(FixtureOwner(draft_rows))));
+        let with_drafts = SearchDiagnosticsService::snapshot(&db, tenant_id, &extensions).await.unwrap();
+        assert_eq!(with_drafts.missing_documents, 101);
+        let issues = SearchDiagnosticsService::consistency_issues(&db, tenant_id, 10, &extensions)
+            .await.unwrap();
+        assert_eq!(issues.len(), 10);
+        assert!(issues.iter().all(|row| row.issue_kind == "missing" && row.status == "draft"));
+
         let report = ProductChannelProjectionReconciler::new(db)
             .sweep_due(10)
             .await

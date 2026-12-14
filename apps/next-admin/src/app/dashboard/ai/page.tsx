@@ -15,9 +15,7 @@ export default function Page() {
       pageDescription='Manage providers, tool policies, operator chat sessions and approval gates'
     >
       <Suspense fallback={<div>Loading AI control plane...</div>}>
-        <AiAdminClient
-          section='overview'
-        />
+        <AiAdminClient section='overview' />
       </Suspense>
     </PageContainer>
   );

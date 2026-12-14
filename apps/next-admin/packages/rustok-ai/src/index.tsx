@@ -1040,9 +1040,10 @@ export function AiAdminPage(props: AiAdminPageProps) {
     if (!selectedSession) return;
     const controller = new AbortController();
     const activeSession = selectedSession;
-    const disconnect = () => setLiveStream((current) =>
-      current ? { ...current, connected: false } : current
-    );
+    const disconnect = () =>
+      setLiveStream((current) =>
+        current ? { ...current, connected: false } : current
+      );
 
     void readAiSessionEvents<RunStreamEvent>({
       sessionId: activeSession,
@@ -1081,13 +1082,17 @@ export function AiAdminPage(props: AiAdminPageProps) {
           void loadSession(activeSession);
         }
       }
-    }).then(() => {
-      if (!controller.signal.aborted) disconnect();
-    }).catch((error: unknown) => {
-      if (controller.signal.aborted) return;
-      disconnect();
-      setError(error instanceof Error ? error.message : 'AI event stream unavailable');
-    });
+    })
+      .then(() => {
+        if (!controller.signal.aborted) disconnect();
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        disconnect();
+        setError(
+          error instanceof Error ? error.message : 'AI event stream unavailable'
+        );
+      });
 
     return () => {
       controller.abort();

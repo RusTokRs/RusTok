@@ -70,6 +70,7 @@ function harness(transport, initial = document('Reply body')) {
   bindings.updateDocument = (value) => {
     bindings.documentRef.current = value;
   };
+  bindings.replaceDocument = bindings.updateDocument;
   const submit = compileFunction(
     `${submitSource}\nreturn submit;`,
     Object.keys(bindings)
@@ -169,6 +170,8 @@ test('old session completions do not clear a new topic editor or emit stale noti
   assert.match(source, /props\.topicId/);
   assert.match(source, /props\.gqlOpts\?\.tenantId/);
   assert.match(source, /mountedRef\.current = false/);
+  assert.match(source, /frameEpochRef\.current !== frameEpoch/);
+  assert.match(source, /key=\{frameEpoch\}/);
 });
 
 test('empty or invalid discussion documents never reach the owner write', async () => {
@@ -182,4 +185,38 @@ test('empty or invalid discussion documents never reach the owner write', async 
     assert.equal(h.bindings.submittingRef.current, false);
     assert.deepEqual(h.resets, []);
   }
+});
+
+test('callbacks from replaced or unmounted frames cannot overwrite the owner draft', () => {
+  const callbackStart = source.indexOf('  function onFrameChange(');
+  const callbackEnd = source.indexOf(
+    '\n\n  async function submit(',
+    callbackStart
+  );
+  const callbackSource = stripTypeScriptTypes(
+    source.slice(callbackStart, callbackEnd)
+  );
+  const mountedRef = { current: true };
+  const frameEpochRef = { current: 4 };
+  const received = [];
+  const createCallback = (frameEpoch) =>
+    compileFunction(`${callbackSource}\nreturn onFrameChange;`, [
+      'mountedRef',
+      'frameEpochRef',
+      'frameEpoch',
+      'updateDocument'
+    ])(mountedRef, frameEpochRef, frameEpoch, (value) => received.push(value));
+
+  const old = createCallback(4);
+  old(document('Current frame'));
+  frameEpochRef.current = 5;
+  old(document('Old queued input'));
+  const current = createCallback(5);
+  current(document('New frame'));
+  mountedRef.current = false;
+  current(document('Unmounted frame'));
+  assert.deepEqual(received, [
+    document('Current frame'),
+    document('New frame')
+  ]);
 });

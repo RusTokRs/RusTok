@@ -1007,6 +1007,21 @@ pub(super) fn inventory_policy_allows_backorder(policy: &str) -> bool {
     policy.trim().eq_ignore_ascii_case("continue")
 }
 
+/// Missing entries are legitimate under the existing Inventory projection contract,
+/// but unexpected identities are not. Never accept an overbroad owner response.
+pub(super) fn validate_inventory_snapshot_scope(
+    variant_ids: &[Uuid],
+    quantities: &HashMap<Uuid, i32>,
+) -> CommerceResult<()> {
+    let requested: HashSet<_> = variant_ids.iter().copied().collect();
+    if quantities.keys().any(|variant_id| !requested.contains(variant_id)) {
+        return Err(rustok_core::error::Error::Internal(
+            "Inventory returned stock outside the requested variant scope".into(),
+        ).into());
+    }
+    Ok(())
+}
+
 pub async fn apply_public_channel_inventory_to_product(
     inventory_port: Option<&std::sync::Arc<dyn crate::ports::ProductInventoryPort>>,
     db: &DatabaseConnection,
@@ -1031,6 +1046,7 @@ pub async fn apply_public_channel_inventory_to_product(
         std::collections::HashMap::new()
     };
 
+    validate_inventory_snapshot_scope(&variant_ids, &available_by_variant)?;
     project_public_channel_inventory(&mut product.variants, &available_by_variant);
 
     Ok(())
@@ -1748,6 +1764,18 @@ mod public_channel_inventory_tests {
             weight_unit: None,
             position: 0,
         }
+    }
+
+    #[test]
+    fn inventory_snapshot_scope_preserves_missing_and_negative_quantities() {
+        let first = Uuid::from_u128(1);
+        let second = Uuid::from_u128(2);
+        assert!(validate_inventory_snapshot_scope(&[first], &HashMap::new()).is_ok());
+        assert!(validate_inventory_snapshot_scope(&[first], &HashMap::from([(first, -2)])).is_ok());
+        assert!(matches!(
+            validate_inventory_snapshot_scope(&[first], &HashMap::from([(second, 1)])),
+            Err(CommerceError::Core(rustok_core::error::Error::Internal(_)))
+        ));
     }
 
     #[test]

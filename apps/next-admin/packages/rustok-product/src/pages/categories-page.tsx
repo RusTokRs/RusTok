@@ -11,7 +11,10 @@ import {
   CardTitle,
   CardDescription
 } from '@/shared/ui/shadcn/card';
-import { createCatalogCategory, listCatalogCategories } from '../api/categories';
+import {
+  createCatalogCategory,
+  listCatalogCategories
+} from '../api/categories';
 import type { CreateCatalogCategoryPayload } from '../api/types';
 import { CategoriesTable } from '../components/categories/categories-table';
 import { CategoryCreateDialog } from '../components/categories/category-create-dialog';
@@ -24,7 +27,8 @@ export function CategoriesPage() {
     return listCatalogCategories(graphqlScope, locale);
   }, [graphqlScope, locale]);
   const { result, reload } = useAdminQuery(load);
-  if (loading || result.status === 'loading') return <p role='status'>Loading categories…</p>;
+  if (loading || result.status === 'loading')
+    return <p role='status'>Loading categories…</p>;
   if (result.status === 'error') return <p role='alert'>{result.message}</p>;
   if (!graphqlScope) return null;
   const categories = result.data;
@@ -52,17 +56,17 @@ export function CategoriesPage() {
         />
       </div>
 
-        <Card>
-          <CardHeader className='pb-3'>
-            <CardTitle className='text-base'>Category Tree</CardTitle>
-            <CardDescription>
-              Hierarchical view of all catalog categories for this tenant.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <CategoriesTable categories={categories} />
-          </CardContent>
-        </Card>
+      <Card>
+        <CardHeader className='pb-3'>
+          <CardTitle className='text-base'>Category Tree</CardTitle>
+          <CardDescription>
+            Hierarchical view of all catalog categories for this tenant.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <CategoriesTable categories={categories} />
+        </CardContent>
+      </Card>
     </div>
   );
 }

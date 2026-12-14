@@ -24,6 +24,7 @@
 - **`rustok-product`**: Core domain module providing product entities, variants, and validation logic.
 - **`rustok-pricing`**: Deep-links directly to pricing admin panels and renders authoritative pricing previews.
 - **`rustok-seo-panel`**: Integrates product-level SEO metadata editing within the product form.
+- **`rustok-media-admin`**: Reuses its public `MediaImagePicker` to fill an unsubmitted asset UUID; Product retains ownership of admission, durable writes, image relations and translations. Media remains optional at runtime.
 - **`rustok-grid-leptos`**: Standard data grid component rendering the product catalog with sorting and pagination.
 
 ## Minimum Contract Set
@@ -141,3 +142,30 @@ Native JSON endpoints `/api/fn/product/admin/attribute-lifecycle` and
 non-native builds use the same GraphQL command/result, never a post-failure fallback. See
 [ADR §10c](../../../../DECISIONS/2026-09-18-unified-variant-axis-architecture.md#10c-attribute-and-option-definition-lifecycle).
 Source tests are unrun; formatting is not Rust/macro/SQL/mounted-client certification.
+
+## Mounted Product document recovery
+
+The internal `core/document_write.rs` specializes the existing `WriteJournal`
+with a tenant/actor/new-or-Product scope. It freezes the complete `ProductDraft`,
+locale and edit revision, validates the confirmed Product identity, and preserves
+terminal creation identity before navigation. `transport/document_write.rs` uses
+the canonical explicit-key Product lifecycle GraphQL gateway; the editor alone
+settles after authenticating the original attempt. Pending replay is separate
+from new-write admission and remains available when Product GET fails. The
+`document_recovery` marker detects missing storage; grid status/delete recovery
+and cross-tab coordination remain outside this source cutover. No backend API,
+new migration or runtime evidence is introduced.
+
+## Mounted catalog status/delete recovery
+
+`core/catalog_write.rs` owns bounded ordered batches and one-way per-item
+settlement, independent of list selection. `transport/catalog_write.rs` uses the
+existing Product lifecycle GraphQL commands with explicit immutable per-item
+keys. The mounted grid persists each terminal response only after verifying the
+original auth scope and predecessor; unknown outcomes stop the suffix. A batch
+is a sequence of independent owner commands, not a transaction. The shared
+journal's detached reads only fence new sibling operations in the same browser
+tab. The mounted editor reciprocally checks pending catalog targets. No cross-tab
+coordination or optimistic grid status/delete revision is added in Leptos.
+Next.js implements matching grid bulk recovery with same-origin tenant/actor
+Web Locks; Leptos/Next shared coordination and runtime verification remain open.

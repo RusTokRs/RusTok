@@ -7,7 +7,15 @@ test('brand logo input distinguishes omission, clearing and setting an image UUI
   assert.deepEqual(brandLogoInput(undefined), {});
   assert.deepEqual(brandLogoInput(null), { logoMediaId: null });
   assert.deepEqual(brandLogoInput(''), { logoMediaId: null });
-  assert.deepEqual(brandLogoInput(` ${id.toUpperCase()} `), { logoMediaId: id });
-  assert.throws(() => parseBrandLogoMediaId('https://img.example/logo.png'), /Media image UUID/);
-  assert.throws(() => brandLogoInput('00000000-0000-0000-0000-000000000000'), /Media image UUID/);
+  assert.deepEqual(brandLogoInput(` ${id.toUpperCase()} `), {
+    logoMediaId: id
+  });
+  assert.throws(
+    () => parseBrandLogoMediaId('https://img.example/logo.png'),
+    /Media image UUID/
+  );
+  assert.throws(
+    () => brandLogoInput('00000000-0000-0000-0000-000000000000'),
+    /Media image UUID/
+  );
 });

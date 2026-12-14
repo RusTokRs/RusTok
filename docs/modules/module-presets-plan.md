@@ -187,27 +187,28 @@ plans, including their migration safety descriptors and Content, Taxonomy,
 Flex and Media integrations. The scoped plan without Forum omits only the
 Forum donor branches of two shared field-definition/Flex migrations. The
 user, product and order branches and the historical full plan are unchanged.
-Content remains schema-only in both pilot hosts. This is not just an SEO
-dependency: Search tenant rebuild previously called the native node and product rebuilds
-unconditionally. The node path reads Content tables; the product path joins
-Inventory and Pricing tables. Removing these tables solely because the
-corresponding runtimes are absent breaks tenant changes and Search rebuilds.
-The distribution now passes registry-derived Content and Product scopes
-to Search. Tenant rebuild, direct event refresh, the Forum sweeper, and
-Product channel repair do not touch absent sources. An enabled source with
-missing storage still fails; no table-presence heuristic is used. Schema removal is separate from this change: Search diagnostics still
-queries native owner tables, and the Commerce/Inventory migration dependency
-has not changed.
+Content is excluded from both pilot hosts. Search previously depended on
+Content tables even without its runtime. The distribution now passes
+registry-derived Content and Product scopes to Search. Tenant rebuild,
+event refresh, the Forum sweeper and Product channel repair skip absent
+sources. Search compares its index with bounded owner pages, including
+drafts, in one read-only snapshot. Metrics use distinct source tenant
+pages from those same owners. An unavailable selected source is an error
+for diagnostics and an unknown bootstrap count for metrics, not zero.
+The Content runtime and SEO still select the original Content migrations,
+including the platform step changing `nodes.status`. Both embedded hosts
+keep the schema via SEO. Commerce/Inventory dependencies are unchanged.
 
-Commerce and Inventory remain in the scoped schema. Commerce order
-confirmation depends on Inventory invariants; the Inventory duplicate
-reservation repair depends on that Commerce step and reads Order lines.
-They cannot be dropped independently from the historical plan. Commerce also
-owns the Flex Order definitions that remain used by Order and its Flex
-adapter. Preserve the full journal and ordering. First separate the Search
-source selection and the Order Flex storage requirement; then scope the
-checkout/stock group together, retaining the original migrations wherever
-checkout is supported. The Commerce Marketplace Financial extension depends on the Allocation,
+The six historical checkout owners (Cart, Commerce, Fulfillment, Inventory,
+Order and Payment) are absent from both pilots as one schema group, not a
+new module. Commerce reservation triggers and Inventory's repair depend on
+each other; Commerce also owns the historical Order Flex definitions. The
+shared Flex cleanup omits that donor only when the entire checkout group is
+absent. No numbered owner migration was moved or rewritten. Product retains
+the group because native product search still joins inventory; Order, Payment,
+Fulfillment, Moderation, marketplace allocation and both embedded hosts keep
+the historical dependency closure. The Digital Case key and accounting
+issuance path continues to use its own receipts and documents. The Commerce Marketplace Financial extension depends on the Allocation,
 Commission and Balance migration IDs and links the Marketplace aggregate,
 which also pulls Payout. Ordinary Commerce does not enable these edges.
 Keep their schema in runtime dependency order (Seller, Listing, Allocation,
@@ -216,16 +217,38 @@ The Payout migration owns payout, item and receipt tables, with no reverse
 reference from retained migrations. Product Relations owns its table and
 points to Product; it is
 not needed just to read a Product record, but the full Commerce runtime and
-embedded Admin retain its schema. Product Bundles is a different case:
-the existing Product SQLite migration rebuilds and copies
-`product_bundle_items`, so the bundle edge stays until that dependency is
-separated without losing data. No extra owner packages are introduced.
-Core and Digital Case use that same scoped plan in the host and embedded
-installer. The embedded Leptos storefront retains Navigation schema for its
+embedded Admin retain its schema. The existing Product SQLite migration
+rebuilds and copies `product_bundle_items`, while Pricing requires the
+Product variants. Therefore Product, Pricing and Product Bundles are
+selected as one historical schema group for genuine catalog consumers:
+checkout, Product Relations and Marketplace Listing. Both pilot plans
+omit the group. The shared Flex migration skips the missing Product donor;
+Index and Digital Keys keep their own stores. No numbered migration from
+the catalog owners was moved or rewritten. Forms also stays out of both
+pilots: only the selected Forms backend needs its submission schema.
+The Page Builder intake capability follows `mod-forms`; reusable Leptos
+form components do not select or require the Forms backend. Customer and
+Region likewise stay out of the pilots. The checkout schema keeps Customer
+for Fulfillment integrity, and the catalog schema keeps Region for Pricing
+integrity. Selecting Customer or Region itself still includes its original
+migrations. Profiles and Social Graph also stay out of the pilot. Auth
+redacts profile data only when Profiles is compiled in, and Index has its
+own journal; Social Graph owns its separate receipts and source state.
+Profiles keeps its real dependency on Social Graph; Social Graph can be
+selected without Profiles. Alloy no longer enters either pilot through the
+shared migrator. Local Alloy selects all its original migrations. Taxonomy
+is retained by catalog, Blog, Forum and Profiles schemas required by their
+references to the taxonomy tables, but neither pilot selects those owners.
+Media and Accounting select their schemas independently. Core selects neither;
+Digital Case explicitly selects both. Digital Key posts through the published
+Accounting port wired by Distribution. Media access is provided via its own
+asset ports; neither migration owner depends on the other. The host and
+embedded installer share the plan for the selected profile. The embedded Leptos storefront retains Navigation schema for its
 existing menu surface. One bounded hash of the omitted owner slugs identifies
 the selected plan in the journal instead of accumulating a marker per owner.
 A separate installer CLI built with
-`--no-default-features` selects that same plan; its ordinary Cargo defaults
+`--no-default-features` selects the Core plan. Adding
+`--features media-schema,accounting-schema` selects the Digital Case plan; its ordinary Cargo defaults
 continue to use the historical plan. A fresh scoped journal binds its
 identity before applying any owner schema. The host rejects the other
 Standard composition without changing an existing journal.

@@ -355,11 +355,17 @@ test('server page activation clears the previous selection before the next mutat
     const root = document.querySelector('#fly-root');
     if (!(root instanceof HTMLElement)) throw new Error('Fly root unavailable');
     const adapter = (globalThis as FlyGlobal).FlyBrowser?.mount?.(root);
-    if (!adapter?.emitIntent) throw new Error('Fly browser intent transport unavailable');
-    await adapter.emitIntent('activate_page', { page_index: 1, page_id: 'about' });
+    if (!adapter?.emitIntent)
+      throw new Error('Fly browser intent transport unavailable');
+    await adapter.emitIntent('activate_page', {
+      page_index: 1,
+      page_id: 'about'
+    });
   });
 
-  await expect.poll(async () => (await adapterState(page)).selectedId).toBeNull();
+  await expect
+    .poll(async () => (await adapterState(page)).selectedId)
+    .toBeNull();
   const activation = (await requests(page))[0];
   expect(activation.body?.payload).toMatchObject({
     page_index: 1,
@@ -371,12 +377,15 @@ test('server page activation clears the previous selection before the next mutat
     const root = document.querySelector('#fly-root');
     if (!(root instanceof HTMLElement)) throw new Error('Fly root unavailable');
     const adapter = (globalThis as FlyGlobal).FlyBrowser?.mount?.(root);
-    if (!adapter?.emitIntent) throw new Error('Fly browser intent transport unavailable');
+    if (!adapter?.emitIntent)
+      throw new Error('Fly browser intent transport unavailable');
     await adapter.emitIntent('insert_block', { block_id: 'forum.topic_list' });
   });
 
   await expect.poll(async () => (await requests(page)).length).toBe(2);
-  expect((await requests(page))[1].body?.payload).not.toHaveProperty('selected_component_id');
+  expect((await requests(page))[1].body?.payload).not.toHaveProperty(
+    'selected_component_id'
+  );
 });
 
 async function selections(page: Page): Promise<unknown[]> {
@@ -449,15 +458,22 @@ test('hydrated palette and layer islands defer to Dioxus while canvas selection 
     const root = document.querySelector('#fly-root');
     if (!(root instanceof HTMLElement)) throw new Error('Fly root unavailable');
     const adapter = (globalThis as FlyGlobal).FlyBrowser?.mount?.(root);
-    if (!adapter?.emitIntent) throw new Error('Fly browser intent transport unavailable');
+    if (!adapter?.emitIntent)
+      throw new Error('Fly browser intent transport unavailable');
     adapter.postIntents = true;
 
-    root.querySelector('.fly-palette')?.setAttribute('data-fly-wasm-hydrated', 'true');
-    root.querySelector('.fly-layers')?.setAttribute('data-fly-wasm-hydrated', 'true');
+    root
+      .querySelector('.fly-palette')
+      ?.setAttribute('data-fly-wasm-hydrated', 'true');
+    root
+      .querySelector('.fly-layers')
+      ?.setAttribute('data-fly-wasm-hydrated', 'true');
 
     const insert = root.querySelector('#allowed-insert');
     insert?.addEventListener('click', () => {
-      void adapter.emitIntent?.('insert_block', { block_id: 'forum.topic_list' });
+      void adapter.emitIntent?.('insert_block', {
+        block_id: 'forum.topic_list'
+      });
     });
     root.querySelector('#allowed-drag')?.setAttribute('draggable', 'true');
 

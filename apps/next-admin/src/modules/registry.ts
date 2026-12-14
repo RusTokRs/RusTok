@@ -59,10 +59,17 @@ export function getAdminModules(): AdminModule[] {
   return Array.from(moduleRegistry.values());
 }
 
-export function registerAdminCapabilityNav(capability: string, navItems: NavItem[]) {
-  capabilityNavRegistry.set(capability, navItems.map(item => ({
-    ...item, access: { ...item.access, capability }
-  })));
+export function registerAdminCapabilityNav(
+  capability: string,
+  navItems: NavItem[]
+) {
+  capabilityNavRegistry.set(
+    capability,
+    navItems.map((item) => ({
+      ...item,
+      access: { ...item.access, capability }
+    }))
+  );
 }
 
 export function getAdminNavItems(): NavItem[] {

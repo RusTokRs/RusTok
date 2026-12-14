@@ -20,9 +20,7 @@ export default async function Page() {
       <Suspense
         fallback={<div className='bg-muted h-64 animate-pulse rounded-xl' />}
       >
-        <EventsPage
-          errorMessage={t('error')}
-        />
+        <EventsPage errorMessage={t('error')} />
       </Suspense>
     </PageContainer>
   );

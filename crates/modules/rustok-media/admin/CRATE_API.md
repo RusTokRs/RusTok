@@ -11,7 +11,8 @@
 ## Public surface
 - `pub use model::{MediaListItem, MediaListPayload}`
 - `pub use transport::{MediaTransportError, fetch_media_library, upload_media}`
-- `pub use ui::leptos::MediaAdmin`
+- `pub use ui::{image_picker::MediaImagePicker, leptos::MediaAdmin}`
+- `MediaImagePicker(on_pick: Callback<String>, disabled: Signal<bool>)` browses selectable images through the Media owner with server-side filename search and pagination. It returns only an asset UUID, never writes a consumer relation, and respects the current authenticated scope and disabled state.
 
 ## Minimum Contract Set
 

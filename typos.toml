@@ -24,6 +24,17 @@ extend-exclude = [
 [default]
 # Preserve generated diagnostic identifiers and intentional fixture/diagram tokens.
 extend-ignore-re = [
+  # Preserve the checksum of an already published migration.
+  'uncertain logical DELETEs\.',
+  # Intentional test input, opaque session token and localized fixture text.
+  '"release_inpt": "x"',
+  '\beyJzZXNzaW9uX2lkIjoiMjIyMjIyMjItMjIyMi00MjIyLTgyMjItMjIyMjIyMjIyMjIyIn0\b',
+  '"Entreprise"',
+  '"15\. Januar 2025"',
+  '"Responsable de operaciones"',
+  'déjà-pris',
+  'comparez les variantes avant de faire votre choix\.',
+  '"Adresse invalide"',
   "diag_(?:env|script|deployment)_[0-9a-f]+",
   "\\bnl -ba\\b",
   "\\bful_1\\b",
@@ -71,3 +82,43 @@ UPDAT = "UPDAT"
 ede = "ede"
 # Intentional serde_json serializer size-flavor module path.
 ser_flavors = "ser_flavors"
+
+[default.extend-identifiers]
+# Keep postcard's serializer module name intact.
+ser_flavors = "ser_flavors"
+
+[type.french-catalog]
+# Keep checking French catalogs; accept only known valid French words.
+extend-glob = ["fr.ftl"]
+
+[type.french-catalog.extend-words]
+accepte = "accepte"
+accessoires = "accessoires"
+adresse = "adresse"
+annonces = "annonces"
+appareil = "appareil"
+autorisation = "autorisation"
+certains = "certains"
+combinaison = "combinaison"
+commandes = "commandes"
+commentaires = "commentaires"
+complet = "complet"
+composants = "composants"
+contient = "contient"
+cours = "cours"
+espace = "espace"
+essentiels = "essentiels"
+exemple = "exemple"
+gamme = "gamme"
+garantie = "garantie"
+horizontale = "horizontale"
+incomplet = "incomplet"
+informations = "informations"
+invalide = "invalide"
+pris = "pris"
+projet = "projet"
+reste = "reste"
+sur = "sur"
+transporteur = "transporteur"
+variantes = "variantes"
+visibles = "visibles"

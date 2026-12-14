@@ -168,6 +168,11 @@ is unstable under reordering and cannot represent repeated use of the same asset
   release failure cannot turn committed deletion into a failure response.
 - Historical retain/release receipt acknowledgements require current owner lookup
   confirmation before claiming a live hold or acknowledging release work.
+  For an existing committed removal, a successful release receipt contradicted
+  by the exact current hold permits a durable recovery generation advance.
+  Each generation has a deterministic key derived from the original caller and
+  exact removal identity; uncertain failures reuse that generation. This is
+  delivery of a proven removal, not automatic repair of diagnostic orphans.
 - Absent provider and incomplete legacy backfill fail closed as retryable capability
   failures. Existing rows use their original IDs in privileged bounded backfill; owner-local
   provisioning markers gate new image admission and are not a mirror of Media state.

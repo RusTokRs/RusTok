@@ -126,10 +126,7 @@ export function ProductGeneralCard({
     const remaining = productBrands.filter(
       (bound) => bound.brandId !== brandId
     );
-    if (
-      remaining.length > 0 &&
-      !remaining.some((bound) => bound.isPrimary)
-    ) {
+    if (remaining.length > 0 && !remaining.some((bound) => bound.isPrimary)) {
       remaining[0] = { ...remaining[0], isPrimary: true };
     }
     onProductBrandsChange(remaining);

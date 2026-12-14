@@ -86,7 +86,12 @@ export function DeleteRoleDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={(next) => { if (!pending.current) onOpenChange(next); }}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!pending.current) onOpenChange(next);
+      }}
+    >
       <DialogContent className='max-w-md p-6'>
         <DialogHeader>
           <div className='flex items-center gap-3'>
@@ -120,12 +125,18 @@ export function DeleteRoleDialog({
           </div>
         )}
 
-        {draftBlocked && <p role='status' className='text-sm'>{t('reopen-draft')}</p>}
+        {draftBlocked && (
+          <p role='status' className='text-sm'>
+            {t('reopen-draft')}
+          </p>
+        )}
         <DialogFooter className='mt-4 flex gap-2 sm:justify-end'>
           <Button
             type='button'
             variant='outline'
-            onClick={() => { if (!pending.current) onOpenChange(false); }}
+            onClick={() => {
+              if (!pending.current) onOpenChange(false);
+            }}
             disabled={submitting}
             className='text-xs'
           >

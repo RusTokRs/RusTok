@@ -133,6 +133,11 @@ where
     V: Serialize,
     T: for<'de> Deserialize<'de>,
 {
+    if token.as_deref().is_none_or(|value| value.trim().is_empty())
+        || tenant_slug.as_deref().is_none_or(|value| value.trim().is_empty())
+    {
+        return Err(ApiError::Unauthorized);
+    }
     execute_graphql(
         &graphql_url(),
         GraphqlRequest::new(query, variables),
@@ -192,13 +197,21 @@ pub async fn fetch_order_detail(
     let response: OrderResponse = request(
         ORDER_QUERY,
         Some(TenantScopedVariables {
-            tenant_id,
-            extra: OrderVariables { id },
+            tenant_id: tenant_id.clone(),
+            extra: OrderVariables { id: id.clone() },
         }),
         token,
         tenant_slug,
     )
     .await?;
+    if response.order.as_ref().is_some_and(|detail| {
+        detail.order.id != id || detail.order.tenant_id != tenant_id
+            || detail.fulfillment.as_ref().is_some_and(|fulfillment| {
+                fulfillment.order_id != id || fulfillment.tenant_id != tenant_id
+            })
+    }) {
+        return Err(ApiError::Unauthorized);
+    }
     Ok(response.order)
 }
 

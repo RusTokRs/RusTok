@@ -868,7 +868,9 @@ export async function fetchEnabledModules(
     locale: opts.locale,
     tenantId: opts.tenantId,
     graphqlUrl: opts.graphqlUrl,
-    ...(opts.expectedSessionId != null ? { expectedSessionId: opts.expectedSessionId } : {})
+    ...(opts.expectedSessionId != null
+      ? { expectedSessionId: opts.expectedSessionId }
+      : {})
   };
   const enabled: string[] = [];
   const seen = new Set<string>();
@@ -877,11 +879,20 @@ export async function fetchEnabledModules(
 
   for (;;) {
     const data: ModuleNavigationResponse = await request<
-      { pagination: { offset: number; limit: number }; snapshot: string | null },
+      {
+        pagination: { offset: number; limit: number };
+        snapshot: string | null;
+      },
       ModuleNavigationResponse
     >(
       MODULE_NAVIGATION_QUERY,
-      { pagination: { offset: enabled.length, limit: MODULE_NAVIGATION_PAGE_LIMIT }, snapshot },
+      {
+        pagination: {
+          offset: enabled.length,
+          limit: MODULE_NAVIGATION_PAGE_LIMIT
+        },
+        snapshot
+      },
       token,
       tenantSlug,
       options
@@ -899,9 +910,11 @@ export async function fetchEnabledModules(
       typeof total !== 'number' ||
       !Number.isSafeInteger(total) ||
       total < enabled.length ||
-      (snapshot !== null && (fingerprint !== snapshot || total !== totalCount)) ||
-      slugs.length !== Math.min(MODULE_NAVIGATION_PAGE_LIMIT, total - enabled.length) ||
-      hasNext !== (enabled.length + slugs.length < total)
+      (snapshot !== null &&
+        (fingerprint !== snapshot || total !== totalCount)) ||
+      slugs.length !==
+        Math.min(MODULE_NAVIGATION_PAGE_LIMIT, total - enabled.length) ||
+      hasNext !== enabled.length + slugs.length < total
     ) {
       throw new Error('Invalid module navigation snapshot');
     }
@@ -932,7 +945,10 @@ export async function listInstalledModules(
 }
 
 /** The exact owner read includes inherited settings before the first save. */
-export async function getTenantModuleSettings(slug: string, opts: GqlOpts = {}) {
+export async function getTenantModuleSettings(
+  slug: string,
+  opts: GqlOpts = {}
+) {
   const { tenantModuleSettings, marketplaceModule } = await graphqlRequest<
     { slug: string },
     {
@@ -942,13 +958,10 @@ export async function getTenantModuleSettings(slug: string, opts: GqlOpts = {}) 
         settingsSchema: ModuleSettingField[];
       } | null;
     }
-  >(
-    TENANT_MODULE_SETTINGS_QUERY,
-    { slug },
-    opts.token,
-    opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
-  );
+  >(TENANT_MODULE_SETTINGS_QUERY, { slug }, opts.token, opts.tenantSlug, {
+    tenantId: opts.tenantId,
+    expectedSessionId: opts.expectedSessionId
+  });
   if (
     tenantModuleSettings?.moduleSlug !== slug ||
     (marketplaceModule && marketplaceModule.slug !== slug)
@@ -993,7 +1006,10 @@ export async function getModuleCompositionSnapshot(
   const data = await graphqlRequest<
     undefined,
     ModuleCompositionSnapshotResponse
-  >(MODULE_COMPOSITION_SNAPSHOT_QUERY, undefined, opts.token, opts.tenantSlug, { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
+  >(MODULE_COMPOSITION_SNAPSHOT_QUERY, undefined, opts.token, opts.tenantSlug, {
+    tenantId: opts.tenantId,
+    expectedSessionId: opts.expectedSessionId
+  });
   return data.moduleCompositionSnapshot;
 }
 
@@ -1033,7 +1049,10 @@ export async function getMarketplaceModule(
   const data = await graphqlRequest<
     { slug: string },
     MarketplaceModuleResponse
-  >(MARKETPLACE_MODULE_QUERY, { slug }, opts.token, opts.tenantSlug, { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
+  >(MARKETPLACE_MODULE_QUERY, { slug }, opts.token, opts.tenantSlug, {
+    tenantId: opts.tenantId,
+    expectedSessionId: opts.expectedSessionId
+  });
   return data.marketplaceModule;
 }
 
@@ -1074,7 +1093,10 @@ export async function getBuildHistory(
   const data = await graphqlRequest<
     { limit: number; offset: number },
     BuildHistoryResponse
-  >(BUILD_HISTORY_QUERY, { limit, offset }, opts.token, opts.tenantSlug, { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
+  >(BUILD_HISTORY_QUERY, { limit, offset }, opts.token, opts.tenantSlug, {
+    tenantId: opts.tenantId,
+    expectedSessionId: opts.expectedSessionId
+  });
   return data.buildHistory;
 }
 

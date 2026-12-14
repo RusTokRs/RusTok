@@ -12,7 +12,8 @@ export function parseBrandLogoMediaId(value: string): string | null {
   if (
     !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id) ||
     id === '00000000-0000-0000-0000-000000000000'
-  ) throw new Error('Enter a valid Media image UUID for the brand logo.');
+  )
+    throw new Error('Enter a valid Media image UUID for the brand logo.');
   return id;
 }
 

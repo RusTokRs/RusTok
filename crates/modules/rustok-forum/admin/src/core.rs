@@ -1056,6 +1056,16 @@ pub fn selected_query_id(value: Option<String>) -> Option<String> {
     normalize_optional_ui_text(value)
 }
 
+/// Defer route loads while a workspace operation owns the editor. Distinguish
+/// an initially unhandled route from an already handled empty selection.
+pub(crate) fn route_selection_pending(
+    handled: Option<&Option<String>>,
+    selected: &Option<String>,
+    busy: bool,
+) -> bool {
+    !busy && handled != Some(selected)
+}
+
 pub fn deleted_selection_matches(current_id: Option<&str>, deleted_id: &str) -> bool {
     current_id == Some(deleted_id)
 }
@@ -1281,6 +1291,19 @@ mod tests {
                 key: AdminQueryKey::CategoryId.as_str(),
             }
         );
+    }
+
+    #[test]
+    fn route_selection_defers_while_busy_and_does_not_reload_settled_selection() {
+        let empty = None;
+        let first = Some("topic-a".to_string());
+        let next = Some("topic-b".to_string());
+        assert!(route_selection_pending(None, &empty, false));
+        assert!(!route_selection_pending(Some(&empty), &empty, false));
+        assert!(!route_selection_pending(Some(&first), &next, true));
+        assert!(route_selection_pending(Some(&first), &next, false));
+        assert!(route_selection_pending(Some(&first), &empty, false));
+        assert!(!route_selection_pending(Some(&next), &next, false));
     }
 
     #[test]

@@ -984,6 +984,46 @@ async fn test_create_product_populates_variant_translation_groups() {
 }
 
 #[tokio::test]
+async fn product_image_reads_share_the_same_tie_breaker_as_catalog_cards() {
+    let (db, service) = setup().await;
+    let tenant = Uuid::new_v4();
+    let product = service
+        .create_product(tenant, Uuid::new_v4(), create_test_product_input())
+        .await
+        .unwrap();
+    let first = Uuid::from_u128(1);
+    let second = Uuid::from_u128(2);
+    // Legacy equal positions, inserted in reverse UUID order.
+    for id in [second, first] {
+        entities::product_image::ActiveModel {
+            id: sea_orm::Set(id),
+            product_id: sea_orm::Set(product.id),
+            media_id: sea_orm::Set(Uuid::new_v4()),
+            position: sea_orm::Set(0),
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+    }
+    let detail = service.get_product(tenant, product.id).await.unwrap();
+    let single = service
+        .get_product_seo_projection(tenant, product.id, "en", "en")
+        .await
+        .unwrap()
+        .unwrap();
+    let batch = service
+        .get_product_seo_projections(tenant, &[product.id], "en", "en")
+        .await
+        .unwrap();
+    for images in [&detail.images, &single.images, &batch[0].images] {
+        assert_eq!(
+            images.iter().map(|image| image.id).collect::<Vec<_>>(),
+            vec![first, second]
+        );
+    }
+}
+
+#[tokio::test]
 async fn test_get_product_reads_image_translation_groups() {
     let (db, service) = setup().await;
     let tenant_id = Uuid::new_v4();
@@ -2640,6 +2680,72 @@ fn media_image_input(media_id: Uuid) -> rustok_product::dto::AddProductImageInpu
         alt_text: None,
         locale: None,
     }
+}
+
+#[tokio::test]
+async fn invalid_image_insertion_slot_never_retains_media() {
+    use rustok_product::ProductCatalogCommandPort;
+    use sea_orm::PaginatorTrait;
+    use std::sync::Arc;
+
+    let (db, service) = setup().await;
+    let media = Arc::new(support::product_media::TestMediaReferencePort::default());
+    let service = service.with_media_reference_port(media.clone());
+    let tenant = Uuid::new_v4();
+    let actor = Uuid::new_v4();
+    let product = service
+        .create_product(tenant, actor, create_test_product_input())
+        .await
+        .unwrap();
+
+    let mut input = media_image_input(Uuid::new_v4());
+    input.position = Some(1);
+    let context = catalog_receipt_context(tenant, actor, "invalid-empty-image-slot");
+    let error = ProductCatalogCommandPort::add_product_image(
+        &service,
+        context.clone(),
+        product.id,
+        input.clone(),
+    )
+    .await
+    .unwrap_err();
+    assert!(!error.retryable);
+    assert!(ProductCatalogCommandPort::add_product_image(
+        &service, context, product.id, input,
+    )
+    .await
+    .is_err());
+    assert!(media.calls.lock().unwrap().is_empty());
+    assert_eq!(media.hold_count(), 0);
+    assert_eq!(entities::product_image::Entity::find().count(&db).await.unwrap(), 0);
+
+    let mut input = media_image_input(Uuid::new_v4());
+    input.position = Some(0);
+    let first = service
+        .add_product_image(tenant, actor, product.id, input)
+        .await
+        .unwrap();
+    assert_eq!(first.position, 0);
+
+    let mut input = media_image_input(Uuid::new_v4());
+    input.position = Some(2);
+    assert!(service
+        .add_product_image(tenant, actor, product.id, input)
+        .await
+        .is_err());
+    assert_eq!(media.hold_count(), 1);
+    assert_eq!(media.calls.lock().unwrap().len(), 1);
+
+    let mut input = media_image_input(Uuid::new_v4());
+    input.position = Some(1);
+    let second = service
+        .add_product_image(tenant, actor, product.id, input)
+        .await
+        .unwrap();
+    assert_eq!(second.position, 1);
+    assert_eq!(media.hold_count(), 2);
+    assert_eq!(entities::product_image::Entity::find().count(&db).await.unwrap(), 2);
+    assert_eq!(entities::product_media_release::Entity::find().count(&db).await.unwrap(), 0);
 }
 
 #[tokio::test]

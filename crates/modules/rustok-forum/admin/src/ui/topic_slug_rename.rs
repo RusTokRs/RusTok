@@ -1,6 +1,6 @@
 use leptos::ev::SubmitEvent;
 use leptos::prelude::*;
-use leptos::task::spawn_local;
+use super::root::ForumAdminScope;
 use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
 use rustok_ui_core::UiRouteContext;
 
@@ -16,6 +16,7 @@ pub fn ForumTopicSlugRenameAdmin() -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let ui_locale = route_context.locale.clone();
     let requested_locale = ui_locale.clone().unwrap_or_else(|| "en".to_string());
+    let auth_scope = ForumAdminScope::child();
     let token = use_token();
     let tenant = use_tenant();
     let (refresh_nonce, set_refresh_nonce) = signal(0_u64);
@@ -100,7 +101,9 @@ pub fn ForumTopicSlugRenameAdmin() -> impl IntoView {
             )
         },
         move |(token, tenant, locale, _generation)| async move {
-            transport::fetch_topic_slug_rename_candidates(token, tenant, locale).await
+            auth_scope.read(async move {
+                transport::fetch_topic_slug_rename_candidates(token, tenant, locale).await
+            }).await
         },
     );
 
@@ -110,6 +113,7 @@ pub fn ForumTopicSlugRenameAdmin() -> impl IntoView {
         let error_topic_label = error_topic_label.clone();
         move |event: SubmitEvent| {
             event.prevent_default();
+            if !auth_scope.current() || busy.get_untracked() { return; }
             set_error.set(None);
             let Some(Ok(items)) = submit_candidates.get_untracked() else {
                 set_error.set(Some(error_candidates_label.clone()));
@@ -136,7 +140,7 @@ pub fn ForumTopicSlugRenameAdmin() -> impl IntoView {
             let token = token.get_untracked();
             let tenant = tenant.get_untracked();
             set_busy.set(true);
-            spawn_local(async move {
+            auth_scope.spawn(async move {
                 match transport::rename_topic_slug(token, tenant, command).await {
                     Ok(result) => {
                         set_slug.set(result.slug.clone());
@@ -191,10 +195,11 @@ pub fn ForumTopicSlugRenameAdmin() -> impl IntoView {
                                 view! {
                                     <label class="space-y-2 text-sm font-medium text-foreground">
                                         <span class="block">{topic_label.clone()}</span>
-                                        <select
+                                        <select disabled=move || busy.get()
                                             class="w-full rounded-2xl border border-border bg-background px-4 py-3 text-sm"
                                             prop:value=move || topic_id.get()
                                             on:change=move |event| {
+                                        if busy.get_untracked() || !auth_scope.current() { return; }
                                                 let value = event_target_value(&event);
                                                 let current_slug = selection_items
                                                     .iter()
@@ -224,7 +229,7 @@ pub fn ForumTopicSlugRenameAdmin() -> impl IntoView {
 
                     <label class="mt-6 block space-y-2 text-sm font-medium text-foreground">
                         <span class="block">{slug_label}</span>
-                        <input
+                        <input disabled=move || busy.get()
                             data-forum-route-identifier=""
                             class="w-full rounded-2xl border border-border bg-background px-4 py-3 text-sm"
                             maxlength=255
@@ -232,6 +237,7 @@ pub fn ForumTopicSlugRenameAdmin() -> impl IntoView {
                             spellcheck="false"
                             prop:value=move || slug.get()
                             on:input=move |event| {
+                                        if busy.get_untracked() || !auth_scope.current() { return; }
                                 set_slug.set(event_target_value(&event));
                                 set_receipt.set(None);
                                 set_error.set(None);

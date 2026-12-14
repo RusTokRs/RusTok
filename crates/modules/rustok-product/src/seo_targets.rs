@@ -333,7 +333,7 @@ fn map_product_response(
     let primary_image =
         resolve_primary_product_image(product.images.as_slice(), effective_locale.as_str());
     let open_graph_images = primary_image.clone().into_iter().collect::<Vec<_>>();
-    let canonical_route = format!("/modules/product?handle={}", translation.handle);
+    let canonical_route = product_route(&translation.handle);
     let mut template_fields = SeoTemplateFieldMap::default();
     template_fields.insert("title", title.clone());
     template_fields.insert("description", description.clone().unwrap_or_default());
@@ -357,7 +357,7 @@ fn map_product_response(
             .iter()
             .map(|item| SeoTargetAlternateRoute {
                 locale: item.locale.clone(),
-                route: format!("/modules/product?handle={}", item.handle),
+                route: product_route(&item.handle),
             })
             .collect(),
         open_graph: SeoTargetOpenGraphRecord {
@@ -429,6 +429,14 @@ fn resolve_product_translation<'a>(
     )
 }
 
+/// Encode a saved handle as one query value, including legacy authored punctuation.
+fn product_route(handle: &str) -> String {
+    let mut serializer = url::form_urlencoded::Serializer::new(String::new());
+    serializer.append_pair("handle", handle);
+    let query = serializer.finish();
+    format!("/modules/product?{query}")
+}
+
 fn parse_product_route(route: &str) -> AnyResult<Option<String>> {
     let parsed = Url::parse(format!("https://rustok.local{route}").as_str())
         .map_err(SeoTargetError::provider)?;
@@ -437,7 +445,9 @@ fn parse_product_route(route: &str) -> AnyResult<Option<String>> {
         .map(|items| items.filter(|item| !item.is_empty()).collect::<Vec<_>>())
         .unwrap_or_default();
 
-    if segments.len() >= 2
+    // Only the three-segment route shape can have a locale prefix. A route
+    // word such as "modules" may itself parse as a language tag.
+    if segments.len() == 3
         && segments
             .first()
             .and_then(|item| rustok_api::normalize_locale_tag(item))
@@ -455,9 +465,12 @@ fn parse_product_route(route: &str) -> AnyResult<Option<String>> {
     }
 
     if segments.len() == 2 && segments[0] == "products" {
-        let handle = segments[1].trim();
-        if !handle.is_empty() {
-            return Ok(Some(handle.to_string()));
+        // URL path segments remain percent-encoded; decode exactly once.
+        // Unlike query values, a literal plus in a path is not a space.
+        if let Ok(handle) = percent_encoding::percent_decode_str(segments[1]).decode_utf8()
+            && !handle.trim().is_empty()
+        {
+            return Ok(Some(handle.into_owned()));
         }
     }
 
@@ -470,5 +483,34 @@ fn summarize_text(value: &str) -> Option<String> {
         None
     } else {
         Some(rustok_core::truncate(normalized.as_str(), 180))
+    }
+}
+
+#[cfg(test)]
+mod route_tests {
+    use super::*;
+
+    #[test]
+    fn canonical_and_alternate_product_routes_round_trip_authored_handles() {
+        for handle in ["chair", "Красный чай", "café+tea", "a&slug=other#tag", "100%"] {
+            let route = product_route(handle);
+            assert_eq!(parse_product_route(&route).unwrap().as_deref(), Some(handle));
+            let localized = format!("/ru{route}");
+            assert_eq!(parse_product_route(&localized).unwrap().as_deref(), Some(handle));
+        }
+        assert_eq!(product_route("chair"), "/modules/product?handle=chair");
+    }
+
+    #[test]
+    fn product_path_routes_decode_unicode_and_preserve_literal_plus() {
+        for route in [
+            "/products/caf%C3%A9+tea",
+            "/fr/products/caf%C3%A9%2Btea",
+        ] {
+            assert_eq!(parse_product_route(route).unwrap().as_deref(), Some("café+tea"));
+        }
+        assert_eq!(parse_product_route("/products/100%2520").unwrap().as_deref(), Some("100%20"));
+        assert!(parse_product_route("/products/%FF").unwrap().is_none());
+        assert!(parse_product_route("/products").unwrap().is_none());
     }
 }

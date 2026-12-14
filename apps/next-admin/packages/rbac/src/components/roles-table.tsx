@@ -2,7 +2,10 @@
 
 import * as React from 'react';
 import { useTranslations } from '@rustok/next-fluent/client';
-import { DataTableStatic, type DataTableStaticColumn } from '@/widgets/data-table';
+import {
+  DataTableStatic,
+  type DataTableStaticColumn
+} from '@/widgets/data-table';
 import { Badge } from '@/shared/ui/shadcn/badge';
 import { Button } from '@/shared/ui/shadcn/button';
 import { Input } from '@/shared/ui/shadcn/input';
@@ -350,62 +353,66 @@ export function RolesTable({
               );
             }
           },
-          ...(hasActions ? [{
-            id: 'actions',
-            header: t('table-actions'),
-            headerClassName: 'w-[220px] text-right',
-            cellClassName: 'text-right',
-            cell: (role: RoleInfo) => {
-              const isSuperAdmin = role.slug === 'super_admin';
-              return (
-                <div className='flex items-center justify-end gap-1.5'>
-                  {onEditRole && (
-                    <Button
-                      variant='ghost'
-                      size='sm'
-                      onClick={() => onEditRole(role)}
-                      className='h-8 px-2 text-xs'
-                      title={t('action-edit')}
-                    >
-                      <IconEdit className='mr-1 h-3.5 w-3.5' />
-                      <span>{t('action-edit')}</span>
-                    </Button>
-                  )}
-                  {onAssignRole && (
-                    <Button
-                      variant='outline'
-                      size='sm'
-                      onClick={() => onAssignRole(role.id ?? undefined)}
-                      disabled={!role.id}
-                      className='h-8 px-2 text-xs'
-                    >
-                      {t('action-assign')}
-                    </Button>
-                  )}
-                  {onDeleteRole && (
-                    <Button
-                      variant='ghost'
-                      size='sm'
-                      onClick={() => onDeleteRole(role)}
-                      disabled={isSuperAdmin || !role.id}
-                      title={
-                        isSuperAdmin
-                          ? t('system-protected-tooltip')
-                          : t('action-delete')
-                      }
-                      className='text-destructive hover:bg-destructive/10 h-8 w-8 p-0 disabled:opacity-30 disabled:hover:bg-transparent'
-                    >
-                      {isSuperAdmin ? (
-                        <IconLock className='text-muted-foreground h-3.5 w-3.5' />
-                      ) : (
-                        <IconTrash className='h-3.5 w-3.5' />
-                      )}
-                    </Button>
-                  )}
-                </div>
-              );
-            }
-          } satisfies DataTableStaticColumn<RoleInfo>] : [])
+          ...(hasActions
+            ? [
+                {
+                  id: 'actions',
+                  header: t('table-actions'),
+                  headerClassName: 'w-[220px] text-right',
+                  cellClassName: 'text-right',
+                  cell: (role: RoleInfo) => {
+                    const isSuperAdmin = role.slug === 'super_admin';
+                    return (
+                      <div className='flex items-center justify-end gap-1.5'>
+                        {onEditRole && (
+                          <Button
+                            variant='ghost'
+                            size='sm'
+                            onClick={() => onEditRole(role)}
+                            className='h-8 px-2 text-xs'
+                            title={t('action-edit')}
+                          >
+                            <IconEdit className='mr-1 h-3.5 w-3.5' />
+                            <span>{t('action-edit')}</span>
+                          </Button>
+                        )}
+                        {onAssignRole && (
+                          <Button
+                            variant='outline'
+                            size='sm'
+                            onClick={() => onAssignRole(role.id ?? undefined)}
+                            disabled={!role.id}
+                            className='h-8 px-2 text-xs'
+                          >
+                            {t('action-assign')}
+                          </Button>
+                        )}
+                        {onDeleteRole && (
+                          <Button
+                            variant='ghost'
+                            size='sm'
+                            onClick={() => onDeleteRole(role)}
+                            disabled={isSuperAdmin || !role.id}
+                            title={
+                              isSuperAdmin
+                                ? t('system-protected-tooltip')
+                                : t('action-delete')
+                            }
+                            className='text-destructive hover:bg-destructive/10 h-8 w-8 p-0 disabled:opacity-30 disabled:hover:bg-transparent'
+                          >
+                            {isSuperAdmin ? (
+                              <IconLock className='text-muted-foreground h-3.5 w-3.5' />
+                            ) : (
+                              <IconTrash className='h-3.5 w-3.5' />
+                            )}
+                          </Button>
+                        )}
+                      </div>
+                    );
+                  }
+                } satisfies DataTableStaticColumn<RoleInfo>
+              ]
+            : [])
         ]}
       />
     </div>

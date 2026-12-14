@@ -16,7 +16,11 @@ export function ModulePolicyError({ onRetry }: { onRetry?: () => void } = {}) {
         <AlertTitle>{t('policy.error.title')}</AlertTitle>
         <AlertDescription>{t('policy.error.description')}</AlertDescription>
       </Alert>
-      <Button type='button' variant='outline' onClick={onRetry ?? (() => router.refresh())}>
+      <Button
+        type='button'
+        variant='outline'
+        onClick={onRetry ?? (() => router.refresh())}
+      >
         {t('policy.error.retry')}
       </Button>
     </div>

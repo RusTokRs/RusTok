@@ -1,6 +1,6 @@
 use leptos::ev::SubmitEvent;
 use leptos::prelude::*;
-use leptos::task::spawn_local;
+use super::root::ForumAdminScope;
 use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
 use rustok_ui_core::UiRouteContext;
 
@@ -17,6 +17,7 @@ pub fn ForumTopicMergeAdmin() -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let ui_locale = route_context.locale.clone();
     let requested_locale = ui_locale.clone().unwrap_or_else(|| "en".to_string());
+    let auth_scope = ForumAdminScope::child();
     let token = use_token();
     let tenant = use_tenant();
     let (refresh_nonce, set_refresh_nonce) = signal(0_u64);
@@ -109,7 +110,9 @@ pub fn ForumTopicMergeAdmin() -> impl IntoView {
             )
         },
         move |(token, tenant, locale, _generation)| async move {
-            transport::fetch_topic_merge_candidates(token, tenant, locale).await
+            auth_scope.read(async move {
+                transport::fetch_topic_merge_candidates(token, tenant, locale).await
+            }).await
         },
     );
 
@@ -130,6 +133,7 @@ pub fn ForumTopicMergeAdmin() -> impl IntoView {
         let error_target_label = error_target_label.clone();
         move |event: SubmitEvent| {
             event.prevent_default();
+            if !auth_scope.current() || busy.get_untracked() { return; }
             set_error.set(None);
             let Some(Ok(items)) = submit_candidates.get_untracked() else {
                 set_error.set(Some(error_candidates_label.clone()));
@@ -172,7 +176,7 @@ pub fn ForumTopicMergeAdmin() -> impl IntoView {
             let token = token.get_untracked();
             let tenant = tenant.get_untracked();
             set_busy.set(true);
-            spawn_local(async move {
+            auth_scope.spawn(async move {
                 match transport::merge_topic(token, tenant, command).await {
                     Ok(result) => {
                         set_receipt.set(Some(result));
@@ -223,10 +227,11 @@ pub fn ForumTopicMergeAdmin() -> impl IntoView {
                                 <div class="grid gap-5 md:grid-cols-2">
                                     <label class="space-y-2 text-sm font-medium text-foreground">
                                         <span class="block">{source_label.clone()}</span>
-                                        <select
+                                        <select disabled=move || busy.get()
                                             class="w-full rounded-2xl border border-border bg-background px-4 py-3 text-sm"
                                             prop:value=move || source_topic_id.get()
                                             on:change=move |event| {
+                                        if busy.get_untracked() || !auth_scope.current() { return; }
                                                 let value = event_target_value(&event);
                                                 set_source_topic_id.set(value.clone());
                                                 set_winner.set(String::new());
@@ -248,10 +253,11 @@ pub fn ForumTopicMergeAdmin() -> impl IntoView {
                                     </label>
                                     <label class="space-y-2 text-sm font-medium text-foreground">
                                         <span class="block">{target_label.clone()}</span>
-                                        <select
+                                        <select disabled=move || busy.get()
                                             class="w-full rounded-2xl border border-border bg-background px-4 py-3 text-sm"
                                             prop:value=move || target_topic_id.get()
                                             on:change=move |event| {
+                                        if busy.get_untracked() || !auth_scope.current() { return; }
                                                 let value = event_target_value(&event);
                                                 set_target_topic_id.set(value.clone());
                                                 set_winner.set(String::new());
@@ -280,11 +286,12 @@ pub fn ForumTopicMergeAdmin() -> impl IntoView {
 
                     <label class="mt-6 block space-y-2 text-sm font-medium text-foreground">
                         <span class="block">{reason_label}</span>
-                        <textarea
+                        <textarea disabled=move || busy.get()
                             class="min-h-28 w-full rounded-2xl border border-border bg-background px-4 py-3 text-sm"
                             maxlength=500
                             prop:value=move || reason.get()
                             on:input=move |event| {
+                                        if busy.get_untracked() || !auth_scope.current() { return; }
                                 set_reason.set(event_target_value(&event));
                                 rotate_command_identity(
                                     set_operation_id,
@@ -301,7 +308,8 @@ pub fn ForumTopicMergeAdmin() -> impl IntoView {
                         <fieldset class="mt-6 space-y-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4">
                             <legend class="px-1 text-sm font-semibold text-foreground">{winner_label.clone()}</legend>
                             <label class="flex items-center gap-3 text-sm text-foreground">
-                                <input type="radio" name="merge-winner" value="source" prop:checked=move || winner.get() == "source" on:change=move |_| {
+                                <input disabled=move || busy.get() type="radio" name="merge-winner" value="source" prop:checked=move || winner.get() == "source" on:change=move |_| {
+                                        if busy.get_untracked() || !auth_scope.current() { return; }
                                     set_winner.set("source".to_string());
                                     rotate_command_identity(
                                         set_operation_id,
@@ -314,7 +322,8 @@ pub fn ForumTopicMergeAdmin() -> impl IntoView {
                                 {source_winner_label.clone()}
                             </label>
                             <label class="flex items-center gap-3 text-sm text-foreground">
-                                <input type="radio" name="merge-winner" value="target" prop:checked=move || winner.get() == "target" on:change=move |_| {
+                                <input disabled=move || busy.get() type="radio" name="merge-winner" value="target" prop:checked=move || winner.get() == "target" on:change=move |_| {
+                                        if busy.get_untracked() || !auth_scope.current() { return; }
                                     set_winner.set("target".to_string());
                                     rotate_command_identity(
                                         set_operation_id,

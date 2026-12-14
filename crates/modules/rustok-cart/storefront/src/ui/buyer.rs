@@ -410,6 +410,21 @@ impl BuyerCartController {
                 "external_auth_changed signal disposed during invalidate_external_auth"
             );
         }
+        // Retire private UI projections, not the original operation guard or
+        // its durable uncertainty checkpoint. A late response still cannot
+        // publish or release another operation's reservation.
+        self.clear_retired_projection(BuyerCartPhase::AuthRefused);
+    }
+
+    fn clear_retired_projection(&self, phase: BuyerCartPhase) {
+        let _ = self.bound_scope.try_set(None);
+        let _ = self.inspection_scope.try_set(None);
+        let _ = self.reference.try_set(None);
+        let _ = self.state.try_set(BuyerCartSession {
+            cart_id: None,
+            cart: None,
+            phase,
+        });
     }
     #[cfg(target_arch = "wasm32")]
     pub(super) fn matches_checkpoint_key(&self, key: &str) -> bool {
@@ -1009,20 +1024,23 @@ pub fn use_buyer_cart(
             .update(|generation| *generation = generation.saturating_add(1));
         let generation = controller.generation.get_untracked();
         if !scope.capability.enabled || generation == u64::MAX {
-            controller.state.set(BuyerCartSession {
-                cart_id: None,
-                cart: None,
-                phase: BuyerCartPhase::Unavailable,
-            });
+            controller.clear_retired_projection(BuyerCartPhase::Unavailable);
             return;
         }
         if refused {
-            controller
-                .state
-                .update(|session| session.phase = BuyerCartPhase::AuthRefused);
+            controller.clear_retired_projection(BuyerCartPhase::AuthRefused);
             return;
         }
-        if loading || controller.busy.get_untracked() {
+        if loading {
+            controller.clear_retired_projection(BuyerCartPhase::Restoring);
+            return;
+        }
+        if controller.busy.get_untracked() {
+            // An older write can still be running; do not retain its
+            // projection while waiting for the owner reservation to settle.
+            if previous_scope.as_ref() != Some(&scope) {
+                controller.clear_retired_projection(BuyerCartPhase::Restoring);
+            }
             return;
         }
         // Clear private projections before rebinding a new actor. Same-scope inspection may
@@ -1249,6 +1267,34 @@ mod tests {
             let (_, _, recovery) = controller.begin_operation(false).unwrap();
             assert!(controller.begin_operation(true).is_none());
             assert!(recovery.finish());
+        });
+    }
+
+    #[test]
+    fn external_invalidation_retires_projection_but_not_operation_reservation() {
+        init_test_executor();
+        let owner = Owner::new();
+        owner.with(|| {
+            provide_context(rustok_auth_ui::ui::leptos::AuthContext::new());
+            let controller = use_buyer_cart(
+                Some("old-cart".into()), Some("en".into()), "shop".into(),
+                CartCapability::new(true), Callback::new(|_| true), Callback::new(Some),
+            );
+            controller.bound_scope.set(Some(controller.scope.get_untracked()));
+            controller.inspection_scope.set(Some(controller.scope.get_untracked()));
+            let operation = controller.operation.try_update(CartOperationState::begin).flatten().unwrap();
+            let guard = CartOperationGuard { state: controller.operation, id: operation, finished: false };
+            let generation = controller.generation();
+            controller.invalidate_external_auth();
+            assert_ne!(controller.generation(), generation);
+            assert!(controller.state.get_untracked().cart_id.is_none());
+            assert!(controller.state.get_untracked().cart.is_none());
+            assert!(controller.reference.get_untracked().is_none());
+            assert!(controller.bound_scope.get_untracked().is_none());
+            assert!(controller.inspection_scope.get_untracked().is_none());
+            assert!(controller.busy.get_untracked());
+            assert!(!controller.can_write());
+            assert!(guard.finish());
         });
     }
 

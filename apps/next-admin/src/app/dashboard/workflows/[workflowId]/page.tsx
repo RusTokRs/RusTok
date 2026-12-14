@@ -16,9 +16,7 @@ export default async function Page({ params }: PageProps) {
   return (
     <PageContainer scrollable pageTitle='Workflow'>
       <Suspense fallback={<div>Loading workflow...</div>}>
-        <WorkflowDetailPage
-          id={workflowId}
-        />
+        <WorkflowDetailPage id={workflowId} />
       </Suspense>
     </PageContainer>
   );

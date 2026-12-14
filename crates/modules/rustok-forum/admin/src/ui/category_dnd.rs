@@ -1,12 +1,13 @@
 use leptos::ev::DragEvent;
 use leptos::prelude::*;
-use leptos::task::spawn_local;
+use super::root::ForumAdminScope;
 use rustok_api::normalize_locale_tag;
 use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
 
 use crate::core::{
-    ForumAdminActionButtonKind, ForumAdminCategoryRenderLabels, category_card_view_model,
-    forum_admin_action_button_class,
+    ForumAdminActionButtonKind, ForumAdminBusyAction, ForumAdminBusySurface,
+    ForumAdminCategoryRenderLabels, category_card_view_model, forum_admin_action_button_class,
+    forum_admin_busy_key,
 };
 use crate::i18n::t;
 use crate::model::{
@@ -22,7 +23,10 @@ fn category_card_content_lang(locale: &str) -> String {
 pub(super) fn CategoryDndGrid(
     items: Vec<CategoryListItem>,
     editing_id: Option<String>,
-    busy_key: Option<String>,
+    auth_scope: ForumAdminScope,
+    busy_key: ReadSignal<Option<String>>,
+    set_busy_key: WriteSignal<Option<String>>,
+    set_error: WriteSignal<Option<String>>,
     on_edit: Callback<String>,
     on_delete: Callback<String>,
     set_refresh_nonce: WriteSignal<u64>,
@@ -31,8 +35,6 @@ pub(super) fn CategoryDndGrid(
     let token = use_token();
     let tenant = use_tenant();
     let (dragged_id, set_dragged_id) = signal(Option::<String>::None);
-    let (move_error, set_move_error) = signal(Option::<String>::None);
-    let (move_busy, set_move_busy) = signal(false);
 
     let category_labels = ForumAdminCategoryRenderLabels {
         no_description: t(
@@ -74,14 +76,14 @@ pub(super) fn CategoryDndGrid(
     let items_for_drop = items.clone();
     let execute_drop = Callback::new(
         move |(target_id, placement): (Option<String>, CategoryDropPlacement)| {
-            if move_busy.get_untracked() {
+            if !auth_scope.current() || busy_key.get_untracked().is_some() {
                 return;
             }
             let Some(category_id) = dragged_id.get_untracked() else {
                 return;
             };
             set_dragged_id.set(None);
-            set_move_error.set(None);
+            set_error.set(None);
 
             let request = match category_drop_move_request(
                 &items_for_drop,
@@ -92,15 +94,18 @@ pub(super) fn CategoryDndGrid(
                 Ok(Some(request)) => request,
                 Ok(None) => return,
                 Err(error) => {
-                    set_move_error.set(Some(error));
+                    set_error.set(Some(error));
                     return;
                 }
             };
             let token_value = token.get_untracked();
             let tenant_value = tenant.get_untracked();
             let move_error_prefix = move_error_prefix.clone();
-            set_move_busy.set(true);
-            spawn_local(async move {
+            set_busy_key.set(Some(forum_admin_busy_key(
+                ForumAdminBusySurface::Category, ForumAdminBusyAction::Save,
+                Some(request.category_id.as_str()),
+            )));
+            auth_scope.spawn(async move {
                 let CategoryMoveRequest {
                     category_id,
                     parent_id,
@@ -117,10 +122,10 @@ pub(super) fn CategoryDndGrid(
                 {
                     Ok(()) => set_refresh_nonce.update(|value| *value += 1),
                     Err(error) => {
-                        set_move_error.set(Some(format!("{}: {}", move_error_prefix, error)))
+                        set_error.set(Some(format!("{}: {}", move_error_prefix, error)))
                     }
                 }
-                set_move_busy.set(false);
+                set_busy_key.set(None);
             });
         },
     );
@@ -128,11 +133,6 @@ pub(super) fn CategoryDndGrid(
     let root_drop = execute_drop;
     view! {
         <div class="mt-6 space-y-3">
-            {move || move_error.get().map(|error| view! {
-                <div class="rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
-                    {error}
-                </div>
-            })}
             <div
                 class="rounded-2xl border border-dashed border-border bg-muted/30 px-4 py-3 text-center text-xs font-medium text-muted-foreground transition hover:border-primary/40 hover:text-foreground"
                 on:dragover=move |event: DragEvent| event.prevent_default()
@@ -147,7 +147,7 @@ pub(super) fn CategoryDndGrid(
                 let vm = category_card_view_model(
                     &item,
                     editing_id.as_deref(),
-                    busy_key.as_deref(),
+                    None,
                     locale.as_deref(),
                     &category_labels,
                 );
@@ -162,7 +162,6 @@ pub(super) fn CategoryDndGrid(
                 } else {
                     category_card_content_lang(locale.as_deref().unwrap_or_default())
                 };
-                let item_is_busy = vm.is_busy;
                 let item_id = item.id.clone();
                 let before_target = item.id.clone();
                 let inside_target = item.id.clone();
@@ -191,8 +190,12 @@ pub(super) fn CategoryDndGrid(
                         <article
                             class="relative overflow-hidden rounded-[1.5rem] border border-border bg-background p-5 shadow-sm transition hover:border-primary/30 hover:shadow-md"
                             draggable="true"
-                            on:dragstart=move |_event: DragEvent| {
-                                set_move_error.set(None);
+                            on:dragstart=move |event: DragEvent| {
+                                if !auth_scope.current() || busy_key.get_untracked().is_some() {
+                                    event.prevent_default();
+                                    return;
+                                }
+                                set_error.set(None);
                                 set_dragged_id.set(Some(drag_item_id.clone()));
                             }
                             on:dragend=move |_event: DragEvent| set_dragged_id.set(None)
@@ -254,7 +257,7 @@ pub(super) fn CategoryDndGrid(
                                         type="button"
                                         class=forum_admin_action_button_class(ForumAdminActionButtonKind::Action)
                                         on:click={ let item_id = item_id.clone(); move |_| on_edit.run(item_id.clone()) }
-                                        disabled=move || item_is_busy || move_busy.get()
+                                        disabled=move || busy_key.get().is_some()
                                     >
                                         {vm.action_label.clone()}
                                     </button>
@@ -262,7 +265,7 @@ pub(super) fn CategoryDndGrid(
                                         type="button"
                                         class=forum_admin_action_button_class(ForumAdminActionButtonKind::Delete)
                                         on:click={ let item_id = item_id.clone(); move |_| on_delete.run(item_id.clone()) }
-                                        disabled=move || item_is_busy || move_busy.get()
+                                        disabled=move || busy_key.get().is_some()
                                     >
                                         {delete_label.clone()}
                                     </button>
@@ -274,20 +277,28 @@ pub(super) fn CategoryDndGrid(
                                             <button
                                                 type="button"
                                                 class="rounded-full border border-border px-3 py-1.5 text-xs font-medium text-muted-foreground transition hover:border-destructive/50 hover:text-destructive"
-                                                disabled=move || item_is_busy || move_busy.get()
+                                                disabled=move || busy_key.get().is_some()
                                                 on:click=move |_| {
+                                                    if !auth_scope.current() || busy_key.get_untracked().is_some() { return; }
                                                     let archive_id = archive_id.clone();
                                                     let token_value = token.get_untracked();
                                                     let tenant_value = tenant.get_untracked();
-                                                    spawn_local(async move {
+                                                    set_busy_key.set(Some(forum_admin_busy_key(
+                                                        ForumAdminBusySurface::Category, ForumAdminBusyAction::Moderate,
+                                                        Some(archive_id.as_str()),
+                                                    )));
+                                                    set_error.set(None);
+                                                    auth_scope.spawn(async move {
                                                         let res = if is_item_archived {
                                                             transport::restore_category_subtree(token_value, tenant_value, archive_id).await
                                                         } else {
                                                             transport::archive_category_subtree(token_value, tenant_value, archive_id).await
                                                         };
-                                                        if res.is_ok() {
-                                                            set_refresh_nonce.update(|v| *v += 1);
+                                                        match res {
+                                                            Ok(_) => set_refresh_nonce.update(|v| *v += 1),
+                                                            Err(error) => set_error.set(Some(error)),
                                                         }
+                                                        set_busy_key.set(None);
                                                     });
                                                 }
                                             >

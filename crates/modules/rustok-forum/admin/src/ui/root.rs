@@ -1,4 +1,69 @@
 use leptos::prelude::*;
+use rustok_auth_ui::{model::ClientAuthScope, ui::leptos::AuthContext};
+use std::future::{Future, poll_fn};
+use std::task::Poll;
+
+/// A mounted admin workspace belongs to one verified Auth generation. A child
+/// marker additionally fences futures when a component is removed within it.
+#[derive(Clone, Copy)]
+pub(super) struct ForumAdminScope {
+    auth: StoredValue<AuthContext>,
+    generation: ClientAuthScope,
+    mounted: StoredValue<()>,
+}
+
+impl ForumAdminScope {
+    fn new(auth: AuthContext, generation: ClientAuthScope) -> Self {
+        Self {
+            auth: StoredValue::new(auth),
+            generation,
+            mounted: StoredValue::new(()),
+        }
+    }
+
+    pub(super) fn child() -> Self {
+        let parent = expect_context::<Self>();
+        Self { mounted: StoredValue::new(()), ..parent }
+    }
+
+    pub(super) fn current(self) -> bool {
+        self.mounted.try_get_value().is_some()
+            && self.generation.is_ready()
+            && self.auth.try_get_value().is_some_and(|auth| {
+                auth.client_scope_untracked() == self.generation
+                    && untrack(|| auth.is_authenticated())
+            })
+    }
+
+    // Check before every poll, including first dispatch and resumption after IO.
+    // Dropping a future does not undo a request already committed.
+    async fn run<F: Future>(self, future: F) -> Option<F::Output> {
+        let mut future = Box::pin(future);
+        poll_fn(move |cx| {
+            if !self.current() {
+                return Poll::Ready(None);
+            }
+            future.as_mut().poll(cx).map(Some)
+        })
+        .await
+    }
+
+    pub(super) async fn read<T>(
+        self,
+        future: impl Future<Output = Result<T, String>>,
+    ) -> Result<T, String> {
+        self.run(future).await.unwrap_or_else(|| Err("Forum admin session unavailable".into()))
+    }
+
+    pub(super) fn spawn(self, future: impl Future<Output = ()> + 'static) {
+        leptos::task::spawn_local(async move {
+            // None deliberately discards the obsolete UI continuation.
+            match self.run(future).await {
+                Some(()) | None => {}
+            }
+        });
+    }
+}
 use rustok_api::normalize_locale_tag;
 use rustok_ui_core::UiRouteContext;
 
@@ -29,6 +94,25 @@ fn forum_category_route_locale(subpath: Option<&str>) -> Option<String> {
 
 #[component]
 pub fn ForumAdmin() -> impl IntoView {
+    let auth = use_context::<AuthContext>();
+    let admission = Memo::new({
+        let auth = auth.clone();
+        move |_| {
+            let auth = auth.as_ref()?;
+            let generation = auth.client_scope();
+            (generation.is_ready() && auth.is_authenticated()).then_some(generation)
+        }
+    });
+    move || {
+        let auth = auth.as_ref()?;
+        let generation = admission.get()?;
+        Some(view! { <ScopedForumAdmin auth=auth.clone() generation=generation /> })
+    }
+}
+
+#[component]
+fn ScopedForumAdmin(auth: AuthContext, generation: ClientAuthScope) -> impl IntoView {
+    provide_context(ForumAdminScope::new(auth, generation));
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let route_locale = forum_category_route_locale(route_context.subpath());
     let ui_locale = route_locale
@@ -66,7 +150,23 @@ pub fn ForumAdmin() -> impl IntoView {
 
 #[cfg(test)]
 mod tests {
-    use super::{forum_admin_ui_locale, forum_category_route_locale};
+    use super::{ForumAdminScope, forum_admin_ui_locale, forum_category_route_locale};
+    use leptos::prelude::*;
+    use rustok_auth_ui::{model::ClientAuthScope, ui::leptos::AuthContext};
+    use std::future::{Future, poll_fn};
+    use std::task::{Context, Poll, Waker};
+
+    #[test]
+    fn unverified_admin_scope_does_not_poll_request() {
+        let owner = Owner::new();
+        owner.with(|| {
+            let scope = ForumAdminScope::new(AuthContext::default(), ClientAuthScope::new(false));
+            let request = poll_fn(|_| -> Poll<()> { panic!("unverified request was polled") });
+            let mut guarded = std::pin::pin!(scope.run(request));
+            let mut cx = Context::from_waker(Waker::noop());
+            assert_eq!(guarded.as_mut().poll(&mut cx), Poll::Ready(None));
+        });
+    }
 
     #[test]
     fn admin_ui_locale_uses_the_shared_canonical_locale_contract() {

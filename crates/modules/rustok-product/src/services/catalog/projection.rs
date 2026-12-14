@@ -52,6 +52,29 @@ fn flex_schema_error(error: PortError) -> CommerceError {
     .into()
 }
 
+/// Pricing returns only unscoped base rows for the tenant-filtered requested SKU set.
+/// A malformed response is a provider invariant failure, never a client validation refusal.
+fn validate_catalog_price_snapshot_scope(
+    variant_ids: &[Uuid],
+    prices: &[CatalogBasePriceSnapshot],
+) -> CommerceResult<()> {
+    let requested: HashSet<_> = variant_ids.iter().copied().collect();
+    let mut ids = HashSet::new();
+    let mut currencies = HashSet::new();
+    for price in prices {
+        if !requested.contains(&price.variant_id)
+            || price.id.is_nil()
+            || !ids.insert(price.id)
+            || !currencies.insert((price.variant_id, price.currency_code.to_ascii_uppercase()))
+        {
+            return Err(CoreError::Internal(
+                "Pricing returned an invalid catalog base price snapshot".into(),
+            ).into());
+        }
+    }
+    Ok(())
+}
+
 #[derive(FromQueryResult)]
 struct AxisRow {
     id: Uuid,
@@ -428,6 +451,7 @@ impl CatalogService {
         let images = entities::product_image::Entity::find()
             .filter(entities::product_image::Column::ProductId.eq(product_id))
             .order_by_asc(entities::product_image::Column::Position)
+            .order_by_asc(entities::product_image::Column::Id)
             .all(&self.db)
             .await?;
         let mut image_translations =
@@ -478,6 +502,7 @@ impl CatalogService {
         let images = entities::product_image::Entity::find()
             .filter(entities::product_image::Column::ProductId.is_in(loaded_ids))
             .order_by_asc(entities::product_image::Column::Position)
+            .order_by_asc(entities::product_image::Column::Id)
             .all(&self.db)
             .await?;
         let mut image_translations =
@@ -773,6 +798,7 @@ impl CatalogService {
                     entities::product_image::Entity::find()
                         .filter(entities::product_image::Column::ProductId.eq(product_id))
                         .order_by_asc(entities::product_image::Column::Position)
+                        .order_by_asc(entities::product_image::Column::Id)
                         .all(conn)
                         .await?,
                 )
@@ -880,6 +906,8 @@ impl CatalogService {
             ),
         )?;
 
+        validate_catalog_price_snapshot_scope(&variant_ids, &all_prices)?;
+        validate_inventory_snapshot_scope(&variant_ids, &available_inventory_by_variant)?;
         let mut prices_by_variant: HashMap<Uuid, Vec<CatalogBasePriceSnapshot>> = HashMap::new();
         for price in all_prices {
             prices_by_variant
@@ -1142,6 +1170,8 @@ impl CatalogService {
             ),
         )?;
 
+        validate_catalog_price_snapshot_scope(&variant_ids, &prices)?;
+        validate_inventory_snapshot_scope(&variant_ids, &available_inventory_by_variant)?;
         let price_responses: Vec<PriceResponse> = prices
             .into_iter()
             .map(|price| PriceResponse {
@@ -1214,6 +1244,34 @@ mod tests {
             locale: locale.to_owned(),
             alt_text: alt_text.map(str::to_owned),
         }
+    }
+
+    #[test]
+    fn catalog_price_snapshot_refuses_foreign_skus_and_duplicate_base_prices() {
+        let first = Uuid::from_u128(1);
+        let second = Uuid::from_u128(2);
+        let price = CatalogBasePriceSnapshot {
+            id: Uuid::from_u128(3),
+            variant_id: first,
+            currency_code: "USD".into(),
+            amount: rust_decimal::Decimal::ONE,
+            compare_at_amount: None,
+        };
+        assert!(validate_catalog_price_snapshot_scope(&[first], &[]).is_ok());
+        assert!(validate_catalog_price_snapshot_scope(&[first], std::slice::from_ref(&price)).is_ok());
+        assert!(matches!(
+            validate_catalog_price_snapshot_scope(&[second], std::slice::from_ref(&price)),
+            Err(CommerceError::Core(CoreError::Internal(_)))
+        ));
+        assert!(validate_catalog_price_snapshot_scope(&[first], &[price.clone(), price.clone()]).is_err());
+        let mut duplicate_currency = price.clone();
+        duplicate_currency.id = Uuid::from_u128(4);
+        duplicate_currency.currency_code = "usd".into();
+        assert!(validate_catalog_price_snapshot_scope(&[first], &[price.clone(), duplicate_currency]).is_err());
+        let mut other_sku = price.clone();
+        other_sku.id = Uuid::from_u128(5);
+        other_sku.variant_id = second;
+        assert!(validate_catalog_price_snapshot_scope(&[first, second], &[price, other_sku]).is_ok());
     }
 
     #[test]

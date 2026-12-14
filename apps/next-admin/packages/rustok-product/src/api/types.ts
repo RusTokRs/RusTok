@@ -212,6 +212,7 @@ export interface ProductImage {
   url: string;
   altText: string | null;
   position: number;
+  translations?: { locale: string; altText: string | null }[];
 }
 
 export interface ProductVariantPrice {
@@ -404,12 +405,7 @@ export interface ProductListItem {
 }
 
 export type JsonValue =
-  | null
-  | boolean
-  | number
-  | string
-  | JsonValue[]
-  | { [key: string]: JsonValue };
+  null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 
 export type ProductAttributeValueOutputKind =
   | 'unset'

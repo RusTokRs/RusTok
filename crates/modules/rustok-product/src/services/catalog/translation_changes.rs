@@ -27,9 +27,9 @@ impl ProductTranslationChangeLifecycle {
             "active" => Ok(Self::Active),
             "archived" => Ok(Self::Archived),
             "deleted" => Ok(Self::Deleted),
-            _ => Err(CommerceError::Validation(
+            _ => Err(rustok_core::error::Error::Internal(
                 "Product translation change journal returned an invalid lifecycle".to_owned(),
-            )),
+            ).into()),
         }
     }
 }
@@ -171,13 +171,17 @@ LIMIT 1
             vec![tenant_id.into(), product_id.into()],
         ))
         .await?;
-    if previous.as_ref().is_some_and(|row| {
-        let previous_revision = row.try_get::<String>("", "resource_revision").ok();
-        let previous_lifecycle = row.try_get::<String>("", "lifecycle").ok();
-        previous_revision.as_deref() == Some(resource_revision.as_str())
-            && previous_lifecycle.as_deref() == Some(lifecycle.as_str())
-    }) {
-        return Ok(());
+    if let Some(row) = previous {
+        let previous_revision: String = row.try_get("", "resource_revision")?;
+        let previous_lifecycle: String = row.try_get("", "lifecycle")?;
+        if previous_change_matches(
+            &previous_revision,
+            &previous_lifecycle,
+            &resource_revision,
+            lifecycle,
+        )? {
+            return Ok(());
+        }
     }
 
     txn.execute_raw(Statement::from_sql_and_values(
@@ -203,6 +207,22 @@ INSERT INTO product_translation_change_journal (
     .await?;
 
     Ok(())
+}
+
+/// Corrupt predecessor evidence must not be interpreted as a new revision.
+fn previous_change_matches(
+    previous_revision: &str,
+    previous_lifecycle: &str,
+    revision: &str,
+    lifecycle: ProductTranslationChangeLifecycle,
+) -> CommerceResult<bool> {
+    if previous_revision.trim().is_empty() {
+        return Err(rustok_core::error::Error::Internal(
+            "Product translation change journal returned an empty previous revision".into(),
+        ).into());
+    }
+    let previous_lifecycle = ProductTranslationChangeLifecycle::parse(previous_lifecycle)?;
+    Ok(previous_revision == revision && previous_lifecycle == lifecycle)
 }
 
 fn change_record_from_row(row: QueryResult) -> CommerceResult<ProductTranslationChangeRecord> {
@@ -281,6 +301,20 @@ mod tests {
             ProductTranslationChangeLifecycle::Archived
         );
         assert!(ProductTranslationChangeLifecycle::parse("draft").is_err());
+    }
+
+    #[test]
+    fn predecessor_deduplication_refuses_invalid_journal_evidence() {
+        let active = ProductTranslationChangeLifecycle::Active;
+        assert!(previous_change_matches("rev-1", "active", "rev-1", active).unwrap());
+        assert!(!previous_change_matches("rev-2", "active", "rev-1", active).unwrap());
+        assert!(!previous_change_matches("rev-1", "archived", "rev-1", active).unwrap());
+        for (revision, lifecycle) in [(" ", "active"), ("rev-1", "unknown")] {
+            assert!(matches!(
+                previous_change_matches(revision, lifecycle, "rev-1", active),
+                Err(CommerceError::Core(rustok_core::error::Error::Internal(_)))
+            ));
+        }
     }
 
     #[test]

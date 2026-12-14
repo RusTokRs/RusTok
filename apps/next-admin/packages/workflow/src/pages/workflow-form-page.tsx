@@ -21,19 +21,30 @@ const schema = z.object({
 
 type FormValues = z.infer<typeof schema>;
 
-export default function WorkflowFormPage({ workflowId }: { workflowId?: string }) {
+export default function WorkflowFormPage({
+  workflowId
+}: {
+  workflowId?: string;
+}) {
   const { graphqlScope: opts, scope, loading } = useDashboardSessionScope();
   const load = useCallback(async () => {
     if (!opts) throw new Error('Sign in to edit workflows.');
     return workflowId ? getWorkflow(workflowId, opts) : null;
   }, [opts, workflowId]);
   const { result } = useAdminQuery(load);
-  if (loading || result.status === 'loading') return <p role='status'>Loading workflow…</p>;
+  if (loading || result.status === 'loading')
+    return <p role='status'>Loading workflow…</p>;
   if (result.status === 'error') return <p role='alert'>{result.message}</p>;
   if (!opts) return null;
   if (workflowId && !result.data) return <p>Workflow not found.</p>;
 
-  return <WorkflowForm key={JSON.stringify([scope?.key, workflowId])} workflow={result.data ?? undefined} opts={opts} />;
+  return (
+    <WorkflowForm
+      key={JSON.stringify([scope?.key, workflowId])}
+      workflow={result.data ?? undefined}
+      opts={opts}
+    />
+  );
 }
 
 interface WorkflowFormProps {

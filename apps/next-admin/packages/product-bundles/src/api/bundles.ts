@@ -151,7 +151,10 @@ export async function fetchBundle(
   const data = await executor<
     { id: string; locale?: string },
     { bundle: ProductBundle | null }
-  >(BUNDLE_QUERY, { id, locale }, opts.token, opts.tenantSlug, { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
+  >(BUNDLE_QUERY, { id, locale }, opts.token, opts.tenantSlug, {
+    tenantId: opts.tenantId,
+    expectedSessionId: opts.expectedSessionId
+  });
 
   return data?.bundle ?? null;
 }
@@ -438,5 +441,8 @@ export async function removeBundleItem(
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
-  return requireOwnerWriteConfirmation(data?.removeBundleItem, 'Bundle item removal');
+  return requireOwnerWriteConfirmation(
+    data?.removeBundleItem,
+    'Bundle item removal'
+  );
 }

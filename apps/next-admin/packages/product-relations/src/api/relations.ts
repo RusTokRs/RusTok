@@ -121,7 +121,10 @@ export async function addProductRelation(
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
-  return requireOwnerResult(data.addProductRelation, 'Product relation creation');
+  return requireOwnerResult(
+    data.addProductRelation,
+    'Product relation creation'
+  );
 }
 
 /**
@@ -148,7 +151,10 @@ export async function removeProductRelation(
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
-  return requireOwnerWriteConfirmation(data.removeProductRelation, 'Product relation removal');
+  return requireOwnerWriteConfirmation(
+    data.removeProductRelation,
+    'Product relation removal'
+  );
 }
 
 /**

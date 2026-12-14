@@ -32,7 +32,12 @@ export default async function PaymentsPage({ searchParams }: PageProps) {
       pageDescription='Payment collections with provider payments and refund history.'
     >
       <div className='flex flex-1 flex-col space-y-4'>
-        <PaymentsList page={page} perPage={perPage} status={status} orderId={orderId} />
+        <PaymentsList
+          page={page}
+          perPage={perPage}
+          status={status}
+          orderId={orderId}
+        />
       </div>
     </PageContainer>
   );

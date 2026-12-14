@@ -9,8 +9,7 @@ export const ADMIN_SESSION_SIGN_IN_REQUIRED = 'sign-in-required';
 export const ADMIN_SESSION_CHANGED = 'session-changed';
 export const ADMIN_SESSION_REPLACED_CODE = 'SESSION_REPLACED';
 export type AdminSessionState =
-  | typeof ADMIN_SESSION_SIGN_IN_REQUIRED
-  | typeof ADMIN_SESSION_CHANGED;
+  typeof ADMIN_SESSION_SIGN_IN_REQUIRED | typeof ADMIN_SESSION_CHANGED;
 // Response-only evidence from the Next Admin GraphQL gateway, not the owner.
 export const ADMIN_GRAPHQL_DISPATCH_HEADER = 'x-rustok-admin-graphql-dispatch';
 export type AdminGraphqlDispatch = 'not-forwarded' | 'not-executed' | 'unknown';
@@ -51,7 +50,8 @@ export function markAdminSessionAdmissionFailure(
 function readAdminSessionState(response: Response): AdminSessionState | null {
   if (response.redirected) return null;
   const state = response.headers.get(ADMIN_SESSION_STATE_HEADER);
-  if (response.status === 401 && state === ADMIN_SESSION_SIGN_IN_REQUIRED) return state;
+  if (response.status === 401 && state === ADMIN_SESSION_SIGN_IN_REQUIRED)
+    return state;
   if (response.status === 409 && state === ADMIN_SESSION_CHANGED) return state;
   return null;
 }
@@ -67,19 +67,29 @@ export function subscribeAdminSessionState(
 ): () => void {
   if (!isCanonicalSessionId(expectedSessionId)) return () => {};
   const listener = (event: Event) => {
-    const { sessionId, state } = (event as CustomEvent<{
-      sessionId: string;
-      state: AdminSessionState;
-    }>).detail;
+    const { sessionId, state } = (
+      event as CustomEvent<{
+        sessionId: string;
+        state: AdminSessionState;
+      }>
+    ).detail;
     if (sessionId === expectedSessionId) onState(state);
   };
   adminSessionEvents.addEventListener(ADMIN_SESSION_STATE_HEADER, listener);
-  return () => adminSessionEvents.removeEventListener(ADMIN_SESSION_STATE_HEADER, listener);
+  return () =>
+    adminSessionEvents.removeEventListener(
+      ADMIN_SESSION_STATE_HEADER,
+      listener
+    );
 }
 
 /** Call only for the fixed, same-origin admin gateway response. */
-export function notifyAdminSessionState(response: Response, expectedSessionId: unknown): void {
-  if (typeof window === 'undefined' || !isCanonicalSessionId(expectedSessionId)) return;
+export function notifyAdminSessionState(
+  response: Response,
+  expectedSessionId: unknown
+): void {
+  if (typeof window === 'undefined' || !isCanonicalSessionId(expectedSessionId))
+    return;
   const state = readAdminSessionState(response);
   if (state) {
     adminSessionEvents.dispatchEvent(
@@ -97,19 +107,28 @@ export interface RustokRefreshCredential {
 }
 
 function isSecret(value: string): boolean {
-  return value.length === 64 && /^[0-9a-f]{64}$/.test(value) && value !== '0'.repeat(64);
+  return (
+    value.length === 64 &&
+    /^[0-9a-f]{64}$/.test(value) &&
+    value !== '0'.repeat(64)
+  );
 }
 
-export function encodeRustokRefreshCredential(credential: RustokRefreshCredential): string {
+export function encodeRustokRefreshCredential(
+  credential: RustokRefreshCredential
+): string {
   if (!isSecret(credential.token) || !isSecret(credential.retrySeed)) {
     throw new Error('Invalid refresh credential');
   }
   return credential.token + '.' + credential.retrySeed;
 }
 
-export function parseRustokRefreshCredential(value: string): RustokRefreshCredential | null {
+export function parseRustokRefreshCredential(
+  value: string
+): RustokRefreshCredential | null {
   const parts = value.split('.');
-  if (parts.length !== 2 || !isSecret(parts[0]) || !isSecret(parts[1])) return null;
+  if (parts.length !== 2 || !isSecret(parts[0]) || !isSecret(parts[1]))
+    return null;
   return { token: parts[0], retrySeed: parts[1] };
 }
 
@@ -122,7 +141,9 @@ export interface RustokHostCookies {
 /** Inspect the raw Cookie header, not a framework map that may discard
  * duplicate names. Never select credentials by their order in the header.
  */
-export function parseRustokHostCookies(header: string | null): RustokHostCookies {
+export function parseRustokHostCookies(
+  header: string | null
+): RustokHostCookies {
   const access: string[] = [];
   const refresh: string[] = [];
   for (const pair of (header ?? '').split(';')) {
@@ -132,10 +153,14 @@ export function parseRustokHostCookies(header: string | null): RustokHostCookies
     if (name === RUSTOK_ACCESS_COOKIE_NAME) access.push(value);
     if (name === RUSTOK_SESSION_COOKIE_NAME) refresh.push(value);
   }
-  const credential = refresh.length === 1 ? parseRustokRefreshCredential(refresh[0]) : null;
-  const invalid = access.length > 1 || refresh.length > 1 ||
+  const credential =
+    refresh.length === 1 ? parseRustokRefreshCredential(refresh[0]) : null;
+  const invalid =
+    access.length > 1 ||
+    refresh.length > 1 ||
     (refresh.length === 1 && credential === null) ||
-    (access.length === 1 && (!credential || !access[0] || /[\s,]/.test(access[0])));
+    (access.length === 1 &&
+      (!credential || !access[0] || /[\s,]/.test(access[0])));
   return {
     accessToken: !invalid && access.length === 1 ? access[0] : null,
     refreshCredential: !invalid ? credential : null,
@@ -165,7 +190,8 @@ export function parseRustokSessionCookie(
   setCookies: readonly string[],
   receivedAtMs: number
 ): ParsedRustokSessionCookie | null {
-  if (setCookies.length !== 1 || !Number.isSafeInteger(receivedAtMs)) return null;
+  if (setCookies.length !== 1 || !Number.isSafeInteger(receivedAtMs))
+    return null;
 
   const [pair, ...attributes] = setCookies[0].split(';');
   const separator = pair.indexOf('=');
@@ -183,7 +209,9 @@ export function parseRustokSessionCookie(
   let deadline: string | undefined;
   for (const attribute of attributes) {
     const separator = attribute.indexOf('=');
-    const name = (separator < 0 ? attribute : attribute.slice(0, separator)).trim().toLowerCase();
+    const name = (separator < 0 ? attribute : attribute.slice(0, separator))
+      .trim()
+      .toLowerCase();
     // A positive Max-Age would override Expires in a browser. It is not
     // permitted on an issuance receipt, even alongside a valid deadline.
     if (name === 'max-age') return null;
@@ -209,30 +237,57 @@ export function parseRustokSessionCookie(
 }
 
 export function isCanonicalSessionId(value: unknown): value is string {
-  return typeof value === 'string' && value.length === 36
-    && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value)
-    && value !== '00000000-0000-0000-0000-000000000000';
+  return (
+    typeof value === 'string' &&
+    value.length === 36 &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
+      value
+    ) &&
+    value !== '00000000-0000-0000-0000-000000000000'
+  );
 }
 
 /** Callers must obtain the actual lineage from the signed host session. */
-export function isAdminSessionReplacement(expected: unknown, actual: unknown): boolean {
-  return isCanonicalSessionId(expected) && isCanonicalSessionId(actual) && expected !== actual;
+export function isAdminSessionReplacement(
+  expected: unknown,
+  actual: unknown
+): boolean {
+  return (
+    isCanonicalSessionId(expected) &&
+    isCanonicalSessionId(actual) &&
+    expected !== actual
+  );
 }
 
 /** An explicitly bound browser intent must still belong to the current session.
  * Omitted headers preserve the existing BFF contract for unrelated callers.
  */
-export function matchesExpectedRustokSession(expected: string | null, actual: unknown): boolean {
-  return expected === null || (isCanonicalSessionId(expected) && expected === actual);
+export function matchesExpectedRustokSession(
+  expected: string | null,
+  actual: unknown
+): boolean {
+  return (
+    expected === null || (isCanonicalSessionId(expected) && expected === actual)
+  );
 }
 
-function readRustokAccessClaims(accessToken: string): Record<string, unknown> | null {
+function readRustokAccessClaims(
+  accessToken: string
+): Record<string, unknown> | null {
   try {
     const parts = accessToken.split('.');
-    if (parts.length !== 3 || parts.some(part => !/^[A-Za-z0-9_-]+$/.test(part))) return null;
-    const claims: unknown = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
-    return claims !== null && typeof claims === 'object' && !Array.isArray(claims)
-      ? claims as Record<string, unknown>
+    if (
+      parts.length !== 3 ||
+      parts.some((part) => !/^[A-Za-z0-9_-]+$/.test(part))
+    )
+      return null;
+    const claims: unknown = JSON.parse(
+      Buffer.from(parts[1], 'base64url').toString('utf8')
+    );
+    return claims !== null &&
+      typeof claims === 'object' &&
+      !Array.isArray(claims)
+      ? (claims as Record<string, unknown>)
       : null;
   } catch {
     return null;
@@ -243,30 +298,53 @@ function readRustokAccessClaims(accessToken: string): Record<string, unknown> | 
  * remains the only authority for its signature, expiry and live session.
  */
 export function rustokDirectSessionClaims(accessToken: string): {
-  sessionId: string; userId: string; tenantId: string;
+  sessionId: string;
+  userId: string;
+  tenantId: string;
 } | null {
   const claims = readRustokAccessClaims(accessToken);
-  if (claims?.grant_type !== 'direct' || !isCanonicalSessionId(claims.session_id)
-    || !isCanonicalSessionId(claims.sub) || !isCanonicalSessionId(claims.tenant_id)) return null;
-  return { sessionId: claims.session_id, userId: claims.sub, tenantId: claims.tenant_id };
+  if (
+    claims?.grant_type !== 'direct' ||
+    !isCanonicalSessionId(claims.session_id) ||
+    !isCanonicalSessionId(claims.sub) ||
+    !isCanonicalSessionId(claims.tenant_id)
+  )
+    return null;
+  return {
+    sessionId: claims.session_id,
+    userId: claims.sub,
+    tenantId: claims.tenant_id
+  };
 }
 
 export function matchesRustokDirectSession(
-  token: string, sessionId: string, userId: string, tenantId: string | null | undefined
+  token: string,
+  sessionId: string,
+  userId: string,
+  tenantId: string | null | undefined
 ): boolean {
   const claims = rustokDirectSessionClaims(token);
-  return claims !== null && claims.sessionId === sessionId && claims.userId === userId
-    && claims.tenantId === tenantId;
+  return (
+    claims !== null &&
+    claims.sessionId === sessionId &&
+    claims.userId === userId &&
+    claims.tenantId === tenantId
+  );
 }
 
 /** The backend verifies the JWT. This only bounds the local access projection. */
 export function rustokAccessTokenExpiryMs(accessToken: string): number | null {
   const expiry = readRustokAccessClaims(accessToken)?.exp;
-  if (typeof expiry !== 'number' || !Number.isSafeInteger(expiry) || expiry <= 0) {
+  if (
+    typeof expiry !== 'number' ||
+    !Number.isSafeInteger(expiry) ||
+    expiry <= 0
+  ) {
     return null;
   }
   const expiryMs = expiry * 1000;
-  return Number.isSafeInteger(expiryMs) && Number.isFinite(new Date(expiryMs).getTime())
+  return Number.isSafeInteger(expiryMs) &&
+    Number.isFinite(new Date(expiryMs).getTime())
     ? expiryMs
     : null;
 }
@@ -282,13 +360,20 @@ export function isRustokAccessTokenExpiring(
 /** Only a local dashboard route can be resumed after credentials sign-in. */
 export function adminSignInDestination(value: string | null): string {
   const fallback = '/dashboard';
-  if (!value || !value.startsWith('/') || value.startsWith('//') || value.includes('\\')) {
+  if (
+    !value ||
+    !value.startsWith('/') ||
+    value.startsWith('//') ||
+    value.includes('\\')
+  ) {
     return fallback;
   }
-  if (Array.from(value).some((character) => {
-    const code = character.charCodeAt(0);
-    return code <= 32 || code === 127;
-  })) {
+  if (
+    Array.from(value).some((character) => {
+      const code = character.charCodeAt(0);
+      return code <= 32 || code === 127;
+    })
+  ) {
     return fallback;
   }
 
@@ -297,7 +382,8 @@ export function adminSignInDestination(value: string | null): string {
     const target = new URL(value, base);
     if (
       target.origin === base &&
-      (target.pathname === fallback || target.pathname.startsWith(fallback + '/'))
+      (target.pathname === fallback ||
+        target.pathname.startsWith(fallback + '/'))
     ) {
       return target.pathname + target.search + target.hash;
     }
@@ -333,16 +419,27 @@ export function isSameOriginRequest(
  * Sign-out is host-owned, never forwarded to the generic Auth.js handler.
  */
 export function authRouteAction(
-  method: 'GET' | 'POST', segments: readonly string[]
+  method: 'GET' | 'POST',
+  segments: readonly string[]
 ): 'authjs' | 'logout' | 'reject' {
   const action = segments.join('/');
   // Compare segment counts too: an encoded slash is not a route alias.
   if (segments.length === 1 && action === 'signout') return 'logout';
-  if (method === 'GET' && segments.length === 1 &&
-      ['session', 'csrf', 'providers', 'signin', 'error'].includes(action)) return 'authjs';
-  if (method === 'POST' && segments.length === 1 && action === 'session') return 'authjs';
-  if (method === 'POST' && segments.length === 2 &&
-      segments[0] === 'callback' && segments[1] === 'credentials') return 'authjs';
+  if (
+    method === 'GET' &&
+    segments.length === 1 &&
+    ['session', 'csrf', 'providers', 'signin', 'error'].includes(action)
+  )
+    return 'authjs';
+  if (method === 'POST' && segments.length === 1 && action === 'session')
+    return 'authjs';
+  if (
+    method === 'POST' &&
+    segments.length === 2 &&
+    segments[0] === 'callback' &&
+    segments[1] === 'credentials'
+  )
+    return 'authjs';
   return 'reject';
 }
 
@@ -355,7 +452,12 @@ interface LogoutIdentity {
 interface ConfirmedLogoutDependencies {
   readIdentity(): Promise<LogoutIdentity | null>;
   readCookies(): Promise<RustokHostCookies>;
-  revoke(credential: RustokRefreshCredential, tenantSlug: string, sessionId: string, tenantId: string): Promise<void>;
+  revoke(
+    credential: RustokRefreshCredential,
+    tenantSlug: string,
+    sessionId: string,
+    tenantId: string
+  ): Promise<void>;
   prepareCookieCleanup(): Promise<readonly string[]>;
 }
 
@@ -371,24 +473,35 @@ function logoutResponse(status: number, code: string): Response {
  * Never clear cookies before a matching backend revocation is confirmed.
  */
 export async function handleConfirmedLogout(
-  request: Request, dependencies: ConfirmedLogoutDependencies
+  request: Request,
+  dependencies: ConfirmedLogoutDependencies
 ): Promise<Response> {
-  if (request.method !== 'POST') return logoutResponse(405, 'METHOD_NOT_ALLOWED');
+  if (request.method !== 'POST')
+    return logoutResponse(405, 'METHOD_NOT_ALLOWED');
   if (request.headers.get('origin') !== new URL(request.url).origin) {
     return logoutResponse(403, 'FORBIDDEN');
   }
   const expected = request.headers.get(RUSTOK_EXPECTED_SESSION_ID_HEADER);
-  if (!isCanonicalSessionId(expected)) return logoutResponse(409, 'SESSION_LINEAGE_MISMATCH');
+  if (!isCanonicalSessionId(expected))
+    return logoutResponse(409, 'SESSION_LINEAGE_MISMATCH');
 
   try {
     const identity = await dependencies.readIdentity();
     if (isAdminSessionReplacement(expected, identity?.sessionId)) {
-      return markAdminSessionAdmissionFailure(logoutResponse(409, ADMIN_SESSION_REPLACED_CODE), {
-        code: ADMIN_SESSION_REPLACED_CODE, retryable: false
-      });
+      return markAdminSessionAdmissionFailure(
+        logoutResponse(409, ADMIN_SESSION_REPLACED_CODE),
+        {
+          code: ADMIN_SESSION_REPLACED_CODE,
+          retryable: false
+        }
+      );
     }
-    if (!identity || identity.sessionId !== expected ||
-        !identity.tenantSlug || !isCanonicalSessionId(identity.tenantId)) {
+    if (
+      !identity ||
+      identity.sessionId !== expected ||
+      !identity.tenantSlug ||
+      !isCanonicalSessionId(identity.tenantId)
+    ) {
       return logoutResponse(409, 'SESSION_LINEAGE_MISMATCH');
     }
     const stored = await dependencies.readCookies();
@@ -396,9 +509,17 @@ export async function handleConfirmedLogout(
       return logoutResponse(409, 'SESSION_CREDENTIAL_UNAVAILABLE');
     }
     try {
-      await dependencies.revoke(stored.refreshCredential, identity.tenantSlug, expected, identity.tenantId);
+      await dependencies.revoke(
+        stored.refreshCredential,
+        identity.tenantSlug,
+        expected,
+        identity.tenantId
+      );
     } catch (error) {
-      const status = error && typeof error === 'object' && 'status' in error ? error.status : null;
+      const status =
+        error && typeof error === 'object' && 'status' in error
+          ? error.status
+          : null;
       if (status === 409 || status === 401 || status === 429) {
         return logoutResponse(status, 'SESSION_REVOCATION_REJECTED');
       }
@@ -444,7 +565,12 @@ export async function requestConfirmedLogout(
     throw new Error('Sign-out could not be confirmed');
   }
   const body: unknown = await response.json();
-  if (!body || typeof body !== 'object' || !('status' in body) || body.status !== 'ok') {
+  if (
+    !body ||
+    typeof body !== 'object' ||
+    !('status' in body) ||
+    body.status !== 'ok'
+  ) {
     throw new Error('Sign-out could not be confirmed');
   }
 }

@@ -28,26 +28,52 @@ type BundleFilters = {
   page?: number;
 };
 
-export function BundlesPage({ search, status, bundleType, page = 1 }: BundleFilters) {
+export function BundlesPage({
+  search,
+  status,
+  bundleType,
+  page = 1
+}: BundleFilters) {
   const { graphqlScope, scope, loading } = useDashboardSessionScope();
   if (loading) return <p role='status'>Loading bundles…</p>;
   if (!graphqlScope) return <p role='alert'>Sign in to manage bundles.</p>;
-  return <BundleDirectory key={scope?.key} scope={graphqlScope} search={search} status={status} bundleType={bundleType} page={page} />;
+  return (
+    <BundleDirectory
+      key={scope?.key}
+      scope={graphqlScope}
+      search={search}
+      status={status}
+      bundleType={bundleType}
+      page={page}
+    />
+  );
 }
 
-function BundleDirectory({ scope, search, status, bundleType, page }: BundleFilters & {
-  scope: NonNullable<ReturnType<typeof useDashboardSessionScope>['graphqlScope']>;
+function BundleDirectory({
+  scope,
+  search,
+  status,
+  bundleType,
+  page
+}: BundleFilters & {
+  scope: NonNullable<
+    ReturnType<typeof useDashboardSessionScope>['graphqlScope']
+  >;
 }) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const locale = useLocale();
   const [isCreateOpen, setIsCreateOpen] = React.useState(false);
-  const load = React.useCallback(() => fetchBundles(
-    scope,
-    { search, status, bundleType, page, perPage: 20 },
-    locale
-  ), [scope, search, status, bundleType, page, locale]);
+  const load = React.useCallback(
+    () =>
+      fetchBundles(
+        scope,
+        { search, status, bundleType, page, perPage: 20 },
+        locale
+      ),
+    [scope, search, status, bundleType, page, locale]
+  );
   const { result, reload } = useAdminQuery(load);
   if (result.status === 'loading') return <p role='status'>Loading bundles…</p>;
   if (result.status === 'error') return <p role='alert'>{result.message}</p>;

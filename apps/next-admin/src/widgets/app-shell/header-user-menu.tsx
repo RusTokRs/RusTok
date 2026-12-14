@@ -32,7 +32,9 @@ export function HeaderUserMenu() {
   const { data: session } = useSession();
   const tMenu = useTranslations('app.menu');
   const user = session?.user;
-  const { observation: { profile } } = useDashboardProfile();
+  const {
+    observation: { profile }
+  } = useDashboardProfile();
   const email = profile?.email ?? user?.email ?? '';
   const displayName = profile?.name?.trim() || email || tMenu('defaultUser');
   const role = profile?.role || user?.role || 'user';
@@ -82,7 +84,9 @@ export function HeaderUserMenu() {
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
         <DropdownMenuItem
-          onClick={() => { void signOut(); }}
+          onClick={() => {
+            void signOut();
+          }}
           disabled={isSigningOut}
           className='text-destructive focus:text-destructive'
         >

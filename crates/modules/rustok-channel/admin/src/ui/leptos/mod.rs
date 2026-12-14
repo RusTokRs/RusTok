@@ -182,7 +182,11 @@ pub fn ChannelAdmin() -> impl IntoView {
         "Failed to load channel bootstrap",
     );
 
-    let retry_catalog_label = t(ui_locale.as_deref(), "channel.error.retryCatalog", "Reload channels");
+    let retry_catalog_label = StoredValue::new(t(
+        ui_locale.as_deref(),
+        "channel.error.retryCatalog",
+        "Reload channels",
+    ));
     let (refresh_nonce, set_refresh_nonce) = signal(0_u64);
     let (feedback, set_feedback) = signal(Option::<String>::None);
     let (error, set_error) = signal(Option::<String>::None);
@@ -564,7 +568,7 @@ pub fn ChannelAdmin() -> impl IntoView {
                                         }
                                     })
                                 >
-                                    {retry_catalog_label.clone()}
+                                    {retry_catalog_label.get_value()}
                                 </Button>
                             </div>
                         }.into_any(),

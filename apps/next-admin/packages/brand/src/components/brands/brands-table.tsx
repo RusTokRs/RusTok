@@ -18,7 +18,10 @@ import { Badge } from '@/shared/ui/shadcn/badge';
 import { Button } from '@/shared/ui/shadcn/button';
 import { Input } from '@/shared/ui/shadcn/input';
 import { ExternalLink, Search, Trash2 } from 'lucide-react';
-import { BrandLogoDialog, type BrandLogoPickerRenderer } from './brand-create-dialog';
+import {
+  BrandLogoDialog,
+  type BrandLogoPickerRenderer
+} from './brand-create-dialog';
 import type { BrandSummary } from '../../api/types';
 
 interface BrandsTableProps {
@@ -28,7 +31,12 @@ interface BrandsTableProps {
   onDeleteBrand?: (id: string) => Promise<void>;
 }
 
-export function BrandsTable({ brands, onDeleteBrand, onUpdateLogo, renderLogoPicker }: BrandsTableProps) {
+export function BrandsTable({
+  brands,
+  onDeleteBrand,
+  onUpdateLogo,
+  renderLogoPicker
+}: BrandsTableProps) {
   const [deletingId, setDeletingId] = React.useState<string | null>(null);
   const [search, setSearch] = React.useState('');
 
@@ -112,7 +120,7 @@ export function BrandsTable({ brands, onDeleteBrand, onUpdateLogo, renderLogoPic
           {brand.isActive ? 'Active' : 'Inactive'}
         </Badge>
       )
-    },
+    }
   ];
 
   if (onDeleteBrand || onUpdateLogo) {

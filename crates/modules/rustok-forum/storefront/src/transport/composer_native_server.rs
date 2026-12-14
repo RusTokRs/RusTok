@@ -58,7 +58,11 @@ fn composer_quotes(
         .collect()
 }
 
-#[server(prefix = "/api/fn", endpoint = "forum/storefront-topic-create")]
+#[server(
+    prefix = "/api/fn",
+    endpoint = "forum/storefront-topic-create",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
+)]
 async fn storefront_topic_create_native(
     draft: CreateStorefrontForumTopicDraft,
 ) -> Result<StorefrontForumCreatedTopic, ServerFnError> {
@@ -169,7 +173,11 @@ async fn storefront_topic_create_native(
     }
 }
 
-#[server(prefix = "/api/fn", endpoint = "forum/storefront-reply-create")]
+#[server(
+    prefix = "/api/fn",
+    endpoint = "forum/storefront-reply-create",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
+)]
 async fn storefront_reply_create_native(
     draft: CreateStorefrontForumReplyDraft,
 ) -> Result<StorefrontForumCreatedReply, ServerFnError> {

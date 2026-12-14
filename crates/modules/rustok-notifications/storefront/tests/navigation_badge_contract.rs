@@ -33,8 +33,10 @@ fn navigation_uses_context_route_and_best_effort_exact_count() {
     for marker in [
         "module_route_base(\"notifications\")",
         "Resource::new_blocking",
-        "AuthContext::get_token",
-        "AuthContext::get_tenant",
+        "auth.get_token()",
+        "auth.get_tenant()",
+        "auth.client_scope()",
+        "notification_scope_is_current(auth, scope)",
         "load_notification_navigation_unread_count",
         "NotificationUnreadBadge",
         "let unread_count = count.unread_count",

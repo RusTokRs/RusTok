@@ -968,11 +968,18 @@ export function SearchAdminPage({
     event: React.FormEvent<HTMLFormElement>
   ): Promise<void> {
     event.preventDefault();
-    if (!optionalText(attributeCode) && [attributeValues, attributeMin, attributeMax].some((value) => optionalText(value))) {
+    if (
+      !optionalText(attributeCode) &&
+      [attributeValues, attributeMin, attributeMax].some((value) =>
+        optionalText(value)
+      )
+    ) {
       previewRequest.current += 1;
       setPreview(null);
       setPreviewBusy(false);
-      setPreviewError('Provide an attribute code for attribute values or bounds.');
+      setPreviewError(
+        'Provide an attribute code for attribute values or bounds.'
+      );
       return;
     }
     const previewAttributeValues = parseCsv(attributeValues);

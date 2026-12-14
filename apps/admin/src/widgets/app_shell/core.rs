@@ -25,7 +25,15 @@ pub(super) fn build_module_nav_groups(
         .map(|entry| UiNavigationEntry {
             module_slug: entry.module_slug.to_string(),
             route_segment: entry.route_segment.to_string(),
-            nav_label: module_navigation_label(entry.module_slug, "", locale, entry.nav_label),
+            nav_label: {
+                let label = module_navigation_label(entry.module_slug, "", locale, entry.nav_label);
+                if label == entry.nav_label {
+                    let key = format!("app.nav.module.{}", entry.module_slug.replace('_', "-"));
+                    crate::i18n::t(Some(locale), &key, entry.nav_label)
+                } else {
+                    label
+                }
+            },
             nav_group: entry.nav_group,
             nav_order: entry.nav_order,
             has_settings: entry.has_settings,

@@ -158,8 +158,8 @@ fn existing_grouped_ui_calls_selected_read_wrappers_only() {
     }
     for marker in [
         "load_notification_unread_count_selected",
-        "load_notification_group_summaries(",
-        "load_notification_group_items(",
+        "load_notification_group_summaries_selected(",
+        "load_notification_group_items_selected(",
         "authorize_notification_open",
         "apply_notification_group_state",
     ] {

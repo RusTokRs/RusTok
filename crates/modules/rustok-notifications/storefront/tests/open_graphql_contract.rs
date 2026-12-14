@@ -148,7 +148,7 @@ fn open_transport_is_selected_without_fallback_and_ui_navigates_only_after_allow
     assert!(STOREFRONT_TRANSPORT.contains("apply_notification_group_state_selected"));
 
     for marker in [
-        "authorize_notification_open(NotificationStorefrontOpenRequest",
+        "authorize_notification_open_selected(",
         "Ok(NotificationStorefrontOpenDecision::Allowed { route })",
         "navigate_to_route(route.as_str())",
         "Ok(NotificationStorefrontOpenDecision::Unavailable)",

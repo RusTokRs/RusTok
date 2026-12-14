@@ -47,3 +47,22 @@ fn test_crate_api_compliance() {
     assert!(api_doc.contains("### Events / Outbox Side Effects"));
     assert!(api_doc.contains("### Errors / Failure Codes"));
 }
+
+#[test]
+fn mounted_forum_reads_and_writes_are_auth_scoped() {
+    let ui = include_str!("ui/leptos.rs");
+    let composer = include_str!("ui/composer.rs");
+    let scope = include_str!("transport/auth_scope.rs");
+    let graphql = include_str!("transport/graphql_adapter.rs");
+    let native = include_str!("transport/native_server_adapter.rs");
+    let paging = include_str!("transport/native_server_adapter_pages.rs");
+    assert!(ui.contains("ScopedForumView auth=auth.clone() scope=scope"));
+    assert!(scope.contains("auth.client_scope_untracked() == self.scope"));
+    assert!(scope.contains("Self::Guest => auth.is_none()"));
+    assert!(graphql.contains("execute_without_redirects_metadata"));
+    assert!(native.contains("audience.admits(auth.as_ref(), &tenant)"));
+    assert!(paging.contains("audience.admits(auth.as_ref(), &tenant)"));
+    assert!(composer.contains("create_storefront_forum_topic(scope, draft)"));
+    assert!(composer.contains("create_storefront_forum_reply(scope, draft)"));
+    assert!(ui.contains("mark_storefront_topic_read_scoped(scope, topic_id, locale)"));
+}

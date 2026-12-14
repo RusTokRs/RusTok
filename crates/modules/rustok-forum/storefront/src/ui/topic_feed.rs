@@ -3,6 +3,7 @@ use rustok_api::normalize_locale_tag;
 use rustok_ui_core::UiRouteContext;
 
 use super::composer::ComposerSignal;
+use crate::transport::ForumAuth;
 use super::member_card::ForumAuthorBadge;
 use crate::core::ForumTopicFeedMode;
 use crate::core::forum_storefront_topic_card_view_model;
@@ -24,6 +25,8 @@ pub fn ForumTopicFeed(
     on_load_more: Callback<()>,
     selection: RwSignal<ForumTopicSelection>,
 ) -> impl IntoView {
+    let scope = use_context::<ForumAuth>();
+    let composer = use_context::<ComposerSignal>();
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let locale = route_context.locale.clone();
     let route_segment = route_context
@@ -85,11 +88,12 @@ pub fn ForumTopicFeed(
                     <button
                         type="button"
                         class="inline-flex items-center gap-1.5 rounded-full bg-primary px-3.5 py-1 text-xs font-semibold text-primary-foreground shadow-xs transition hover:bg-primary/90"
+                        disabled=move || !scope.is_some_and(ForumAuth::can_write)
                         on:click={
                             let selected_category_id = selected_category_id.clone();
                             move |_| {
-                                if let Some(composer) = use_context::<ComposerSignal>() {
-                                    composer.update(|c| c.open_topic(selected_category_id.clone()));
+                                if scope.is_some_and(ForumAuth::can_write) && let Some(composer) = composer {
+                                    let _ = composer.try_update(|c| c.open_topic(selected_category_id.clone()));
                                 }
                             }
                         }

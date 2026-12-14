@@ -28,7 +28,7 @@ import type { CreateBrandPayload } from '../../api/types';
 
 export type BrandLogoPickerRenderer = (
   onPick: (id: string) => void,
-  disabled: boolean,
+  disabled: boolean
 ) => React.ReactNode;
 
 interface BrandCreateDialogProps {
@@ -36,7 +36,10 @@ interface BrandCreateDialogProps {
   onCreateBrand: (payload: CreateBrandPayload) => Promise<void>;
 }
 
-export function BrandCreateDialog({ onCreateBrand, renderLogoPicker }: BrandCreateDialogProps) {
+export function BrandCreateDialog({
+  onCreateBrand,
+  renderLogoPicker
+}: BrandCreateDialogProps) {
   const [open, setOpen] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -115,7 +118,10 @@ export function BrandCreateDialog({ onCreateBrand, renderLogoPicker }: BrandCrea
 
           <div className='grid gap-4 py-4'>
             {error && (
-              <div role='alert' className='bg-destructive/15 text-destructive rounded-md p-3 text-sm'>
+              <div
+                role='alert'
+                className='bg-destructive/15 text-destructive rounded-md p-3 text-sm'
+              >
                 {error}
               </div>
             )}
@@ -171,7 +177,9 @@ export function BrandCreateDialog({ onCreateBrand, renderLogoPicker }: BrandCrea
                 onChange={(event) => setLogoMediaId(event.target.value)}
               />
               {renderLogoPicker?.(setLogoMediaId, busy)}
-              <p className='text-muted-foreground text-xs'>Optional public image from Media.</p>
+              <p className='text-muted-foreground text-xs'>
+                Optional public image from Media.
+              </p>
             </div>
           </div>
 
@@ -194,12 +202,11 @@ export function BrandCreateDialog({ onCreateBrand, renderLogoPicker }: BrandCrea
   );
 }
 
-
 export function BrandLogoDialog({
   brandName,
   logoMediaId,
   onSave,
-  renderLogoPicker,
+  renderLogoPicker
 }: {
   brandName: string;
   logoMediaId?: string | null;
@@ -231,7 +238,11 @@ export function BrandLogoDialog({
       }
       setOpen(false);
     } catch (error) {
-      setError(error instanceof Error ? error.message : 'Could not save the brand logo.');
+      setError(
+        error instanceof Error
+          ? error.message
+          : 'Could not save the brand logo.'
+      );
     } finally {
       setBusy(false);
     }
@@ -239,7 +250,13 @@ export function BrandLogoDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogTrigger asChild>
-        <Button variant='ghost' size='sm' aria-label={`Edit logo for ${brandName}`}>Edit logo</Button>
+        <Button
+          variant='ghost'
+          size='sm'
+          aria-label={`Edit logo for ${brandName}`}
+        >
+          Edit logo
+        </Button>
       </DialogTrigger>
       <DialogContent>
         <form onSubmit={submit} className='space-y-4'>
@@ -251,11 +268,22 @@ export function BrandLogoDialog({
           </DialogHeader>
           <div className='grid gap-2'>
             <Label htmlFor={inputId}>Logo Media UUID</Label>
-            <Input id={inputId} value={value} disabled={busy} onChange={(event) => setValue(event.target.value)} />
+            <Input
+              id={inputId}
+              value={value}
+              disabled={busy}
+              onChange={(event) => setValue(event.target.value)}
+            />
           </div>
-          {error && <p role='alert' className='text-sm text-destructive'>{error}</p>}
+          {error && (
+            <p role='alert' className='text-destructive text-sm'>
+              {error}
+            </p>
+          )}
           <DialogFooter>
-            <Button type='submit' disabled={busy}>{busy ? 'Saving…' : 'Save logo'}</Button>
+            <Button type='submit' disabled={busy}>
+              {busy ? 'Saving…' : 'Save logo'}
+            </Button>
           </DialogFooter>
         </form>
       </DialogContent>

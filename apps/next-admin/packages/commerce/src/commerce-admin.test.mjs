@@ -268,7 +268,11 @@ test('getOrderDetail requests the admin order detail projection and passes null 
 });
 
 test('listPaymentCollections, listRefunds, and listFulfillments dispatch typed list queries', async () => {
-  const opts = { token: 'jwt-token', tenantSlug: 'store-slug', tenantId: 'ten-uuid-1' };
+  const opts = {
+    token: 'jwt-token',
+    tenantSlug: 'store-slug',
+    tenantId: 'ten-uuid-1'
+  };
   const calls = [];
 
   const api = createApiModule(async (query, vars, token, tenant) => {
@@ -280,7 +284,9 @@ test('listPaymentCollections, listRefunds, and listFulfillments dispatch typed l
       assert.deepEqual(vars.filter, { status: 'captured', orderId: 'ord-1' });
       return {
         paymentCollections: {
-          items: [{ id: 'pc-1', status: 'captured', payments: [], refunds: [] }],
+          items: [
+            { id: 'pc-1', status: 'captured', payments: [], refunds: [] }
+          ],
           total: 1,
           page: 1,
           perPage: 20,
@@ -327,9 +333,15 @@ test('listPaymentCollections, listRefunds, and listFulfillments dispatch typed l
   assert.equal(fulfillments.items[0].orderId, 'ord-1');
 
   assert.equal(calls.length, 3);
-  assert.match(calls[0], /paymentCollections\(tenantId: \$tenantId, filter: \$filter\)/);
+  assert.match(
+    calls[0],
+    /paymentCollections\(tenantId: \$tenantId, filter: \$filter\)/
+  );
   assert.match(calls[1], /refunds\(tenantId: \$tenantId, filter: \$filter\)/);
-  assert.match(calls[2], /fulfillments\(tenantId: \$tenantId, filter: \$filter\)/);
+  assert.match(
+    calls[2],
+    /fulfillments\(tenantId: \$tenantId, filter: \$filter\)/
+  );
 });
 
 test('listShippingProfiles and createShippingProfile pass correct payload and headers', async () => {

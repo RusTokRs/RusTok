@@ -9,7 +9,9 @@ export function suggestedLayoutChoice(
   selected: string
 ): string | undefined {
   const suggested = starter?.defaultTemplateKey;
-  return suggested !== undefined && suggested !== selected && visibleLayoutKeys.includes(suggested)
+  return suggested !== undefined &&
+    suggested !== selected &&
+    visibleLayoutKeys.includes(suggested)
     ? suggested
     : undefined;
 }
@@ -28,20 +30,25 @@ export async function createPageFromStarter(
     idempotencyKey: string;
   },
   ports: {
-    instantiate: (starter: PageStarterSummary, locale: string) => Promise<Record<string, unknown>>;
+    instantiate: (
+      starter: PageStarterSummary,
+      locale: string
+    ) => Promise<Record<string, unknown>>;
     listLayouts: (locale: string) => Promise<string[]>;
     create: (input: CreatePageInput) => Promise<unknown>;
     contextMatches: () => boolean;
   },
   messages: { layout: string; context: string; contextAfterCreate: string }
 ): Promise<void> {
-  if (!input.visibleLayoutKeys.includes(input.layoutKey)) throw new LayoutSelectionError(messages.layout);
+  if (!input.visibleLayoutKeys.includes(input.layoutKey))
+    throw new LayoutSelectionError(messages.layout);
   if (!ports.contextMatches()) throw new Error(messages.context);
   const document = await ports.instantiate(input.starter, input.locale);
   if (!ports.contextMatches()) throw new Error(messages.context);
   const latestKeys = await ports.listLayouts(input.locale);
   if (!ports.contextMatches()) throw new Error(messages.context);
-  if (!latestKeys.includes(input.layoutKey)) throw new LayoutSelectionError(messages.layout);
+  if (!latestKeys.includes(input.layoutKey))
+    throw new LayoutSelectionError(messages.layout);
   try {
     await ports.create({
       locale: input.locale,

@@ -227,7 +227,28 @@
       syncCounters();
     }
   });
+  // This bridge caches only a display observation, not a verified Cart scope.
+  // A cached value must not survive auth/tenant changes or BFCache restoration,
+  // including when the Cart owner has not mounted or has already been disposed.
+  function forgetCount() {
+    state.count = null;
+    syncCounters();
+  }
+  function requestCurrentCount() {
+    forgetCount();
+    window.dispatchEvent(new CustomEvent("rustok:cart:request-count"));
+  }
+  window.addEventListener("rustok:auth:scope-change", forgetCount);
+  window.addEventListener("rustok:storefront:tenant-changed", forgetCount);
+  window.addEventListener("storage", function (event) {
+    if (event.key === null || event.key === "rustok-auth-scope-change" ||
+        event.key === "rustok-admin-tenant") forgetCount();
+  });
+  window.addEventListener("pagehide", forgetCount);
+  window.addEventListener("pageshow", requestCurrentCount);
+  window.addEventListener("focus", requestCurrentCount);
+
   // If Cart mounted before this landing, ask it to republish its current scoped observation.
   // With no owner the count remains unknown; this event cannot grant a capability.
-  window.dispatchEvent(new CustomEvent("rustok:cart:request-count"));
+  requestCurrentCount();
 })();

@@ -67,14 +67,18 @@ function parseEmailSettings(document: string): EmailSettings {
     enabled: field(false, root.enabled),
     provider: field('', root.provider),
     from: field('', root.from),
-    resetBaseUrl: root.reset_base_url === null ? null : field('', root.reset_base_url),
+    resetBaseUrl:
+      root.reset_base_url === null ? null : field('', root.reset_base_url),
     smtpHost: field('', smtp.host),
     smtpPort: field(0, smtp.port),
     smtpUsername: field('', smtp.username)
   };
-  if (!['smtp', 'none'].includes(result.provider) ||
-      !Number.isInteger(result.smtpPort) ||
-      result.smtpPort < 0 || result.smtpPort > 65535) {
+  if (
+    !['smtp', 'none'].includes(result.provider) ||
+    !Number.isInteger(result.smtpPort) ||
+    result.smtpPort < 0 ||
+    result.smtpPort > 65535
+  ) {
     throw new TypeError('Invalid email settings provider or port');
   }
   return result;

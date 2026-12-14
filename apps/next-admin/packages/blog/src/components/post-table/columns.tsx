@@ -159,7 +159,13 @@ export function createColumns(
     },
     {
       id: 'actions',
-      cell: ({ row }) => <CellAction data={row.original} gqlOpts={gqlOpts} onChanged={onChanged} />
+      cell: ({ row }) => (
+        <CellAction
+          data={row.original}
+          gqlOpts={gqlOpts}
+          onChanged={onChanged}
+        />
+      )
     }
   ];
 }

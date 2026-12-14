@@ -148,14 +148,19 @@ async function resolveFetch(page: Page, index: number) {
     ];
     if (!pending) throw new Error(`Pending fetch ${fetchIndex} unavailable`);
     pending.resolve(
-      new Response(JSON.stringify({ result: {
-        revision_id: `rev-${fetchIndex + 2}`,
-        project_hash: `hash-${fetchIndex + 2}`,
-        dirty: false
-      } }), {
-        status: 200,
-        headers: { 'content-type': 'application/json' }
-      })
+      new Response(
+        JSON.stringify({
+          result: {
+            revision_id: `rev-${fetchIndex + 2}`,
+            project_hash: `hash-${fetchIndex + 2}`,
+            dirty: false
+          }
+        }),
+        {
+          status: 200,
+          headers: { 'content-type': 'application/json' }
+        }
+      )
     );
   }, index);
 }
@@ -194,9 +199,13 @@ test('pending limit rejects newest work and releases settled slots', async ({
 
   await resolveFetch(page, 0);
   await awaitSave(page, 0);
-  await expect.poll(() => page.evaluate(
-    () => (globalThis as PendingScope).__flyPendingFetches?.length ?? 0
-  )).toBe(2);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => (globalThis as PendingScope).__flyPendingFetches?.length ?? 0
+      )
+    )
+    .toBe(2);
   await resolveFetch(page, 1);
   await awaitSave(page, 1);
   await emitSave(page, 4);
@@ -254,7 +263,10 @@ test('unmount settles queued work and reports only the active cancellation', asy
       current: false
     })
   ]);
-  expect(await page.evaluate(() =>
-    (globalThis as PendingScope).__flyPendingFetches?.[0]?.signal.aborted
-  )).toBe(true);
+  expect(
+    await page.evaluate(
+      () =>
+        (globalThis as PendingScope).__flyPendingFetches?.[0]?.signal.aborted
+    )
+  ).toBe(true);
 });

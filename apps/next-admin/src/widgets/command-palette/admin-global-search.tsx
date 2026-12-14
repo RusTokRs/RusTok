@@ -152,8 +152,12 @@ export default function AdminGlobalSearchActions() {
     query: string;
     data: AdminGlobalSearchResponse['adminGlobalSearch'];
   } | null>(null);
-  const searchResult = response && response.scopeKey === scope?.key &&
-    response.query === deferredSearch ? response.data : null;
+  const searchResult =
+    response &&
+    response.scopeKey === scope?.key &&
+    response.query === deferredSearch
+      ? response.data
+      : null;
 
   const fetchSearchResults = useEffectEvent(async (query: string) => {
     if (!scope) {
@@ -208,7 +212,8 @@ export default function AdminGlobalSearchActions() {
             input: {
               queryLogId,
               documentId: item.id,
-              position: items.findIndex((candidate) => candidate.id === item.id) + 1,
+              position:
+                items.findIndex((candidate) => candidate.id === item.id) + 1,
               href
             }
           },
@@ -236,7 +241,11 @@ export default function AdminGlobalSearchActions() {
           return;
         }
 
-        setResponse({ scopeKey: scope.key, query: deferredSearch, data: data.adminGlobalSearch });
+        setResponse({
+          scopeKey: scope.key,
+          query: deferredSearch,
+          data: data.adminGlobalSearch
+        });
       } catch {
         if (active) setResponse(null);
       }

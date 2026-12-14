@@ -2,7 +2,7 @@ use leptos::ev::SubmitEvent;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos_ui_routing::{RouteQueryWriter, use_route_query_value, use_route_query_writer};
-use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
+use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
 use rustok_grid::{ColumnFilters, GridPagination, RowSelection};
 use rustok_grid_leptos::prelude::*;
 use rustok_seo_panel::SeoEntityPanel;
@@ -25,10 +25,11 @@ use crate::core::{
     build_product_attribute_form_copy, build_product_attribute_values_section_copy,
     build_product_detached_attribute_value_view_models, build_product_image_view_models,
     build_product_media_panel_copy, build_product_variants_panel_copy, build_save_command,
+    exact_product_image_alt_text,
     build_selected_product_summary_view_model, build_status_command,
     build_status_result_view_model, build_variant_row_update_draft_with_price_clear,
     build_variant_row_view_models, empty_product_admin_editor_form_state,
-    parse_product_admin_quantity_input, pricing_preview_request_from_product,
+    parse_product_admin_quantity_input, parse_product_media_asset_id, pricing_preview_request_from_product,
     pricing_preview_state_from_result, product_admin_clear_product_query_intent,
     product_admin_list_actions_disabled, product_admin_open_product_query_intent,
     product_admin_products_load_view_from_result, product_admin_saved_product_query_intent,
@@ -39,8 +40,7 @@ use crate::model::{
     BindCategoryAttributeDraft, BindSchemaAttributeDraft, CatalogCategorySummary,
     CategoryAttributeGroupDraft, ProductAdminBootstrap, ProductAttributeSchemaGroupDraft,
     ProductAttributeSchemaSummary, ProductAttributeSummary, ProductDetail, ProductEffectiveForm,
-    ProductEffectiveFormAttribute, ProductImageDraft, ProductPricingDetail,
-    SetCategorySchemaModeDraft, UpdateProductImageDraft,
+    ProductEffectiveFormAttribute, ProductPricingDetail, SetCategorySchemaModeDraft,
 };
 use crate::transport;
 
@@ -505,6 +505,8 @@ fn ProductCatalogReference() -> impl IntoView {
                     set_inventory_quantity,
                     set_publish_now,
                 );
+            } else {
+                set_busy.set(false);
             }
         }
     };
@@ -1215,16 +1217,23 @@ fn ProductCatalogReference() -> impl IntoView {
                     </section>
 
                     <Show when=move || selected.get().is_some()>
-                        <ProductMediaPanel
-                            locale=ui_locale.clone()
-                            product=selected.get()
-                            token=token
-                            tenant=tenant
-                            bootstrap=panel_bootstrap
-                            busy=busy
-                            set_busy=set_busy
-                            set_error=set_error
-                            on_media_mutated=on_media_mutated
+                        <For
+                            each=move || selected.get().map(|product| product.id).into_iter().collect::<Vec<_>>()
+                            key=|id| id.clone()
+                            children={
+                                let locale = ui_locale.clone().or_else(|| Some(rustok_api::PLATFORM_FALLBACK_LOCALE.to_owned()));
+                                move |product_id| view! {
+                                    <ProductMediaPanel
+                                        locale=locale.clone()
+                                        product_id=product_id
+                                        product=Signal::derive(move || selected.get())
+                                        token=token tenant=tenant bootstrap=panel_bootstrap
+                                        busy=busy set_busy=set_busy set_error=set_error
+                                        before_begin=Callback::new(move |_| true)
+                                        on_media_mutated=on_media_mutated
+                                    />
+                                }
+                            }
                         />
                         {
                             let product_id = selected.get().map(|p| p.id).unwrap_or_default();
@@ -2127,16 +2136,21 @@ pub(super) fn ProductVariantsPanel(
 }
 
 #[component]
-fn ProductMediaPanel(
+pub(super) fn ProductMediaPanel(
     locale: Option<String>,
-    product: Option<ProductDetail>,
+    product_id: String,
+    product: Signal<Option<ProductDetail>>,
     token: Signal<Option<String>>,
     tenant: Signal<Option<String>>,
     bootstrap: Signal<Option<ProductAdminBootstrap>>,
     busy: ReadSignal<bool>,
     set_busy: WriteSignal<bool>,
     set_error: WriteSignal<Option<String>>,
+    before_begin: Callback<(), bool>,
     on_media_mutated: Callback<String>,
+    #[prop(optional)] record: Option<RwSignal<Option<crate::core::media_write::MediaWriteRecord>>>,
+    #[prop(optional)] recovery_error: Option<RwSignal<bool>>,
+    #[prop(optional)] blocked: Option<Signal<bool>>,
 ) -> impl IntoView {
     let copy = build_product_media_panel_copy(locale.as_deref());
     let (show_add, set_show_add) = signal(false);
@@ -2144,78 +2158,204 @@ fn ProductMediaPanel(
     let (alt_text, set_alt_text) = signal(String::new());
     // Holds the raw text so a typo stays visible and is refused at submit
     // instead of being silently coerced to a wrong position.
-    let (position, set_position) = signal("0".to_string());
+    let (position, set_position) = signal(String::new());
     let (editing_image_id, set_editing_image_id) = signal(Option::<String>::None);
     let (edit_alt_text, set_edit_alt_text) = signal(String::new());
 
-    let Some(product) = product else {
-        return view! { <div /> }.into_any();
+    use crate::core::media_write::{MediaRequest, MediaWritePhase, MediaWriteRecord};
+    use crate::core::write_journal::ProductWriteScope;
+    use crate::transport::{media_write, write_journal};
+
+    let journal = record.unwrap_or_else(|| RwSignal::new(None::<MediaWriteRecord>));
+    let storage_error = recovery_error.unwrap_or_else(|| RwSignal::new(false));
+    let blocked = blocked.unwrap_or_else(|| Signal::derive(|| false));
+    let auth = use_auth();
+    let auth_scope = Signal::derive(move || auth.client_scope());
+    let target = StoredValue::new(product_id.clone());
+    let scope_product = product_id;
+    let scope_locale = locale.clone();
+    let media_scope = Signal::derive(move || {
+        if !auth_scope.get().is_ready() || token.get().is_none() {
+            return None;
+        }
+        let bootstrap = bootstrap.get()?;
+        Some(ProductWriteScope {
+            tenant_id: bootstrap.current_tenant.id,
+            actor_id: bootstrap.me.id,
+            product_id: scope_product.clone(),
+            locale: scope_locale.clone()?,
+        })
+    });
+    Effect::new(move |_| {
+        let Some(scope) = media_scope.get() else {
+            // Keep the predecessor: a missing scope cannot admit a new intent.
+            // A selected Media UUID is an unsubmitted draft, not an owner receipt.
+            // Never carry it across an unavailable or changed authenticated scope.
+            set_show_add.set(false);
+            set_media_id.set(String::new());
+            set_alt_text.set(String::new());
+            set_position.set(String::new());
+            set_editing_image_id.set(None);
+            set_edit_alt_text.set(String::new());
+            return;
+        };
+        match write_journal::load::<MediaWritePhase>(&scope) {
+            Ok(live) if journal.get_untracked().as_ref().is_none_or(|saved| saved.can_restore(&live)) => {
+                journal.set(Some(live));
+                storage_error.set(false);
+            }
+            _ => storage_error.set(true),
+        }
+    });
+
+    let new_media_blocked = move || {
+        storage_error.get()
+            || blocked.get()
+            || product.get().is_none_or(|product| product.id != target.get_value())
+            || media_scope.get().is_none_or(|scope| {
+                journal.get().is_none_or(|saved| {
+                    !saved.scope.same_identity(&scope) || saved.state.is_pending()
+                })
+            })
     };
+    let picker_disabled = Signal::derive(move || busy.get() || new_media_blocked());
+    let recovery_copy = StoredValue::new(crate::i18n::t(
+        locale.as_deref(), "product-media-recoveryUnavailable", "Media recovery is unavailable. Reload the page without clearing browser storage.",
+    ));
+    let invalid_copy = StoredValue::new(crate::i18n::t(
+        locale.as_deref(), "product-media-invalidRequest", "Invalid image request: check the UUID, position, and alt text (up to 255 characters, no NUL).",
+    ));
 
-    let product_id = product.id.clone();
-    let image_models = build_product_image_view_models(&product);
-    let current_image_ids: Vec<String> = product.images.iter().map(|img| img.id.clone()).collect();
+    let submit_media = Callback::new(move |request: Option<MediaRequest>| {
+        if busy.get_untracked() || storage_error.get_untracked() {
+            return;
+        }
+        let stamp = auth_scope.get_untracked();
+        if !stamp.is_ready() { return; }
+        let Some(scope) = media_scope.get_untracked() else { return; };
+        let Some(saved) = journal.get_untracked() else { return; };
+        if !saved.scope.same_identity(&scope) { return; }
 
-    let on_add_submit = {
-        let product_id_val = product_id.clone();
-        let on_mutated = on_media_mutated;
-        let locale_for_add = locale.clone();
-        move |ev: SubmitEvent| {
-            ev.prevent_default();
-            let Some(bootstrap) = bootstrap.get_untracked() else {
-                return;
-            };
-            let token_val = token.get_untracked();
-            let tenant_val = tenant.get_untracked();
-            let product_id_val = product_id_val.clone();
-
-            let media_id_val = media_id.get_untracked().trim().to_string();
-            if media_id_val.is_empty() {
-                set_error.set(Some("Media ID is required.".to_string()));
+        let pending = match request {
+            Some(request) => {
+                if saved.state.is_pending() || picker_disabled.get_untracked() || !before_begin.run(()) {
+                    return;
+                }
+                if !request.valid() {
+                    set_error.set(Some(invalid_copy.get_value()));
+                    return;
+                }
+                match media_write::prepare(&saved, request, scope.locale) {
+                    Ok(pending) => pending,
+                    Err(_) => {
+                        storage_error.set(true);
+                        set_error.set(Some(recovery_copy.get_value()));
+                        return;
+                    }
+                }
+            }
+            // Retry is independent of the projection and other journals' readiness.
+            None if saved.state.is_pending() => saved,
+            None => return,
+        };
+        journal.set(Some(pending.clone()));
+        let tok = token.get_untracked();
+        let ten = tenant.get_untracked();
+        set_busy.set(true);
+        set_error.set(None);
+        spawn_local(async move {
+            let outcome = media_write::send(tok.clone(), ten.clone(), &pending).await;
+            if journal.try_get_untracked().is_none() {
                 return;
             }
+            if journal.get_untracked().as_ref() != Some(&pending)
+                || auth_scope.try_get_untracked() != Some(stamp)
+                || token.try_get_untracked() != Some(tok)
+                || tenant.try_get_untracked() != Some(ten)
+                || media_scope.get_untracked().is_none_or(|scope| !pending.scope.same_identity(&scope))
+            {
+                set_busy.set(false);
+                return;
+            }
+            match outcome {
+                Ok(media_write::MediaWriteOutcome::Confirmed(settled)) => {
+                    if write_journal::store(&pending, &settled).is_err() {
+                        storage_error.set(true);
+                        set_error.set(Some(recovery_copy.get_value()));
+                        set_busy.set(false);
+                        return;
+                    }
+                    journal.set(Some(settled));
+                    set_media_id.set(String::new());
+                    set_alt_text.set(String::new());
+                    set_position.set(String::new());
+                    set_show_add.set(false);
+                    set_editing_image_id.set(None);
+                    on_media_mutated.run(pending.scope.product_id);
+                }
+                Ok(media_write::MediaWriteOutcome::Rejected(settled, message)) => {
+                    if write_journal::store(&pending, &settled).is_err() {
+                        storage_error.set(true);
+                        set_error.set(Some(recovery_copy.get_value()));
+                        set_busy.set(false);
+                        return;
+                    }
+                    journal.set(Some(settled));
+                    set_error.set(Some(message));
+                    set_busy.set(false);
+                }
+                Ok(media_write::MediaWriteOutcome::Unknown(message)) => {
+                    if write_journal::verify(&pending).is_err() {
+                        storage_error.set(true);
+                        set_error.set(Some(recovery_copy.get_value()));
+                    } else {
+                        set_error.set(Some(message));
+                    }
+                    set_busy.set(false);
+                }
+                Err(_) => {
+                    storage_error.set(true);
+                    set_error.set(Some(recovery_copy.get_value()));
+                    set_busy.set(false);
+                }
+            }
+        });
+    });
 
-            let position_val = match parse_product_admin_quantity_input(&position.get_untracked()) {
+    let on_add_submit = move |ev: SubmitEvent| {
+        ev.prevent_default();
+        let media_id_val = match parse_product_media_asset_id(&media_id.get_untracked()) {
+            Ok(id) => id,
+            Err(message) => {
+                set_error.set(Some(message));
+                return;
+            }
+        };
+        let position_text = position.get_untracked();
+        let position_val = if position_text.trim().is_empty() {
+            None
+        } else {
+            match parse_product_admin_quantity_input(&position_text) {
                 Ok(value) => Some(value),
                 Err(message) => {
                     set_error.set(Some(message));
                     return;
                 }
-            };
-
-            let draft = ProductImageDraft {
-                media_id: media_id_val,
-                position: position_val,
-                alt_text: text_or_none(alt_text.get_untracked()),
-                locale: locale_for_add.clone(),
-            };
-
-            set_busy.set(true);
-            set_error.set(None);
-            spawn_local(async move {
-                match transport::add_product_image(
-                    token_val,
-                    tenant_val,
-                    bootstrap.current_tenant.id,
-                    bootstrap.me.id,
-                    product_id_val.clone(),
-                    draft,
-                )
-                .await
-                {
-                    Ok(_) => {
-                        set_media_id.set(String::new());
-                        set_alt_text.set(String::new());
-                        set_position.set("0".to_string());
-                        set_show_add.set(false);
-                        on_mutated.run(product_id_val);
-                    }
-                    Err(err) => set_error.set(Some(err.to_string())),
-                }
-                set_busy.set(false);
-            });
-        }
+            }
+        };
+        submit_media.run(Some(MediaRequest::Add {
+            media_id: media_id_val,
+            position: position_val,
+            alt_text: text_or_none(alt_text.get_untracked()),
+        }));
     };
+
+    let gallery_locale = StoredValue::new(locale.clone());
+    let empty_copy = StoredValue::new(copy.empty.clone());
+    let unavailable_copy = StoredValue::new(crate::i18n::t(locale.as_deref(),
+        "product-media-projectionUnavailable", "Product images are unavailable. Saved Media operations can still be retried."));
+    let pending_copy = StoredValue::new(crate::i18n::t(locale.as_deref(), "product-media-pending", "An image operation is unresolved. Retry the saved request before making another image change."));
+    let retry_copy = StoredValue::new(crate::i18n::t(locale.as_deref(), "product-media-retry", "Retry saved image operation"));
 
     view! {
         <section class="rounded-3xl border border-border bg-card p-6 shadow-sm">
@@ -2227,15 +2367,44 @@ fn ProductMediaPanel(
                 <button
                     type="button"
                     class="inline-flex rounded-lg border border-border px-3 py-2 text-sm font-medium text-foreground transition hover:bg-accent disabled:opacity-50"
-                    disabled=move || busy.get()
+                    disabled=move || busy.get() || new_media_blocked()
                     on:click=move |_| set_show_add.update(|v| *v = !*v)
                 >
                     {copy.add}
                 </button>
             </div>
 
+            <Show when=move || storage_error.get() || media_scope.get().is_none()>
+                <p role="alert" class="mt-3 text-sm text-rose-600">{move || recovery_copy.get_value()}</p>
+            </Show>
+            <Show when=move || journal.get().is_some_and(|saved| saved.state.is_pending())>
+                <div class="mt-3 space-y-2" role="status">
+                    <p class="text-sm text-muted-foreground">{move || pending_copy.get_value()}</p>
+                    <button type="button"
+                        class="rounded-lg border border-border px-3 py-2 text-sm disabled:opacity-50"
+                        disabled=move || busy.get() || storage_error.get()
+                            || media_scope.get().is_none_or(|scope| journal.get().is_none_or(|saved| !saved.scope.same_identity(&scope)))
+                        on:click=move |_| submit_media.run(None)
+                    >{move || retry_copy.get_value()}</button>
+                </div>
+            </Show>
             <Show when=move || show_add.get()>
-                <form class="mt-4 rounded-2xl border border-border/70 bg-background/50 p-4 space-y-3" on:submit={
+                <div class="mt-4 rounded-2xl border border-border/70 bg-background/50 p-4 space-y-3">
+                    // Keep the library outside the submit form: selecting or searching
+                    // Media only changes the UUID draft, never sends a Product command.
+                    <rustok_media_admin::MediaImagePicker
+                        disabled=picker_disabled
+                        on_pick=Callback::new(move |id: String| {
+                            if picker_disabled.get_untracked() || !before_begin.run(()) {
+                                return;
+                            }
+                            match parse_product_media_asset_id(&id) {
+                                Ok(id) => set_media_id.set(id),
+                                Err(message) => set_error.set(Some(message)),
+                            }
+                        })
+                    />
+                <form class="space-y-3" on:submit={
                     let on_submit = on_add_submit.clone();
                     move |ev| on_submit(ev)
                 }>
@@ -2243,19 +2412,22 @@ fn ProductMediaPanel(
                         <input
                             class="rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground outline-none transition focus:border-primary font-mono text-xs"
                             placeholder="Media UUID"
+                            disabled=picker_disabled
                             prop:value=move || media_id.get()
                             on:input=move |ev| set_media_id.set(event_target_value(&ev))
                         />
                         <input
                             class="rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground outline-none transition focus:border-primary"
                             placeholder="Alt text"
+                            disabled=picker_disabled
                             prop:value=move || alt_text.get()
                             on:input=move |ev| set_alt_text.set(event_target_value(&ev))
                         />
                         <input
                             type="number"
-                            class=move || if parse_product_admin_quantity_input(&position.get()).is_ok() { "rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground outline-none transition focus:border-primary" } else { "rounded-xl border border-rose-400 bg-background px-3 py-2 text-sm text-foreground outline-none transition focus:border-rose-400" }
-                            placeholder="Position"
+                            class=move || if (position.get().trim().is_empty() || parse_product_admin_quantity_input(&position.get()).is_ok()) { "rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground outline-none transition focus:border-primary" } else { "rounded-xl border border-rose-400 bg-background px-3 py-2 text-sm text-foreground outline-none transition focus:border-rose-400" }
+                            placeholder="Position (empty = append)"
+                            disabled=picker_disabled
                             prop:value=move || position.get()
                             on:input=move |ev| set_position.set(event_target_value(&ev))
                         />
@@ -2271,35 +2443,33 @@ fn ProductMediaPanel(
                         <button
                             type="submit"
                             class="rounded-lg bg-primary px-4 py-1.5 text-xs font-medium text-primary-foreground transition hover:bg-primary/90 disabled:opacity-50"
-                            disabled=move || busy.get() || parse_product_admin_quantity_input(&position.get()).is_err()
+                            disabled=move || busy.get() || new_media_blocked() || (!position.get().trim().is_empty() && parse_product_admin_quantity_input(&position.get()).is_err())
                         >
                             "Add image"
                         </button>
                     </div>
                 </form>
+                </div>
             </Show>
 
             <div class="mt-4">
-                {if image_models.is_empty() {
+                {move || {
+                    let Some(product) = product.get().filter(|product| product.id == target.get_value()) else {
+                        return view! { <p role="status" class="text-sm text-muted-foreground">{unavailable_copy.get_value()}</p> }.into_any();
+                    };
+                    let image_models = build_product_image_view_models(&product);
+                    let current_image_ids: Vec<String> = image_models.iter().map(|image| image.id.clone()).collect();
+                    let locale = gallery_locale.get_value();
+                    if image_models.is_empty() {
                     view! {
-                        <p class="text-sm text-muted-foreground py-4 text-center">{copy.empty}</p>
+                        <p class="text-sm text-muted-foreground py-4 text-center">{empty_copy.get_value()}</p>
                     }.into_any()
                 } else {
                     view! {
                         <div class="grid gap-3 sm:grid-cols-2 md:grid-cols-3">
                             {image_models.into_iter().enumerate().map(|(idx, item)| {
                                 let image_id = item.id.clone();
-                                let img_pos = item.position;
-                                let product_id_for_del = product_id.clone();
-                                let product_id_for_update = product_id.clone();
-                                let product_id_for_reorder = product_id.clone();
                                 let current_ids = current_image_ids.clone();
-                                let on_mutated_del = on_media_mutated;
-                                let on_mutated_update = on_media_mutated;
-                                let on_mutated_reorder = on_media_mutated;
-                                let locale_for_update = locale.clone();
-
-                                let i_id = image_id.clone();
                                 let is_editing_this = {
                                     let id = image_id.clone();
                                     move || editing_image_id.get().as_deref() == Some(&id)
@@ -2307,8 +2477,9 @@ fn ProductMediaPanel(
 
                                 let on_start_edit = {
                                     let id = image_id.clone();
-                                    let alt = item.alt_text.clone();
+                                    let alt = exact_product_image_alt_text(&product, &id, locale.as_deref());
                                     move |_| {
+                                        if picker_disabled.get_untracked() { return; }
                                         set_edit_alt_text.set(alt.clone());
                                         set_editing_image_id.set(Some(id.clone()));
                                     }
@@ -2316,136 +2487,29 @@ fn ProductMediaPanel(
 
                                 let on_save_edit = {
                                     let id = image_id.clone();
-                                    let p_id = product_id_for_update.clone();
-                                    move |_| {
-                                        let Some(bootstrap) = bootstrap.get_untracked() else {
-                                            return;
-                                        };
-                                        let token_val = token.get_untracked();
-                                        let tenant_val = tenant.get_untracked();
-                                        let target_img_id = id.clone();
-                                        let prod_id = p_id.clone();
-
-                                        let draft = UpdateProductImageDraft {
-                                            position: Some(img_pos),
-                                            alt_text: text_or_none(edit_alt_text.get_untracked()),
-                                            locale: locale_for_update.clone(),
-                                        };
-
-                                        set_busy.set(true);
-                                        set_error.set(None);
-                                        spawn_local(async move {
-                                            match transport::update_product_image(
-                                                token_val,
-                                                tenant_val,
-                                                bootstrap.current_tenant.id,
-                                                bootstrap.me.id,
-                                                prod_id.clone(),
-                                                target_img_id,
-                                                draft,
-                                            ).await {
-                                                Ok(_) => {
-                                                    set_editing_image_id.set(None);
-                                                    on_mutated_update.run(prod_id);
-                                                }
-                                                Err(err) => set_error.set(Some(err.to_string())),
-                                            }
-                                            set_busy.set(false);
-                                        });
-                                    }
+                                    move |_| submit_media.run(Some(MediaRequest::UpdateAlt {
+                                        image_id: id.clone(),
+                                        alt_text: edit_alt_text.get_untracked().trim().to_string(),
+                                    }))
                                 };
-
-                                let on_remove = move |_| {
-                                    let Some(bootstrap) = bootstrap.get_untracked() else {
-                                        return;
-                                    };
-                                    let token_val = token.get_untracked();
-                                    let tenant_val = tenant.get_untracked();
-                                    let img_id = i_id.clone();
-                                    let prod_id = product_id_for_del.clone();
-
-                                    set_busy.set(true);
-                                    set_error.set(None);
-                                    spawn_local(async move {
-                                        match transport::delete_product_image(
-                                            token_val,
-                                            tenant_val,
-                                            bootstrap.current_tenant.id,
-                                            bootstrap.me.id,
-                                            prod_id.clone(),
-                                            img_id,
-                                        ).await {
-                                            Ok(_) => on_mutated_del.run(prod_id),
-                                            Err(err) => set_error.set(Some(err.to_string())),
-                                        }
-                                        set_busy.set(false);
-                                    });
+                                let on_remove = {
+                                    let id = image_id.clone();
+                                    move |_| submit_media.run(Some(MediaRequest::Delete { image_id: id.clone() }))
                                 };
-
                                 let on_move_up = {
                                     let current_ids = current_ids.clone();
-                                    let prod_id = product_id_for_reorder.clone();
                                     move |_| {
                                         if idx == 0 { return; }
-                                        let Some(bootstrap) = bootstrap.get_untracked() else {
-                                            return;
-                                        };
-                                        let token_val = token.get_untracked();
-                                        let tenant_val = tenant.get_untracked();
                                         let mut new_ids = current_ids.clone();
                                         new_ids.swap(idx, idx - 1);
-                                        let p_id = prod_id.clone();
-
-                                        set_busy.set(true);
-                                        set_error.set(None);
-                                        spawn_local(async move {
-                                            match transport::reorder_product_images(
-                                                token_val,
-                                                tenant_val,
-                                                bootstrap.current_tenant.id,
-                                                bootstrap.me.id,
-                                                p_id.clone(),
-                                                new_ids,
-                                            ).await {
-                                                Ok(_) => on_mutated_reorder.run(p_id),
-                                                Err(err) => set_error.set(Some(err.to_string())),
-                                            }
-                                            set_busy.set(false);
-                                        });
+                                        submit_media.run(Some(MediaRequest::Reorder { image_ids: new_ids }));
                                     }
                                 };
-
-                                let on_move_down = {
-                                    let current_ids = current_ids.clone();
-                                    let prod_id = product_id_for_reorder.clone();
-                                    move |_| {
-                                        if idx + 1 >= current_ids.len() { return; }
-                                        let Some(bootstrap) = bootstrap.get_untracked() else {
-                                            return;
-                                        };
-                                        let token_val = token.get_untracked();
-                                        let tenant_val = tenant.get_untracked();
-                                        let mut new_ids = current_ids.clone();
-                                        new_ids.swap(idx, idx + 1);
-                                        let p_id = prod_id.clone();
-
-                                        set_busy.set(true);
-                                        set_error.set(None);
-                                        spawn_local(async move {
-                                            match transport::reorder_product_images(
-                                                token_val,
-                                                tenant_val,
-                                                bootstrap.current_tenant.id,
-                                                bootstrap.me.id,
-                                                p_id.clone(),
-                                                new_ids,
-                                            ).await {
-                                                Ok(_) => on_mutated_reorder.run(p_id),
-                                                Err(err) => set_error.set(Some(err.to_string())),
-                                            }
-                                            set_busy.set(false);
-                                        });
-                                    }
+                                let on_move_down = move |_| {
+                                    if idx + 1 >= current_ids.len() { return; }
+                                    let mut new_ids = current_ids.clone();
+                                    new_ids.swap(idx, idx + 1);
+                                    submit_media.run(Some(MediaRequest::Reorder { image_ids: new_ids }));
                                 };
 
                                 view! {
@@ -2466,12 +2530,14 @@ fn ProductMediaPanel(
                                                     <div class="flex items-center gap-1 mt-1">
                                                         <input
                                                             class="rounded border border-border bg-background px-2 py-0.5 text-xs outline-none focus:border-primary w-full"
+                                                            disabled=picker_disabled
                                                             prop:value=move || edit_alt_text.get()
                                                             on:input=move |ev| set_edit_alt_text.set(event_target_value(&ev))
                                                         />
                                                         <button
                                                             type="button"
                                                             class="rounded bg-primary px-2 py-0.5 text-xs text-primary-foreground font-medium hover:bg-primary/90"
+                                                            disabled=move || busy.get() || new_media_blocked()
                                                             on:click=on_save_edit.clone()
                                                         >
                                                             "Save"
@@ -2498,7 +2564,7 @@ fn ProductMediaPanel(
                                                 <button
                                                     type="button"
                                                     class="rounded p-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-30"
-                                                    disabled=move || item.is_first || busy.get()
+                                                    disabled=move || item.is_first || busy.get() || new_media_blocked()
                                                     title="Move up"
                                                     on:click=on_move_up
                                                 >
@@ -2507,7 +2573,7 @@ fn ProductMediaPanel(
                                                 <button
                                                     type="button"
                                                     class="rounded p-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-30"
-                                                    disabled=move || item.is_last || busy.get()
+                                                    disabled=move || item.is_last || busy.get() || new_media_blocked()
                                                     title="Move down"
                                                     on:click=on_move_down
                                                 >
@@ -2517,7 +2583,7 @@ fn ProductMediaPanel(
                                             <button
                                                 type="button"
                                                 class="rounded px-2 py-0.5 text-xs text-rose-600 hover:bg-rose-50 border border-rose-200 transition disabled:opacity-50"
-                                                disabled=move || busy.get()
+                                                disabled=move || busy.get() || new_media_blocked()
                                                 on:click=on_remove
                                             >
                                                 "Remove"
@@ -2528,6 +2594,7 @@ fn ProductMediaPanel(
                             }).collect_view()}
                         </div>
                     }.into_any()
+                    }
                 }}
             </div>
         </section>

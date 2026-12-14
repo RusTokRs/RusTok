@@ -9,8 +9,7 @@ function utf8Length(value) {
   return Array.from(value).reduce((total, character) => {
     const point = character.codePointAt(0) ?? 0;
     return (
-      total +
-      (point <= 0x7f ? 1 : point <= 0x7ff ? 2 : point <= 0xffff ? 3 : 4)
+      total + (point <= 0x7f ? 1 : point <= 0x7ff ? 2 : point <= 0xffff ? 3 : 4)
     );
   }, 0);
 }

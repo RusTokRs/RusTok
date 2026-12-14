@@ -224,7 +224,9 @@ test('unmount clears timer and emits only adapter-stop abort', async ({
   await mountTimeoutContract(page, 80);
   await emitSave(page);
   await expect
-    .poll(() => page.evaluate(() => (globalThis as TimeoutScope).__flyFetchCalls ?? 0))
+    .poll(() =>
+      page.evaluate(() => (globalThis as TimeoutScope).__flyFetchCalls ?? 0)
+    )
     .toBe(1);
   await page.evaluate(() => {
     (globalThis as TimeoutScope).FlyBrowser?.unmountAll?.();
@@ -255,13 +257,18 @@ test('unmount clears timer and emits only adapter-stop abort', async ({
   await expect(page.locator('[data-fly-browser-status]')).toHaveCount(0);
 });
 
-
-test('a timeout listener can unmount without a late error repaint', async ({ page }) => {
+test('a timeout listener can unmount without a late error repaint', async ({
+  page
+}) => {
   await mountTimeoutContract(page, 80);
   await page.evaluate(() => {
-    document.querySelector('#fly-root')?.addEventListener('fly:browser-intent-timeout', () => {
-      (globalThis as TimeoutScope).FlyBrowser?.unmountAll?.();
-    }, { once: true });
+    document.querySelector('#fly-root')?.addEventListener(
+      'fly:browser-intent-timeout',
+      () => {
+        (globalThis as TimeoutScope).FlyBrowser?.unmountAll?.();
+      },
+      { once: true }
+    );
   });
   await emitSave(page);
   await awaitSave(page, 0);

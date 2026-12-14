@@ -40,7 +40,11 @@ export interface ForumCategoryOption {
 interface ForumCategoriesResponse {
   forumCategories: {
     items: ForumCategoryOption[];
-    pageInfo: { totalCount: number; hasNextPage: boolean; endCursor: string | null };
+    pageInfo: {
+      totalCount: number;
+      hasNextPage: boolean;
+      endCursor: string | null;
+    };
   };
 }
 
@@ -60,11 +64,20 @@ export async function fetchForumHistoricalQuote(
   reference: ForumSavedQuoteReference,
   opts: GqlOpts
 ): Promise<ForumHistoricalQuote | null> {
-  const targetKind = reference.targetKind === 'topic' ? 'TOPIC'
-    : reference.targetKind === 'reply' ? 'REPLY' : null;
+  const targetKind =
+    reference.targetKind === 'topic'
+      ? 'TOPIC'
+      : reference.targetKind === 'reply'
+        ? 'REPLY'
+        : null;
   const revisionId = reference.revisionId;
-  if (!targetKind || !reference.locale || !/^[1-9][0-9]{0,18}$/.test(revisionId) ||
-      (revisionId.length === 19 && revisionId > '9223372036854775807')) return null;
+  if (
+    !targetKind ||
+    !reference.locale ||
+    !/^[1-9][0-9]{0,18}$/.test(revisionId) ||
+    (revisionId.length === 19 && revisionId > '9223372036854775807')
+  )
+    return null;
   const query = `
     query ForumAdminHistoricalQuote($tenantId: UUID, $targetKind: GqlForumQuoteTargetKind!, $targetId: UUID!, $revisionId: String!, $locale: String!) {
       forumQuoteContentOwner(tenantId: $tenantId, targetKind: $targetKind, targetId: $targetId, revisionId: $revisionId, locale: $locale) {
@@ -73,11 +86,27 @@ export async function fetchForumHistoricalQuote(
     }
   `;
   const data = await graphqlRequest<
-    { tenantId?: string | null; targetKind: string; targetId: string; revisionId: string; locale: string },
+    {
+      tenantId?: string | null;
+      targetKind: string;
+      targetId: string;
+      revisionId: string;
+      locale: string;
+    },
     { forumQuoteContentOwner: ForumHistoricalQuote | null }
-  >(query, { tenantId: opts.tenantId, targetKind, targetId: reference.targetId,
-    revisionId, locale: reference.locale }, undefined, opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
+  >(
+    query,
+    {
+      tenantId: opts.tenantId,
+      targetKind,
+      targetId: reference.targetId,
+      revisionId,
+      locale: reference.locale
+    },
+    undefined,
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
+  );
   return data.forumQuoteContentOwner;
 }
 
@@ -230,7 +259,10 @@ export async function listForumCategories(
     }
     totalCount = pageTotal;
 
-    const expectedLength = Math.min(pageSize, Math.max(0, pageTotal - items.length));
+    const expectedLength = Math.min(
+      pageSize,
+      Math.max(0, pageTotal - items.length)
+    );
     if (page.items.length !== expectedLength) {
       throw new Error('Forum category page is incomplete');
     }
@@ -312,7 +344,10 @@ export async function createForumTopic(
   const data = await graphqlRequest<
     { tenantId?: string | null; input: CreateForumTopicInput },
     { createForumTopic: ForumTopicDetail }
-  >(mutation, { tenantId: opts.tenantId, input }, undefined, opts.tenantSlug, { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
+  >(mutation, { tenantId: opts.tenantId, input }, undefined, opts.tenantSlug, {
+    tenantId: opts.tenantId,
+    expectedSessionId: opts.expectedSessionId
+  });
 
   return data.createForumTopic;
 }
@@ -958,7 +993,10 @@ export async function fetchAdminCategoryTree(
         maxDepth: number;
       };
     }
-  >(query, { locale }, undefined, opts.tenantSlug, { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
+  >(query, { locale }, undefined, opts.tenantSlug, {
+    tenantId: opts.tenantId,
+    expectedSessionId: opts.expectedSessionId
+  });
 
   const tree = data.forumCategoryTree;
   if (
@@ -1282,7 +1320,10 @@ export async function closeForumTopic(
   const data = await graphqlRequest<
     { tenantId?: string | null; id: string },
     { closeForumTopic: boolean }
-  >(mutation, { tenantId: opts.tenantId, id }, undefined, opts.tenantSlug, { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
+  >(mutation, { tenantId: opts.tenantId, id }, undefined, opts.tenantSlug, {
+    tenantId: opts.tenantId,
+    expectedSessionId: opts.expectedSessionId
+  });
 
   return data.closeForumTopic;
 }
@@ -1300,7 +1341,10 @@ export async function reopenForumTopic(
   const data = await graphqlRequest<
     { tenantId?: string | null; id: string },
     { reopenForumTopic: boolean }
-  >(mutation, { tenantId: opts.tenantId, id }, undefined, opts.tenantSlug, { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
+  >(mutation, { tenantId: opts.tenantId, id }, undefined, opts.tenantSlug, {
+    tenantId: opts.tenantId,
+    expectedSessionId: opts.expectedSessionId
+  });
 
   return data.reopenForumTopic;
 }
@@ -1318,7 +1362,10 @@ export async function deleteForumTopic(
   const data = await graphqlRequest<
     { tenantId?: string | null; id: string },
     { deleteForumTopic: boolean }
-  >(mutation, { tenantId: opts.tenantId, id }, undefined, opts.tenantSlug, { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
+  >(mutation, { tenantId: opts.tenantId, id }, undefined, opts.tenantSlug, {
+    tenantId: opts.tenantId,
+    expectedSessionId: opts.expectedSessionId
+  });
 
   return data.deleteForumTopic;
 }
@@ -1336,7 +1383,10 @@ export async function restoreForumTopic(
   const data = await graphqlRequest<
     { tenantId?: string | null; id: string },
     { restoreForumTopic: boolean }
-  >(mutation, { tenantId: opts.tenantId, id }, undefined, opts.tenantSlug, { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
+  >(mutation, { tenantId: opts.tenantId, id }, undefined, opts.tenantSlug, {
+    tenantId: opts.tenantId,
+    expectedSessionId: opts.expectedSessionId
+  });
 
   return data.restoreForumTopic;
 }
@@ -1354,7 +1404,10 @@ export async function deleteForumReply(
   const data = await graphqlRequest<
     { tenantId?: string | null; id: string },
     { deleteForumReply: boolean }
-  >(mutation, { tenantId: opts.tenantId, id }, undefined, opts.tenantSlug, { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
+  >(mutation, { tenantId: opts.tenantId, id }, undefined, opts.tenantSlug, {
+    tenantId: opts.tenantId,
+    expectedSessionId: opts.expectedSessionId
+  });
 
   return data.deleteForumReply;
 }
@@ -1372,7 +1425,10 @@ export async function restoreForumReply(
   const data = await graphqlRequest<
     { tenantId?: string | null; id: string },
     { restoreForumReply: boolean }
-  >(mutation, { tenantId: opts.tenantId, id }, undefined, opts.tenantSlug, { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
+  >(mutation, { tenantId: opts.tenantId, id }, undefined, opts.tenantSlug, {
+    tenantId: opts.tenantId,
+    expectedSessionId: opts.expectedSessionId
+  });
 
   return data.restoreForumReply;
 }

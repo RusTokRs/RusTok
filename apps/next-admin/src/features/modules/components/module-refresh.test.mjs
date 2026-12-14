@@ -8,7 +8,9 @@ test('only the current request in the same mounted scope may publish', async () 
   let sequence = 0;
   const published = [];
   let finishOld;
-  const old = new Promise((resolve) => { finishOld = resolve; });
+  const old = new Promise((resolve) => {
+    finishOld = resolve;
+  });
   const request = ++sequence;
   const pending = old.then((value) => {
     if (isModuleRefreshCurrent(scope, activeScope, request, sequence)) {
@@ -16,13 +18,19 @@ test('only the current request in the same mounted scope may publish', async () 
     }
   });
   const newer = ++sequence;
-  assert.equal(isModuleRefreshCurrent(scope, activeScope, newer, sequence), true);
+  assert.equal(
+    isModuleRefreshCurrent(scope, activeScope, newer, sequence),
+    true
+  );
   published.push('new');
   finishOld('old');
   await pending;
   assert.deepEqual(published, ['new']);
 
   activeScope = { tenantSlug: 'shop' };
-  assert.equal(isModuleRefreshCurrent(scope, activeScope, newer, sequence), false);
+  assert.equal(
+    isModuleRefreshCurrent(scope, activeScope, newer, sequence),
+    false
+  );
   assert.equal(isModuleRefreshCurrent(scope, null, newer, sequence), false);
 });

@@ -14,7 +14,13 @@ type StreamOptions<T> = {
 };
 
 export async function readAiSessionEvents<T>({
-  sessionId, expectedSessionId, tenantId, tenantSlug, locale, signal, onEvent
+  sessionId,
+  expectedSessionId,
+  tenantId,
+  tenantSlug,
+  locale,
+  signal,
+  onEvent
 }: StreamOptions<T>) {
   const headers = new Headers({
     'content-type': 'application/json',
@@ -43,13 +49,17 @@ export async function readAiSessionEvents<T>({
     while (!signal.aborted) {
       const { done, value } = await reader.read();
       if (done) {
-        if (buffer) throw new Error('AI event stream ended with an incomplete message.');
+        if (buffer)
+          throw new Error('AI event stream ended with an incomplete message.');
         return;
       }
       buffer += value;
       let boundary = buffer.indexOf('\n');
       while (boundary >= 0 && !signal.aborted) {
-        const payload = JSON.parse(buffer.slice(0, boundary)) as { event?: T; error?: string };
+        const payload = JSON.parse(buffer.slice(0, boundary)) as {
+          event?: T;
+          error?: string;
+        };
         buffer = buffer.slice(boundary + 1);
         if (payload.error) throw new Error(payload.error);
         if (payload.event) onEvent(payload.event);

@@ -182,8 +182,11 @@ export function PermissionMatrix({
       {/* Modules List / Cards */}
       <div className='max-h-[480px] space-y-3 overflow-y-auto pr-1'>
         {Array.from(filteredGroups.entries()).map(([resource, items]) => {
-          const moduleSelectedCount = items.filter((i) => selectedSet.has(i.id)).length;
-          const allSelected = moduleSelectedCount > 0 &&
+          const moduleSelectedCount = items.filter((i) =>
+            selectedSet.has(i.id)
+          ).length;
+          const allSelected =
+            moduleSelectedCount > 0 &&
             items.every((item) => isDormant(item) || selectedSet.has(item.id));
 
           return (

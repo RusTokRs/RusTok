@@ -201,7 +201,9 @@ function isPersistedRole(value: unknown): value is RoleInfo & { id: string } {
   }
   const grants = readPermissionKeys(value.permissions);
   const inactive = readPermissionKeys(value.inactivePermissions);
-  return !!grants && !!inactive && [...inactive].every((key) => grants.has(key));
+  return (
+    !!grants && !!inactive && [...inactive].every((key) => grants.has(key))
+  );
 }
 
 function isRoleCatalog(value: unknown): value is RoleInfo[] {
@@ -218,7 +220,9 @@ function isRoleCatalog(value: unknown): value is RoleInfo[] {
   });
 }
 
-function isPermissionCatalog(value: unknown): value is PlatformPermissionItem[] {
+function isPermissionCatalog(
+  value: unknown
+): value is PlatformPermissionItem[] {
   if (!Array.isArray(value)) return false;
   const ids = new Set<string>();
   return value.every((item: unknown) => {
@@ -229,7 +233,8 @@ function isPermissionCatalog(value: unknown): value is PlatformPermissionItem[] 
       !isNonBlank(item.action) ||
       (item.description != null && typeof item.description !== 'string') ||
       (item.moduleSlug != null && !isNonBlank(item.moduleSlug)) ||
-      (item.moduleStatus !== 'core' && item.moduleStatus !== 'enabled' &&
+      (item.moduleStatus !== 'core' &&
+        item.moduleStatus !== 'enabled' &&
         item.moduleStatus !== 'disabled') ||
       ids.has(item.id)
     ) {
@@ -240,7 +245,9 @@ function isPermissionCatalog(value: unknown): value is PlatformPermissionItem[] 
   });
 }
 
-export async function loadRbacOverview(opts: GqlOpts = {}): Promise<RbacOverview> {
+export async function loadRbacOverview(
+  opts: GqlOpts = {}
+): Promise<RbacOverview> {
   const data = await graphqlRequest<undefined, unknown>(
     RBAC_OVERVIEW_QUERY,
     undefined,
@@ -312,7 +319,10 @@ function isAssignableRoleList(value: unknown): value is AssignableRole[] {
   });
 }
 
-export async function listAssignableUserRoles(userId: string, opts: GqlOpts): Promise<AssignableRole[]> {
+export async function listAssignableUserRoles(
+  userId: string,
+  opts: GqlOpts
+): Promise<AssignableRole[]> {
   if (!isRoleId(userId)) throw new Error('User ID must be a non-nil UUID');
   const data = await graphqlRequest<{ userId: string }, unknown>(
     ASSIGNABLE_USER_ROLES_QUERY,
@@ -363,11 +373,13 @@ export async function createRole(
     description: input.description?.trim() || null,
     permissions: input.permissions ?? []
   };
-  const data = await graphqlRequest<
-    { input: CreateRoleInput },
-    unknown
-  >(CREATE_ROLE_MUTATION, { input: payload }, opts.token, opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
+  const data = await graphqlRequest<{ input: CreateRoleInput }, unknown>(
+    CREATE_ROLE_MUTATION,
+    { input: payload },
+    opts.token,
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
+  );
   const receipt = isRecord(data) ? data.createRole : undefined;
   if (
     !isRecord(receipt) ||
@@ -381,11 +393,14 @@ export async function createRole(
   return { success: true, role: receipt.role };
 }
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NIL_UUID = '00000000-0000-0000-0000-000000000000';
 
 function isRoleId(value: unknown): value is string {
-  return typeof value === 'string' && UUID_PATTERN.test(value) && value !== NIL_UUID;
+  return (
+    typeof value === 'string' && UUID_PATTERN.test(value) && value !== NIL_UUID
+  );
 }
 
 function requireRoleId(value: string): string {
@@ -405,7 +420,7 @@ export async function updateRole(
     throw new Error('Role slug is required');
   }
   const cleanName =
-    input.name !== undefined ? input.name?.trim() ?? '' : undefined;
+    input.name !== undefined ? (input.name?.trim() ?? '') : undefined;
   if (cleanName !== undefined && cleanName.length === 0) {
     throw new Error('Role name cannot be empty');
   }
@@ -416,7 +431,8 @@ export async function updateRole(
   if (permissions !== undefined && !grantSnapshot) {
     throw new Error('Reopen the role before changing its permissions');
   }
-  const editsMetadata = cleanName !== undefined || input.description !== undefined;
+  const editsMetadata =
+    cleanName !== undefined || input.description !== undefined;
   if (editsMetadata && !input.expectedMetadataSnapshot) {
     throw new Error('Reopen the role before changing its name or description');
   }
@@ -432,13 +448,17 @@ export async function updateRole(
         : undefined,
     permissions,
     ...(permissions !== undefined && { expectedGrantSnapshot: grantSnapshot }),
-    ...(editsMetadata && { expectedMetadataSnapshot: input.expectedMetadataSnapshot })
+    ...(editsMetadata && {
+      expectedMetadataSnapshot: input.expectedMetadataSnapshot
+    })
   };
-  const data = await graphqlRequest<
-    { input: UpdateRoleInput },
-    unknown
-  >(UPDATE_ROLE_MUTATION, { input: payload }, opts.token, opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
+  const data = await graphqlRequest<{ input: UpdateRoleInput }, unknown>(
+    UPDATE_ROLE_MUTATION,
+    { input: payload },
+    opts.token,
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
+  );
   const receipt = isRecord(data) ? data.updateRole : undefined;
   if (
     !isRecord(receipt) ||
@@ -477,7 +497,12 @@ export async function deleteRole(
   }
   const data = await graphqlRequest<DeleteRoleConfirmation, DeleteRoleResponse>(
     DELETE_ROLE_MUTATION,
-    { slug: cleanSlug, roleId: cleanId, expectedGrantSnapshot, expectedMetadataSnapshot },
+    {
+      slug: cleanSlug,
+      roleId: cleanId,
+      expectedGrantSnapshot,
+      expectedMetadataSnapshot
+    },
     opts.token,
     opts.tenantSlug,
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
@@ -489,7 +514,9 @@ export async function deleteRole(
     typeof receipt.roleId !== 'string' ||
     receipt.roleId.toLowerCase() !== cleanId
   ) {
-    throw new Error('Role deletion was not confirmed for the requested identity');
+    throw new Error(
+      'Role deletion was not confirmed for the requested identity'
+    );
   }
   return receipt;
 }
@@ -502,10 +529,7 @@ export async function assignUserRole(
   if (!cleanUserId) {
     throw new Error('User ID is required');
   }
-  if (
-    !UUID_PATTERN.test(cleanUserId) ||
-    cleanUserId === NIL_UUID
-  ) {
+  if (!UUID_PATTERN.test(cleanUserId) || cleanUserId === NIL_UUID) {
     throw new Error('User ID must be a valid UUID');
   }
   const cleanRoleSlug = input.roleSlug?.trim().toLowerCase();
@@ -513,7 +537,9 @@ export async function assignUserRole(
     throw new Error('Role slug is required');
   }
   if (!/^[a-z0-9_-]{2,64}$/.test(cleanRoleSlug)) {
-    throw new Error('Role slug must be 2–64 letters, digits, underscores or hyphens');
+    throw new Error(
+      'Role slug must be 2–64 letters, digits, underscores or hyphens'
+    );
   }
   const roleId = requireRoleId(input.roleId);
   const payload = {
@@ -524,8 +550,13 @@ export async function assignUserRole(
   const data = await graphqlRequest<
     { input: AssignUserRoleInput },
     AssignUserRoleResponse
-  >(ASSIGN_USER_ROLE_MUTATION, { input: payload }, opts.token, opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
+  >(
+    ASSIGN_USER_ROLE_MUTATION,
+    { input: payload },
+    opts.token,
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
+  );
   const result = data.assignUserRole;
   if (
     result?.success !== true ||

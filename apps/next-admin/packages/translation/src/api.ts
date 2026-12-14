@@ -1008,7 +1008,11 @@ async function request<V, T>(
     variables,
     undefined,
     context.tenantSlug,
-    { graphqlUrl: context.graphqlUrl, tenantId: context.tenantId, expectedSessionId: context.expectedSessionId }
+    {
+      graphqlUrl: context.graphqlUrl,
+      tenantId: context.tenantId,
+      expectedSessionId: context.expectedSessionId
+    }
   );
 }
 

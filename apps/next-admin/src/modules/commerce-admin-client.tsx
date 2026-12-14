@@ -10,7 +10,11 @@ import {
 import type { ComponentType } from 'react';
 import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
 
-function CommerceWorkspace({ Template }: { Template: ComponentType<{ opts: GqlOpts }> }) {
+function CommerceWorkspace({
+  Template
+}: {
+  Template: ComponentType<{ opts: GqlOpts }>;
+}) {
   const { scope, graphqlScope, loading } = useDashboardSessionScope();
   if (loading) return <p role='status'>Loading…</p>;
   if (!graphqlScope) return <p role='alert'>Sign in to continue.</p>;

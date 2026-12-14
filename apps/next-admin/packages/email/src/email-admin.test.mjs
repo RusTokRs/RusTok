@@ -78,11 +78,18 @@ test('email reads the active deployment document and propagates tenant/session s
     assert.equal(bearer, undefined);
     assert.equal(tenant, 'tenant-slug');
     assert.equal(options.expectedSessionId, 'session');
-    return { platformSettings: {
-      category: 'email', settings: JSON.stringify(deployment), schemaVersion: 0
-    }};
+    return {
+      platformSettings: {
+        category: 'email',
+        settings: JSON.stringify(deployment),
+        schemaVersion: 0
+      }
+    };
   });
-  const result = await api.getEmailSettings({ tenantSlug: 'tenant-slug', expectedSessionId: 'session' });
+  const result = await api.getEmailSettings({
+    tenantSlug: 'tenant-slug',
+    expectedSessionId: 'session'
+  });
   assert.equal(result.settings.enabled, true);
   assert.equal(result.settings.smtpHost, 'smtp.example.test');
   assert.equal(result.settings.smtpPort, 465);
@@ -91,9 +98,18 @@ test('email reads the active deployment document and propagates tenant/session s
 });
 
 test('email rejects malformed or incomplete responses instead of showing fabricated defaults', async () => {
-  for (const document of ['broken', '{}', '[]', JSON.stringify({...deployment, enabled: 'false'})]) {
+  for (const document of [
+    'broken',
+    '{}',
+    '[]',
+    JSON.stringify({ ...deployment, enabled: 'false' })
+  ]) {
     const api = createApiModule(async () => ({
-      platformSettings: { category: 'email', settings: document, schemaVersion: 0 }
+      platformSettings: {
+        category: 'email',
+        settings: document,
+        schemaVersion: 0
+      }
     }));
     await assert.rejects(api.getEmailSettings());
   }
@@ -102,7 +118,11 @@ test('email rejects malformed or incomplete responses instead of showing fabrica
 test('email reads reject missing revisions and wrong categories', async () => {
   for (const response of [
     { category: 'email', settings: JSON.stringify(deployment) },
-    { category: 'cache', settings: JSON.stringify(deployment), schemaVersion: 0 }
+    {
+      category: 'cache',
+      settings: JSON.stringify(deployment),
+      schemaVersion: 0
+    }
   ]) {
     const api = createApiModule(async () => ({ platformSettings: response }));
     await assert.rejects(api.getEmailSettings(), TypeError);

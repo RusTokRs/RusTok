@@ -31,6 +31,8 @@ pub mod migrations;
 #[cfg(feature = "server")]
 pub mod module;
 #[cfg(feature = "server")]
+mod search_consistency;
+#[cfg(feature = "server")]
 pub mod richtext;
 #[cfg(feature = "richtext-assets")]
 #[cfg(feature = "server")]

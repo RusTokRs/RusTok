@@ -6,7 +6,6 @@ export const metadata = {
 };
 
 export default function ForumTopicMergePage() {
-
   return (
     <PageContainer
       scrollable

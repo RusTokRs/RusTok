@@ -7,7 +7,7 @@ use crate::core::{
 };
 use crate::i18n::t;
 use crate::model::ForumCategoryListItem;
-use crate::transport;
+use crate::transport::{self, ForumAuth};
 
 pub type ComposerSignal = RwSignal<ComposerState>;
 
@@ -17,6 +17,9 @@ pub fn ForumComposer(
     #[prop(optional)] on_submitted: Option<Callback<String>>,
 ) -> AnyView {
     let composer = use_context::<ComposerSignal>();
+    let Some(scope) = use_context::<ForumAuth>().filter(|scope| scope.can_write()) else {
+        return ().into_any();
+    };
 
     let Some(composer) = composer else {
         return view! { <div class="hidden"></div> }.into_any();
@@ -382,17 +385,26 @@ pub fn ForumComposer(
                                         on:click={
                                             let route_locale = route_locale.clone();
                                             move |_| {
+                                                if !scope.can_write() {
+                                                    return;
+                                                }
                                                 let locale = forum_storefront_content_locale(route_locale.as_deref());
                                                 let mut submission = None;
                                                 composer.update(|c| submission = c.begin_submission(locale));
                                                 let Some(submission) = submission else { return; };
                                                 spawn_local(async move {
+                                                    if !scope.can_write() || composer.try_get_untracked().is_none() {
+                                                        return;
+                                                    }
                                                     let outcome = match submission {
-                                                        ComposerSubmission::Topic(draft) => transport::create_storefront_forum_topic(draft)
+                                                        ComposerSubmission::Topic(draft) => transport::create_storefront_forum_topic(scope, draft)
                                                             .await.map(|created| created.topic_id),
-                                                        ComposerSubmission::Reply(draft) => transport::create_storefront_forum_reply(draft)
+                                                        ComposerSubmission::Reply(draft) => transport::create_storefront_forum_reply(scope, draft)
                                                             .await.map(|created| created.topic_id),
                                                     };
+                                                    if !scope.can_write() || composer.try_get_untracked().is_none() {
+                                                        return;
+                                                    }
                                                     match outcome {
                                                         Ok(target_topic_id) => {
                                                             composer.update(|c| c.reset());

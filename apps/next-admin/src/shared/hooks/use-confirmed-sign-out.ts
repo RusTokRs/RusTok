@@ -8,7 +8,9 @@ import { requestConfirmedLogout } from '@/shared/api/auth-session';
 /** Capture the displayed lineage, not a newly fetched identity. A stale
  * click must never revoke a new login, even for the same subject.
  */
-export function useConfirmedSignOut(expectedSessionId: string | null | undefined) {
+export function useConfirmedSignOut(
+  expectedSessionId: string | null | undefined
+) {
   const t = useTranslations('app.menu');
   const inFlight = useRef(false);
   const [isSigningOut, setIsSigningOut] = useState(false);

@@ -5,5 +5,5 @@ export {
   MAX_ACCEPT_LANGUAGE_RANGES,
   parseAcceptLanguage,
   acceptedLanguageRanges,
-  type AcceptLanguagePreference,
+  type AcceptLanguagePreference
 } from '@rustok/next-fluent/utils';

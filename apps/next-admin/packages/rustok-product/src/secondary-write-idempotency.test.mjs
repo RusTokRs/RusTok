@@ -21,12 +21,10 @@ const executable = (source) =>
   );
 
 // Exercise the real predicates, not a duplicate implementation.
-const { productWriteOutcome } =
-  vm.runInNewContext(
-    executable(read('./api/write-outcome.ts')) +
-      '\n({ productWriteOutcome });',
-    { GraphqlError, UNKNOWN_PRODUCT_WRITE }
-  );
+const { productWriteOutcome } = vm.runInNewContext(
+  executable(read('./api/write-outcome.ts')) + '\n({ productWriteOutcome });',
+  { GraphqlError, UNKNOWN_PRODUCT_WRITE }
+);
 
 const refused = (code = 'PRODUCT_OPERATION_FAILED') =>
   new GraphqlError('Owner refused the write.', code, false, 'rejected');
@@ -196,10 +194,12 @@ test('relation dialog rejects an unparsable position without calling the owner',
 });
 
 test('numeric fields in secondary dialogs fail closed instead of coercing', () => {
-  const relation = read('../../product-relations/src/components/products/product-relation-add-dialog.tsx');
+  const relation = read(
+    '../../product-relations/src/components/products/product-relation-add-dialog.tsx'
+  );
   assert.ok(
     relation.includes(
-      'setErrorMessage(\'Position must be a non-negative whole number.\');'
+      "setErrorMessage('Position must be a non-negative whole number.');"
     ),
     'relation dialog must refuse unparsable positions'
   );
@@ -220,7 +220,9 @@ test('numeric fields in secondary dialogs fail closed instead of coercing', () =
     'bundle item dialog must refuse unparsable discounts'
   );
   assert.ok(
-    !bundleItem.includes('parseFloat(discountPercent) / 100).toFixed(4)\n        : undefined;'),
+    !bundleItem.includes(
+      'parseFloat(discountPercent) / 100).toFixed(4)\n        : undefined;'
+    ),
     'the discount rate must be validated, not coerced to "NaN"'
   );
 
@@ -259,7 +261,8 @@ const secondaryContracts = [
     rotate: 'if (isDefinitiveOwnerWriteRefusal(err)) resetAddAttempt();',
     resetFn: 'resetAddAttempt',
     resetCalls: 4,
-    ownerCall: /await onAddRelation\(\s*\{[\s\S]*?\},\s*addAttemptKey\.current\s*\);/
+    ownerCall:
+      /await onAddRelation\(\s*\{[\s\S]*?\},\s*addAttemptKey\.current\s*\);/
   },
   {
     label: 'bundle create dialog intent',
@@ -268,7 +271,8 @@ const secondaryContracts = [
     rotate: 'if (isDefinitiveOwnerWriteRefusal(err)) resetCreateAttempt();',
     resetFn: 'resetCreateAttempt',
     resetCalls: 4,
-    ownerCall: /await onCreate\(\s*\{[\s\S]*?\},\s*createAttemptKey\.current\s*\);/
+    ownerCall:
+      /await onCreate\(\s*\{[\s\S]*?\},\s*createAttemptKey\.current\s*\);/
   },
   {
     label: 'bundle item dialog intent',
@@ -322,16 +326,19 @@ test('media writes use the durable Product intent journal, not ephemeral card ke
     'image_delete',
     'image_reorder'
   ]) {
-    assert.ok(attempt.includes(operation), 'missing journal operation ' + operation);
+    assert.ok(
+      attempt.includes(operation),
+      'missing journal operation ' + operation
+    );
   }
 });
 
 test('bundle card init intent is keyed and the item dialog key is forwarded', () => {
-  const source = read('../../product-bundles/src/components/products/product-bundle-card.tsx');
+  const source = read(
+    '../../product-bundles/src/components/products/product-bundle-card.tsx'
+  );
   assert.ok(
-    source.includes(
-      'initBundleAttemptKey.current ??= crypto.randomUUID();'
-    ),
+    source.includes('initBundleAttemptKey.current ??= crypto.randomUUID();'),
     'bundle creation from the card must be keyed per intent'
   );
   assert.equal(
@@ -364,19 +371,23 @@ test('API and server actions forward the caller intent key', () => {
     'addProductImage must not silently replace the caller intent key'
   );
 
-  const actions = read(
-    './transport/editor-commands.ts'
-  ).replace(/^  /gm, '');
+  const actions = read('./transport/editor-commands.ts').replace(/^  /gm, '');
   assert.equal(
     (actions.match(/idempotencyKey\?: string/g) ?? []).length,
     3,
     'only the remaining dialog-based secondary ADD actions use local intent keys'
   );
-  assert.ok(actions.includes('addProductRelation(opts, input, idempotencyKey)'));
-  assert.ok(actions.includes('createBundle(opts, input, locale, idempotencyKey)'));
+  assert.ok(
+    actions.includes('addProductRelation(opts, input, idempotencyKey)')
+  );
+  assert.ok(
+    actions.includes('createBundle(opts, input, locale, idempotencyKey)')
+  );
   assert.ok(actions.includes('addBundleItem(opts, input, idempotencyKey)'));
   assert.ok(
-    actions.includes('addProductImage(opts, request.id, request.input, idempotencyKey)'),
+    actions.includes(
+      'addProductImage(opts, request.id, request.input, idempotencyKey)'
+    ),
     'addImageAction must forward the durable request key to the API layer'
   );
   const imageActions = actions.slice(
@@ -384,7 +395,11 @@ test('API and server actions forward the caller intent key', () => {
     actions.indexOf('async function fetchEffectiveFormAction(')
   );
   assert.equal(
-    (imageActions.match(/getProductWriteAuthOpts\(request.scope, idempotencyKey\)/g) ?? []).length,
+    (
+      imageActions.match(
+        /getProductWriteAuthOpts\(request.scope, idempotencyKey\)/g
+      ) ?? []
+    ).length,
     4,
     'every image action must verify the original tenant/actor scope'
   );
@@ -399,9 +414,7 @@ test('API and server actions forward the caller intent key', () => {
 });
 
 test('host pages forward the intent key from the dialogs to the actions', () => {
-  const editorHost = read(
-    './pages/product-editor-workspace.tsx'
-  );
+  const editorHost = read('./pages/product-editor-workspace.tsx');
   assert.ok(
     editorHost.includes('onAddImage={addImageAction}'),
     'editor host must bind the durable media action directly'
@@ -429,13 +442,13 @@ test('host pages forward the intent key from the dialogs to the actions', () => 
     '../../product-relations/src/pages/product-relations.tsx'
   );
   assert.ok(
-    relationsHost.includes('addProductRelation(graphqlScope, input, idempotencyKey)'),
+    relationsHost.includes(
+      'addProductRelation(graphqlScope, input, idempotencyKey)'
+    ),
     'relations host must forward the intent key'
   );
 
-  const bundlesHost = read(
-    '../../product-bundles/src/pages/bundles-page.tsx'
-  );
+  const bundlesHost = read('../../product-bundles/src/pages/bundles-page.tsx');
   assert.ok(
     bundlesHost.includes('createBundle(scope, input, locale, idempotencyKey)'),
     'bundles host must forward the intent key past the locale slot'
@@ -452,7 +465,12 @@ test('host pages forward the intent key from the dialogs to the actions', () => 
       `editor page must forward the intent key: ${forward}`
     );
   }
-  for (const operation of ['image_add', 'image_update', 'image_delete', 'image_reorder']) {
+  for (const operation of [
+    'image_add',
+    'image_update',
+    'image_delete',
+    'image_reorder'
+  ]) {
     assert.ok(
       editorPage.includes('executeImageWrite(') &&
         editorPage.includes("'" + operation + "'"),
@@ -469,4 +487,38 @@ test('host pages forward the intent key from the dialogs to the actions', () => 
     bundlesPage.includes('createBundle(scope, input, locale, idempotencyKey)'),
     'bundles page must forward the intent key'
   );
+});
+
+test('media gallery follows refreshed owner props and rejects nil asset IDs', () => {
+  const editor = read('./pages/product-editor-page.tsx');
+  const card = read('./components/products/product-media-card.tsx');
+  assert.match(
+    editor,
+    /const images: ProductImage\[\] = initialProduct\?\.images \?\? \[\]/
+  );
+  assert.doesNotMatch(editor, /\[images, setImages\]/);
+  assert.match(
+    card,
+    /mediaIdInput\.trim\(\) === '00000000-0000-0000-0000-000000000000'/
+  );
+  assert.match(card, /setMediaIdInput\(''\);\s*setSelectedMedia\(null\)/);
+  assert.match(card, /if \(onListMedia && !mediaLoading\)/);
+});
+
+test('image alt editing uses exact locale data and never submits a position', () => {
+  const editor = read('./pages/product-editor-page.tsx');
+  const card = read('./components/products/product-media-card.tsx');
+  const api = read('./api/products.ts');
+  assert.match(editor, /activeLocale=\{activeLocale\}/);
+  assert.match(
+    card,
+    /image\.translations\.find\(\(entry\) => entry\.locale === activeLocale\)/
+  );
+  assert.match(card, /setEditLocale\(activeLocale\)/);
+  assert.match(
+    card,
+    /\{ altText: editAltInput\.trim\(\), locale: editLocale \}/
+  );
+  assert.doesNotMatch(card, /setEditLocale\('en'\)/);
+  assert.match(api, /images \{[\s\S]*?translations \{\s*locale\s*altText/);
 });
