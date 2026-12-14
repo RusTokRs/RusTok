@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { validateProviderRegistryBaseline } from './lib/fba-registry-validation.mjs';
 import { requirePortSurface } from './lib/rust-public-surface.mjs';
 
 const root = new URL('../../', import.meta.url);
@@ -19,17 +20,28 @@ const lib = read('crates/modules/rustok-region/src/lib.rs');
 const ports = read(registry.in_process_provider_impl.source);
 const contract = read('crates/modules/rustok-region/src/ports/read.rs');
 
-if (registry.schema_version !== 1) fail('registry schema_version must be 1');
-if (registry.module !== 'region' || registry.role !== 'provider' || !['in_progress', 'boundary_ready'].includes(registry.status)) fail('registry identity/status drift');
-if (registry.contract_version !== 'region.read_projection.v1') fail('contract version drift');
+const contractId = 'region.read_projection';
+try {
+  validateProviderRegistryBaseline({
+    registry,
+    expectedModule: 'region',
+    expectedContractId: contractId,
+    allowedStatuses: ['in_progress', 'boundary_ready'],
+  });
+} catch (error) {
+  fail(error.message);
+}
 const [port] = registry.ports ?? [];
 if (!port || port.name !== 'RegionReadPort') fail('RegionReadPort missing');
+if (port.owner !== 'region' || Object.hasOwn(port, 'contract_id') || Object.hasOwn(port, 'contract_version')) {
+  fail('RegionReadPort must use the owner registry identity');
+}
 for (const op of ['read_region', 'list_regions_for_tenant']) {
   if (!port.operations.includes(op)) fail(`port lacks ${op}`);
 }
 if (port.context !== 'rustok_api::ports::PortContext' || port.error !== 'rustok_api::ports::PortError') fail('context/error drift');
 if (port.deadline_required !== true || port.idempotency_required !== false || port.semantics !== 'read_only') fail('region read projection must be read-only with deadline semantics');
-if (!manifest.includes('[fba.provider]') || !manifest.includes('registry = "contracts/region-fba-registry.json"') || !manifest.includes('contract_version = "region.read_projection.v1"') || !manifest.includes('context = "rustok_api::ports::PortContext"') || !manifest.includes('error = "rustok_api::ports::PortError"')) fail('manifest metadata drift');
+if (!manifest.includes('[fba.provider]') || !manifest.includes('registry = "contracts/region-fba-registry.json"') || !manifest.includes(`contract_id = "${contractId}"`) || /^[ 	]*contract_version\s*=/m.test(manifest) || !manifest.includes('context = "rustok_api::ports::PortContext"') || !manifest.includes('error = "rustok_api::ports::PortError"')) fail('manifest metadata drift');
 {
   // The registry names the ports consumers import; the crate root has to publish exactly those,
   // whichever re-export shape it uses (the wildcard is accepted, explicit lists are preferred).
@@ -47,7 +59,7 @@ if (ports.includes('require_write_semantics()?')) fail('region read port must no
 if (!plan.includes('- FBA status: `boundary_ready`') || !plan.includes(registryPath) || !plan.includes('RegionReadPort') || !plan.includes('region-contract-test-static-matrix.json') || !plan.includes(registry.evidence.runtime_order_smoke)) fail('local plan FBA evidence drift');
 if (!central.includes('| `region` |') || !central.includes(registryPath) || !central.includes(registry.evidence.runtime_order_smoke) || !central.includes('| `region` | admin + storefront | `in_progress` | `boundary_ready`')) fail('central readiness board drift');
 if (evidence.schema_version !== 1 || evidence.module !== 'region' || evidence.status !== 'static_matrix_locked') fail('evidence identity drift');
-if (evidence.generated_from !== registryPath || evidence.runner !== 'scripts/verify/verify-region-fba.mjs' || evidence.contract_version !== registry.contract_version) fail('evidence source/runner/version drift');
+if (evidence.generated_from !== registryPath || evidence.runner !== 'scripts/verify/verify-region-fba.mjs' || evidence.contract_id !== contractId || Object.hasOwn(evidence, 'contract_version')) fail('evidence source/runner/contract identity drift');
 if (!sameSet(evidence.profiles, registry.contract_tests.profiles)) fail('evidence profile drift');
 for (const op of ['read_region', 'list_regions_for_tenant']) {
   const registryCase = registry.contract_tests.cases.find((entry) => entry.operation === op);
@@ -55,7 +67,7 @@ for (const op of ['read_region', 'list_regions_for_tenant']) {
   if (!registryCase || !evidenceCase || evidenceCase.execution_status !== 'static_locked_runtime_pending' || !sameSet(evidenceCase.assertions, registryCase.assertions)) fail(`${op} evidence case drift`);
 }
 if (!sameSet(evidence.fallback_smoke.profiles, registry.contract_tests.fallback_smoke.profiles)) fail('fallback profile drift');
-if (runtimeOrderSmoke.generated_from !== registryPath || runtimeOrderSmoke.runner !== registry.evidence.runtime_order_smoke_runner || runtimeOrderSmoke.status !== 'executable_no_compile' || runtimeOrderSmoke.contract_version !== registry.contract_version) fail('runtime order smoke header drift');
+if (runtimeOrderSmoke.generated_from !== registryPath || runtimeOrderSmoke.runner !== registry.evidence.runtime_order_smoke_runner || runtimeOrderSmoke.status !== 'executable_no_compile' || runtimeOrderSmoke.contract_id !== contractId || Object.hasOwn(runtimeOrderSmoke, 'contract_version')) fail('runtime order smoke header drift');
 if (!sameSet(runtimeOrderSmoke.fallback_profiles, registry.fallback_profiles)) fail('runtime order fallback profile drift');
 const registryModes = [...new Set(registry.consumers.flatMap((consumer) => consumer.degraded_modes ?? []))];
 if (!sameSet(runtimeOrderSmoke.degraded_modes, registryModes)) fail('runtime order degraded mode drift');

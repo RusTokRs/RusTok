@@ -9,9 +9,9 @@
  */
 
 import type { Metadata } from 'next';
-import { storefrontGraphql } from '@/shared/lib/graphql';
+import { storefrontGraphql } from '@/shared/lib/graphql.server';
 import { getStorefrontTenantSlug } from '@/shared/api/modules';
-import { buildSeoMetadata } from '@/shared/seo/metadata';
+import { buildRequestSeoMetadata } from '@/shared/seo/request-site.server';
 import { resolveSeoPageContextForRoute } from '@/shared/seo/runtime';
 import { fetchCatalogSearchOptions } from '@rustok/product-frontend';
 import type { SearchCatalogFilterOption } from '@rustok/search-frontend';
@@ -35,7 +35,7 @@ export async function generateMetadata({
     route: path,
   });
 
-  return buildSeoMetadata({
+  return buildRequestSeoMetadata({
     locale,
     title: isRu ? 'Поиск по каталогу | RusToK' : 'Catalog Search | RusToK',
     description: isRu

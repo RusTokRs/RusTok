@@ -130,6 +130,15 @@ unsaved canvas edits, live runtime data, and remote media are not shown.
 It never saves the assignment or publishes; use **Save layout assignment**
 separately. The preview does not lock the page or catalog for a future save.
 
+## Shop homepage catalog blocks
+
+The Page Builder Commerce palette offers **Categories**, **New arrivals**, and
+the original combined **Live catalog**. Commerce and Product must be effectively
+enabled for the tenant, including at the authenticated insert/drop intent. Each
+block is a movable editor container without live buyer data. Publish the page and
+assign it to Shop to activate these blocks on either storefront. Dedicated
+blocks take precedence over the combined block.
+
 ## Shared symbol review list
 
 The interactive symbol catalog shows affected saved pages after a successful save
@@ -347,7 +356,18 @@ not replace the owner check at deletion.
 **Pages → Homepages** scopes an assignment to a real channel, optional delivery
 target, enabled site language and available section. Choose **Channel default**
 to edit the shared assignment for that channel. Clearing a target override
-inherits only its own channel’s default. The current source is shown before an
-edit. Save accepts a published Pages UUID, binds the update to the observed
-revision and reloads before a retry when the result is unconfirmed. Unsupported
-targets appear as unavailable and do not get an editor or public URL.
+inherits only its own channel’s default. The searchable picker shows published
+pages by title and slug for the selected channel and exact language. Current
+and inherited titles remain visible independently of search; an old ineligible
+assignment is identified by UUID only when Pages confirms it cannot be chosen.
+Saving binds the update to the observed revision, and an unconfirmed result
+requires reloading before retry. Read-only targets do not get picker or URL
+controls.
+
+The **Web URLs** panel is available only on an actual Web target or channel
+defaults with at least one Web target. It shows persisted effective and inherited
+paths. Editing requires the backend routing permission; the Shop locale segment
+also requires the Shop capability. The prefix policy has three explicit choices:
+inherit, show, and hide. Blank Shop fields inherit for the selected locale only.
+URL and homepage assignments share the channel revision; either save refreshes
+the other view. No URL inputs appear on unsupported delivery targets.

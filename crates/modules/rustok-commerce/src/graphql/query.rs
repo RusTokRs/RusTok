@@ -126,7 +126,7 @@ fn product_schema_read_port(
 
 #[Object]
 impl CommerceQuery {
-    /// Exact shop address for each enabled site language, using trusted tenant settings.
+    /// Exact Shop address for each enabled site language, from the admitted Web routing profile.
     async fn storefront_shop_routes(
         &self,
         ctx: &Context<'_>,
@@ -146,7 +146,14 @@ impl CommerceQuery {
         }
         let policy = ctx.data::<rustok_api::SiteLocaleAdmission>()?;
         let locales: Vec<_> = policy.enabled_locales().map(str::to_owned).collect();
-        read_shop_routes(db, tenant.id, &locales).await.map_err(|_| {
+        let selected = ctx.data_opt::<rustok_api::ChannelContext>().filter(|channel| {
+            Some(channel.id) == request.channel_id
+                && Some(channel.slug.as_str()) == request.channel_slug.as_deref()
+        });
+        if request.channel_id.is_some() && selected.is_none() {
+            return Err(<FieldError as GraphQLError>::permission_denied("Shop channel is unavailable"));
+        }
+        read_shop_routes(db, tenant.id, &locales, selected).await.map_err(|_| {
             <FieldError as GraphQLError>::internal_error("Shop addresses are unavailable")
         })
     }
@@ -2342,10 +2349,19 @@ impl CommerceQuery {
             .map(|items| items.into_iter().map(Into::into).collect())
     }
 
+    async fn product_category_image(
+        &self, ctx: &Context<'_>, locale: String, category_id: Uuid,
+    ) -> Result<crate::graphql::category_image_admin::GqlProductCategoryImage> {
+        crate::graphql::category_image_admin::read(ctx, &locale, category_id)
+            .await.map_err(Into::into)
+    }
+
+    /// Catalog filters; `shopPreview` requests bounded category imagery instead of attribute options.
     async fn storefront_catalog_search_options(
         &self,
         ctx: &Context<'_>,
         locale: String,
+        shop_preview: Option<bool>,
     ) -> Result<GqlProductCatalogSearchOptions> {
         require_module_enabled(ctx, PRODUCT_MODULE_SLUG).await?;
         super::require_storefront_channel_enabled(ctx).await?;
@@ -2382,34 +2398,45 @@ impl CommerceQuery {
                     "storefront_catalog_search_options",
                 ))
             })?;
-        let category_options = rustok_product::services::storefront_category_options(categories)
-            .into_iter()
+        let categories = rustok_product::services::storefront_category_options(categories);
+        let mut images = if shop_preview == Some(true) {
+            crate::graphql::product_media::shop_category_images(ctx, port_context.clone(), &categories).await
+        } else {
+            Default::default()
+        };
+        let category_options = categories.into_iter()
             .map(|category| GqlProductCatalogSearchOption {
+                image_url: images.remove(&category.value),
                 value: category.value,
                 label: category.label,
                 name: Some(category.name),
                 parent_id: category.parent_id,
             })
             .collect();
-        let attribute_options = schema_read_port
-            .list_attributes(port_context.clone())
-            .await
-            .map_err(|error| {
-                FieldError::from(crate::graphql::product_catalog::product_catalog_port_error(
-                    &port_context,
-                    error,
-                    "storefront_catalog_search_options",
-                ))
-            })?
-            .into_iter()
-            .filter_map(|attribute| attribute.into_search_filter_option())
-            .map(|(value, label)| GqlProductCatalogSearchOption {
-                value,
-                label,
-                name: None,
-                parent_id: None,
-            })
-            .collect();
+        let attribute_options = if shop_preview == Some(true) {
+            Vec::new()
+        } else {
+            schema_read_port
+                .list_attributes(port_context.clone())
+                .await
+                .map_err(|error| {
+                    FieldError::from(crate::graphql::product_catalog::product_catalog_port_error(
+                        &port_context,
+                        error,
+                        "storefront_catalog_search_options",
+                    ))
+                })?
+                .into_iter()
+                .filter_map(|attribute| attribute.into_search_filter_option())
+                .map(|(value, label)| GqlProductCatalogSearchOption {
+                    value,
+                    label,
+                    name: None,
+                    parent_id: None,
+                    image_url: None,
+                })
+                .collect()
+        };
 
         Ok(GqlProductCatalogSearchOptions {
             category_options,

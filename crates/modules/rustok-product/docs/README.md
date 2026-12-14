@@ -209,7 +209,7 @@ characters before writing.
   base prices and wrong requested card currencies are provider invariant failures; legitimate
   missing entries and existing inventory fallback semantics remain unchanged. Focused source
   regressions are authored, not executed.
-- FBA boundary is published as `ProductCatalogReadPort` / `product.catalog_read.v1`.
+- FBA boundary is published as `ProductCatalogReadPort` / `product.catalog_read`.
   Registry `contracts/product-fba-registry.json`, static matrix,
   no-compile runtime contract smoke, source-locked runtime fallback smoke, and
   the live PostgreSQL in-process port fixture maintain status `boundary_ready`;

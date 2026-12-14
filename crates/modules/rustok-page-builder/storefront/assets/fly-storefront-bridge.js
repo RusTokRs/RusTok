@@ -35,6 +35,60 @@
     return seen;
   }
 
+  function placeShopCatalog(script) {
+    // The inline SSR script belongs to this particular published Shop surface;
+    // never discover a source inside an authored landing or from another page.
+    if (!script || !script.nonce || !script.matches("script[data-fly-storefront-bridge='true']")) return;
+    var host = script.parentElement;
+    if (!host?.matches("[data-rustok-page-builder-storefront='true'][data-page-builder-body='artifact'][data-rustok-published-shop='true']")) return;
+    var modules = enabledModules();
+    if (!modules.has("pages") || !modules.has("commerce") || !modules.has("product")) return;
+    var bodies = host.querySelectorAll(":scope > [data-fly-page-body='true']");
+    var stagingNodes = host.querySelectorAll(":scope > div[data-rustok-shop-catalog-staging='true'][hidden]");
+    if (bodies.length !== 1 || stagingNodes.length !== 1) return;
+    var body = bodies[0];
+    var staging = stagingNodes[0];
+
+    function firstEmptySlot(kinds) {
+      var selector = kinds.map(function (kind) {
+        return "div[data-rustok-shop-catalog='" + kind + "']";
+      }).join(",");
+      var slots = body.querySelectorAll(selector);
+      for (var i = 0; i < slots.length; i++) {
+        var slot = slots[i];
+        if (landingRoot(slot) !== body || slot.closest("[data-rustok-page-builder-storefront]") !== host) continue;
+        if (slot.children.length || slot.textContent.trim()) continue;
+        return slot;
+      }
+      return null;
+    }
+
+    function sourceFor(kind) {
+      var sources = staging.querySelectorAll(":scope > div[data-rustok-shop-catalog-source='" + kind + "']");
+      return sources.length === 1 ? sources[0] : null;
+    }
+
+    // Decide precedence from actual empty elements, not the server's text prefilter.
+    var categories = firstEmptySlot(["categories-v1"]);
+    var newProducts = firstEmptySlot(["new-products-4-v1", "new-products-v1", "new-products-12-v1"]);
+    var categorySource = sourceFor("categories-v1");
+    if (categories || newProducts) {
+      // Move existing host-rendered nodes only. A dedicated slot always suppresses overview.
+      if (categories && categorySource) categories.appendChild(categorySource);
+      var arrivalSource = newProducts && sourceFor(newProducts.getAttribute("data-rustok-shop-catalog"));
+      if (arrivalSource) newProducts.appendChild(arrivalSource);
+      return;
+    }
+
+    var overview = firstEmptySlot(["v1"]);
+    var productsSource = sourceFor("new-products-v1");
+    if (overview && categorySource && productsSource) {
+      staging.replaceChildren(categorySource, productsSource);
+      overview.appendChild(staging);
+      staging.hidden = false;
+    }
+  }
+
   function cartAvailable(modules) {
     // The Leptos host's Cart UI is composed only when both owners are enabled.
     return modules.has("cart") && modules.has("commerce");
@@ -84,6 +138,7 @@
       counters[i].setAttribute("data-fly-cart-count-status", state.count === null ? "unknown" : "confirmed");
     }
   }
+  placeShopCatalog(document.currentScript);
   syncCounters();
   syncCommerceActions();
   if (state.installed) return;

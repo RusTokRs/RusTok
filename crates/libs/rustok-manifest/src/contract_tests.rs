@@ -46,3 +46,38 @@ fn optional_shell_links_round_trip_without_changing_empty_manifests() {
     let round_trip: ModuleUiProvides = toml::from_str(&serialized).expect("read owner shell link");
     assert_eq!(config, round_trip);
 }
+
+#[test]
+fn rejects_retired_connectors_instead_of_interpreting_them_as_modules() {
+    for slug in [
+        "ai_order_connector",
+        "ai_blog_connector",
+        "ai_product_connector",
+        "ai_media_connector",
+    ] {
+        let raw = format!(
+            r#"schema = 2
+[modules]
+{slug} = {{ crate = "test-pair", path = "test" }}
+"#
+        );
+        let error = crate::parse_modules_manifest(&raw).unwrap_err().to_string();
+        assert!(error.contains("is retired"), "{error}");
+    }
+    for value in ["true", "false"] {
+        let raw = format!(
+            r#"schema = 2
+[modules]
+bridge = {{ crate = "test-pair", path = "test", automatic_connector = {value} }}
+"#
+        );
+        let error = crate::parse_modules_manifest(&raw).unwrap_err().to_string();
+        assert!(error.contains("automatic_connector is retired"), "{error}");
+    }
+    let normal = r#"schema = 2
+[modules]
+iggy_connector = { crate = "rustok-iggy-connector", path = "crates/modules/rustok-iggy-connector", required = true }
+"#;
+    let manifest = crate::parse_modules_manifest(normal).unwrap();
+    assert!(manifest.modules["iggy_connector"].required);
+}

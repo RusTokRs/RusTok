@@ -5,11 +5,13 @@ import { FluentProvider } from "@rustok/next-fluent/client";
 import { getLocale, getMessages } from "@rustok/next-fluent/server";
 import "../i18n";
 
-import { buildSeoMetadata } from "@/shared/seo/metadata";
+import { buildRequestSeoMetadata } from "@/shared/seo/request-site.server";
 
 import { EnabledModulesProvider } from "./providers/enabled-modules-provider";
 
-export const metadata: Metadata = buildSeoMetadata();
+export async function generateMetadata(): Promise<Metadata> {
+  return buildRequestSeoMetadata();
+}
 
 export default async function RootLayout({
   children,

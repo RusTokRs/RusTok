@@ -115,7 +115,14 @@ pub async fn read_admitted_shop_routes(
     if !shop_route_channel_admitted(host.db(), tenant.id, &request).await.map_err(|_| ())? {
         return Ok(None);
     }
-    read_shop_routes(host.db(), tenant.id, locales)
+    let selected = leptos_axum::extract::<rustok_api::OptionalChannel>().await.ok()
+        .and_then(|channel| channel.0)
+        .filter(|channel| Some(channel.id) == request.channel_id
+            && Some(channel.slug.as_str()) == request.channel_slug.as_deref());
+    if request.channel_id.is_some() && selected.is_none() {
+        return Ok(None);
+    }
+    read_shop_routes(host.db(), tenant.id, locales, selected.as_ref())
         .await
         .map(Some)
         .map_err(|_| ())

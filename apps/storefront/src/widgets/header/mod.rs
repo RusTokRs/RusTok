@@ -61,6 +61,7 @@ pub fn Header(
     navigation_views: Vec<AnyView>,
     #[prop(optional)] action_views: Vec<AnyView>,
 ) -> impl IntoView {
+    let section_shortcuts = use_context::<crate::widgets::section_navigation::SectionShortcuts>().unwrap_or_default();
     let (home_href, _) = build_header_links(&locale);
     #[cfg(feature = "ssr")]
     let home_href = if crate::locale_urls::bare_navigation() { "/".to_string() } else { home_href };
@@ -82,12 +83,12 @@ pub fn Header(
     #[cfg(not(feature = "ssr"))]
     let language_links = build_language_links([]);
     #[cfg(feature = "ssr")]
-    let shop_links = use_context::<crate::ShopDocumentLinks>();
+    let section_links = use_context::<crate::SectionDocumentLinks>();
     let language_links = language_links
         .into_iter()
         .map(|link| {
             #[cfg(feature = "ssr")]
-            let href = shop_links.as_ref().and_then(|routes| routes.language_path(&link.locale))
+            let href = section_links.as_ref().and_then(|routes| routes.language_path(&link.locale))
                 .map(str::to_owned).unwrap_or(link.href);
             #[cfg(feature = "ssr")]
             let href = if crate::locale_urls::current().is_some() {
@@ -115,6 +116,7 @@ pub fn Header(
                 {nav_catalog_href.map(|href| view! {
                     <a class="rounded-xl px-3.5 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-secondary/70" href=href>{nav_catalog}</a>
                 })}
+                {section_shortcuts.0.into_iter().map(crate::widgets::section_navigation::header_section_link).collect_view()}
                 <a class="rounded-xl px-3.5 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-secondary/70 transition-all duration-200" href=about_href>{nav_about}</a>
             </nav>
         }

@@ -27,6 +27,7 @@ pub use attribute_lifecycle::{
     UpdateAttributeDefinitionInput,
 };
 mod categories;
+pub use categories::product_category_image_owner_key;
 pub(crate) mod effective_forms;
 pub(crate) mod policy;
 mod schemas;
@@ -367,6 +368,9 @@ pub struct CatalogCategoryRecord {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CatalogCategoryListRecord {
+    /// Internal Taxonomy-owned reference, never a browser URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_media_id: Option<Uuid>,
     pub id: Uuid,
     pub parent_id: Option<Uuid>,
     pub code: String,
@@ -393,6 +397,7 @@ impl CatalogCategoryListRecord {
 /// A structural category available to the storefront directory and Search.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StorefrontCategoryOption {
+    pub(crate) image_media_id: Option<Uuid>,
     pub value: String,
     pub label: String,
     pub name: String,
@@ -410,6 +415,7 @@ pub fn storefront_category_options(
             let id = category.id;
             let parent_id = category.parent_id;
             let name = category.name.clone();
+            let image_media_id = category.image_media_id;
             let (value, label) = category.into_search_filter_option()?;
             ids.insert(id);
             let name = if name.trim().is_empty() {
@@ -417,13 +423,14 @@ pub fn storefront_category_options(
             } else {
                 name
             };
-            Some((id, parent_id, value, label, name))
+            Some((id, parent_id, value, label, name, image_media_id))
         })
         .collect();
 
     entries
         .into_iter()
-        .map(|(id, parent_id, value, label, name)| StorefrontCategoryOption {
+        .map(|(id, parent_id, value, label, name, image_media_id)| StorefrontCategoryOption {
+            image_media_id,
             value,
             label,
             name,
@@ -873,6 +880,7 @@ impl From<ProductAttributeOptionListRow> for ProductAttributeOptionListRecord {
 
 #[derive(FromQueryResult)]
 struct CatalogCategoryListRow {
+    image_media_id: Option<Uuid>,
     id: Uuid,
     parent_id: Option<Uuid>,
     code: String,
@@ -887,6 +895,7 @@ impl TryFrom<CatalogCategoryListRow> for CatalogCategoryListRecord {
 
     fn try_from(row: CatalogCategoryListRow) -> Result<Self, Self::Error> {
         Ok(Self {
+            image_media_id: row.image_media_id,
             id: row.id,
             parent_id: row.parent_id,
             code: row.code,
@@ -1775,6 +1784,7 @@ mod tests {
         let collection = Uuid::new_v4();
         let detached = Uuid::new_v4();
         let category = |id, parent_id, path: &str, name: &str, kind| CatalogCategoryListRecord {
+            image_media_id: None,
             id,
             parent_id,
             code: "fallback".into(),
@@ -1828,6 +1838,7 @@ mod tests {
     #[test]
     fn search_filter_options_project_only_supported_product_filters() {
         let category = CatalogCategoryListRecord {
+            image_media_id: None,
             id: Uuid::new_v4(),
             parent_id: None,
             code: "bags".into(),

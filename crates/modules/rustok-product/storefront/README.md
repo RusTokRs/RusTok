@@ -209,3 +209,30 @@ The Product page shows links to the description and specifications when both
 are present. These links and the full content work without hydration. Empty
 descriptions and specification rows are not rendered. The SKU gallery
 selection uses only the same deliverable photos shown by the gallery.
+
+
+The default Commerce Shop home uses the Product-owned `ShopCatalogPreview`:
+up to eight category cards from the admitted directory and up to eight
+published products, reusing the catalog's product grid. Category cards show
+the root and at most three direct subcategory links in directory order, using
+the same data for the built-in and Page Builder Shop landings. Every link
+opens the normal catalog with `category_id`, so descendants follow the same
+Product rules. A root card uses its exact Taxonomy image reference only if
+Media is admitted for the active tenant and channel and returns a public delivery
+URL. Missing or unavailable images retain the decorative icon. The optional
+Shop read resolves at most eight roots and never exposes internal reference
+fields or performs image reads for ordinary catalog filters. Category image
+authoring is available in the Product categories workspaces in Next Admin and
+Leptos Admin when the selected deployment, permissions and modules admit it.
+The server-side Taxonomy thumbnail command accepts an exact category and a
+presentation revision; the Media picker never saves merely by selecting a file. The preview does not fetch a selected
+detail, quotes, or facets. A published dedicated New arrivals slot can show up
+to 4, 8, or 12 cards. Variants staged for the same landing share one bounded
+catalog request; the native and legacy combined previews still show up to eight.
+A nonempty New arrivals preview links to the full, unfiltered catalog using
+the same publication order as its bounded read. `ShopCatalogSearch` is a native
+GET form targeting the admitted localized Product route. It submits only the
+`search` field and uses the existing catalog filtering, with no custom search
+endpoint or extra read on the Shop page. Catalog and category retrieval
+errors are independent,
+and only a successful empty list shows the empty catalog message.

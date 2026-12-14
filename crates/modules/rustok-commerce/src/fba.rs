@@ -40,7 +40,7 @@ impl CommerceFbaRegistry {
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub struct CommerceFbaProviderDependency {
     pub module: String,
-    pub contract_version: String,
+    pub contract_id: String,
     pub registry: String,
     pub ports: Vec<String>,
     pub profiles: Vec<String>,
@@ -104,7 +104,7 @@ pub struct CommerceDomainProviderInvocationTraceEntry {
     pub consumer_module: String,
     pub provider_registry: String,
     pub runtime_contract_smoke: String,
-    pub contract_version: String,
+    pub contract_id: String,
     pub ports: Vec<String>,
     pub operations: Vec<String>,
     pub fallback_profiles: Vec<String>,
@@ -142,6 +142,12 @@ mod tests {
                 .map(|provider| provider.registry.as_str()),
             Some("crates/modules/rustok-product/contracts/product-fba-registry.json")
         );
+        assert_eq!(
+            registry
+                .provider("product")
+                .map(|provider| provider.contract_id.as_str()),
+            Some("product.catalog_read")
+        );
         assert!(registry.provider_modules().contains(&"inventory"));
         assert_eq!(
             registry.evidence.runtime_invocation_trace,
@@ -165,13 +171,14 @@ mod tests {
                 .iter()
                 .any(|entry| entry.provider_module == "product"
                     && entry.consumer_module == "commerce"
+                    && entry.contract_id == "product.catalog_read"
                     && entry.ports.contains(&"ProductCatalogReadPort".to_string()))
         );
         assert_eq!(
             trace
                 .provider_entry("pricing")
-                .map(|entry| entry.contract_version.as_str()),
-            Some("pricing.read_projection.v1")
+                .map(|entry| entry.contract_id.as_str()),
+            Some("pricing.read_projection")
         );
         assert!(
             trace

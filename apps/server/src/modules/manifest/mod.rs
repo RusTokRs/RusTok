@@ -431,8 +431,8 @@ impl ManifestManager {
             return Err(ManifestError::RequiredModule(slug.to_string()));
         }
 
-        let (connectors, dependents) =
-            dependency_preview::uninstall_connector_impact(&resolve_module_specs(manifest)?, slug)?;
+        let dependents =
+            dependency_preview::installed_dependents(&resolve_module_specs(manifest)?, slug);
 
         if !dependents.is_empty() {
             return Err(ManifestError::HasDependents {
@@ -442,22 +442,14 @@ impl ManifestManager {
         }
 
         let mut candidate = manifest.clone();
-        let mut diff = ManifestDiff::default();
-        for removed in connectors
-            .iter()
-            .map(String::as_str)
-            .chain(std::iter::once(slug))
-        {
-            candidate.modules.remove(removed);
-            candidate
-                .settings
-                .default_enabled
-                .retain(|item| item != removed);
-            diff.changes.extend(ManifestDiff::removed(removed).changes);
-        }
+        candidate.modules.remove(slug);
+        candidate
+            .settings
+            .default_enabled
+            .retain(|item| item != slug);
         Self::validate(&candidate)?;
         *manifest = candidate;
-        Ok(diff)
+        Ok(ManifestDiff::removed(slug))
     }
 
     pub fn upgrade_module(
@@ -554,6 +546,11 @@ impl ManifestManager {
     }
 
     pub fn validate(manifest: &ModulesManifest) -> Result<(), ManifestError> {
+        for slug in manifest.modules.keys() {
+            rustok_manifest::validate_composition_module_slug(slug)
+                .map_err(|error| ManifestError::InvalidBuildSurface(error.to_string()))?;
+        }
+
         let resolved_specs = resolve_module_specs(manifest)?;
         let topology = to_static_module_topology_contract(
             &resolved_specs,

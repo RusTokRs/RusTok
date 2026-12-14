@@ -23,7 +23,7 @@ adapters bind and render prepared state.
 - FFA status: `in_progress`
 - FBA status: `boundary_ready`
 - Structural shape: `core_transport_ui`
-- FBA provider contract: `RegionReadPort` / `region.read_projection.v1` in
+- FBA provider contract: `RegionReadPort` / `region.read_projection` in
   `crates/modules/rustok-region/contracts/region-fba-registry.json`.
 - Owner read-port error safety: `source_closed_unvalidated`; public validation
   messages and owner diagnostics are bounded by

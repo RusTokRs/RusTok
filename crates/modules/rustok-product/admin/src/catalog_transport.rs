@@ -12,6 +12,9 @@
 pub(crate) use crate::transport::attribute_lifecycle::{
     read as read_attribute_lifecycle, update as update_attribute_definition,
 };
+pub(crate) use crate::transport::{
+    category_image::request as request_category_image, category_image_native::AdminCategoryImage,
+};
 use crate::transport::graphql_error_safety;
 pub(crate) use crate::transport::graphql_fallback_mutations::{
     bind_category_attribute, bind_schema_attribute, clear_detached_product_attribute_values,

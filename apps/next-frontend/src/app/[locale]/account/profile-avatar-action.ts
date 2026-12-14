@@ -23,7 +23,8 @@ import {
 } from '@rustok/profiles-frontend';
 import { getStorefrontTenantSlug } from '@/shared/api/modules';
 import { ADMIN_TOKEN_KEY } from '@/shared/lib/auth';
-import { defaultGraphqlBaseUrl, storefrontGraphql } from '@/shared/lib/graphql';
+import { defaultGraphqlBaseUrl } from '@/shared/lib/graphql';
+import { storefrontGraphql } from '@/shared/lib/graphql.server';
 
 export async function saveAccountProfileAvatar(
   expected: Pick<ProfileAvatarSettings, 'userId' | 'tenantId'>,

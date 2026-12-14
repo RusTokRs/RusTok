@@ -37,7 +37,7 @@ pub struct RouteInput {
     pub quantity: Option<i32>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FetchRequest {
     pub product_id: Option<uuid::Uuid>,
     pub selected_handle: Option<String>,
@@ -433,6 +433,84 @@ pub(crate) struct CatalogCategoryNavigation {
     pub parent: Option<UiBreadcrumb>,
     pub child_label: String,
     pub children: Vec<UiBreadcrumb>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ShopCategoryLink {
+    pub label: String,
+    pub href: String,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ShopCategoryCard {
+    pub root: ShopCategoryLink,
+    pub image_url: Option<String>,
+    pub children: Vec<ShopCategoryLink>,
+}
+
+/// Product-owned roots and their direct children in owner directory order.
+/// The normal catalog remains responsible for descendant expansion.
+pub(crate) fn build_shop_category_cards(
+    catalog_href: &str,
+    categories: &[ProductCatalogCategoryOption],
+) -> Vec<ShopCategoryCard> {
+    use std::collections::{HashMap, HashSet};
+
+    const ROOT_LIMIT: usize = 8;
+    const CHILD_LIMIT: usize = 3;
+
+    let parse_id = |value: &str| uuid::Uuid::parse_str(value.trim()).ok().filter(|id| !id.is_nil());
+    let mut seen = HashSet::new();
+    let mut duplicate = HashSet::new();
+    let mut rows = Vec::new();
+    for category in categories {
+        let Some(id) = parse_id(&category.value) else { continue };
+        if !seen.insert(id) {
+            duplicate.insert(id);
+            continue;
+        }
+        let parent = match category.parent_id.as_deref() {
+            None => None,
+            Some(raw) => {
+                let Some(parent) = parse_id(raw).filter(|parent| *parent != id) else { continue };
+                Some(parent)
+            }
+        };
+        let short_name = category.name.trim();
+        let label = if short_name.is_empty() { category.label.trim() } else { short_name };
+        if !label.is_empty() {
+            rows.push((id, parent, label, category.image_url.as_deref()));
+        }
+    }
+
+    let link = |id: uuid::Uuid, label: &str| ShopCategoryLink {
+        label: label.to_owned(),
+        href: apply_ui_query_pairs(catalog_href, &[("category_id", Some(id.to_string()))]),
+    };
+    let mut roots = HashMap::new();
+    let mut cards = Vec::new();
+    for &(id, _, label, image_url) in rows.iter()
+        .filter(|(id, parent, _, _)| parent.is_none() && !duplicate.contains(id))
+        .take(ROOT_LIMIT)
+    {
+        roots.insert(id, cards.len());
+        cards.push(ShopCategoryCard {
+            root: link(id, label),
+            image_url: image_url.map(str::to_owned),
+            children: Vec::new(),
+        });
+    }
+    for (id, parent, label, _) in rows {
+        if duplicate.contains(&id) {
+            continue;
+        }
+        let Some(index) = parent.and_then(|parent| roots.get(&parent).copied()) else { continue };
+        let children = &mut cards[index].children;
+        if children.len() < CHILD_LIMIT {
+            children.push(link(id, label));
+        }
+    }
+    cards
 }
 
 pub(crate) fn build_catalog_category_navigation(
@@ -833,6 +911,14 @@ fn catalog_facet_to_grid(facet: &ProductCatalogFacet) -> GridFacet {
 // Keep page numbers representable by the storefront GraphQL Int input on both transports.
 const MAX_CATALOG_PAGE: u64 = i32::MAX as u64;
 pub const CATALOG_PER_PAGE: u64 = 12;
+pub(crate) const SHOP_PREVIEW_LIMIT: u64 = 8;
+pub(crate) fn is_shop_preview_limit(limit: u64) -> bool {
+    matches!(limit, 4 | SHOP_PREVIEW_LIMIT | 12)
+}
+
+pub(crate) fn normalize_shop_preview_limit(limit: u64) -> u64 {
+    if is_shop_preview_limit(limit) { limit } else { SHOP_PREVIEW_LIMIT }
+}
 
 pub fn parse_catalog_page(raw: Option<&str>) -> u64 {
     raw.filter(|value| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
@@ -1221,6 +1307,7 @@ mod tests {
             ..Default::default()
         };
         let admitted = ProductCatalogCategoryOption {
+            image_url: None,
             value: primary.to_string(),
             label: "Одежда › Обувь".into(),
             name: "Обувь".into(),
@@ -1233,7 +1320,7 @@ mod tests {
             &route,
             primary,
             &[
-                ProductCatalogCategoryOption { value: filtered.to_string(), label: "Текущий фильтр".into(), name: "Фильтр".into(), parent_id: None },
+                ProductCatalogCategoryOption { image_url: None, value: filtered.to_string(), label: "Текущий фильтр".into(), name: "Фильтр".into(), parent_id: None },
                 admitted,
             ],
         );
@@ -1249,9 +1336,51 @@ mod tests {
     }
 
     #[test]
+    fn shop_category_cards_keep_owner_order_and_only_admitted_direct_children() {
+        let id = uuid::Uuid::from_u128;
+        let row = |own, parent: Option<u128>, name: &str| ProductCatalogCategoryOption {
+            image_url: None,
+            value: id(own).to_string(),
+            label: format!("Filter path {own}"),
+            name: name.to_string(),
+            parent_id: parent.map(|parent| id(parent).to_string()),
+        };
+        let mut malformed = row(300, Some(1), "Malformed parent");
+        malformed.parent_id = Some("unknown".to_string());
+        let catalog = vec![
+            row(10, Some(1), "Duplicated child"),
+            row(11, Some(1), " Subcategory A "),
+            row(1, None, " Category "),
+            row(11_000, Some(11), "Grandchild"),
+            row(10, Some(1), "Conflicting child"),
+            row(12, Some(1), ""),
+            row(13, Some(1), "Subcategory C"),
+            row(14, Some(1), "Over the child limit"),
+            row(280, None, "Ambiguous root"),
+            row(280, Some(1), "Duplicate root"),
+            row(290, Some(290), "Self-parented"),
+            row(299, Some(290), "Not promoted"),
+            malformed,
+            row(301, Some(302), "Orphan"),
+            row(0, None, "Nil"),
+        ];
+        let rows: Vec<_> = catalog.into_iter().chain((2..=9).map(|n| row(n, None, "Root"))).collect();
+        let cards = build_shop_category_cards("/modules/products", &rows);
+        assert_eq!(cards.len(), 8);
+        assert_eq!(cards[0].root.label, "Category");
+        assert_eq!(cards[0].root.href, format!("/modules/products?category_id={}", id(1)));
+        assert_eq!(cards[0].children.iter().map(|link| link.label.as_str()).collect::<Vec<_>>(),
+            vec!["Subcategory A", "Filter path 12", "Subcategory C"]);
+        assert_eq!(cards[0].children[0].href, format!("/modules/products?category_id={}", id(11)));
+        assert_eq!(cards[7].root.href, format!("/modules/products?category_id={}", id(8)));
+        assert!(cards[1..].iter().all(|card| card.children.is_empty()));
+    }
+
+    #[test]
     fn category_navigation_uses_verified_direct_links_without_kept_filters() {
         let id = uuid::Uuid::from_u128;
         let row = |own, parent: Option<u128>, name: &str| ProductCatalogCategoryOption {
+            image_url: None,
             value: id(own).to_string(),
             parent_id: parent.map(|parent| id(parent).to_string()),
             name: name.into(),

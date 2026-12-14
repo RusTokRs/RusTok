@@ -3,7 +3,7 @@
   "module": "product",
   "role": "provider",
   "status": "boundary_ready",
-  "contract_version": "product.catalog_read.v1",
+  "contract_id": "product.catalog_read",
   "ports": [
     {
       "name": "ProductCatalogReadPort",

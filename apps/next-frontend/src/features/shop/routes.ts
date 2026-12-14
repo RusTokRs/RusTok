@@ -10,7 +10,7 @@
 
 import { cache } from "react";
 import { locales } from "@/i18n-config";
-import { storefrontGraphql } from "@/shared/lib/graphql";
+import { storefrontGraphql } from "@/shared/lib/graphql.server";
 
 export const DEFAULT_SHOP_SEGMENT = "shop";
 

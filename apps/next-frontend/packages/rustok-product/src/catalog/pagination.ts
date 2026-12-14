@@ -9,6 +9,10 @@
  */
 
 const MAX_CATALOG_PAGE = 2_147_483_647;
+export const newestPublishedCatalogSort = {
+  sortBy: "published_at",
+  sortDirection: "desc",
+} as const;
 // Reserve the other half of Product's 16 KiB buyer URL budget for SKU and pricing selectors.
 const MAX_CATALOG_CONTEXT_LENGTH = 8 * 1024;
 
@@ -32,7 +36,7 @@ export function normalizeCatalogSort(by: unknown, direction: unknown) {
 }
 
 export const catalogSortOptions = [
-  { by: "published_at", direction: "desc", label: "sortNewest" },
+  { by: newestPublishedCatalogSort.sortBy, direction: newestPublishedCatalogSort.sortDirection, label: "sortNewest" },
   { by: "published_at", direction: "asc", label: "sortOldest" },
   { by: "created_at", direction: "desc", label: "sortCreated" },
   { by: "created_at", direction: "asc", label: "sortCreatedOldest" },
@@ -84,6 +88,15 @@ export function storefrontCatalogContext(query: CatalogQuery | URLSearchParams):
 export function storefrontCatalogReturnHref(locale: string, search: string): string {
   const path = `/${encodeURIComponent(locale)}/products`;
   return catalogHref(path, storefrontCatalogContext(new URLSearchParams(search)));
+}
+
+/** Start at page one without carrying a landing, SKU or category selection into the catalog. */
+export function newestPublishedCatalogHref(locale: string): string {
+  const { sortBy, sortDirection } = newestPublishedCatalogSort;
+  return storefrontCatalogReturnHref(locale, new URLSearchParams({
+    sort_by: sortBy,
+    sort_direction: sortDirection,
+  }).toString());
 }
 
 export function catalogPageHref(path: string, query: CatalogQuery, page: number): string {

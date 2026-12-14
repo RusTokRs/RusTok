@@ -83,7 +83,7 @@ the deterministic base-row precedence rules. Admin and storefront use
 module-owned core/transport/Leptos layers; native server functions are host-neutral
 and retain GraphQL as the parallel selected path.
 
-`PricingReadPort` / `pricing.read_projection.v1` is implemented by
+`PricingReadPort` / `pricing.read_projection` is implemented by
 `PricingService`. The contract registry and no-compile smoke lock deadline
 policy, typed error mapping, and declared fallback profiles, but the FBA
 provider has not yet been executed against live persistence or a remote

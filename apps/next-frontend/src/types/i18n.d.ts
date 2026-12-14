@@ -266,8 +266,18 @@ export type AppMessageKey =
   | 'Catalog.searchPlaceholder'
   | 'Catalog-searchSubmit'
   | 'Catalog.searchSubmit'
+  | 'Catalog-shopBrowseCategories'
+  | 'Catalog.shopBrowseCategories'
+  | 'Catalog-shopCategoriesUnavailable'
+  | 'Catalog.shopCategoriesUnavailable'
+  | 'Catalog-shopEmpty'
+  | 'Catalog.shopEmpty'
   | 'Catalog-shopLanguages'
   | 'Catalog.shopLanguages'
+  | 'Catalog-shopPublicationUnavailable'
+  | 'Catalog.shopPublicationUnavailable'
+  | 'Catalog-shopRetry'
+  | 'Catalog.shopRetry'
   | 'Catalog-shopTitle'
   | 'Catalog.shopTitle'
   | 'Catalog-sortBy'
@@ -1010,6 +1020,8 @@ export type AppMessageKey =
   | 'richText.strike'
   | 'richText-undo'
   | 'richText.undo'
+  | 'SectionIndex-languages'
+  | 'SectionIndex.languages'
   | 'Storefront-alertDescription'
   | 'Storefront.alertDescription'
   | 'Storefront-alertTitle'
@@ -1046,6 +1058,8 @@ export type AppMessageKey =
   | 'Storefront.primaryCta'
   | 'Storefront-secondaryCta'
   | 'Storefront.secondaryCta'
+  | 'Storefront-sectionNavigation'
+  | 'Storefront.sectionNavigation'
   | 'Storefront-subtitle'
   | 'Storefront.subtitle'
   | 'Storefront-title'
@@ -1316,8 +1330,18 @@ export interface AppMessageArgs {
   'Catalog.searchPlaceholder'?: Record<string, never>;
   'Catalog-searchSubmit'?: Record<string, never>;
   'Catalog.searchSubmit'?: Record<string, never>;
+  'Catalog-shopBrowseCategories'?: Record<string, never>;
+  'Catalog.shopBrowseCategories'?: Record<string, never>;
+  'Catalog-shopCategoriesUnavailable'?: Record<string, never>;
+  'Catalog.shopCategoriesUnavailable'?: Record<string, never>;
+  'Catalog-shopEmpty'?: Record<string, never>;
+  'Catalog.shopEmpty'?: Record<string, never>;
   'Catalog-shopLanguages'?: Record<string, never>;
   'Catalog.shopLanguages'?: Record<string, never>;
+  'Catalog-shopPublicationUnavailable'?: Record<string, never>;
+  'Catalog.shopPublicationUnavailable'?: Record<string, never>;
+  'Catalog-shopRetry'?: Record<string, never>;
+  'Catalog.shopRetry'?: Record<string, never>;
   'Catalog-shopTitle'?: Record<string, never>;
   'Catalog.shopTitle'?: Record<string, never>;
   'Catalog-sortBy'?: Record<string, never>;
@@ -2060,6 +2084,8 @@ export interface AppMessageArgs {
   'richText.strike'?: Record<string, never>;
   'richText-undo'?: Record<string, never>;
   'richText.undo'?: Record<string, never>;
+  'SectionIndex-languages'?: Record<string, never>;
+  'SectionIndex.languages'?: Record<string, never>;
   'Storefront-alertDescription'?: Record<string, never>;
   'Storefront.alertDescription'?: Record<string, never>;
   'Storefront-alertTitle'?: Record<string, never>;
@@ -2096,6 +2122,8 @@ export interface AppMessageArgs {
   'Storefront.primaryCta'?: Record<string, never>;
   'Storefront-secondaryCta'?: Record<string, never>;
   'Storefront.secondaryCta'?: Record<string, never>;
+  'Storefront-sectionNavigation'?: Record<string, never>;
+  'Storefront.sectionNavigation'?: Record<string, never>;
   'Storefront-subtitle'?: Record<string, never>;
   'Storefront.subtitle'?: Record<string, never>;
   'Storefront-title'?: Record<string, never>;
@@ -2367,8 +2395,18 @@ export interface AppMessages {
   'Catalog.searchPlaceholder': Record<string, never>;
   'Catalog-searchSubmit': Record<string, never>;
   'Catalog.searchSubmit': Record<string, never>;
+  'Catalog-shopBrowseCategories': Record<string, never>;
+  'Catalog.shopBrowseCategories': Record<string, never>;
+  'Catalog-shopCategoriesUnavailable': Record<string, never>;
+  'Catalog.shopCategoriesUnavailable': Record<string, never>;
+  'Catalog-shopEmpty': Record<string, never>;
+  'Catalog.shopEmpty': Record<string, never>;
   'Catalog-shopLanguages': Record<string, never>;
   'Catalog.shopLanguages': Record<string, never>;
+  'Catalog-shopPublicationUnavailable': Record<string, never>;
+  'Catalog.shopPublicationUnavailable': Record<string, never>;
+  'Catalog-shopRetry': Record<string, never>;
+  'Catalog.shopRetry': Record<string, never>;
   'Catalog-shopTitle': Record<string, never>;
   'Catalog.shopTitle': Record<string, never>;
   'Catalog-sortBy': Record<string, never>;
@@ -3111,6 +3149,8 @@ export interface AppMessages {
   'richText.strike': Record<string, never>;
   'richText-undo': Record<string, never>;
   'richText.undo': Record<string, never>;
+  'SectionIndex-languages': Record<string, never>;
+  'SectionIndex.languages': Record<string, never>;
   'Storefront-alertDescription': Record<string, never>;
   'Storefront.alertDescription': Record<string, never>;
   'Storefront-alertTitle': Record<string, never>;
@@ -3147,6 +3187,8 @@ export interface AppMessages {
   'Storefront.primaryCta': Record<string, never>;
   'Storefront-secondaryCta': Record<string, never>;
   'Storefront.secondaryCta': Record<string, never>;
+  'Storefront-sectionNavigation': Record<string, never>;
+  'Storefront.sectionNavigation': Record<string, never>;
   'Storefront-subtitle': Record<string, never>;
   'Storefront.subtitle': Record<string, never>;
   'Storefront-title': Record<string, never>;

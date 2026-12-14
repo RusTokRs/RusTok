@@ -1,5 +1,6 @@
+import { buildRequestSeoMetadata } from "@/shared/seo/request-site.server";
 import type { Metadata } from "next";
-import { cache, type ReactNode } from "react";
+import { cache, Suspense, type ReactNode } from "react";
 import { fetchPublishedHomePage, PageBuilderContent } from "@rustok/pages-frontend";
 import Link from "@/shared/locale/shopper-navigation";
 import { CheckCircle2, Rocket, Sparkles } from "lucide-react";
@@ -12,15 +13,16 @@ import {
   getStorefrontTenantId,
 } from "@/shared/api/modules";
 import {
-  buildSeoMetadata,
   buildSeoStructuredDataScripts,
   type SeoStructuredDataScript,
 } from "@/shared/seo/metadata";
 import { resolveSeoPageContextForRoute } from "@/shared/seo/runtime";
 import { getRequestCspNonce } from "@/shared/security/nonce";
-import { storefrontGraphql } from "@/shared/lib/graphql";
+import { storefrontGraphql } from "@/shared/lib/graphql.server";
 import { Button } from "@/shared/ui/base/button";
 import { ModulePolicyError } from "@/app/providers/module-policy-error";
+import { StorefrontSectionNavigation } from "@/features/section-home/navigation";
+import { getSectionIndexHref } from "@/features/section-home/routes";
 
 const HOME_ROUTE = "/";
 const loadHomeEnabledModules = cache(fetchEnabledModules);
@@ -89,7 +91,7 @@ export async function generateMetadata({
       }
     : rootSeo;
 
-  return buildSeoMetadata({
+  return buildRequestSeoMetadata({
     locale,
     title,
     description,
@@ -149,6 +151,17 @@ export default async function StorefrontHome({
     "home:beforeFooter",
     enabledModules,
   );
+  const storefrontContext = {
+    locale,
+    searchParams: resolvedSearchParams,
+    enabledModules,
+    tenantSlug,
+    tenantId: getStorefrontTenantId(),
+    graphql: storefrontGraphql,
+    sectionIndexHrefs: {
+      blog: enabledModules.includes("blog") ? await getSectionIndexHref("blog", locale) : undefined,
+    },
+  };
   return (
     <HomeDocument scripts={structuredDataScripts} nonce={nonce}>
       <main className="min-h-screen bg-background">
@@ -174,6 +187,9 @@ export default async function StorefrontHome({
                   <a href="#about">{t("secondaryCta")}</a>
                 </Button>
               </div>
+              <Suspense fallback={null}>
+                <StorefrontSectionNavigation locale={locale} tenantSlug={tenantSlug} enabledModules={enabledModules} />
+              </Suspense>
               <ul className="mt-8 space-y-3 text-sm text-muted-foreground">
                 {features.map((feature) => (
                   <li key={feature} className="flex items-center gap-2">
@@ -242,38 +258,17 @@ export default async function StorefrontHome({
         </section>
         {afterHeroSections.map((module) => (
           <section key={module.id} className="mx-auto max-w-6xl px-6 pb-12">
-            {module.render({
-              locale,
-              searchParams: resolvedSearchParams,
-              enabledModules,
-              tenantSlug,
-              tenantId: getStorefrontTenantId(),
-              graphql: storefrontGraphql,
-            })}
+            {module.render(storefrontContext)}
           </section>
         ))}
         {afterCatalogSections.map((module) => (
           <section key={module.id} className="mx-auto max-w-6xl px-6 pb-12">
-            {module.render({
-              locale,
-              searchParams: resolvedSearchParams,
-              enabledModules,
-              tenantSlug,
-              tenantId: getStorefrontTenantId(),
-              graphql: storefrontGraphql,
-            })}
+            {module.render(storefrontContext)}
           </section>
         ))}
         {beforeFooterSections.map((module) => (
           <section key={module.id} className="mx-auto max-w-6xl px-6 pb-12">
-            {module.render({
-              locale,
-              searchParams: resolvedSearchParams,
-              enabledModules,
-              tenantSlug,
-              tenantId: getStorefrontTenantId(),
-              graphql: storefrontGraphql,
-            })}
+            {module.render(storefrontContext)}
           </section>
         ))}
       </main>

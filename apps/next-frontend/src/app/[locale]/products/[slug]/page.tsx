@@ -18,9 +18,9 @@ import { readStorefrontLocaleMode } from "@/shared/locale/read-storefront-mode";
 import { cleanStorefrontHref } from "@/shared/locale/public-path";
 import { ProductRouteClient } from "@/features/product/components/product-route-client";
 import { notFound } from "next/navigation";
-import { storefrontGraphql } from "@/shared/lib/graphql";
+import { storefrontGraphql } from "@/shared/lib/graphql.server";
 import { getStorefrontTenantSlug } from "@/shared/api/modules";
-import { buildSeoMetadata } from "@/shared/seo/metadata";
+import { buildRequestSeoMetadata } from "@/shared/seo/request-site.server";
 import { resolveSeoPageContextForRoute } from "@/shared/seo/runtime";
 import {
   SameBrandProductsSection,
@@ -75,7 +75,7 @@ export async function generateMetadata({
 
   const path = `/products/${slug}`;
   const seoResolution = await resolveSeoPageContextForRoute({ locale, route: path });
-  return buildSeoMetadata({
+  return buildRequestSeoMetadata({
     locale,
     title: `${title} | RusToK`,
     description,

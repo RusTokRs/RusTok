@@ -112,3 +112,13 @@ published read by ID, so translated handles do not affect this link. Product
 still checks tenant, channel, publication and whether the variant belongs to
 the product. The action does not accept URLs, pricing or quantities, does not
 need Cart, and is hidden and ignored when Product is disabled.
+
+
+For the published Shop home only, Pages may pass a trusted Product preview to
+`StaticLandingStorefront`. The renderer stages it hidden outside the authored
+landing body. The nonce-bearing bridge moves the appropriate sections into
+the first usable dedicated slots in document order. New arrivals recognizes
+`new-products-4-v1`, `new-products-v1` (8), and `new-products-12-v1` as
+one slot kind. Without a dedicated slot, legacy `v1` still mounts categories
+and eight arrivals. The bridge does not interpret marker content as host data;
+no other landing, editor, or disabled owner can supply this composition.

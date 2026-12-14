@@ -11,8 +11,10 @@ mod model;
 mod transport;
 mod ui;
 
-pub use model::{MediaListItem, MediaListPayload};
-pub use transport::{ApiError as MediaTransportError, fetch_media_library, upload_media};
+pub use model::{MediaImagePreview, MediaListItem, MediaListPayload};
+pub use transport::{
+    ApiError as MediaTransportError, fetch_media_image_preview, fetch_media_library, upload_media,
+};
 pub use ui::{image_picker::MediaImagePicker, leptos::MediaAdmin};
 
 #[cfg(test)]

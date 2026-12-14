@@ -77,7 +77,9 @@ pub use generation::{
     StaticDistributionGenerationError, generate_static_distribution,
 };
 #[cfg(feature = "mod-product")]
-pub use product_taxonomy_port::in_process_product_taxonomy_port;
+pub use product_taxonomy_port::{
+    in_process_product_taxonomy_port, product_category_image_media_validator,
+};
 
 fn register_runtime_bridges(_extensions: &mut ModuleRuntimeExtensions) -> rustok_core::Result<()> {
     #[cfg(feature = "ai-translation")]

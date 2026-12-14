@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { matchesMediaDependency, mediaFbaRegistryPath, mediaReadContractId } from './lib/media-fba-contract.mjs';
 
 function read(path) { return fs.readFileSync(path, 'utf8'); }
 function json(path) { return JSON.parse(read(path)); }
@@ -12,7 +13,7 @@ function sameSet(actual, expected, label) {
 
 const registryPath = 'crates/modules/rustok-seo/contracts/seo-fba-registry.json';
 const evidencePath = 'crates/modules/rustok-seo/contracts/evidence/seo-media-consumer-static-matrix.json';
-const providerPath = 'crates/modules/rustok-media/contracts/media-fba-registry.json';
+const providerPath = mediaFbaRegistryPath;
 const providerFallbackSmokePath = 'crates/modules/rustok-media/contracts/evidence/media-runtime-fallback-smoke.json';
 const consumerRuntimeOrderSmokePath = 'crates/modules/rustok-seo/contracts/evidence/seo-media-consumer-runtime-order-smoke.json';
 const registry = json(registryPath);
@@ -25,9 +26,7 @@ if (registry.schema_version !== 1) fail('registry schema_version drift');
 if (registry.module !== 'seo' || registry.role !== 'consumer' || registry.status !== 'in_progress') fail('registry identity/status drift');
 if (registry.consumer_profile !== 'seo_image_descriptor') fail('consumer profile drift');
 const dependency = registry.provider_dependencies?.[0];
-if (!dependency) fail('missing media provider dependency');
-if (dependency.module !== 'media' || dependency.registry !== providerPath) fail('provider dependency identity drift');
-if (dependency.contract_version !== provider.contract_version || dependency.port !== 'MediaAssetReadPort') fail('provider contract/port drift');
+if (!matchesMediaDependency(provider, dependency, mediaReadContractId)) fail('provider contract/port/operation drift');
 const gap = registry.implementation_gap;
 if (!gap || gap.status !== 'product_consumer_composed_other_target_providers_pending' || !gap.remaining_work.includes('media_asset_id') || !gap.remaining_work.includes('live provider')) fail('SEO media consumer implementation gap drift');
 const seoCargo = read('crates/modules/rustok-seo/Cargo.toml');
@@ -44,8 +43,6 @@ hasAll(targets, ['pub media_asset_id: Option<Uuid>', 'pub fn with_media_asset_id
 const productSeoTargets = read('crates/modules/rustok-product/src/seo_targets.rs');
 hasAll(productSeoTargets, ['ProductImageResponse', '.with_media_asset_id(image.media_id)'], 'product SEO media reference handoff');
 if (provider.module !== 'media' || provider.role !== 'provider' || !['in_progress', 'boundary_ready'].includes(provider.status)) fail('media provider status drift');
-const providerOperations = provider.ports?.[0]?.operations ?? [];
-for (const operation of dependency.operations) if (!providerOperations.includes(operation)) fail(`consumer operation ${operation} is absent from media provider`);
 const mediaConsumer = provider.consumers?.find(c => c.module === 'seo');
 if (!mediaConsumer) fail('media provider registry lacks seo consumer profile');
 sameSet(dependency.fallback_profiles, mediaConsumer.fallback_profiles, 'consumer/provider fallback profiles');
@@ -53,7 +50,7 @@ sameSet(dependency.degraded_modes, mediaConsumer.degraded_modes, 'consumer/provi
 if (dependency.context !== 'rustok_api::ports::PortContext' || dependency.error !== 'rustok_api::ports::PortError') fail('consumer context/error drift');
 
 const manifest = read('crates/modules/rustok-seo/rustok-module.toml');
-hasAll(manifest, ['[fba.consumer]', 'registry = "contracts/seo-fba-registry.json"', 'profile = "seo_image_descriptor"', 'media.asset_read.v1'], 'manifest');
+hasAll(manifest, ['[fba.consumer]', 'registry = "contracts/seo-fba-registry.json"', 'profile = "seo_image_descriptor"', `provider_contracts = ["${mediaReadContractId}"]`], 'manifest');
 
 if (registry.evidence?.provider_fallback_smoke !== providerFallbackSmokePath) fail('registry missing provider fallback smoke source');
 if (registry.evidence?.consumer_runtime_order_smoke !== consumerRuntimeOrderSmokePath) fail('registry consumer runtime-order smoke path drift');
@@ -93,7 +90,7 @@ for (const requiredFile of [
   if (!(artifactTemplate.required_files ?? []).includes(requiredFile)) fail(`consumer runtime artifact template misses ${requiredFile}`);
   if (!(registry.contract_tests?.consumer_runtime_artifacts?.required_files ?? []).includes(requiredFile)) fail(`registry consumer runtime artifacts miss ${requiredFile}`);
 }
-for (const field of ['captured_at', 'provider_contract_version', 'consumer_profile', 'operation', 'profile', 'context', 'input', 'result', 'redactions_applied']) {
+for (const field of ['captured_at', 'provider_contract_id', 'consumer_profile', 'operation', 'profile', 'context', 'input', 'result', 'redactions_applied']) {
   if (!(artifactTemplate.required_top_level_fields ?? []).includes(field)) fail(`consumer runtime artifact template misses field ${field}`);
 }
 for (const field of ['missing_image_alt', 'missing_image_size', 'seo_targets_checked', 'fallback_images_preserved', 'proxied_relative_urls']) {

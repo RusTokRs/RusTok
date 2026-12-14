@@ -90,9 +90,6 @@ pub(crate) fn validate_default_enabled_server_contract(
         .map(|slug| slug.trim())
         .filter(|slug| !slug.is_empty())
         .filter_map(|slug| manifest.modules.get(slug).map(|spec| (slug, spec)))
-        // Automatic connectors express intent even while an owner is off.
-        // The manifest validates their installed dependencies separately.
-        .filter(|(_, spec)| spec.automatic_connector != Some(true))
         .flat_map(|(slug, spec)| {
             spec.depends_on
                 .as_deref()
@@ -117,20 +114,6 @@ pub(crate) fn validate_default_enabled_server_contract(
             "default_enabled must include optional dependency closure: {}",
             missing_default_dependencies.join(", ")
         );
-    }
-
-    for slug in &default_enabled_set {
-        if let Some(spec) = manifest
-            .modules
-            .get(*slug)
-            .filter(|spec| spec.automatic_connector == Some(true))
-        {
-            for owner in spec.depends_on.as_deref().unwrap_or_default() {
-                if !server_default_modules.contains(owner.trim()) {
-                    anyhow::bail!("default connector {slug} requires server build owner {owner}");
-                }
-            }
-        }
     }
 
     let missing_server_defaults = default_enabled

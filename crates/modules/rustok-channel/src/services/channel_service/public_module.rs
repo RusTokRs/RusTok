@@ -1,18 +1,62 @@
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
-use rustok_api::{PortActorKind, PortContext, PortError};
+use rustok_api::{ChannelContext, PortActorKind, PortContext, PortError, RequestContext};
 use rustok_channel_ports::{
     CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleReadPort, ChannelPublicModuleSelector,
     ReadChannelPublicModule,
 };
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
+use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QuerySelect};
 
 use super::{ChannelService, normalize_channel_slug, normalize_module_slug};
-use crate::entities::channel;
+use crate::entities::{channel, channel_module_binding};
+use crate::{ChannelError, ChannelResult};
 use crate::ports::{map_channel_error, parse_tenant_id};
 
 const MAX_PUBLIC_MODULE_READ_DEADLINE: Duration = Duration::from_secs(30);
+
+impl ChannelService {
+    /// Intersect the tenant's effective storefront policy with the active
+    /// channel's public module bindings. A channel can disable, never install
+    /// or re-enable, a module outside that policy.
+    pub async fn admit_storefront_modules(
+        &self,
+        tenant_id: uuid::Uuid,
+        request: &RequestContext,
+        selected: Option<&ChannelContext>,
+        mut enabled: Vec<String>,
+    ) -> ChannelResult<Vec<String>> {
+        if tenant_id.is_nil() || request.tenant_id != tenant_id {
+            return Err(ChannelError::Validation("storefront module tenant mismatch".into()));
+        }
+        let (id, slug) = match (request.channel_id, request.channel_slug.as_deref(), selected) {
+            (None, None, None) => return Ok(enabled),
+            (Some(id), Some(slug), Some(context))
+                if context.id == id && context.slug == slug
+                    && context.tenant_id == tenant_id && context.is_active => (id, slug),
+            _ => return Err(ChannelError::Validation("storefront module channel mismatch".into())),
+        };
+
+        let txn = self.begin_resolution_snapshot().await?;
+        let model = Self::ensure_channel_for_tenant_on(&txn, tenant_id, id).await?;
+        if !model.is_active || model.slug != slug {
+            return Err(ChannelError::NotFound(id));
+        }
+        let disabled: HashSet<String> = channel_module_binding::Entity::find()
+            .filter(channel_module_binding::Column::ChannelId.eq(id))
+            .filter(channel_module_binding::Column::IsEnabled.eq(false))
+            .select_only()
+            .column(channel_module_binding::Column::ModuleSlug)
+            .into_tuple::<String>()
+            .all(&txn)
+            .await?
+            .into_iter()
+            .collect();
+        txn.commit().await?;
+        enabled.retain(|slug| !disabled.contains(slug));
+        Ok(enabled)
+    }
+}
 
 pub fn in_process_public_module_read_port(
     db: DatabaseConnection,

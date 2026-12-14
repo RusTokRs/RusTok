@@ -16,6 +16,7 @@ const STOREFRONT_SAME_BRAND_QUERY: &str = "query StorefrontSameBrand($locale: St
 const STOREFRONT_RECOMMENDATIONS_QUERY: &str = "query StorefrontProductRecommendations($productId: UUID!, $locale: String, $currencyCode: String) { storefrontProductRecommendations(productId: $productId, locale: $locale, currencyCode: $currencyCode) { related { ...RecommendationCard } accessories { ...RecommendationCard } } } fragment RecommendationCard on GqlStorefrontRelatedProduct { id title handle image { mediaId url altText position } priceFrom { currencyCode amount compareAtAmount onSale } }";
 const STOREFRONT_PRICING_PRODUCT_QUERY: &str = "query StorefrontProductPricing($locale: String, $id: UUID!, $currencyCode: String, $regionId: UUID, $priceListId: UUID, $channelId: UUID, $channelSlug: String, $quantity: Int) { storefrontPricingProduct(locale: $locale, id: $id, currencyCode: $currencyCode, regionId: $regionId, priceListId: $priceListId, channelId: $channelId, channelSlug: $channelSlug, quantity: $quantity) { resolutionContext { currencyCode regionId priceListId channelId channelSlug quantity } resolvedAt id variants { id title sku effectivePrice { source { priceId kind ruleKind adjustmentPercent } currencyCode amount compareAtAmount discountPercent onSale priceListId channelId channelSlug } } } }";
 const STOREFRONT_CATALOG_SEARCH_OPTIONS_QUERY: &str = "query StorefrontCatalogSearchOptions($locale: String!) { storefrontCatalogSearchOptions(locale: $locale) { categoryOptions { value label name parentId } attributeOptions { value label } } }";
+const STOREFRONT_SHOP_CATEGORIES_QUERY: &str = "query StorefrontShopCategories($locale: String!) { storefrontCatalogSearchOptions(locale: $locale, shopPreview: true) { categoryOptions { value label name parentId imageUrl } } }";
 const STOREFRONT_CATALOG_FACETS_QUERY: &str = "query StorefrontCatalogFacets($locale: String, $filter: StorefrontProductCatalogFilter, $facetCodes: [String!]!) { storefrontProductCatalogFacets(locale: $locale, filter: $filter, facetCodes: $facetCodes) { code label valueType isLocalized isEnumerable isTruncated totalProducts values { value label count } } }";
 
 impl From<rustok_graphql::GraphqlHttpError> for ApiError {
@@ -207,6 +208,28 @@ pub async fn fetch_catalog_search_options(
     })
 }
 
+pub(super) async fn fetch_shop_categories(
+    locale: String,
+) -> Result<Vec<ProductCatalogCategoryOption>, ApiError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Categories {
+        category_options: Vec<ProductCatalogCategoryOption>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Response {
+        storefront_catalog_search_options: Categories,
+    }
+
+    let response: Response = request(
+        STOREFRONT_SHOP_CATEGORIES_QUERY,
+        CatalogSearchOptionsVariables { locale },
+    ).await?;
+    Ok(response.storefront_catalog_search_options.category_options)
+}
+
 /// Facet counting shares the catalog filter set but never paginates: buckets are aggregated over
 /// every matching product.
 fn catalog_facets_filter(controls: &CatalogListInput) -> StorefrontProductsFilter {
@@ -243,6 +266,7 @@ pub(super) async fn fetch_products(
     locale: Option<String>,
     controls: CatalogListInput,
     page: u64,
+    per_page: u64,
 ) -> Result<ProductList, ApiError> {
     let products_response: StorefrontProductsResponse = request(
         STOREFRONT_PRODUCTS_QUERY,
@@ -256,7 +280,7 @@ pub(super) async fn fetch_products(
                 attribute_filters: controls.attribute_filters,
                 currency_code: controls.currency_code,
                 page: Some(page),
-                per_page: Some(crate::core::CATALOG_PER_PAGE),
+                per_page: Some(per_page),
             },
         },
     )

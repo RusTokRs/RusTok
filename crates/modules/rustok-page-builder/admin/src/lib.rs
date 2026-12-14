@@ -90,7 +90,7 @@ pub use draft_session::{
 pub use editor::{ConsumerPropertiesPanel, PageBuilderCapabilityExecution};
 pub use model::{AdminCanvasController, AdminCanvasEffect, AdminCanvasError, SaveAttempt};
 pub use palette_access::{
-    dispatch_browser_intent_with_palette_access, validate_browser_palette_access,
+    browser_palette_block_id, dispatch_browser_intent_with_palette_access, validate_browser_palette_access,
 };
 pub use provider_status::{PageBuilderAdminProviderState, PageBuilderAdminProviderStatus};
 pub use publish_scenario_selection::{

@@ -75,6 +75,8 @@ mod seo_targets;
 #[cfg(feature = "server")]
 pub mod services;
 #[cfg(feature = "server")]
+pub mod storefront_section_routes;
+#[cfg(feature = "server")]
 mod translation_evidence;
 #[cfg(feature = "server")]
 mod translation_target;

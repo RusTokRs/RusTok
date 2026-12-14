@@ -8,7 +8,7 @@
     {
       "module": "media",
       "registry": "crates/modules/rustok-media/contracts/media-fba-registry.json",
-      "contract_version": "media.asset_read.v1",
+      "contract_id": "media.asset_read",
       "port": "MediaAssetReadPort",
       "operations": ["lookup_asset_references", "list_asset_references"],
       "required_profiles": ["in_process", "grpc_loopback"],
@@ -20,7 +20,7 @@
     {
       "module": "media",
       "registry": "crates/modules/rustok-media/contracts/media-fba-registry.json",
-      "contract_version": "media.asset_write.v1",
+      "contract_id": "media.asset_write",
       "port": "MediaAssetWritePort",
       "operations": ["retain_asset_reference", "release_asset_reference"],
       "required_profiles": ["in_process", "grpc_loopback"],

@@ -31,7 +31,7 @@ disabled={form.formState.isSubmitting || writeAcknowledged}`);
   writeFixtureFile(root, 'apps/next-admin/packages/blog/src/api/posts.ts',
     'requestedLocale: string;\neffectiveLocale: string;');
   writeFixtureFile(root, 'apps/next-admin/packages/forum/src/index.ts',
-    "id: 'forum'\nregisterAdminModule\nnavItems: [forumNav]\nforumNav\nForumReplyEditor\nForumTopicEditor\nexport * from './api/forum'");
+    "id: 'forum'\nregisterAdminModule\nnavItems: [forumNav]\nforumNav\nForumReplyEditor\nForumTopicEditor\nexport { ForumReplyComposer } from './pages/reply-composer'\nexport { ForumTopicComposer } from './pages/topic-composer'\nexport * from './api/forum'");
   writeFixtureFile(root, 'apps/next-admin/packages/forum/src/nav.ts',
     "title: 'Forum'\n/dashboard/forum/topic\n/dashboard/forum/reply");
   writeFixtureFile(root, 'apps/next-admin/packages/forum/src/api/forum.ts',
@@ -43,11 +43,16 @@ export interface ForumTopicSummary extends ForumTopicMergeCandidate {
   slug: string;
 }
 listForumTopics
-items {
-          id
-          locale
-          ${options.selectorMissingEffectiveLocale ? '' : 'effectiveLocale'}
-          title
+query AdminForumTopics($locale: String) {
+  forumTopics(locale: $locale) {
+    items {
+      id
+      title
+      slug
+      locale
+      ${options.selectorMissingEffectiveLocale ? '' : 'effectiveLocale'}
+    }
+  }
 }
 getForumTopic
 createForumTopic
@@ -73,14 +78,22 @@ ${options.legacyAdapterImport ? "from './rt-json-format'" : ''}`);
 profile='discussion'
 from '../api/forum'
 initialData?.requestedLocale
-initialData?.effectiveLocale
+topicEditorSeed(initialData, initialData?.requestedLocale ?? hostLocale,
+from '../core/topic-editor'
 validateRichTextDocument
 richTextDocumentHasText
 contentLocale={contentLocale}
-disabled={form.formState.isSubmitting}
+const editorBusy = switchingLocale || moderationBusy || form.formState.isSubmitting;
+disabled={editorBusy}
 createForumTopic
 updateForumTopic
 ${options.forumPlainTextMissingBidi ? '' : "lang={contentLocale}\ndir='auto'\ndir='ltr'\nlang: category.effectiveLocale\ndir: 'auto' as const"}`);
+  writeFixtureFile(root, 'apps/next-admin/packages/forum/src/core/topic-editor.ts',
+    `export function topicEditorSeed(
+topicContentLocale(detail.requestedLocale) !== active
+${options.editorUsesFallbackLocale ? 'detail.effectiveLocale' : 'topicContentLocale(detail.effectiveLocale) === active'}
+title: exact?.title ?? ''
+body: exact?.body.document ?? emptyRichTextDocument()`);
   if (options.legacyAdapterFile) {
     writeFixtureFile(root, 'apps/next-admin/packages/forum/src/components/rt-json-format.ts',
       "normalizeRtJsonPayload\nstringifyRtDoc\nversion: 'rt_json_v1'");
@@ -113,17 +126,21 @@ ${options.forumPlainTextMissingBidi ? '' : "lang={contentLocale}\ndir='auto'\ndi
   const selectorBidi = options.selectorMissingEffectiveLocale
     ? ''
     : "lang={topic.effectiveLocale}\ndir='auto'";
-  writeFixtureFile(root, 'apps/next-admin/src/app/dashboard/forum/reply/page.tsx',
-    `@rustok/forum-admin
-${options.blogRoute ? 'packages/blog/src\n' : ''}ForumReplyEditor
+  for (const [page, composer] of [['reply', 'ForumReplyComposer'], ['topic', 'ForumTopicComposer']]) {
+    writeFixtureFile(root, `apps/next-admin/src/app/dashboard/forum/${page}/page.tsx`,
+      `import { ${composer} } from '@rustok/forum-admin'
+<${composer} requestedTopicId={readRouteSelection(params, 'topic_id')} />
+${page === 'reply' && options.blogRoute ? 'packages/blog/src' : ''}`);
+  }
+  writeFixtureFile(root, 'apps/next-admin/packages/forum/src/pages/reply-composer.tsx',
+    `ForumReplyEditor
 listForumTopics
 getForumTopic
 selectedTopicSummary.locale
 initialContentLocale={selectedTopic.effectiveLocale}
 ${selectorBidi}`);
-  writeFixtureFile(root, 'apps/next-admin/src/app/dashboard/forum/topic/page.tsx',
-    `@rustok/forum-admin
-ForumTopicEditor
+  writeFixtureFile(root, 'apps/next-admin/packages/forum/src/pages/topic-composer.tsx',
+    `ForumTopicEditor
 listForumCategories
 listForumTopics
 getForumTopic
@@ -250,4 +267,10 @@ test('rejects a reply editor that submits a stale render snapshot instead of cur
   const result = spawnSync(process.execPath, [scriptPath], { cwd: root, encoding: 'utf8' });
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /Forum reply editor missing const submittedDocument = documentRef.current/);
+});
+
+test('Forum topic editor ownership rejects editing a fallback-locale document as exact', () => {
+  const result = run(fixture({ editorUsesFallbackLocale: true }));
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Forum topic editor locale policy missing .*effectiveLocale/);
 });

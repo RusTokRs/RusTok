@@ -524,6 +524,32 @@ const HOMEPAGE_CHANNELS_QUERY: &str = "query PagesHomepageChannels { pagesHomepa
 const HOMEPAGE_WORKSPACE_QUERY: &str = "query PagesHomepageWorkspace($channelId: UUID!, $targetId: UUID) { pagesHomepageWorkspace(channelId: $channelId, targetId: $targetId) { channelId targetId revision locales sections { key } assignments { locale section pageId inheritedPageId } } }";
 const HOMEPAGE_ASSIGNMENT_MUTATION: &str = "mutation SetPagesHomepageAssignment($input: SetPagesHomepageAssignmentInput!) { setPagesHomepageAssignment(input: $input) { channelId targetId revision locales sections { key } assignments { locale section pageId inheritedPageId } } }";
 
+const HOMEPAGE_PAGE_OPTIONS_QUERY: &str = "query PagesHomepagePageOptions($channelId: UUID!, $locale: String!, $search: String, $offset: Int, $includePageIds: [UUID!]) { pagesHomepagePageOptions(channelId: $channelId, locale: $locale, search: $search, offset: $offset, includePageIds: $includePageIds) { options { id title slug } included { id title slug } nextOffset } }";
+
+pub(crate) async fn fetch_homepage_page_options(
+    token: Option<String>,
+    tenant_slug: String,
+    channel_id: uuid::Uuid,
+    locale: String,
+    search: Option<String>,
+    offset: i32,
+    include_page_ids: Vec<uuid::Uuid>,
+) -> Result<crate::model::HomepagePageOptions, ApiError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Response { pages_homepage_page_options: crate::model::HomepagePageOptions }
+    let response: Response = request(
+        HOMEPAGE_PAGE_OPTIONS_QUERY,
+        serde_json::json!({
+            "channelId": channel_id, "locale": locale, "search": search, "offset": offset,
+            "includePageIds": include_page_ids,
+        }),
+        token,
+        Some(tenant_slug),
+    ).await?;
+    Ok(response.pages_homepage_page_options)
+}
+
 pub(crate) async fn fetch_homepage_channels(
     token: Option<String>,
     tenant_slug: Option<String>,
@@ -568,6 +594,44 @@ pub(crate) async fn save_homepage_assignment(
         tenant_slug,
     ).await?;
     Ok(response.set_pages_homepage_assignment)
+}
+
+const HOMEPAGE_WEB_ROUTING_QUERY: &str = "query PagesHomepageWebRouting($channelId: UUID!, $targetId: UUID) { pagesHomepageWebRouting(channelId: $channelId, targetId: $targetId) { channelId targetId revision canEditRouting canEditShopUrls canEditBlogSegment canEditForumSegment hideLocalePrefix inheritedHideLocalePrefix routes { locale segment inheritedSegment explicitBlogSegment effectiveBlogSegment explicitForumSegment effectiveForumSegment } } }";
+const HOMEPAGE_WEB_ROUTING_MUTATION: &str = "mutation SetPagesHomepageWebRouting($input: SetPagesHomepageWebRoutingInput!) { setPagesHomepageWebRouting(input: $input) { channelId targetId revision canEditRouting canEditShopUrls canEditBlogSegment canEditForumSegment hideLocalePrefix inheritedHideLocalePrefix routes { locale segment inheritedSegment explicitBlogSegment effectiveBlogSegment explicitForumSegment effectiveForumSegment } } }";
+
+pub(crate) async fn fetch_homepage_web_routing(
+    token: Option<String>,
+    tenant_slug: String,
+    channel_id: uuid::Uuid,
+    target_id: Option<uuid::Uuid>,
+) -> Result<crate::model::HomepageWebRouting, ApiError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Response { pages_homepage_web_routing: crate::model::HomepageWebRouting }
+    let response: Response = request(
+        HOMEPAGE_WEB_ROUTING_QUERY,
+        serde_json::json!({ "channelId": channel_id, "targetId": target_id }),
+        token,
+        Some(tenant_slug),
+    ).await?;
+    Ok(response.pages_homepage_web_routing)
+}
+
+pub(crate) async fn save_homepage_web_routing(
+    token: Option<String>,
+    tenant_slug: String,
+    input: crate::model::HomepageWebRoutingInput,
+) -> Result<crate::model::HomepageWebRouting, ApiError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Response { set_pages_homepage_web_routing: crate::model::HomepageWebRouting }
+    let response: Response = request(
+        HOMEPAGE_WEB_ROUTING_MUTATION,
+        serde_json::json!({ "input": input }),
+        token,
+        Some(tenant_slug),
+    ).await?;
+    Ok(response.set_pages_homepage_web_routing)
 }
 
 pub(crate) async fn starter_editor_document(

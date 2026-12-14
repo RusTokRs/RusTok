@@ -127,3 +127,13 @@ product-buyer-availabilityInStock = In stock
 product-buyer-availabilityOutOfStock = Out of stock
 product-buyer-availabilityToOrder = Available to order
 product-buyer-availabilityQuantityUnavailable = Requested quantity unavailable
+
+product-shop-categories = Shop by category
+product-shop-categories-error = Categories could not be loaded.
+product-shop-products-error = Products could not be loaded.
+product-shop-retry = Try again
+product-shop-loading = Loading catalog…
+
+product-shop-new-products = New products
+product-shop-search-submit = Search catalog
+product-shop-view-all-products = View all products

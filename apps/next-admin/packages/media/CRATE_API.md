@@ -14,6 +14,8 @@
 ### Exported Components & Pages
 
 - `MediaPage` (default export & alias `MediaAdminPage`): Client component rendering server-paginated media library rows (24 per page), usage statistics (`fileCount`, `totalBytes`), validated preview links, MIME types, and action controls.
+- `SelectedMediaImage`: Shows a thumbnail and filename for an exact Media asset in the authenticated dashboard scope. Uses Media Read, not List; missing or broken delivery is reported without changing the consumer’s selection.
+- `MediaImagePicker`: Browses public image candidates with Media List; returns an asset ID without writing a consumer relation.
 - `MediaActions`: Controlled delete-confirmation button receiving pending/disabled state and a callback from the library-wide mutation coordinator.
 
 ### Navigation
@@ -27,6 +29,7 @@
 - `DELETE_MEDIA_MUTATION`: GraphQL mutation executing asset deletion by tenant ID and asset UUID.
 - `listMedia(opts, pagination)`: Fetches paginated media items with clamped integer bounds (`page >= 1`, `1 <= limit <= 100`), rejecting unsafe offsets and malformed/foreign responses.
 - `loadMediaPage(opts, pagination)`: Returns the actual page and owner response; if the requested page is outside the returned total, reads page one once with the same filters and session.
+- `getMediaItem(opts, id)`: Reads the exact asset through `mediaItem`, requiring the tenant and pinned dashboard session and rejecting mismatched responses.
 - `mediaUsage(opts)`: Retrieves asset storage metrics for the tenant.
 - `deleteMedia(id, opts)`: Deletes a specific media asset permanently.
 - `formatBytes(bytes: number): string`: Formats raw bytes into human-readable strings (`B`, `KB`, `MB`, `GB`) with lower-bound clamping for negative values.

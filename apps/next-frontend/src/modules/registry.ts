@@ -43,6 +43,7 @@ export type StorefrontRenderContext = {
   enabledModules: string[];
   tenantSlug: string | null;
   tenantId: string | null;
+  sectionIndexHrefs?: Readonly<Partial<Record<"shop" | "blog" | "forum", string>>>;
   graphql: typeof storefrontGraphql;
 };
 

@@ -385,8 +385,8 @@ export async function fetchStorefrontTopic(options: {
   token?: string;
   topicId: string;
   locale?: string;
-}): Promise<ForumTopicDetail | null> {
-  const result = await storefrontGraphql<{
+}, graphql: typeof storefrontGraphql = storefrontGraphql): Promise<ForumTopicDetail | null> {
+  const result = await graphql<{
     forumStorefrontAudienceTopic: ForumTopicDetail | null;
   }>({
     query: STOREFRONT_TOPIC_QUERY,
@@ -412,8 +412,8 @@ export async function fetchStorefrontReplies(options: {
   /** Opaque cursor returned as `nextCursor` by the previous page. */
   after?: string | null;
   perPage?: number;
-}): Promise<{ items: ForumReplyDetail[]; nextCursor: string | null }> {
-  const result = await storefrontGraphql<{
+}, graphql: typeof storefrontGraphql = storefrontGraphql): Promise<{ items: ForumReplyDetail[]; nextCursor: string | null }> {
+  const result = await graphql<{
     forumStorefrontReplies: { items: ForumReplyDetail[]; nextCursor: string | null };
   }>({
     query: STOREFRONT_REPLIES_QUERY,
@@ -633,8 +633,8 @@ export async function resolveStorefrontTopicRoute(options: {
   locale: string;
   shortId: string;
   slug: string;
-}): Promise<StorefrontForumTopicRouteResolution | null> {
-  const result = await storefrontGraphql<{
+}, graphql: typeof storefrontGraphql = storefrontGraphql): Promise<StorefrontForumTopicRouteResolution | null> {
+  const result = await graphql<{
     forumStorefrontTopicRouteDecision: StorefrontForumTopicRouteResolution | null;
   }>({
     query: STOREFRONT_FORUM_TOPIC_ROUTE_QUERY,

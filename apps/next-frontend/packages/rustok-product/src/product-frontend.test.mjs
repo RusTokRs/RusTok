@@ -10,8 +10,10 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { loadTypeScriptCore } from "../../../../../scripts/verify/ts-core-fixture.mjs";
 import {
   fetchCatalogSearchOptions,
+  fetchShopCategoryOptions,
   fetchStorefrontCatalogFacets,
   fetchStorefrontProducts,
   fetchStorefrontProduct,
@@ -20,7 +22,10 @@ import {
   storefrontProductHref,
   storefrontProductSubject,
 } from "./api/products.ts";
-import { catalogPageHref, catalogPageTargets, parseCatalogPage, storefrontCatalogReturnHref } from "./catalog/pagination.ts";
+import {
+  catalogPageHref, catalogPageTargets, newestPublishedCatalogHref, newestPublishedCatalogSort,
+  normalizeCatalogSort, parseCatalogPage, storefrontCatalogReturnHref,
+} from "./catalog/pagination.ts";
 import {
   buildProductSpecificationLabels,
   buildProductSpecifications,
@@ -51,6 +56,72 @@ test("catalog page routes use whole GraphQL Int values and recover after pages d
   assert.deepEqual(catalogPageTargets(2, 12, 25, false, false), { previous: 1, next: null });
   assert.deepEqual(catalogPageTargets(5, 12, 25, false, true), { previous: 1, next: null });
   assert.deepEqual(catalogPageTargets(1, 12, 0, false, true), { previous: null, next: null });
+});
+
+test("shop category cards link the admitted roots and bounded direct children in owner order", () => {
+  const { parsePricingUuid } = loadTypeScriptCore(
+    new URL("../../rustok-pricing/src/core.ts", import.meta.url), ["parsePricingUuid"],
+  );
+  const { buildShopCategoryCards } = loadTypeScriptCore(
+    new URL("./catalog/shop-categories.ts", import.meta.url), ["buildShopCategoryCards"], { parsePricingUuid },
+  );
+  const id = (n) => `00000000-0000-0000-0000-${String(n).padStart(12, "0")}`;
+  const row = (n, parentId, name) => ({ value: id(n), name, label: `Filter path ${n}`, parentId });
+  const rows = [
+    row(10, id(1), "Duplicated child"),
+    row(11, id(1), " Подкатегория "),
+    row(1, null, " Категория "),
+    row(11000, id(11), "Grandchild"),
+    { ...row(10, id(1), "Conflicting child"), value: `{${id(10)}}` },
+    row(12, id(1), ""),
+    row(13, id(1), "Ещё"),
+    row(14, id(1), "Over child limit"),
+    row(280, null, "Ambiguous root"),
+    row(280, id(1), "Duplicate root"),
+    row(290, id(290), "Self-parented"),
+    row(299, id(290), "Not promoted"),
+    row(300, "unknown", "Malformed parent"),
+    row(301, id(302), "Orphan"),
+    row(303, undefined, "Missing parent field"),
+    row(0, null, "Nil"),
+    ...Array.from({ length: 8 }, (_, index) => row(index + 2, null, "Root")),
+  ];
+  const cards = buildShopCategoryCards("/ru/products", rows);
+  assert.deepEqual(cards.map(({ root }) => root.id), Array.from({ length: 8 }, (_, index) => id(index + 1)));
+  assert.equal(cards[0].root.label, "Категория");
+  assert.equal(cards[0].root.href, `/ru/products?category_id=${id(1)}`);
+  assert.deepEqual(cards[0].children.map(({ label }) => label), ["Подкатегория", "Filter path 12", "Ещё"]);
+  assert.equal(cards[0].children[0].href, `/ru/products?category_id=${id(11)}`);
+  assert.ok(cards.slice(1).every(({ children }) => children.length === 0));
+});
+
+test("Shop category images use the separate category-only operation and the current storefront tenant", async () => {
+  const option = {
+    value: "99999999-0000-0000-0000-000000000001",
+    name: "Cameras",
+    label: "Cameras",
+    parentId: null,
+    imageUrl: "https://cdn.example/categories/cameras.webp",
+  };
+  const result = await fetchShopCategoryOptions(async ({ query, variables, tenant }) => {
+    assert.match(query, /shopPreview: true/);
+    assert.match(query, /categoryOptions \{ value label name parentId imageUrl \}/);
+    assert.doesNotMatch(query, /attributeOptions|imageMediaId/);
+    assert.deepEqual(variables, { locale: "en" });
+    assert.equal(tenant, "demo");
+    return { data: { storefrontCatalogSearchOptions: { categoryOptions: [option] } } };
+  }, "en", "demo");
+  assert.deepEqual(result, [option]);
+});
+
+test("the Shop new arrivals catalog link keeps exact publication sorting without carrying filters", () => {
+  const url = new URL(newestPublishedCatalogHref("ru"), "https://store.example");
+  assert.equal(url.pathname, "/ru/products");
+  assert.equal(url.search, "?sort_by=published_at&sort_direction=desc");
+  assert.deepEqual(
+    normalizeCatalogSort(url.searchParams.get("sort_by"), url.searchParams.get("sort_direction")),
+    newestPublishedCatalogSort,
+  );
 });
 
 test("pagination replaces only page, including recovery to the canonical first-page URL", () => {

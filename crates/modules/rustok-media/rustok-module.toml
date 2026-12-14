@@ -35,7 +35,7 @@ leptos_locales_path = "admin/locales"
 
 [fba.provider]
 registry = "contracts/media-fba-registry.json"
-contract_version = "media.asset_read.v1"
+contract_id = "media.asset_read"
 context = "rustok_api::ports::PortContext"
 error = "rustok_api::ports::PortError"
 fallback_profiles = ["embedded_native"]

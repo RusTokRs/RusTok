@@ -9,7 +9,7 @@
  */
 
 import { cache } from "react";
-import { storefrontGraphql } from "@/shared/lib/graphql";
+import { storefrontGraphql } from "@/shared/lib/graphql.server";
 import {
   type PageDetail,
   type PageTranslation,

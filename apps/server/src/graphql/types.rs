@@ -72,19 +72,34 @@ impl Tenant {
                     "Site language selection is temporarily unavailable",
                 )
             })?;
-        let hide_locale_prefix = match TenantService::new(db.clone())
+        let global_hide_locale_prefix = match TenantService::new(db.clone())
             .find_tenant_module(self.id, "channel")
             .await
         {
             Ok(module) => module
                 .filter(|record| record.enabled != Some(false))
-                .is_some_and(|record| rustok_api::request::hide_storefront_locale_prefix(&record.settings)),
+                .is_some_and(|record| {
+                    rustok_api::request::hide_storefront_locale_prefix(&record.settings)
+                }),
             Err(_) => {
                 // Keep the known language projection usable and fall back to
                 // the existing prefixed URLs if the optional setting cannot be read.
                 tracing::warn!("Site URL policy unavailable; keeping language prefixes");
                 false
             }
+        };
+        let hide_locale_prefix = if let Some(channel) = ctx.data_opt::<rustok_api::ChannelContext>() {
+            match rustok_channel::ChannelService::new(db.clone())
+                .storefront_homepage_web_routing(self.id, channel).await
+            {
+                Ok(routing) => routing.hide_locale_prefix.unwrap_or(global_hide_locale_prefix),
+                Err(_) => {
+                    tracing::warn!("Channel URL policy unavailable; keeping language prefixes");
+                    false
+                }
+            }
+        } else {
+            global_hide_locale_prefix
         };
         Ok(SiteLanguageSelection {
             default_locale: policy.default_locale.into_inner(),
@@ -911,8 +926,6 @@ pub struct ModuleDependencyPreview {
     pub missing_dependencies: Vec<String>,
     pub blocking_dependents: Vec<String>,
     pub retained_dependencies: Vec<String>,
-    pub added_connectors: Vec<String>,
-    pub removed_connectors: Vec<String>,
     pub blocked_reason: Option<String>,
 }
 

@@ -127,7 +127,7 @@ test('rejects a projection that stops publishing the neutral reindex event', () 
   const result = rejects((root) => mutate(
     root,
     'crates/modules/rustok-blog/src/services/comment_projection.rs',
-    (source) => source.replace('DomainEvent::ReindexRequested', 'DomainEvent::Other'),
+    (source) => source.replaceAll('DomainEvent::ReindexRequested', 'DomainEvent::Other'),
   ));
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /DomainEvent::ReindexRequested/);
@@ -203,4 +203,24 @@ test('rejects a migration that fails to backfill the old receipt frontier', () =
   ));
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /missing SELECT MAX/);
+});
+
+test('rejects unchecked projection revision arithmetic', () => {
+  const result = rejects((root) => mutate(
+    root,
+    'crates/modules/rustok-blog/src/services/comment_projection.rs',
+    (source) => source.replace('.checked_add(1)', '.wrapping_add(1)'),
+  ));
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /revision must advance with checked_add/);
+});
+
+test('rejects publishing a Blog post edit event from the projection', () => {
+  const result = rejects((root) => mutate(
+    root,
+    'crates/modules/rustok-blog/src/services/comment_projection.rs',
+    (source) => source.replace('DomainEvent::ReindexRequested', 'DomainEvent::BlogPostUpdated'),
+  ));
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /forbidden stale marker DomainEvent::BlogPostUpdated/);
 });

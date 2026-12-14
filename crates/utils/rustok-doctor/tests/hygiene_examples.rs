@@ -1412,3 +1412,322 @@ fn production() -> Result<(), DatabaseError> {
             .any(|f| f.pattern_id == "P-LINT-SUPPRESSION" && f.line == 17)
     );
 }
+
+#[test]
+fn ast_rust_engineering_reports_borrowed_clone_and_owned_conversion_candidates() {
+    let source = r#"
+fn run(value: String, bytes: &[u8]) {
+    consume(&value.clone());
+    consume(&value.to_owned());
+    consume(&bytes.to_vec());
+    consume(&value.to_string());
+    consume(value.to_owned().as_str());
+    consume(bytes.to_vec().as_slice());
+    consume(value.clone().as_ref());
+    consume(value.clone());
+    consume(value.to_owned());
+    consume(value.to_owned().into_bytes());
+    consume(&value);
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/ownership.rs"), source);
+
+    let clones: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-UNNECESSARY-CLONE")
+        .map(|finding| finding.line)
+        .collect();
+    assert_eq!(clones, [3, 9]);
+
+    let owned: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-UNNECESSARY-OWNED-CONVERSION")
+        .map(|finding| finding.line)
+        .collect();
+    assert_eq!(owned, [4, 5, 6, 7, 8]);
+}
+
+#[test]
+fn ast_rust_engineering_reports_temporary_format_append_only() {
+    let source = r#"
+fn run(output: &mut String, id: u64) {
+    output.push_str(&format!("id={id}"));
+    *output += &format!(":{id}");
+    let message = format!("standalone {id}");
+    output.push_str(&message);
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/formatting.rs"), source);
+    let lines: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-STRING-FORMAT-ALLOCATION")
+        .map(|finding| finding.line)
+        .collect();
+    assert_eq!(lines, [3, 4]);
+}
+
+#[test]
+fn ast_rust_engineering_reports_front_removal_only_inside_loops() {
+    let source = r#"
+fn run(items: &mut Vec<u32>, count: usize) {
+    for _ in 0..count {
+        items.remove(0);
+    }
+    items.remove(0);
+    for _ in 0..count {
+        items.remove(1);
+    }
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/queue.rs"), source);
+    let lines: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-VEC-FRONT-REMOVE")
+        .map(|finding| finding.line)
+        .collect();
+    assert_eq!(lines, [4]);
+}
+
+#[test]
+fn ast_rust_engineering_reports_negated_contains_key_then_same_map_insert() {
+    let source = r#"
+fn run(map: &mut HashMap<String, Value>, other: &mut HashMap<String, Value>, key: String, value: Value) {
+    if !map.contains_key(&key) {
+        map.insert(key.clone(), value.clone());
+    }
+    if !other.contains_key(&key) {
+        map.insert(key, value);
+    }
+    if map.contains_key("existing") {
+        map.insert("existing".into(), Value::default());
+    }
+    map.entry("entry").or_insert(Value::default());
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/map.rs"), source);
+    let candidates: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-HASHMAP-DOUBLE-LOOKUP")
+        .collect();
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0].line, 3);
+}
+
+#[test]
+fn ast_rust_engineering_reports_redundant_collection_indirection_and_linked_lists() {
+    let source = r#"
+struct Node;
+struct Store {
+    vector: Box<Vec<u8>>,
+    text: Box<String>,
+    nodes: Vec<Box<Node>>,
+    recursive: Box<Node>,
+}
+fn run() {
+    let boxed = Box::new(Vec::<u8>::new());
+    let list = std::collections::LinkedList::<u8>::new();
+    let queue = VecDeque::<u8>::new();
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/layout.rs"), source);
+    let boxes: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-UNNECESSARY-BOXING")
+        .collect();
+    assert_eq!(boxes.len(), 4);
+    let linked: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-LINKEDLIST-LOCALITY")
+        .collect();
+    assert_eq!(linked.len(), 1);
+}
+
+#[test]
+fn ast_rust_engineering_reviews_unsafe_memory_operations_and_safety_comments() {
+    let source = r#"
+fn run() {
+    // SAFETY: the source and destination have equal valid u32 representations.
+    let value = unsafe { std::mem::transmute::<u32, u32>(1) };
+    let initialized = unsafe { maybe_uninit.assume_init() };
+    let zero: u32 = unsafe { std::mem::zeroed() };
+    let pinned = unsafe { std::pin::Pin::new_unchecked(&mut value) };
+    let projected = unsafe { pinned.as_mut().get_unchecked_mut() };
+    let ordinary = u32::from_le_bytes([0, 0, 0, 1]);
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/unsafe_memory.rs"), source);
+
+    assert_eq!(
+        findings
+            .iter()
+            .filter(|finding| finding.pattern_id == "P-RUST-TRANSMUTE-OVERUSE")
+            .count(),
+        1
+    );
+    assert_eq!(
+        findings
+            .iter()
+            .filter(|finding| finding.pattern_id == "P-RUST-MAYBEUNINIT-PROOF")
+            .count(),
+        1
+    );
+    assert_eq!(
+        findings
+            .iter()
+            .filter(|finding| finding.pattern_id == "P-RUST-ZEROED-INVALID-TYPE")
+            .count(),
+        1
+    );
+    assert_eq!(
+        findings
+            .iter()
+            .filter(|finding| finding.pattern_id == "P-RUST-PIN-UNSAFE-PROJECTION")
+            .count(),
+        2
+    );
+
+    let unsafe_blocks: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-UNSAFE-BLOCK-INVARIANT")
+        .map(|finding| finding.line)
+        .collect();
+    assert_eq!(unsafe_blocks, [5, 6, 7, 8]);
+    assert!(
+        findings
+            .iter()
+            .filter(|finding| finding.pattern_id.starts_with("P-RUST-"))
+            .all(|finding| finding.evidence == rustok_doctor::Evidence::Ast
+                && finding.confidence == rustok_doctor::Confidence::Heuristic)
+    );
+}
+
+#[test]
+fn ast_rust_engineering_does_not_treat_slice_get_unchecked_mut_as_pin_projection() {
+    let source = r#"
+fn run(slice: &mut [u8]) {
+    let _ = unsafe { slice.get_unchecked_mut(0) };
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/slice.rs"), source);
+    assert!(
+        findings
+            .iter()
+            .all(|finding| finding.pattern_id != "P-RUST-PIN-UNSAFE-PROJECTION")
+    );
+}
+
+#[test]
+fn ast_rust_engineering_accepts_safety_comments_inside_unsafe_blocks() {
+    let source = r#"
+fn run(pointer: *const u32) -> u32 {
+    unsafe {
+        // SAFETY: caller guarantees a valid, aligned pointer to one u32.
+        *pointer
+    }
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/documented_unsafe.rs"), source);
+    assert!(
+        findings
+            .iter()
+            .all(|finding| finding.pattern_id != "P-RUST-UNSAFE-BLOCK-INVARIANT")
+    );
+}
+
+#[test]
+fn ast_rust_engineering_skips_test_only_scopes_and_ignores_comments_and_strings() {
+    let source = r##"
+const TEXT: &str = "value.clone() &format!(\"x\") std::mem::transmute(1)";
+#[cfg(test)]
+mod tests {
+    fn fixture(value: String) {
+        consume(&value.clone());
+        let _ = unsafe { std::mem::zeroed::<u32>() };
+    }
+}
+fn production(value: String) {
+    consume(&value);
+}
+"##;
+    let findings = rustok_doctor::scan_source(Path::new("src/production.rs"), source);
+    assert!(
+        findings
+            .iter()
+            .all(|finding| finding.pattern_id != "P-RUST-UNNECESSARY-CLONE"
+                && finding.pattern_id != "P-RUST-ZEROED-INVALID-TYPE")
+    );
+}
+
+#[test]
+fn ast_rust_engineering_reports_owned_deserialization_with_borrowed_input() {
+    let source = r#"
+fn parse_owned<T: serde::de::DeserializeOwned>(input: &[u8]) -> Result<T, Error> {
+    decode(input)
+}
+fn parse_where<T>(input: &str) -> Result<T, Error>
+where
+    T: for<'de> serde::de::Deserialize<'de>,
+{
+    decode(input)
+}
+fn parse_borrowed<'de, T: serde::de::Deserialize<'de>>(input: &'de [u8]) -> Result<T, Error> {
+    decode(input)
+}
+fn parse_owned_buffer<T: serde::de::DeserializeOwned>(input: Vec<u8>) -> Result<T, Error> {
+    decode(&input)
+}
+fn inspect<T: serde::de::DeserializeOwned>(input: &[u8]) -> Result<(), Error> {
+    decode::<T>(input).map(drop)
+}
+fn parse_mut<T: serde::de::DeserializeOwned>(input: &mut [u8]) -> Result<T, Error> {
+    decode(&*input)
+}
+fn parse_owned_string<T: serde::de::DeserializeOwned>(input: &String) -> Result<T, Error> {
+    decode(input.as_str())
+}
+fn parse_owned_vec_ref<T: serde::de::DeserializeOwned>(input: &Vec<u8>) -> Result<T, Error> {
+    decode(input.as_slice())
+}
+fn parse_non_equivalent_higher_ranked_bound<T>(input: &[u8]) -> Result<T, Error>
+where
+    T: for<'de> serde::de::Deserialize<'static>,
+{
+    decode(input)
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/serde_zero_copy.rs"), source);
+    let lines: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-ZERO-COPY-OPPORTUNITY")
+        .map(|finding| finding.line)
+        .collect();
+    assert_eq!(lines, [2, 5, 23, 26]);
+    assert!(
+        findings
+            .iter()
+            .filter(|finding| finding.pattern_id == "P-RUST-ZERO-COPY-OPPORTUNITY")
+            .all(
+                |finding| finding.confidence == rustok_doctor::Confidence::Heuristic
+                    && finding.evidence == rustok_doctor::Evidence::Ast
+            )
+    );
+}
+
+#[test]
+fn ast_rust_engineering_reports_box_leak_but_not_other_box_ownership_transfers() {
+    let source = r#"
+fn run(value: String) {
+    let leaked = Box::leak(Box::new(value));
+    let leaked_again = std::boxed::Box::leak(Box::new(String::from("value")));
+    let raw = Box::into_raw(Box::new(String::from("raw")));
+    let owned = custom::leak(String::from("owned"));
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/lifetime.rs"), source);
+    let lines: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-LIFETIME-ESCAPE-HACK")
+        .map(|finding| finding.line)
+        .collect();
+    assert_eq!(lines, [3, 4]);
+}

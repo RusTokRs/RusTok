@@ -53,3 +53,12 @@
 
 - Native requests read the selected page and directory membership from Pages on each request. Published artifact bytes use the owner-managed versioned cache.
 - The selected-page card is a module view, not a route: embedded on its own, it shows the empty state for a page without a published landing. The route of such a page does not exist on either storefront: `resolve_storefront_page_route` answers `not_found` for it, for the canonical route and for its aliases, as the Next.js storefront route answers 404. The decision reads the landing binding on every page view.
+
+
+A published Shop assignment can mount Product sections in empty
+`div[data-rustok-shop-catalog]` markers. Dedicated categories and new arrivals
+slots supersede the combined `v1` slot. New arrivals uses the first usable
+marker in document order, regardless of the chosen 4, 8, or 12 card count.
+A legacy combined slot renders categories and at most eight cards. The existing
+CSP bridge places admitted host-side content inside the landing; the outer
+Commerce catalog link remains available without JavaScript.

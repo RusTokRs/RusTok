@@ -18,6 +18,8 @@ export type ProductCatalogCategoryOption = ProductCatalogSearchOption & {
   name?: string | null;
   /** The structural parent ID from Taxonomy; display paths are not hierarchy. */
   parentId?: string | null;
+  /** Delivery URL resolved by Media in the Shop preview; no asset identifier. */
+  imageUrl?: string | null;
 };
 
 export type ProductCatalogSearchOptions = {

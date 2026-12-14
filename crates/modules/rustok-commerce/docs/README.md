@@ -22,6 +22,10 @@ This folder contains the documentation for the umbrella module `crates/modules/r
 - split ecommerce modules own their persistence/runtime boundaries, while `rustok-commerce` coordinates cross-domain flow;
 - module-owned UI packages are connected by host applications through manifest-driven composition;
 - any cross-domain contract changes must be synchronized with the local docs of split modules and the platform central docs.
+- embedded FBA provider dependencies and invocation evidence record an explicit
+  `contract_id`; Product catalog reads use `product.catalog_read`. This
+  identifies the owner port, not the Commerce registry schema or a wire version.
+
 
 The storefront `GET /store/products` and GraphQL `storefrontProducts` lists
 use the Product provider selected by the host. Both delegate to Product when

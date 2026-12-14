@@ -1,7 +1,10 @@
-//! Delivery URLs for Product-owned attachments. Media, not Product, owns the
+//! Delivery URLs for images in Product presentation. Media, not Product, owns the
 //! public image descriptor and the delivery (CDN or checksum-bound route).
 
-use std::time::Duration;
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    time::Duration,
+};
 
 use rustok_api::PortContext;
 use rustok_media_ports::dto::MediaImageDescriptor;
@@ -9,6 +12,9 @@ pub use rustok_media_ports::MediaPublicImageProvider;
 use tokio::sync::Semaphore;
 use uuid::Uuid;
 
+use crate::services::StorefrontCategoryOption;
+
+const SHOP_ROOT_LIMIT: usize = 8;
 const READ_TIMEOUT: Duration = Duration::from_secs(2);
 static IMAGE_READS: Semaphore = Semaphore::const_new(16);
 
@@ -89,9 +95,88 @@ pub(crate) async fn resolve_product_image_descriptor(
     }
 }
 
+/// Resolve only visible root cards; children and roots after the bounded
+/// preview never cause Media reads. Caller must first admit Media for the
+/// exact tenant/channel of this Product directory.
+pub async fn resolve_shop_category_image_urls(
+    provider: &MediaPublicImageProvider,
+    context: PortContext,
+    categories: &[StorefrontCategoryOption],
+) -> HashMap<String, String> {
+    let mut jobs = tokio::task::JoinSet::new();
+    for (media_id, categories) in shop_category_image_targets(categories) {
+        let provider = provider.clone();
+        let context = context.clone();
+        jobs.spawn(async move {
+            let url = resolve_product_image_url(Some(&provider), context, media_id, "").await;
+            (categories, url)
+        });
+    }
+
+    let mut urls = HashMap::new();
+    while let Some(result) = jobs.join_next().await {
+        match result {
+            Ok((categories, Some(url))) => {
+                urls.extend(categories.into_iter().map(|category| (category, url.clone())));
+            }
+            Ok((_, None)) => {}
+            Err(error) => tracing::debug!(cancelled = error.is_cancelled(), "Shop category image lookup did not complete"),
+        }
+    }
+    urls
+}
+
+fn shop_category_image_targets(categories: &[StorefrontCategoryOption]) -> BTreeMap<Uuid, Vec<String>> {
+    let mut seen = HashSet::new();
+    let mut repeated = HashSet::new();
+    for category in categories {
+        if !seen.insert(category.value.as_str()) {
+            repeated.insert(category.value.as_str());
+        }
+    }
+    let mut targets = BTreeMap::<Uuid, Vec<String>>::new();
+    for category in categories.iter().filter(|category| {
+        category.parent_id.is_none()
+            && !repeated.contains(category.value.as_str())
+            && (!category.name.trim().is_empty() || !category.label.trim().is_empty())
+            && Uuid::parse_str(&category.value).is_ok_and(|id| !id.is_nil())
+    }).take(SHOP_ROOT_LIMIT) {
+        if let Some(id) = category.image_media_id.filter(|id| !id.is_nil()) {
+            targets.entry(id).or_default().push(category.value.clone());
+        }
+    }
+    targets
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn category_image_reads_cover_only_the_first_eight_roots_and_deduplicate_assets() {
+        let row = |id, parent_id: Option<u128>, media: Option<u128>| StorefrontCategoryOption {
+            value: Uuid::from_u128(id).to_string(),
+            name: format!("Category {id}"),
+            label: format!("Category {id}"),
+            parent_id: parent_id.map(|id| Uuid::from_u128(id).to_string()),
+            image_media_id: media.map(Uuid::from_u128),
+        };
+        let mut rows = vec![row(1, None, None), row(2, None, Some(20)), row(3, None, Some(20))];
+        rows.push(row(11, Some(2), Some(21)));
+        rows.push(row(0, None, Some(21)));
+        rows.push(row(12, None, Some(21)));
+        rows.push(row(12, Some(2), Some(22)));
+        rows.extend((4..=9).map(|id| row(id, None, Some(id + 40))));
+        let targets = shop_category_image_targets(&rows);
+        assert_eq!(targets.len(), 6); // 8 roots, one without image, one shared asset.
+        assert_eq!(targets[&Uuid::from_u128(20)], [
+            Uuid::from_u128(2).to_string(),
+            Uuid::from_u128(3).to_string(),
+        ]);
+        for omitted in [21, 22, 49] {
+            assert!(!targets.contains_key(&Uuid::from_u128(omitted)));
+        }
+    }
 
     #[test]
     fn only_accepts_real_public_image_paths() {

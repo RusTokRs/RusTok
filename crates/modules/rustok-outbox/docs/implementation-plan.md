@@ -65,7 +65,7 @@ incident runbooks remain separate release work.
 - FFA status: `in_progress`
 - FBA status: `boundary_ready`
 - Structural shape: `core_transport_ui`
-- FBA provider contract: `OutboxRelayPort` / `outbox.relay_control.v1` in
+- FBA provider contract: `OutboxRelayPort` / `outbox.relay_control` in
   `crates/modules/rustok-outbox/contracts/outbox-fba-registry.json`.
 - Static and runtime-order evidence:
   `crates/modules/rustok-outbox/contracts/evidence/outbox-contract-test-static-matrix.json`

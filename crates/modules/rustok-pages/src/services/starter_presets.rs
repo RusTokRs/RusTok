@@ -31,7 +31,7 @@ fn page_starters() -> Vec<PageStarterDescriptor> {
         PageStarterDescriptor {
             id: "ecommerce_showcase".to_string(),
             title: "Product Showcase".to_string(),
-            description: "Editorial storefront landing with a hero, editable collection highlights, and a link to the live catalog.".to_string(),
+            description: "Editable store landing with a hero, a link to the catalog, and a live catalog block for published Shop homepages.".to_string(),
             category: "ecommerce".to_string(),
             template_key: "default".to_string(),
         },
@@ -304,7 +304,12 @@ fn build_ecommerce_showcase_doc(title: &str) -> fly::FlyResult<ProjectDocument> 
         }]
     });
 
-    wrap_page_document(title, vec![hero, highlights])
+    // The Product storefront supplies data only at delivery time. The authored
+    // Pages document keeps a movable, inert component with no record snapshot.
+    let catalog = json!(rustok_page_builder::shop_catalog_slot::shop_catalog_slot_component(
+        Some("eco-live-catalog".to_string()),
+    ));
+    wrap_page_document(title, vec![hero, catalog, highlights])
 }
 
 fn build_lead_capture_doc(title: &str) -> fly::FlyResult<ProjectDocument> {
@@ -731,6 +736,45 @@ mod tests {
         let action: Value = serde_json::from_str(&cta.attributes["data-fly-action"]).unwrap();
         assert_eq!(action["kind"], "emit_event");
         assert_eq!(action["event"], "catalog:open");
+    }
+
+    #[test]
+    fn ecommerce_starter_preserves_one_inert_catalog_slot_in_static_publish() {
+        use rustok_page_builder::{
+            sanitize_static_landing_project, shop_catalog_slot::may_contain_shop_catalog_slot,
+            static_landing::StaticLandingCompiler,
+        };
+
+        let project = instantiate_starter_preset("ecommerce_showcase", "Store").unwrap();
+        let sanitized = sanitize_static_landing_project(&project).unwrap();
+        let artifact = StaticLandingCompiler::default().compile_publish(sanitized.project_data()).unwrap();
+        let html = &artifact.pages[0].body_html;
+        assert!(may_contain_shop_catalog_slot(html), "{html}");
+        assert_eq!(html.matches("data-rustok-shop-catalog=\"v1\"").count(), 1);
+        assert!(!html.contains("data-rustok-shop-catalog-source"));
+    }
+
+    #[test]
+    fn reviewed_static_shop_markup_preserves_each_catalog_marker() {
+        use rustok_page_builder::{
+            sanitize_static_landing_project, shop_catalog_slot::ShopCatalogSlot,
+            static_landing::StaticLandingCompiler,
+        };
+
+        let mut nodes = vec![json!({"id":"heading","type":"heading","tagName":"h1","content":"Store"})];
+        nodes.extend(ShopCatalogSlot::ALL.into_iter().map(|slot| {
+            json!(slot.component(Some(format!("catalog-{}", slot.marker()))))
+        }));
+        let document = wrap_page_document("Store", nodes).unwrap();
+        let project = GrapesJsCodec::encode_value(&document).unwrap();
+        let sanitized = sanitize_static_landing_project(&project).unwrap();
+        let artifact = StaticLandingCompiler::default()
+            .compile_publish(sanitized.project_data()).unwrap();
+        let html = &artifact.pages[0].body_html;
+        for slot in ShopCatalogSlot::ALL {
+            let token = format!("data-rustok-shop-catalog=\"{}\"", slot.marker());
+            assert_eq!(html.matches(token.as_str()).count(), 1, "{html}");
+        }
     }
 
     #[test]

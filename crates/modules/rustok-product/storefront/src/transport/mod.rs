@@ -6,7 +6,7 @@ mod native_server_adapter;
 
 use crate::catalog_controls::CatalogListInput;
 use crate::core::{CatalogPreviewSelector, FetchRequest, resolve_catalog_preview_selector};
-use crate::model::{ProductCatalogFacet, ProductCatalogSearchOptions, StorefrontProductsData};
+use crate::model::{ProductCatalogFacet, ProductCatalogSearchOptions, ProductList, StorefrontProductsData};
 use rustok_ui_transport::{
     UiTransportError, UiTransportPath, UiTransportResult, execute_selected_transport,
 };
@@ -32,6 +32,48 @@ fn storefront_identity_error(message: &'static str) -> ProductTransportError {
     }
 }
 
+async fn fetch_catalog_list(
+    request: &FetchRequest,
+    controls: CatalogListInput,
+    page: u64,
+    per_page: u64,
+) -> TransportResult<ProductList> {
+    let native_locale = request.locale.clone();
+    let graphql_locale = request.locale.clone();
+    let native_controls = controls.clone();
+    let list_context = graphql_error_safety::GraphqlCallContext::fetch_products(request, &controls);
+    execute_selected_transport(
+        "product",
+        selected_transport_path(),
+        move || catalog_list_native::fetch_products(native_locale, native_controls, page, per_page),
+        move || async move {
+            graphql_adapter::fetch_products(graphql_locale, controls, page, per_page)
+                .await.map_err(|error| list_context.map_error(error))
+        },
+    ).await
+}
+
+pub(crate) async fn fetch_shop_categories(
+    locale: String,
+) -> TransportResult<Vec<crate::model::ProductCatalogCategoryOption>> {
+    let native_locale = locale.clone();
+    execute_selected_transport(
+        "product",
+        selected_transport_path(),
+        move || native_server_adapter::fetch_shop_categories(native_locale),
+        move || async move {
+            let context = graphql_error_safety::GraphqlCallContext::fetch_catalog_search_options(&locale);
+            graphql_adapter::fetch_shop_categories(locale)
+                .await.map_err(|error| context.map_error(error))
+        },
+    ).await
+}
+
+pub(crate) async fn fetch_shop_catalog(locale: String, limit: u64) -> TransportResult<ProductList> {
+    let request = FetchRequest { locale: Some(locale), ..Default::default() };
+    fetch_catalog_list(&request, CatalogListInput::newest_published(), 1, limit).await
+}
+
 pub async fn fetch_products(
     request: FetchRequest,
     controls: CatalogListInput,
@@ -45,24 +87,9 @@ pub async fn fetch_products(
             ProductTransportError::graphql("product", "Invalid storefront price context")
         }
     })?;
-    let native_locale = request.locale.clone();
-    let graphql_locale = request.locale.clone();
-    let native_controls = controls.clone();
-    let list_context =
-        graphql_error_safety::GraphqlCallContext::fetch_products(&request, &controls);
     let preview_context =
         graphql_error_safety::GraphqlCallContext::fetch_products(&request, &controls);
-    let products = execute_selected_transport(
-        "product",
-        selected_transport_path(),
-        move || catalog_list_native::fetch_products(native_locale, native_controls, page),
-        move || async move {
-            graphql_adapter::fetch_products(graphql_locale, controls, page)
-                .await
-                .map_err(|error| list_context.map_error(error))
-        },
-    )
-    .await?;
+    let products = fetch_catalog_list(&request, controls, page, crate::core::CATALOG_PER_PAGE).await?;
     let selector = resolve_catalog_preview_selector(&request, products.items.first())
         .map_err(|_| storefront_identity_error("Invalid Product identifier"))?;
     let selected_product = match selector {

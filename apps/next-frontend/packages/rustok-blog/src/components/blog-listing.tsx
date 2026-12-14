@@ -20,6 +20,8 @@ import { canAdvanceSearchPage } from '../utils/search';
 export interface BlogListingViewProps {
   locale: string;
   sectionHome?: React.ReactNode;
+  indexHref?: string;
+  languageLinks?: React.ReactNode;
   searchQuery?: string;
   selectedCategory?: string;
   selectedTag?: string;
@@ -37,6 +39,8 @@ export interface BlogListingViewProps {
 export async function BlogListingView({
   locale,
   sectionHome,
+  indexHref = `/${locale}/blog`,
+  languageLinks,
   searchQuery,
   selectedCategory,
   selectedTag,
@@ -80,6 +84,7 @@ export async function BlogListingView({
           </Link>
         </div>
 
+        {languageLinks}
         {sectionHome}
 
         {/* Search & Filters */}
@@ -87,7 +92,7 @@ export async function BlogListingView({
           {/* Search bar */}
           <form
             method="GET"
-            action={`/${locale}/blog`}
+            action={indexHref}
             className="relative max-w-md w-full"
           >
             {selectedCategory && (
@@ -115,7 +120,7 @@ export async function BlogListingView({
                 {t('listing.categories')}
               </span>
               <Link
-                href={`/${locale}/blog${selectedTag ? `?tag=${encodeURIComponent(selectedTag)}` : ''}${searchQuery ? `${selectedTag ? '&' : '?'}q=${encodeURIComponent(searchQuery)}` : ''}`}
+                href={`${indexHref}${selectedTag ? `?tag=${encodeURIComponent(selectedTag)}` : ''}${searchQuery ? `${selectedTag ? '&' : '?'}q=${encodeURIComponent(searchQuery)}` : ''}`}
                 className={`rounded-full px-3 py-1 text-xs font-medium transition ${
                   !selectedCategory
                     ? 'bg-secondary text-secondary-foreground shadow-sm ring-1 ring-border'
@@ -129,7 +134,7 @@ export async function BlogListingView({
                 return (
                   <Link
                     key={cat.id}
-                    href={`/${locale}/blog?category=${encodeURIComponent(cat.id)}${selectedTag ? `&tag=${encodeURIComponent(selectedTag)}` : ''}${searchQuery ? `&q=${encodeURIComponent(searchQuery)}` : ''}`}
+                    href={`${indexHref}?category=${encodeURIComponent(cat.id)}${selectedTag ? `&tag=${encodeURIComponent(selectedTag)}` : ''}${searchQuery ? `&q=${encodeURIComponent(searchQuery)}` : ''}`}
                     className={`rounded-full px-3 py-1 text-xs font-medium transition ${
                       active
                         ? 'bg-secondary text-secondary-foreground shadow-sm ring-2 ring-primary'
@@ -146,7 +151,7 @@ export async function BlogListingView({
           {/* Tag Filters */}
           <div className="flex flex-wrap items-center gap-2">
             <Link
-              href={`/${locale}/blog${searchQuery ? `?q=${encodeURIComponent(searchQuery)}` : ''}`}
+              href={`${indexHref}${searchQuery ? `?q=${encodeURIComponent(searchQuery)}` : ''}`}
               className={`rounded-full px-3 py-1 text-xs font-medium transition ${
                 !selectedTag && !selectedCategory
                   ? 'bg-primary text-primary-foreground shadow-sm'
@@ -157,7 +162,7 @@ export async function BlogListingView({
             </Link>
             {selectedTag && !allTags.includes(selectedTag) && (
               <Link
-                href={`/${locale}/blog?tag=${encodeURIComponent(selectedTag)}${selectedCategory ? `&category=${encodeURIComponent(selectedCategory)}` : ''}${searchQuery ? `&q=${encodeURIComponent(searchQuery)}` : ''}`}
+                href={`${indexHref}?tag=${encodeURIComponent(selectedTag)}${selectedCategory ? `&category=${encodeURIComponent(selectedCategory)}` : ''}${searchQuery ? `&q=${encodeURIComponent(searchQuery)}` : ''}`}
                 className="rounded-full bg-primary text-primary-foreground px-3 py-1 text-xs font-medium shadow-sm transition"
               >
                 #{selectedTag}
@@ -168,7 +173,7 @@ export async function BlogListingView({
               return (
                 <Link
                   key={tag}
-                  href={`/${locale}/blog?tag=${encodeURIComponent(tag)}${selectedCategory ? `&category=${encodeURIComponent(selectedCategory)}` : ''}${searchQuery ? `&q=${encodeURIComponent(searchQuery)}` : ''}`}
+                  href={`${indexHref}?tag=${encodeURIComponent(tag)}${selectedCategory ? `&category=${encodeURIComponent(selectedCategory)}` : ''}${searchQuery ? `&q=${encodeURIComponent(searchQuery)}` : ''}`}
                   className={`rounded-full px-3 py-1 text-xs font-medium transition ${
                     active
                       ? 'bg-primary text-primary-foreground shadow-sm'
@@ -191,7 +196,7 @@ export async function BlogListingView({
                 <span className="inline-flex items-center gap-1 rounded-full bg-secondary px-2.5 py-0.5 font-medium text-secondary-foreground">
                   <span>{t('listing.category')}</span>
                   <Link
-                    href={`/${locale}/blog${selectedTag ? `?tag=${encodeURIComponent(selectedTag)}` : ''}${searchQuery ? `${selectedTag ? '&' : '?'}q=${encodeURIComponent(searchQuery)}` : ''}`}
+                    href={`${indexHref}${selectedTag ? `?tag=${encodeURIComponent(selectedTag)}` : ''}${searchQuery ? `${selectedTag ? '&' : '?'}q=${encodeURIComponent(searchQuery)}` : ''}`}
                     className="ml-1 font-bold text-muted-foreground hover:text-foreground"
                     title={t('listing.removeCategory')}
                   >
@@ -203,7 +208,7 @@ export async function BlogListingView({
                 <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2.5 py-0.5 font-medium text-primary">
                   <span>#{selectedTag}</span>
                   <Link
-                    href={`/${locale}/blog${selectedCategory ? `?category=${encodeURIComponent(selectedCategory)}` : ''}${searchQuery ? `${selectedCategory ? '&' : '?'}q=${encodeURIComponent(searchQuery)}` : ''}`}
+                    href={`${indexHref}${selectedCategory ? `?category=${encodeURIComponent(selectedCategory)}` : ''}${searchQuery ? `${selectedCategory ? '&' : '?'}q=${encodeURIComponent(searchQuery)}` : ''}`}
                     className="ml-1 font-bold text-muted-foreground hover:text-foreground"
                     title={t('listing.removeTag')}
                   >
@@ -215,7 +220,7 @@ export async function BlogListingView({
                 <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2.5 py-0.5 font-medium text-primary">
                   <span>{t('listing.searchLabel', { searchQuery: searchQuery })}</span>
                   <Link
-                    href={`/${locale}/blog${selectedCategory ? `?category=${encodeURIComponent(selectedCategory)}` : ''}${selectedTag ? `${selectedCategory ? '&' : '?'}tag=${encodeURIComponent(selectedTag)}` : ''}`}
+                    href={`${indexHref}${selectedCategory ? `?category=${encodeURIComponent(selectedCategory)}` : ''}${selectedTag ? `${selectedCategory ? '&' : '?'}tag=${encodeURIComponent(selectedTag)}` : ''}`}
                     className="ml-1 font-bold text-muted-foreground hover:text-foreground"
                     title={t('listing.clearSearch')}
                   >
@@ -224,7 +229,7 @@ export async function BlogListingView({
                 </span>
               )}
               <Link
-                href={`/${locale}/blog`}
+                href={indexHref}
                 className="ml-auto text-xs text-muted-foreground hover:text-foreground underline"
               >
                 {t('listing.clearFilters')}
@@ -258,7 +263,7 @@ export async function BlogListingView({
             {(searchQuery || selectedCategory || selectedTag) && (
               <div className="mt-4">
                 <Link
-                  href={`/${locale}/blog`}
+                  href={indexHref}
                   className="inline-flex items-center justify-center rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground hover:bg-primary/90 transition shadow-sm"
                 >
                   {t('listing.resetFilters')}
@@ -274,6 +279,7 @@ export async function BlogListingView({
                   key={post.id}
                   post={post}
                   locale={locale}
+                  indexHref={indexHref}
                   filters={{
                     tag: selectedTag,
                     category: selectedCategory,
@@ -319,7 +325,7 @@ export async function BlogListingView({
               <BlogPagination
                 nextCursor={nextCursor}
                 currentCursor={currentCursor}
-                baseUrl={`/${locale}/blog`}
+                baseUrl={indexHref}
                 selectedTag={selectedTag}
                 selectedCategory={selectedCategory}
                 searchQuery={undefined}

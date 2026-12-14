@@ -2,7 +2,8 @@ use crate::access::{pages_can_restore_body_revision, pages_editor_capability_pol
 use crate::browser_intent::{mark_stale_draft_conflict, pages_browser_draft_store};
 use crate::builder::{self, PagesBuilderFacade, PagesBuilderSaveSnapshot};
 use crate::contributions::{
-    build_pages_admin_contribution_registry, pages_admin_contribution_policy,
+    build_pages_admin_contribution_registry_with_shop_catalog, install_pages_shop_catalog_blocks,
+    pages_admin_contribution_policy, pages_shop_catalog_modules_enabled,
 };
 use crate::core;
 use crate::core::pages_admin_section_for_subpath;
@@ -1964,8 +1965,11 @@ fn PagesFlyBuilder(
         RuntimeContextScenario::new("empty", "Empty", json!({})),
         RuntimeContextScenario::new("generated", "Generated example", generated_context.clone()),
     ]);
-    let contribution_assembly = Arc::new(build_pages_admin_contribution_registry(
-        &pages_admin_contribution_policy(),
+    let shop_catalog = use_context::<rustok_ui_core::UiEnabledModules>().is_some_and(|enabled| {
+        pages_shop_catalog_modules_enabled(enabled.0.iter().map(String::as_str))
+    });
+    let contribution_assembly = Arc::new(build_pages_admin_contribution_registry_with_shop_catalog(
+        &pages_admin_contribution_policy(), shop_catalog,
     ));
     let editor_policy = {
         let user = current_user.get();
@@ -2107,7 +2111,20 @@ fn PagesFlyBuilder(
     });
 
     match controller {
-        Ok(controller) => {
+        Ok(mut controller) => {
+            if shop_catalog {
+                let ui = use_context::<UiRouteContext>().unwrap_or_default().locale;
+                if let Err(error) = install_pages_shop_catalog_blocks(&mut controller, ui.as_deref()) {
+                    tracing::error!(%error, "failed to install the Pages Shop catalog block");
+                    return view! {
+                        <p role="alert">{t(ui.as_deref(), "pages-builder-shop-catalog-install-error", "Could not load the Shop catalog block. Reload the editor.")}</p>
+                    }.into_any();
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                provide_context(rustok_page_builder_admin::editor::SsrInspectorPropertySection(
+                    Arc::new(crate::shop_catalog_settings::shop_new_products_settings),
+                ));
+            }
             let page_id = page.id.clone();
             let locale_query = rustok_ui_core::encode_ui_query_pairs(&[(core::DOCUMENT_LOCALE_QUERY_KEY, &document_locale)]);
             let browser_endpoint = format!("/api/admin/pages/{page_id}/builder/intents?{locale_query}");

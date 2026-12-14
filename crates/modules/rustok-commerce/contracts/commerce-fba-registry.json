@@ -7,7 +7,7 @@
   "providers": [
     {
       "module": "pricing",
-      "contract_version": "pricing.read_projection.v1",
+      "contract_id": "pricing.read_projection",
       "registry": "crates/modules/rustok-pricing/contracts/pricing-fba-registry.json",
       "ports": [
         "PricingReadPort",
@@ -27,7 +27,7 @@
     },
     {
       "module": "inventory",
-      "contract_version": "inventory.reservation.v1",
+      "contract_id": "inventory.reservation.v1",
       "registry": "crates/modules/rustok-inventory/contracts/inventory-fba-registry.json",
       "ports": [
         "InventoryReservationPort",
@@ -47,7 +47,7 @@
     },
     {
       "module": "order",
-      "contract_version": "order.checkout_completion.v1",
+      "contract_id": "order.checkout_completion.v1",
       "registry": "crates/modules/rustok-order/contracts/order-fba-registry.json",
       "ports": [
         "CheckoutCompletionPort",
@@ -73,7 +73,7 @@
     },
     {
       "module": "payment",
-      "contract_version": "payment.checkout.v1+provider_spi.v1+provider_webhook_inbox.v1+refund_creation.v1+provider_outcome.v1+stripe_runtime.v1",
+      "contract_id": "payment.checkout.v1+provider_spi.v1+provider_webhook_inbox.v1+refund_creation.v1+provider_outcome.v1+stripe_runtime.v1",
       "registry": "crates/modules/rustok-payment/contracts/payment-fba-registry.json",
       "ports": [
         "PaymentCollectionPort",
@@ -103,7 +103,7 @@
     },
     {
       "module": "fulfillment",
-      "contract_version": "fulfillment.shipping_selection.v1+provider_spi.v1",
+      "contract_id": "fulfillment.shipping_selection.v1+provider_spi.v1",
       "registry": "crates/modules/rustok-fulfillment/contracts/fulfillment-fba-registry.json",
       "ports": [
         "ShippingSelectionPort",
@@ -130,7 +130,7 @@
     },
     {
       "module": "product",
-      "contract_version": "product.catalog_read.v1",
+      "contract_id": "product.catalog_read",
       "registry": "crates/modules/rustok-product/contracts/product-fba-registry.json",
       "ports": [
         "ProductCatalogReadPort"
@@ -145,7 +145,7 @@
     },
     {
       "module": "customer",
-      "contract_version": "customer.read_projection.v1",
+      "contract_id": "customer.read_projection.v1",
       "registry": "crates/modules/rustok-customer/contracts/customer-fba-registry.json",
       "ports": [
         "CustomerReadPort"
@@ -164,7 +164,7 @@
     },
     {
       "module": "cart",
-      "contract_version": "cart.checkout.v2",
+      "contract_id": "cart.checkout.v2",
       "registry": "crates/modules/rustok-cart/contracts/cart-fba-registry.json",
       "ports": [
         "CartCheckoutPort",

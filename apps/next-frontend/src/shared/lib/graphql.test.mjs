@@ -7,6 +7,35 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { storefrontGraphql } from "./graphql.ts";
 
+import {
+  resolveStorefrontWebBinding,
+  storefrontWebHeaders,
+} from "../storefront/web-binding.ts";
+
+test("two admitted storefront domains keep separate host claims at one API origin", () => {
+  const env = {
+    RUSTOK_STOREFRONT_WEB_HOSTS: "shop.example.test, journal.example.test",
+    RUSTOK_API_URL: "http://backend:5150",
+    NEXT_PUBLIC_TENANT_SLUG: "demo",
+  };
+  const original = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
+  try {
+    Object.assign(process.env, env);
+    const shop = resolveStorefrontWebBinding("shop.example.test");
+    const journal = resolveStorefrontWebBinding("JOURNAL.example.test:443");
+    assert.equal(shop.apiOrigin, journal.apiOrigin);
+    assert.equal(storefrontWebHeaders(shop)["X-Forwarded-Host"], "shop.example.test");
+    assert.equal(storefrontWebHeaders(journal)["x-rustok-required-web-host"], "journal.example.test");
+    assert.throws(() => resolveStorefrontWebBinding("other.example.test"), /not admitted/);
+    assert.throws(() => resolveStorefrontWebBinding("shop.example.test,journal.example.test"), /not admitted/);
+  } finally {
+    for (const [key, value] of Object.entries(original)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
 const query =
   "query ForumTest { forumStorefrontAudienceTopics { nextCursor } }";
 

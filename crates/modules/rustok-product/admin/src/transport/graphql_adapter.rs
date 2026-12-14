@@ -156,7 +156,7 @@ struct ShippingProfilesFilter {
     per_page: Option<u64>,
 }
 
-async fn request<V, T>(
+pub(super) async fn request<V, T>(
     query: &str,
     variables: Option<V>,
     token: Option<String>,

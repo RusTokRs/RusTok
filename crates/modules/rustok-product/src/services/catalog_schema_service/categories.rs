@@ -519,6 +519,7 @@ fn compose_taxonomy_category_list_records(
                 path: navigation.path.clone(),
                 kind: row.kind,
                 name: owner.name,
+                image_media_id: owner.image_media_id,
             }
             .try_into()
         })
@@ -760,6 +761,40 @@ async fn sync_created_category_to_taxonomy_in_tx(
     Ok(())
 }
 
+/// Confirm a live structural Product category, and keep its row locked during
+/// the Taxonomy write when the caller supplies a transaction.
+pub async fn product_category_image_owner_key(
+    conn: TaxonomyConnection<'_>,
+    tenant_id: Uuid,
+    category_id: Uuid,
+) -> CommerceResult<Option<String>> {
+    #[derive(FromQueryResult)]
+    struct CategoryIdentity {
+        id: Uuid,
+    }
+
+    async fn read<C: ConnectionTrait>(
+        conn: &C, tenant_id: Uuid, category_id: Uuid, lock: bool,
+    ) -> CommerceResult<Option<Uuid>> {
+        let backend = conn.get_database_backend();
+        let base = "SELECT id FROM catalog_categories WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL AND kind = 'structural'";
+        let sql = if lock && backend == DatabaseBackend::Postgres {
+            format!("{base} FOR UPDATE")
+        } else {
+            base.to_owned()
+        };
+        Ok(CategoryIdentity::find_by_statement(Statement::from_sql_and_values(
+            backend, sql, vec![tenant_id.into(), category_id.into()],
+        )).one(conn).await?.map(|row| row.id))
+    }
+
+    let id = match conn {
+        TaxonomyConnection::Connection(db) => read(db, tenant_id, category_id, false).await?,
+        TaxonomyConnection::Transaction(txn) => read(txn, tenant_id, category_id, true).await?,
+    };
+    Ok(id.map(canonical_key_for_product_category))
+}
+
 fn canonical_key_for_product_category(category_id: Uuid) -> String {
     format!("product-category-{category_id}")
 }
@@ -887,6 +922,7 @@ mod tests {
             description: None,
             position: 0,
             available_locales: vec!["en".to_string()],
+            image_media_id: None,
         }
     }
 

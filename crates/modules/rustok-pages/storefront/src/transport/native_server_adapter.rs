@@ -55,23 +55,82 @@ pub async fn read_published_storefront_category_layout(locale: &str) -> Option<P
 pub async fn read_published_storefront_section_home(
     locale: &str,
     section: rustok_pages::StorefrontSection,
-) -> Option<PublishedLanding> {
+) -> Result<Option<PublishedLanding>, ()> {
     let required_modules = [MODULE_SLUG, section.module_slug()];
     let modules = if section == rustok_pages::StorefrontSection::Shop {
         &[MODULE_SLUG, "commerce", "product"][..]
     } else {
         &required_modules
     };
-    let scope = trusted_storefront_pages_scope(locale, modules).await?;
+    let Some(scope) = admitted_storefront_pages_scope(locale, modules).await? else {
+        return Ok(None);
+    };
     match scope.service.storefront_section_home(
         scope.tenant.id, section, &scope.locale, &scope.default_locale, scope.channel.as_deref(), scope.web_target.as_deref(),
     ).await {
-        Ok(artifact) => artifact.map(published_landing),
+        Ok(artifact) => Ok(artifact.map(published_landing)),
         Err(_) => {
-            tracing::warn!(section = section.module_slug(), "Published section home unavailable; serving the standard section");
-            None
+            tracing::warn!(section = section.module_slug(), "Published section home unavailable");
+            Err(())
         }
     }
+}
+
+/// Admitted section indexes and their optional localized overrides.
+#[cfg(feature = "ssr")]
+pub struct AdmittedStorefrontSectionRoutes {
+    pub routes: Vec<rustok_pages::storefront_section_routes::StorefrontSectionLocaleRoute>,
+    pub blog_enabled: bool,
+    pub forum_enabled: bool,
+}
+
+/// Resolve configured Blog/Forum index segments from the trusted storefront
+/// request only. No browser selectors can supply a tenant, channel or target.
+#[cfg(feature = "ssr")]
+pub async fn read_admitted_section_routes(
+    locales: &[String],
+) -> Result<Option<AdmittedStorefrontSectionRoutes>, ()> {
+    use rustok_api::{
+        HostRuntimeContext, OptionalChannel, RequestContext, TenantContext,
+        module_policy::SharedModuleEffectivePolicyReader,
+    };
+    use rustok_pages::storefront_section_routes::read_section_routes;
+
+    let host = use_context::<HostRuntimeContext>().ok_or(())?;
+    let tenant = leptos_axum::extract::<TenantContext>().await.map_err(|_| ())?;
+    let request = leptos_axum::extract::<RequestContext>().await.map_err(|_| ())?;
+    if !tenant.is_active || tenant.id.is_nil() || tenant.id != request.tenant_id {
+        return Ok(None);
+    }
+    let selected = leptos_axum::extract::<OptionalChannel>().await.map_err(|_| ())?.0;
+    match (request.channel_id, request.channel_slug.as_deref(), selected.as_ref()) {
+        (None, None, None) => {}
+        (Some(id), Some(slug), Some(channel)) if !id.is_nil() && !slug.is_empty()
+            && channel.id == id && channel.slug == slug && channel.tenant_id == tenant.id
+            && channel.is_active => {}
+        _ => return Ok(None),
+    }
+    let policy = host.shared_get::<SharedModuleEffectivePolicyReader>().ok_or(())?
+        .0.resolve(tenant.id).await.map_err(|_| ())?;
+    let enabled = |slug| policy.decisions.iter().any(|decision| decision.module_slug == slug && decision.enabled);
+    let (mut pages_enabled, mut blog_enabled, mut forum_enabled) =
+        (enabled("pages"), enabled("blog"), enabled("forum"));
+    if let Some(channel) = selected.as_ref() {
+        let channels = rustok_channel::ChannelService::new(host.db_clone());
+        for (slug, enabled) in [
+            ("pages", &mut pages_enabled), ("blog", &mut blog_enabled), ("forum", &mut forum_enabled),
+        ] {
+            if *enabled {
+                *enabled = channels.is_module_enabled_for_tenant(tenant.id, channel.id, slug)
+                    .await.map_err(|_| ())?;
+            }
+        }
+    }
+    let routes = read_section_routes(
+        host.db(), tenant.id, locales, if pages_enabled { selected.as_ref() } else { None },
+        blog_enabled, forum_enabled,
+    ).await.map_err(|_| ())?;
+    Ok(Some(AdmittedStorefrontSectionRoutes { routes, blog_enabled, forum_enabled }))
 }
 
 #[cfg(feature = "ssr")]
@@ -89,6 +148,14 @@ async fn trusted_storefront_pages_scope(
     locale: &str,
     required_modules: &[&str],
 ) -> Option<TrustedStorefrontPagesScope> {
+    admitted_storefront_pages_scope(locale, required_modules).await.ok().flatten()
+}
+
+#[cfg(feature = "ssr")]
+async fn admitted_storefront_pages_scope(
+    locale: &str,
+    required_modules: &[&str],
+) -> Result<Option<TrustedStorefrontPagesScope>, ()> {
     use rustok_api::{
         HostRuntimeContext, RequestContext, TenantContext,
         module_policy::SharedModuleEffectivePolicyReader,
@@ -96,32 +163,32 @@ async fn trusted_storefront_pages_scope(
     use rustok_channel::ChannelService;
     use rustok_core::events::TransactionalEventBus;
 
-    let host = use_context::<HostRuntimeContext>()?;
-    let tenant = leptos_axum::extract::<TenantContext>().await.ok()?;
-    let request = leptos_axum::extract::<RequestContext>().await.ok()?;
+    let host = use_context::<HostRuntimeContext>().ok_or(())?;
+    let tenant = leptos_axum::extract::<TenantContext>().await.map_err(|_| ())?;
+    let request = leptos_axum::extract::<RequestContext>().await.map_err(|_| ())?;
     if !tenant.is_active || tenant.id.is_nil() || request.tenant_id != tenant.id {
-        return None;
+        return Err(());
     }
-    let policy = host.shared_get::<SharedModuleEffectivePolicyReader>()?.0.resolve(tenant.id).await.ok()?;
+    let policy = host.shared_get::<SharedModuleEffectivePolicyReader>().ok_or(())?.0.resolve(tenant.id).await.map_err(|_| ())?;
     if !required_modules.iter().all(|slug|
         policy.decisions.iter().any(|decision| decision.module_slug == *slug && decision.enabled)
     ) {
-        return None;
+        return Ok(None);
     }
     let channel = match (request.channel_id, request.channel_slug.as_deref()) {
         (Some(id), Some(slug)) if !id.is_nil() => {
-            let slug = normalize_channel_slug(Some(slug))?;
+            let slug = normalize_channel_slug(Some(slug)).ok_or(())?;
             let channels = ChannelService::new(host.db_clone());
             for module in required_modules {
-                if !channels.is_module_enabled_for_tenant(tenant.id, id, module).await.ok()? {
-                    return None;
+                if !channels.is_module_enabled_for_tenant(tenant.id, id, module).await.map_err(|_| ())? {
+                    return Ok(None);
                 }
             }
             Some(slug)
         }
         (None, None) => None,
         // Never widen a rejected or incomplete trusted channel selector.
-        _ => return None,
+        _ => return Err(()),
     };
     let web_target = leptos_axum::extract::<rustok_api::OptionalChannel>().await.ok()
         .and_then(|channel| channel.0)
@@ -131,17 +198,17 @@ async fn trusted_storefront_pages_scope(
             && Some(selected.slug.as_str()) == channel.as_deref()
             && selected.target_type.as_deref() == Some("web_domain"))
         .and_then(|selected| selected.target_value);
-    let locale = rustok_api::normalize_locale_tag(locale)?;
+    let locale = rustok_api::normalize_locale_tag(locale).ok_or(())?;
     let default_locale = normalize_tenant_fallback_locale(&tenant.default_locale);
-    let events = host.shared_get::<TransactionalEventBus>()?;
-    Some(TrustedStorefrontPagesScope {
+    let events = host.shared_get::<TransactionalEventBus>().ok_or(())?;
+    Ok(Some(TrustedStorefrontPagesScope {
         service: rustok_pages::PageService::new(host.db_clone(), events),
         tenant,
         locale,
         default_locale,
         channel,
         web_target,
-    })
+    }))
 }
 
 pub async fn fetch_storefront_pages_server(

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { isCurrentCommentsThreadContract, matchesBlogCommentsOperations } from './lib/comments-fba-contract.mjs';
+import { matchesMediaDependency, mediaFbaRegistryPath, mediaReadContractId } from './lib/media-fba-contract.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -97,7 +98,7 @@ function verifyBlog({ read, json }) {
 
 function verifySeo({ read, json }) {
   const registryPath = 'crates/modules/rustok-seo/contracts/seo-fba-registry.json';
-  const providerPath = 'crates/modules/rustok-media/contracts/media-fba-registry.json';
+  const providerPath = mediaFbaRegistryPath;
   const providerFallbackPath = 'crates/modules/rustok-media/contracts/evidence/media-runtime-fallback-smoke.json';
   const smokePath = 'crates/modules/rustok-seo/contracts/evidence/seo-media-consumer-runtime-order-smoke.json';
   const registry = json(registryPath);
@@ -113,8 +114,7 @@ function verifySeo({ read, json }) {
   if (registry.evidence.consumer_runtime_order_smoke !== smokePath || registry.evidence.consumer_runtime_order_smoke_runner !== smoke.runner) {
     fail('seo runtime-order evidence registry drift');
   }
-  if (!dependency || dependency.registry !== providerPath || dependency.port !== 'MediaAssetReadPort') fail('seo provider dependency drift');
-  if (provider.module !== 'media' || provider.role !== 'provider') fail('media provider identity drift');
+  if (!matchesMediaDependency(provider, dependency, mediaReadContractId)) fail('seo provider contract/port/operation drift');
   if (!sameSet(smoke.fallback_smoke.profiles, registry.contract_tests.fallback_smoke.profiles)) fail('seo fallback profile drift');
   if (!sameSet(smoke.fallback_smoke.degraded_modes, registry.contract_tests.fallback_smoke.degraded_modes)) fail('seo degraded mode drift');
   verifyManifestDegradedModes(read, 'crates/modules/rustok-seo/rustok-module.toml', smoke.fallback_smoke.degraded_modes, 'seo');
@@ -124,10 +124,6 @@ function verifySeo({ read, json }) {
   const providerFallbackModes = (providerFallback.degraded_modes ?? []).map((mode) => mode.name);
   for (const mode of smoke.fallback_smoke.degraded_modes) {
     if (!providerFallbackModes.includes(mode)) fail(`seo provider fallback smoke lacks ${mode}`);
-  }
-  const providerOperations = provider.ports?.[0]?.operations ?? [];
-  for (const operation of dependency.operations) {
-    if (!providerOperations.includes(operation)) fail(`seo provider operation ${operation} missing`);
   }
 
   for (const entry of smoke.runtime_order ?? []) {

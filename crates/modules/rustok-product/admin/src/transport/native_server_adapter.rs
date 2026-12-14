@@ -768,7 +768,7 @@ pub(super) fn write_context(
 /// Infrastructure failures collapse to the generic product error; validation, conflict and
 /// not-found messages are the owner's curated port messages, tagged with their stable code.
 #[cfg(feature = "ssr")]
-fn map_schema_port_error(error: rustok_api::PortError) -> ServerFnError {
+pub(super) fn map_schema_port_error(error: rustok_api::PortError) -> ServerFnError {
     match error.kind {
         rustok_api::PortErrorKind::Unavailable
         | rustok_api::PortErrorKind::Timeout

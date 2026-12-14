@@ -432,7 +432,11 @@ required = true
                 .unwrap()
                 .is_none()
         );
-        assert!(native_iggy_broker_input(with_iggy, &fixture.config).unwrap().is_none());
+        assert!(
+            native_iggy_broker_input(with_iggy, &fixture.config)
+                .unwrap()
+                .is_none()
+        );
         let source = fixture.root.join("verified-iggy");
         let mut bytes = vec![0; 64];
         bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
@@ -483,12 +487,12 @@ version = "0.0.0"
 edition = "2024"
 
 [features]
-default = ["mod-blog", "mod-forum", "mod-forms", "mod-tax"]
+default = ["mod-blog", "mod-forum", "mod-ai", "mod-forms", "mod-tax"]
 mod-blog = []
 mod-forum = []
+mod-ai = []
 mod-forms = []
 mod-tax = []
-mod-ai_blog_connector = ["mod-blog"]
 embed-admin = []
 "#;
 
@@ -529,7 +533,7 @@ embed-admin = []
                 r#"
 #[cfg(any(feature = "mod-forms", feature = "mod-tax"))]
 compile_error!("Cargo used default features");
-#[cfg(not(all(feature = "mod-blog", feature = "mod-forum", feature = "mod-ai_blog_connector")))]
+#[cfg(not(all(feature = "mod-blog", feature = "mod-forum", feature = "mod-ai")))]
 compile_error!("Cargo lost a reviewed feature");
 fn main() {
     assert!(!include_str!(env!("RUSTOK_MODULES_MANIFEST")).contains("replaced candidate"));
@@ -554,7 +558,8 @@ fn main() {
             assert!(sysroot.status.success());
             let toolchain =
                 PathBuf::from(String::from_utf8(sysroot.stdout).unwrap().trim()).join("bin");
-            let manifest = format!(r#"
+            let manifest = format!(
+                r#"
 schema = 2
 app = "rustok-server"
 [build]
@@ -566,8 +571,9 @@ embed_admin = {embed}
 blog = {{ crate = "rustok-blog" }}
 forum = {{ crate = "rustok-forum" }}
 ai = {{ crate = "rustok-ai" }}
-ai_blog_connector = {{ crate = "rustok-ai-blog-connector", path = "crates/example-connector", automatic_connector = true, depends_on = ["ai", "blog"] }}
-"#).into_bytes();
+"#
+            )
+            .into_bytes();
             let manifest_path = workspace.join(".rustok-native-candidate.toml");
             fs::write(&manifest_path, &manifest).unwrap();
             let manifest_sha256 =
@@ -599,11 +605,7 @@ ai_blog_connector = {{ crate = "rustok-ai-blog-connector", path = "crates/exampl
             let cas_root = root.join("cas");
             fs::create_dir(&cargo_home).unwrap();
             fs::create_dir(&cas_root).unwrap();
-            let mut features = vec![
-                "mod-blog".into(),
-                "mod-forum".into(),
-                "mod-ai_blog_connector".into(),
-            ];
+            let mut features = vec!["mod-blog".into(), "mod-forum".into(), "mod-ai".into()];
             if embed {
                 features.push("embed-admin".into());
             }
@@ -731,7 +733,7 @@ test "$#" = 5
 test "$1:$2:$4" = "--offline:--tool-root:--target-dir"
 test "${RUSTOK_MODULES_MANIFEST##*/}" = ".rustok-native-candidate.toml"
 test "$(sha256sum < "$RUSTOK_MODULES_MANIFEST" | cut -d' ' -f1)" = "$RUSTOK_MODULES_MANIFEST_SHA256"
-grep -Fq 'ai_blog_connector' "$RUSTOK_MODULES_MANIFEST"
+grep -Fq 'forum =' "$RUSTOK_MODULES_MANIFEST"
 test "$(command -v cargo)" = "${HOME%/home}/bin/cargo"
 test "$(command -v node)" = "${HOME%/home}/bin/node"
 rm -rf apps/admin/dist

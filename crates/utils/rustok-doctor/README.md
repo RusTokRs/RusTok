@@ -21,6 +21,17 @@ findings meet a failure threshold.
 The scanner selects full files in Git modes and reads staged content from Git
 index blobs.
 
+Native Rust engineering checks are implemented in Doctor's own syn AST pass:
+borrowed clone/owned-conversion candidates (including immediate
+read-only view chains), narrow DeserializeOwned/borrowed-input zero-copy
+opportunities, Box::leak lifetime escapes, temporary format! append,
+front-removal inside loops, a narrow contains_key/insert branch pattern,
+redundant collection boxing, LinkedList use, and unsafe memory/pinning
+operations. These are heuristic candidates, not type-resolved proofs. The
+native checks do not invoke Clippy. The existing explicit Cargo-diagnostics
+input remains a separate optional adapter.
+
+
 Use `--only-new` with a Git base to gate new source findings and keep the
 ordinary diff report available for reviewing existing findings.
 

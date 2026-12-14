@@ -1,4 +1,4 @@
-use rustok_ui_core::normalize_optional_ui_text;
+use rustok_ui_core::{apply_ui_query_pairs, normalize_optional_ui_text};
 
 use rustok_grid::facet::{parse_selection, serialize_selection};
 use rustok_grid::facet_panel::{
@@ -25,11 +25,28 @@ pub struct CatalogListInput {
 }
 
 impl CatalogListInput {
+    pub(crate) fn newest_published() -> Self {
+        Self {
+            sort_by: Some(SORT_BY_PUBLISHED_AT.to_string()),
+            sort_direction: Some(SORT_DIRECTION_DESC.to_string()),
+            ..Self::default()
+        }
+    }
+
     /// Applies the optional catalog-card display currency read from the route.
     pub fn with_currency_code(mut self, currency_code: Option<String>) -> Self {
         self.currency_code = normalize_currency_code(currency_code);
         self
     }
+}
+
+/// Use the same publication order as the Shop preview fetch on the full catalog route.
+pub(crate) fn newest_published_catalog_href(catalog_path: &str) -> String {
+    let order = CatalogListInput::newest_published();
+    apply_ui_query_pairs(catalog_path, &[
+        ("sort_by", order.sort_by),
+        ("sort_direction", order.sort_direction),
+    ])
 }
 
 pub(super) fn normalize_currency_code(currency_code: Option<String>) -> Option<String> {
@@ -225,6 +242,17 @@ fn normalize_attribute_filters(value: Option<String>) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shop_new_arrivals_link_uses_the_preview_order_on_explicit_and_short_paths() {
+        let suffix = "?sort_by=published_at&sort_direction=desc";
+        for path in ["/ru/modules/products", "/modules/products"] {
+            assert_eq!(newest_published_catalog_href(path), format!("{path}{suffix}"));
+        }
+        let order = CatalogListInput::newest_published();
+        assert_eq!(normalize_sort_by(order.sort_by.clone()), order.sort_by);
+        assert_eq!(normalize_sort_direction(order.sort_direction.clone()), order.sort_direction);
+    }
 
     #[test]
     fn facet_count_template_is_code_owned() {

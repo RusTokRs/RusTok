@@ -1,5 +1,8 @@
 use crate::editor::AdminEditorRuntime;
 #[cfg(not(target_arch = "wasm32"))]
+use crate::AdminCanvasController;
+
+#[cfg(not(target_arch = "wasm32"))]
 use crate::i18n::t;
 #[cfg(not(target_arch = "wasm32"))]
 use fly::PageMetadata;
@@ -10,6 +13,14 @@ use fly_ui::EditorCapability;
 use leptos::prelude::*;
 #[cfg(not(target_arch = "wasm32"))]
 use rustok_ui_core::UiRouteContext;
+
+/// Optional consumer-owned forms inside the classic inspector. Use the
+/// supplied property capability and normal browser intent/draft contract.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone)]
+pub struct SsrInspectorPropertySection(
+    pub std::sync::Arc<dyn Fn(&AdminCanvasController, bool, Option<&str>) -> AnyView + Send + Sync>,
+);
 
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Clone)]
@@ -239,6 +250,11 @@ pub fn SsrInspectorPanel(runtime: AdminEditorRuntime) -> impl IntoView {
             let pages = controller.editor().document().project().pages.clone();
             (components, pages, controller.active_page_index())
         });
+        let consumer_property_section = use_context::<SsrInspectorPropertySection>().map(|section| {
+            runtime.controller.with(|controller| {
+                (section.0)(controller, property_kind_enabled, locale.as_deref())
+            })
+        });
         let page_count = pages.len();
         let default_component = components.first().map(|component| component.id.clone());
         let runtime_context_json =
@@ -284,6 +300,7 @@ pub fn SsrInspectorPanel(runtime: AdminEditorRuntime) -> impl IntoView {
                 </div>
 
                 {open_page_form}
+                {consumer_property_section}
 
                 <details class="rounded border border-border p-2" open>
                     <summary class="cursor-pointer text-xs font-semibold">{runtime_context_title}</summary>

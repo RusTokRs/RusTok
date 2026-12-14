@@ -273,7 +273,7 @@ use `HostRuntimeContext` and a typed event bus; GraphQL remains the parallel
 selected path. The product packages contain no package-local framework or
 framework-specific outbox adapter dependency.
 
-`ProductCatalogReadPort` / `product.catalog_read.v1` is implemented by
+`ProductCatalogReadPort` / `product.catalog_read` is implemented by
 `CatalogService`. Its in-process profile has live PostgreSQL execution evidence.
 The Product-owned `ProductCatalogReadRuntime` gives host composition one typed
 profile selector for `embedded_native` or `external` execution. The server

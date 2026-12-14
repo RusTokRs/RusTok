@@ -95,8 +95,17 @@ pub async fn fetch_buyer_quote(
 pub async fn fetch_catalog_search_options(
     locale: String,
 ) -> Result<ProductCatalogSearchOptions, ApiError> {
-    storefront_catalog_search_options_native(locale)
+    storefront_catalog_search_options_native(locale, None)
         .await
+        .map_err(ApiError::from)
+}
+
+pub(super) async fn fetch_shop_categories(
+    locale: String,
+) -> Result<Vec<crate::model::ProductCatalogCategoryOption>, ApiError> {
+    storefront_catalog_search_options_native(locale, Some(true))
+        .await
+        .map(|options| options.category_options)
         .map_err(ApiError::from)
 }
 
@@ -245,17 +254,54 @@ fn map_effective_price(value: rustok_pricing::ResolvedPrice) -> ProductEffective
 
 #[cfg(feature = "ssr")]
 fn structural_category_options(
-    categories: impl IntoIterator<Item = rustok_product::services::CatalogCategoryListRecord>,
+    categories: Vec<rustok_product::services::StorefrontCategoryOption>,
+    mut images: std::collections::HashMap<String, String>,
 ) -> Vec<crate::model::ProductCatalogCategoryOption> {
-    rustok_product::services::storefront_category_options(categories)
-        .into_iter()
+    categories.into_iter()
         .map(|category| crate::model::ProductCatalogCategoryOption {
+            image_url: images.remove(&category.value),
             value: category.value,
             label: category.label,
             name: category.name,
             parent_id: category.parent_id,
         })
         .collect()
+}
+
+#[cfg(feature = "ssr")]
+async fn shop_category_images(
+    scope: &ProductBuyerScope,
+    context: rustok_api::PortContext,
+    categories: &[rustok_product::services::StorefrontCategoryOption],
+) -> std::collections::HashMap<String, String> {
+    use rustok_api::module_policy::SharedModuleEffectivePolicyReader;
+    use rustok_product::media_presentation::{
+        MediaPublicImageProvider, resolve_shop_category_image_urls,
+    };
+
+    let read = async {
+        let media = scope.host.shared_get::<MediaPublicImageProvider>()?;
+        let policy = scope.host.shared_get::<SharedModuleEffectivePolicyReader>()?
+            .0.resolve(scope.tenant.id).await.ok()?;
+        let required = ["product", "media"];
+        if !required.iter().all(|slug| {
+            policy.decisions.iter().any(|row| row.module_slug == *slug && row.enabled)
+        }) {
+            return None;
+        }
+        if let Some(channel_id) = scope.request.channel_id {
+            let channels = rustok_channel::ChannelService::new(scope.host.db_clone());
+            for slug in required {
+                if !channels.is_module_enabled_for_tenant(scope.tenant.id, channel_id, slug)
+                    .await.ok()? {
+                    return None;
+                }
+            }
+        }
+        let remaining = scope.deadline.saturating_duration_since(tokio::time::Instant::now());
+        Some(resolve_shop_category_image_urls(&media, context.with_deadline(remaining), categories).await)
+    };
+    tokio::time::timeout_at(scope.deadline, read).await.ok().flatten().unwrap_or_default()
 }
 
 #[cfg(feature = "ssr")]
@@ -276,6 +322,7 @@ fn filterable_attribute_options(
 )]
 async fn storefront_catalog_search_options_native(
     locale: String,
+    #[server(default)] categories_only: Option<bool>,
 ) -> Result<ProductCatalogSearchOptions, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
@@ -286,16 +333,26 @@ async fn storefront_catalog_search_options_native(
         let service = product_read_runtime(&scope)
             .schema_read_port()
             .ok_or_else(map_product_internal_error)?;
-        let category_options = structural_category_options(
+        let categories = rustok_product::services::storefront_category_options(
             product_read_call(&scope, service.list_categories(context.clone()))
                 .await
                 .map_err(map_product_port_error)?,
         );
-        let attribute_options = filterable_attribute_options(
-            product_read_call(&scope, service.list_attributes(context))
-                .await
-                .map_err(map_product_port_error)?,
-        );
+        let images = if categories_only == Some(true) {
+            shop_category_images(&scope, context.clone(), &categories).await
+        } else {
+            Default::default()
+        };
+        let category_options = structural_category_options(categories, images);
+        let attribute_options = if categories_only.unwrap_or(false) {
+            Vec::new()
+        } else {
+            filterable_attribute_options(
+                product_read_call(&scope, service.list_attributes(context))
+                    .await
+                    .map_err(map_product_port_error)?,
+            )
+        };
 
         Ok(ProductCatalogSearchOptions {
             category_options,
@@ -304,7 +361,7 @@ async fn storefront_catalog_search_options_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = locale;
+        let _ = (locale, categories_only);
         Err(ServerFnError::new(
             "product/storefront/catalog-search-options requires the `ssr` feature",
         ))
@@ -961,6 +1018,7 @@ mod filterable_search_option_tests {
     #[test]
     fn storefront_category_search_options_exclude_virtual_categories() {
         let category = |id: &str, kind| rustok_product::services::CatalogCategoryListRecord {
+            image_media_id: None,
             id: uuid::Uuid::new_v4(),
             parent_id: None,
             code: id.to_owned(),
@@ -969,7 +1027,7 @@ mod filterable_search_option_tests {
             kind,
             name: id.to_owned(),
         };
-        let options = structural_category_options([
+        let options = structural_category_options(rustok_product::services::storefront_category_options([
             category(
                 "root",
                 rustok_product::services::CatalogCategoryKind::Structural,
@@ -978,7 +1036,7 @@ mod filterable_search_option_tests {
                 "smart",
                 rustok_product::services::CatalogCategoryKind::Virtual,
             ),
-        ]);
+        ]), Default::default());
         let ids = options
             .into_iter()
             .map(|option| option.label)

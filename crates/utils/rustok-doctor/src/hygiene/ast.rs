@@ -1,5 +1,6 @@
 use crate::catalog::{Rule, rule::*};
 
+mod rust_patterns;
 mod suppressions;
 
 use std::collections::BTreeSet;
@@ -35,6 +36,7 @@ pub(super) fn scan(source: &str, test_file: bool, scan_production: bool) -> Vec<
         let mut visitor = AstVisitor::default();
         visitor.visit_file(&file);
         findings.extend(visitor.findings);
+        findings.extend(rust_patterns::scan(&file, source));
     }
     findings
 }

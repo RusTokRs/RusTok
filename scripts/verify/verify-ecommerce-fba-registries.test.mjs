@@ -27,7 +27,7 @@ const createFixtureRoot = ({
     module: moduleSlug,
     role: 'provider',
     status: 'boundary_ready',
-    contract_version: 'pricing.read_projection.v1',
+    contract_id: 'pricing.read_projection',
     ports: [
       {
         name: 'PricingReadPort',
@@ -88,7 +88,7 @@ const createFixtureRoot = ({
     providers: [
       {
         module: moduleSlug,
-        contract_version: registry.contract_version,
+        contract_id: registry.contract_id,
         registry: 'crates/modules/rustok-pricing/contracts/pricing-fba-registry.json',
         ports: ['PricingReadPort'],
         profiles: ['checkout_pricing_projection'],
@@ -117,7 +117,7 @@ const createFixtureRoot = ({
   write('docs/modules/registry.md', '| `pricing` | admin + storefront | `in_progress` | `in_progress` | `core_transport_ui` | `crates/modules/rustok-pricing/docs/implementation-plan.md` (`crates/modules/rustok-pricing/contracts/pricing-fba-registry.json`) |\n| `commerce` | admin + storefront | `in_progress` | `in_progress` | `core_transport_ui` | `crates/modules/rustok-commerce/docs/implementation-plan.md` (`crates/modules/rustok-commerce/contracts/commerce-fba-registry.json`) |\n');
   write('crates/modules/rustok-pricing/contracts/pricing-fba-registry.json', `${JSON.stringify(registry, null, 2)}\n`);
   write('crates/modules/rustok-pricing/docs/implementation-plan.md', '# Plan\n- FBA status: `boundary_ready`\n`pricing-fba-registry.json`\n');
-  write('crates/modules/rustok-pricing/rustok-module.toml', '[fba.provider]\nregistry = "contracts/pricing-fba-registry.json"\ncontract_version = "pricing.read_projection.v1"\ncontext = "rustok_api::ports::PortContext"\nerror = "rustok_api::ports::PortError"\n');
+  write('crates/modules/rustok-pricing/rustok-module.toml', '[fba.provider]\nregistry = "contracts/pricing-fba-registry.json"\ncontract_id = "pricing.read_projection"\ncontext = "rustok_api::ports::PortContext"\nerror = "rustok_api::ports::PortError"\n');
   write('crates/modules/rustok-pricing/Cargo.toml', `[dependencies]\n${apiDependency}\n`);
   write('crates/modules/rustok-pricing/src/lib.rs', 'pub mod ports;\npub use ports::*;\n');
   write('crates/modules/rustok-pricing/src/ports.rs', 'use rustok_api::{PortCallPolicy, PortContext, PortError};\ntrait PricingReadPort {\n  fn resolve_product_price(&self, context: PortContext) -> Result<(), PortError>;\n}\nimpl PricingReadPort for crate::PricingService { fn resolve_product_price(&self, context: PortContext) -> Result<(), PortError> { context.require_policy(PortCallPolicy::read())?; Ok(()) } }\n');
@@ -320,8 +320,25 @@ test('verifyEcommerceFbaRegistries rejects write operations without write semant
   );
 });
 
+test('Pricing rejects stale IDs and duplicate version fields in the provider or consumer', () => {
+  const cases = [
+    { mutateRegistry(entry) { entry.contract_id += '.v1'; } },
+    { mutateRegistry(entry) { entry.contract_version = `${entry.contract_id}.v1`; } },
+    { mutateCommerceRegistry(registry) { registry.providers[0].contract_id += '.v1'; } },
+    { mutateCommerceRegistry(registry) {
+      const entry = registry.providers[0];
+      entry.contract_version = `${entry.contract_id}.v1`;
+    } },
+  ];
+  for (const fixture of cases) {
+    const root = createFixtureRoot(fixture);
+    assert.throws(() => verifyEcommerceFbaRegistries({ root, modules: [moduleSlug] }), {
+      name: EcommerceFbaRegistryVerificationError.name,
+      message: /pricing.*contract identity drift/,
+    });
+  }
+});
 
-const providerSpiContractVersion = 'pricing.read_projection.v1+provider_spi.v1';
 
 const providerSpiMetadata = (overrides = {}) => ({
   status: 'manual_baseline_locked',
@@ -342,7 +359,6 @@ const providerSpiMetadata = (overrides = {}) => ({
 const createProviderSpiFixtureRoot = ({ providerSpi = providerSpiMetadata(), mutateCommerceRegistry } = {}) =>
   createFixtureRoot({
     mutateRegistry(registry) {
-      registry.contract_version = providerSpiContractVersion;
       registry.provider_spi = providerSpi;
     },
     mutateCommerceRegistry,
@@ -358,7 +374,7 @@ const writeProviderSpiFixtureFiles = (root, providerSource = compliantProviderSo
   );
   writeFileSync(
     join(rootPath, 'crates/modules/rustok-pricing/rustok-module.toml'),
-    '[fba.provider]\nregistry = "contracts/pricing-fba-registry.json"\ncontract_version = "pricing.read_projection.v1+provider_spi.v1"\ncontext = "rustok_api::ports::PortContext"\nerror = "rustok_api::ports::PortError"\n',
+    '[fba.provider]\nregistry = "contracts/pricing-fba-registry.json"\ncontract_id = "pricing.read_projection"\ncontext = "rustok_api::ports::PortContext"\nerror = "rustok_api::ports::PortError"\n',
   );
   writeFileSync(join(rootPath, 'crates/modules/rustok-pricing/src/providers.rs'), providerSource);
 };
@@ -397,7 +413,7 @@ test('verifyEcommerceFbaRegistries rejects provider SPI sources outside owner mo
   const rootPath = fileURLToPath(root);
   writeFileSync(
     join(rootPath, 'crates/modules/rustok-pricing/rustok-module.toml'),
-    '[fba.provider]\nregistry = "contracts/pricing-fba-registry.json"\ncontract_version = "pricing.read_projection.v1+provider_spi.v1"\ncontext = "rustok_api::ports::PortContext"\nerror = "rustok_api::ports::PortError"\n',
+    '[fba.provider]\nregistry = "contracts/pricing-fba-registry.json"\ncontract_id = "pricing.read_projection"\ncontext = "rustok_api::ports::PortContext"\nerror = "rustok_api::ports::PortError"\n',
   );
 
   assert.throws(
@@ -543,7 +559,7 @@ const createOrderFixtureRoot = ({ withImplMetadata = false, withOwnerImpl = fals
     providers: [
       {
         module: 'order',
-        contract_version: registry.contract_version,
+        contract_id: registry.contract_version,
         registry: 'crates/modules/rustok-order/contracts/order-fba-registry.json',
         ports: ['CheckoutCompletionPort'],
         profiles: ['checkout_completion_orchestration'],

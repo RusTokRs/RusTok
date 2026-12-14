@@ -23,6 +23,11 @@ pub struct ChannelHomepages {
     pub revision: i32,
     pub shared: LocaleHomepages,
     pub targets: BTreeMap<Uuid, LocaleHomepages>,
+    #[serde(skip_serializing_if = "crate::homepage_web_routing::HomepageWebRouting::is_empty")]
+    pub web: crate::homepage_web_routing::HomepageWebRouting,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub web_targets: BTreeMap<Uuid, crate::homepage_web_routing::HomepageWebRouting>,
+
     /// One-time copy of pre-channel defaults; never read from another channel.
     pub legacy: BTreeMap<String, Uuid>,
 }

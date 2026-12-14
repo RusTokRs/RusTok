@@ -1,20 +1,31 @@
 version: 2
+
+# Batch routine version updates. Security-update PR creation is not disabled by
+# these version-update schedules or open-PR limits. Automatic rebasing is disabled
+# to avoid repeated CI churn; update stale branches manually before merging.
 updates:
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 5
+      day: "monday"
+      time: "04:00"
+      timezone: "Europe/Minsk"
+    open-pull-requests-limit: 1
+    rebase-strategy: "disabled"
     groups:
       all-updates:
         patterns: ["*"]
+
   - package-ecosystem: "cargo"
     directory: "/"
     schedule:
-      interval: "daily"
+      interval: "weekly"
+      day: "monday"
       time: "04:00"
       timezone: "Europe/Minsk"
-    open-pull-requests-limit: 10
+    open-pull-requests-limit: 3
+    rebase-strategy: "disabled"
     groups:
       minor-and-patch:
         update-types:
@@ -35,44 +46,71 @@ updates:
           - "wit-*"
           - "cranelift-*"
           - "pulley-*"
+      major-updates:
+        update-types:
+          - "major"
+
   - package-ecosystem: "npm"
     directory: "/"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 10
-    groups:
-      all-updates:
-        patterns: ["*"]
-  - package-ecosystem: "npm"
-    directory: "/apps/next-frontend"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 10
-    groups:
-      all-updates:
-        patterns: ["*"]
-  - package-ecosystem: "npm"
-    directory: "/apps/next-admin"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 10
-    groups:
-      all-updates:
-        patterns: ["*"]
-  - package-ecosystem: "npm"
-    directory: "/apps/admin"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 10
-    groups:
-      all-updates:
-        patterns: ["*"]
-  - package-ecosystem: "npm"
-    directory: "/apps/storefront"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 10
+      day: "monday"
+      time: "04:00"
+      timezone: "Europe/Minsk"
+    open-pull-requests-limit: 1
+    rebase-strategy: "disabled"
     groups:
       all-updates:
         patterns: ["*"]
 
+  - package-ecosystem: "npm"
+    directory: "/apps/next-frontend"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "04:00"
+      timezone: "Europe/Minsk"
+    open-pull-requests-limit: 1
+    rebase-strategy: "disabled"
+    groups:
+      all-updates:
+        patterns: ["*"]
+
+  - package-ecosystem: "npm"
+    directory: "/apps/next-admin"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "04:00"
+      timezone: "Europe/Minsk"
+    open-pull-requests-limit: 1
+    rebase-strategy: "disabled"
+    groups:
+      all-updates:
+        patterns: ["*"]
+
+  - package-ecosystem: "npm"
+    directory: "/apps/admin"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "04:00"
+      timezone: "Europe/Minsk"
+    open-pull-requests-limit: 1
+    rebase-strategy: "disabled"
+    groups:
+      all-updates:
+        patterns: ["*"]
+
+  - package-ecosystem: "npm"
+    directory: "/apps/storefront"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "04:00"
+      timezone: "Europe/Minsk"
+    open-pull-requests-limit: 1
+    rebase-strategy: "disabled"
+    groups:
+      all-updates:
+        patterns: ["*"]

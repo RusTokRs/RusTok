@@ -294,6 +294,8 @@ pub struct GqlProductCatalogSearchOption {
     pub name: Option<String>,
     /// Exact parent category selected from the same directory.
     pub parent_id: Option<String>,
+    /// Media-resolved URL for a displayed Shop root; no raw reference or storage path.
+    pub image_url: Option<String>,
 }
 
 #[derive(SimpleObject)]

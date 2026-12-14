@@ -11,7 +11,7 @@ import Link from '@/shared/locale/shopper-navigation';
 import { BrandLogo } from '@/features/brands/components/brand-logo';
 import { notFound } from 'next/navigation';
 import { getTranslations } from '@rustok/next-fluent/server';
-import { storefrontGraphql } from '@/shared/lib/graphql';
+import { storefrontGraphql } from '@/shared/lib/graphql.server';
 import { getStorefrontTenantSlug } from '@/shared/api/modules';
 import { ExternalLink } from 'lucide-react';
 import {

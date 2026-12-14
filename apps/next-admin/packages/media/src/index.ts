@@ -15,3 +15,4 @@ export {
 export { MediaActions } from './components/media-actions';
 export * from './api/media';
 export { MediaImagePicker } from './components/media-image-picker';
+export { SelectedMediaImage } from './components/selected-media-image';

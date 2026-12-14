@@ -9,10 +9,12 @@
 - Collaborates with `apps/admin` as a registered admin module package.
 
 ## Public surface
-- `pub use model::{MediaListItem, MediaListPayload}`
-- `pub use transport::{MediaTransportError, fetch_media_library, upload_media}`
+- `pub use model::{MediaImagePreview, MediaListItem, MediaListPayload}`
+- `pub use transport::{MediaTransportError, fetch_media_image_preview, fetch_media_library, upload_media}`
 - `pub use ui::{image_picker::MediaImagePicker, leptos::MediaAdmin}`
 - `MediaImagePicker(on_pick: Callback<String>, disabled: Signal<bool>)` browses selectable images through the Media owner with server-side filename search and pagination. It returns only an asset UUID, never writes a consumer relation, and respects the current authenticated scope and disabled state.
+
+- `fetch_media_image_preview(media_id, expected_tenant_id, token, tenant_slug)` reuses the selected Media admin detail transport and its Read permission. It returns only an exact asset and tenant match with a selectable owner-delivered image URL and filename; it does not list assets or write a relation.
 
 ## Minimum Contract Set
 

@@ -8,6 +8,8 @@
  * You may not remove or alter this copyright notice or license header.
  */
 
+import type { PublishedShopCatalogSlots } from "./shop-catalog-slots";
+import { PublishedShopCatalogPortal } from "./published-shop-catalog-portal";
 import { FlyActionBridge } from "./fly-action-bridge";
 import { scopeLandingCss } from "./css-scope";
 
@@ -32,6 +34,8 @@ export interface PageBuilderContentProps {
   className?: string;
   /** Request-local CSP nonce issued by the storefront proxy. */
   nonce?: string;
+  /** Optional host-provided Product content for the published Shop artifact. */
+  shopCatalog?: PublishedShopCatalogSlots | null;
 }
 
 export function PageBuilderContent({
@@ -40,6 +44,7 @@ export function PageBuilderContent({
   contentLocale,
   className = "",
   nonce,
+  shopCatalog,
 }: PageBuilderContentProps) {
   // Pure derivation: this component is rendered as a Server Component on the
   // published page, where client hooks are unavailable. It is cheap enough to
@@ -60,6 +65,9 @@ export function PageBuilderContent({
         lang={contentLocale}
         dangerouslySetInnerHTML={{ __html: html }}
       />
+      {shopCatalog ? (
+        <PublishedShopCatalogPortal {...shopCatalog} />
+      ) : null}
       <FlyActionBridge />
     </div>
   );

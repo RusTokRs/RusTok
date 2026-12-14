@@ -8,16 +8,19 @@ UUID of a published Page Builder page. The storefront exposes `/shop` with
 Commerce and Product admitted; the assignment field also requires Pages.
 The assignment does not change catalog, cart or checkout routes.
 
-Under the same Commerce settings, **Shop URLs by language** writes
-`storefront_shop_urls`, for example `{"en":"shopper","ru":"magazin"}`.
-Each enabled site language uses its own canonical segment independently;
-a blank input keeps `shop`. Either `shopper` or `/shopper` is accepted.
-Enter only one segment using Latin letters, digits or hyphens. A full URL,
-nested path, reserved storefront route, or site-language collision is refused.
-The built-in `/shop` for that language continues to redirect to the current
-address (307); previously configured custom segments are not retained as aliases.
-The map does not enable site languages that a storefront host does not support.
+For a configured channel, go to **Pages → Homepages → Web URLs**. Set the
+channel's common Shop address by language and override it for any attached Web
+domain. A new Web target inherits the channel's values until changed. Use one
+segment (for example `shopper` or `/shopper`), not a domain or nested path.
+Blank inherits the lower layer; enter `shop` to explicitly restore the built-in
+segment when the inherited address is different. Reserved storefront addresses
+and active language collisions are rejected. The built-in `/shop` entry redirects
+to the new URL; previously configured custom segments are not kept as aliases.
 
+The migration copies old Commerce Shop addresses only to the current default
+channel. The old module setting still supports deployments without any Channel
+records. It does not feed another channel. The address map does not enable
+languages that a host does not support.
 ## Build features
 
 The default `server` feature enables the Commerce runtime and its migrations.

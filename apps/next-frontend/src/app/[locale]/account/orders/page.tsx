@@ -10,7 +10,7 @@
 
 import type { Metadata } from "next";
 import { setRequestLocale } from "@rustok/next-fluent/server";
-import { buildSeoMetadata } from "@/shared/seo/metadata";
+import { buildRequestSeoMetadata } from "@/shared/seo/request-site.server";
 import { resolveSeoPageContextForRoute } from "@/shared/seo/runtime";
 import { OrdersHistoryView } from "@rustok/order-frontend";
 import { ModuleGuard } from "@/app/providers/module-guard";
@@ -30,7 +30,7 @@ export async function generateMetadata({
     route: path,
   });
 
-  return buildSeoMetadata({
+  return buildRequestSeoMetadata({
     locale,
     title: isRu ? "История заказов | RusToK" : "Order History | RusToK",
     description: isRu

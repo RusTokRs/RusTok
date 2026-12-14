@@ -4,6 +4,7 @@ import { permanentRedirect, redirect } from "next/navigation";
 
 import { resolveLocale } from "../../i18n";
 import { getStorefrontTenantSlug } from "@/shared/api/modules";
+import { readStorefrontWebBinding } from "../storefront/web-binding.server";
 
 import type { SeoPageContext } from "./metadata";
 import { defaultLocale, getSiteUrl, locales, localizedPath } from "./site";
@@ -166,6 +167,7 @@ const resolveSeoPageContextCached = cache(
         route,
         tenantSlug: tenantSlug || null,
         preferRest: true,
+        webBinding: await readStorefrontWebBinding(),
       });
 
       return {

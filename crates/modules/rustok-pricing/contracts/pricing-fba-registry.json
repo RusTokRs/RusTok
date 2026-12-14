@@ -3,7 +3,7 @@
   "module": "pricing",
   "role": "provider",
   "status": "boundary_ready",
-  "contract_version": "pricing.read_projection.v1",
+  "contract_id": "pricing.read_projection",
   "ports": [
     {
       "name": "PricingReadPort",

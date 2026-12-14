@@ -1,4 +1,5 @@
 import { locales, type Locale } from "../../i18n-config";
+import { storefrontWebHeaders, type StorefrontWebBinding } from "../storefront/web-binding";
 
 export type HiddenLocalePolicy = { defaultLocale: Locale; enabledLocales: readonly Locale[] };
 
@@ -12,16 +13,19 @@ const SITE_LANGUAGE_QUERY = `
 `;
 
 /** Do not opt in from an incoming header or the development default tenant. */
-export async function readHiddenLocalePolicy(): Promise<HiddenLocalePolicy | null> {
-  const binding = process.env.NEXT_PUBLIC_TENANT_SLUG;
-  const api = process.env.RUSTOK_API_URL ?? process.env.NEXT_PUBLIC_API_URL;
+export async function readHiddenLocalePolicy(web?: StorefrontWebBinding | null): Promise<HiddenLocalePolicy | null> {
+  const binding = web?.tenant ?? process.env.NEXT_PUBLIC_TENANT_SLUG;
+  const api = web?.apiOrigin ?? process.env.RUSTOK_API_URL ?? process.env.NEXT_PUBLIC_API_URL;
   if (!binding || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(binding) || !api) return null;
   try {
     const base = new URL(api);
     if (base.protocol !== "http:" && base.protocol !== "https:") return null;
     const response = await fetch(new URL("/api/graphql", base), {
       method: "POST",
-      headers: { "Content-Type": "application/json", "X-Tenant-Slug": binding },
+      headers: {
+        "Content-Type": "application/json",
+        ...(web ? storefrontWebHeaders(web) : { "X-Tenant-Slug": binding }),
+      },
       body: JSON.stringify({ query: SITE_LANGUAGE_QUERY }),
       cache: "no-store",
       redirect: "error",

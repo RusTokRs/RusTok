@@ -25,6 +25,17 @@ on:
       - 'crates/modules/rustok-index/ports/src/admin_http.rs'
       - 'crates/workers/rustok-artifact-node-*/**'
 
+      # Dependency-only PRs use the main CI; Rust advisory reachability remains separate.
+      - '!**/Cargo.toml'
+      - '!**/Cargo.lock'
+      - '!**/package.json'
+      - '!**/package-lock.json'
+      - '!**/npm-shrinkwrap.json'
+      - '!**/pnpm-lock.yaml'
+      - '!**/yarn.lock'
+      - '!**/bun.lock'
+      - '!**/bun.lockb'
+      - '!.github/workflows/**'
   push:
     branches: [main]
     paths:

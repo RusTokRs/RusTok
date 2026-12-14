@@ -4,6 +4,18 @@ on:
   pull_request:
     branches:
       - "**"
+    # Dependency-only PRs use the main CI; Rust advisory reachability remains separate.
+    paths-ignore:
+      - "**/Cargo.toml"
+      - "**/Cargo.lock"
+      - "**/package.json"
+      - "**/package-lock.json"
+      - "**/npm-shrinkwrap.json"
+      - "**/pnpm-lock.yaml"
+      - "**/yarn.lock"
+      - "**/bun.lock"
+      - "**/bun.lockb"
+      - ".github/workflows/**"
   push:
     branches:
       - main

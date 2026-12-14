@@ -79,9 +79,18 @@ Host wiring (already done in `apps/next-admin`):
 
 **Homepages** (`/dashboard/pages/homepages`) edits published page assignments
 using the Pages owner workspace. Choose a channel, then its default assignment
-or one of its actual targets. For a target, an empty page ID removes the explicit
-override and inherits the same channel’s page for the selected language and
-section. Removing a channel default removes that assignment. Saves use the
+or one of its actual targets. The searchable picker lists only pages published
+and eligible for the selected channel and language. Choosing inheritance removes
+a target override; choosing no page clears a channel default. An old assignment
+that is no longer eligible shows its ID for identification. Saves use the
 observed workspace revision; reload before repeating an uncertain save. Web
 URL settings stay separate, and an assignment alone does not enable rendering
 on a non-Web storefront.
+
+**Web URLs** is shown only for Web targets and channel defaults that have a
+Web target. It sets an optional Shop segment per enabled language and a
+scope-wide optional language-prefix policy. A blank segment or **Inherit**
+clears that override; **Show the language prefix** is an explicit override.
+The default `/shop` address remains a compatibility redirect when a custom
+Shop address is active. The Web controls share the channel revision with
+homepage assignments: after either save the other panel reloads its revision.

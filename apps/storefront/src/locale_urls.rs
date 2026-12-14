@@ -129,13 +129,25 @@ pub(crate) async fn apply(
     let Some(tenant) = tenant.filter(|tenant| tenant.is_active && !tenant.id.is_nil()) else {
         return next.run(request).await;
     };
-    let mode = rustok_tenant::TenantService::new(runtime.db_clone())
+    let global_mode = rustok_tenant::TenantService::new(runtime.db_clone())
         .find_tenant_module(tenant.id, "channel")
         .await
         .ok()
         .flatten()
         .filter(|record| record.enabled != Some(false))
         .is_some_and(|record| rustok_api::request::hide_storefront_locale_prefix(&record.settings));
+    let mode = if let Some(channel) = request.extensions()
+        .get::<rustok_api::ChannelContextExtension>().map(|extension| extension.0.clone())
+    {
+        match rustok_channel::ChannelService::new(runtime.db_clone())
+            .storefront_homepage_web_routing(tenant.id, &channel).await
+        {
+            Ok(routing) => routing.hide_locale_prefix.unwrap_or(global_mode),
+            Err(_) => false,
+        }
+    } else {
+        global_mode
+    };
     if !mode {
         return next.run(request).await;
     }
@@ -150,8 +162,10 @@ pub(crate) async fn apply(
     let explicit = (!matches!(first, "modules" | "messages" | "forum" | "shop" | "assets"))
         .then(|| admitted_locale(&policy, first))
         .flatten();
+    let configured_section_index = rest.strip_prefix("modules/")
+        .is_some_and(|module| crate::section_routes::is_index(module, &query));
     if let (true, Some(locale), Some(bare_path)) =
-        (redirect_shopper, explicit.as_deref(), bare_document_target(rest))
+        (redirect_shopper && !configured_section_index, explicit.as_deref(), bare_document_target(rest))
     {
         return shopper_redirect(&bare_path, locale, query);
     }

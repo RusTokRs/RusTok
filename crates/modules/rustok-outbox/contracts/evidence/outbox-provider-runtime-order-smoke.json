@@ -3,7 +3,7 @@
   "generated_from": "crates/modules/rustok-outbox/contracts/outbox-fba-registry.json",
   "runner": "scripts/verify/verify-owner-fba-runtime-order.mjs",
   "status": "executable_no_compile",
-  "contract_version": "outbox.relay_control.v1",
+  "contract_id": "outbox.relay_control",
   "fallback_profiles": [
     "embedded_native"
   ],

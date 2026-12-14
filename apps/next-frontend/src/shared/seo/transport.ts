@@ -2,6 +2,7 @@ import { resolveLocale } from "../../i18n";
 import { getStorefrontTenantSlug } from "@/shared/api/modules";
 
 import type { SeoPageContext } from "./metadata";
+import { storefrontWebHeaders, type StorefrontWebBinding } from "../storefront/web-binding";
 
 const FALLBACK_API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL ??
@@ -139,6 +140,7 @@ type SeoTransportOptions = {
   apiBaseUrl?: string;
   graphqlUrl?: string;
   preferRest?: boolean;
+  webBinding?: StorefrontWebBinding | null;
 };
 
 type SeoTransportResult = {
@@ -320,6 +322,7 @@ async function fetchSeoPageContextRest(
   route: string,
   tenantSlug: string | null,
   apiBaseUrl: string,
+  webBinding: StorefrontWebBinding | null | undefined,
 ): Promise<SeoPageContext | null> {
   const url = new URL("/api/seo/page-context", apiBaseUrl);
   url.searchParams.set("route", route);
@@ -328,8 +331,12 @@ async function fetchSeoPageContextRest(
   try {
     response = await fetch(url.toString(), {
       method: "GET",
-      headers: buildSeoHeaders(normalizedLocale, tenantSlug),
+      headers: {
+        ...buildSeoHeaders(normalizedLocale, tenantSlug),
+        ...(webBinding && storefrontWebHeaders(webBinding)),
+      },
       cache: "no-store",
+      ...(webBinding ? { redirect: "error" as const } : {}),
     });
   } catch (error) {
     throw new SeoTransportError(
@@ -362,7 +369,7 @@ async function fetchSeoPageContextGraphql(
     },
   };
 
-  const graphqlUrl = resolveGraphqlUrl(apiBaseUrl, options.graphqlUrl);
+  const graphqlUrl = resolveGraphqlUrl(apiBaseUrl, options.webBinding ? undefined : options.graphqlUrl);
 
   let response: Response;
   try {
@@ -371,9 +378,11 @@ async function fetchSeoPageContextGraphql(
       headers: {
         "Content-Type": "application/json",
         ...buildSeoHeaders(normalizedLocale, tenantSlug),
+        ...(options.webBinding && storefrontWebHeaders(options.webBinding)),
       },
       body: JSON.stringify(requestBody),
       cache: "no-store",
+      ...(options.webBinding ? { redirect: "error" as const } : {}),
     });
   } catch (error) {
     throw new SeoTransportError(
@@ -419,7 +428,7 @@ export async function fetchSeoPageContext(
   const normalizedLocale = resolveLocale(options.locale);
   const route = normalizeRoute(options.route);
   const tenantSlug = options.tenantSlug ?? getStorefrontTenantSlug();
-  const apiBaseUrl = resolveApiBaseUrl(options.apiBaseUrl);
+  const apiBaseUrl = options.webBinding?.apiOrigin ?? resolveApiBaseUrl(options.apiBaseUrl);
 
   if (options.preferRest !== false) {
     try {
@@ -428,6 +437,7 @@ export async function fetchSeoPageContext(
         route,
         tenantSlug,
         apiBaseUrl,
+        options.webBinding,
       );
       return {
         context,

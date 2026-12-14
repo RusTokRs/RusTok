@@ -135,3 +135,14 @@ published read by ID, so translated handles do not affect this link. Product
 still checks tenant, channel, publication and whether the variant belongs to
 the product. The action does not accept URLs, pricing or quantities, does not
 need Cart, and is hidden and ignored when Product is disabled.
+
+
+### Live catalog in a published Shop layout
+
+An assigned, published SHOP artifact may include `<div data-rustok-shop-catalog="v1"></div>`.
+The host supplies the normal Product-owned Shop catalog for the admitted channel
+and route locale. Pages requests that content only when the artifact can contain
+the marker; after hydration a scoped React portal mounts it at the first matching
+real element in that artifact. Other artifact types and draft views do not
+activate this slot. Authored HTML is not replaced, and the outside catalog link
+remains available without client JavaScript.

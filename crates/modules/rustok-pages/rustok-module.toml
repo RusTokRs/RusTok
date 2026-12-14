@@ -113,6 +113,24 @@ format = "grapesjs"
 surface = "admin"
 
 [[fba.builder_consumer.contribution_manifest.admin]]
+role = "shop_catalog_block"
+id = "rustok.pages.shop-catalog-block"
+provider = "rustok.pages"
+required_capabilities = ["tree", "properties"]
+blocks = [
+  "rustok.pages.shop_catalog",
+  "rustok.pages.shop_categories",
+  "rustok.pages.shop_new_products",
+]
+
+[fba.builder_consumer.contribution_manifest.admin.messages]
+"pages.builder.contributions.shopCatalog" = "Live Product catalog"
+
+[fba.builder_consumer.contribution_manifest.admin.metadata]
+format = "grapesjs"
+surface = "admin"
+
+[[fba.builder_consumer.contribution_manifest.admin]]
 role = "metadata"
 id = "rustok.pages.metadata"
 provider = "rustok.pages"

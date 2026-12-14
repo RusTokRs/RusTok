@@ -6,7 +6,7 @@
 
 import { forLocale } from "@rustok/next-fluent/server";
 import { parsePricingUuid } from "@rustok/pricing-frontend/core";
-import { storefrontGraphql } from "@/shared/lib/graphql";
+import { storefrontGraphql } from "@/shared/lib/graphql.server";
 import { fetchStorefrontProducts } from "../api/products";
 import type { StorefrontProductDetail, StorefrontProductListItem } from "../api/types";
 import { ProductCard } from "./product-card";

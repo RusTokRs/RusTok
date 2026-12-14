@@ -3,7 +3,7 @@
   "module": "outbox",
   "role": "provider",
   "status": "boundary_ready",
-  "contract_version": "outbox.relay_control.v1",
+  "contract_id": "outbox.relay_control",
   "ports": [
     {
       "name": "OutboxRelayPort",
