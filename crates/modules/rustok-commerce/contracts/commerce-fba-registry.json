@@ -47,7 +47,7 @@
     },
     {
       "module": "order",
-      "contract_id": "order.checkout_completion.v1",
+      "contract_id": "order.checkout_completion",
       "registry": "crates/modules/rustok-order/contracts/order-fba-registry.json",
       "ports": [
         "CheckoutCompletionPort",

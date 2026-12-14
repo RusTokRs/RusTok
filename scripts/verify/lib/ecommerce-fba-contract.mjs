@@ -5,6 +5,7 @@ const currentIds = new Map([
   ['customer', 'customer.read_projection'],
   ['fulfillment', 'fulfillment.shipping_selection'],
   ['inventory', 'inventory.reservation'],
+  ['order', 'order.checkout_completion'],
   ['pricing', 'pricing.read_projection'],
   ['product', productCatalogContractId],
   ['tax', 'tax.calculation'],

@@ -102,7 +102,7 @@ digital order creation or historical reads. The canonical matrix is in
 - FBA status: `boundary_ready`
 - Structural shape: `core_transport_ui`
 - Transport profile: GraphQL-only single-adapter; native/GraphQL admin parity is in progress.
-- FBA provider contract: `order.checkout_completion.v1` in
+- FBA provider contract: `order.checkout_completion` in
   `crates/modules/rustok-order/contracts/order-fba-registry.json`.
 - Additional workflow contracts:
   - `order.checkout_compensation.v1` in
