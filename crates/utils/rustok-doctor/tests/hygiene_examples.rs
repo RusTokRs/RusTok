@@ -2123,3 +2123,67 @@ fn excluded<T: Send + Send>() { let c = RefCell::new(1).into_inner(); }
         assert_eq!(actual, expected_lines, "{rule}");
     }
 }
+
+#[test]
+fn ast_rust_engineering_reviews_concurrency_and_resource_bounds() {
+    let source = r#"
+fn channels() {
+    let unbounded = tokio::sync::mpsc::unbounded_channel::<u8>();
+    let standard = std::sync::mpsc::channel::<u8>();
+    let futures = futures::channel::mpsc::unbounded::<u8>();
+    let bounded = tokio::sync::mpsc::channel::<u8>(32);
+    let sync = std::sync::mpsc::sync_channel::<u8>(32);
+    let custom = custom::unbounded_channel::<u8>();
+    let recovered = std::sync::Mutex::lock(&state).unwrap_or_else(std::sync::PoisonError::into_inner);
+    let repaired = std::sync::Mutex::lock(&state).unwrap_or_else(|error| repair(error.into_inner()));
+    let unrelated = custom::Mutex::lock(&state).unwrap_or_else(PoisonError::into_inner);
+}
+fn resources() {
+    let once = tokio::runtime::Runtime::new();
+    for item in items {
+        let runtime = tokio::runtime::Runtime::new();
+        let thread = std::thread::spawn(move || work(item));
+        let delayed = || { let later = tokio::runtime::Runtime::new(); };
+        let fake = custom::thread::spawn(|| {});
+    }
+    for item in { let once = tokio::runtime::Runtime::new(); items } {}
+    loop { match attempt() { Ok(_) => break, Err(_) => continue } } // retry
+    loop { match attempt() { Ok(_) => break, Err(_) => { delay(); continue; } } }
+    for _ in 0..3 { match attempt() { Ok(_) => break, Err(_) => continue } }
+}
+async fn waiting() {
+    while pending() {} // busy
+    while pending() { core::hint::spin_loop(); } // busy
+    loop { std::hint::spin_loop(); } // busy
+    while pending() { notify().await; }
+    while pending().await {}
+    while ready!() {}
+    let delayed = || { while pending() {} };
+    #[cfg(test)]
+    while pending() {}
+}
+fn synchronous() { while pending() { std::hint::spin_loop(); } }
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/concurrency.rs"), source);
+    for (rule, expected) in [
+        ("P-RUST-UNBOUNDED-CHANNEL", &["let unbounded =", "let standard =", "let futures ="][..]),
+        ("P-RUST-POISON-RECOVERY", &["let recovered ="][..]),
+        ("P-RUST-RUNTIME-CREATION-IN-LOOP", &["let runtime ="][..]),
+        ("P-RUST-THREAD-SPAWN-IN-LOOP", &["let thread ="][..]),
+        ("P-RUST-RETRY-WITHOUT-BOUND", &["loop { match attempt() { Ok(_) => break, Err(_) => continue } } // retry"][..]),
+        ("P-RUST-ASYNC-BUSY-WAIT", &["while pending() {} // busy", "while pending() { core::hint::spin_loop(); } // busy", "loop { std::hint::spin_loop(); } // busy"][..]),
+    ] {
+        let expected_lines: Vec<_> = source.lines().enumerate()
+            .filter(|(_, line)| expected.iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+            .map(|(index, _)| index + 1)
+            .collect();
+        let mut actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+            .map(|finding| {
+                assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+                assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+                finding.line
+            }).collect();
+        actual.sort_unstable();
+        assert_eq!(actual, expected_lines, "{rule}");
+    }
+}

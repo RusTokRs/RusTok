@@ -4576,15 +4576,38 @@ Reference: [Tokio spawn_blocking](https://docs.rs/tokio/latest/tokio/task/fn.spa
 - **Category:** Resource bounds. **Logic dimensions:** preconditions, capacity, and side-effect completeness.
 - **Failure:** an unbounded channel can accumulate messages without backpressure when producers outpace the consumer. A slow or stalled consumer can turn an otherwise healthy workload into unbounded memory growth.
 - **Canonical remediation:** use bounded channels with an explicit full-queue policy, admission control, and observable backpressure. Keep an unbounded channel only when an independent and enforceable bound exists.
-- **Doctor detection:** not implemented. unbounded_channel() alone is not a defect; the detector must establish producer rates, message lifetime, and an external capacity bound before reporting.
+- **Doctor detection:** a heuristic AST review candidate recognizes qualified unbounded channel constructors. Constructor evidence alone is not a defect: producer rates, message lifetime and any external capacity bound still require owner review.
 - **Regression:** sustain producers faster than a deliberately slow consumer and verify bounded memory, rejection/backpressure behavior, and shutdown drainage.
+
+### P-RUST-ASYNC-BUSY-WAIT — Avoid non-cooperative spinning inside async tasks
+
+- **Category:** Async scheduling. **Failure:** an empty or spin-only loop can occupy an executor worker rather than suspending until progress is possible.
+- **Canonical review:** use asynchronous notifications, channels or timers when waiting on a resource; keep bounded spinning only with a justified execution-context contract.
+- **Evidence:** [Rust spin_loop](https://doc.rust-lang.org/std/hint/fn.spin_loop.html).
+
+### P-RUST-RETRY-WITHOUT-BOUND — Bound immediate retries and classify errors
+
+- **Category:** Failure handling and availability. **Failure:** a retry loop without visible termination, pacing or error classification can repeatedly consume CPU or overload a failing dependency.
+- **Canonical review:** define retryable errors, an attempt or time budget, cancellation and suitable backoff. Keep deliberate supervision loops under a documented lifecycle contract.
+
+### P-RUST-RUNTIME-CREATION-IN-LOOP — Own runtime construction at a lifecycle boundary
+
+- **Category:** Resource lifecycle. **Failure:** creating a runtime for every iteration may repeatedly allocate scheduler resources and worker threads.
+- **Canonical review:** reuse an appropriate runtime when possible; preserve explicit isolation and shutdown contracts.
+- **Evidence:** [Tokio Runtime](https://docs.rs/tokio/latest/tokio/runtime/struct.Runtime.html).
+
+### P-RUST-THREAD-SPAWN-IN-LOOP — Bound repeated OS thread creation
+
+- **Category:** Resource bounds. **Failure:** spawning one OS thread per item can exceed thread, memory or scheduling budgets when input is large or unbounded.
+- **Canonical review:** verify concurrency admission and joining or shutdown; use a bounded worker pool when the workload calls for it.
+- **Evidence:** [Rust thread spawn](https://doc.rust-lang.org/std/thread/fn.spawn.html).
 
 ### P-RUST-POISON-RECOVERY — Revalidate invariants after mutex poisoning
 
 - **Category:** State integrity. **Logic dimensions:** state integrity and recovery.
 - **Failure:** PoisonError::into_inner() returns access to the protected value; it does not repair an invariant that may have been interrupted by a panic. Continuing as though the value were valid can spread partial state.
 - **Canonical remediation:** validate and restore the protected invariant before resuming, or fail closed and rebuild the state. Treat poisoning as an advisory signal: it is not proof that data is corrupt, and it is not guaranteed to detect every interrupted mutation.
-- **Doctor detection:** not implemented. A method-name match for into_inner() cannot establish that the value came from a poisoned standard mutex or whether recovery is valid.
+- **Doctor detection:** a heuristic AST review candidate recognizes qualified standard Mutex::lock or RwLock::read/write UFCS followed by unwrap_or_else with a PoisonError::into_inner path. It does not establish protected-state validity, later repair, or general lock-result data flow.
 - **Regression:** panic during a multi-step mutation, then verify the chosen recovery path restores a valid state or refuses further use.
 
 Reference: [std::sync::Mutex poisoning](https://doc.rust-lang.org/std/sync/struct.Mutex.html#poisoning).
@@ -5036,6 +5059,13 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-REDUNDANT-REFCELL: detects immediate new/into_inner chains or UFCS round trips for conventional RefCell paths. Does not infer local borrow lifetimes or shared mutation requirements.
 - P-RUST-REDUNDANT-PIN: detects immediate safe Pin::into_inner(Pin::new(...)) round trips; does not analyze unsafe pinning or futures.
 - P-RUST-IDENTITY-CONVERSION: detects primitive From calls on same-type suffixed numeric, bool, char and byte literals. Custom qualified types and unresolved or unsuffixed numeric inputs are excluded.
+
+- P-RUST-UNBOUNDED-CHANNEL: recognizes qualified unbounded constructors from Tokio, std mpsc, futures, crossbeam, flume and async-channel. External admission and actual queue growth are not resolved.
+- P-RUST-POISON-RECOVERY: recognizes qualified std Mutex::lock and RwLock::read/write UFCS with immediate unwrap_or_else(PoisonError::into_inner). Explicit repair closures and other unresolved lock paths are not matched.
+- P-RUST-ASYNC-BUSY-WAIT: detects empty or single qualified spin_loop call bodies of loop/while expressions in async contexts. While conditions containing an await or macro are conservatively excluded.
+- P-RUST-RETRY-WITHOUT-BOUND: detects a loop with a sole two-arm match, Ok(_) breaking and Err(_) continuing without guards. Does not resolve operation-internal timing, cancellation or bounds.
+- P-RUST-RUNTIME-CREATION-IN-LOOP: detects qualified Tokio Runtime::new calls in repeated loop regions.
+- P-RUST-THREAD-SPAWN-IN-LOOP: detects qualified std::thread::spawn calls in repeated loop regions. No thread count or lifecycle proof is implied.
 
 General async mutex guard lifetimes, generic abstraction cost, Deref intent,
 Default domain invariants, dynamic dispatch hotness, CPU-bound workload cost,

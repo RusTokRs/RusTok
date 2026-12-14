@@ -76,6 +76,8 @@ Native API and synchronization review also covers adjacent positional boolean li
 
 Native type-system review also detects exact repeated simple generic bounds (including repeated lifetimes), immediate Cow::Owned/into_owned, RefCell::new/into_inner and safe Pin::new/into_inner round trips, and primitive From calls on literals explicitly of the same type. These checks do not infer whether distinct bounds, dynamic dispatch, interior mutability, or pinning are necessary elsewhere.
 
+Native concurrency review also detects qualified unbounded channel constructors, immediate PoisonError::into_inner recovery on qualified standard lock acquisitions, runtime and OS thread construction in repeated loop regions, empty or spin-only async loop bodies, and a narrow immediate Result retry loop. These candidates do not prove absent backpressure, invalid protected state, unbounded concurrency, or lack of an operation-internal retry budget.
+
 The AST pass currently emits heuristic findings for cancellation-unsafe method
 calls in select! branch futures (excluding generic read/write names because
 those also identify cancellation-safe I/O methods), manual unsafe Send/Sync

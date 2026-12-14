@@ -69,7 +69,17 @@ fn coverage_reports_the_repository_catalog_and_detects_missing_documentation() {
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["patterns"]["P-LINT-SUPPRESSION"], "source");
     assert_eq!(report["patterns"]["P-RUST-LOSSY-NUMERIC-CAST"], "compiler");
-    assert_eq!(report["patterns"]["P-RUST-POISON-RECOVERY"], "owner_review");
+    for rule in [
+        "P-RUST-UNBOUNDED-CHANNEL",
+        "P-RUST-POISON-RECOVERY",
+        "P-RUST-ASYNC-BUSY-WAIT",
+        "P-RUST-RETRY-WITHOUT-BOUND",
+        "P-RUST-RUNTIME-CREATION-IN-LOOP",
+        "P-RUST-THREAD-SPAWN-IN-LOOP",
+    ] {
+        assert_eq!(report["patterns"][rule], "source", "{rule}");
+    }
+    assert_eq!(report["patterns"]["P-RUST-LOCK-CONTENTION"], "owner_review");
     for rule in [
         "P-RUST-LARGE-STACK-ALLOCATION",
         "P-RUST-LOCK-FOR-ATOMIC",

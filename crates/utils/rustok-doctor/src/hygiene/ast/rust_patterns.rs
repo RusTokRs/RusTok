@@ -107,6 +107,17 @@ impl RustPatternVisitor<'_> {
         }
     }
 
+    fn report_async_spin(&mut self, line: usize) {
+        self.add(
+            line,
+            RUST_ASYNC_BUSY_WAIT,
+            "Busy Wait in Async Body",
+            Severity::High,
+            "An async loop has an empty or spin_loop-only body. The loop body cannot suspend cooperatively; a while condition or another thread may nevertheless make the loop terminate.",
+            "Use an async notification, channel, timer, or another appropriate waiting primitive. Keep deliberate short spinning only with a justified bound and an appropriate execution context.",
+        );
+    }
+
     fn report_redundant_refcell(&mut self, line: usize) {
         self.add(
             line,
@@ -609,6 +620,9 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     }
 
     fn visit_expr_for_loop(&mut self, item: &'ast ExprForLoop) {
+        if is_test_item(&item.attrs) {
+            return;
+        }
         for attribute in &item.attrs {
             self.visit_attribute(attribute);
         }
@@ -657,12 +671,38 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     }
 
     fn visit_expr_while(&mut self, item: &'ast ExprWhile) {
+        if is_test_item(&item.attrs) {
+            return;
+        }
+        if self.async_context && spin_only_block(&item.body) {
+            let mut suspension = PossibleSuspension::default();
+            suspension.visit_expr(&item.cond);
+            if !suspension.found {
+                self.report_async_spin(item.span().start().line);
+            }
+        }
         self.loop_depth += 1;
         visit::visit_expr_while(self, item);
         self.loop_depth -= 1;
     }
 
     fn visit_expr_loop(&mut self, item: &'ast ExprLoop) {
+        if is_test_item(&item.attrs) {
+            return;
+        }
+        if self.async_context && spin_only_block(&item.body) {
+            self.report_async_spin(item.span().start().line);
+        }
+        if let Some(line) = retry_without_visible_bound(item) {
+            self.add(
+                line,
+                RUST_RETRY_WITHOUT_BOUND,
+                "Immediate Retry Loop Without Visible Limit",
+                Severity::Medium,
+                "A loop retries on every Err and exits only on Ok, with no explicit limit, delay, or error classification in the loop body. The operation itself may impose a bound or wait.",
+                "Review the operation's retry contract. For transient failures use a suitable attempt or time budget, cancellation, backoff and error classification. Preserve explicit perpetual supervision where intended.",
+            );
+        }
         self.loop_depth += 1;
         visit::visit_expr_loop(self, item);
         self.loop_depth -= 1;
@@ -734,6 +774,19 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     fn visit_expr_method_call(&mut self, item: &'ast ExprMethodCall) {
         let method = item.method.to_string();
         self.check_boolean_arguments(&item.args);
+        if method == "unwrap_or_else" && item.args.len() == 1
+            && item.args.first().is_some_and(direct_poison_extractor)
+            && single_argument_call(&item.receiver, &["std::sync::Mutex::lock", "std::sync::RwLock::read", "std::sync::RwLock::write"])
+        {
+            self.add(
+                item.span().start().line,
+                RUST_POISON_RECOVERY,
+                "Poisoned Lock Recovered Without Local Validation",
+                Severity::Medium,
+                "A qualified standard lock acquisition directly recovers through PoisonError::into_inner without visible validation in the recovery expression. The caller may validate the value later.",
+                "Review the protected invariant and fail closed, rebuild, or validate and repair the state before normal use. Recover directly only when the invariant cannot be compromised.",
+            );
+        }
         if item.args.is_empty() && item.turbofish.is_none() {
             if method == "into_owned"
                 && single_argument_call(&item.receiver, &["Cow::Owned", "std::borrow::Cow::Owned", "alloc::borrow::Cow::Owned"])
@@ -895,6 +948,49 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         }
         if let Expr::Path(function) = item.func.as_ref() {
             let path = &function.path;
+            if function.qself.is_none() && item.args.is_empty()
+                && path_matches(path, &[
+                    "tokio::sync::mpsc::unbounded_channel",
+                    "futures::channel::mpsc::unbounded",
+                    "futures_channel::mpsc::unbounded",
+                    "std::sync::mpsc::channel",
+                    "crossbeam_channel::unbounded",
+                    "crossbeam::channel::unbounded",
+                    "flume::unbounded",
+                    "async_channel::unbounded",
+                ])
+            {
+                self.add(
+                    item.span().start().line,
+                    RUST_UNBOUNDED_CHANNEL,
+                    "Unbounded Channel Constructor",
+                    Severity::Medium,
+                    "A qualified unbounded channel constructor has no channel-local capacity limit. An independent admission policy or a bounded producer may still constrain queued memory.",
+                    "Verify an enforceable external bound or use a bounded channel and an explicit full-queue policy. Measure queue growth with a slow consumer.",
+                );
+            }
+            if function.qself.is_none() && self.loop_depth > 0 {
+                if item.args.is_empty() && path_matches(path, &["tokio::runtime::Runtime::new"]) {
+                    self.add(
+                        item.span().start().line,
+                        RUST_RUNTIME_CREATION_IN_LOOP,
+                        "Tokio Runtime Created in Loop",
+                        Severity::Medium,
+                        "A qualified Tokio Runtime::new call is repeatedly evaluated in a loop. Runtime construction can create scheduler resources and worker threads.",
+                        "Review whether an existing runtime can be reused at the owning lifecycle boundary. Keep deliberate isolated runtimes when their shutdown and isolation contracts require them.",
+                    );
+                }
+                if item.args.len() == 1 && path_matches(path, &["std::thread::spawn"]) {
+                    self.add(
+                        item.span().start().line,
+                        RUST_THREAD_SPAWN_IN_LOOP,
+                        "OS Thread Spawned in Loop",
+                        Severity::Medium,
+                        "A qualified std::thread::spawn call is repeatedly evaluated. The input size, concurrent thread count, and join policy are not resolved.",
+                        "Verify bounded admission and thread lifecycle. Consider a bounded worker pool or scoped threads when appropriate; do not replace intentional independent threads blindly.",
+                    );
+                }
+            }
             if function.qself.is_none() && item.args.len() == 1 {
                 if let Some(argument) = item.args.first() {
                     if path_matches(path, &["RefCell::into_inner", "std::cell::RefCell::into_inner", "core::cell::RefCell::into_inner"])
@@ -1238,6 +1334,78 @@ fn identity_primitive_from<'a>(path: &Path, expression: &'a Expr) -> Option<&'a 
     let std = format!("std::primitive::{primitive}::from");
     let core = format!("core::primitive::{primitive}::from");
     path_matches(path, &[bare.as_str(), std.as_str(), core.as_str()]).then_some(primitive)
+}
+
+fn direct_poison_extractor(expression: &Expr) -> bool {
+    matches!(strip_parens(expression), Expr::Path(path) if path.qself.is_none()
+        && path_matches(&path.path, &["std::sync::PoisonError::into_inner", "PoisonError::into_inner"]))
+}
+
+#[derive(Default)]
+struct PossibleSuspension {
+    found: bool,
+}
+
+impl<'ast> Visit<'ast> for PossibleSuspension {
+    fn visit_expr_await(&mut self, _: &'ast syn::ExprAwait) {
+        self.found = true;
+    }
+
+    fn visit_macro(&mut self, _: &'ast syn::Macro) {
+        self.found = true;
+    }
+}
+
+fn spin_only_block(block: &syn::Block) -> bool {
+    if block.stmts.is_empty() {
+        return true;
+    }
+    let [syn::Stmt::Expr(expression, _)] = block.stmts.as_slice() else {
+        return false;
+    };
+    matches!(strip_parens(expression), Expr::Call(call) if call.args.is_empty()
+        && matches!(call.func.as_ref(), Expr::Path(path) if path.qself.is_none()
+            && path_matches(&path.path, &["std::hint::spin_loop", "core::hint::spin_loop"])))
+}
+
+fn result_variant(pattern: &syn::Pat) -> Option<&'static str> {
+    let syn::Pat::TupleStruct(pattern) = pattern else {
+        return None;
+    };
+    if pattern.qself.is_some() || pattern.elems.len() != 1
+        || !matches!(pattern.elems.first(), Some(syn::Pat::Wild(_)))
+    {
+        return None;
+    }
+    if path_matches(&pattern.path, &["Ok", "Result::Ok", "std::result::Result::Ok", "core::result::Result::Ok"]) {
+        Some("Ok")
+    } else if path_matches(&pattern.path, &["Err", "Result::Err", "std::result::Result::Err", "core::result::Result::Err"]) {
+        Some("Err")
+    } else {
+        None
+    }
+}
+
+fn retry_without_visible_bound(loop_: &ExprLoop) -> Option<usize> {
+    let [syn::Stmt::Expr(Expr::Match(dispatch), _)] = loop_.body.stmts.as_slice() else {
+        return None;
+    };
+    if !dispatch.attrs.is_empty() || dispatch.arms.len() != 2 {
+        return None;
+    }
+    let mut success = false;
+    let mut failure = false;
+    for arm in &dispatch.arms {
+        if arm.guard.is_some() || !arm.attrs.is_empty() {
+            return None;
+        }
+        match (result_variant(&arm.pat)?, strip_parens(&arm.body)) {
+            ("Ok", Expr::Break(exit)) if exit.label.is_none() => success = true,
+            ("Err", Expr::Continue(next)) if next.label.is_none() => failure = true,
+            _ => return None,
+        }
+    }
+    (success && failure).then(|| loop_.span().start().line)
 }
 
 fn scalar_inspection(call: &ExprMethodCall) -> bool {
