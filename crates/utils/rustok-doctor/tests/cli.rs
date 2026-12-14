@@ -129,6 +129,15 @@ fn coverage_reports_the_repository_catalog_and_detects_missing_documentation() {
     ] {
         assert_eq!(report["patterns"][rule], "source", "{rule}");
     }
+    for rule in [
+        "P-RUST-CONSTANT-ASYNC-FUNCTION",
+        "P-RUST-IMMEDIATE-CONSTANT-ASYNC",
+        "P-RUST-BOXED-ASYNC-IMMEDIATE-AWAIT",
+        "P-RUST-IDENTICAL-CONSTANT-BRANCHES",
+        "P-RUST-IGNORED-ARGUMENT-SUCCESS",
+    ] {
+        assert_eq!(report["patterns"][rule], "source", "{rule}");
+    }
     assert_eq!(report["patterns"]["P-RUST-LOCK-CONTENTION"], "owner_review");
     for rule in [
         "P-RUST-LARGE-STACK-ALLOCATION",

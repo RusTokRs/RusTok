@@ -118,6 +118,17 @@ impl RustPatternVisitor<'_> {
         );
     }
 
+    fn report_ignored_argument_success(&mut self, line: usize) {
+        self.add(
+            line,
+            RUST_IGNORED_ARGUMENT_SUCCESS,
+            "Unused Operation Input With Unconditional Success",
+            Severity::Medium,
+            "A function with a conventional Result<(), E> return type ignores all explicit operation inputs and has only Ok(()) as its body. No operation or validation is visible.",
+            "Review whether this is a deliberate no-op implementation. Implement required behavior and propagate failures, or make the no-op contract explicit at the owning boundary.",
+        );
+    }
+
     fn report_immediate_assume_init(&mut self, line: usize) {
         self.add(
             line,
@@ -434,6 +445,24 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         self.check_async_mutex(&item.sig, &item.block);
         if matches!(&item.vis, syn::Visibility::Inherited) && item.sig.abi.is_none() {
             self.check_string_dispatch(&item.sig, &item.block);
+            if item.attrs.is_empty() && item.sig.asyncness.is_some()
+                && item.sig.inputs.is_empty() && item.sig.generics.params.is_empty()
+                && item.sig.generics.where_clause.is_none()
+                && !matches!(&item.sig.output, ReturnType::Type(_, ty) if matches!(ty.as_ref(), Type::ImplTrait(_)))
+                && constant_tail(&item.block).is_some()
+            {
+                self.add(
+                    item.sig.ident.span().start().line,
+                    RUST_CONSTANT_ASYNC_FUNCTION,
+                    "Private Constant Async Function",
+                    Severity::Medium,
+                    "An attribute-free private async function without arguments or generic parameters returns only a literal or unit. Its body has no visible suspension or runtime work.",
+                    "Review whether callers require a Future contract. If not, consider a synchronous function or direct value. Preserve deliberate future construction and API shape.",
+                );
+            }
+            if item.attrs.is_empty() && ignored_argument_success(&item.sig, &item.block) {
+                self.report_ignored_argument_success(item.sig.ident.span().start().line);
+            }
         }
         if matches!(&item.vis, syn::Visibility::Inherited)
             && item.sig.abi.is_none()
@@ -1153,6 +1182,37 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     }
 
     fn visit_expr_await(&mut self, item: &'ast syn::ExprAwait) {
+        if is_test_item(&item.attrs) {
+            return;
+        }
+        if let Expr::Async(block) = strip_parens(&item.base)
+            && block.attrs.is_empty()
+            && block.capture.is_none()
+            && constant_tail(&block.block).is_some()
+        {
+            self.add(
+                item.span().start().line,
+                RUST_IMMEDIATE_CONSTANT_ASYNC,
+                "Constant Async Block Immediately Awaited",
+                Severity::Medium,
+                "An async block without move capture returns only a literal or unit and is immediately awaited. No suspension or deferred work is visible.",
+                "Consider using the value directly if a future boundary is unnecessary. Preserve explicit async context and any intentional evaluation semantics.",
+            );
+        }
+        if let Expr::Call(call) = strip_parens(&item.base)
+            && call.attrs.is_empty()
+            && single_argument_call(&item.base, &["Box::pin", "std::boxed::Box::pin", "alloc::boxed::Box::pin"])
+            && matches!(call.args.first().map(strip_parens), Some(Expr::Async(block)) if block.attrs.is_empty())
+        {
+            self.add(
+                item.span().start().line,
+                RUST_BOXED_ASYNC_IMMEDIATE_AWAIT,
+                "Boxed Async Block Immediately Awaited",
+                Severity::Medium,
+                "A concrete async block is placed in Box::pin and directly awaited, with no visible storage, type erasure or intervening pin-dependent operation.",
+                "Consider directly awaiting the async block if boxing is not needed for recursion, future size or an external contract. Do not remove boxing required to make a recursive future finite-sized.",
+            );
+        }
         if let Expr::Call(call) = strip_parens(&item.base)
             && is_tokio_spawn(call)
         {
@@ -1588,6 +1648,19 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     }
 
     fn visit_expr_if(&mut self, item: &'ast ExprIf) {
+        if is_test_item(&item.attrs) {
+            return;
+        }
+        if identical_constant_branches(item) {
+            self.add(
+                item.span().start().line,
+                RUST_IDENTICAL_CONSTANT_BRANCHES,
+                "Conditional Branches Return Identical Constants",
+                Severity::Medium,
+                "Both explicit branches of a conditional contain only the same literal or unit value. The condition cannot change the returned value, but evaluating it may still matter.",
+                "Review whether a missing branch-specific behavior is intended. Simplify only when condition evaluation, moves and side effects are preserved.",
+            );
+        }
         if let Some(receiver) = negated_contains_key_receiver(&item.cond) {
             let mut collector = InsertCollector {
                 receiver: receiver.clone(),
@@ -2294,6 +2367,84 @@ fn direct_reqwest_response(expression: &Expr) -> bool {
     matches!(strip_parens(expression), Expr::Try(tried)
         if matches!(strip_parens(&tried.expr), Expr::Await(awaited)
             if single_argument_call(&awaited.base, &["reqwest::get"])))
+}
+
+// Restrict constant-only reviews to literals or an explicit unit; do not
+// treat arbitrary expressions, calls, macros, or paths as pure.
+fn constant_tail(block: &syn::Block) -> Option<String> {
+    let [syn::Stmt::Expr(expression, None)] = block.stmts.as_slice() else {
+        return None;
+    };
+    match strip_parens(expression) {
+        Expr::Lit(literal) if literal.attrs.is_empty() => match &literal.lit {
+            Lit::Bool(value) => Some(value.value.to_string()),
+            Lit::Int(value) => Some(value.to_string()),
+            Lit::Float(value) => Some(value.to_string()),
+            Lit::Str(value) => Some(format!("str:{:?}", value.value())),
+            Lit::Byte(value) => Some(format!("byte:{}", value.value())),
+            Lit::Char(value) => Some(format!("char:{:?}", value.value())),
+            _ => None,
+        },
+        Expr::Tuple(tuple) if tuple.attrs.is_empty() && tuple.elems.is_empty() => Some("()".to_owned()),
+        _ => None,
+    }
+}
+
+fn identical_constant_branches(expression: &ExprIf) -> bool {
+    let Some((_, otherwise)) = &expression.else_branch else {
+        return false;
+    };
+    let Expr::Block(otherwise) = otherwise.as_ref() else {
+        return false;
+    };
+    if !expression.attrs.is_empty() || !otherwise.attrs.is_empty() || otherwise.label.is_some()
+        || matches!(strip_parens(&expression.cond), Expr::Let(_))
+    {
+        return false;
+    }
+    constant_tail(&expression.then_branch)
+        .zip(constant_tail(&otherwise.block))
+        .is_some_and(|(left, right)| left == right)
+}
+
+fn unit_result_type(output: &ReturnType) -> bool {
+    let ReturnType::Type(_, ty) = output else {
+        return false;
+    };
+    let Type::Path(ty) = ty.as_ref() else {
+        return false;
+    };
+    if ty.qself.is_some() || !path_matches(&ty.path, &["Result", "std::result::Result", "core::result::Result"]) {
+        return false;
+    }
+    let Some(last) = ty.path.segments.last() else {
+        return false;
+    };
+    let PathArguments::AngleBracketed(arguments) = &last.arguments else {
+        return false;
+    };
+    arguments.args.len() == 2
+        && matches!(arguments.args.first(), Some(GenericArgument::Type(Type::Tuple(tuple))) if tuple.elems.is_empty())
+        && matches!(arguments.args.iter().nth(1), Some(GenericArgument::Type(_)))
+}
+
+fn ignored_argument_success(signature: &Signature, block: &syn::Block) -> bool {
+    if !unit_result_type(&signature.output) || signature.inputs.is_empty()
+        || !signature.inputs.iter().all(|input| matches!(input,
+            FnArg::Typed(argument) if argument.attrs.is_empty() && (
+                matches!(&*argument.pat, syn::Pat::Wild(_))
+                || plain_binding(&argument.pat).is_some_and(|binding| binding.to_string().starts_with('_'))
+            )))
+    {
+        return false;
+    }
+    let [syn::Stmt::Expr(Expr::Call(call), None)] = block.stmts.as_slice() else {
+        return false;
+    };
+    call.attrs.is_empty() && call.args.len() == 1
+        && matches!(call.args.first(), Some(Expr::Tuple(tuple)) if tuple.attrs.is_empty() && tuple.elems.is_empty())
+        && matches!(call.func.as_ref(), Expr::Path(path) if path.qself.is_none()
+            && path_matches(&path.path, &["Ok", "Result::Ok", "std::result::Result::Ok", "core::result::Result::Ok"]))
 }
 
 fn scalar_inspection(call: &ExprMethodCall) -> bool {

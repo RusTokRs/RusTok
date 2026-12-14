@@ -2544,3 +2544,65 @@ async fn io() {
         assert_eq!(actual, expected_lines, "{rule}");
     }
 }
+
+#[test]
+fn ast_rust_engineering_reviews_trivial_abstraction_boundaries() {
+    let source = r#"
+async fn constant() -> u32 { 42 }
+async fn unit() { () }
+pub async fn public_contract() -> u32 { 42 }
+#[allow(dead_code)]
+async fn attributed() -> u32 { 42 }
+async fn captures(value: u32) -> u32 { value }
+async fn actual() -> u32 { work().await }
+async fn generic<T>() -> u32 { 42 }
+async fn inferred() -> u32 { compute() }
+fn save(_value: Data) -> Result<(), Error> { Ok(()) }
+fn reset(_: Data, _mode: Mode) -> std::result::Result<(), Error> { Ok(()) }
+fn intentional(value: Data) -> Result<(), Error> { Ok(()) }
+fn no_input() -> Result<(), Error> { Ok(()) }
+pub fn public_noop(_value: Data) -> Result<(), Error> { Ok(()) }
+fn uses_input(_value: Data) -> Result<(), Error> { check(_value)?; Ok(()) }
+fn custom(_value: Data) -> custom::Result<(), Error> { Ok(()) }
+async fn wrappers(value: u32) {
+    let literal = async { 42u32 }.await;
+    let unit = async { () }.await;
+    let moving = async move { 42u32 }.await;
+    let work = async { load().await }.await;
+    let boxed = Box::pin(async { load().await }).await;
+    let boxed_move = std::boxed::Box::pin(async move { value }).await;
+    let stored = Box::pin(async { load().await });
+    let result = stored.await;
+    let custom = custom::Box::pin(async { load().await }).await;
+    let future = Box::pin(other_future).await;
+    let equal = if condition() { 42u32 } else { 42u32 };
+    let same_text = if ready { "same" } else { "same" };
+    let different = if ready { 1 } else { 2 };
+    let effects = if ready { work(); 1 } else { 1 };
+    let binding = if let Some(value) = value { 1 } else { 1 };
+}
+#[cfg(test)]
+async fn fixture() -> u32 { 42 }
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/abstraction.rs"), source);
+    for (rule, expected) in [
+        ("P-RUST-CONSTANT-ASYNC-FUNCTION", &["async fn constant()", "async fn unit()"][..]),
+        ("P-RUST-IGNORED-ARGUMENT-SUCCESS", &["fn save(", "fn reset("][..]),
+        ("P-RUST-IMMEDIATE-CONSTANT-ASYNC", &["let literal =", "let unit ="][..]),
+        ("P-RUST-BOXED-ASYNC-IMMEDIATE-AWAIT", &["let boxed =", "let boxed_move ="][..]),
+        ("P-RUST-IDENTICAL-CONSTANT-BRANCHES", &["let equal =", "let same_text ="][..]),
+    ] {
+        let expected_lines: Vec<_> = source.lines().enumerate()
+            .filter(|(_, line)| expected.iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+            .map(|(index, _)| index + 1)
+            .collect();
+        let mut actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+            .map(|finding| {
+                assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+                assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+                finding.line
+            }).collect();
+        actual.sort_unstable();
+        assert_eq!(actual, expected_lines, "{rule}");
+    }
+}

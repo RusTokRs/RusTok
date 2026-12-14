@@ -5024,6 +5024,31 @@ runtime behavior. These patterns are not blanket bans.
 - **Canonical review:** use static dispatch or concrete types when profiling shows dynamic dispatch is material and the type set is manageable. Keep trait objects when heterogeneity, plugin boundaries, or binary-size control is more important than the dispatch cost.
 - **Evidence:** [Rust API Guidelines — trait objects](https://rust-lang.github.io/api-guidelines/flexibility.html#traits-are-object-safe-if-they-may-be-useful-as-a-trait-object-c-object); [Rust Performance Book](https://nnethercote.github.io/perf-book/).
 
+### P-RUST-CONSTANT-ASYNC-FUNCTION — Review async contracts without deferred work
+
+- **Category:** API and async complexity. **Failure:** an async function returning only a constant may introduce an unnecessary Future boundary.
+- **Canonical review:** preserve trait, callback and caller contracts. Use synchronous operations only when no future contract is needed.
+
+### P-RUST-IMMEDIATE-CONSTANT-ASYNC — Avoid immediate constant future round trips
+
+- **Category:** Async expression complexity. **Failure:** immediately awaiting a constant-only async block can add a redundant future boundary.
+- **Canonical review:** use the value directly when future construction, capture and evaluation semantics are not required.
+
+### P-RUST-BOXED-ASYNC-IMMEDIATE-AWAIT — Review boxing of immediately consumed concrete futures
+
+- **Category:** Async allocation. **Failure:** directly awaiting Box::pin(async {...}) may allocate without a storage or type-erasure need.
+- **Canonical review:** directly await concrete futures when possible; preserve boxing needed for recursion, future size, address stability or a required contract.
+
+### P-RUST-IDENTICAL-CONSTANT-BRANCHES — Review conditionals that cannot change the value
+
+- **Category:** Logic completeness. **Failure:** returning an identical constant from both branches can hide missing behavior or an unnecessary decision.
+- **Canonical review:** verify intended branch-specific behavior; preserve condition evaluation and side effects if simplifying.
+
+### P-RUST-IGNORED-ARGUMENT-SUCCESS — Verify success reports against visible work
+
+- **Category:** Logic and operation completeness. **Failure:** unconditionally returning Ok(()) while ignoring explicit inputs may report success without performing required work.
+- **Canonical review:** implement the operation and surface failures, or document a deliberate no-op under the owner contract. Never infer an operation's required effects from its name alone.
+
 ### P-RUST-OVERGENERALIZED-GENERICS — Keep generic bounds proportional to the actual contract
 
 - **Category:** API and type-system complexity. **Failure:** unnecessary type parameters, blanket bounds, or abstraction layers make APIs harder to use, increase monomorphization, and can constrain callers without providing a real capability.
@@ -5235,6 +5260,12 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-INTERVAL-RECREATED-IN-LOOP: detects qualified Tokio interval and interval_at constructors in repeated loop regions, not existing timer ticks.
 - P-RUST-HTTP-FULL-BODY-BUFFER: detects immediate bytes/text/json calls on direct reqwest::get(...).await? responses. No claim is made about actual body size or external limits; stored responses and streaming are excluded.
 - P-CLIENT-PER-REQUEST additionally recognizes qualified reqwest async/blocking Client::builder() calls inside repeated loop regions as advisory AST findings, without proving a client is built.
+
+- P-RUST-CONSTANT-ASYNC-FUNCTION: detects attribute-free private free async functions with no arguments or generic parameters and a literal/unit-only tail. Public, attributed, opaque-return and trait contracts are excluded.
+- P-RUST-IMMEDIATE-CONSTANT-ASYNC: detects immediate await of a non-move, attribute-free async block with a literal/unit-only tail. Deferred work and move capture are excluded.
+- P-RUST-BOXED-ASYNC-IMMEDIATE-AWAIT: detects immediate await of conventional Box::pin on a concrete async block. Recursive future sizing and other boxing requirements are unresolved.
+- P-RUST-IDENTICAL-CONSTANT-BRANCHES: detects ordinary if/else blocks with identical literal/unit-only tails; does not discard condition evaluation or infer side effects. If-let and else-if are excluded.
+- P-RUST-IGNORED-ARGUMENT-SUCCESS: detects attribute-free private free functions with conventional Result<(), E>, nonempty explicitly ignored inputs, and a sole Ok(()) tail. Does not prove required side effects or classify intentional no-ops.
 
 General async mutex guard lifetimes, generic abstraction cost, Deref intent,
 Default domain invariants, dynamic dispatch hotness, CPU-bound workload cost,
