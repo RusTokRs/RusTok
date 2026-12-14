@@ -18,18 +18,56 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use rustok_api::{PortContext, PortError};
-use rustok_product::CommerceError;
+use rustok_product::{
+    CommerceError,
+    media_presentation::{MediaPublicImageProvider, resolve_product_image_url},
+};
 use rustok_product::ports::{
     ProductTaxonomyCategorySnapshot, ProductTaxonomyCategoryTranslationInput, ProductTaxonomyPort,
     TaxonomyConnection,
 };
 use rustok_taxonomy::{
-    SyncModuleCategoryInput, TaxonomyError, TaxonomyOwnerCategoryReader, TaxonomyScopeType,
+    SyncModuleCategoryInput, TaxonomyCategoryMediaId, TaxonomyCategoryMediaReferenceValidator,
+    TaxonomyError, TaxonomyOwnerCategoryReader, TaxonomyResult, TaxonomyScopeType,
     TaxonomyService, TaxonomyTermKind, sync_module_category_copy_in_tx,
 };
 use rustok_taxonomy_ports::{ReadTaxonomyTermNamesRequest, TaxonomyTermNamesReadPort};
 use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use uuid::Uuid;
+
+struct ProductCategoryImageMediaValidator {
+    provider: MediaPublicImageProvider,
+    context: PortContext,
+}
+
+/// Bind the deployment-selected Media provider to an already admitted Product
+/// admin scope. The caller must establish effective Media availability before
+/// constructing this adapter. Only Media can confirm a deliverable image.
+pub fn product_category_image_media_validator(
+    provider: MediaPublicImageProvider,
+    context: PortContext,
+) -> impl TaxonomyCategoryMediaReferenceValidator {
+    ProductCategoryImageMediaValidator { provider, context }
+}
+
+#[async_trait]
+impl TaxonomyCategoryMediaReferenceValidator for ProductCategoryImageMediaValidator {
+    async fn validate_public_image_reference(
+        &self,
+        tenant_id: Uuid,
+        media_id: TaxonomyCategoryMediaId,
+    ) -> TaxonomyResult<()> {
+        if tenant_id.is_nil() || Uuid::parse_str(&self.context.tenant_id).ok() != Some(tenant_id) {
+            return Err(TaxonomyError::forbidden("Category media tenant scope is invalid"));
+        }
+        // No trusted URL is supplied: this always checks the exact asset and
+        // tenant with the selected Media owner, never a client or storage path.
+        resolve_product_image_url(Some(&self.provider), self.context.clone(), media_id.into_uuid(), "")
+            .await
+            .map(|_| ())
+            .ok_or_else(|| TaxonomyError::validation("Media did not confirm a public category image"))
+    }
+}
 
 /// Adapter providing ProductTaxonomyPort backed by the native Taxonomy database.
 struct TaxonomyProductTaxonomyPortAdapter {

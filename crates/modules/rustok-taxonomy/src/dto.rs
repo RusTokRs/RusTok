@@ -146,6 +146,21 @@ pub struct SetTaxonomyCategoryPresentationInput {
     pub expected_revision: Option<i64>,
 }
 
+/// Exact scope supplied by an admitted module adapter, not inferred from a UUID.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TaxonomyModuleCategoryImageTarget<'a> {
+    pub term_id: Uuid,
+    pub module_slug: &'a str,
+    pub canonical_key: &'a str,
+}
+
+/// Replace or clear only the category thumbnail. A revision is always required.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SetTaxonomyModuleCategoryImageInput {
+    pub image_media_id: Option<TaxonomyCategoryMediaId>,
+    pub expected_revision: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaxonomyCategoryPresentation {
     pub term_id: Uuid,

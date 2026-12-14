@@ -4961,6 +4961,32 @@ runtime behavior. These patterns are not blanket bans.
 - **Canonical review:** identify the hot path, record a baseline, benchmark representative input distributions, and profile CPU, allocations, and memory/cache behavior before and after. Check both throughput and latency where relevant. Treat microbenchmarks as evidence for a narrow operation, not proof of end-to-end improvement.
 - **Evidence:** [Rust Performance Book — benchmarking](https://nnethercote.github.io/perf-book/benchmarking.html) and [profiling](https://nnethercote.github.io/perf-book/profiling.html); [Pragmatic Rust Guidelines — identify and profile hot paths](https://microsoft.github.io/rust-guidelines/guidelines/performance/#identify-profile-optimize-the-hot-path-early-m-hotpath).
 
+#### Native Doctor AST detector scope
+
+The following patterns have native, Doctor-owned best-effort syn AST checks.
+They do not invoke Clippy or depend on Clippy lint output. Every result remains
+heuristic because the scanner does not resolve Rust types, macro expansions,
+borrow-checker facts, or interprocedural data flow.
+
+- P-RUST-UNNECESSARY-CLONE: detects a .clone() result immediately borrowed by a reference expression. It does not classify deep versus shallow clone; in particular, Arc/Rc cloning is a reference-count operation and may be intentional.
+- P-RUST-UNNECESSARY-OWNED-CONVERSION: detects .to_owned() and .to_vec() results immediately borrowed. It does not assume that every conversion is redundant.
+- P-RUST-STRING-FORMAT-ALLOCATION: detects push_str(&format!(...)) and += &format!(...); other formatting and custom append abstractions are outside the check.
+- P-RUST-VEC-FRONT-REMOVE: detects .remove(0) syntactically inside a loop. Receiver types and loop trip counts are not resolved.
+- P-RUST-HASHMAP-DOUBLE-LOOKUP: detects if !receiver.contains_key(..) followed by receiver.insert(..) on the same syntactic receiver in the then-branch. It does not prove the receiver is a HashMap or that replacing the branch with Entry preserves evaluation order.
+- P-RUST-UNNECESSARY-BOXING: detects Box<Vec<_>>, Box<String>, Vec<Box<_>>, and direct Box::new(Vec/String constructor) forms. Recursive layout, pinning, ABI, and stable-address requirements still need review.
+- P-RUST-LINKEDLIST-LOCALITY: detects LinkedList type paths and constructors. It does not prove that the workload is sequential or that node splicing is unnecessary.
+- P-RUST-TRANSMUTE-OVERUSE: detects calls named transmute or transmute_copy; it does not prove that a particular conversion is unsound.
+- P-RUST-MAYBEUNINIT-PROOF: detects assume_init family operations; it does not track which fields or elements were initialized.
+- P-RUST-ZEROED-INVALID-TYPE: detects calls named zeroed; it does not resolve the result type's valid bit patterns.
+- P-RUST-PIN-UNSAFE-PROJECTION: detects unchecked Pin construction and projection operations; it does not prove the pointee's address-stability contract.
+- P-RUST-UNSAFE-BLOCK-INVARIANT: reports unsafe blocks without a nearby SAFETY: comment in a small source window. A nearby comment is not proof of soundness, and a documented invariant outside the window may produce a candidate.
+
+The catalog patterns concerning cache-line false sharing, actual struct padding,
+zero-copy retention, generic code bloat, and workload-dependent allocation
+reuse remain owner-review topics. Reliable detection requires target layout,
+resolved types, whole-program flow, or representative runtime profiling; a
+textual heuristic would be too noisy to present as an actionable defect.
+
 #### Inventory references and future detector candidates
 
 The following upstream Clippy diagnostics are especially relevant to this inventory:

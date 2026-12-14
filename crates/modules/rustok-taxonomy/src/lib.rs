@@ -68,8 +68,9 @@ pub use category_presentation::{
 pub use dto::{
     ApplyExactTaxonomyTranslationInput, CreateTaxonomyTermInput, ListTaxonomyTermsFilter,
     ResolveTaxonomyTermInput, SetTaxonomyCategoryPlacementInput,
-    SetTaxonomyCategoryPresentationInput, TaxonomyCategoryMediaId, TaxonomyCategoryPlacement,
-    TaxonomyCategoryPresentation, TaxonomyScopeType, TaxonomyTermKind, TaxonomyTermListItem,
+    SetTaxonomyCategoryPresentationInput, SetTaxonomyModuleCategoryImageInput,
+    TaxonomyCategoryMediaId, TaxonomyCategoryPlacement, TaxonomyCategoryPresentation,
+    TaxonomyModuleCategoryImageTarget, TaxonomyScopeType, TaxonomyTermKind, TaxonomyTermListItem,
     TaxonomyTermResponse, TaxonomyTranslationApplyResult, UpdateTaxonomyTermInput,
 };
 #[cfg(feature = "server")]
