@@ -8,7 +8,7 @@
     {
       "module": "comments",
       "registry": "crates/modules/rustok-comments/contracts/comments-fba-registry.json",
-      "contract_version": "comments.thread.v1",
+      "contract_id": "comments.thread",
       "port": "CommentsThreadPort",
       "operations": [
         "create_comment",

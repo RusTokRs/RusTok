@@ -6,6 +6,7 @@ import './verify-blog-comments-storefront-native-port-injection.mjs';
 import './verify-blog-comments-admin-native-port-injection.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { isCurrentCommentsThreadContract } from './lib/comments-fba-contract.mjs';
 
 const repoRoot = process.env.RUSTOK_VERIFY_REPO_ROOT
   ? path.resolve(process.env.RUSTOK_VERIFY_REPO_ROOT)
@@ -256,7 +257,8 @@ if (fallbackEvidence) {
 const providerOperations = providerRegistry?.ports?.find((entry) => entry.name === 'CommentsThreadPort')?.operations ?? [];
 if (!sameSet(providerOperations, [...expectedOperations, 'set_thread_status'])) failures.push(`${providerRegistryPath}: port operation drift`);
 const dependency = consumerRegistry?.provider_dependencies?.find((entry) => entry.module === 'comments');
-if (!dependency || dependency.port !== 'CommentsThreadPort') failures.push(`${consumerRegistryPath}: Comments dependency drift`);
+if (!dependency || dependency.port !== 'CommentsThreadPort' || ![providerRegistry, dependency].every(isCurrentCommentsThreadContract)
+) failures.push(`${consumerRegistryPath}: Comments dependency drift`);
 if (!sameSet(dependency?.operations ?? [], expectedOperations)) failures.push(`${consumerRegistryPath}: dependency operation drift`);
 if (!sameSet((consumerRegistry?.contract_tests?.cases ?? []).map((entry) => entry.operation), expectedOperations)) {
   failures.push(`${consumerRegistryPath}: contract-test operation drift`);

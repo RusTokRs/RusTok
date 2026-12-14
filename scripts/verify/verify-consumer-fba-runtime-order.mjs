@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { isCurrentCommentsThreadContract, matchesBlogCommentsOperations } from './lib/comments-fba-contract.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -74,7 +75,8 @@ function verifyBlog({ read, json }) {
   if (provider.module !== 'comments' || provider.role !== 'provider') fail('comments provider identity drift');
   if (!sameSet(smoke.fallback_smoke.profiles, registry.contract_tests.fallback_smoke.profiles)) fail('blog fallback profile drift');
   if (!sameSet(smoke.fallback_smoke.degraded_modes, registry.contract_tests.fallback_smoke.degraded_modes)) fail('blog degraded mode drift');
-  if (!sameSet(dependency.operations, provider.ports?.[0]?.operations ?? [])) fail('blog provider operation set drift');
+  if (![dependency, provider].every(isCurrentCommentsThreadContract)) fail('blog Comments contract identity drift');
+  if (!matchesBlogCommentsOperations(registry, dependency, provider)) fail('blog provider operation set drift');
   verifyManifestDegradedModes(read, 'crates/modules/rustok-blog/rustok-module.toml', smoke.fallback_smoke.degraded_modes, 'blog');
 
   // The Comment consumer service is split across its module entry and its

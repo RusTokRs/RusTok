@@ -3,7 +3,7 @@
   "generated_from": "crates/modules/rustok-comments/contracts/comments-fba-registry.json",
   "runner": "scripts/verify/verify-owner-fba-runtime-order.mjs",
   "status": "executable_no_compile",
-  "contract_version": "comments.thread.v1",
+  "contract_id": "comments.thread",
   "fallback_profiles": [
     "embedded_native"
   ],

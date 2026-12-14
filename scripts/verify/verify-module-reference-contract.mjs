@@ -459,7 +459,7 @@ requireAll("crates/modules/rustok-blog/rustok-module.toml", [
   'leptos_crate = "rustok-blog-storefront"',
   'next_package = "@rustok/blog-frontend"',
   'profile = "blog_post_comments"',
-  'provider_contracts = ["comments.thread.v1"]',
+  'provider_contracts = ["comments.thread"]',
 ]);
 
 forbid("crates/modules/rustok-blog/src/services/category/commands/copy.rs", [

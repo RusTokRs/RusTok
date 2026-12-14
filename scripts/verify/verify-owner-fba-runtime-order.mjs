@@ -1,9 +1,11 @@
 import fs from 'node:fs';
+import { commentsThreadContractId } from './lib/comments-fba-contract.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const ownerFbaModules = ['comments', 'rbac', 'workflow', 'region', 'media', 'outbox'];
 const currentContractIds = {
+  comments: commentsThreadContractId,
   rbac: 'rbac.permission_decision',
   workflow: 'workflow.read_projection',
 };

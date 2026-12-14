@@ -133,7 +133,7 @@ The canonical matrix is in
 - FFA status: `in_progress`
 - FBA status: `boundary_ready`
 - Structural shape: `core_transport_ui`
-- FBA provider contract: `CommentsThreadPort` / `comments.thread.v1` in
+- FBA provider contract: `CommentsThreadPort` / `comments.thread` in
   `crates/modules/rustok-comments/contracts/comments-fba-registry.json`.
 - Comments FBA registry schema v4 locks the exact verify/test package order,
   the provider port-boundary leaf, thread-invariant leaf commands, focused
