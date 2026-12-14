@@ -17,6 +17,7 @@ pub use request::{
     CartFetchRequest, CartLineItemDecrementRequest, CartLineItemMutationRequest,
     build_cart_fetch_request, build_decrement_line_item_request, build_remove_line_item_request,
 };
+pub(crate) use view_model::checkout_href;
 pub use view_model::{
     CartCheckoutHandoffLabels, CartCheckoutHandoffViewModel, CartDisplayFallbacks,
     calculate_cart_item_count, cart_adjustment_view_model, cart_checkout_handoff_view_model,

@@ -188,6 +188,7 @@ Checkout-processing = Processing Order...
 Checkout-secure = Secure 256-bit SSL
 Checkout-backToCatalog = Continue Shopping
 Checkout-backToHome = Back to Home
+Checkout-cartReferenceMismatch = This checkout link does not match your current cart. Open your cart and proceed again.
 Checkout-emptyCart = Your cart is empty
 Checkout-emptyCartSubtitle = Add products or bundles to your cart before proceeding to checkout
 Checkout-successTitle = Thank You for Your Order!

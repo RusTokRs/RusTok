@@ -1,13 +1,13 @@
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos_ui_routing::read_route_query_value;
-use rustok_ui_core::{UiEnabledModules, UiRouteContext, encode_ui_query_pairs};
+use rustok_ui_core::{UiEnabledModules, UiRouteContext};
 
 use crate::core::{
     CartDisplayFallbacks, build_cart_fetch_request,
     build_decrement_line_item_request, build_remove_line_item_request, cart_adjustment_view_model,
     cart_delivery_group_view_model, cart_line_item_view_model, cart_summary_view_model,
-    error_with_context,
+    checkout_href, error_with_context,
 };
 use crate::i18n::t;
 use crate::model::{
@@ -202,18 +202,15 @@ fn CartWorkspace(
         }.into_any(),
         (_, Some(cart)) => {
             let cart_id = cart.id.clone();
-            let checkout_href = (cart.status == "active"
-                && !cart.line_items.is_empty()
-                && use_context::<UiEnabledModules>().is_some_and(|modules| modules.0.contains("commerce")))
+            let checkout_link = use_context::<UiEnabledModules>()
+                .is_some_and(|modules| modules.0.contains("commerce"))
                 .then(|| {
                     let base = use_context::<UiRouteContext>()
                         .unwrap_or_default()
                         .module_route_base("commerce");
-                    format!(
-                        "{base}?{}",
-                        encode_ui_query_pairs(&[("cart_id", cart_id.as_str())])
-                    )
-                });
+                    checkout_href(&base, &cart)
+                })
+                .flatten();
             let checkout_label = t(locale.as_deref(), "cart-drawer-checkout", "Proceed to Checkout");
             view! {
                 <div class="grid gap-6 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
@@ -221,10 +218,13 @@ fn CartWorkspace(
                         <CartSummaryCard cart=cart.clone() />
                         <AdjustmentsCard adjustments=cart.adjustments.clone() />
                         <DeliveryGroupsCard groups=cart.delivery_groups />
-                        {checkout_href.map(|href| view! {
-                            <a href=href class="inline-flex min-h-11 items-center rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground">
-                                {checkout_label}
-                            </a>
+                        {move || (!busy.get()).then(|| checkout_link.clone()).flatten().map(|href| {
+                            let label = checkout_label.clone();
+                            view! {
+                                <a href=href class="inline-flex min-h-11 items-center rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground focus-visible:outline-2 focus-visible:outline-ring">
+                                    {label}
+                                </a>
+                            }
                         })}
                     </div>
                     <LineItemsRail

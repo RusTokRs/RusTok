@@ -12,6 +12,9 @@ Frontend module package for the Storefront Shopping Cart in RusToK Next.js.
   last unit is an explicit Remove action rather than a decrement.
 - **`CartTrigger`**: Floating or inline control with a confirmed, pending or unknown count; it is disabled when the capability is off.
 - **`CheckoutView`**: Does not present or start checkout while Cart is disabled, restoring, updating or unconfirmed. It does not fence or cancel a checkout already transmitted; see its remaining limitations below.
+- The drawer hands off the confirmed Cart ID to checkout. Next.js verifies the reference against the
+  active Cart before exposing delivery or order actions. A different Cart is not silently substituted;
+  the customer can reopen their current Cart and proceed again.
   Each Fulfillment delivery group uses its own owner-confirmed selection.
   Totals are the Cart snapshot, not a client estimate; completion stays
   unavailable while shipping selection or the delivery country is unresolved.

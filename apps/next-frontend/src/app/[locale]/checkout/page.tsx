@@ -17,6 +17,7 @@ import { CheckoutView } from "@rustok/cart-frontend";
 
 interface CheckoutPageProps {
   params: Promise<{ locale: string }>;
+  searchParams?: Promise<{ cart_id?: string | string[] }>;
 }
 
 export async function generateMetadata({
@@ -42,14 +43,20 @@ export async function generateMetadata({
   });
 }
 
-export default async function CheckoutPage({ params }: CheckoutPageProps) {
+export default async function CheckoutPage({ params, searchParams }: CheckoutPageProps) {
   const { locale } = await params;
   setRequestLocale(locale);
   const tenantSlug = getStorefrontTenantSlug();
+  const expectedCartReference = (await searchParams)?.cart_id;
 
   return (
     <main className="min-h-screen bg-background">
-      <CheckoutView locale={locale} tenantSlug={tenantSlug} />
+      <CheckoutView
+        key={JSON.stringify(expectedCartReference ?? null)}
+        locale={locale}
+        tenantSlug={tenantSlug}
+        expectedCartReference={expectedCartReference}
+      />
     </main>
   );
 }

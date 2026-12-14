@@ -51,6 +51,13 @@ external invalidation still requires a full reload. Source regressions remain un
 - See [CRATE_API.md](CRATE_API.md) for full contract specification.
 - See [platform docs](../../../../docs/index.md).
 
+## Checkout navigation
+
+The mounted host supplies the Commerce route. The drawer puts **Proceed to Checkout** above
+**View cart** only for a confirmed, active, nonempty Cart and appends that Cart ID to the
+locale-aware checkout route. The link does not make a checkout request; Commerce restores and
+validates the selected Cart independently. Other Cart mounts can omit the route.
+
 ## Product buyer lifecycle
 
 A mounted `CartClient` supplies its drawer opener on the shared controller.

@@ -15,6 +15,7 @@ import Link from "next/link";
 import { useTranslations } from "@rustok/next-fluent";
 import { ArrowRight, Loader2, Minus, Package, Plus, ShoppingBag, Trash2, X } from "lucide-react";
 import { useCart } from "../context/cart-context";
+import { checkoutCartHref } from "../core";
 
 interface CartDrawerProps {
   locale?: string;
@@ -41,6 +42,9 @@ export function CartDrawer({ locale = "ru", catalogHref, checkoutEnabled = false
   const uncertain = !enabled || actionError === "auth" || actionError === "restore" || actionError === "unconfirmed";
   const pending = isLoading || isUpdating;
   const lines = cart?.lineItems ?? [];
+  const checkoutHref = checkoutEnabled && !pending && !uncertain && cart
+    ? checkoutCartHref(locale, cart)
+    : null;
   const deliveryGroups = cart?.deliveryGroups ?? [];
   const shippingSelected = deliveryGroups.length > 0 &&
     deliveryGroups.every((group) => group.selectedShippingOptionId);
@@ -208,8 +212,8 @@ export function CartDrawer({ locale = "ru", catalogHref, checkoutEnabled = false
                   <dd className="break-all text-end">{cart.totalAmount} {cart.currencyCode}</dd>
                 </div>
               </dl>
-              {checkoutEnabled && (
-                <Link href={`/${locale}/checkout`} onClick={closeCart}
+              {checkoutHref && (
+                <Link href={checkoutHref} onClick={closeCart}
                   className="flex min-h-11 items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90">
                   {t("proceedToCheckout")}
                   <ArrowRight aria-hidden="true" className="size-4 rtl:rotate-180" />
