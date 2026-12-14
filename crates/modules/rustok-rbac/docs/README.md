@@ -453,6 +453,21 @@ OAuth issuance that finished before releasing the target user lock.
 - the operator-facing admin overview lives in `rustok-rbac-admin` and is structured as FFA `core` + native-only `transport` + `ui/leptos` adapter;
 - new public RBAC surfaces and event contracts require synchronization of module docs, server docs and verification plan.
 
+## Native module role grant protection
+
+Native declarations are collected by the native registry and do not confer a
+grant. The RBAC-owned `rbac_native_role_permissions` relation reserves a separate,
+tenant/role-bound place for future exact grants. No runtime native grant writer
+or authorization route is enabled by this migration.
+
+The existing module-administration gate now covers roles with artifact or
+native grants, both when listing eligible roles and while holding the role or
+membership fences for an operation. An invitation carries no direct-session
+authority and cannot convey a role with either kind of grant. Role deletion
+must explicitly revoke native grants first; migration rollback refuses to
+drop a nonempty grant relation. Static role grants and artifact release grants
+are not changed by this preparation.
+
 ## Artifact authorization lifecycle and teardown
 
 Artifact authorization rows fail closed under parent lifecycle changes:

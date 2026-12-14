@@ -173,6 +173,13 @@ async fn setup_test_db() -> DatabaseConnection {
             FOREIGN KEY (tenant_id, role_id) REFERENCES roles (tenant_id, id) ON DELETE RESTRICT,
             UNIQUE (tenant_id, role_id, artifact_permission_id)
         );
+        CREATE TABLE rbac_native_role_permissions (
+            tenant_id TEXT NOT NULL,
+            role_id TEXT NOT NULL,
+            permission_key TEXT NOT NULL,
+            PRIMARY KEY (tenant_id, role_id, permission_key),
+            FOREIGN KEY (tenant_id, role_id) REFERENCES roles (tenant_id, id) ON DELETE RESTRICT
+        );
         CREATE TABLE rbac_artifact_role_permission_operations (
             id TEXT PRIMARY KEY,
             tenant_id TEXT NOT NULL,
@@ -2894,18 +2901,27 @@ async fn role_delete_preserves_artifact_grants_and_operation_history() {
     );
     create_editor(&schema).await;
     let role = listed_role(&schema, "editor").await;
-    let role_id = role["id"].as_str().unwrap();
+    let role_id: Uuid = role["id"].as_str().unwrap().parse().unwrap();
     let permission = Uuid::new_v4();
     let receipt_id = Uuid::new_v4();
-    db.execute_unprepared(&format!(
+    db.execute_raw(sea_orm::Statement::from_sql_and_values(
+        sea_orm::DbBackend::Sqlite,
         "INSERT INTO rbac_artifact_role_permissions
             (id, tenant_id, role_id, artifact_permission_id, permission_scope_key, granted_by_actor_id)
-         VALUES ('{}', '{tenant}', '{role_id}', '{permission}', 'platform', '{actor}');
-         INSERT INTO rbac_artifact_role_permission_operations
+         VALUES (?, ?, ?, ?, 'platform', ?)",
+        [Uuid::new_v4().into(), tenant.into(), role_id.into(), permission.into(), actor.into()],
+    ))
+    .await
+    .unwrap();
+    db.execute_raw(sea_orm::Statement::from_sql_and_values(
+        sea_orm::DbBackend::Sqlite,
+        "INSERT INTO rbac_artifact_role_permission_operations
             (id, tenant_id, idempotency_key, role_id, artifact_permission_id, permission_scope_key, actor_id, granted)
-         VALUES ('{receipt_id}', '{tenant}', 'artifact-grant', '{role_id}', '{permission}', 'platform', '{actor}', TRUE);",
-        Uuid::new_v4()
-    )).await.unwrap();
+         VALUES (?, ?, 'artifact-grant', ?, ?, 'platform', ?, TRUE)",
+        [receipt_id.into(), tenant.into(), role_id.into(), permission.into(), actor.into()],
+    ))
+    .await
+    .unwrap();
     let generation = rustok_rbac::read_permission_invalidation_generation(&db)
         .await
         .unwrap();
@@ -2942,10 +2958,7 @@ async fn role_delete_preserves_artifact_grants_and_operation_history() {
         sea_orm::DbBackend::Sqlite,
         "SELECT id FROM rbac_artifact_role_permission_operations WHERE idempotency_key = 'artifact-grant'",
     )).await.unwrap().unwrap();
-    assert_eq!(
-        receipt.try_get::<String>("", "id").unwrap(),
-        receipt_id.to_string()
-    );
+    assert_eq!(receipt.try_get::<Uuid>("", "id").unwrap(), receipt_id);
     assert_eq!(listed_role(&schema, "editor").await, role);
     assert_eq!(
         editor_state(&db).await,
@@ -2957,6 +2970,41 @@ async fn role_delete_preserves_artifact_grants_and_operation_history() {
             .unwrap(),
         generation
     );
+}
+
+#[tokio::test]
+async fn role_delete_requires_explicit_native_grant_removal() {
+    let db = setup_test_db().await;
+    let tenant = Uuid::new_v4();
+    let schema = test_schema(
+        db.clone(),
+        tenant,
+        Uuid::new_v4(),
+        vec![Permission::SETTINGS_MANAGE, Permission::POSTS_MANAGE],
+    );
+    create_editor(&schema).await;
+    let role = listed_role(&schema, "editor").await;
+    let role_id: Uuid = role["id"].as_str().unwrap().parse().unwrap();
+    db.execute_raw(sea_orm::Statement::from_sql_and_values(
+        sea_orm::DbBackend::Sqlite,
+        "INSERT INTO rbac_native_role_permissions VALUES (?, ?, 'native:partner_reports:approve')",
+        [tenant.into(), role_id.into()],
+    ))
+    .await
+    .unwrap();
+    let blocked = schema.execute(role_deletion_request(&role)).await;
+    assert_eq!(blocked.errors.len(), 1);
+    assert!(
+        blocked.errors[0]
+            .message
+            .contains("native module permissions")
+    );
+    assert_eq!(listed_role(&schema, "editor").await, role);
+    db.execute_unprepared("DELETE FROM rbac_native_role_permissions")
+        .await
+        .unwrap();
+    let deleted = schema.execute(role_deletion_request(&role)).await;
+    assert!(deleted.errors.is_empty(), "{:?}", deleted.errors);
 }
 
 #[tokio::test]

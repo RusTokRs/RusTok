@@ -787,7 +787,7 @@ pub(crate) async fn validate_invite_role_grant_on(
         )
         .await
     }?;
-    // The invite ledger binds static grant revisions, not dynamic artifact
+    // The invite ledger binds static grant revisions, not dynamic module
     // authority. Never delegate a dynamic grant through this bearer workflow,
     // including one attached after issuance but before acceptance.
     rustok_rbac::ensure_role_artifact_delegation_on(tx, tenant_id, &validated_slug, None, &[], &[])

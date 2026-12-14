@@ -130,11 +130,11 @@ pub enum RbacRoleMutationPolicyError {
         permission: rustok_api::Permission,
     },
     #[error(
-        "assigning a role with artifact permissions requires direct-session module administration authority"
+        "assigning a role with module permissions requires direct-session module administration authority"
     )]
     ArtifactRoleDelegationForbidden,
     #[error(
-        "managing a user with artifact permissions requires direct-session module administration authority"
+        "managing a user with module permissions requires direct-session module administration authority"
     )]
     ArtifactUserManagementForbidden,
     #[error("RBAC role mutation durable generation must be greater than zero")]
@@ -611,7 +611,17 @@ pub async fn is_last_active_super_admin_on<C: sea_orm::ConnectionTrait>(
     Ok(row.try_get("", "last_admin")?)
 }
 
-/// Return the destinations protected by the separate artifact grant plane,
+// All callers use the tenant-bound role alias r. Keep the read predicate
+// shared across the advisory picker, locked delegation, and account changes.
+const HAS_MODULE_ROLE_GRANTS: &str = "(EXISTS (
+    SELECT 1 FROM rbac_artifact_role_permissions g
+    WHERE g.role_id = r.id AND g.tenant_id = r.tenant_id
+) OR EXISTS (
+    SELECT 1 FROM rbac_native_role_permissions g
+    WHERE g.role_id = r.id AND g.tenant_id = r.tenant_id
+))";
+
+/// Return the destinations protected by separately stored module grants,
 /// and whether any of those grants currently protects an existing target user.
 /// Advisory only: the writer independently fences these facts at commit.
 pub async fn artifact_role_delegation_restrictions_on<C: sea_orm::ConnectionTrait>(
@@ -626,7 +636,8 @@ pub async fn artifact_role_delegation_restrictions_on<C: sea_orm::ConnectionTrai
                 "SELECT NOT row_security_active('users'::regclass)
                 AND NOT row_security_active('roles'::regclass)
                 AND NOT row_security_active('user_roles'::regclass)
-                AND NOT row_security_active('rbac_artifact_role_permissions'::regclass) AS visible",
+                AND NOT row_security_active('rbac_artifact_role_permissions'::regclass)
+                AND NOT row_security_active('rbac_native_role_permissions'::regclass) AS visible",
                 vec![],
             )?)
             .await?
@@ -635,18 +646,20 @@ pub async fn artifact_role_delegation_restrictions_on<C: sea_orm::ConnectionTrai
             return Err(RbacRolePersistenceError::InconsistentAuthority);
         }
     }
-    let rows = db.query_all_raw(role_statement(
-        db,
-        "SELECT r.id, EXISTS (
+    let rows = db
+        .query_all_raw(role_statement(
+            db,
+            &format!(
+                "SELECT r.id, EXISTS (
             SELECT 1 FROM user_roles m JOIN users u ON u.id = m.user_id
             WHERE m.role_id = r.id AND u.id = ? AND u.tenant_id = r.tenant_id
          ) AS protects_target
          FROM roles r
-         WHERE r.tenant_id = ? AND EXISTS (
-             SELECT 1 FROM rbac_artifact_role_permissions g WHERE g.role_id = r.id AND g.tenant_id = r.tenant_id
-         )",
-        vec![target_user_id.into(), tenant_id.into()],
-    )?).await?;
+         WHERE r.tenant_id = ? AND {HAS_MODULE_ROLE_GRANTS}"
+            ),
+            vec![target_user_id.into(), tenant_id.into()],
+        )?)
+        .await?;
     let mut roles = std::collections::HashSet::new();
     let mut target_is_protected = false;
     for row in rows {
@@ -1006,7 +1019,7 @@ pub fn has_artifact_administration_authority(
 /// A role fence alone cannot refresh an older repeatable-read snapshot:
 /// artifact grants do not increment the static role revision. Never infer
 /// absence from an incomplete view of any participating relation.
-async fn ensure_artifact_grant_visibility_on(
+async fn ensure_module_grant_visibility_on(
     tx: &sea_orm::DatabaseTransaction,
     include_memberships: bool,
 ) -> Result<(), RbacRolePersistenceError> {
@@ -1016,7 +1029,7 @@ async fn ensure_artifact_grant_visibility_on(
         DbBackend::Postgres => {}
         _ => {
             return Err(sea_orm::DbErr::Custom(
-                "RBAC artifact administration requires PostgreSQL or SQLite".into(),
+                "RBAC module grant administration requires PostgreSQL or SQLite".into(),
             )
             .into());
         }
@@ -1025,13 +1038,13 @@ async fn ensure_artifact_grant_visibility_on(
     // Avoid waiting for a conflicting table lock while holding those rows.
     let (lock, visibility) = if include_memberships {
         (
-            "LOCK TABLE users, user_roles, roles, rbac_artifact_role_permissions IN ACCESS SHARE MODE NOWAIT",
-            "SELECT current_setting('transaction_isolation') = 'read committed' AND NOT row_security_active('users'::regclass) AND NOT row_security_active('user_roles'::regclass) AND NOT row_security_active('roles'::regclass) AND NOT row_security_active('rbac_artifact_role_permissions'::regclass) AS safe",
+            "LOCK TABLE users, user_roles, roles, rbac_artifact_role_permissions, rbac_native_role_permissions IN ACCESS SHARE MODE NOWAIT",
+            "SELECT current_setting('transaction_isolation') = 'read committed' AND NOT row_security_active('users'::regclass) AND NOT row_security_active('user_roles'::regclass) AND NOT row_security_active('roles'::regclass) AND NOT row_security_active('rbac_artifact_role_permissions'::regclass) AND NOT row_security_active('rbac_native_role_permissions'::regclass) AS safe",
         )
     } else {
         (
-            "LOCK TABLE roles, rbac_artifact_role_permissions IN ACCESS SHARE MODE NOWAIT",
-            "SELECT current_setting('transaction_isolation') = 'read committed' AND NOT row_security_active('roles'::regclass) AND NOT row_security_active('rbac_artifact_role_permissions'::regclass) AS safe",
+            "LOCK TABLE roles, rbac_artifact_role_permissions, rbac_native_role_permissions IN ACCESS SHARE MODE NOWAIT",
+            "SELECT current_setting('transaction_isolation') = 'read committed' AND NOT row_security_active('roles'::regclass) AND NOT row_security_active('rbac_artifact_role_permissions'::regclass) AND NOT row_security_active('rbac_native_role_permissions'::regclass) AS safe",
         )
     };
     tx.execute_unprepared(lock).await?;
@@ -1041,21 +1054,22 @@ async fn ensure_artifact_grant_visibility_on(
         .ok_or(RbacRolePersistenceError::InconsistentAuthority)?;
     if !row.try_get::<bool>("", "safe")? {
         return Err(sea_orm::DbErr::Custom(
-            "RBAC artifact administration requires current and complete grant visibility".into(),
+            "RBAC module grant administration requires current and complete grant visibility"
+                .into(),
         )
         .into());
     }
     Ok(())
 }
 
-/// Check the separate artifact authorization plane before delegating a role.
+/// Check separately stored artifact and native module grants before delegating a role.
 ///
 /// The host must already hold the exact destination role in its ordered
 /// role lock set (SQLite: writer fence) and retain it through the effect.
-/// Artifact grant mutations take that same role fence. Only an authenticated
+/// Artifact and native grant mutations must take that same role fence. Only an authenticated
 /// direct session with both admitted and live modules:manage may delegate
 /// such grants. Invitations pass no direct-session authority: their binding
-/// witnesses only static grants, not dynamic artifact grants.
+/// witnesses only static grants, not dynamic module grants.
 pub async fn ensure_role_artifact_delegation_on(
     tx: &sea_orm::DatabaseTransaction,
     tenant_id: Uuid,
@@ -1070,11 +1084,11 @@ pub async fn ensure_role_artifact_delegation_on(
     {
         return Ok(());
     }
-    ensure_artifact_grant_visibility_on(tx, false).await?;
+    ensure_module_grant_visibility_on(tx, false).await?;
     let row = tx
         .query_one_raw(role_statement(
             tx,
-            "SELECT EXISTS (SELECT 1 FROM rbac_artifact_role_permissions grant_row WHERE grant_row.role_id = r.id AND grant_row.tenant_id = r.tenant_id) AS has_grants FROM roles r WHERE r.tenant_id = ? AND r.slug = ?",
+            &format!("SELECT {HAS_MODULE_ROLE_GRANTS} AS has_grants FROM roles r WHERE r.tenant_id = ? AND r.slug = ?"),
             vec![tenant_id.into(), role_slug.to_owned().into()],
         )?)
         .await?
@@ -1105,11 +1119,11 @@ pub async fn ensure_user_artifact_management_on(
     {
         return Ok(());
     }
-    ensure_artifact_grant_visibility_on(tx, true).await?;
+    ensure_module_grant_visibility_on(tx, true).await?;
     let row = tx
         .query_one_raw(role_statement(
             tx,
-            "SELECT EXISTS (SELECT 1 FROM user_roles membership JOIN roles r ON r.id = membership.role_id AND r.tenant_id = u.tenant_id JOIN rbac_artifact_role_permissions grant_row ON grant_row.role_id = r.id AND grant_row.tenant_id = r.tenant_id WHERE membership.user_id = u.id) AS has_grants FROM users u WHERE u.tenant_id = ? AND u.id = ?",
+            &format!("SELECT EXISTS (SELECT 1 FROM user_roles membership JOIN roles r ON r.id = membership.role_id AND r.tenant_id = u.tenant_id WHERE membership.user_id = u.id AND {HAS_MODULE_ROLE_GRANTS}) AS has_grants FROM users u WHERE u.tenant_id = ? AND u.id = ?"),
             vec![tenant_id.into(), user_id.into()],
         )?)
         .await?
@@ -1597,7 +1611,8 @@ mod tests {
             "CREATE TABLE users (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL);
              CREATE TABLE roles (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL);
              CREATE TABLE user_roles (user_id TEXT NOT NULL, role_id TEXT NOT NULL);
-             CREATE TABLE rbac_artifact_role_permissions (tenant_id TEXT NOT NULL, role_id TEXT NOT NULL);",
+             CREATE TABLE rbac_artifact_role_permissions (tenant_id TEXT NOT NULL, role_id TEXT NOT NULL);
+             CREATE TABLE rbac_native_role_permissions (tenant_id TEXT NOT NULL, role_id TEXT NOT NULL);",
         ).await.unwrap();
         let tenant = Uuid::new_v4();
         let foreign = Uuid::new_v4();
@@ -1738,7 +1753,8 @@ mod tests {
             "CREATE TABLE roles (id BLOB PRIMARY KEY, tenant_id BLOB NOT NULL, slug TEXT NOT NULL, UNIQUE(tenant_id, slug));
              CREATE TABLE users (id BLOB PRIMARY KEY, tenant_id BLOB NOT NULL);
              CREATE TABLE user_roles (user_id BLOB NOT NULL, role_id BLOB NOT NULL);
-             CREATE TABLE rbac_artifact_role_permissions (tenant_id BLOB NOT NULL, role_id BLOB NOT NULL);",
+             CREATE TABLE rbac_artifact_role_permissions (tenant_id BLOB NOT NULL, role_id BLOB NOT NULL);
+             CREATE TABLE rbac_native_role_permissions (tenant_id BLOB NOT NULL, role_id BLOB NOT NULL);",
         ).await.unwrap();
         let tenant = Uuid::new_v4();
         let foreign = Uuid::new_v4();
