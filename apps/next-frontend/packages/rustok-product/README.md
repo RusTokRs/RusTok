@@ -31,6 +31,9 @@ Next.js storefront client package for the `rustok-product` module (`crates/modul
 - Product detail copies a same-origin link to the exact Product and, if selected, its exact
   current SKU. The share link includes no buyer session, Cart, Pricing, or other route state.
   A read-only selected field is provided when clipboard access is unavailable.
+- The optional same-brand rail reads one channel-scoped catalog page for the admitted Product's
+  single primary Brand attachment. The public catalog admits active brands and the rail displays
+  up to eight other published unique products. It does not use vendor text, prices, or buyer URL context.
 - SEO-ready metadata and a responsive media gallery. Featured Product media starts selected;
   equal positions retain the owner's attachment order. Thumbnail radios and previous/next
   controls navigate the same gallery. A shared button opens a native, viewport-sized modal with independent image navigation, Escape dismissal, and an original-resolution link. The same original link remains the fallback when a modal cannot open.

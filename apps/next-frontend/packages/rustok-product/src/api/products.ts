@@ -101,6 +101,7 @@ const STOREFRONT_PRODUCT_QUERY = `
       productType
       tags
       publishedAt
+      brands { brandId isPrimary }
       images {
         id
         mediaId

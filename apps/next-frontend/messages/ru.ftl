@@ -106,6 +106,7 @@ Product-bundleIncludes = Состав этого комплекта
 Product-backToCatalog = Назад в каталог
 Product-galleryTitle = Фотографии товара
 Product-relatedProducts = Похожие товары
+Product-sameBrandProducts = Товары этого бренда
 Product-productAccessories = Аксессуары
 Product-shareCopy = Скопировать ссылку на товар
 Product-shareCopied = Ссылка на товар скопирована.

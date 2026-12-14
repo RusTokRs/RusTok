@@ -115,3 +115,4 @@ product-selected-shareCopy = Copy product link
 product-selected-shareCopied = Product link copied.
 product-selected-shareManual = Couldn’t copy automatically. Copy the link below.
 product-selected-shareField = Product link
+product-selected-sameBrand = Same Brand

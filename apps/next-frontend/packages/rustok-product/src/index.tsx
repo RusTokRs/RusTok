@@ -83,6 +83,7 @@ export { normalizeCatalogSort, parseCatalogPage } from "./catalog/pagination";
 
 export { CatalogSection } from "./components/catalog-section";
 export { ProductCard } from "./components/product-card";
+export { SameBrandProductsSection } from "./components/same-brand-products-section";
 export {
   ProductDetailView,
   type ProductDetailViewProps,

@@ -23,6 +23,16 @@ Displaying a photo uses the existing Product-authorized Media delivery URL.
 The viewer does not require Cart, Pricing, SEO, or Page Builder to be enabled
 and does not create a separate image endpoint.
 
+## Same Brand on product details
+
+The Product storefront may show up to eight other published catalog items
+for the viewed Product's single primary Brand, using the same tenant, locale
+and channel as the detail. The Brand must be active and both capabilities must
+be enabled. Membership uses existing Product brand assignments, not vendor
+text or purchase history. The optional rail suppresses prices and never copies
+buyer selectors into card links. A missing Brand, unavailable read, or empty
+result leaves the Product detail unchanged.
+
 ## Variant image swatches
 
 On the storefront, an eligible option button can show a thumbnail from the

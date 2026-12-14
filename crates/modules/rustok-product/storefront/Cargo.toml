@@ -27,6 +27,7 @@ ssr = [
   "dep:rustok-product-relations",
   "dep:leptos_axum",
   "dep:rustok-channel",
+  "dep:rustok-brand",
   "dep:rustok-product",
   "dep:rustok-pricing",
   "dep:rustok-core",
@@ -35,6 +36,7 @@ ssr = [
 ]
 
 [dependencies]
+futures-util.workspace = true
 rustok-auth-ui.workspace = true
 rustok-ui-core.workspace = true
 rustok-ui.workspace = true
@@ -51,6 +53,7 @@ rustok-api = { workspace = true, default-features = false }
 rustok-ui-i18n.workspace = true
 rustok-ui-transport.workspace = true
 rustok-channel = { workspace = true, optional = true }
+rustok-brand = { workspace = true, optional = true }
 rustok-product-relations = { workspace = true, optional = true }
 rustok-product-relations-storefront = { workspace = true, default-features = false }
 rustok-product = { workspace = true, optional = true }

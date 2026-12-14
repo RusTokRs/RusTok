@@ -112,7 +112,26 @@ pub struct ProductListPrice {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SameBrandImage {
+    pub media_id: uuid::Uuid,
+    pub url: String,
+    pub alt_text: Option<String>,
+}
+
+/// Public Product discovery card; this rail has no price or buyer state.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SameBrandCard {
+    pub id: uuid::Uuid,
+    pub title: String,
+    pub primary_image: Option<SameBrandImage>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ProductDetail {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub same_brand: Vec<SameBrandCard>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub related_products: Vec<rustok_product_relations_storefront::RelatedProduct>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

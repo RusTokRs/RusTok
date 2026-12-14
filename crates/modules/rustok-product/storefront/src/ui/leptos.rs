@@ -434,6 +434,8 @@ fn SelectedProductCard(product: Option<ProductDetail>) -> impl IntoView {
     let related_base = route_context.module_route_base(
         &resolve_route_segment(route_context.route_segment.as_deref()),
     );
+    let same_brand = std::mem::take(&mut product.same_brand);
+    let brand_base = related_base.clone();
     let related_currency = crate::core::buyer::route_input(&route_context)
         .ok()
         .and_then(|input| input.currency_code);
@@ -570,8 +572,48 @@ fn SelectedProductCard(product: Option<ProductDetail>) -> impl IntoView {
                     {super::recommendations::rails(related_base, locale.clone(), related_currency, recommendations)}
                 </div>
             })}
+            {(!same_brand.is_empty()).then(|| view! {
+                <SameBrandRail cards=same_brand route_base=brand_base locale=locale.clone() />
+            })}
         </article>
     }.into_any()
+}
+
+#[component]
+fn SameBrandRail(
+    cards: Vec<crate::model::SameBrandCard>,
+    route_base: String,
+    locale: Option<String>,
+) -> impl IntoView {
+    let title = t(locale.as_deref(), "product.selected.sameBrand", "Same Brand");
+    view! {
+        <section aria-label=title.clone() class="min-w-0 space-y-4 border-t border-border pt-6">
+            <h4 class="text-xl font-semibold text-foreground">{title}</h4>
+            <ul role="list" class="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">
+                {cards.into_iter().map(|card| {
+                    let href = apply_ui_query_pairs(&route_base, &[("product_id", Some(card.id.to_string()))]);
+                    view! {
+                        <li class="min-w-0">
+                            <Card class="h-full gap-0! overflow-hidden py-0!">
+                                <a href=href class="group block h-full rounded-xl focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring">
+                                    <div class="flex aspect-square items-center justify-center overflow-hidden bg-muted/30 p-3 sm:p-5">
+                                        {if let Some(image) = card.primary_image.filter(|image| !image.url.trim().is_empty()) {
+                                            view! { <img src=image.url alt=image.alt_text.unwrap_or_default() loading="lazy" class="h-full w-full object-contain" /> }.into_any()
+                                        } else {
+                                            view! { <rustok_ui_leptos::Icon name=rustok_ui_leptos::IconName::Package class="size-10 text-muted-foreground" /> }.into_any()
+                                        }}
+                                    </div>
+                                    <CardContent class="px-3! py-3">
+                                        <p class="break-words text-sm font-semibold text-foreground group-hover:underline">{card.title}</p>
+                                    </CardContent>
+                                </a>
+                            </Card>
+                        </li>
+                    }
+                }).collect_view()}
+            </ul>
+        </section>
+    }
 }
 
 #[component]

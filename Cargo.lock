@@ -16706,11 +16706,13 @@ dependencies = [
 name = "rustok-product-storefront"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "leptos",
  "leptos-ui-routing",
  "leptos_axum",
  "rustok-api",
  "rustok-auth-ui",
+ "rustok-brand",
  "rustok-cart-storefront",
  "rustok-channel",
  "rustok-core",

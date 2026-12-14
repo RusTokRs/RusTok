@@ -114,3 +114,4 @@ product-selected-shareCopy = Скопировать ссылку на товар
 product-selected-shareCopied = Ссылка на товар скопирована.
 product-selected-shareManual = Не удалось скопировать автоматически. Скопируйте ссылку ниже.
 product-selected-shareField = Ссылка на товар
+product-selected-sameBrand = Товары этого бренда

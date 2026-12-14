@@ -83,10 +83,11 @@ pub async fn fetch_products(
                         native_handle,
                         native_locale,
                         native_currency,
+                        false,
                     )
                 },
                 move || async move {
-                    graphql_adapter::fetch_product_detail(product_id, handle, request.locale, request.currency_code)
+                    graphql_adapter::fetch_product_detail(product_id, handle, request.locale, request.currency_code, false)
                         .await
                         .map_err(|error| preview_context.map_error(error))
                 },
@@ -123,10 +124,10 @@ pub(super) async fn refresh_recommendation_prices(
         "product",
         selected_transport_path(),
         move || native_server_adapter::fetch_product_detail(
-            Some(product_id), None, native_locale, native_currency,
+            Some(product_id), None, native_locale, native_currency, true,
         ),
         move || graphql_adapter::fetch_product_detail(
-            Some(product_id), None, locale, currency,
+            Some(product_id), None, locale, currency, true,
         ),
     ).await?;
     let Some(product) = detail else {

@@ -924,6 +924,30 @@ pub(super) fn reprice_recommendation_cards(
     }
 }
 
+pub(super) const SAME_BRAND_PAGE_SIZE: u64 = 9;
+
+pub(super) fn sole_primary_brand(
+    links: impl IntoIterator<Item = (bool, Option<uuid::Uuid>)>,
+) -> Option<uuid::Uuid> {
+    let mut primary = links.into_iter().filter(|(primary, _)| *primary);
+    let (_, id) = primary.next()?;
+    if primary.next().is_some() {
+        return None;
+    }
+    id.filter(|id| !id.is_nil())
+}
+
+pub(super) fn same_brand_cards(
+    current_product: uuid::Uuid,
+    candidates: impl IntoIterator<Item = crate::model::SameBrandCard>,
+) -> Vec<crate::model::SameBrandCard> {
+    let mut seen = std::collections::BTreeSet::from([current_product]);
+    candidates.into_iter()
+        .filter(|item| !item.id.is_nil() && !item.title.trim().is_empty() && seen.insert(item.id))
+        .take((SAME_BRAND_PAGE_SIZE - 1) as usize)
+        .collect()
+}
+
 pub(super) fn related_product_links(
     route_base: &str,
     currency: Option<String>,
@@ -1054,6 +1078,26 @@ mod tests {
         PricingResolutionContext, ProductAttribute, ProductAttributeValue, ProductDetail,
         ProductImage, ProductPrice, ProductTranslation, ProductVariant,
     };
+
+    #[test]
+    fn same_brand_requires_one_primary_and_an_independent_bounded_rail() {
+        let id = uuid::Uuid::from_u128;
+        assert_eq!(sole_primary_brand([(false, Some(id(9))), (true, Some(id(2)))]), Some(id(2)));
+        assert_eq!(sole_primary_brand([(true, Some(id(2))), (true, Some(id(2)))]), None);
+        assert_eq!(sole_primary_brand([(true, Some(uuid::Uuid::nil()))]), None);
+        assert_eq!(sole_primary_brand([(true, None), (false, Some(id(2)))]), None);
+
+        let products = [1, 2, 2, 0, 3, 4, 5, 6, 7, 8, 9, 10].map(|number| crate::model::SameBrandCard {
+            id: id(number),
+            title: format!("Product {number}"),
+            primary_image: None,
+        });
+        let cards = same_brand_cards(id(1), products);
+        assert_eq!(
+            cards.iter().map(|card| card.id).collect::<Vec<_>>(),
+            (2..=9).map(id).collect::<Vec<_>>(),
+        );
+    }
 
     #[test]
     fn quote_observation_cannot_downgrade_to_inspection_or_change_currency_or_quantity() {
@@ -1565,6 +1609,7 @@ mod tests {
     #[test]
     fn selected_product_view_model_is_built_without_ui_runtime() {
         let mut product = ProductDetail {
+            same_brand: Vec::new(),
             related_products: Vec::new(),
             accessories: Vec::new(),
             // Attributes are owner-formatted; the view model only phrases the boolean pair.
@@ -1708,6 +1753,7 @@ mod tests {
     #[test]
     fn storefront_attributes_are_dropped_when_the_owner_sent_none() {
         let mut product = ProductDetail {
+            same_brand: Vec::new(),
             related_products: Vec::new(),
             accessories: Vec::new(),
             id: "product-2".to_string(),

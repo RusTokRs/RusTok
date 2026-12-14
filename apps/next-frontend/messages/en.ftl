@@ -106,6 +106,7 @@ Product-bundleIncludes = Items included in this bundle
 Product-backToCatalog = Back to catalog
 Product-galleryTitle = Product photos
 Product-relatedProducts = Related products
+Product-sameBrandProducts = Same brand
 Product-productAccessories = Accessories
 Product-shareCopy = Copy product link
 Product-shareCopied = Product link copied.

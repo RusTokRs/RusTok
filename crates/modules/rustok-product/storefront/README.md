@@ -58,6 +58,10 @@ wires Cart SSR and the optional buyer assets explicitly.
   scope, effective tenant/channel activation and the existing Media URL resolver.
   A standalone GraphQL client fetches the same Product Relations projection.
   Relation read failures or an empty result do not remove the Product detail.
+  The independent Same Brand rail uses one channel-scoped published Product
+  catalog page only when the current Product has a sole active primary Brand.
+  It excludes the current Product and duplicates, renders at most eight links,
+  and neither requests a display currency nor renders prices or buyer state.
   The scoped buyer island updates these rails after explicit currency changes:
   stale prices vanish immediately, links retain the new currency, and only
   identity-matched quotes from the live Cart/auth scope can be displayed.

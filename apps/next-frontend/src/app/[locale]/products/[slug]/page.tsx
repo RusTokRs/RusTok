@@ -21,6 +21,7 @@ import { getStorefrontTenantSlug } from "@/shared/api/modules";
 import { buildSeoMetadata } from "@/shared/seo/metadata";
 import { resolveSeoPageContextForRoute } from "@/shared/seo/runtime";
 import {
+  SameBrandProductsSection,
   fetchStorefrontProduct,
   fetchStorefrontProductPricing,
   assertBuyerQuote,
@@ -169,14 +170,23 @@ export default async function ProductDetailPage({
           initialError={buyerError}
           initialQuote={pricingData}
           recommendations={
-            <Suspense fallback={null}>
-              <RelatedProductsSection
-                productId={product.id}
-                locale={locale}
-                tenantSlug={tenantSlug}
-                routeCurrency={query.currency}
-              />
-            </Suspense>
+            <div className="space-y-6">
+              <Suspense fallback={null}>
+                <RelatedProductsSection
+                  productId={product.id}
+                  locale={locale}
+                  tenantSlug={tenantSlug}
+                  routeCurrency={query.currency}
+                />
+              </Suspense>
+              <Suspense fallback={null}>
+                <SameBrandProductsSection
+                  product={product}
+                  locale={locale}
+                  tenantSlug={tenantSlug}
+                />
+              </Suspense>
+            </div>
           }
         />
       </div>

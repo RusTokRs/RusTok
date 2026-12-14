@@ -97,6 +97,87 @@ pub(crate) fn product_catalog_port_error(
     })
 }
 
+/// Brand-filtered catalog reads must prove that the current tenant can use
+/// Brand and that this exact owner row is still active. Membership itself
+/// remains the selected Product catalog provider's responsibility.
+async fn admit_storefront_catalog_brand(
+    ctx: &Context<'_>,
+    tenant: &TenantContext,
+    request: Option<&RequestContext>,
+    brand_id: Uuid,
+    port_context: &PortContext,
+) -> Result<()> {
+    use rustok_brand::{BrandReadPort, BrandService};
+
+    const OPERATION: &str = "storefront_product_catalog_brand";
+    require_module_enabled(ctx, "brand").await?;
+    let db = ctx.data::<DatabaseConnection>()?;
+    if let Some(request) = request {
+        if request.tenant_id != tenant.id
+            || request.channel_id.is_some() != request.channel_slug.is_some()
+            || request.channel_id.is_some_and(|id| id.is_nil())
+            || request.channel_slug.as_deref().is_some_and(|slug| slug.trim().is_empty())
+        {
+            return Err(product_catalog_port_error(
+                port_context,
+                PortError::forbidden(
+                    "product.brand_channel_scope_invalid",
+                    "Invalid channel scope",
+                ),
+                OPERATION,
+            ));
+        }
+        for slug in [PRODUCT_MODULE_SLUG, "brand"] {
+            let enabled = crate::storefront_channel::is_module_enabled_for_request_channel(
+                db, request, slug,
+            )
+            .await
+            .map_err(|_| {
+                product_catalog_port_error(
+                    port_context,
+                    PortError::unavailable(
+                        "product.brand_channel_unavailable",
+                        "Channel policy is unavailable",
+                    ),
+                    OPERATION,
+                )
+            })?;
+            if !enabled {
+                return Err(async_graphql::Error::new(
+                    "Brand catalog is not enabled for the current channel",
+                )
+                .extend_with(|_, ext| ext.set("code", "MODULE_NOT_ENABLED")));
+            }
+        }
+    }
+    if brand_id.is_nil() {
+        return Err(product_catalog_port_error(
+            port_context,
+            PortError::validation("product.invalid_brand_id", "Brand ID cannot be nil"),
+            OPERATION,
+        ));
+    }
+
+    let active = BrandReadPort::validate_brand_ids(
+        &BrandService::new(db.clone()),
+        tenant.id,
+        &[brand_id],
+    )
+        .await
+        .map_err(|_| {
+            product_catalog_port_error(
+                port_context,
+                PortError::unavailable("product.brand_unavailable", "Brand catalog is unavailable"),
+                OPERATION,
+            )
+        })?;
+    if active.as_slice() != &[brand_id] {
+        return Err(async_graphql::Error::new("Brand is not available in this storefront")
+            .extend_with(|_, ext| ext.set("code", "BRAND_NOT_FOUND")));
+    }
+    Ok(())
+}
+
 async fn read_product_brand_links(
     ctx: &Context<'_>,
     tenant: &TenantContext,
@@ -543,8 +624,9 @@ impl ProductCatalogQuery {
         tokio::time::timeout_at(deadline, async {
             require_module_enabled(ctx, PRODUCT_MODULE_SLUG).await?;
             require_storefront_channel_enabled(ctx).await?;
-            if brand_id.is_some() {
-                require_module_enabled(ctx, "brand").await?;
+            if let Some(brand_id) = brand_id {
+                admit_storefront_catalog_brand(ctx, tenant, request_context, brand_id, &port_context)
+                    .await?;
             }
             Ok::<(), async_graphql::Error>(())
         })
