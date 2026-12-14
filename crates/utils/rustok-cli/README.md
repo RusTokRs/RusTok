@@ -22,8 +22,10 @@ distribution and module command entrypoints.
 - Binary: `rustok-cli`
 - Library helpers: `CommandRegistry`, `run_with_args`, `collect_commands`,
   `render_command_list`, `render_command_list_json`
-- `run_with_environment` builds the host-neutral runtime from environment configuration before
-  dispatching commands.
+- `run_with_environment` uses the selected provider's command descriptor to distinguish
+  explicit-target commands from commands that use the ambient host runtime.
+  Installer plan, preflight, and apply never open the ambient database;
+  installer status still reads from the selected runtime database.
 
 ## Interactions
 

@@ -56,6 +56,7 @@ rustok-channel.workspace = true
 rustok-installer.workspace = true
 rustok-migrations = { workspace = true, features = ["composition-base"] }
 rustok-modules.workspace = true
+rustok-runtime.workspace = true
 rustok-events-module = { workspace = true, features = ["outbox-publisher"] }
 rustok-rbac.workspace = true
 rustok-tenant.workspace = true
@@ -64,6 +65,7 @@ sea-orm-migration.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+tokio.workspace = true
 url.workspace = true
 uuid.workspace = true
 
@@ -73,13 +75,10 @@ ed25519-dalek.workspace = true
 hex.workspace = true
 rustok-api.workspace = true
 rustok-test-utils.workspace = true
-tokio.workspace = true
-
+tempfile.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 rustok-artifact-node-agent.workspace = true
 rustok-artifact-node-transport.workspace = true
-rustok-runtime.workspace = true
 rustok-worker-transport.workspace = true
-tempfile.workspace = true
 tonic = { workspace = true, features = ["tls-ring"] }

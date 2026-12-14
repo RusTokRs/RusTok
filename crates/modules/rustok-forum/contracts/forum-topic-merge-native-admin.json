@@ -34,7 +34,8 @@
     "merge_permission": "forum_topics:manage",
     "auth_tenant_must_equal_routed_tenant": true,
     "expected_direct_session_lineage_required": true,
-    "candidate_limit": 100,
+    "candidate_limit": 5000,
+    "candidate_page_size": 100,
     "selected_solution_path_preserved": true
   },
   "request_dto_policy": {

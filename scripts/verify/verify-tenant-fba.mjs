@@ -268,7 +268,7 @@ for (const marker of ['TenantReadPort', 'TenantService::new(ctx.db_clone())', 't
 const installerApply = (installerController.split('async fn apply(')[1] ?? '')
   .split('\nasync fn ')[0];
 const authenticateApply = installerApply.indexOf('require_setup_token(&headers)?');
-const admitRollout = installerApply.indexOf('require_installer_deployment(distribution_deployment_available())?');
+const admitRollout = installerApply.indexOf('require_installer_deployment(deployment_available)?');
 const firstPreparation = installerApply.indexOf('InstallerPersistenceService::new');
 const bindTarget = installerApply.indexOf('bind_host_install_plan(');
 if (authenticateApply === -1 || admitRollout <= authenticateApply ||

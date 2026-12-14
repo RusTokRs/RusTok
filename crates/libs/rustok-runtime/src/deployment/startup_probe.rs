@@ -93,7 +93,7 @@ pub fn snapshot_native_role_for_probe(
 ) -> Result<NativeRoleProbeSnapshot, RoleMaterializationError> {
     use super::{
         ARTIFACT_FILE, RoleMaterializationReceipt, copy_and_verify, io_error, validate_request,
-        verify_journal_receipt, verify_regular_digest,
+        verify_journal_receipt, verify_native_artifact_digest,
     };
     #[cfg(target_os = "linux")]
     use std::{
@@ -123,7 +123,7 @@ pub fn snapshot_native_role_for_probe(
     )?;
     let artifact = role_path.join(ARTIFACT_FILE);
     crate::layout::reject_managed_links(layout.root(), &artifact)?;
-    verify_regular_digest(&artifact, &request.artifact_digest)?;
+    verify_native_artifact_digest(&artifact, &request.artifact_digest)?;
 
     let work = layout.work();
     crate::layout::reject_managed_links(layout.root(), &work)?;
@@ -149,7 +149,7 @@ pub fn snapshot_native_role_for_probe(
         let handle =
             windows::pin_executable(&executable).map_err(|error| io_error(&executable, error))?;
         // The file cannot be opened for mutation while the pin is held.
-        verify_regular_digest(&executable, &request.artifact_digest)?;
+        verify_native_artifact_digest(&executable, &request.artifact_digest)?;
         handle
     };
     Ok(NativeRoleProbeSnapshot {

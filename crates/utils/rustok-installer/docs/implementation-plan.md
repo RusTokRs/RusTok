@@ -230,8 +230,23 @@ performed afterwards.
    installer deploy receipt; changing either reference cannot replay success.
    An owner-issued node claim now includes the aggregate rollout phase so an
    agent can distinguish health checks from permission to activate.
-   HTTP and CLI apply remain unavailable until that hand-off and the
-   native role agent are wired.
+   HTTP and CLI now resolve the same host-selected `InstallerDeployment`
+   adapter. HTTP captures the binding before creating the job and carries it
+   into the asynchronous executor. The CLI uses one binding for both
+   preflight and apply. Its bootstrap composer can inject that binding
+   before opening a runtime database. A host binding verifies the independently
+   signed operations-tool release, owner protocol, and exact provisioned package
+   and component bytes before it delegates preparation and rollout. This is not
+   attestation of a live controller or evidence of target staging and recovery.
+   The stock entrypoints have no trusted controller provider yet. Production
+   apply remains gated until
+   controller admission, exact staging and recovery evidence, and native
+   role convergence are wired through the selected port.
+   The current [node controller](../../../workers/rustok-artifact-node-controller/README.md)
+   handles assignments and observations for authenticated agents. Installer
+   bootstrap still needs an independently authorized controller to verify
+   preparation before target writes and submit the exact rollout through
+   the Modules owner. Keep node credentials scoped to agent operations.
 
    The missing rollout capability is checked before HTTP job admission and
    before CLI apply binds the target. CLI/HTTP module verification parity

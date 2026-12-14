@@ -22,6 +22,11 @@ request still supplies the authoritative actor, tenant and permissions. This
 internal wire change requires matching server and client builds; old requests
 without the assertion are rejected, with no GraphQL fallback.
 
+Candidate reads use opaque cursor pagination with 100 items per page and a shared
+5,000-item ceiling. Native and GraphQL transports use the same collector;
+duplicate identities, repeated cursors, empty intermediate pages and
+over-limit results fail closed.
+
 ## Maintainer boundary
 
 - Source markers and contract paths below are retained for maintainer review only.

@@ -6,35 +6,28 @@ use rustok_installer::{
     InstallVerificationOutcome, InstallVerificationPort,
 };
 use rustok_installer_persistence::{
-    SeaOrmInstallerBootstrapPorts, SeaOrmInstallerPorts, verify_installer_identity,
+    InstallerDeployment, SeaOrmInstallerBootstrapPorts, SeaOrmInstallerPorts,
+    verify_installer_identity,
 };
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
-use crate::installer_deployment::ServerInstallerDeploymentAdapter;
 use crate::services::effective_module_policy::EffectiveModulePolicyService;
-
-pub async fn apply_plan(
-    plan: InstallPlan,
-    options: InstallApplyOptions,
-    registry: rustok_core::ModuleRegistry,
-) -> std::result::Result<InstallApplyOutput, InstallExecutionError> {
-    let ports = ServerInstallerPorts {
-        registry,
-        deployment: ServerInstallerDeploymentAdapter,
-    };
-    rustok_installer::execute_install_apply(&ports, plan, options).await
-}
 
 /// HTTP-host adapter for the portable installer executor contract.
 #[derive(Clone)]
 pub struct ServerInstallExecutor {
-    registry: rustok_core::ModuleRegistry,
+    ports: ServerInstallerPorts,
 }
 
 impl ServerInstallExecutor {
-    pub fn new(registry: rustok_core::ModuleRegistry) -> Self {
-        Self { registry }
+    pub fn new(registry: rustok_core::ModuleRegistry, deployment: InstallerDeployment) -> Self {
+        Self {
+            ports: ServerInstallerPorts {
+                registry,
+                deployment,
+            },
+        }
     }
 }
 
@@ -45,15 +38,16 @@ impl InstallExecutor for ServerInstallExecutor {
         plan: InstallPlan,
         options: InstallApplyOptions,
     ) -> std::result::Result<InstallApplyOutput, InstallExecutionError> {
-        apply_plan(plan, options, self.registry.clone()).await
+        rustok_installer::execute_install_apply(&self.ports, plan, options).await
     }
 }
 
 /// Host composition supplies the module registry; every SeaORM mutation is
 /// delegated to the reusable installer persistence adapter.
+#[derive(Clone)]
 struct ServerInstallerPorts {
     registry: rustok_core::ModuleRegistry,
-    deployment: ServerInstallerDeploymentAdapter,
+    deployment: InstallerDeployment,
 }
 
 #[async_trait::async_trait]

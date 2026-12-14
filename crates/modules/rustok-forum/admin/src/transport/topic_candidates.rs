@@ -1,10 +1,31 @@
 use std::collections::HashSet;
 
+use crate::model::{ReplyListItem, TopicListItem};
+use crate::topic_merge_model::ForumTopicMergeCandidate;
+
 pub(super) const FORUM_ADMIN_CURSOR_PAGE_SIZE: i64 = 100;
 pub(super) const FORUM_ADMIN_CURSOR_LOAD_LIMIT: usize = 5_000;
 
 pub(super) trait ForumCursorItem {
     fn forum_cursor_item_id(&self) -> &str;
+}
+
+impl ForumCursorItem for TopicListItem {
+    fn forum_cursor_item_id(&self) -> &str {
+        &self.id
+    }
+}
+
+impl ForumCursorItem for ReplyListItem {
+    fn forum_cursor_item_id(&self) -> &str {
+        &self.id
+    }
+}
+
+impl ForumCursorItem for ForumTopicMergeCandidate {
+    fn forum_cursor_item_id(&self) -> &str {
+        &self.id
+    }
 }
 
 pub(super) struct ForumCursorPageCollector<T> {

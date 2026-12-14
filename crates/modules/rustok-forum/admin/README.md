@@ -13,6 +13,7 @@ Leptos admin UI package for the `rustok-forum` module.
 - Keeps forum-specific admin UX inside the module package.
 - Participates in manifest-driven UI composition through `rustok-module.toml`.
 - Keeps category/topic CRUD and reply reads on their explicit GraphQL transport.
+- Loads complete owner-bounded topic/reply collections through opaque cursor pagination and rejects incomplete category trees before rendering.
 - Selects direct authenticated native server functions for topic merge and reply creation in SSR/hydrate builds and retains GraphQL for CSR/headless builds, without fallback.
 - Presents category, topic, reply authoring, localized route rename, merge, selected-reply split, reply-branch fork and reply-range move workflows as module-owned Forum pages.
 - Ships package-owned `admin/locales/en.ftl` and `admin/locales/ru.ftl` bundles.
@@ -107,9 +108,14 @@ The category/topic workspace uses one busy key across editor loads, saves, reply
 creation, moderation and category drag/drop or subtree lifecycle commands.
 Controls cannot submit a competing command or change its draft while busy.
 Tree operations retain the workspace-owned completion and error state across
-grid rerenders. Route selection changes are deferred until the workspace is
-idle; stale editor loads cannot populate a different selected route, and a
-completed save/delete cannot replace a newer browser selection. A reply draft
+grid rerenders. Category creation carries its initial position in the create
+mutation; existing placement changes only through the taxonomy move command,
+so a metadata save cannot replay a stale form position. Topic/reply list reads
+use bounded cursor pagination, and category-tree reads fail closed when the
+owner-reported node count or depth does not match the returned hierarchy.
+Route selection changes are deferred until the workspace is idle; stale editor
+loads cannot populate a different selected route, and a completed save/delete
+cannot replace a newer browser selection. A reply draft
 is cleared when selecting a different topic or resetting/deleting the active
 topic; reply previews are limited to the active topic. Dedicated Move, Merge,
 Split, Fork, Rename Slug and Reply Range inputs stay locked during submission.
@@ -142,6 +148,9 @@ now require the exact observed direct Auth session lineage before invoking Forum
 owners. The session ID is comparison metadata, not authority; actor, tenant and
 permissions remain request-derived. Missing, malformed, nil, stale or non-direct
 session assertions fail closed. Token rotation within the same lineage is allowed.
-Mounted mixed-account, same-user re-login and native request evidence remain pending.
+Native merge candidate reads share the bounded cursor collector with the GraphQL
+path; duplicate items, repeated cursors and results above the 5,000-item owner
+limit fail closed. Mounted mixed-account, same-user re-login and native request
+evidence remain pending.
 
 Topic editing carries the loaded exact localized relation revision as an optimistic assertion. A missing target translation asserts absence (`0`), while missing or invalid IDs on an existing localized source cannot authorize a save. The editor retains its draft on owner conflict. The topic editor shows exact saved reference metadata and stages selected removals until save, without passing target IDs through floating-point numbers or deleting historical rows. Unsaved removals block locale switching. The topic editor opens the historical title and plain text through the authenticated owner GraphQL read and validates the exact saved target identity. It drops previews on close, source/viewer changes, writes and staged removals. Reply-edit fencing/removal, new quote composition, full tag/metadata concurrency protection, live revocation of already-open previews and mounted runtime evidence remain pending.

@@ -14,6 +14,7 @@ const paths = {
   facade: "crates/modules/rustok-forum/admin/src/transport.rs",
   native:
     "crates/modules/rustok-forum/admin/src/transport/topic_merge_native_server_adapter.rs",
+  candidates: "crates/modules/rustok-forum/admin/src/transport/topic_candidates.rs",
   graphql:
     "crates/modules/rustok-forum/admin/src/transport/topic_merge_graphql_adapter.rs",
   ui: "crates/modules/rustok-forum/admin/src/ui/topic_merge.rs",
@@ -36,6 +37,7 @@ const packageCargo = read(paths.packageCargo);
 const hostCargo = read(paths.hostCargo);
 const facade = read(paths.facade);
 const native = read(paths.native);
+const candidates = read(paths.candidates);
 const graphql = read(paths.graphql);
 const ui = read(paths.ui);
 const support = read(paths.support);
@@ -57,7 +59,8 @@ assert.equal(
   "rustok_api::is_tenant_module_enabled",
 );
 assert.equal(contract.native_server.module_must_be_enabled, true);
-assert.equal(contract.native_server.candidate_limit, 100);
+assert.equal(contract.native_server.candidate_limit, 5000);
+assert.equal(contract.native_server.candidate_page_size, 100);
 assert.equal(contract.native_server.candidate_permission, "forum_topics:list");
 assert.equal(contract.native_server.merge_permission, "forum_topics:manage");
 assert.equal(contract.native_server.auth_tenant_must_equal_routed_tenant, true);
@@ -146,7 +149,10 @@ includesAll(
     "runtime()?",
     "TopicService::new",
     "list_with_locale_fallback",
-    "per_page: 100",
+    "ForumCursorPageCollector::new(\"topic\")",
+    "FORUM_ADMIN_CURSOR_PAGE_SIZE as u64",
+    "page.next_cursor",
+    "push_page(candidates, next_cursor)",
     "ForumTopicMergeService::new",
     "merge_topic_resolving_solution",
     ".merge_topic(tenant.id",
@@ -179,6 +185,16 @@ assert.ok(!native.includes("execute_graphql"));
 assert.ok(!native.includes("GraphqlRequest"));
 
 includesAll(
+  candidates,
+  [
+    "FORUM_ADMIN_CURSOR_PAGE_SIZE: i64 = 100",
+    "FORUM_ADMIN_CURSOR_LOAD_LIMIT: usize = 5_000",
+    "impl ForumCursorItem for ForumTopicMergeCandidate",
+  ],
+  "shared Forum candidate cursor collector",
+);
+
+includesAll(
   graphql,
   [
     "MERGE_CANDIDATES_QUERY",
@@ -186,8 +202,9 @@ includesAll(
     "MERGE_TOPIC_RESOLVING_SOLUTION_MUTATION",
     "mergeForumTopic(",
     "mergeForumTopicResolvingSolution(",
-    // The candidate read is bounded at the transport, in the request DTO rather than a literal query arg.
-    "per_page: 100",
+    "ForumCursorPageCollector::new(\"topic\")",
+    "FORUM_ADMIN_CURSOR_PAGE_SIZE",
+    "next_cursor",
     "execute_graphql",
   ],
   "retained Forum GraphQL parity adapter",

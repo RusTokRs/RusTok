@@ -51,14 +51,23 @@ the schema created by `rustok-migrations`.
   enable/disable outcomes against that observed policy before finalizing.
   The standalone projection still uses seed defaults; it does not certify
   the serving host's active-composition policy.
-  The standalone host does not advertise rollout, so the full apply
-  workflow cannot currently reach that verifier.
+  The standalone executor uses the rollout port selected by its trusted host.
+  The stock CLI currently starts without that binding and blocks apply.
+- Share the host-selected `InstallerDeployment` between CLI and HTTP.
+  Provision the signed operations release and exact package and component
+  bytes outside the candidate role, under trust-controlled local filesystem
+  permissions. The installer verifies those bytes before asking the controller
+  to verify staging/recovery and again before rollout handoff. This verifies
+  local files, not the identity of a running controller or agent.
+  Preflight and apply project availability from the same port type. Preparation
+  and rollout use the selected provider.
 - Keep SeaORM and database concerns outside the neutral `rustok-installer`
   contracts and outside HTTP hosts.
 
 ## Entry points
 
 - `InstallerPersistenceService`
+- `InstallerDeployment`
 - `SeaOrmInstallerPorts`
 - `SeaOrmInstallerBootstrapPorts`
 - `SeaOrmInstallerApplyPorts`
