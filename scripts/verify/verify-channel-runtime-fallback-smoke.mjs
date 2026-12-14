@@ -31,7 +31,8 @@ const requireSource = (source, marker, label) => {
 
 if (smoke.schema_version !== 1 || smoke.module !== 'channel') fail('runtime smoke identity drift');
 if (smoke.status !== 'no_compile_executable_runtime_fallback_smoke') fail('runtime smoke status drift');
-if (smoke.generated_from !== registryPath || smoke.contract_version !== registry.contract_version) fail('runtime smoke registry/version drift');
+if (smoke.generated_from !== registryPath || registry.contract_id !== 'channel.read_projection' || smoke.contract_id !== registry.contract_id) fail('runtime smoke registry/contract identity drift');
+if ([registry, smoke].some((entry) => Object.hasOwn(entry, 'contract_version'))) fail('runtime smoke must use only the unversioned contract identity');
 if (smoke.runner !== 'scripts/verify/verify-channel-runtime-fallback-smoke.mjs') fail('runtime smoke runner drift');
 for (const profile of registry.contract_tests.fallback_smoke.profiles) {
   if (!smoke.profiles.includes(profile)) fail(`runtime smoke missing profile ${profile}`);

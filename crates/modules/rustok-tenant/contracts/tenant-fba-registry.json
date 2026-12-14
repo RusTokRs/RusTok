@@ -3,7 +3,7 @@
   "module": "tenant",
   "role": "provider",
   "status": "transport_verified",
-  "contract_version": "tenant.read_projection.v1",
+  "contract_id": "tenant.read_projection",
   "ports": [
     {
       "name": "TenantReadPort",

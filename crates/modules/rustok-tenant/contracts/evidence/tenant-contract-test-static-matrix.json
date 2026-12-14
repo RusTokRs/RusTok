@@ -4,7 +4,7 @@
   "status": "runtime_verified",
   "generated_from": "crates/modules/rustok-tenant/contracts/tenant-fba-registry.json",
   "runner": "scripts/verify/verify-tenant-fba.mjs",
-  "contract_version": "tenant.read_projection.v1",
+  "contract_id": "tenant.read_projection",
   "profiles": [
     "in_process",
     "remote_adapter_placeholder"

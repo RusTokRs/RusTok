@@ -33,7 +33,7 @@ nav_label = "Apps"
 
 [fba.provider]
 registry = "contracts/channel-fba-registry.json"
-contract_version = "channel.read_projection.v1"
+contract_id = "channel.read_projection"
 status = "in_progress"
 port = "ChannelReadPort"
 profiles = ["embedded_native", "rest_compatibility", "unresolved_context"]

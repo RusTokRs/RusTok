@@ -23,7 +23,7 @@ leptos_locales_path = "admin/locales"
 
 [fba.provider]
 status = "in_progress"
-contract_version = "tenant.read_projection.v1"
+contract_id = "tenant.read_projection"
 registry = "contracts/tenant-fba-registry.json"
 ports = ["TenantReadPort"]
 fallback_profiles = ["embedded_native"]

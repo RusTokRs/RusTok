@@ -54,17 +54,29 @@ emailSmoke.profiles = emailSmoke.profiles.slice(1);
 fs.writeFileSync(emailSmokePath, `${JSON.stringify(emailSmoke, null, 2)}\n`);
 expectFailure(emailFallbackDrift, /email fallback profiles drift/);
 
-const emailVersioned = fixture();
-const emailVersionedPath = path.join(emailVersioned, 'crates/modules/rustok-email/contracts/evidence/email-runtime-fallback-smoke.json');
-const versionedSmoke = JSON.parse(fs.readFileSync(emailVersionedPath, 'utf8'));
-versionedSmoke.contract_version = `${versionedSmoke.contract_id}.v1`;
-fs.writeFileSync(emailVersionedPath, `${JSON.stringify(versionedSmoke, null, 2)}
-`);
-expectFailure(emailVersioned, /email smoke must use only the unversioned contract identity/);
+for (const { module, registry, smoke, contractId } of foundationFbaRuntimeSmokeModules) {
+  const root = fixture();
+  const smokePath = path.join(root, smoke);
+  const registryPath = path.join(root, registry);
+  const versionedSmoke = JSON.parse(fs.readFileSync(smokePath, 'utf8'));
+  const provider = JSON.parse(fs.readFileSync(registryPath, 'utf8'));
+  versionedSmoke.contract_version = `${contractId}.v1`;
+  fs.writeFileSync(smokePath, `${JSON.stringify(versionedSmoke, null, 2)}\n`);
+  expectFailure(root, new RegExp(`${module} smoke must use only the unversioned contract identity`));
 
-delete versionedSmoke.contract_id;
-fs.writeFileSync(emailVersionedPath, `${JSON.stringify(versionedSmoke, null, 2)}
-`);
-expectFailure(emailVersioned, /email smoke registry\/contract identity drift/);
+  delete versionedSmoke.contract_version;
+  versionedSmoke.contract_id = `${contractId}.v1`;
+  provider.contract_id = versionedSmoke.contract_id;
+  fs.writeFileSync(smokePath, `${JSON.stringify(versionedSmoke, null, 2)}\n`);
+  fs.writeFileSync(registryPath, `${JSON.stringify(provider, null, 2)}\n`);
+  expectFailure(root, new RegExp(`${module} smoke registry/contract identity drift`));
+
+  delete versionedSmoke.contract_id;
+  provider.contract_id = contractId;
+  versionedSmoke.contract_version = `${contractId}.v1`;
+  fs.writeFileSync(smokePath, `${JSON.stringify(versionedSmoke, null, 2)}\n`);
+  fs.writeFileSync(registryPath, `${JSON.stringify(provider, null, 2)}\n`);
+  expectFailure(root, new RegExp(`${module} smoke registry/contract identity drift`));
+}
 
 console.log('foundation FBA runtime smoke fixture regressions passed');

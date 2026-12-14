@@ -10,7 +10,7 @@
     its lifecycle event into a caller-owned provisioning transaction. The caller
     must roll back if any composed Auth/RBAC step fails.
 - **Port Capabilities**:
-  - `TenantReadPort` (`tenant.read_projection.v1`): Transport-neutral read projections by tenant id, slug, or domain.
+  - `TenantReadPort` (`tenant.read_projection`): Transport-neutral read projections by tenant id, slug, or domain.
   - `TenantLocalePolicyPort`: Read-only revisioned locale policy for module consumers.
   - `TenantService::replace_locale_policy`: Tenant admin command only; requires `tenants:manage`.
   - In-process factory `in_process_tenant_storefront_ports(db)`.

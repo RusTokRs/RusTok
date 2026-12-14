@@ -4,7 +4,7 @@
   "status": "no_compile_executable_runtime_fallback_smoke",
   "generated_from": "crates/modules/rustok-channel/contracts/channel-fba-registry.json",
   "runner": "scripts/verify/verify-channel-runtime-fallback-smoke.mjs",
-  "contract_version": "channel.read_projection.v1",
+  "contract_id": "channel.read_projection",
   "profiles": [
     "embedded_native",
     "rest_compatibility",
