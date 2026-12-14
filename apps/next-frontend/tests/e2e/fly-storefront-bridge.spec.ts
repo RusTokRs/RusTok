@@ -66,6 +66,7 @@ async function installNext(page: Page): Promise<void> {
     const state = window as unknown as BridgeTestWindow;
     state.bridgeEvents = [];
     const handlers = (name: string) => ({
+      openCatalog: () => state.bridgeEvents.push([name, 'openCatalog']),
       openCart: () => state.bridgeEvents.push([name, 'openCart']),
       closeCart: () => state.bridgeEvents.push([name, 'closeCart']),
       toggleCart: () => state.bridgeEvents.push([name, 'toggleCart']),

@@ -15,6 +15,7 @@ use crate::transport;
 use leptos::prelude::*;
 use leptos_ui_routing::read_route_query_value;
 use rustok_ui_core::UiRouteContext;
+use rustok_ui_leptos::{Card, CardContent, CardFooter};
 
 #[component]
 pub fn ProductView() -> impl IntoView {
@@ -121,13 +122,13 @@ pub fn ProductView() -> impl IntoView {
     );
 
     view! {
-        <section class="rounded-[2rem] border border-border bg-card p-8 shadow-sm">
+        <section class="rounded-[2rem] border border-border bg-card p-4 shadow-sm sm:p-6 lg:p-8">
             <div class="max-w-3xl space-y-3">
                 <span class="inline-flex items-center rounded-full border border-border px-3 py-1 text-xs font-medium uppercase tracking-[0.2em] text-muted-foreground">{shell.badge}</span>
                 <h2 class="text-3xl font-semibold text-card-foreground">{shell.title}</h2>
                 <p class="text-sm text-muted-foreground">{shell.subtitle}</p>
             </div>
-            <form method="get" class="mt-6 grid gap-3 rounded-2xl border border-border bg-background p-4 md:grid-cols-2 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1.4fr)_minmax(0,0.8fr)_minmax(0,0.8fr)_auto] xl:items-end">
+            <form method="get" class="mt-6 grid items-start gap-4 rounded-2xl border border-border bg-background p-4 sm:grid-cols-2 lg:grid-cols-3">
                 <div class="min-w-0 space-y-2">
                     <label for="product-catalog-search" class="text-sm font-medium text-foreground">
                         {search_label}
@@ -233,7 +234,7 @@ pub fn ProductView() -> impl IntoView {
                 {quantity.map(|value| view! { <input type="hidden" name="quantity" value=value /> })}
                 <button
                     type="submit"
-                    class="inline-flex h-10 items-center justify-center rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground transition hover:bg-primary/90"
+                    class="inline-flex h-10 items-center justify-center self-end rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground transition hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                 >
                     {submit_label}
                 </button>
@@ -396,7 +397,7 @@ fn ProductTransportErrorMessage(
 fn ProductShowcase(data: StorefrontProductsData) -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     view! {
-        <div class="grid gap-6 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
+        <div class="grid min-w-0 gap-8">
             {match data.selected_product {
                 Ok(product) => view! {
                     <SelectedProductCard product=product />
@@ -581,7 +582,7 @@ fn CatalogRail(catalog: ProductList) -> impl IntoView {
                     {view_model.total_label.clone()}
                 </span>
             </div>
-            <div class="space-y-3">
+            <ul role="list" class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
                 {view_model.items.into_iter().map(|product| {
                     let open_label = open_label.clone();
                     let is_item_bundle = product.product_type.eq_ignore_ascii_case("bundle");
@@ -590,58 +591,64 @@ fn CatalogRail(catalog: ProductList) -> impl IntoView {
                             let image_alt = product.image_alt.clone();
                             let image_url = image_url.to_string();
                             view! {
-                                <div class="mb-3 flex aspect-4/3 w-full items-center justify-center overflow-hidden rounded-xl bg-muted/40">
-                                    <img class="h-full w-full object-cover" src=image_url alt=image_alt loading="lazy" />
+                                <div class="flex aspect-4/3 w-full items-center justify-center overflow-hidden bg-muted/40">
+                                    <img class="h-full w-full object-contain" src=image_url alt=image_alt loading="lazy" />
                                 </div>
                             }.into_any()
                         }
-                        None => view! { <span class="hidden" /> }.into_any(),
+                        None => view! { <div aria-hidden="true" class="aspect-4/3 w-full bg-muted/40"></div> }.into_any(),
                     };
                     view! {
-                        <article class="rounded-2xl border border-border bg-background p-5 transition hover:border-primary/40">
-                            {image_block}
-                            <div class="flex items-center justify-between gap-2">
-                                <div class="text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">{product.product_type}</div>
-                                {if is_item_bundle {
-                                    view! {
-                                        <span class="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
-                                            {if is_ru { "Комплект" } else { "Bundle" }}
-                                        </span>
-                                    }.into_any()
-                                } else {
-                                    view! { <span class="hidden" /> }.into_any()
-                                }}
-                            </div>
-                            <h4 class="mt-2 text-base font-semibold text-card-foreground">{product.title}</h4>
-                            <p class="mt-2 text-sm text-muted-foreground">{product.vendor}</p>
-                            <p class="mt-1 text-xs text-muted-foreground">{product.seller_boundary}</p>
-                            <div class="mt-3 flex items-center gap-2">
-                                {match product.price_label {
-                                    Some(price_label) => view! {
-                                        <span class="text-base font-semibold text-card-foreground">{price_label}</span>
-                                    }.into_any(),
-                                    None => view! {
-                                        <span class="text-xs text-muted-foreground">{price_missing_label.clone()}</span>
-                                    }.into_any(),
-                                }}
-                                {if product.on_sale {
-                                    view! {
-                                        <span class="rounded-full bg-destructive/10 px-2 py-0.5 text-[10px] font-semibold text-destructive">
-                                            {if is_ru { "Скидка" } else { "Sale" }}
-                                        </span>
-                                    }.into_any()
-                                } else {
-                                    view! { <span class="hidden" /> }.into_any()
-                                }}
-                            </div>
-                            <div class="mt-4 flex items-center justify-between gap-3">
-                                <span class="text-xs text-muted-foreground">{product.published_at}</span>
-                                <a class="inline-flex text-sm font-medium text-primary hover:underline" href=product.href>{open_label}</a>
-                            </div>
-                        </article>
+                        <li class="min-w-0">
+                            <article class="h-full">
+                                <Card class="h-full gap-0! overflow-hidden py-0! transition hover:border-primary/40 focus-within:border-primary/40">
+                                    {image_block}
+                                    <CardContent class="flex-1 px-4! pt-4">
+                                        <div class="flex items-center justify-between gap-2">
+                                            <div class="text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">{product.product_type}</div>
+                                            {if is_item_bundle {
+                                                view! {
+                                                    <span class="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
+                                                        {if is_ru { "Комплект" } else { "Bundle" }}
+                                                    </span>
+                                                }.into_any()
+                                            } else {
+                                                view! { <span class="hidden" /> }.into_any()
+                                            }}
+                                        </div>
+                                        <h4 class="mt-2 break-words text-base font-semibold text-card-foreground">{product.title}</h4>
+                                        <p class="mt-2 text-sm text-muted-foreground">{product.vendor}</p>
+                                        <p class="mt-1 text-xs text-muted-foreground">{product.seller_boundary}</p>
+                                        <div class="mt-3 flex items-center gap-2">
+                                            {match product.price_label {
+                                                Some(price_label) => view! {
+                                                    <span class="text-base font-semibold text-card-foreground">{price_label}</span>
+                                                }.into_any(),
+                                                None => view! {
+                                                    <span class="text-xs text-muted-foreground">{price_missing_label.clone()}</span>
+                                                }.into_any(),
+                                            }}
+                                            {if product.on_sale {
+                                                view! {
+                                                    <span class="rounded-full bg-destructive/10 px-2 py-0.5 text-[10px] font-semibold text-destructive">
+                                                        {if is_ru { "Скидка" } else { "Sale" }}
+                                                    </span>
+                                                }.into_any()
+                                            } else {
+                                                view! { <span class="hidden" /> }.into_any()
+                                            }}
+                                        </div>
+                                    </CardContent>
+                                    <CardFooter class="flex flex-wrap items-center justify-between gap-3 px-4! py-4">
+                                        <span class="text-xs text-muted-foreground">{product.published_at}</span>
+                                        <a class="inline-flex text-sm font-medium text-primary hover:underline focus-visible:underline" href=product.href>{open_label}</a>
+                                    </CardFooter>
+                                </Card>
+                            </article>
+                        </li>
                     }
                 }).collect_view()}
-            </div>
+            </ul>
             {has_links.then(|| view! {
                 <nav aria-label=pagination.navigation class="flex items-center gap-4 text-sm">
                     {previous.map(|href| view! { <a class="underline" href=href rel="prev">{pagination.previous_page}</a> })}

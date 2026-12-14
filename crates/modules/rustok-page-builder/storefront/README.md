@@ -17,7 +17,15 @@ Leptos storefront renderer for Page Builder documents with an optional authentic
 The crate consumes `rustok-page-builder`, `fly`, `fly-browser`, and optionally `fly-leptos`. Storefront hosts provide route, locale, and authorization context.
 Published pages use `StaticLandingStorefront` to avoid an `<iframe>`. CSS rule containment has the limitations below; the same published action payload must work on both storefronts.
 
-### Purchase and Cart bridge
+### Catalog, purchase and Cart bridge
+
+A published landing can open the live Product catalog using the Fly custom
+action `{"kind":"emit_event","event":"catalog:open"}`. It takes no payload.
+The host uses its active route locale, not the landing content locale: Next.js
+opens `/[locale]/products` and Leptos opens `/[locale]/modules/products`.
+Product's normal module admission still applies. The built-in Product Showcase
+starter in Pages uses this action; no Product records or offers are embedded
+in the landing artifact.
 
 For an `emit_event` named `add_to_cart`, `cart:add` or `buy_now`, the payload must supply a
 non-nil UUID `variantId` and a root-relative `buyerHref` shaped as

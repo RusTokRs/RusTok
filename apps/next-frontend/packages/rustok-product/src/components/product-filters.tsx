@@ -12,14 +12,13 @@
 
 import { useTransition } from "react";
 import { useTranslations } from "@rustok/next-fluent/client";
+import { Input, NativeSelect } from "@rustok/ui-controls";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
-  Filter,
   ListFilter,
   RotateCcw,
   Search,
-  SlidersHorizontal,
 } from "lucide-react";
 import type {
   ProductCatalogFacet,
@@ -105,37 +104,46 @@ export function ProductFilters({
     currentSortDirection !== "desc";
 
   return (
-    <div className="flex flex-col gap-4 rounded-2xl border border-border bg-card p-4 shadow-xs">
-      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-        {/* Search Input */}
-        <div className="relative flex-1 min-w-[200px]">
-          <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <input
+    <aside aria-label={facetPanel.title} className="min-w-0 space-y-4 rounded-lg border border-border bg-card p-4">
+      <div className="flex min-w-0 flex-col gap-3">
+        <form
+          className="relative min-w-0"
+          role="search"
+          aria-label={t("searchPlaceholder")}
+          onSubmit={(event) => {
+            event.preventDefault();
+            const search = new FormData(event.currentTarget).get("search");
+            if (typeof search === "string") updateParam("search", search.trim());
+          }}
+        >
+          <Input
+            key={currentSearch}
             type="search"
+            name="search"
+            aria-label={t("searchPlaceholder")}
             defaultValue={currentSearch}
             placeholder={t("searchPlaceholder")}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                updateParam("search", (e.target as HTMLInputElement).value);
-              }
-            }}
-            onBlur={(e) => {
-              if (e.target.value !== currentSearch) {
-                updateParam("search", e.target.value);
-              }
-            }}
-            className="h-10 w-full rounded-xl border border-border bg-background pl-10 pr-4 text-sm text-foreground placeholder:text-muted-foreground outline-none transition focus:border-primary focus:ring-1 focus:ring-primary"
+            className="h-10 bg-background pe-11"
           />
-        </div>
+          <button
+            type="submit"
+            aria-label={t("searchSubmit")}
+            disabled={isPending}
+            className="absolute inset-e-1 top-1 inline-flex size-8 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
+          >
+            <Search aria-hidden="true" className="size-4" />
+          </button>
+        </form>
 
         {/* Controls Container */}
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="grid min-w-0 grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-1">
           {/* Category Selector */}
-          <div className="relative min-w-[170px]">
-            <select
+          <div className="min-w-0">
+            <NativeSelect
+              aria-label={t("allCategories")}
               value={currentCategory}
               onChange={(e) => updateParam("category_id", e.target.value)}
-              className="h-10 w-full appearance-none rounded-xl border border-border bg-background px-3.5 pr-8 text-xs font-medium text-foreground outline-none transition focus:border-primary"
+              className="h-10 min-w-0"
             >
               <option value="">
                 {t("allCategories")}
@@ -145,13 +153,13 @@ export function ProductFilters({
                   {opt.label}
                 </option>
               ))}
-            </select>
-            <Filter className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+            </NativeSelect>
           </div>
 
           {/* Sort By Selector */}
-          <div className="relative min-w-[170px]">
-            <select
+          <div className="min-w-0">
+            <NativeSelect
+              aria-label={t("sortBy")}
               value={`${currentSortBy}:${currentSortDirection}`}
               onChange={(e) => {
                 const [by, dir] = e.target.value.split(":");
@@ -163,7 +171,7 @@ export function ProductFilters({
                   router.push(`/${locale}/products?${params.toString()}`);
                 });
               }}
-              className="h-10 w-full appearance-none rounded-xl border border-border bg-background px-3.5 pr-8 text-xs font-medium text-foreground outline-none transition focus:border-primary"
+              className="h-10 min-w-0"
             >
               <option value="published_at:desc">
                 {t("sortNewest")}
@@ -174,8 +182,7 @@ export function ProductFilters({
               <option value="created_at:desc">
                 {t("sortCreated")}
               </option>
-            </select>
-            <SlidersHorizontal className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+            </NativeSelect>
           </div>
 
           {/* Reset Filters */}
@@ -188,7 +195,7 @@ export function ProductFilters({
               title={t("resetFilters")}
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">
+              <span className="inline">
                 {t("resetFilters")}
               </span>
             </button>
@@ -218,7 +225,7 @@ export function ProductFilters({
             {facetPanel.emptyMessage}
           </p>
         ) : (
-          <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-1">
             {facetPanel.facets.map((facet) => (
               <div key={facet.code} className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
@@ -277,6 +284,6 @@ export function ProductFilters({
           </div>
         )}
       </div>
-    </div>
+    </aside>
   );
 }

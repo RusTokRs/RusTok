@@ -21,7 +21,9 @@ wires Cart SSR and the optional buyer assets explicitly.
 
 - Render the public catalog rail and selected product detail for the current
   tenant. A selected-product read failure is shown in the detail pane while the
-  catalog rail continues to show the published results from the selected transport.
+  catalog grid continues to show the published results from the selected transport.
+  Cards use the shared Leptos UI primitives; the published Page Builder Product
+  Showcase can open this route via the host's locale-aware `catalog:open` action.
   The GraphQL adapter distinguishes a missing response field from an explicit null
   product. It decodes camelCase search options separately from the native payload.
   Facet failures leave the already loaded category options usable. The rail passes the URL page

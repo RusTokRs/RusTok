@@ -48,7 +48,12 @@ class Element {
 globalThis.Element = Element;
 
 function fixture(host, reducedMotion = false) {
-  const root = new Element({ root: true });
+  const catalogHref = host === 'next' ? '/ru/products' : '/ru/modules/products';
+  const wrapper = new Element();
+  const marker = new Element({ 'data-fly-host-catalog-href': catalogHref }, wrapper);
+  wrapper.querySelector = (selector) =>
+    selector === ':scope > [data-fly-host-catalog-href]' ? marker : null;
+  const root = new Element({ root: true }, wrapper);
   const link = new Element({ tag: 'a', href: '#inside' }, root);
   const inner = new Element({ id: 'inside' }, root);
   const nestedRoot = new Element({ root: true }, root);
@@ -72,6 +77,7 @@ function fixture(host, reducedMotion = false) {
   };
   if (host === 'next') {
     installLandingBridge(root, {
+      openCatalog: () => navigations.push(catalogHref),
       openCart() {}, closeCart() {}, toggleCart() {},
       navigate: (href) => navigations.push(href), reportError() {}, clearError() {},
     });
@@ -91,14 +97,22 @@ function fixture(host, reducedMotion = false) {
     (host === 'next' ? root.listeners.click : document.listeners.click)(event);
     return event;
   };
-  const navigate = (href) => {
-    const event = { target: link, detail: { kind: 'emit_event', event: 'navigate', payload: { href } } };
+  const emit = (name, payload, kind = 'emit_event', target = link) => {
+    const event = { target, detail: { kind, event: name, payload } };
     (host === 'next' ? root.listeners['fly:action'] : view.listeners['fly:action'])(event);
   };
-  return { click, navigate, navigations, inner, nested, link };
+  const navigate = (href) => emit('navigate', { href });
+  return { click, emit, navigate, navigations, catalogHref, inner, nested, link };
 }
 
 for (const host of ['next', 'leptos']) {
+  test(`${host}: catalog action ignores authored destinations and provider actions`, () => {
+    const { emit, navigations, catalogHref } = fixture(host);
+    emit('catalog:open', { href: '/other' }, 'provider_action');
+    assert.deepEqual(navigations, []);
+    emit('catalog:open', { href: '/other' });
+    assert.deepEqual(navigations, [catalogHref]);
+  });
   test(`${host}: fragments cannot escape the landing, including missing or malformed targets`, () => {
     const { click, navigate, navigations, inner, nested } = fixture(host);
     for (const fragment of ['#missing', '#nested', '#', '#%']) {

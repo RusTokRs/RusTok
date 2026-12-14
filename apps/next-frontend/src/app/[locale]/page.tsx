@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { CheckCircle2, Rocket, Sparkles } from "lucide-react";
 import { getTranslations } from "@rustok/next-fluent/server";
 
@@ -94,9 +95,13 @@ export default async function StorefrontHome({
                 {t("subtitle")}
               </p>
               <div className="mt-6 flex flex-wrap gap-3">
-                <Button size="lg">{t("primaryCta")}</Button>
-                <Button size="lg" variant="outline">
-                  {t("secondaryCta")}
+                {enabledModules.includes("product") && (
+                  <Button size="lg" asChild>
+                    <Link href={`/${locale}/products`}>{t("primaryCta")}</Link>
+                  </Button>
+                )}
+                <Button size="lg" variant="outline" asChild>
+                  <a href="#about">{t("secondaryCta")}</a>
                 </Button>
               </div>
               <ul className="mt-8 space-y-3 text-sm text-muted-foreground">
@@ -108,7 +113,7 @@ export default async function StorefrontHome({
                 ))}
               </ul>
             </div>
-            <div className="rounded-3xl border border-border bg-secondary p-6 shadow-sm">
+            <div id="about" className="scroll-mt-24 rounded-3xl border border-border bg-secondary p-6 shadow-sm">
               <div className="space-y-6">
                 <div className="rounded-2xl border border-border bg-card p-4 shadow-sm">
                   <div className="flex items-center gap-3">

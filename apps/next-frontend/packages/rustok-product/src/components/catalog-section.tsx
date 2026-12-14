@@ -10,9 +10,10 @@
 
 import Link from "next/link";
 import { ArrowRight, Sparkles } from "lucide-react";
+import { forLocale } from "@rustok/next-fluent/server";
 import { storefrontGraphql } from "@/shared/lib/graphql";
 import { loadStorefrontCatalog } from "../api/products";
-import { ProductCard } from "./product-card";
+import { ProductGrid } from "./product-grid";
 
 interface CatalogSectionProps {
   locale: string;
@@ -25,7 +26,7 @@ export async function CatalogSection({
   tenantSlug,
   searchParams = {},
 }: CatalogSectionProps) {
-  const isRu = locale === "ru";
+  const t = await forLocale(locale, "Catalog");
   const categoryId =
     typeof searchParams.category_id === "string"
       ? searchParams.category_id
@@ -37,7 +38,6 @@ export async function CatalogSection({
     { categoryId, page: 1, perPage: 8, sortBy: "published_at", sortDirection: "desc" },
     tenantSlug,
   );
-  if (products.status === "rejected" || products.value.items.length === 0) return null;
   const categories = searchOptions.status === "fulfilled" ? searchOptions.value.categoryOptions : [];
 
   return (
@@ -48,16 +48,14 @@ export async function CatalogSection({
           <div className="flex items-center gap-2">
             <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-semibold text-primary">
               <Sparkles className="h-3 w-3" />
-              {isRu ? "Каталог" : "Catalog"}
+              {t("title")}
             </span>
           </div>
           <h2 className="mt-2 text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
-            {isRu ? "Популярные товары" : "Featured Products"}
+            {t("recentlyPublished")}
           </h2>
           <p className="mt-1 text-xs sm:text-sm text-muted-foreground">
-            {isRu
-              ? "Ознакомьтесь с актуальными товарами и наборами нашего магазина"
-              : "Discover handpicked products, variants and curated bundles"}
+            {t("subtitle")}
           </p>
         </div>
 
@@ -65,7 +63,7 @@ export async function CatalogSection({
           href={`/${locale}/products`}
           className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline group"
         >
-          {isRu ? "Смотреть весь каталог" : "View full catalog"}
+          {t("viewAll")}
           <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
         </Link>
       </div>
@@ -81,12 +79,12 @@ export async function CatalogSection({
                 : "border border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground"
             }`}
           >
-            {isRu ? "Все товары" : "All Products"}
+            {t("allCategories")}
           </Link>
           {categories.map((cat) => (
             <Link
               key={cat.value}
-              href={`/${locale}?category_id=${cat.value}`}
+              href={`/${locale}?category_id=${encodeURIComponent(cat.value)}`}
               className={`whitespace-nowrap rounded-full px-3.5 py-1 text-xs font-medium transition ${
                 categoryId === cat.value
                   ? "bg-primary text-primary-foreground shadow-xs"
@@ -99,12 +97,22 @@ export async function CatalogSection({
         </div>
       )}
 
-      {/* Products Grid */}
-      <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
-        {products.value.items.map((product) => (
-          <ProductCard key={product.id} product={product} locale={locale} />
-        ))}
-      </div>
+      {products.status === "rejected" ? (
+        <p role="status" className="rounded-lg border border-border bg-card p-4 text-sm text-muted-foreground">
+          {t("unavailable")}
+        </p>
+      ) : (
+        <ProductGrid
+          products={products.value.items}
+          total={products.value.total}
+          currentPage={1}
+          perPage={8}
+          hasNext={false}
+          locale={locale}
+          currentCategory={categoryId}
+          showFilters={false}
+        />
+      )}
     </section>
   );
 }
