@@ -50,6 +50,8 @@ wires Cart SSR and the optional buyer assets explicitly.
   when populated, independently of price, availability, and Cart state.
   The Category link below purchase uses the same verified category and clean
   catalog URL as the breadcrumb, with no extra request or buyer dependency.
+  The same area lists the product's existing localized tags, without links until
+  the Product catalog supports exact tag filtering.
   Product detail places the owner-ordered photo gallery beside the existing
   buyer panel on wide screens and stacks them on small screens. Inside the gallery,
   compact thumbnails run vertically beside the large photo on wide screens and

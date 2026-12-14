@@ -131,6 +131,7 @@ Product-relatedProducts = Похожие товары
 Product-sameBrandProducts = Товары этого бренда
 Product-primaryBrandLabel = Бренд:
 Product-primaryCategoryLabel = Категория:
+Product-tagsLabel = Теги:
 Product-productAccessories = Аксессуары
 Product-shareCopy = Скопировать ссылку на товар
 Product-shareCopied = Ссылка на товар скопирована.

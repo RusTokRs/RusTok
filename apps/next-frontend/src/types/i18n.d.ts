@@ -960,6 +960,8 @@ export type AppMessageKey =
   | 'Product.shipping'
   | 'Product-sku'
   | 'Product.sku'
+  | 'Product-tagsLabel'
+  | 'Product.tagsLabel'
   | 'Product-untitled'
   | 'Product.untitled'
   | 'Product-vendor'
@@ -2046,6 +2048,8 @@ export interface AppMessageArgs {
   'Product.shipping'?: Record<string, never>;
   'Product-sku'?: Record<string, never>;
   'Product.sku'?: Record<string, never>;
+  'Product-tagsLabel'?: Record<string, never>;
+  'Product.tagsLabel'?: Record<string, never>;
   'Product-untitled'?: Record<string, never>;
   'Product.untitled'?: Record<string, never>;
   'Product-vendor'?: Record<string, never>;
@@ -3133,6 +3137,8 @@ export interface AppMessages {
   'Product.shipping': Record<string, never>;
   'Product-sku': Record<string, never>;
   'Product.sku': Record<string, never>;
+  'Product-tagsLabel': Record<string, never>;
+  'Product.tagsLabel': Record<string, never>;
   'Product-untitled': Record<string, never>;
   'Product.untitled': Record<string, never>;
   'Product-vendor': Record<string, never>;

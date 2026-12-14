@@ -425,6 +425,16 @@ export function ProductDetailView({
   const specsId = `product-specifications-${product.id}`;
   const purchaseId = `product-purchase-${product.id}`;
   const vendor = product.vendor?.trim();
+  const tags: string[] = [];
+  const seenTags = new Set<string>();
+  for (const ownerTag of product.tags) {
+    const tag = ownerTag.trim();
+    const key = tag.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+    if (!tag || seenTags.has(key)) continue;
+    seenTags.add(key);
+    tags.push(tag);
+  }
+  const tagsLabelId = `product-tags-${product.id}`;
   const brandName = primaryBrandName(product);
   const catalogReturnHref = storefrontCatalogReturnHref(locale, buyerProps.initialSearch);
 
@@ -482,10 +492,22 @@ export function ProductDetailView({
             onSelectedVariantChange={onSelectedVariantChange}
           />
           {categoryMetadata}
+          {tags.length > 0 && (
+            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-sm">
+              <span id={tagsLabelId} className="text-muted-foreground">{t("tagsLabel")}</span>
+              <ul aria-labelledby={tagsLabelId} className="flex min-w-0 list-none flex-wrap gap-x-2 gap-y-1">
+                {tags.map((tag, index) => (
+                  <li key={tag} className="min-w-0 [overflow-wrap:anywhere]">
+                    <bdi>{tag}</bdi>{index < tags.length - 1 && <span aria-hidden="true">,</span>}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </section>
       </div>
 
-      {(hasDescription || hasSpecs || product.tags.length > 0) && (
+      {(hasDescription || hasSpecs) && (
         <div className="space-y-6 rounded-xl border border-border bg-card p-4 sm:p-6">
           <ProductDetailSections
             label={t("pageSections")}
@@ -513,13 +535,6 @@ export function ProductDetailView({
               ),
             } : undefined}
           />
-          {product.tags.length > 0 && (
-            <ul className="flex flex-wrap gap-2">
-              {product.tags.map((tag, index) => (
-                <li key={`${tag}-${index}`} className="break-all rounded border border-border px-2 py-1 text-xs text-muted-foreground">#{tag}</li>
-              ))}
-            </ul>
-          )}
         </div>
       )}
     </article>

@@ -241,6 +241,7 @@ pub struct SelectedProductViewModel {
     pub gallery: Vec<SelectedProductImageViewModel>,
     pub vendor: Option<String>,
     pub primary_brand_name: Option<String>,
+    pub tags: Vec<String>,
     pub title: String,
     pub description: Option<String>,
     /// Header of the specifications block ("Specifications").
@@ -744,10 +745,17 @@ pub fn build_selected_product_view_model(
         })
         .collect::<Vec<_>>();
 
+    // Mirror Product owner tag identity without adding an SSR-only dependency.
+    let mut seen_tags = std::collections::HashSet::new();
+    let tags = product.tags.iter().map(|tag| tag.trim())
+        .filter(|tag| !tag.is_empty() && seen_tags.insert(tag.to_ascii_lowercase()))
+        .map(str::to_owned).collect();
+
     SelectedProductViewModel {
         gallery,
         vendor,
         primary_brand_name: primary_brand_name.map(str::to_owned),
+        tags,
         title,
         description,
         attributes_label: t(locale, "product.selected.attributes", "Specifications"),
@@ -2328,7 +2336,7 @@ mod tests {
             seller_id: Some("seller-1".to_string()),
             vendor: Some("Acme".to_string()),
             product_type: Some("Boots".to_string()),
-            tags: vec!["featured".to_string()],
+            tags: [" Featured ", " ", "outdoor", "featured", "FEATURED"].map(str::to_owned).to_vec(),
             published_at: Some("2026-05-29T00:00:00Z".to_string()),
             images: vec![
                 ProductImage {
@@ -2416,6 +2424,7 @@ mod tests {
         assert!(!view_model.gallery[1].is_primary);
         assert_eq!(view_model.gallery[1].alt_text, "Trail boot 2".to_string());
         assert_eq!(view_model.title, "Trail boot");
+        assert_eq!(view_model.tags, ["Featured", "outdoor"]);
         assert_eq!(view_model.description.as_deref(), Some("Ready for mud"));
         assert_eq!(view_model.attributes_label, "Specifications");
         assert_eq!(view_model.attributes.len(), 2);

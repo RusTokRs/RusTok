@@ -577,6 +577,7 @@ fn SelectedProductCard(product: Option<ProductDetail>, category: Option<UiBreadc
     let breadcrumbs = crate::core::build_product_breadcrumbs(&route_context, category.clone(), view_model.title.clone());
     let purchase_category = category.and_then(|category| category.href.map(|href| (category.label, href)));
     let category_label = t(locale.as_deref(), "product.list.categoryLabel", "Category");
+    let tags_label = t(locale.as_deref(), "product-selected-tags-label", "Tags");
     let breadcrumb_label = t(locale.as_deref(), "product.selected.breadcrumbLabel", "Breadcrumb");
     #[cfg(feature = "ssr")]
     let tenant = use_context::<rustok_api::TenantContext>().map(|tenant| tenant.slug);
@@ -698,6 +699,15 @@ fn SelectedProductCard(product: Option<ProductDetail>, category: Option<UiBreadc
                             )>
                                 <bdi dir="auto">{name}</bdi>
                             </a>
+                        </p>
+                    })}
+                    {(!view_model.tags.is_empty()).then(|| view! {
+                        <p class="min-w-0 text-sm text-muted-foreground [overflow-wrap:anywhere]">
+                            {tags_label}": "
+                            {view_model.tags.into_iter().enumerate().map(|(index, tag)| view! {
+                                {(index > 0).then_some(", ")}
+                                <bdi dir="auto" class="text-foreground">{tag}</bdi>
+                            }).collect_view()}
                         </p>
                     })}
                 </div>

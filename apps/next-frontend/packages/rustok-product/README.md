@@ -44,6 +44,8 @@ Next.js storefront client package for the `rustok-product` module (`crates/modul
   if it is populated; no variant UUID is substituted.
   A Category link below purchase shares the breadcrumb's one verified directory
   read and carries only the category filter, not buyer or discovery state.
+  The same area lists the product's existing localized tags, without links until
+  the Product catalog supports exact tag filtering.
 - The optional Brand label uses the localized public projection for the product's
   sole active, admitted primary Brand. It is separate from vendor text.
 - Product detail copies a same-origin link to the exact Product and, if selected, its exact
