@@ -41,6 +41,7 @@ function CartSession({
           <CartTrigger locale={locale} />
           <CartDrawer
             locale={locale}
+            checkoutEnabled={enabledModules.includes("commerce")}
             catalogHref={enabledModules.includes("product") ? `/${locale}/products` : undefined}
           />
         </>

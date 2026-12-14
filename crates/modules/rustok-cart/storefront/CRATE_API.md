@@ -9,7 +9,7 @@
 - The private `ui` layer binds the Cart controller to Leptos views and browser events.
 
 ### Re-exports
-- `CartCheckoutHandoffCard`, `CartClient`, `CartHeaderTrigger`, `CartView`
+- `CartClient`, `CartHeaderTrigger`, `CartView`
 - `BuyerCartController`, `CartCapability`, `use_buyer_cart`
 
 ## Platform Capability Bindings

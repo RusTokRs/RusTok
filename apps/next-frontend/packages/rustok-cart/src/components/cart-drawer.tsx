@@ -19,6 +19,7 @@ import { useCart } from "../context/cart-context";
 interface CartDrawerProps {
   locale?: string;
   catalogHref?: string;
+  checkoutEnabled?: boolean;
 }
 
 // Cart returns decimal strings. Don't round them or turn a missing/invalid number into zero.
@@ -29,7 +30,7 @@ function hasPositiveAmount(amount: string) {
 const actionClass =
   "inline-flex size-10 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50";
 
-export function CartDrawer({ locale = "ru", catalogHref }: CartDrawerProps) {
+export function CartDrawer({ locale = "ru", catalogHref, checkoutEnabled = false }: CartDrawerProps) {
   const {
     cart, isOpen, isLoading, isUpdating, enabled, itemCount, reference, actionError,
     closeCart, updateQuantity, removeItem, refreshCart, clearCart,
@@ -207,11 +208,13 @@ export function CartDrawer({ locale = "ru", catalogHref }: CartDrawerProps) {
                   <dd className="break-all text-end">{cart.totalAmount} {cart.currencyCode}</dd>
                 </div>
               </dl>
-              <Link href={`/${locale}/checkout`} onClick={closeCart}
-                className="flex min-h-11 items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90">
-                {t("proceedToCheckout")}
-                <ArrowRight aria-hidden="true" className="size-4 rtl:rotate-180" />
-              </Link>
+              {checkoutEnabled && (
+                <Link href={`/${locale}/checkout`} onClick={closeCart}
+                  className="flex min-h-11 items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90">
+                  {t("proceedToCheckout")}
+                  <ArrowRight aria-hidden="true" className="size-4 rtl:rotate-180" />
+                </Link>
+              )}
               <button type="button" className="min-h-9 w-full rounded-lg text-sm text-muted-foreground hover:bg-accent"
                 onClick={closeCart}>
                 {t("continueShopping")}

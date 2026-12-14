@@ -1,7 +1,6 @@
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos_ui_routing::read_route_query_value;
-use rustok_cart_storefront::CartCheckoutHandoffCard;
 use rustok_fulfillment_storefront::core::SelectShippingOptionRequest as FulfillmentSelectShippingOptionRequest;
 use rustok_fulfillment_storefront::{
     FulfillmentShippingHandoffNotice, FulfillmentShippingSelectionPanel,
@@ -276,8 +275,23 @@ fn CheckoutWorkspace(
             let cart_href = format!("{cart_base_href}?cart_id={cart_id}");
             match checkout.and_then(|workspace| workspace.cart.map(|cart| (cart, workspace.payment_collection))) {
                 Some((cart, payment_collection)) => {
-                    let cart_id = cart.id.clone();
-                    let cart_status = cart.status.clone();
+                    let delivery_ready = cart.delivery_groups.iter().all(|group| {
+                        group.selected_shipping_option_id.as_ref().is_some_and(|id| {
+                            group.available_shipping_options.iter().any(|option| option.active && &option.id == id)
+                        })
+                    });
+                    let checkout_ready = cart.status == "active" && cart.line_item_count > 0 && delivery_ready;
+                    let shipping = if delivery_ready {
+                        format!("{} {}", cart.shipping_total, cart.currency_code)
+                    } else {
+                        "—".to_string()
+                    };
+                    let has_discount = cart.adjustment_total.bytes().any(|byte| matches!(byte, b'1'..=b'9'));
+                    let payable = if delivery_ready {
+                        format!("{} {}", cart.total_amount, cart.currency_code)
+                    } else {
+                        "—".to_string()
+                    };
                     view! {
                     <article class="rounded-3xl border border-border bg-background p-8">
                         <div class="space-y-3">
@@ -299,11 +313,6 @@ fn CheckoutWorkspace(
                                 })
                             }
                         }
-                        <CartCheckoutHandoffCard
-                            cart_id=cart_id
-                            status=cart_status
-                            labels=core::build_cart_checkout_handoff_labels(locale.as_deref())
-                        />
                         <FulfillmentShippingHandoffNotice
                             message=t(locale.as_deref(), "commerce.delivery.moduleOwnership", "Shipping options and fulfillment details stay in fulfillment-owned UI; commerce only triggers cross-module checkout orchestration.")
                         />
@@ -316,22 +325,49 @@ fn CheckoutWorkspace(
                                 Callback::new(move |request| on_select_shipping_option.run((cart.clone(), request)))
                             }
                         />
+                        <dl class="mt-6 space-y-2 rounded-xl border border-border bg-card p-4 text-sm tabular-nums">
+                            <div class="flex justify-between gap-3">
+                                <dt>{t(locale.as_deref(), "commerce-checkout-ownerSubtotal", "Subtotal")}</dt>
+                                <dd>{format!("{} {}", cart.subtotal_amount, cart.currency_code)}</dd>
+                            </div>
+                            {has_discount.then(|| view! {
+                                <div class="flex justify-between gap-3">
+                                    <dt>{t(locale.as_deref(), "commerce-checkout-ownerDiscount", "Discount")}</dt>
+                                    <dd>{format!("−{} {}", cart.adjustment_total, cart.currency_code)}</dd>
+                                </div>
+                            })}
+                            <div class="flex justify-between gap-3">
+                                <dt>{t(locale.as_deref(), "commerce-checkout-ownerShipping", "Shipping")}</dt>
+                                <dd>{shipping}</dd>
+                            </div>
+                            <div class="flex justify-between gap-3 border-t border-border pt-2 font-semibold">
+                                <dt>{t(locale.as_deref(), "commerce-checkout-ownerTotal", "Total")}</dt>
+                                <dd>{payable}</dd>
+                            </div>
+                        </dl>
+                        {(!delivery_ready).then(|| view! {
+                            <p role="status" class="mt-3 text-sm text-muted-foreground">
+                                {t(locale.as_deref(), "commerce-checkout-ownerDeliveryRequired", "Choose a confirmed shipping method for each delivery group.")}
+                            </p>
+                        })}
                         <div class="mt-6 grid gap-3 md:grid-cols-2">
                             <a class="inline-flex items-center justify-center rounded-full border border-border px-4 py-2 text-sm font-medium text-card-foreground transition hover:bg-muted" href=cart_href>
                                 {t(locale.as_deref(), "commerce.checkout.openCart", "Open cart workspace")}
                             </a>
-                            <PaymentCollectionActionButton
-                                cart_id=cart.id.clone()
-                                busy
-                                labels=core::build_payment_collection_action_labels(locale.as_deref())
-                                on_create_payment_collection
-                            />
-                            <OrderCheckoutCompleteButton
-                                cart_id=cart.id.clone()
-                                busy
-                                labels=core::build_order_checkout_action_labels(locale.as_deref())
-                                on_complete_checkout
-                            />
+                            {checkout_ready.then(|| view! {
+                                <PaymentCollectionActionButton
+                                    cart_id=cart.id.clone()
+                                    busy
+                                    labels=core::build_payment_collection_action_labels(locale.as_deref())
+                                    on_create_payment_collection
+                                />
+                                <OrderCheckoutCompleteButton
+                                    cart_id=cart.id.clone()
+                                    busy
+                                    labels=core::build_order_checkout_action_labels(locale.as_deref())
+                                    on_complete_checkout
+                                />
+                            })}
                         </div>
                         <div class="mt-6">
                             <PaymentCollectionCard

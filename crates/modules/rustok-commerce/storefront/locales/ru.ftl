@@ -85,3 +85,9 @@ commerce-surface-region-title = Regions
 commerce-surface-subtitle = Discovery и cart editing теперь живут в split-модулях. `Commerce` остаётся только там, где flow всё ещё пересекает границы cart, region, pricing, order и fulfillment.
 commerce-surface-title = Module-owned storefront surfaces
 commerce-title = Commerce orchestration hub
+
+commerce-checkout-ownerSubtotal = Товары
+commerce-checkout-ownerDiscount = Скидка
+commerce-checkout-ownerShipping = Доставка
+commerce-checkout-ownerTotal = Итого
+commerce-checkout-ownerDeliveryRequired = Выберите подтверждённый способ доставки для каждой группы.

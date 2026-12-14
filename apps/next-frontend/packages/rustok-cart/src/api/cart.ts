@@ -317,7 +317,7 @@ const UPDATE_STOREFRONT_CART_SHIPPING_MUTATION = `
 export async function updateStorefrontCartShipping(
   graphql: CartGraphqlExecutor,
   cartId: string,
-  shippingOptionId: string,
+  shippingOptionId: string | undefined,
   shippingSelections?: StorefrontShippingSelectionInput[],
   tenantSlug?: string | null,
   token?: string | null,
@@ -330,7 +330,7 @@ export async function updateStorefrontCartShipping(
       {
         cartId: string;
         input: {
-          selectedShippingOptionId: string;
+          selectedShippingOptionId?: string;
           shippingSelections?: StorefrontShippingSelectionInput[];
         };
       }
@@ -339,7 +339,7 @@ export async function updateStorefrontCartShipping(
       variables: {
         cartId,
         input: {
-          selectedShippingOptionId: shippingOptionId,
+          ...(shippingOptionId ? { selectedShippingOptionId: shippingOptionId } : {}),
           ...(shippingSelections && shippingSelections.length > 0
             ? { shippingSelections }
             : {}),

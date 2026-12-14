@@ -8,7 +8,7 @@ pub struct UiRouteContext {
     pub query: BTreeMap<String, String>,
 }
 
-/// Tenant-effective module slugs provided by the admin host for page composition.
+/// Tenant-effective module slugs provided by the current UI host for page composition.
 /// Owner endpoints still authorize each operation.
 #[derive(Clone, Debug)]
 pub struct UiEnabledModules(pub HashSet<String>);

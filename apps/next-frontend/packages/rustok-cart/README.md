@@ -12,6 +12,9 @@ Frontend module package for the Storefront Shopping Cart in RusToK Next.js.
   last unit is an explicit Remove action rather than a decrement.
 - **`CartTrigger`**: Floating or inline control with a confirmed, pending or unknown count; it is disabled when the capability is off.
 - **`CheckoutView`**: Does not present or start checkout while Cart is disabled, restoring, updating or unconfirmed. It does not fence or cancel a checkout already transmitted; see its remaining limitations below.
+  Each Fulfillment delivery group uses its own owner-confirmed selection.
+  Totals are the Cart snapshot, not a client estimate; completion stays
+  unavailable while shipping selection or the delivery country is unresolved.
 
 ## GraphQL Contract
 
@@ -56,10 +59,9 @@ The real host supplies these values from its shared auth and enabled-module cont
   Inspection is only a snapshot and cannot prove that a lost request has finished; an explicit local
   reset does not undo or cancel it. A failed create without a confirmed reference cannot be
   inspected. The owner reference is preserved on failed reads.
-- `CheckoutView` still synthesizes fallback shipping choices and uses floating-point presentation
-  arithmetic. Checkout generates a new idempotency key per call (including retry) and lacks a
+- Checkout generates a new idempotency key per call (including retry) and lacks a
   durable recovery/scope-fencing protocol for uncertain completion. Unlike other Cart operations,
-  `completeStorefrontCheckout` does not accept the provider's bearer token; signed-in completion
+  `CheckoutView` does not pass the provider's bearer token to the completion transport; signed-in completion
   needs an explicit owner/host authorization contract and live verification. These are pre-existing
   checkout gaps, not resolved by the Cart observation guard; do not treat the current UI as
   production-ready.

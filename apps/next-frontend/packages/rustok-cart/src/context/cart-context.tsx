@@ -30,7 +30,7 @@ import {
   updateStorefrontCartLineItemQuantity,
   updateStorefrontCartShipping,
 } from "../api/cart";
-import type { Cart, CartPricingExpectation } from "../api/types";
+import type { Cart, CartPricingExpectation, StorefrontShippingSelectionInput } from "../api/types";
 import {
   UNSCOPED_CART_STORAGE_KEY,
   cartMatchesPricingExpectation,
@@ -71,7 +71,10 @@ export interface CartContextValue {
   updateQuantity: (lineItemId: string, quantity: number) => Promise<boolean>;
   removeItem: (lineItemId: string) => Promise<boolean>;
   refreshCart: () => Promise<void>;
-  selectShippingOption: (shippingOptionId: string) => Promise<boolean>;
+  selectShippingOption: (
+    shippingOptionId: string | undefined,
+    shippingSelections?: StorefrontShippingSelectionInput[],
+  ) => Promise<boolean>;
   clearCart: () => void;
 }
 
@@ -628,13 +631,16 @@ export function CartProvider({
     [mutate, scope],
   );
   const selectShippingOption = useCallback(
-    (shippingOptionId: string) =>
+    (
+      shippingOptionId: string | undefined,
+      shippingSelections?: StorefrontShippingSelectionInput[],
+    ) =>
       mutate((active) =>
         updateStorefrontCartShipping(
           storefrontGraphql,
           active.id,
           shippingOptionId,
-          undefined,
+          shippingSelections,
           scope.tenant,
           scope.token,
         ),
