@@ -909,7 +909,35 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     }
 
     fn visit_expr_method_call(&mut self, item: &'ast ExprMethodCall) {
+        if is_test_item(&item.attrs) {
+            return;
+        }
         let method = item.method.to_string();
+        if method == "bytes" && item.args.is_empty() && item.turbofish.is_none()
+            && direct_file_open(&item.receiver)
+        {
+            self.add(
+                item.span().start().line,
+                RUST_UNBUFFERED_FILE_BYTES,
+                "Byte Iterator Directly Over File",
+                Severity::Medium,
+                "A standard File is immediately consumed by bytes without visible buffering. Individual byte reads can cause excessive system calls.",
+                "Use BufReader or a chunked read loop while preserving streaming and error semantics. Keep byte-level reading when its cost is justified.",
+            );
+        }
+        if matches!(method.as_str(), "bytes" | "text" | "json")
+            && item.args.is_empty()
+            && direct_reqwest_response(&item.receiver)
+        {
+            self.add(
+                item.span().start().line,
+                RUST_HTTP_FULL_BODY_BUFFER,
+                "HTTP Response Materialized Without Visible Size Limit",
+                Severity::Medium,
+                "A directly awaited reqwest::get response is immediately consumed by bytes, text or json. No response-body size limit is visible in this expression.",
+                "For potentially large or untrusted bodies, enforce a byte budget while streaming, or use a separately proven response limit. Preserve normal bounded-response handling where appropriate.",
+            );
+        }
         self.check_boolean_arguments(&item.args);
         if item.attrs.is_empty() && item.args.len() == 1 && item.turbofish.is_none()
             && let Some((primitive, policy)) = overflowing_literal_policy(item)
@@ -1141,11 +1169,80 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     }
 
     fn visit_expr_call(&mut self, item: &'ast ExprCall) {
+        if is_test_item(&item.attrs) {
+            return;
+        }
         if matches!(strip_parens(&item.func), Expr::Path(_)) {
             self.check_boolean_arguments(&item.args);
         }
         if let Expr::Path(function) = item.func.as_ref() {
             let path = &function.path;
+            if function.qself.is_none() {
+                if self.loop_depth > 0 {
+                    if item.args.len() == 1
+                        && path_matches(path, &["regex::Regex::new", "regex::bytes::Regex::new"])
+                        && item.args.first().is_some_and(string_literal)
+                    {
+                        self.add(
+                            item.span().start().line,
+                            RUST_REGEX_COMPILE_IN_LOOP,
+                            "Constant Regex Compiled in Loop",
+                            Severity::Medium,
+                            "A qualified regex constructor receives a string literal in a repeatedly evaluated region. Compiling the same pattern can repeatedly consume CPU and allocate.",
+                            "Compile once outside the loop or use a suitably owned lazy regex when the pattern and error-handling contract are invariant.",
+                        );
+                    }
+                    if item.args.is_empty()
+                        && path_matches(path, &["reqwest::Client::builder", "reqwest::blocking::Client::builder"])
+                    {
+                        self.add(
+                            item.span().start().line,
+                            CLIENT_PER_REQUEST,
+                            "HTTP Client Builder Created in Loop",
+                            Severity::Medium,
+                            "A qualified reqwest Client::builder call is repeatedly evaluated. If each builder constructs a client, connection pools and related resources may be repeatedly recreated.",
+                            "Reuse a client configured at an appropriate lifecycle boundary when configuration is invariant. Keep distinct clients where isolation or configuration requires them.",
+                        );
+                    }
+                    if item.args.len() == 1
+                        && path_matches(path, &["std::io::Write::flush", "tokio::io::AsyncWriteExt::flush"])
+                    {
+                        self.add(
+                            item.span().start().line,
+                            RUST_FLUSH_IN_LOOP,
+                            "Explicit Writer Flush in Loop",
+                            Severity::Medium,
+                            "A qualified writer flush is called in a repeated loop region. Flushing per iteration may defeat buffering or introduce extra synchronization or I/O.",
+                            "Review the required visibility, framing and durability contract. Batch flushes only when that contract allows it; flush is not a substitute for durable synchronization.",
+                        );
+                    }
+                    if (item.args.len() == 1 && path_matches(path, &["tokio::time::interval"]))
+                        || (item.args.len() == 2 && path_matches(path, &["tokio::time::interval_at"]))
+                    {
+                        self.add(
+                            item.span().start().line,
+                            RUST_INTERVAL_RECREATED_IN_LOOP,
+                            "Periodic Timer Created in Loop",
+                            Severity::Medium,
+                            "A Tokio interval is constructed in a repeated region. Recreating it resets its timing state instead of advancing an existing periodic timer.",
+                            "For a periodic cadence, own the interval outside the loop and advance it with tick. Use a new timer when reset semantics are intentional.",
+                        );
+                    }
+                }
+                if item.args.len() == 1
+                    && path_matches(path, &["std::io::Read::bytes"])
+                    && item.args.first().is_some_and(direct_file_open)
+                {
+                    self.add(
+                        item.span().start().line,
+                        RUST_UNBUFFERED_FILE_BYTES,
+                        "Byte Iterator Directly Over File",
+                        Severity::Medium,
+                        "A standard Read::bytes iterator directly owns a newly opened File without visible buffering. Individual byte reads can cause excessive system calls.",
+                        "Use BufReader or a chunked read loop while preserving streaming and error semantics. Keep byte-level reading when its cost is justified.",
+                    );
+                }
+            }
             if function.qself.is_none() && item.attrs.is_empty() {
                 if item.args.len() == 1
                     && let Some((input_unit, output_unit)) = item.args.first()
@@ -2181,6 +2278,22 @@ fn unchecked_size_product(expression: &Expr) -> bool {
     matches!(&product.op, BinOp::Mul(_))
         && ((explicit_size_of(&product.left) && local_path_name(&product.right).is_some())
             || (local_path_name(&product.left).is_some() && explicit_size_of(&product.right)))
+}
+
+fn string_literal(expression: &Expr) -> bool {
+    matches!(strip_parens(expression), Expr::Lit(literal)
+        if matches!(&literal.lit, Lit::Str(_)))
+}
+
+fn direct_file_open(expression: &Expr) -> bool {
+    matches!(strip_parens(expression), Expr::Try(tried)
+        if single_argument_call(&tried.expr, &["std::fs::File::open"]))
+}
+
+fn direct_reqwest_response(expression: &Expr) -> bool {
+    matches!(strip_parens(expression), Expr::Try(tried)
+        if matches!(strip_parens(&tried.expr), Expr::Await(awaited)
+            if single_argument_call(&awaited.base, &["reqwest::get"])))
 }
 
 fn scalar_inspection(call: &ExprMethodCall) -> bool {

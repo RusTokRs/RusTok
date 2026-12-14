@@ -2484,3 +2484,63 @@ fn fixture() {
         assert_eq!(actual, expected_lines, "{rule}");
     }
 }
+
+#[test]
+fn ast_rust_engineering_reviews_io_and_timer_boundaries() {
+    let source = r#"
+async fn io() {
+    let pattern = regex::Regex::new("fixed");
+    let mut interval = tokio::time::interval(period);
+    for input in inputs {
+        let compiled = regex::Regex::new("fixed");
+        let byte_pattern = regex::bytes::Regex::new(r"fixed");
+        let dynamic = regex::Regex::new(input);
+        let custom = custom::Regex::new("fixed");
+        let client = reqwest::Client::builder();
+        let blocking_client = reqwest::blocking::Client::builder();
+        std::io::Write::flush(&mut writer)?;
+        tokio::io::AsyncWriteExt::flush(&mut writer).await?;
+        let timer = tokio::time::interval(period);
+        let timer_at = tokio::time::interval_at(start, period);
+        interval.tick().await;
+        let delayed = || { regex::Regex::new("later"); };
+    }
+    for input in { let once = regex::Regex::new("once"); inputs } {}
+    let bytes = std::io::Read::bytes(std::fs::File::open(path)?);
+    let bytes2 = std::fs::File::open(path)?.bytes();
+    let buffered = std::io::Read::bytes(std::io::BufReader::new(std::fs::File::open(path)?));
+    let memory = std::io::Read::bytes(cursor);
+    let custom = custom::File::open(path)?.bytes();
+    let body = reqwest::get(url).await?.bytes().await?;
+    let text = reqwest::get(url).await?.text().await?;
+    let json = reqwest::get(url).await?.json::<Payload>().await?;
+    let stream = reqwest::get(url).await?.bytes_stream();
+    let elsewhere = response.bytes().await?;
+    let custom = custom::get(url).await?.bytes().await?;
+    #[cfg(test)]
+    regex::Regex::new("fixture");
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/io_review.rs"), source);
+    for (rule, expected) in [
+        ("P-RUST-REGEX-COMPILE-IN-LOOP", &["let compiled =", "let byte_pattern ="][..]),
+        ("P-CLIENT-PER-REQUEST", &["let client =", "let blocking_client ="][..]),
+        ("P-RUST-FLUSH-IN-LOOP", &["std::io::Write::flush", "tokio::io::AsyncWriteExt::flush"][..]),
+        ("P-RUST-INTERVAL-RECREATED-IN-LOOP", &["let timer =", "let timer_at ="][..]),
+        ("P-RUST-UNBUFFERED-FILE-BYTES", &["let bytes =", "let bytes2 ="][..]),
+        ("P-RUST-HTTP-FULL-BODY-BUFFER", &["let body =", "let text =", "let json ="][..]),
+    ] {
+        let expected_lines: Vec<_> = source.lines().enumerate()
+            .filter(|(_, line)| expected.iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+            .map(|(index, _)| index + 1)
+            .collect();
+        let mut actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+            .map(|finding| {
+                assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+                assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+                finding.line
+            }).collect();
+        actual.sort_unstable();
+        assert_eq!(actual, expected_lines, "{rule}");
+    }
+}

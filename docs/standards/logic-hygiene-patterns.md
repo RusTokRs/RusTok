@@ -4684,6 +4684,31 @@ Reference: [Rust API Guidelines — destructors](https://rust-lang.github.io/api
 - **Canonical review:** report fallible cleanup through an explicit owner operation and avoid panicking in destructor fallback paths. Verify invariants and failure handling rather than suppressing diagnostics blindly.
 - **Evidence:** [Rust destructor documentation](https://doc.rust-lang.org/std/ops/trait.Drop.html).
 
+### P-RUST-REGEX-COMPILE-IN-LOOP — Reuse invariant compiled patterns
+
+- **Category:** CPU and allocation. **Failure:** compiling an invariant regex on every iteration repeats compilation work.
+- **Canonical review:** compile once at an appropriate lifecycle boundary when the pattern, configuration and failure semantics permit it.
+
+### P-RUST-FLUSH-IN-LOOP — Review repeated writer flush boundaries
+
+- **Category:** I/O batching. **Failure:** flushing on every iteration may defeat buffering and increase I/O or synchronization overhead.
+- **Canonical review:** batch writes when the framing, latency and visibility contract allows it. Flush alone does not guarantee durable storage.
+
+### P-RUST-UNBUFFERED-FILE-BYTES — Buffer byte iteration over files
+
+- **Category:** I/O efficiency. **Failure:** direct Read::bytes over a standard File can perform a separate read for every byte.
+- **Canonical review:** use BufReader or chunked reads when equivalent, preserving streaming and error semantics.
+
+### P-RUST-INTERVAL-RECREATED-IN-LOOP — Preserve periodic timer state
+
+- **Category:** Async timing. **Failure:** recreating an interval each iteration resets its cadence and may defeat periodic waiting.
+- **Canonical review:** reuse an interval for periodic work, or explicitly select reset or one-shot behavior when intended.
+
+### P-RUST-HTTP-FULL-BODY-BUFFER — Bound full HTTP response materialization
+
+- **Category:** Resource bounds. **Failure:** fully consuming an untrusted response with bytes, text or json can accumulate excessive memory.
+- **Canonical review:** enforce a response-byte budget while streaming unless an independent enforceable bound exists. Retain bounded full-body reads when appropriate.
+
 ### P-RUST-IO-ERROR-DISCARDED — Preserve filesystem error classification
 
 - **Category:** Error semantics. **Failure:** converting an I/O Result directly with ok() erases permission, corruption, missing-file and other error distinctions.
@@ -5203,6 +5228,13 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-UNCHECKED-ALLOCATION-SIZE: detects qualified Layout::from_size_align whose size is the direct product of a local path and qualified size_of. Bounds and checked arithmetic elsewhere are not resolved.
 - P-RUST-REVERSED-LITERAL-RANGE: detects direct forward literal ranges with descending endpoints in for loops; excludes reverse adapters, equal endpoints, dynamic bounds and target-dependent typed operands.
 - P-RUST-DURATION-UNIT-MISMATCH: detects qualified std/core Duration constructors and directly nested qualified accessors with different units, optionally with a u64 cast. Explicit arithmetic conversions and unresolved methods are excluded.
+
+- P-RUST-REGEX-COMPILE-IN-LOOP: detects qualified regex::Regex::new and regex::bytes::Regex::new on string literals in repeated loop regions; excludes dynamic patterns and deferred bodies.
+- P-RUST-FLUSH-IN-LOOP: detects qualified std::io::Write::flush and Tokio AsyncWriteExt::flush in repeated loop regions. Receiver types, batching and protocol contracts remain unresolved.
+- P-RUST-UNBUFFERED-FILE-BYTES: detects std::io::Read::bytes(std::fs::File::open(...)?) and the corresponding immediate method call. Buffered and stored readers are excluded.
+- P-RUST-INTERVAL-RECREATED-IN-LOOP: detects qualified Tokio interval and interval_at constructors in repeated loop regions, not existing timer ticks.
+- P-RUST-HTTP-FULL-BODY-BUFFER: detects immediate bytes/text/json calls on direct reqwest::get(...).await? responses. No claim is made about actual body size or external limits; stored responses and streaming are excluded.
+- P-CLIENT-PER-REQUEST additionally recognizes qualified reqwest async/blocking Client::builder() calls inside repeated loop regions as advisory AST findings, without proving a client is built.
 
 General async mutex guard lifetimes, generic abstraction cost, Deref intent,
 Default domain invariants, dynamic dispatch hotness, CPU-bound workload cost,
