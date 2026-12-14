@@ -108,6 +108,7 @@ impl RustPatternVisitor<'_> {
         }
 
         let has_borrowed_input = signature.inputs.iter().any(|argument| {
+            // The concrete type of self belongs to the enclosing impl and is not resolved here.
             let FnArg::Typed(argument) = argument else {
                 return false;
             };

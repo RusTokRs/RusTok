@@ -1694,6 +1694,18 @@ where
 {
     decode(input)
 }
+struct Parser;
+impl Parser {
+    fn parse_from_self<T: serde::de::DeserializeOwned>(&self) -> Result<T, Error> {
+        decode(self)
+    }
+    fn parse_from_typed_input<T: serde::de::DeserializeOwned>(
+        &self,
+        input: &str,
+    ) -> Result<T, Error> {
+        decode(input)
+    }
+}
 "#;
     let findings = rustok_doctor::scan_source(Path::new("src/serde_zero_copy.rs"), source);
     let lines: Vec<_> = findings
@@ -1701,7 +1713,7 @@ where
         .filter(|finding| finding.pattern_id == "P-RUST-ZERO-COPY-OPPORTUNITY")
         .map(|finding| finding.line)
         .collect();
-    assert_eq!(lines, [2, 5, 23, 26]);
+    assert_eq!(lines, [2, 5, 23, 26, 40]);
     assert!(
         findings
             .iter()
