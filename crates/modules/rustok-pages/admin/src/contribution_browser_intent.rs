@@ -1,13 +1,14 @@
 use crate::browser_intent::{self, PagesBrowserIntentError, PagesBrowserIntentResponse};
 use crate::builder::PagesBuilderSaveSnapshot;
 use crate::contributions::{
-    build_pages_admin_contribution_registry, pages_admin_contribution_policy,
+    PAGES_SHOP_CATALOG_BLOCK_ID, build_pages_admin_contribution_registry_with_shop_catalog,
+    pages_admin_contribution_policy,
 };
 use fly_browser::BrowserIntentEnvelope;
 use fly_ui::{CapabilityState, PaletteBlockAccess};
 use rustok_page_builder_admin::{
     BrowserCapabilityAccessError, BrowserCapabilityDenial, BrowserIntentDispatchError,
-    SsrDraftSessionStore, browser_capability_denial, validate_browser_capability_access,
+    SsrDraftSessionStore, browser_capability_denial, browser_palette_block_id, validate_browser_capability_access,
     validate_browser_palette_access,
 };
 
@@ -29,8 +30,18 @@ impl PagesBrowserIntentAccessError {
 }
 
 pub fn pages_palette_block_access() -> PaletteBlockAccess {
-    let assembly = build_pages_admin_contribution_registry(&pages_admin_contribution_policy());
+    palette_block_access(false)
+}
+
+fn palette_block_access(admit_shop_catalog: bool) -> PaletteBlockAccess {
+    let assembly = build_pages_admin_contribution_registry_with_shop_catalog(
+        &pages_admin_contribution_policy(), admit_shop_catalog,
+    );
     PaletteBlockAccess::from_assembly(&assembly)
+}
+
+pub fn pages_intent_uses_shop_catalog(envelope: &BrowserIntentEnvelope) -> bool {
+    matches!(browser_palette_block_id(envelope), Ok(Some(id)) if id == PAGES_SHOP_CATALOG_BLOCK_ID)
 }
 
 pub async fn dispatch_pages_browser_intent(
@@ -46,7 +57,18 @@ pub async fn dispatch_pages_browser_intent_with_capabilities(
     envelope: BrowserIntentEnvelope,
     capabilities: CapabilityState,
 ) -> Result<PagesBrowserIntentResponse, PagesBrowserIntentAccessError> {
-    let envelope = preflight_pages_intent(envelope, capabilities)?;
+    dispatch_pages_browser_intent_with_shop_catalog(snapshot, envelope, capabilities, false).await
+}
+
+/// The host supplies a fresh, verified module-admission decision. It is not
+/// read from the browser envelope or from a previously opened draft.
+pub async fn dispatch_pages_browser_intent_with_shop_catalog(
+    snapshot: PagesBuilderSaveSnapshot,
+    envelope: BrowserIntentEnvelope,
+    capabilities: CapabilityState,
+    admit_shop_catalog: bool,
+) -> Result<PagesBrowserIntentResponse, PagesBrowserIntentAccessError> {
+    let envelope = preflight_pages_intent_with_shop_catalog(envelope, capabilities, admit_shop_catalog)?;
     Ok(browser_intent::dispatch_pages_browser_intent(snapshot, envelope, capabilities).await?)
 }
 
@@ -84,11 +106,19 @@ fn preflight_pages_intent(
     envelope: BrowserIntentEnvelope,
     capabilities: CapabilityState,
 ) -> Result<BrowserIntentEnvelope, PagesBrowserIntentAccessError> {
+    preflight_pages_intent_with_shop_catalog(envelope, capabilities, false)
+}
+
+fn preflight_pages_intent_with_shop_catalog(
+    envelope: BrowserIntentEnvelope,
+    capabilities: CapabilityState,
+    admit_shop_catalog: bool,
+) -> Result<BrowserIntentEnvelope, PagesBrowserIntentAccessError> {
     let envelope = envelope
         .normalized()
         .map_err(BrowserIntentDispatchError::from)
         .map_err(PagesBrowserIntentError::from)?;
-    validate_browser_palette_access(&envelope, &pages_palette_block_access())
+    validate_browser_palette_access(&envelope, &palette_block_access(admit_shop_catalog))
         .map_err(PagesBrowserIntentError::from)?;
     validate_browser_capability_access(&envelope, capabilities)?;
     Ok(envelope)
@@ -134,6 +164,24 @@ mod tests {
             )
             .is_ok()
         );
+    }
+
+    #[test]
+    fn shop_catalog_insert_and_drop_require_admission() {
+        let block_id = PAGES_SHOP_CATALOG_BLOCK_ID;
+        for intent in [
+            envelope("insert_block", json!({ "block_id": block_id })),
+            envelope("begin_palette_drag", json!({ "block_id": block_id })),
+            envelope("drop", json!({
+                "source": { "kind": "block", "block_id": block_id },
+                "target_component_id": "root",
+                "position": "inside",
+            })),
+        ] {
+            assert!(pages_intent_uses_shop_catalog(&intent));
+            assert!(preflight_pages_intent(intent.clone(), CapabilityState::full()).is_err());
+            assert!(preflight_pages_intent_with_shop_catalog(intent, CapabilityState::full(), true).is_ok());
+        }
     }
 
     #[test]

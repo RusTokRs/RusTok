@@ -61,17 +61,24 @@ pub fn validate_browser_palette_access(
     envelope: &BrowserIntentEnvelope,
     access: &PaletteBlockAccess,
 ) -> Result<(), BrowserIntentDispatchError> {
-    let block_id = match envelope.intent.as_str() {
-        "insert_block" | "begin_palette_drag" => {
-            Some(required_payload_string(&envelope.payload, "block_id")?)
-        }
-        "drop" => block_drop_id(&envelope.payload)?,
-        _ => None,
-    };
-    if let Some(block_id) = block_id {
+    if let Some(block_id) = browser_palette_block_id(envelope)? {
         require_palette_access(block_id, access).map_err(BrowserIntentDispatchError::Authoring)?;
     }
     Ok(())
+}
+
+/// Returns the block owned by a palette insert/drag/drop intent, if any.
+/// This is the same decode boundary used by capability admission below.
+pub fn browser_palette_block_id(
+    envelope: &BrowserIntentEnvelope,
+) -> Result<Option<&str>, BrowserIntentDispatchError> {
+    match envelope.intent.trim() {
+        "insert_block" | "begin_palette_drag" => {
+            required_payload_string(&envelope.payload, "block_id").map(Some)
+        }
+        "drop" => block_drop_id(&envelope.payload),
+        _ => Ok(None),
+    }
 }
 
 fn block_drop_id(payload: &Value) -> Result<Option<&str>, BrowserIntentDispatchError> {

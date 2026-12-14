@@ -412,3 +412,6 @@ pages-homepages-page-next = Next
 pages-homepages-page-selected = Selected
 pages-homepages-clear-override = Use channel default
 pages-homepages-clear-default = Use built-in layout
+
+pages-builder-shop-catalog-block = Live catalog (Shop homepage)
+pages-builder-shop-catalog-install-error = Could not load the Shop catalog block. Reload the editor.

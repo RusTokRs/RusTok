@@ -7,6 +7,24 @@
 pub const SHOP_CATALOG_SLOT_ATTRIBUTE: &str = "data-rustok-shop-catalog";
 pub const SHOP_CATALOG_SLOT_VERSION: &str = "v1";
 
+/// Single authored node shared by the Pages starter and its editor palette.
+pub fn shop_catalog_slot_component(id: Option<String>) -> fly::ComponentNode {
+    fly::ComponentNode::Object(Box::new(fly::ComponentObject {
+        id,
+        component_type: Some("container".to_string()),
+        tag_name: Some("div".to_string()),
+        attributes: serde_json::Map::from_iter([(
+            SHOP_CATALOG_SLOT_ATTRIBUTE.to_string(),
+            serde_json::Value::String(SHOP_CATALOG_SLOT_VERSION.to_string()),
+        )]),
+        extensions: serde_json::Map::from_iter([(
+            "name".to_string(),
+            serde_json::Value::String("Live Product catalog".to_string()),
+        )]),
+        ..Default::default()
+    }))
+}
+
 /// Cheap SSR guard, not HTML parsing or admission. The browser renderer must
 /// still match the actual first empty div within its own published artifact.
 pub fn may_contain_shop_catalog_slot(html: &str) -> bool {

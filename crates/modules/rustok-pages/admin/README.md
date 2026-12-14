@@ -279,6 +279,13 @@ mutation; it neither changes the layout's slot order nor republishes pages.
 Use **Return to JSON** to see the last valid document, or Undo in Fly to repair
 an invalid edit before saving.
 
+In the Page Builder Commerce palette, **Live catalog (Shop homepage)** inserts
+the same editable container as the Product Showcase starter. Commerce and
+Product must be effectively enabled for the tenant. The authenticated browser
+intent rechecks the module decision for inserts and drops. The editor shows the
+layout container, not live buyer data. Publish and assign the layout to Shop to
+activate the first slot on either storefront.
+
 The standalone SSR workbench also offers **Edit shared section text**. Open a
 locale and symbol, then choose a plain-text or heading layer. **Preview without
 saving** opens the current form text in a sandboxed tab and leaves the form

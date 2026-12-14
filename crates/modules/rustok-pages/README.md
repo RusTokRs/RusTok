@@ -104,7 +104,9 @@ native path. Changes to the index do not change article, feed, topic or category
 addresses. Mobile targets do not see or apply Web aliases.
 
 The **Product Showcase** starter contains a movable live-catalog container.
-Publish the resulting page and assign it to Shop to display the current
+For an existing draft, insert **Live catalog (Shop homepage)** from the
+Page Builder Commerce palette when Commerce and Product are enabled. Publish
+the resulting page and assign it to Shop to display the current
 Product categories and recent products inside the composition. Reviewed
 publish preserves the inert slot; it does not freeze catalog data. Existing
 drafts and published pages are not rewritten. Only one slot is mounted and

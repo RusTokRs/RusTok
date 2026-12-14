@@ -82,7 +82,8 @@ pub use builder_rollout_settings::{
 pub use contribution_browser_intent::{
     PagesBrowserIntentAccessError, dispatch_pages_browser_intent,
     dispatch_pages_browser_intent_with_capabilities, dispatch_pages_browser_intent_with_store,
-    dispatch_pages_browser_intent_with_store_and_capabilities, pages_palette_block_access,
+    dispatch_pages_browser_intent_with_shop_catalog, dispatch_pages_browser_intent_with_store_and_capabilities,
+    pages_intent_uses_shop_catalog, pages_palette_block_access,
 };
 pub use contributions::{
     FLY_BUILTIN_PROVIDER, FLY_BUILTIN_PROVIDER_VERSION, PAGES_BUILDER_CAPABILITIES,
@@ -93,6 +94,7 @@ pub use contributions::{
     PAGES_OWNER_PROVIDER_VERSION, build_pages_admin_contribution_registry,
     pages_admin_contribution_policy, pages_contribution_manifest,
     pages_landing_blocks_contribution, pages_metadata_contribution, pages_metadata_property_schema,
+    pages_shop_catalog_modules_enabled,
 };
 pub use core::DOCUMENT_LOCALE_QUERY_KEY;
 pub use core::{LAYOUT_DRAFT_PREVIEW_PATH, PAGE_LAYOUT_ASSIGNMENT_PATH};

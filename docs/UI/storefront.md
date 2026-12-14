@@ -83,19 +83,21 @@ catalog admission. They do not synthesize promotions, prices, stock or products.
 An unavailable publication or catalog read is distinct from a successful empty
 response.
 
-Use the **Product Showcase** starter to include the live catalog in a composed
-Shop homepage. The movable catalog container in that draft publishes only an
-inert, versioned slot, not a copy of prices, stock, or product records. After
+Use the **Product Showcase** starter or add **Live catalog (Shop homepage)**
+from the Page Builder Commerce palette to an existing draft. The palette block
+is offered only when Commerce and Product are enabled; the browser-intent
+endpoint verifies module availability again when inserting it. The movable
+container publishes only an inert, versioned slot, not a copy of prices,
+stock, or product records. After
 reviewed publication and assignment to Shop, both storefronts mount the same
 Product-owned categories and card preview at the first supported slot, with
 current channel, Web target and locale admission. Other sections and old
 published pages without the marker are unchanged. The Shop catalog link works
 even if JavaScript is unavailable; inline placement uses the storefront bridge.
 
-This slice makes the slot available in the starter, not as a new general
-palette provider or a runtime editor preview. Multiple independently configured
-catalog sections, category selection within a slot and arbitrary landing
-placements are not enabled by this contract.
+The editor canvas does not fetch the live catalog. Multiple independently
+configured catalog sections, category selection within a slot and mounting on
+non-Shop landings are not enabled by this contract.
 
 ### Built-in section navigation
 

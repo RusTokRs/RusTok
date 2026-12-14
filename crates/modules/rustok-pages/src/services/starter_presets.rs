@@ -306,17 +306,9 @@ fn build_ecommerce_showcase_doc(title: &str) -> fly::FlyResult<ProjectDocument> 
 
     // The Product storefront supplies data only at delivery time. The authored
     // Pages document keeps a movable, inert component with no record snapshot.
-    let catalog = json!({
-        "id": "eco-live-catalog",
-        "type": "container",
-        "tagName": "div",
-        "name": "Live Product catalog",
-        "attributes": {
-            (rustok_page_builder::shop_catalog_slot::SHOP_CATALOG_SLOT_ATTRIBUTE):
-                rustok_page_builder::shop_catalog_slot::SHOP_CATALOG_SLOT_VERSION
-        },
-        "components": []
-    });
+    let catalog = json!(rustok_page_builder::shop_catalog_slot::shop_catalog_slot_component(
+        Some("eco-live-catalog".to_string()),
+    ));
     wrap_page_document(title, vec![hero, catalog, highlights])
 }
 

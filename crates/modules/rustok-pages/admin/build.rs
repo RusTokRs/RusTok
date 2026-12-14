@@ -55,6 +55,15 @@ fn main() {
     let metadata = normalized
         .role("metadata")
         .unwrap_or_else(|| panic!("contribution_manifest must declare role='metadata'"));
+    let shop_catalog = normalized
+        .role("shop_catalog_block")
+        .unwrap_or_else(|| panic!("contribution_manifest must declare role='shop_catalog_block'"));
+    assert!(
+        shop_catalog.surface == "admin"
+            && shop_catalog.provider == normalized.owner_provider
+            && shop_catalog.blocks.len() == 1,
+        "Pages Shop catalog block must be a single Pages-owned admin block"
+    );
     if landing.surface != "admin" || metadata.surface != "admin" {
         panic!(
             "Pages landing_blocks and metadata contribution roles must remain on the admin surface"
@@ -145,6 +154,8 @@ fn main() {
         "PAGES_METADATA_CAPABILITIES",
         &metadata.required_capabilities,
     );
+    push_str_const(&mut generated, "PAGES_SHOP_CATALOG_CONTRIBUTION_ID", &shop_catalog.id);
+    push_str_const(&mut generated, "PAGES_SHOP_CATALOG_BLOCK_ID", &shop_catalog.blocks[0]);
     push_str_slice_const(&mut generated, "PAGES_LANDING_BLOCK_IDS", &landing.blocks);
     generated.push_str(&format!(
         "pub const GENERATED_PAGES_CONTRIBUTION_MANIFEST_JSON: &str = {manifest_json:?};\n"

@@ -408,3 +408,6 @@ pages-homepages-page-next = Далее
 pages-homepages-page-selected = Выбрано
 pages-homepages-clear-override = Использовать настройку канала
 pages-homepages-clear-default = Использовать стандартный макет
+
+pages-builder-shop-catalog-block = Живой каталог (главная магазина)
+pages-builder-shop-catalog-install-error = Не удалось загрузить блок каталога. Перезагрузите редактор.
