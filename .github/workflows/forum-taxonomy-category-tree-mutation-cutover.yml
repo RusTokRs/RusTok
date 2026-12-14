@@ -1,4 +1,4 @@
-﻿name: Forum Taxonomy Category Tree Mutation Cutover Contract
+name: Forum Taxonomy Category Tree Mutation Cutover Contract
 
 on:
   pull_request:
@@ -44,7 +44,7 @@ jobs:
         env:
           TARGET_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: test "$(git rev-parse HEAD)" = "$TARGET_SHA"
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
         with:
           toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
