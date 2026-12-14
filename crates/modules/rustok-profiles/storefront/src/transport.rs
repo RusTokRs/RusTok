@@ -61,14 +61,20 @@ pub async fn load_profiles_storefront_page(
     let token = context.access_token.clone();
     let tenant = context.tenant_slug.clone();
     let current_user_id = context.current_user_id.clone();
-    let native_authenticated = current_user_id.is_some();
+    let native_user_id = current_user_id.clone();
+    let native_tenant_slug = tenant.clone();
     let native_handle = handle.clone();
     let native_locale = locale.clone();
     execute_selected_transport(
         "profiles.storefront.page",
         context.path(),
         move || {
-            native_server_adapter::load_profile(native_handle, native_locale, native_authenticated)
+            native_server_adapter::load_profile(
+                native_handle,
+                native_locale,
+                native_user_id,
+                native_tenant_slug,
+            )
         },
         move || graphql_adapter::load_profile(token, tenant, current_user_id, handle, locale),
     )
@@ -82,10 +88,16 @@ pub async fn set_profiles_storefront_follow(
     let token = context.access_token.clone();
     let tenant = context.tenant_slug.clone();
     let native_command = command.clone();
+    let native_user_id = context.current_user_id.clone();
+    let native_tenant_slug = context.tenant_slug.clone();
     execute_selected_transport(
         "profiles.storefront.follow.set",
         context.path(),
-        move || native_server_adapter::set_follow(native_command),
+        move || native_server_adapter::set_follow(
+            native_command,
+            native_user_id,
+            native_tenant_slug,
+        ),
         move || graphql_adapter::set_follow(token, tenant, command),
     )
     .await
@@ -100,10 +112,15 @@ pub async fn set_profiles_storefront_locale(
     let tenant = context.tenant_slug.clone();
     let native_locale = locale.clone();
     let native_user_id = user_id.clone();
+    let expected_tenant_slug = context.tenant_slug.clone();
     execute_selected_transport(
         "profiles.storefront.locale.set",
         context.path(),
-        move || native_server_adapter::set_locale(native_user_id, native_locale),
+        move || native_server_adapter::set_locale(
+            native_user_id,
+            expected_tenant_slug,
+            native_locale,
+        ),
         move || graphql_adapter::set_locale(token, tenant, user_id, locale),
     )
     .await
@@ -114,10 +131,11 @@ pub async fn load_profile_avatar_choices(
     user_id: String,
 ) -> UiTransportResult<Vec<ProfileAvatarChoice>> {
     let path = context.path();
+    let expected_tenant_slug = context.tenant_slug.clone();
     execute_selected_transport(
         "profiles.storefront.avatar.choices",
         path,
-        move || native_server_adapter::avatar_choices(user_id),
+        move || native_server_adapter::avatar_choices(user_id, expected_tenant_slug),
         move || graphql_adapter::avatar_choices(context.access_token, context.tenant_slug),
     )
     .await
@@ -131,10 +149,15 @@ pub async fn set_profile_avatar(
     let path = context.path();
     let native_user_id = user_id.clone();
     let native_avatar_id = avatar_id.clone();
+    let expected_tenant_slug = context.tenant_slug.clone();
     execute_selected_transport(
         "profiles.storefront.avatar.set",
         path,
-        move || native_server_adapter::set_avatar(native_user_id, native_avatar_id),
+        move || native_server_adapter::set_avatar(
+            native_user_id,
+            expected_tenant_slug,
+            native_avatar_id,
+        ),
         move || {
             graphql_adapter::set_avatar(
                 context.access_token,

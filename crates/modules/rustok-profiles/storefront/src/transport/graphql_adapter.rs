@@ -227,6 +227,7 @@ pub async fn load_profile(
         });
     };
     let is_self = current_user_id.as_deref() == Some(profile.user_id.as_str());
+    let expected_target_user_id = profile.user_id.clone();
     let follow_state = if viewer_authenticated && !is_self {
         execute_graphql::<_, FollowQueryResponse>(
             &graphql_url(),
@@ -242,7 +243,11 @@ pub async fn load_profile(
         )
         .await
         .ok()
-        .map(|response| response.state.into())
+        .map(|response| response.state)
+        .filter(|state| {
+            valid_follow_read_state(state, expected_target_user_id.as_str())
+        })
+        .map(Into::into)
     } else {
         None
     };
@@ -260,6 +265,7 @@ pub async fn set_follow(
     tenant_slug: Option<String>,
     command: SetProfilesStorefrontFollowCommand,
 ) -> Result<ProfilesStorefrontFollowState, GraphqlProfilesStorefrontError> {
+    let expected_target_user_id = command.user_id.clone();
     let query = if command.following {
         FOLLOW_MUTATION
     } else {
@@ -281,6 +287,15 @@ pub async fn set_follow(
     )
     .await
     .map_err(|error| error.to_string())?;
+
+    if !valid_follow_mutation_state(
+        &response.state,
+        expected_target_user_id.as_str(),
+        command.following,
+    )
+    {
+        return Err("follow mutation returned an invalid owner or revision".into());
+    }
 
     Ok(response.state.into())
 }
@@ -335,6 +350,27 @@ impl From<FollowMutationStateWire> for ProfilesStorefrontFollowState {
     }
 }
 
+
+fn valid_follow_read_state(state: &FollowReadStateWire, expected_user_id: &str) -> bool {
+    state.user_id == expected_user_id
+        && state.revision.as_deref().is_none_or(|revision| {
+            revision.parse::<i64>().is_ok_and(|value| value > 0)
+        })
+}
+
+fn valid_follow_mutation_state(
+    state: &FollowMutationStateWire,
+    expected_user_id: &str,
+    expected_following: bool,
+) -> bool {
+    state.user_id == expected_user_id
+        && state.following == expected_following
+        && state
+            .revision
+            .parse::<i64>()
+            .is_ok_and(|revision| revision > 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -349,4 +385,38 @@ mod tests {
         assert!(FOLLOW_MUTATION.contains("expectedRevision: String"));
         assert!(UNFOLLOW_MUTATION.contains("unfollowUser"));
     }
+    #[test]
+    fn follow_receipts_are_bound_to_the_requested_target_and_positive_revision() {
+        let read = FollowReadStateWire {
+            user_id: "target".into(),
+            following: true,
+            revision: Some("4".into()),
+        };
+        assert!(valid_follow_read_state(&read, "target"));
+        assert!(!valid_follow_read_state(&read, "other"));
+        assert!(!valid_follow_read_state(
+            &FollowReadStateWire {
+                revision: Some("0".into()),
+                ..read
+            },
+            "target",
+        ));
+        let mutation = FollowMutationStateWire {
+            user_id: "target".into(),
+            following: true,
+            revision: "5".into(),
+        };
+        assert!(valid_follow_mutation_state(&mutation, "target", true));
+        assert!(!valid_follow_mutation_state(&mutation, "target", false));
+        assert!(!valid_follow_mutation_state(&mutation, "other", true));
+        assert!(!valid_follow_mutation_state(
+            &FollowMutationStateWire {
+                revision: "not-a-revision".into(),
+                ..mutation
+            },
+            "target",
+            true,
+        ));
+    }
+
 }

@@ -36,6 +36,8 @@
 - **Non-Swallowed Errors**: Network or mutation failures must display diagnostic feedback and avoid silent swallowing.
 - **Self-Follow Prohibition**: Self profiles never render or allow follow actions.
 - **Privacy & Isolation**: Unavailable, hidden, blocked, or cross-tenant profiles share an identical unavailable state to prevent user enumeration.
+- **Native Auth Scope Binding**: Authenticated reads and owner mutations carry the expected user ID and tenant slug; server functions recheck both against the current AuthContext and TenantContext. Missing or stale scope is rejected before a write.
+- **Follow Receipt Binding**: Follow reads and writes must return the requested target user ID; returned revisions, when present, must be positive integers.
 - **Optimistic Concurrency**: Follow mutations track optimistic revisions and trigger a read-only refresh on failure rather than retrying blindly.
 
 ### Events / Outbox Side Effects

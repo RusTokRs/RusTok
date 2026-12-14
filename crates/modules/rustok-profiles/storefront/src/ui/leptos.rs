@@ -227,6 +227,7 @@ fn ProfilePanel(
     let viewer_authenticated = page.viewer_authenticated;
     let is_self = page.is_self;
     let controls_available = page.follow_state.is_some();
+    let auth_context = use_context::<AuthContext>();
     let (follow_state, set_follow_state) = signal(page.follow_state.clone());
     let (mutation_busy, set_mutation_busy) = signal(false);
     let (mutation_message, set_mutation_message) = signal(Option::<String>::None);
@@ -236,6 +237,21 @@ fn ProfilePanel(
     let mutation_locale = locale.clone();
     let on_toggle = move |_| {
         if mutation_busy.get_untracked() {
+            return;
+        }
+        let Some(auth) = auth_context.as_ref().filter(|auth| auth.is_authenticated()) else {
+            set_mutation_message.set(Some(mutation_failure_label.clone()));
+            return;
+        };
+        let scope = auth.client_scope_untracked();
+        let expected_actor = auth.user().try_get_untracked().flatten().map(|user| user.id);
+        let expected_tenant = auth.get_tenant();
+        if !scope.is_ready()
+            || expected_actor.as_deref() != mutation_transport.current_user_id.as_deref()
+            || expected_tenant.as_deref() != mutation_transport.tenant_slug.as_deref()
+            || expected_actor.as_deref() == Some(target_user_id.as_str())
+        {
+            set_mutation_message.set(Some(mutation_failure_label.clone()));
             return;
         }
         let current_state = follow_state.get_untracked();
@@ -262,15 +278,25 @@ fn ProfilePanel(
         let recovery_target = target_user_id.clone();
         let failure_label = mutation_failure_label.clone();
         let recovered_label = recovered_label.clone();
+        let request_auth = auth.clone();
         set_mutation_busy.set(true);
         set_mutation_message.set(None);
         spawn_local(async move {
-            match set_profiles_storefront_follow(transport, command).await {
+            if request_auth.client_scope_untracked() != scope {
+                let _ = set_mutation_busy.try_update(|busy| *busy = false);
+                return;
+            }
+            let result = set_profiles_storefront_follow(transport, command).await;
+            if request_auth.client_scope_untracked() != scope {
+                let _ = set_mutation_busy.try_update(|busy| *busy = false);
+                return;
+            }
+            match result {
                 Ok(state) if state.user_id == recovery_target => {
-                    set_follow_state.set(Some(state));
+                    let _ = set_follow_state.try_update(|current| *current = Some(state));
                 }
                 Ok(_) => {
-                    set_mutation_message.set(Some(failure_label));
+                    let _ = set_mutation_message.try_update(|message| *message = Some(failure_label));
                 }
                 Err(_) => {
                     let recovered = load_profiles_storefront_page(
@@ -281,15 +307,19 @@ fn ProfilePanel(
                     .await
                     .ok()
                     .and_then(|page| recovered_follow_state(page, recovery_target.as_str()));
+                    if request_auth.client_scope_untracked() != scope {
+                        let _ = set_mutation_busy.try_update(|busy| *busy = false);
+                        return;
+                    }
                     if let Some(state) = recovered {
-                        set_follow_state.set(Some(state));
-                        set_mutation_message.set(Some(recovered_label));
+                        let _ = set_follow_state.try_update(|current| *current = Some(state));
+                        let _ = set_mutation_message.try_update(|message| *message = Some(recovered_label));
                     } else {
-                        set_mutation_message.set(Some(failure_label));
+                        let _ = set_mutation_message.try_update(|message| *message = Some(failure_label));
                     }
                 }
             }
-            set_mutation_busy.set(false);
+            let _ = set_mutation_busy.try_update(|busy| *busy = false);
         });
     };
 
@@ -885,6 +915,7 @@ fn transport_context(
             context.current_user_id = auth_context
                 .filter(|auth| auth.is_authenticated())
                 .and_then(|auth| auth.user().get().map(|user| user.id));
+            context.tenant_slug = auth_context.and_then(AuthContext::get_tenant);
             context
         }
         ProfilesStorefrontTransportProfile::Graphql => {
