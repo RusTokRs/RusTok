@@ -35,12 +35,7 @@ function categoryId(raw: unknown): string | null {
   }
 }
 
-/** Preserve the owner directory's order. Missing parents, malformed rows and
- * duplicate identities never turn into inferred roots or child links. */
-export function buildShopCategoryCards(
-  catalogHref: string,
-  options: ProductCatalogCategoryOption[],
-): ShopCategoryCard[] {
+function categoryRows(options: ProductCatalogCategoryOption[]) {
   const rows = new Map<string, { label: string; parent: string | null; imageUrl: string | null } | null>();
   for (const option of options) {
     const id = categoryId(option?.value);
@@ -56,19 +51,49 @@ export function buildShopCategoryCards(
     rows.set(id, { label, parent, imageUrl });
   }
 
-  const link = (id: string, label: string): ShopCategoryLink => ({
-    id, label, href: catalogHref + "?" + new URLSearchParams({ category_id: id }),
-  });
+  return rows;
+}
+
+function categoryLink(catalogHref: string, id: string, label: string): ShopCategoryLink {
+  return { id, label, href: catalogHref + "?" + new URLSearchParams({ category_id: id }) };
+}
+
+/** Resolve an exact canonical category from the complete admitted directory. */
+export function findShopCategoryLink(catalogHref: string, options: ProductCatalogCategoryOption[], requestedId: string): ShopCategoryLink | null {
+  const id = categoryId(requestedId);
+  if (!id) return null;
+  const rows = categoryRows(options);
+  const row = rows.get(id);
+  if (!row) return null;
+  const visited = new Set([id]);
+  let parent = row.parent;
+  while (parent !== null) {
+    if (visited.has(parent)) return null;
+    visited.add(parent);
+    const ancestor = rows.get(parent);
+    if (!ancestor) return null;
+    parent = ancestor.parent;
+  }
+  return categoryLink(catalogHref, id, row.label);
+}
+
+/** Preserve the owner directory's order. Missing parents, malformed rows and
+ * duplicate identities never turn into inferred roots or child links. */
+export function buildShopCategoryCards(
+  catalogHref: string,
+  options: ProductCatalogCategoryOption[],
+): ShopCategoryCard[] {
+  const rows = categoryRows(options);
   const roots = new Map<string, ShopCategoryCard>();
   for (const [id, row] of rows) {
     if (!row || row.parent !== null) continue;
-    roots.set(id, { root: link(id, row.label), imageUrl: row.imageUrl, children: [] });
+    roots.set(id, { root: categoryLink(catalogHref, id, row.label), imageUrl: row.imageUrl, children: [] });
     if (roots.size === ROOT_LIMIT) break;
   }
   for (const [id, row] of rows) {
     if (!row?.parent) continue;
     const root = roots.get(row.parent);
-    if (root && root.children.length < CHILD_LIMIT) root.children.push(link(id, row.label));
+    if (root && root.children.length < CHILD_LIMIT) root.children.push(categoryLink(catalogHref, id, row.label));
   }
   return Array.from(roots.values());
 }

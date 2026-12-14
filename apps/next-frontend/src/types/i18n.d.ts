@@ -274,6 +274,8 @@ export type AppMessageKey =
   | 'Catalog.shopEmpty'
   | 'Catalog-shopLanguages'
   | 'Catalog.shopLanguages'
+  | 'Catalog-shopOpenCategory'
+  | 'Catalog.shopOpenCategory'
   | 'Catalog-shopPublicationUnavailable'
   | 'Catalog.shopPublicationUnavailable'
   | 'Catalog-shopRetry'
@@ -1338,6 +1340,8 @@ export interface AppMessageArgs {
   'Catalog.shopEmpty'?: Record<string, never>;
   'Catalog-shopLanguages'?: Record<string, never>;
   'Catalog.shopLanguages'?: Record<string, never>;
+  'Catalog-shopOpenCategory': { 'category': string | number | Date };
+  'Catalog.shopOpenCategory': { 'category': string | number | Date };
   'Catalog-shopPublicationUnavailable'?: Record<string, never>;
   'Catalog.shopPublicationUnavailable'?: Record<string, never>;
   'Catalog-shopRetry'?: Record<string, never>;
@@ -2403,6 +2407,8 @@ export interface AppMessages {
   'Catalog.shopEmpty': Record<string, never>;
   'Catalog-shopLanguages': Record<string, never>;
   'Catalog.shopLanguages': Record<string, never>;
+  'Catalog-shopOpenCategory': { 'category': string | number | Date };
+  'Catalog.shopOpenCategory': { 'category': string | number | Date };
   'Catalog-shopPublicationUnavailable': Record<string, never>;
   'Catalog.shopPublicationUnavailable': Record<string, never>;
   'Catalog-shopRetry': Record<string, never>;

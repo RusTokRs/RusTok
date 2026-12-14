@@ -137,3 +137,4 @@ product-shop-loading = Loading catalog…
 product-shop-new-products = New products
 product-shop-search-submit = Search catalog
 product-shop-view-all-products = View all products
+product-shop-browse-category = Category: { $category }

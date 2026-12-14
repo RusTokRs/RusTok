@@ -513,6 +513,61 @@ pub(crate) fn build_shop_category_cards(
     cards
 }
 
+fn catalog_category_option_id(value: &str) -> Option<uuid::Uuid> {
+    uuid::Uuid::parse_str(value).ok().filter(|id| !id.is_nil())
+}
+
+fn catalog_category_option_name(option: &ProductCatalogCategoryOption) -> &str {
+    let name = option.name.trim();
+    if name.is_empty() { option.label.trim() } else { name }
+}
+
+fn catalog_category_href(catalog_base: &str, id: Option<uuid::Uuid>, currency: Option<&str>) -> String {
+    apply_ui_query_pairs(catalog_base, &[
+        ("category_id", id.map(|id| id.to_string())),
+        ("currency", currency.map(str::to_owned)),
+    ])
+}
+
+fn indexed_catalog_categories(
+    options: &[ProductCatalogCategoryOption],
+) -> std::collections::HashMap<uuid::Uuid, Option<&ProductCatalogCategoryOption>> {
+    let mut indexed = std::collections::HashMap::new();
+    for option in options {
+        if let Some(id) = catalog_category_option_id(&option.value) {
+            indexed.entry(id).and_modify(|existing| *existing = None).or_insert(Some(option));
+        }
+    }
+    indexed
+}
+
+/// Resolve a dedicated arrivals slot only against the admitted structural
+/// directory, then link to the normal category catalog without arrival sorting.
+pub(crate) fn shop_arrivals_category_link(
+    catalog_href: &str,
+    category_id: &str,
+    categories: &[ProductCatalogCategoryOption],
+) -> Option<ShopCategoryLink> {
+    let id = catalog_category_option_id(category_id)?;
+    let indexed = indexed_catalog_categories(categories);
+    let verified = |id| indexed.get(&id).copied().flatten();
+    let category = verified(id)?;
+    let label = catalog_category_option_name(category);
+    let mut current = category;
+    let mut visited = std::collections::HashSet::from([id]);
+    if label.is_empty() { return None; }
+    while let Some(parent_id) = current.parent_id.as_deref() {
+        let parent_id = catalog_category_option_id(parent_id)?;
+        if !visited.insert(parent_id) { return None; }
+        current = verified(parent_id)?;
+        if catalog_category_option_name(current).is_empty() { return None; }
+    }
+    Some(ShopCategoryLink {
+        label: label.to_owned(),
+        href: catalog_category_href(catalog_href, Some(id), None),
+    })
+}
+
 pub(crate) fn build_catalog_category_navigation(
     catalog_base: &str,
     category_id: &str,
@@ -520,32 +575,20 @@ pub(crate) fn build_catalog_category_navigation(
     locale: Option<&str>,
     options: &[ProductCatalogCategoryOption],
 ) -> Option<CatalogCategoryNavigation> {
-    let parse_id = |value: &str| uuid::Uuid::parse_str(value).ok().filter(|id| !id.is_nil());
+    let parse_id = catalog_category_option_id;
     let category_id = parse_id(category_id)?;
-    let mut indexed = std::collections::HashMap::<uuid::Uuid, Option<&ProductCatalogCategoryOption>>::new();
-    for option in options {
-        if let Some(id) = parse_id(&option.value) {
-            indexed.entry(id).and_modify(|existing| *existing = None).or_insert(Some(option));
-        }
-    }
+    let indexed = indexed_catalog_categories(options);
     let verified = |id| indexed.get(&id).copied().flatten();
     let category = verified(category_id)?;
-    let label = |option: &ProductCatalogCategoryOption| {
-        let name = option.name.trim();
-        if name.is_empty() { option.label.trim().to_owned() } else { name.to_owned() }
-    };
-    let title = label(category);
+    let title = catalog_category_option_name(category).to_owned();
     if title.is_empty() {
         return None;
     }
-    let href = |id: Option<uuid::Uuid>| apply_ui_query_pairs(catalog_base, &[
-        ("category_id", id.map(|id| id.to_string())),
-        ("currency", currency.map(str::to_owned)),
-    ]);
+    let href = |id| catalog_category_href(catalog_base, id, currency);
     let link = |id, option: &ProductCatalogCategoryOption| {
-        let name = label(option);
+        let name = catalog_category_option_name(option);
         (!name.is_empty()).then(|| UiBreadcrumb {
-            label: name,
+            label: name.to_owned(),
             href: Some(href(Some(id))),
             is_current: false,
         })
@@ -2174,4 +2217,38 @@ mod tests {
         }
     }
 
+}
+
+#[cfg(test)]
+mod arrival_category_link_tests {
+    use super::*;
+
+    #[test]
+    fn verifies_one_localized_category_and_links_without_arrivals_sort() {
+        let id = "aaaaaaaa-1111-4444-abcd-111111111111";
+        let category = ProductCatalogCategoryOption {
+            value: id.to_owned(),
+            label: "Родитель / Одежда".to_owned(),
+            name: "Одежда".to_owned(),
+            parent_id: None,
+            image_url: None,
+        };
+        for base in ["/ru/modules/products", "/modules/products"] {
+            let link = shop_arrivals_category_link(base, id, std::slice::from_ref(&category)).unwrap();
+            assert_eq!(link.label, "Одежда");
+            assert_eq!(link.href, format!("{base}?category_id={id}"));
+            assert!(shop_arrivals_category_link(base, id, &[]).is_none());
+            assert!(shop_arrivals_category_link(base, "invalid", std::slice::from_ref(&category)).is_none());
+            let parent_id = "bbbbbbbb-1111-4444-abcd-111111111111";
+            let orphan = ProductCatalogCategoryOption { parent_id: Some(parent_id.into()), ..category.clone() };
+            let cycle = ProductCatalogCategoryOption {
+                value: parent_id.into(), parent_id: Some(id.into()), ..category.clone()
+            };
+            assert!(shop_arrivals_category_link(base, id, std::slice::from_ref(&orphan)).is_none());
+            assert!(shop_arrivals_category_link(base, id, &[orphan, cycle]).is_none());
+            let blank = ProductCatalogCategoryOption { label: " ".into(), name: " ".into(), ..category.clone() };
+            assert!(shop_arrivals_category_link(base, id, &[blank]).is_none());
+            assert!(shop_arrivals_category_link(base, id, &[category.clone(), category.clone()]).is_none());
+        }
+    }
 }

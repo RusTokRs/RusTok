@@ -18,7 +18,7 @@ import { Button } from "@/shared/ui/base/button";
 import { fetchShopCategoryOptions, fetchStorefrontProducts } from "../api/products";
 import type { StorefrontProductListResponse } from "../api/types";
 import { newestPublishedCatalogHref, newestPublishedCatalogSort } from "../catalog/pagination";
-import { buildShopCategoryCards, type ShopCategoryCard } from "../catalog/shop-categories";
+import { buildShopCategoryCards, findShopCategoryLink, type ShopCategoryCard, type ShopCategoryLink } from "../catalog/shop-categories";
 import { ProductGrid } from "./product-grid";
 
 const SHOP_LIMIT = 8;
@@ -45,11 +45,17 @@ interface ShopCatalogProps {
   retryHref: string;
 }
 
-const loadShopCategories = cache((locale: string, tenantSlug: string | null) =>
-  fetchShopCategoryOptions(storefrontGraphql, locale, tenantSlug)
-    .then((categories) => buildShopCategoryCards(localizedPath(locale, "/products"), categories))
-    .catch(() => null),
+const loadShopDirectory = cache((locale: string, tenantSlug: string | null) =>
+  fetchShopCategoryOptions(storefrontGraphql, locale, tenantSlug),
 );
+const loadShopCategories = (locale: string, tenantSlug: string | null) =>
+  loadShopDirectory(locale, tenantSlug)
+    .then((categories) => buildShopCategoryCards(localizedPath(locale, "/products"), categories))
+    .catch(() => null);
+const loadArrivalCategory = (locale: string, tenantSlug: string | null, categoryId: string) =>
+  loadShopDirectory(locale, tenantSlug)
+    .then((categories) => findShopCategoryLink(localizedPath(locale, "/products"), categories, categoryId))
+    .catch(() => null);
 const loadShopProducts = cache((locale: string, tenantSlug: string | null, fetchLimit: ShopNewProductCount, categoryId: string | null) =>
   fetchStorefrontProducts(storefrontGraphql, locale, {
     page: 1,
@@ -112,13 +118,14 @@ function CategoryEntrances({ categories, t, retryHref }: {
   );
 }
 
-function NewProducts({ list, locale, retryHref, t, count = SHOP_LIMIT, categoryId = null }: {
+function NewProducts({ list, locale, retryHref, t, count = SHOP_LIMIT, categoryId = null, categoryLink }: {
   list: StorefrontProductListResponse | null;
   locale: string;
   retryHref: string;
   t: ShopText;
   count?: ShopNewProductCount;
   categoryId?: string | null;
+  categoryLink?: ShopCategoryLink | null;
 }) {
   const cards = list
     ? Array.from(new Map(list.items.map((item) => [item.id, item])).values()).slice(0, count)
@@ -127,14 +134,23 @@ function NewProducts({ list, locale, retryHref, t, count = SHOP_LIMIT, categoryI
     <section aria-labelledby="shop-new-products" className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="shop-new-products" className="text-xl font-semibold">{t("recentlyPublished")}</h2>
-        {cards.length > 0 && (
-          <Button asChild variant="outline" size="sm">
-            <Link href={newestPublishedCatalogHref(locale, categoryId)} prefetch={false}>
-              {t("viewAll")}
-              <ChevronRight aria-hidden="true" className="size-4 rtl:rotate-180" />
-            </Link>
-          </Button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {categoryLink && (
+            <Button asChild variant="outline" size="sm" className="h-auto min-h-8 whitespace-normal text-start">
+              <Link href={categoryLink.href} prefetch={false}>
+                {t("shopOpenCategory", { category: categoryLink.label })}
+              </Link>
+            </Button>
+          )}
+          {cards.length > 0 && (
+            <Button asChild variant="outline" size="sm">
+              <Link href={newestPublishedCatalogHref(locale, categoryId)} prefetch={false}>
+                {t("viewAll")}
+                <ChevronRight aria-hidden="true" className="size-4 rtl:rotate-180" />
+              </Link>
+            </Button>
+          )}
+        </div>
       </div>
       {!list ? (
         <div className="space-y-2 rounded-lg border border-border p-4">
@@ -166,8 +182,12 @@ export async function ShopCatalogCategories({ locale, tenantSlug, retryHref }: S
 export async function ShopCatalogNewProducts({
   locale, tenantSlug, retryHref, count = SHOP_LIMIT, categoryId = null,
 }: ShopCatalogProps & { count?: ShopNewProductCount; categoryId?: string | null }) {
-  const [list, t] = await Promise.all([loadShopProducts(locale, tenantSlug, count, categoryId), loadShopText(locale)]);
-  return <NewProducts list={list} locale={locale} retryHref={retryHref} t={t} count={count} categoryId={categoryId} />;
+  const [list, t, categoryLink] = await Promise.all([
+    loadShopProducts(locale, tenantSlug, count, categoryId),
+    loadShopText(locale),
+    categoryId ? loadArrivalCategory(locale, tenantSlug, categoryId) : null,
+  ]);
+  return <NewProducts list={list} locale={locale} retryHref={retryHref} t={t} count={count} categoryId={categoryId} categoryLink={categoryLink} />;
 }
 
 /** The native Shop landing previews real channel-owned catalog data only. */

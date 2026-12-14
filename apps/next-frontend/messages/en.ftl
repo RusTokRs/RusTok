@@ -67,6 +67,7 @@ Catalog-title = Product Catalog
 Catalog-shopTitle = Shop
 Catalog-shopLanguages = Shop languages
 Catalog-shopBrowseCategories = Shop by category
+Catalog-shopOpenCategory = Category: { $category }
 Catalog-shopCategoriesUnavailable = Categories are temporarily unavailable.
 Catalog-shopEmpty = No products have been published for this shop yet.
 Catalog-shopPublicationUnavailable = The published Shop page could not be loaded.

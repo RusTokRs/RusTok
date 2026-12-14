@@ -67,6 +67,7 @@ Catalog-title = Каталог товаров
 Catalog-shopTitle = Магазин
 Catalog-shopLanguages = Языки магазина
 Catalog-shopBrowseCategories = Покупки по категориям
+Catalog-shopOpenCategory = Категория: { $category }
 Catalog-shopCategoriesUnavailable = Категории временно недоступны.
 Catalog-shopEmpty = Для этого магазина пока нет опубликованных товаров.
 Catalog-shopPublicationUnavailable = Не удалось загрузить опубликованную страницу магазина.

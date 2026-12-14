@@ -1367,54 +1367,88 @@ pub fn ShopNewProducts(
         move || request_key.clone(),
         |(locale, limit, category_id)| transport::fetch_shop_catalog(locale, limit, category_id),
     );
+    // The optional directory lookup uses the same scoped Product owner as the
+    // Shop category cards. It never runs for an unfiltered or legacy block.
+    let category_directory = category_id.as_ref().map(|_| {
+        let category_locale = locale.clone();
+        Resource::new_blocking(move || category_locale.clone(), transport::fetch_shop_categories)
+    });
     let category_id = StoredValue::new(category_id);
     let locale = StoredValue::new(locale);
     let catalog_href = StoredValue::new(catalog_href);
+    let title = locale.with_value(|locale| t(Some(locale), "product-shop-new-products", "New products"));
     let loading = move || locale.with_value(|locale| t(Some(locale), "product-shop-loading", "Loading catalog…"));
     view! {
-        <Suspense fallback=move || view! { <p role="status" class="text-sm text-muted-foreground">{loading()}</p> }>
-            {move || Suspend::new(async move {
-                let locale = locale.get_value();
-                match products.await {
-                    Ok(mut catalog) => {
-                        catalog.items.truncate(limit as usize);
-                        let view_model = catalog_href.with_value(|href| build_catalog_rail_view_model(
-                            href, &catalog.items, catalog.total, Some(&locale),
-                            build_product_catalog_rail_labels(Some(&locale)),
-                        ));
-                        let title = t(Some(&locale), "product-shop-new-products", "New products");
-                        let browse_catalog = (!view_model.items.is_empty()).then(|| {
+        <section class="space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <h2 class="text-lg font-semibold text-foreground">{title}</h2>
+                <div class="flex flex-wrap items-center gap-2">
+                    {category_directory.map(|directory| view! {
+                        <Suspense fallback=|| ()>
+                            {move || Suspend::new(async move {
+                                let options = directory.await.ok()?;
+                                let id = category_id.get_value()?;
+                                let link = catalog_href.with_value(|href| {
+                                    crate::core::shop_arrivals_category_link(href, &id, &options)
+                                })?;
+                                let locale = locale.get_value();
+                                let label = crate::i18n::format(
+                                    Some(&locale),
+                                    "product-shop-browse-category",
+                                    Some(&rustok_ui_i18n::fluent_args!("category" => link.label.clone())),
+                                    &format!("Category: {}", link.label),
+                                );
+                                Some(view! {
+                                    <a href=link.href class=button_classes(ButtonVariant::Outline, Size::Sm,
+                                        Some("h-auto whitespace-normal text-start"))>
+                                        {label}
+                                    </a>
+                                })
+                            })}
+                        </Suspense>
+                    })}
+                    <Suspense fallback=|| ()>
+                        {move || Suspend::new(async move {
+                            let catalog = products.await.ok()?;
+                            if catalog.items.is_empty() { return None; }
                             let href = catalog_href.with_value(|href| {
                                 crate::catalog_controls::newest_published_catalog_href(href, category_id.get_value())
                             });
-                            let label = t(Some(&locale), "product-shop-view-all-products", "View all products");
-                            view! {
+                            let label = locale.with_value(|locale| {
+                                t(Some(locale), "product-shop-view-all-products", "View all products")
+                            });
+                            Some(view! {
                                 <a href=href class=button_classes(ButtonVariant::Outline, Size::Sm, None)>
                                     {label}
                                     <Icon name=IconName::ChevronRight class="rtl:rotate-180" />
                                 </a>
+                            })
+                        })}
+                    </Suspense>
+                </div>
+            </div>
+            <Suspense fallback=move || view! { <p role="status" class="text-sm text-muted-foreground">{loading()}</p> }>
+                {move || Suspend::new(async move {
+                    let locale = locale.get_value();
+                    match products.await {
+                        Ok(mut catalog) => {
+                            catalog.items.truncate(limit as usize);
+                            let view_model = catalog_href.with_value(|href| build_catalog_rail_view_model(
+                                href, &catalog.items, catalog.total, Some(&locale),
+                                build_product_catalog_rail_labels(Some(&locale)),
+                            ));
+                            if view_model.show_empty_state {
+                                view! { <p class="text-sm text-muted-foreground">{view_model.empty_message}</p> }.into_any()
+                            } else {
+                                view! { <CatalogCardGrid items=view_model.items locale=Some(locale)
+                                    price_missing_label=view_model.price_missing_label preview=true /> }.into_any()
                             }
-                        });
-                        let content = if view_model.show_empty_state {
-                            view! { <p class="text-sm text-muted-foreground">{view_model.empty_message}</p> }.into_any()
-                        } else {
-                            view! { <CatalogCardGrid items=view_model.items locale=Some(locale)
-                                price_missing_label=view_model.price_missing_label preview=true /> }.into_any()
-                        };
-                        view! {
-                            <section class="space-y-3">
-                                <div class="flex flex-wrap items-center justify-between gap-2">
-                                    <h2 class="text-lg font-semibold text-foreground">{title}</h2>
-                                    {browse_catalog}
-                                </div>
-                                {content}
-                            </section>
-                        }.into_any()
+                        }
+                        Err(error) => view! { <ShopPreviewError locale categories=false error /> }.into_any(),
                     }
-                    Err(error) => view! { <ShopPreviewError locale categories=false error /> }.into_any(),
-                }
-            })}
-        </Suspense>
+                })}
+            </Suspense>
+        </section>
     }
 }
 

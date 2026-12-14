@@ -67,6 +67,7 @@ Catalog-title = Catalogue de produits
 Catalog-shopTitle = Boutique
 Catalog-shopLanguages = Langues de la boutique
 Catalog-shopBrowseCategories = Acheter par catégorie
+Catalog-shopOpenCategory = Catégorie : { $category }
 Catalog-shopCategoriesUnavailable = Les catégories sont temporairement indisponibles.
 Catalog-shopEmpty = Aucun produit n’est encore publié pour cette boutique.
 Catalog-shopPublicationUnavailable = Impossible de charger la page publiée de la boutique.

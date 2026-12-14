@@ -227,10 +227,14 @@ Leptos Admin when the selected deployment, permissions and modules admit it.
 The server-side Taxonomy thumbnail command accepts an exact category and a
 presentation revision; the Media picker never saves merely by selecting a file. The preview does not fetch a selected
 detail, quotes, or facets. A published dedicated New arrivals slot can show up
-to 4, 8, or 12 cards. Variants staged for the same landing share one bounded
-catalog request; the native and legacy combined previews still show up to eight.
-A nonempty New arrivals preview links to the full, unfiltered catalog using
-the same publication order as its bounded read. `ShopCatalogSearch` is a native
+to 4, 8, or 12 cards. The first eligible slot determines the bounded catalog
+read, with an optional structural category and its descendants. The newest
+catalog link keeps that scope and the publication order. The separate link
+labeled with the category name opens the same category in the ordinary catalog
+without forcing the newest sort. It is available even when the category has no
+new arrivals, but not when the category cannot be confirmed in the current
+public directory. The native and legacy combined previews still show up to
+eight unfiltered arrivals. `ShopCatalogSearch` is a native
 GET form targeting the admitted localized Product route. It submits only the
 `search` field and uses the existing catalog filtering, with no custom search
 endpoint or extra read on the Shop page. Catalog and category retrieval

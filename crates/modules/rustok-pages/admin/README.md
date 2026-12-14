@@ -144,7 +144,9 @@ Product owner, with Product Read and the document locale. A missing saved
 category is shown explicitly. Applying or clearing the filter edits only the
 Fly draft; save and publish before it reaches either storefront. Both
 storefronts use the selected category and its descendants, and the catalog link
-keeps that filter. Clearing returns to all categories. The combined block still
+keeps that filter. The linked category name separately opens the category in
+the regular catalog without imposing the newest sort. Clearing returns to all
+categories. The combined block still
 uses eight unfiltered arrivals.
 
 ## Shared symbol review list
