@@ -226,8 +226,9 @@ descriptions and specification rows are not rendered. The SKU gallery
 selection uses only the same deliverable photos shown by the gallery. In the
 full-screen photo dialog, the shared zoom control switches between fit and 2×.
 The enlarged image scrolls inside the dialog; navigating to a different photo
-or reopening starts in fit mode. The native original-image link remains
-available.
+or reopening starts in fit mode. In fit mode, one horizontal touch swipe
+switches photos. At 2×, touch scrolls the image instead. The native
+original-image link remains available.
 
 
 The default Commerce Shop home uses the Product-owned `ShopCatalogPreview`:

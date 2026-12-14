@@ -20,8 +20,10 @@ function enhance(root) {
     let selected = 0;
     let opener = null;
     let zoomed = false;
+    let swipe = null;
 
     function setZoom(value) {
+        swipe = null;
         zoomed = value;
         viewport.dataset.zoomed = String(value);
         zoomButton.setAttribute("aria-pressed", String(value));
@@ -63,6 +65,45 @@ function enhance(root) {
         return true;
     }
 
+    function navigateHorizontally(direction) {
+        const rtl = getComputedStyle(dialog).direction === "rtl";
+        select(selected + (rtl ? -direction : direction));
+    }
+
+    if (frames.length > 1) {
+        // Touch-only, scoped to the photo. Native vertical scrolling and pinch
+        // remain available; zoomed photos keep their ordinary two-axis pan.
+        viewport.addEventListener("pointerdown", (event) => {
+            if (event.pointerType !== "touch" || !dialog.open || zoomed) return;
+            if (!event.isPrimary || event.button !== 0 || swipe) {
+                swipe = null;
+                return;
+            }
+            swipe = { id: event.pointerId, x: event.clientX, y: event.clientY };
+        });
+        viewport.addEventListener("pointerup", (event) => {
+            if (event.pointerId !== swipe?.id) return;
+            const start = swipe;
+            swipe = null;
+            if (!dialog.open || zoomed || event.pointerType !== "touch" || !event.isPrimary) return;
+            const dx = event.clientX - start.x;
+            const dy = event.clientY - start.y;
+            if (Math.abs(dx) >= 48 && Math.abs(dx) > 1.5 * Math.abs(dy)) {
+                navigateHorizontally(dx < 0 ? 1 : -1);
+            }
+        });
+        // A second finger anywhere in this modal cancels the stage gesture,
+        // including when the second finger lands on the header or controls.
+        dialog.addEventListener("pointerdown", (event) => {
+            if (event.pointerType === "touch" && swipe && swipe.id !== event.pointerId) swipe = null;
+        });
+        const cancelSwipe = (event) => {
+            if (event.pointerId === swipe?.id) swipe = null;
+        };
+        viewport.addEventListener("pointercancel", cancelSwipe);
+        viewport.addEventListener("lostpointercapture", cancelSwipe);
+    }
+
     const controls = {
         open(link) {
             const index = frames.indexOf(link.closest("[data-product-gallery-frame]"));
@@ -94,9 +135,7 @@ function enhance(root) {
         if (frames.length < 2 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
             || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
         event.preventDefault();
-        const rtl = getComputedStyle(dialog).direction === "rtl";
-        const forward = (event.key === "ArrowRight") !== rtl;
-        select(selected + (forward ? 1 : -1));
+        navigateHorizontally(event.key === "ArrowRight" ? 1 : -1);
     });
     function syncSelectedPhoto(event) {
         // Manual gallery selection and the existing SKU owner both use the

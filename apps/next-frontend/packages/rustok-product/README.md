@@ -69,8 +69,9 @@ Next.js storefront client package for the `rustok-product` module (`crates/modul
   controls navigate the same gallery. A shared button opens a native, viewport-sized
   modal with independent image navigation, Escape dismissal, and an original-resolution
   link. The photo switches between fit and 2×; the enlarged image scrolls within the
-  modal, and photo navigation returns to fit. The original link remains the fallback
-  when a modal cannot open.
+  modal, and photo navigation returns to fit. In fit mode, a single-finger horizontal
+  swipe on the photo moves to the adjacent image; swipes never change the image
+  while zoomed. The original link remains the fallback when a modal cannot open.
 - The buyer displays short option axes as keyboard-native text swatches, with the shared native
   select retained for longer lists. A choice shows a 32px attachment thumbnail beside its text
   only when all compatible SKU tuples share that exact deliverable Product attachment. Disabled,

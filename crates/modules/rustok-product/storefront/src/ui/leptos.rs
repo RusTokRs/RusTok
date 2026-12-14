@@ -1000,6 +1000,7 @@ fn ProductGalleryDialog(id: String, locale: Option<String>, multiple: bool) -> i
     let original = t(locale, "product.selected.galleryOriginal", "Open original in new tab");
     let zoom = t(locale, "product-selected-galleryZoom", "2× zoom");
     let pan = t(locale, "product-selected-galleryPan", "Zoomed photo. Use the arrow keys to pan.");
+    let swipe_class = if multiple { "data-[zoomed=false]:[touch-action:pan-y_pinch-zoom]" } else { "" };
     view! {
         <dialog
             id=id
@@ -1026,7 +1027,7 @@ fn ProductGalleryDialog(id: String, locale: Option<String>, multiple: bool) -> i
                         data-lightbox-viewport="true"
                         attr:data-zoomed="false"
                         tabindex="-1"
-                        class="group relative h-full w-full overflow-hidden overscroll-none data-[zoomed=true]:overflow-auto focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
+                        class=format!("group relative h-full w-full overflow-hidden overscroll-none data-[zoomed=true]:overflow-auto focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring {swipe_class}")
                     >
                         <img data-lightbox-image="true" data-lightbox-pan-label=pan alt=""
                             class="block h-full w-full max-w-none object-contain group-data-[zoomed=true]:h-[200%] group-data-[zoomed=true]:w-[200%]" />

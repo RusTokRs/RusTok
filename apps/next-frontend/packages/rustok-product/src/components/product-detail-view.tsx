@@ -60,7 +60,9 @@ function ProductGallery({
   const [lightboxImageId, setLightboxImageId] = useState<string | null>(null);
   const [zoomedPhoto, setZoomedPhoto] = useState<{ id: string; url: string } | null>(null);
   const photoViewport = useRef<HTMLDivElement>(null);
+  const swipeStart = useRef<{ pointerId: number; x: number; y: number } | null>(null);
   const setPhotoViewport = useCallback((viewport: HTMLDivElement | null) => {
+    swipeStart.current = null;
     photoViewport.current = viewport;
     if (viewport?.dataset.zoomed === "true") {
       viewport.scrollLeft = (viewport.scrollWidth - viewport.clientWidth) / 2;
@@ -102,10 +104,16 @@ function ProductGallery({
   const lightboxImage = lightboxImageId === null ? null : images[lightboxIndex];
   const isZoomed = Boolean(lightboxImage && zoomedPhoto?.id === lightboxImage.id &&
     zoomedPhoto?.url === lightboxImage.url);
+  const canSwipe = !isZoomed && images.length > 1;
   const moveLightbox = (offset: number) => {
+    swipeStart.current = null;
     const target = (lightboxIndex + offset + images.length) % images.length;
     setZoomedPhoto(null);
     setLightboxImageId(images[target].id);
+  };
+  const moveLightboxHorizontally = (direction: number, dialog: HTMLDialogElement) => {
+    const rtl = window.getComputedStyle(dialog).direction === "rtl";
+    moveLightbox(rtl ? -direction : direction);
   };
   const imageAlt = (image: StorefrontProductImage, index: number) =>
     image.altText?.trim() || (index === 0 ? title : t("galleryImage", { number: index + 1 }));
@@ -206,8 +214,15 @@ function ProductGallery({
         data-product-photo-dialog=""
         aria-labelledby={group + "-lightbox-title"}
         className="fixed inset-0 m-0 h-dvh max-h-none w-dvw max-w-none overflow-hidden overscroll-none border-0 bg-background p-0 text-foreground backdrop:bg-black/80"
+        onPointerDownCapture={(event) => {
+          const start = swipeStart.current;
+          if (event.pointerType === "touch" && start && event.pointerId !== start.pointerId) {
+            swipeStart.current = null;
+          }
+        }}
         onClose={(event) => {
           if (event.currentTarget.open) return;
+          swipeStart.current = null;
           setZoomedPhoto(null);
           setLightboxImageId(null);
           triggerRef.current?.focus({ preventScroll: true });
@@ -217,8 +232,7 @@ function ProductGallery({
               images.length < 2 || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
           if (isZoomed && event.target instanceof Node && photoViewport.current?.contains(event.target)) return;
           event.preventDefault();
-          const direction = window.getComputedStyle(event.currentTarget).direction === "rtl" ? -1 : 1;
-          moveLightbox((event.key === "ArrowRight" ? 1 : -1) * direction);
+          moveLightboxHorizontally(event.key === "ArrowRight" ? 1 : -1, event.currentTarget);
         }}
       >
         <div className="flex h-full min-h-0 flex-col overscroll-contain">
@@ -244,13 +258,35 @@ function ProductGallery({
                 id={group + "-photo-viewport"}
                 ref={setPhotoViewport}
                 data-zoomed={isZoomed}
+                onPointerDown={canSwipe ? (event) => {
+                  if (event.pointerType !== "touch" || !event.isPrimary || event.button !== 0) return;
+                  swipeStart.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+                } : undefined}
+                onPointerUp={canSwipe ? (event) => {
+                  const start = swipeStart.current;
+                  if (!start || event.pointerType !== "touch" || !event.isPrimary ||
+                      event.pointerId !== start.pointerId) return;
+                  swipeStart.current = null;
+                  const dx = event.clientX - start.x;
+                  const dy = event.clientY - start.y;
+                  if (Math.abs(dx) < 48 || Math.abs(dx) <= 1.5 * Math.abs(dy)) return;
+                  const dialog = dialogRef.current;
+                  if (!dialog?.open) return;
+                  moveLightboxHorizontally(dx < 0 ? 1 : -1, dialog);
+                } : undefined}
+                onPointerCancel={canSwipe ? (event) => {
+                  if (swipeStart.current?.pointerId === event.pointerId) swipeStart.current = null;
+                } : undefined}
+                onLostPointerCapture={canSwipe ? (event) => {
+                  if (swipeStart.current?.pointerId === event.pointerId) swipeStart.current = null;
+                } : undefined}
                 dir="ltr"
                 tabIndex={isZoomed ? 0 : undefined}
                 role={isZoomed ? "region" : undefined}
                 aria-label={isZoomed ? t("galleryZoomViewport") : undefined}
                 className={`min-h-0 flex-1 overscroll-contain ${isZoomed
                   ? "overflow-auto focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
-                  : "overflow-hidden"}`}
+                  : canSwipe ? "overflow-hidden [touch-action:pan-y_pinch-zoom]" : "overflow-hidden"}`}
               >
                 <div className={isZoomed ? "h-[200%] w-[200%] p-6 sm:p-10" : "h-full w-full p-3 sm:p-5"}>
                   {/* eslint-disable-next-line @next/next/no-img-element */}
