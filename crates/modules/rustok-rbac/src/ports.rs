@@ -1,44 +1,13 @@
 use async_trait::async_trait;
 use rustok_api::{PortActorKind, PortCallPolicy, PortContext, PortError, PortErrorKind};
-use serde::{Deserialize, Serialize};
+pub use rustok_rbac_ports::{
+    RbacPermissionCheckMode, RbacPermissionCheckRequest, RbacPermissionCheckResponse,
+    RbacPermissionDecisionPort,
+};
 use std::fmt::Display;
 use uuid::Uuid;
 
 use crate::PermissionResolver;
-
-/// Transport-neutral request for checking effective permission claims.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RbacPermissionCheckRequest {
-    pub permissions: Vec<String>,
-    pub mode: RbacPermissionCheckMode,
-}
-
-/// Evaluation strategy for a permission check request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RbacPermissionCheckMode {
-    Any,
-    All,
-}
-
-/// Transport-neutral response for permission check consumers.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RbacPermissionCheckResponse {
-    pub allowed: bool,
-    pub matched_permissions: Vec<String>,
-    pub missing_permissions: Vec<String>,
-    pub reason: Option<String>,
-}
-
-/// Transport-neutral owner boundary for RBAC permission decisions.
-#[async_trait]
-pub trait RbacPermissionDecisionPort: Send + Sync {
-    async fn check_permissions(
-        &self,
-        context: PortContext,
-        request: RbacPermissionCheckRequest,
-    ) -> Result<RbacPermissionCheckResponse, PortError>;
-}
 
 /// Owner-managed permission-decision provider backed by the authoritative
 /// tenant relation resolver. Consumers never receive RBAC entities or stores.

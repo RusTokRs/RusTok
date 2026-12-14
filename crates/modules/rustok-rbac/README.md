@@ -56,6 +56,8 @@ watermark, not a complete raw-DML change feed.
 - Exposes a module-owned Leptos admin overview through `rustok-rbac-admin`.
 - Other runtime modules do not need a direct dependency on `rustok-rbac`; they publish typed
   permissions via `rustok-core`, and server transport layers enforce them through this module.
+- Consumers of the decision port can import it from [`rustok-rbac-ports`](ports/README.md)
+  without linking the owner engine. V1 only checks built-in platform permission keys.
 - Manual role-based authorization in `apps/server` is not part of the live contract.
 
 ## Entry points
