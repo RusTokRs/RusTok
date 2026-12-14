@@ -1,0 +1,72 @@
+/*
+ * Copyright (c) 2026 RusTokRs.
+ *
+ * This file is part of RusTok.
+ * Licensed under the Business Source License 1.1 with RusTok Additional Use Grant.
+ * See the LICENSE file in the project root for full license terms.
+ *
+ * You may not remove or alter this copyright notice or license header.
+ */
+
+import { parsePricingUuid } from "@rustok/pricing-frontend/core";
+import type { ProductCatalogCategoryOption } from "../api/types";
+
+const ROOT_LIMIT = 8;
+const CHILD_LIMIT = 3;
+
+export interface ShopCategoryLink {
+  id: string;
+  label: string;
+  href: string;
+}
+
+export interface ShopCategoryCard {
+  root: ShopCategoryLink;
+  children: ShopCategoryLink[];
+}
+
+function categoryId(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  try {
+    return parsePricingUuid(raw);
+  } catch {
+    return null;
+  }
+}
+
+/** Preserve the owner directory's order. Missing parents, malformed rows and
+ * duplicate identities never turn into inferred roots or child links. */
+export function buildShopCategoryCards(
+  catalogHref: string,
+  options: ProductCatalogCategoryOption[],
+): ShopCategoryCard[] {
+  const rows = new Map<string, { label: string; parent: string | null } | null>();
+  for (const option of options) {
+    const id = categoryId(option?.value);
+    if (!id) continue;
+    const parent = categoryId(option.parentId);
+    const name = typeof option.name === "string" ? option.name.trim() : "";
+    const label = name || (typeof option.label === "string" ? option.label.trim() : "");
+    if (rows.has(id) || !label || (option.parentId !== null && (!parent || parent === id))) {
+      rows.set(id, null);
+      continue;
+    }
+    rows.set(id, { label, parent });
+  }
+
+  const link = (id: string, label: string): ShopCategoryLink => ({
+    id, label, href: catalogHref + "?" + new URLSearchParams({ category_id: id }),
+  });
+  const roots = new Map<string, ShopCategoryCard>();
+  for (const [id, row] of rows) {
+    if (!row || row.parent !== null) continue;
+    roots.set(id, { root: link(id, row.label), children: [] });
+    if (roots.size === ROOT_LIMIT) break;
+  }
+  for (const [id, row] of rows) {
+    if (!row?.parent) continue;
+    const root = roots.get(row.parent);
+    if (root && root.children.length < CHILD_LIMIT) root.children.push(link(id, row.label));
+  }
+  return Array.from(roots.values());
+}

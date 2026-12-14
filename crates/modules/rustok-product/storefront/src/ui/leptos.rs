@@ -18,7 +18,7 @@ use leptos::prelude::*;
 use leptos_ui_routing::read_route_query_value;
 use rustok_ui::{ButtonVariant, Size, button_classes};
 use rustok_ui_core::{UiBreadcrumb, UiRouteContext, apply_ui_query_pairs};
-use rustok_ui_leptos::{Card, CardContent};
+use rustok_ui_leptos::{Card, CardContent, Icon, IconName};
 
 /// Optional document-host decoration, called only for a verified category
 /// after the Product listing succeeds. It never owns Product data or controls.
@@ -1282,28 +1282,45 @@ pub fn ShopCatalogCategories(locale: String, catalog_href: String) -> impl IntoV
                 let locale = locale.get_value();
                 match categories.await {
                     Ok(options) => {
-                        let roots = catalog_href.with_value(|href| {
-                            crate::core::shop_category_entrances(href, &options)
+                        let cards = catalog_href.with_value(|href| {
+                            crate::core::build_shop_category_cards(href, &options)
                         });
-                        if roots.is_empty() {
+                        if cards.is_empty() {
                             return ().into_any();
                         }
                         let title = t(Some(&locale), "product-shop-categories", "Shop by category");
                         view! {
-                            <section class="space-y-2">
-                                <h2 class="text-lg font-semibold text-foreground">{title.clone()}</h2>
-                                <nav aria-label=title>
-                                    <ul class="flex flex-wrap gap-2">
-                                        {roots.into_iter().map(|(label, href)| view! {
-                                            <li>
-                                                <a href=href class=button_classes(
-                                                    ButtonVariant::Outline, Size::Sm, Some("h-auto whitespace-normal text-start")
-                                                )>{label}</a>
-                                            </li>
-                                        }).collect_view()}
-                                    </ul>
-                                </nav>
-                            </section>
+                            <nav aria-label=title.clone() class="space-y-3">
+                                <h2 class="text-lg font-semibold text-foreground">{title}</h2>
+                                <ul class="grid grid-cols-1 list-none gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                                    {cards.into_iter().map(|card| view! {
+                                        <li class="min-w-0">
+                                            <Card class="h-full gap-0! rounded-lg p-3! shadow-none transition-colors hover:border-primary/50 focus-within:border-primary">
+                                                <h3>
+                                                    <a href=card.root.href class="flex min-h-11 items-center gap-3 rounded-md p-2 text-start text-sm font-semibold hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring">
+                                                        <span class="inline-flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                                                            <Icon name=IconName::Package size=20 />
+                                                        </span>
+                                                        <span class="min-w-0 flex-1 break-words">{card.root.label}</span>
+                                                        <Icon name=IconName::ChevronRight class="text-muted-foreground rtl:rotate-180" />
+                                                    </a>
+                                                </h3>
+                                                {(!card.children.is_empty()).then(|| view! {
+                                                    <ul class="mt-1 list-none border-t border-border pt-1">
+                                                        {card.children.into_iter().map(|child| view! {
+                                                            <li>
+                                                                <a href=child.href class="block min-h-9 break-words rounded-sm px-2 py-2 text-sm text-muted-foreground hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring">
+                                                                    {child.label}
+                                                                </a>
+                                                            </li>
+                                                        }).collect_view()}
+                                                    </ul>
+                                                })}
+                                            </Card>
+                                        </li>
+                                    }).collect_view()}
+                                </ul>
+                            </nav>
                         }.into_any()
                     }
                     Err(error) => view! { <ShopPreviewError locale categories=true error /> }.into_any(),

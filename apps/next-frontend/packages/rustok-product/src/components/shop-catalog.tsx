@@ -10,38 +10,18 @@
 
 import { cache } from "react";
 import { forLocale } from "@rustok/next-fluent/server";
-import { parsePricingUuid } from "@rustok/pricing-frontend/core";
+import { ChevronRight, Package } from "lucide-react";
 import Link from "@/shared/locale/shopper-navigation";
 import { storefrontGraphql } from "@/shared/lib/graphql.server";
 import { localizedPath } from "@/shared/seo/site";
 import { Button } from "@/shared/ui/base/button";
 import { fetchCatalogSearchOptions, fetchStorefrontProducts } from "../api/products";
-import type { ProductCatalogCategoryOption, StorefrontProductListResponse } from "../api/types";
+import type { StorefrontProductListResponse } from "../api/types";
+import { buildShopCategoryCards, type ShopCategoryCard } from "../catalog/shop-categories";
 import { ProductGrid } from "./product-grid";
 
 const SHOP_LIMIT = 8;
 type ShopNewProductCount = 4 | 8 | 12;
-
-function rootCategoryEntrances(options: ProductCatalogCategoryOption[]) {
-  const seen = new Map<string, string | null>();
-  for (const option of options) {
-    if (!option || typeof option.value !== "string") continue;
-    let id: string;
-    try {
-      id = parsePricingUuid(option.value);
-    } catch {
-      continue;
-    }
-    const name = typeof option.name === "string" ? option.name.trim() : "";
-    const label = name || (typeof option.label === "string" ? option.label.trim() : "");
-    // Only structural roots from Product's admitted category options, not
-    // guessed hierarchy or promoted descendants in the UI.
-    seen.set(id, !seen.has(id) && option.parentId === null && label ? label : null);
-  }
-  return Array.from(seen, ([id, label]) => ({ id, label }))
-    .filter(({ label }) => label !== null)
-    .slice(0, SHOP_LIMIT);
-}
 
 function ShopRetry({ href, label }: { href: string; label: string }) {
   // A document navigation reloads the owner data even without JavaScript.
@@ -66,7 +46,7 @@ interface ShopCatalogProps {
 
 const loadShopCategories = cache((locale: string, tenantSlug: string | null) =>
   fetchCatalogSearchOptions(storefrontGraphql, locale, tenantSlug)
-    .then((options) => rootCategoryEntrances(options.categoryOptions))
+    .then((options) => buildShopCategoryCards(localizedPath(locale, "/products"), options.categoryOptions))
     .catch(() => null),
 );
 const loadShopProducts = cache((locale: string, tenantSlug: string | null, fetchLimit: ShopNewProductCount) =>
@@ -80,9 +60,8 @@ const loadShopProducts = cache((locale: string, tenantSlug: string | null, fetch
 const loadShopText = cache((locale: string) => forLocale(locale, "Catalog"));
 type ShopText = Awaited<ReturnType<typeof loadShopText>>;
 
-function CategoryEntrances({ categories, locale, t, retryHref }: {
-  categories: ReturnType<typeof rootCategoryEntrances> | null;
-  locale: string;
+function CategoryEntrances({ categories, t, retryHref }: {
+  categories: ShopCategoryCard[] | null;
   t: ShopText;
   retryHref?: string;
 }) {
@@ -93,16 +72,34 @@ function CategoryEntrances({ categories, locale, t, retryHref }: {
     </div>
   );
   if (!categories.length) return null;
-  const catalogHref = localizedPath(locale, "/products");
   return (
-    <nav aria-labelledby="shop-category-entrances" className="space-y-3">
-      <h2 id="shop-category-entrances" className="text-xl font-semibold">{t("shopBrowseCategories")}</h2>
-      <ul className="grid list-none gap-2 sm:grid-cols-2 lg:grid-cols-4">
-        {categories.map(({ id, label }) => (
-          <li key={id} className="min-w-0">
-            <Button asChild variant="outline" className="h-auto min-h-11 w-full justify-start whitespace-normal break-words text-start">
-              <Link href={catalogHref + "?" + new URLSearchParams({ category_id: id })}>{label}</Link>
-            </Button>
+    <nav aria-label={t("shopBrowseCategories")} className="space-y-3">
+      <h2 className="text-lg font-semibold text-foreground">{t("shopBrowseCategories")}</h2>
+      <ul className="grid grid-cols-1 list-none gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {categories.map(({ root, children }) => (
+          <li key={root.id} className="min-w-0">
+            <article className="h-full rounded-lg border border-border bg-card p-3 text-card-foreground transition-colors hover:border-primary/50 focus-within:border-primary">
+              <h3>
+                <Link href={root.href} prefetch={false} className="flex min-h-11 items-center gap-3 rounded-md p-2 text-start text-sm font-semibold hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring">
+                  <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                    <Package size={20} aria-hidden="true" />
+                  </span>
+                  <span className="min-w-0 flex-1 break-words">{root.label}</span>
+                  <ChevronRight size={16} className="shrink-0 text-muted-foreground rtl:rotate-180" aria-hidden="true" />
+                </Link>
+              </h3>
+              {children.length > 0 && (
+                <ul className="mt-1 list-none border-t border-border pt-1">
+                  {children.map((child) => (
+                    <li key={child.id}>
+                      <Link href={child.href} prefetch={false} className="block min-h-9 break-words rounded-sm px-2 py-2 text-sm text-muted-foreground hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring">
+                        {child.label}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </article>
           </li>
         ))}
       </ul>
@@ -147,7 +144,7 @@ function NewProducts({ list, locale, retryHref, t, count = SHOP_LIMIT }: {
 
 export async function ShopCatalogCategories({ locale, tenantSlug, retryHref }: ShopCatalogProps) {
   const [categories, t] = await Promise.all([loadShopCategories(locale, tenantSlug), loadShopText(locale)]);
-  return <CategoryEntrances categories={categories} locale={locale} t={t} retryHref={retryHref} />;
+  return <CategoryEntrances categories={categories} t={t} retryHref={retryHref} />;
 }
 
 export async function ShopCatalogNewProducts({
@@ -166,7 +163,7 @@ export async function ShopCatalog({ locale, tenantSlug, retryHref }: ShopCatalog
   ]);
   return (
     <div className="space-y-8 border-t border-border pt-6">
-      <CategoryEntrances categories={categories} locale={locale} t={t} retryHref={list ? retryHref : undefined} />
+      <CategoryEntrances categories={categories} t={t} retryHref={list ? retryHref : undefined} />
       <NewProducts list={list} locale={locale} retryHref={retryHref} t={t} />
     </div>
   );

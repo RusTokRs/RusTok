@@ -73,9 +73,11 @@ The Shop entry remains separate from the site home and the full Product catalog.
 A published Page Builder assignment for the current channel, Web target and
 language takes precedence over built-in merchandising. Without an assignment,
 the Shop landing uses Product's public catalog to show up to eight top-level
-category shortcuts and eight recently published products. Category shortcuts
-open the existing category-filtered catalog, whose results include descendant
-categories; product links keep their existing detail routes. The catalog action
+category cards and eight recently published products. Each category card links
+to its root and up to three immediate subcategories from the same admitted
+directory, without an extra catalog read. These links open the existing
+category-filtered catalog, whose results include descendants; product links
+keep their existing detail routes. The catalog action
 and language switching remain available independently of the landing content.
 
 Both storefronts reuse the Product-owned card presentation and request-scoped

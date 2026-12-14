@@ -212,10 +212,12 @@ selection uses only the same deliverable photos shown by the gallery.
 
 
 The default Commerce Shop home uses the Product-owned `ShopCatalogPreview`:
-up to eight structural roots from the admitted catalog directory and up to
-eight published list cards, using the same grid presentation as the catalog.
-Category entrances open the normal catalog with `category_id`, so category
-descendants follow the same Product rules. The preview does not fetch a selected
+up to eight category cards from the admitted directory and up to eight
+published products, reusing the catalog's product grid. Category cards show
+the root and at most three direct subcategory links in directory order, using
+the same data for the built-in and Page Builder Shop landings. Every link
+opens the normal catalog with `category_id`, so descendants follow the same
+Product rules. The category card icon is decorative, not category media. The preview does not fetch a selected
 detail, quotes, or facets. A published dedicated New arrivals slot can show up
 to 4, 8, or 12 cards. Variants staged for the same landing share one bounded
 catalog request; the native and legacy combined previews still show up to eight.
