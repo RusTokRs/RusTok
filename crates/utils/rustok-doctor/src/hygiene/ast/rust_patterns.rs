@@ -118,6 +118,17 @@ impl RustPatternVisitor<'_> {
         );
     }
 
+    fn report_intermediate_collect(&mut self, line: usize) {
+        self.add(
+            line,
+            RUST_INTERMEDIATE_COLLECT,
+            "Temporary Vec Collected Before Immediate Consumption",
+            Severity::Medium,
+            "An explicit collect::<Vec<_>>() is immediately consumed or inspected without a named collection. Materialization can allocate and retain elements that an iterator consumer could process directly.",
+            "Consider using the original iterator or a direct iterator consumer. Preserve evaluation order, eager execution, destructor timing, and ownership semantics; retain the Vec when those properties are intentional.",
+        );
+    }
+
     fn report_blocking_task_cancellation(&mut self, line: usize) {
         self.add(
             line,
@@ -580,6 +591,20 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
 
     fn visit_block(&mut self, block: &'ast syn::Block) {
         for pair in block.stmts.windows(2) {
+            if let (Some(first), Some(second)) = (sort_statement(&pair[0]), sort_statement(&pair[1]))
+                && first.method == second.method
+                && local_path_name(&first.receiver).is_some()
+                && local_path_name(&first.receiver) == local_path_name(&second.receiver)
+            {
+                self.add(
+                    second.span().start().line,
+                    RUST_REPEATED_SORT,
+                    "Consecutive Sorts of Same Receiver",
+                    Severity::Medium,
+                    "Two adjacent statements invoke the same argument-free sort on the same local receiver, with no intervening operation visible.",
+                    "Review whether the second sort is needed. Receiver types, comparison side effects and unstable ordering of equal elements are not resolved.",
+                );
+            }
             if let Some((line, count)) = known_vec_growth(pair) {
                 self.add(
                     line,
@@ -590,6 +615,16 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                     "Consider Vec::with_capacity or collecting the range directly when this preserves allocation timing and resource limits. Do not reserve untrusted or excessive sizes.",
                 );
             }
+        }
+        if let Some(line) = sort_for_extremum(block) {
+            self.add(
+                line,
+                RUST_SORT_FOR_EXTREMUM,
+                "Local Vec Sorted Only for Endpoint Consumption",
+                Severity::Medium,
+                "A newly bound local Vec is sorted and immediately consumed through into_iter().next() or next_back() as the block result.",
+                "Consider min or max on the original iterator when equivalent. Preserve equal-key selection, comparison side effects, eager ordering and drop timing.",
+            );
         }
         for (index, statement) in block.stmts.iter().enumerate() {
             let syn::Stmt::Local(local) = statement else { continue };
@@ -819,6 +854,27 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     fn visit_expr_method_call(&mut self, item: &'ast ExprMethodCall) {
         let method = item.method.to_string();
         self.check_boolean_arguments(&item.args);
+        if method == "filter" && item.args.len() == 1 && item.turbofish.is_none()
+            && let Expr::MethodCall(clone) = strip_parens(&item.receiver)
+            && clone.method == "cloned" && clone.args.is_empty() && clone.turbofish.is_none()
+            && direct_iter(&clone.receiver)
+        {
+            self.add(
+                clone.span().start().line,
+                RUST_CLONE_BEFORE_FILTER,
+                "Iterator Clones Before Filtering",
+                Severity::Medium,
+                "An explicit iter().cloned() chain clones each examined element before applying a filter, including rejected elements.",
+                "Consider filtering borrowed elements before cloning survivors. Check the predicate's reference type, Clone side effects and drop timing.",
+            );
+        }
+        if matches!(method.as_str(), "chain" | "zip") && item.args.len() == 1
+            && item.turbofish.is_none()
+            && let Some(Expr::MethodCall(collected)) = item.args.first().map(strip_parens)
+            && is_explicit_vec_collect(collected)
+        {
+            self.report_intermediate_collect(collected.span().start().line);
+        }
         if method == "abort" && item.args.is_empty() && item.turbofish.is_none()
             && is_blocking_spawn(&item.receiver)
         {
@@ -925,18 +981,11 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
             if item.args.is_empty() && item.turbofish.is_none() && is_read_only_borrow_method(&method) {
                 self.check_borrowed_conversion(inner);
             }
-            if item.args.is_empty()
+            if item.args.is_empty() && item.turbofish.is_none()
                 && matches!(method.as_str(), "into_iter" | "len" | "is_empty")
                 && is_explicit_vec_collect(inner)
             {
-                self.add(
-                    inner.span().start().line,
-                    RUST_INTERMEDIATE_COLLECT,
-                    "Temporary Vec Collected Before Immediate Consumption",
-                    Severity::Medium,
-                    "An explicit collect::<Vec<_>>() is immediately consumed or inspected without a named collection. Materialization can allocate and retain elements that an iterator consumer could process directly.",
-                    "Consider using the original iterator or a direct iterator consumer. Preserve evaluation order, eager execution, destructor timing, and ownership semantics; retain the Vec when those properties are intentional.",
-                );
+                self.report_intermediate_collect(inner.span().start().line);
             }
         }
 
@@ -1022,6 +1071,18 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         }
         if let Expr::Path(function) = item.func.as_ref() {
             let path = &function.path;
+            if function.qself.is_none() && item.args.len() == 1
+                && item.args.first().is_some_and(|arg| json_round_trip(path, arg))
+            {
+                self.add(
+                    item.span().start().line,
+                    RUST_JSON_ROUND_TRIP,
+                    "Immediate JSON Serialization Round Trip",
+                    Severity::Medium,
+                    "A qualified serde_json serializer result is immediately deserialized in the matching representation. This materializes a JSON intermediate and may allocate or lose representation details.",
+                    "Review whether an explicit typed conversion can preserve the same validation and semantics. Keep JSON round trips when serialization behavior, schema adaptation or protocol validation is intentional.",
+                );
+            }
             if function.qself.is_none() && item.args.len() == 2
                 && path_matches(path, &["tokio::time::timeout", "tokio::time::timeout_at"])
                 && item.args.iter().nth(1).is_some_and(is_blocking_spawn)
@@ -1206,7 +1267,35 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         visit::visit_expr_call(self, item);
     }
 
+    fn visit_expr_assign(&mut self, item: &'ast syn::ExprAssign) {
+        if self.loop_depth > 0 && format_rebuilds_prefix(&item.left, &item.right) {
+            self.add(
+                item.span().start().line,
+                RUST_STRING_REBUILD_IN_LOOP,
+                "Formatted String Rebuilt in Loop",
+                Severity::Medium,
+                "A repeated assignment uses format!(\"{}{}\", previous_value, suffix) to rebuild the same destination. For String accumulation, this can repeatedly copy the existing prefix.",
+                "Consider appending to an existing String with write!, push_str or push when equivalent. Preserve formatting behavior, evaluation order and aliasing requirements.",
+            );
+        }
+        visit::visit_expr_assign(self, item);
+    }
+
     fn visit_expr_binary(&mut self, item: &'ast syn::ExprBinary) {
+        if matches!(&item.op, BinOp::Eq(_) | BinOp::Ne(_) | BinOp::Gt(_))
+            && iterator_count(&item.left) && is_zero(&item.right)
+            || matches!(&item.op, BinOp::Eq(_) | BinOp::Ne(_) | BinOp::Lt(_))
+                && is_zero(&item.left) && iterator_count(&item.right)
+        {
+            self.add(
+                item.span().start().line,
+                RUST_COUNT_FOR_EXISTENCE,
+                "Iterator Count Used Only for Existence",
+                Severity::Medium,
+                "An explicit iterator count is compared with zero only to determine whether any element exists. Counting can traverse the entire iterator.",
+                "Consider a short-circuiting next().is_some()/is_none() or any() when equivalent. Preserve required iterator exhaustion, predicate side effects and error handling.",
+            );
+        }
         if matches!(&item.op, BinOp::AddAssign(_)) && is_borrowed_format_macro(&item.right) {
             self.add(
                 item.span().start().line,
@@ -1591,6 +1680,115 @@ fn retry_without_visible_bound(loop_: &ExprLoop) -> Option<usize> {
         }
     }
     (success && failure).then(|| loop_.span().start().line)
+}
+
+fn local_path_name(expression: &Expr) -> Option<&syn::Ident> {
+    let Expr::Path(path) = strip_parens(expression) else {
+        return None;
+    };
+    if path.qself.is_some() {
+        return None;
+    }
+    path.path.get_ident()
+}
+
+fn sort_statement(statement: &syn::Stmt) -> Option<&ExprMethodCall> {
+    let syn::Stmt::Expr(Expr::MethodCall(call), Some(_)) = statement else {
+        return None;
+    };
+    (call.attrs.is_empty() && call.args.is_empty() && call.turbofish.is_none()
+        && matches!(call.method.to_string().as_str(), "sort" | "sort_unstable"))
+        .then_some(call)
+}
+
+fn sort_for_extremum(block: &syn::Block) -> Option<usize> {
+    let [.., syn::Stmt::Local(local), sort, syn::Stmt::Expr(Expr::MethodCall(endpoint), None)] =
+        block.stmts.as_slice()
+    else {
+        return None;
+    };
+    if !local.attrs.is_empty() || local.init.is_none() || !endpoint.attrs.is_empty() {
+        return None;
+    }
+    let syn::Pat::Type(typed) = &local.pat else {
+        return None;
+    };
+    if known_type(&typed.ty) != Some("Vec") {
+        return None;
+    }
+    let syn::Pat::Ident(binding) = typed.pat.as_ref() else {
+        return None;
+    };
+    if binding.mutability.is_none() || binding.by_ref.is_some() || binding.subpat.is_some() {
+        return None;
+    }
+    let sort = sort_statement(sort)?;
+    if local_path_name(&sort.receiver) != Some(&binding.ident)
+        || !endpoint.args.is_empty() || endpoint.turbofish.is_some()
+        || !matches!(endpoint.method.to_string().as_str(), "next" | "next_back")
+    {
+        return None;
+    }
+    let Expr::MethodCall(iter) = strip_parens(&endpoint.receiver) else {
+        return None;
+    };
+    (iter.method == "into_iter" && iter.args.is_empty() && iter.turbofish.is_none()
+        && local_path_name(&iter.receiver) == Some(&binding.ident))
+        .then(|| sort.span().start().line)
+}
+
+fn direct_iter(expression: &Expr) -> bool {
+    matches!(strip_parens(expression), Expr::MethodCall(call)
+        if call.method == "iter" && call.args.is_empty() && call.turbofish.is_none())
+}
+
+fn iterator_count(expression: &Expr) -> bool {
+    let Expr::MethodCall(count) = strip_parens(expression) else {
+        return false;
+    };
+    if count.method != "count" || !count.args.is_empty() || count.turbofish.is_some() {
+        return false;
+    }
+    direct_iter(&count.receiver)
+        || matches!(strip_parens(&count.receiver), Expr::MethodCall(filter)
+            if filter.method == "filter" && filter.args.len() == 1
+                && filter.turbofish.is_none() && direct_iter(&filter.receiver))
+}
+
+fn json_round_trip(path: &Path, argument: &Expr) -> bool {
+    if path_matches(path, &["serde_json::from_value"]) {
+        return matches!(strip_parens(argument), Expr::Try(tried)
+            if single_argument_call(&tried.expr, &["serde_json::to_value"]));
+    }
+    let serializer = if path_matches(path, &["serde_json::from_str"]) {
+        "serde_json::to_string"
+    } else if path_matches(path, &["serde_json::from_slice"]) {
+        "serde_json::to_vec"
+    } else {
+        return false;
+    };
+    matches!(strip_parens(argument), Expr::Reference(reference)
+        if reference.mutability.is_none() && matches!(strip_parens(&reference.expr), Expr::Try(tried)
+            if single_argument_call(&tried.expr, &[serializer])))
+}
+
+fn format_rebuilds_prefix(left: &Expr, right: &Expr) -> bool {
+    let Some(name) = local_path_name(left) else {
+        return false;
+    };
+    let Expr::Macro(format) = strip_parens(right) else {
+        return false;
+    };
+    if !path_matches(&format.mac.path, &["format", "std::format", "alloc::format"]) {
+        return false;
+    }
+    let Ok(args) = format.mac.parse_body_with(Punctuated::<Expr, Token![,]>::parse_terminated) else {
+        return false;
+    };
+    args.len() == 3
+        && matches!(args.first(), Some(Expr::Lit(literal))
+            if matches!(&literal.lit, Lit::Str(pattern) if pattern.value() == "{}{}"))
+        && args.iter().nth(1).and_then(local_path_name) == Some(name)
 }
 
 fn scalar_inspection(call: &ExprMethodCall) -> bool {
@@ -2026,9 +2224,9 @@ fn is_explicit_vec_collect(call: &ExprMethodCall) -> bool {
     let Some(arguments) = &call.turbofish else {
         return false;
     };
-    matches!(
+    arguments.args.len() == 1 && matches!(
         arguments.args.first(),
-        Some(GenericArgument::Type(ty)) if simple_type_name(ty).as_deref() == Some("Vec")
+        Some(GenericArgument::Type(ty)) if known_type(ty) == Some("Vec")
     )
 }
 

@@ -88,6 +88,16 @@ fn coverage_reports_the_repository_catalog_and_detects_missing_documentation() {
     ] {
         assert_eq!(report["patterns"][rule], "source", "{rule}");
     }
+    for rule in [
+        "P-RUST-CLONE-BEFORE-FILTER",
+        "P-RUST-REPEATED-SORT",
+        "P-RUST-SORT-FOR-EXTREMUM",
+        "P-RUST-COUNT-FOR-EXISTENCE",
+        "P-RUST-JSON-ROUND-TRIP",
+        "P-RUST-STRING-REBUILD-IN-LOOP",
+    ] {
+        assert_eq!(report["patterns"][rule], "source", "{rule}");
+    }
     assert_eq!(report["patterns"]["P-RUST-LOCK-CONTENTION"], "owner_review");
     for rule in [
         "P-RUST-LARGE-STACK-ALLOCATION",

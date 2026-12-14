@@ -4757,6 +4757,38 @@ runtime behavior. These patterns are not blanket bans.
 
 #### Allocations, collections, and memory layout
 
+### P-RUST-CLONE-BEFORE-FILTER — Clone only surviving iterator elements when equivalent
+
+- **Category:** Iterator ownership. **Failure:** iter().cloned().filter(...) clones rejected elements as well as survivors.
+- **Canonical review:** filter borrowed elements before cloning when the predicate and clone/drop behavior permit it. Copying trivial values is not assumed costly.
+- **Evidence:** [Rust Iterator::cloned](https://doc.rust-lang.org/std/iter/trait.Iterator.html#method.cloned).
+
+### P-RUST-COUNT-FOR-EXISTENCE — Short-circuit existence checks where possible
+
+- **Category:** Iterator consumption. **Failure:** using count only to compare with zero may traverse elements that an existence check could skip.
+- **Canonical review:** use next or any where appropriate, preserving exhaustion and side effects.
+- **Evidence:** [Rust Iterator::any](https://doc.rust-lang.org/std/iter/trait.Iterator.html#method.any).
+
+### P-RUST-REPEATED-SORT — Avoid repeated sorting without an intervening need
+
+- **Category:** Collection processing. **Failure:** consecutive sorts can repeat comparisons and reorder equal elements unnecessarily.
+- **Canonical review:** retain a single sort when the order and comparator contract allow it. Do not assume comparator purity.
+
+### P-RUST-SORT-FOR-EXTREMUM — Avoid full ordering solely to select an extremum
+
+- **Category:** Algorithmic cost. **Failure:** sorting all elements just to consume one endpoint can do more work than selecting the minimum or maximum directly.
+- **Canonical review:** use an extremum iterator consumer when it preserves comparison behavior, tie selection and drop order.
+
+### P-RUST-JSON-ROUND-TRIP — Avoid unnecessary JSON representation boundaries
+
+- **Category:** Data transformation. **Failure:** serializing and immediately deserializing through JSON can allocate and change representation or validation behavior.
+- **Canonical review:** use typed conversions when they preserve semantics; retain serialization where it is part of the contract.
+
+### P-RUST-STRING-REBUILD-IN-LOOP — Avoid rebuilding accumulated string prefixes
+
+- **Category:** Allocation and copying. **Failure:** repeatedly formatting a new string containing the previous accumulated prefix can recopy all previous content.
+- **Canonical review:** append directly to an owned buffer when formatting, aliasing and evaluation semantics permit it.
+
 ### P-RUST-INTERMEDIATE-COLLECT — Avoid materializing an intermediate collection without a consumer need
 
 - **Category:** Allocation and iteration. **Failure:** collecting an iterator into a temporary Vec or map only to count, search, fold, or immediately iterate it again adds allocation and memory traffic.
@@ -5038,7 +5070,7 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-ZERO-COPY-OPPORTUNITY: detects returned generic types constrained by DeserializeOwned or an equivalent higher-ranked Deserialize bound when a typed function argument is immutable &str, &[u8], &String, or &Vec<u8>. Receiver types (self), aliases, the selected deserializer, and output lifetime requirements are not resolved.
 - P-RUST-LIFETIME-ESCAPE-HACK: detects Box::leak calls. It does not prove that the allocation is unbounded or unintended; deliberate process-lifetime storage can be valid when explicitly owned and bounded.
 - P-RUST-STRING-FORMAT-ALLOCATION: detects push_str(&format!(...)) and += &format!(...); other formatting and custom append abstractions are outside the check.
-- P-RUST-INTERMEDIATE-COLLECT: detects explicit collect::<Vec<_>>() immediately followed by into_iter(), len(), or is_empty(). It does not resolve aliases, prove allocation cost, or prove that lazy iteration preserves eager evaluation and destructor timing.
+- P-RUST-INTERMEDIATE-COLLECT: detects explicit conventional collect::<Vec<_>>() immediately followed by into_iter(), len(), or is_empty(), or directly used as a chain/zip argument. Custom-qualified Vec spellings are excluded. It does not resolve aliases, prove allocation cost, or prove that lazy iteration preserves eager evaluation and destructor timing.
 - P-RUST-REPEATED-SHRINK-TO-FIT: detects argument-free shrink_to_fit() inside repeatedly evaluated loop regions. Receiver types, capacity changes, and workload are not resolved.
 - P-RUST-VEC-FRONT-REMOVE: detects .remove(0) in repeatedly evaluated loop regions. Receiver types and loop trip counts are not resolved. Both loop checks exclude the current for-loop iterable expression and reset inherited loop context for nested functions, closures, and async blocks; loops inside those bodies are checked independently.
 - P-RUST-HASHMAP-DOUBLE-LOOKUP: detects if !receiver.contains_key(..) followed by receiver.insert(..) on the same syntactic receiver in the then-branch. It does not prove the receiver is a HashMap or that replacing the branch with Entry preserves evaluation order.
@@ -5089,6 +5121,13 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-BLOCKING-TASK-CANCELLATION: detects direct qualified spawn_blocking handles immediately aborted or passed by value to qualified Tokio timeout/timeout_at. It does not prove task execution began or that cancellation ownership was lost.
 - P-RUST-IO-ERROR-DISCARDED: detects direct ok() conversion on qualified standard filesystem calls. It does not prove an error is required to propagate at that boundary.
 - P-RUST-EAGER-FALLBACK-ALLOCATION: detects direct format! or positive-literal-capacity Vec/String constructors as unwrap_or arguments. It does not measure actual allocations or decide whether eager side effects are intentional.
+
+- P-RUST-CLONE-BEFORE-FILTER: detects direct iter().cloned().filter(...) chains. Does not flag copied() or infer Clone cost.
+- P-RUST-COUNT-FOR-EXISTENCE: detects iter().count() or iter().filter(...).count() in == 0, != 0, > 0 or reversed equivalent comparisons. Does not infer iterator purity or complexity.
+- P-RUST-REPEATED-SORT: detects adjacent same-name local receiver calls to the same argument-free sort/sort_unstable method. Does not resolve receiver types or comparator effects.
+- P-RUST-SORT-FOR-EXTREMUM: detects the last three block statements forming a mutable explicitly typed Vec binding, its direct sort, and a tail into_iter().next()/next_back() expression. Does not infer tie or drop behavior.
+- P-RUST-JSON-ROUND-TRIP: detects direct qualified serde_json from_value(to_value(...)?) and from_str/from_slice with borrowed matching serializer results using ?. Does not resolve schema or validation requirements.
+- P-RUST-STRING-REBUILD-IN-LOOP: detects repeated local assignment of format!("{}{}", same_binding, suffix). Does not resolve destination type, formatting effects or actual allocations.
 
 General async mutex guard lifetimes, generic abstraction cost, Deref intent,
 Default domain invariants, dynamic dispatch hotness, CPU-bound workload cost,

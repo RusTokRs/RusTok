@@ -2260,3 +2260,80 @@ fn fallbacks() {
         assert_eq!(actual, expected_lines, "{rule}");
     }
 }
+
+#[test]
+fn ast_rust_engineering_reviews_iterator_and_conversion_candidates() {
+    let source = r#"
+fn iterators() {
+    let early = items.iter().cloned().filter(|value| keep(value));
+    let late = items.iter().filter(|value| keep(value)).cloned();
+    let copied = items.iter().copied().filter(|value| keep(value));
+    let exists = items.iter().filter(|value| keep(value)).count() > 0;
+    let empty = 0 == items.iter().count();
+    let exact = items.iter().count() > 4;
+    let unsupported = custom.count() == 0;
+    let chain = a.iter().chain(b.iter().collect::<Vec<_>>());
+    let zip = a.iter().zip(b.iter().collect::<std::vec::Vec<_>>());
+    let custom = b.iter().collect::<custom::Vec<_>>().into_iter();
+    let ordinary = a.iter().chain(b.iter());
+    values.sort();
+    values.sort(); // repeat
+    other.sort();
+    values.sort();
+    values.sort_unstable();
+}
+fn minimum() -> Option<u32> {
+    let mut values: Vec<u32> = load();
+    values.sort(); // endpoint
+    values.into_iter().next()
+}
+fn maximum() -> Option<u32> {
+    let mut values: std::vec::Vec<u32> = load();
+    values.sort_unstable(); // endpoint
+    values.into_iter().next_back()
+}
+fn retained() {
+    let mut values: Vec<u32> = load();
+    values.sort();
+    inspect(&values);
+    values.into_iter().next();
+}
+fn conversions() {
+    let value = serde_json::from_value(serde_json::to_value(source)?);
+    let text = serde_json::from_str(&serde_json::to_string(source)?);
+    let bytes = serde_json::from_slice(&serde_json::to_vec(source)?);
+    let custom = custom::from_value(serde_json::to_value(source)?);
+    let separate = serde_json::from_value(value);
+    for part in parts {
+        result = format!("{}{}", result, part); // rebuild
+        result = format!("{}{}", other, part);
+        result.push_str(part);
+        let delayed = || { result = format!("{}{}", result, part); };
+    }
+    result = format!("{}{}", result, part);
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/iterators.rs"), source);
+    for (rule, expected) in [
+        ("P-RUST-CLONE-BEFORE-FILTER", &["let early ="][..]),
+        ("P-RUST-COUNT-FOR-EXISTENCE", &["let exists =", "let empty ="][..]),
+        ("P-RUST-INTERMEDIATE-COLLECT", &["let chain =", "let zip ="][..]),
+        ("P-RUST-REPEATED-SORT", &["values.sort(); // repeat"][..]),
+        ("P-RUST-SORT-FOR-EXTREMUM", &["values.sort(); // endpoint", "values.sort_unstable(); // endpoint"][..]),
+        ("P-RUST-JSON-ROUND-TRIP", &["let value = serde_json::from_value", "let text = serde_json::from_str", "let bytes = serde_json::from_slice"][..]),
+        ("P-RUST-STRING-REBUILD-IN-LOOP", &["result = format!(\"{}{}\", result, part); // rebuild"][..]),
+    ] {
+        let expected_lines: Vec<_> = source.lines().enumerate()
+            .filter(|(_, line)| expected.iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+            .map(|(index, _)| index + 1)
+            .collect();
+        let mut actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+            .map(|finding| {
+                assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+                assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+                finding.line
+            }).collect();
+        actual.sort_unstable();
+        assert_eq!(actual, expected_lines, "{rule}");
+    }
+}
