@@ -37,6 +37,29 @@ test('accepts only the current Workflow identity against the same schema', () =>
   assert.throws(validate, (error) => error.message.includes('$.contract_version: property is not allowed'));
 });
 
+for (const [module, contractId] of [
+  ['region', 'region.read_projection'],
+  ['outbox', 'outbox.relay_control'],
+]) {
+  test(`accepts only the current ${module} registry identity`, () => {
+    const entry = JSON.parse(readFileSync(`crates/modules/rustok-${module}/contracts/${module}-fba-registry.json`, 'utf8'));
+    const validate = () => validateProviderRegistryBaseline({
+      ...expected,
+      expectedModule: module,
+      expectedContractId: contractId,
+      registry: entry,
+    });
+    assert.doesNotThrow(validate);
+
+    entry.contract_version = `${contractId}.v1`;
+    assert.throws(validate, /contract_version: property is not allowed/);
+
+    delete entry.contract_version;
+    entry.contract_id = `${contractId}.v1`;
+    assert.throws(validate, /contract_id: expected/);
+  });
+}
+
 test('requires the current identity and rejects a version alias even alongside it', () => {
   const invalid = registry();
   invalid.contract_version = `${invalid.contract_id}.v1`;

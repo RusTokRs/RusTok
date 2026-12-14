@@ -4,7 +4,7 @@
   "status": "static_matrix_locked",
   "generated_from": "crates/modules/rustok-region/contracts/region-fba-registry.json",
   "runner": "scripts/verify/verify-region-fba.mjs",
-  "contract_version": "region.read_projection.v1",
+  "contract_id": "region.read_projection",
   "profiles": ["in_process", "remote_adapter_placeholder"],
   "cases": [
     {

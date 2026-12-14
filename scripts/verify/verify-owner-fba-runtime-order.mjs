@@ -8,6 +8,8 @@ const currentContractIds = {
   comments: commentsThreadContractId,
   rbac: 'rbac.permission_decision',
   workflow: 'workflow.read_projection',
+  region: 'region.read_projection',
+  outbox: 'outbox.relay_control',
 };
 const defaultRoot = process.env.OWNER_FBA_ROOT || process.cwd();
 
