@@ -6,7 +6,8 @@ use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{
     BinOp, Expr, ExprCall, ExprForLoop, ExprIf, ExprLoop, ExprMethodCall, ExprPath, ExprWhile,
-    GenericArgument, Lit, Member, Path, PathArguments, Type, TypePath, UnOp,
+    FnArg, GenericArgument, GenericParam, Lit, Member, Path, PathArguments, ReturnType, Signature,
+    Type, TypeParamBound, TypePath, UnOp, WherePredicate,
 };
 
 pub(super) fn scan(file: &syn::File, source: &str) -> Vec<AstFinding> {
@@ -631,10 +632,13 @@ fn owned_deserialization_type_parameters(signature: &Signature) -> BTreeSet<Stri
     let mut names = BTreeSet::new();
 
     for parameter in &signature.generics.params {
-        if let GenericParam::Type(parameter) = parameter {
-            if parameter.bounds.iter().any(is_owned_deserialization_bound) {
+        match parameter {
+            GenericParam::Type(parameter)
+                if parameter.bounds.iter().any(is_owned_deserialization_bound) =>
+            {
                 names.insert(parameter.ident.to_string());
             }
+            _ => {}
         }
     }
 
@@ -665,9 +669,34 @@ fn is_owned_deserialization_bound(bound: &TypeParamBound) -> bool {
     let Some(last) = bound.path.segments.last() else {
         return false;
     };
+    if last.ident == "DeserializeOwned" {
+        return true;
+    }
+    if last.ident != "Deserialize" {
+        return false;
+    }
 
-    last.ident == "DeserializeOwned"
-        || (last.ident == "Deserialize" && bound.lifetimes.is_some())
+    let Some(lifetimes) = &bound.lifetimes else {
+        return false;
+    };
+    let bound_lifetimes: BTreeSet<_> = lifetimes
+        .lifetimes
+        .iter()
+        .filter_map(|parameter| match parameter {
+            GenericParam::Lifetime(parameter) => Some(parameter.lifetime.ident.to_string()),
+            _ => None,
+        })
+        .collect();
+    let PathArguments::AngleBracketed(arguments) = &last.arguments else {
+        return false;
+    };
+
+    arguments.args.iter().any(|argument| match argument {
+        GenericArgument::Lifetime(lifetime) => {
+            bound_lifetimes.contains(&lifetime.ident.to_string())
+        }
+        _ => false,
+    })
 }
 
 #[derive(Default)]
@@ -687,10 +716,14 @@ impl<'ast> Visit<'ast> for BorrowedInputVisitor {
 fn is_borrowable_deserialization_input(ty: &Type) -> bool {
     match ty {
         Type::Path(path) => {
+            if path.qself.is_some() {
+                return false;
+            }
             let Some(last) = path.path.segments.last() else {
                 return false;
             };
-            last.ident == "str" || last.ident == "String"
+            last.ident == "str"
+                || last.ident == "String"
                 || (last.ident == "Vec"
                     && first_type_argument(&last.arguments).is_some_and(is_u8_type))
         }

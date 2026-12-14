@@ -1658,7 +1658,6 @@ fn production(value: String) {
     );
 }
 
-
 #[test]
 fn ast_rust_engineering_reports_owned_deserialization_with_borrowed_input() {
     let source = r#"
@@ -1688,6 +1687,12 @@ fn parse_owned_string<T: serde::de::DeserializeOwned>(input: &String) -> Result<
 }
 fn parse_owned_vec_ref<T: serde::de::DeserializeOwned>(input: &Vec<u8>) -> Result<T, Error> {
     decode(input.as_slice())
+}
+fn parse_non_equivalent_higher_ranked_bound<T>(input: &[u8]) -> Result<T, Error>
+where
+    T: for<'de> serde::de::Deserialize<'static>,
+{
+    decode(input)
 }
 "#;
     let findings = rustok_doctor::scan_source(Path::new("src/serde_zero_copy.rs"), source);
