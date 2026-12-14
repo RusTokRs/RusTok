@@ -55,7 +55,11 @@ for (const marker of ['struct RbacPermissionDecisionProvider', 'impl<R> RbacPerm
 if (ports.includes('require_write_semantics()?')) fail('RBAC decision port must not require write idempotency');
 if (!contract.includes('Serialize, Deserialize')) fail('RBAC FBA DTOs must be serializable');
 if (!cargo.includes('rustok-rbac-ports.workspace = true')) fail('RBAC provider must depend on its contract');
-if (/^\s*(?:rustok-(?:rbac|core)|sea-orm(?:-migration)?)[.\s=]/m.test(contractCargo)) fail('RBAC port must not depend on engine, Core or SeaORM');
+const contractDependencies = contractCargo.split('[dependencies]')[1]?.split(/\n\[/)[0] ?? '';
+if (/^\s*(?:rustok-rbac|sea-orm(?:-migration)?)[.\s=]/m.test(contractDependencies)) fail('RBAC port must not depend on engine or SeaORM');
+if (!contractDependencies.includes('rustok-core = { workspace = true, optional = true }') ||
+    !contractCargo.includes('embedded = ["dep:rustok-core"]') ||
+    !contractCargo.includes('default = []')) fail('only embedded authoring may depend on Core');
 if (!plan.includes('- FBA status: `boundary_ready`') || !plan.includes(registryPath) || !plan.includes('RbacPermissionDecisionPort') || !plan.includes('rbac-contract-test-static-matrix.json') || !plan.includes(registry.evidence.runtime_order_smoke)) fail('local plan FBA evidence drift');
 if (!central.includes('| `rbac` |') || !central.includes(registryPath) || !central.includes(registry.evidence.runtime_order_smoke) || !central.includes('`in_progress` | `boundary_ready`')) fail('central readiness board drift');
 if (evidence.schema_version !== 1 || evidence.module !== 'rbac' || evidence.status !== 'static_matrix_locked') fail('evidence identity drift');

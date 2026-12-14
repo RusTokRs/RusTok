@@ -1,5 +1,8 @@
 //! Consumer contract for the RBAC owner’s v1 permission decisions.
 
+#[cfg(feature = "embedded")]
+pub mod embedded;
+
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 

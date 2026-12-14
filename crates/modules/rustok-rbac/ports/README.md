@@ -9,3 +9,17 @@ receive the port; they do not construct the grant resolver.
 V1 checks the existing platform permission vocabulary. It does not register
 or grant permissions, and it does not evaluate native module-defined keys or
 artifact grants. A key that is not in the built-in vocabulary remains unmatched.
+
+## Native declarations
+
+A trusted native module can enable the `embedded` feature and submit its action
+names from `register_runtime_extensions` through
+`embedded::NativePermissionDeclarations::register`. The host supplies the
+registered module slug. For example, `partner_reports` declaring `approve`
+produces `native:partner_reports:approve`. Action names are lowercase
+ASCII words with optional digits and hyphen-separated segments. Duplicate
+actions or a second list from the same module fail registration.
+
+This collects declarations only. A declaration is not a tenant grant, and
+this package does not connect these keys to v1 or to artifact release grants.
+The default consumer feature set still does not depend on Core.
