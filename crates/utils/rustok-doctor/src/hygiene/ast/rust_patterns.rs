@@ -151,6 +151,52 @@ impl RustPatternVisitor<'_> {
         );
     }
 
+    fn check_alignment(&mut self, attributes: &[syn::Attribute]) {
+        for attribute in attributes {
+            if !attribute.path().is_ident("repr") {
+                continue;
+            }
+            let Ok(metas) = attribute.parse_args_with(
+                Punctuated::<Meta, Token![,]>::parse_terminated,
+            ) else {
+                continue;
+            };
+            for meta in metas {
+                let Meta::List(list) = meta else { continue };
+                if !list.path.is_ident("align") {
+                    continue;
+                }
+                let Ok(alignment) = list.parse_args::<syn::LitInt>() else {
+                    continue;
+                };
+                let Ok(bytes) = alignment.base10_parse::<u64>() else {
+                    continue;
+                };
+                if bytes >= 64 && bytes.is_power_of_two() {
+                    self.add(
+                        list.span().start().line,
+                        RUST_OVERALIGNMENT,
+                        "Explicit Large Alignment",
+                        Severity::Medium,
+                        format!("Explicit repr(align({bytes})) requests a large minimum alignment. Review its ABI or measured workload rationale; actual padding and cache-line behavior are not known."),
+                        "Keep explicit alignment when required by ABI, hardware, or measured contention. Otherwise prefer natural alignment after checking target layout and representative performance.",
+                    );
+                }
+            }
+        }
+    }
+
+    fn report_reference_counting(&mut self, line: usize, owner: &str) {
+        self.add(
+            line,
+            RUST_REFERENCE_COUNTING_OVERUSE,
+            "Reference-Counted Value Used Only Through Read Views",
+            Severity::Medium,
+            format!("A new {owner} is only inspected through narrow read-only methods in the visible expression or block. No shared ownership is evident in those uses; type identity and indirect ownership requirements are not resolved."),
+            "Consider a directly owned value or a borrow when no shared lifetime is needed. Keep reference counting for real shared ownership, API representation, or required address stability.",
+        );
+    }
+
     fn has_nearby_safety_comment(&self, line: usize) -> bool {
         if self
             .source_lines
@@ -209,6 +255,34 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         }
         let loop_depth = self.loop_depth;
         self.loop_depth = 0;
+        if matches!(&item.vis, syn::Visibility::Inherited)
+            && item.sig.abi.is_none()
+            && item.sig.asyncness.is_none()
+        {
+            for argument in &item.sig.inputs {
+                let FnArg::Typed(argument) = argument else {
+                    continue;
+                };
+                let Some(binding) = plain_binding(&argument.pat) else {
+                    continue;
+                };
+                if !matches!(known_type(&argument.ty), Some("String" | "Vec")) {
+                    continue;
+                }
+                let mut uses = ReadUses::new(binding);
+                uses.visit_block(&item.block);
+                if uses.read && !uses.other {
+                    self.add(
+                        argument.span().start().line,
+                        RUST_OWNED_ARGUMENT_NOT_CONSUMED,
+                        "Owned Argument Used Only Through Read Views",
+                        Severity::Medium,
+                        "A private synchronous function takes an owned String or Vec but its visible uses are limited to read-only methods. Callers may surrender ownership or clone unnecessarily.",
+                        "Review callers and prefer a borrowed parameter when ownership is not part of the contract. Preserve capacity, representation, and lifetime requirements.",
+                    );
+                }
+            }
+        }
         visit::visit_item_fn(self, item);
         self.loop_depth = loop_depth;
     }
@@ -231,7 +305,11 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     }
 
     fn visit_item_struct(&mut self, item: &'ast syn::ItemStruct) {
-        if let Some(line) = packed_repr_line(&item.attrs).filter(|_| !is_test_item(&item.attrs)) {
+        if is_test_item(&item.attrs) {
+            return;
+        }
+        self.check_alignment(&item.attrs);
+        if let Some(line) = packed_repr_line(&item.attrs) {
             self.add(
                 line,
                 RUST_PACKED_LAYOUT_MISUSE,
@@ -245,7 +323,11 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     }
 
     fn visit_item_union(&mut self, item: &'ast syn::ItemUnion) {
-        if let Some(line) = packed_repr_line(&item.attrs).filter(|_| !is_test_item(&item.attrs)) {
+        if is_test_item(&item.attrs) {
+            return;
+        }
+        self.check_alignment(&item.attrs);
+        if let Some(line) = packed_repr_line(&item.attrs) {
             self.add(
                 line,
                 RUST_PACKED_LAYOUT_MISUSE,
@@ -256,6 +338,104 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
             );
         }
         visit::visit_item_union(self, item);
+    }
+
+    fn visit_item_enum(&mut self, item: &'ast syn::ItemEnum) {
+        if !is_test_item(&item.attrs) {
+            self.check_alignment(&item.attrs);
+            visit::visit_item_enum(self, item);
+        }
+    }
+
+    fn visit_item_type(&mut self, item: &'ast syn::ItemType) {
+        if !is_test_item(&item.attrs) {
+            visit::visit_item_type(self, item);
+        }
+    }
+
+    fn visit_item_static(&mut self, item: &'ast syn::ItemStatic) {
+        if !is_test_item(&item.attrs) {
+            visit::visit_item_static(self, item);
+        }
+    }
+
+    fn visit_item_const(&mut self, item: &'ast syn::ItemConst) {
+        if !is_test_item(&item.attrs) {
+            visit::visit_item_const(self, item);
+        }
+    }
+
+    fn visit_field(&mut self, item: &'ast syn::Field) {
+        if !is_test_item(&item.attrs) {
+            visit::visit_field(self, item);
+        }
+    }
+
+    fn visit_variant(&mut self, item: &'ast syn::Variant) {
+        if !is_test_item(&item.attrs) {
+            visit::visit_variant(self, item);
+        }
+    }
+
+    fn visit_block(&mut self, block: &'ast syn::Block) {
+        for (index, statement) in block.stmts.iter().enumerate() {
+            let syn::Stmt::Local(local) = statement else { continue };
+            if is_test_item(&local.attrs) {
+                continue;
+            }
+            let Some(binding) = plain_binding(&local.pat) else { continue };
+            let Some(init) = &local.init else { continue };
+            let Some(owner) = reference_counted_new(&init.expr) else { continue };
+            let mut uses = ReadUses::new(binding);
+            for next in &block.stmts[index + 1..] {
+                uses.visit_stmt(next);
+                if uses.other {
+                    break;
+                }
+            }
+            if uses.read && !uses.other {
+                self.report_reference_counting(init.expr.span().start().line, owner);
+            }
+        }
+        visit::visit_block(self, block);
+    }
+
+    fn visit_local(&mut self, local: &'ast syn::Local) {
+        if is_test_item(&local.attrs) {
+            return;
+        }
+        let typed_size = match &local.pat {
+            syn::Pat::Type(typed) => fixed_array_size(&typed.ty),
+            _ => None,
+        };
+        let size = typed_size.or_else(|| {
+            let init = local.init.as_ref()?;
+            let Expr::Repeat(repeat) = strip_parens(&init.expr) else {
+                return None;
+            };
+            let Expr::Lit(value) = strip_parens(&repeat.expr) else {
+                return None;
+            };
+            let width = match &value.lit {
+                Lit::Int(number) => primitive_width(number.suffix()),
+                Lit::Float(number) => primitive_width(number.suffix()),
+                Lit::Bool(_) | Lit::Byte(_) => Some(1),
+                Lit::Char(_) => Some(4),
+                _ => None,
+            }?;
+            width.checked_mul(literal_length(&repeat.len)?)
+        });
+        if let Some(bytes) = size.filter(|bytes| *bytes >= 64 * 1024) {
+            self.add(
+                local.span().start().line,
+                RUST_LARGE_STACK_ALLOCATION,
+                "Large Local Fixed-Size Array",
+                Severity::Medium,
+                format!("A local array has {bytes} bytes of syntactically known primitive element storage. Actual stack placement, optimization, and async future layout are not known."),
+                "Review the thread stack or future size budget. Consider a heap-backed buffer constructed without a large stack temporary, chunking, or caller-owned scratch storage when appropriate.",
+            );
+        }
+        visit::visit_local(self, local);
     }
 
     fn visit_expr_for_loop(&mut self, item: &'ast ExprForLoop) {
@@ -320,6 +500,12 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
 
     fn visit_expr_method_call(&mut self, item: &'ast ExprMethodCall) {
         let method = item.method.to_string();
+        if item.args.is_empty()
+            && is_read_only_borrow_method(&method)
+            && let Some(owner) = reference_counted_new(&item.receiver)
+        {
+            self.report_reference_counting(item.receiver.span().start().line, owner);
+        }
         if let Expr::MethodCall(inner) = strip_parens(&item.receiver) {
             if is_read_only_borrow_method(&method) {
                 self.check_borrowed_conversion(inner);
@@ -550,6 +736,30 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         }
 
         if let Some(inner) = first_type_argument(&last.arguments) {
+            let outer = known_type_path(item);
+            let inner_known = known_type(inner);
+            if matches!(outer, Some("Box" | "Rc" | "Arc"))
+                && matches!(inner_known, Some("Box" | "Rc" | "Arc"))
+            {
+                self.add(
+                    item.span().start().line,
+                    RUST_UNNECESSARY_NESTED_INDIRECTION,
+                    "Nested Owning Pointer Types",
+                    Severity::Medium,
+                    "A Box, Rc, or Arc directly wraps another owning pointer. This can add dependent memory loads or allocations; representation and ownership contracts may require the layers.",
+                    "Review whether one ownership layer can express the same contract. Preserve unsizing, address stability, recursive representation, and independently shared lifetimes.",
+                );
+            }
+            if outer == Some("Mutex") && atomic_primitive(inner) {
+                self.add(
+                    item.span().start().line,
+                    RUST_LOCK_FOR_ATOMIC,
+                    "Mutex Protecting an Atomic-Capable Scalar",
+                    Severity::Medium,
+                    "A Mutex directly wraps a boolean or integer with a standard atomic counterpart on supported targets. A scalar payload alone does not prove that the critical section can be replaced by atomic operations.",
+                    "Consider an atomic only after proving the entire synchronization invariant, target atomic support, memory ordering, and compound update semantics. Keep the mutex for multi-step or coordinated protocols.",
+                );
+            }
             let inner_name = simple_type_name(inner);
             let redundant = (name == "Box"
                 && matches!(inner_name.as_deref(), Some("Vec" | "String")))
@@ -583,6 +793,162 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         }
         visit::visit_expr_unsafe(self, item);
     }
+}
+
+// Recognize conventional standard-library spellings and known Mutex paths;
+// aliases and arbitrary qualified lookalikes are not resolved.
+fn known_type_path(path: &TypePath) -> Option<&'static str> {
+    if path.qself.is_some() {
+        return None;
+    }
+    known_path(&path.path, false)
+}
+
+fn known_type(ty: &Type) -> Option<&'static str> {
+    match ty {
+        Type::Path(path) => known_type_path(path),
+        Type::Paren(paren) => known_type(&paren.elem),
+        Type::Group(group) => known_type(&group.elem),
+        _ => None,
+    }
+}
+
+fn known_path(path: &Path, constructor: bool) -> Option<&'static str> {
+    let count = path.segments.len();
+    let take = if constructor {
+        if path.segments.last()?.ident != "new" {
+            return None;
+        }
+        count.checked_sub(1)?
+    } else {
+        count
+    };
+    let name = path.segments.iter().take(take)
+        .map(|segment| segment.ident.to_string())
+        .collect::<Vec<_>>().join("::");
+    match name.as_str() {
+        "Rc" | "std::rc::Rc" | "alloc::rc::Rc" => Some("Rc"),
+        "Arc" | "std::sync::Arc" | "alloc::sync::Arc" => Some("Arc"),
+        "Box" | "std::boxed::Box" | "alloc::boxed::Box" => Some("Box"),
+        "Vec" | "std::vec::Vec" | "alloc::vec::Vec" => Some("Vec"),
+        "String" | "std::string::String" | "alloc::string::String" => Some("String"),
+        "Mutex" | "std::sync::Mutex" | "tokio::sync::Mutex" | "parking_lot::Mutex" => Some("Mutex"),
+        _ => None,
+    }
+}
+
+fn reference_counted_new(expr: &Expr) -> Option<&'static str> {
+    let Expr::Call(call) = strip_parens(expr) else { return None };
+    let Expr::Path(path) = call.func.as_ref() else { return None };
+    if path.qself.is_some() || call.args.len() != 1 {
+        return None;
+    }
+    known_path(&path.path, true).filter(|owner| matches!(*owner, "Rc" | "Arc"))
+}
+
+fn plain_binding(pattern: &syn::Pat) -> Option<&syn::Ident> {
+    let syn::Pat::Ident(binding) = pattern else { return None };
+    (binding.by_ref.is_none() && binding.mutability.is_none() && binding.subpat.is_none())
+        .then_some(&binding.ident)
+}
+
+// Unknown uses, macros, nested items and shadowing invalidate the candidate.
+struct ReadUses<'a> {
+    binding: &'a syn::Ident,
+    read: bool,
+    other: bool,
+}
+
+impl<'a> ReadUses<'a> {
+    fn new(binding: &'a syn::Ident) -> Self {
+        Self { binding, read: false, other: false }
+    }
+}
+
+impl<'ast> Visit<'ast> for ReadUses<'_> {
+    fn visit_expr_method_call(&mut self, call: &'ast ExprMethodCall) {
+        if let Expr::Path(path) = strip_parens(&call.receiver)
+            && path.qself.is_none()
+            && path.path.is_ident(self.binding)
+            && call.args.is_empty()
+            && call.turbofish.is_none()
+            && (is_read_only_borrow_method(&call.method.to_string())
+                || matches!(call.method.to_string().as_str(), "len" | "is_empty"))
+        {
+            self.read = true;
+            return;
+        }
+        visit::visit_expr_method_call(self, call);
+    }
+
+    fn visit_expr_path(&mut self, path: &'ast ExprPath) {
+        if path.qself.is_none() && path.path.is_ident(self.binding) {
+            self.other = true;
+        }
+        visit::visit_expr_path(self, path);
+    }
+
+    fn visit_pat_ident(&mut self, pattern: &'ast syn::PatIdent) {
+        if &pattern.ident == self.binding {
+            self.other = true;
+        }
+        visit::visit_pat_ident(self, pattern);
+    }
+
+    fn visit_macro(&mut self, _: &'ast syn::Macro) {
+        self.other = true;
+    }
+
+    fn visit_item(&mut self, _: &'ast syn::Item) {
+        self.other = true;
+    }
+
+    fn visit_expr_closure(&mut self, _: &'ast syn::ExprClosure) {
+        self.other = true;
+    }
+
+    fn visit_expr_async(&mut self, _: &'ast syn::ExprAsync) {
+        self.other = true;
+    }
+}
+
+fn atomic_primitive(ty: &Type) -> bool {
+    matches!(ty, Type::Path(path) if path.qself.is_none()
+        && path.path.segments.len() == 1
+        && matches!(path.path.segments[0].ident.to_string().as_str(),
+            "bool" | "u8" | "u16" | "u32" | "u64" | "usize" |
+            "i8" | "i16" | "i32" | "i64" | "isize"))
+}
+
+fn primitive_width(name: &str) -> Option<u64> {
+    match name {
+        "u8" | "i8" | "bool" => Some(1),
+        "u16" | "i16" => Some(2),
+        "u32" | "i32" | "f32" | "char" => Some(4),
+        "u64" | "i64" | "f64" => Some(8),
+        "u128" | "i128" => Some(16),
+        _ => None,
+    }
+}
+
+fn literal_length(expr: &Expr) -> Option<u64> {
+    match strip_parens(expr) {
+        Expr::Lit(value) => match &value.lit {
+            Lit::Int(number) => number.base10_parse().ok(),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn fixed_array_size(ty: &Type) -> Option<u64> {
+    let Type::Array(array) = ty else { return None };
+    let Type::Path(element) = array.elem.as_ref() else { return None };
+    if element.qself.is_some() || element.path.segments.len() != 1 {
+        return None;
+    }
+    primitive_width(&element.path.segments[0].ident.to_string())?
+        .checked_mul(literal_length(&array.len)?)
 }
 
 #[derive(Default)]

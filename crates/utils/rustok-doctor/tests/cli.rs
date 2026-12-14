@@ -70,6 +70,18 @@ fn coverage_reports_the_repository_catalog_and_detects_missing_documentation() {
     assert_eq!(report["patterns"]["P-LINT-SUPPRESSION"], "source");
     assert_eq!(report["patterns"]["P-RUST-LOSSY-NUMERIC-CAST"], "compiler");
     assert_eq!(report["patterns"]["P-RUST-POISON-RECOVERY"], "owner_review");
+    for rule in [
+        "P-RUST-LARGE-STACK-ALLOCATION",
+        "P-RUST-LOCK-FOR-ATOMIC",
+        "P-RUST-OVERALIGNMENT",
+        "P-RUST-OWNED-ARGUMENT-NOT-CONSUMED",
+        "P-RUST-REFERENCE-COUNTING-OVERUSE",
+        "P-RUST-UNNECESSARY-NESTED-INDIRECTION",
+    ] {
+        assert_eq!(report["patterns"][rule], "source", "{rule}");
+    }
+    assert_eq!(report["patterns"]["P-RUST-FALSE-SHARING"], "owner_review");
+    assert_eq!(report["patterns"]["P-RUST-STRUCT-LAYOUT-PADDING"], "owner_review");
     let total: u64 = ["source_rules", "compiler_rules", "owner_review"]
         .iter()
         .map(|&field| report[field].as_u64().unwrap())

@@ -32,6 +32,8 @@ risks, and unsafe memory/pinning operations. These are heuristic candidates, not
 native checks do not invoke Clippy. The existing explicit Cargo-diagnostics
 input remains a separate optional adapter.
 
+Native source review also covers locally read-only Rc/Arc ownership, nested owning pointers, explicit alignment of at least 64 bytes, local fixed-width primitive arrays of at least 64 KiB, Mutex-wrapped atomic-capable scalars, and narrow read-only owned String/Vec arguments in private synchronous functions. These are advisory candidates, not layout, stack placement, atomic ordering, or ownership proofs. False sharing and actual type layout require target-specific evidence.
+
 
 Use `--only-new` with a Git base to gate new source findings and keep the
 ordinary diff report available for reviewing existing findings.
@@ -57,4 +59,6 @@ Imported findings cover the selected files and the build's active targets,
 features, and enabled lints. The input provides the lines of emitted diagnostics
 only. Run a fresh capture from the exact working tree when gating changes.
 Owner-aware data flow, dependency policy, API compatibility, and evidence from
-runtime or mutation tests remain separate verification steps.
+runtime or mutation tests remain separate verification steps. The local ownership
+checks do not resolve aliases, macro uses, caller contracts, or escaping borrows;
+actual stack and cache behavior remain outside the AST scanner.

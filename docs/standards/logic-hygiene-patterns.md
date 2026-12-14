@@ -4632,9 +4632,10 @@ concurrency, API-design, and unsafe-code review patterns from the Rust Performan
 Book, Clippy, the Rustonomicon, the Rust Reference, the Rust API Guidelines, Tokio,
 Serde, and relevant library documentation.
 
-**Detection contract:** every pattern in this inventory is catalog-only and is
-reported as `owner_review` by `cargo xtask doctor coverage`. No automatic
-detector is claimed by adding an entry here. Clippy lint names below identify
+**Detection contract:** patterns in this inventory are `owner_review` by default.
+The patterns explicitly listed in the Native Doctor AST detector scope below
+are registered as `source` in `cargo xtask doctor coverage`. Adding an inventory
+entry alone does not implement a detector. Clippy lint names below identify
 existing upstream diagnostics; they are not automatically enabled or imported
 by Doctor unless separately listed in the Rustc and Clippy diagnostics table.
 A finding requires evidence from the owning type, workload, API contract, or
@@ -4985,6 +4986,13 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-ZEROED-INVALID-TYPE: detects calls named zeroed; it does not resolve the result type's valid bit patterns.
 - P-RUST-PIN-UNSAFE-PROJECTION: detects unchecked Pin construction and projection operations; it does not prove the pointee's address-stability contract.
 - P-RUST-UNSAFE-BLOCK-INVARIANT: reports unsafe blocks without a nearby SAFETY: comment in a small source window. A nearby comment is not proof of soundness, and a documented invariant outside the window may produce a candidate.
+
+- P-RUST-REFERENCE-COUNTING-OVERUSE: detects Rc::new/Arc::new immediately viewed via a narrow read-only method, or assigned to an immutable untyped local whose subsequent visible block uses are exclusively narrow read methods. Moves, clone calls, unknown uses, macros, closures, nested items and shadowing invalidate local candidates. It does not prove that a representation or shared lifetime is unnecessary.
+- P-RUST-UNNECESSARY-NESTED-INDIRECTION: detects direct Box/Rc/Arc type nesting with conventional standard-library spellings. Aliases, custom pointer types, recursive representation and actual memory access costs are not resolved.
+- P-RUST-OVERALIGNMENT: reports explicit literal power-of-two repr(align(N)) of at least 64 bytes on structs, unions and enums. This threshold selects large alignment requests for review; it is not a cache-line size assumption or proof of unjustified padding.
+- P-RUST-LARGE-STACK-ALLOCATION: reports local explicitly typed primitive arrays or repeated primitive literals with a known fixed-width element size and literal length totaling at least 64 KiB. Constants, inferred unsuffixed numeric element types, target-dependent widths, nested arrays and macro expansion are not evaluated. This measures source-level element storage, not actual stack placement.
+- P-RUST-LOCK-FOR-ATOMIC: detects conventional Mutex type spellings wrapping bool or integer primitives with standard atomic counterparts on supported targets. It does not prove target atomic support, ordering, or that critical sections implement only independent scalar operations.
+- P-RUST-OWNED-ARGUMENT-NOT-CONSUMED: detects immutable owned String/Vec arguments in private non-async Rust free functions whose body uses the argument exclusively as receiver of narrow read-only methods. Unknown uses, moves, macros, shadowing, closures and nested items invalidate candidates. Trait methods, public APIs and caller contracts are outside this check.
 
 The catalog patterns concerning cache-line false sharing, actual struct padding,
 zero-copy retention, generic code bloat, and workload-dependent allocation

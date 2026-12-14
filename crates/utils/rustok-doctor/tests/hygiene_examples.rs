@@ -1852,3 +1852,71 @@ fn run(items: &mut Vec<u32>) {
         .collect();
     assert_eq!(removals, [10]);
 }
+
+#[test]
+fn ast_rust_engineering_reviews_local_ownership_layout_and_scalar_locks() {
+    let source = r#"
+fn inspect(value: String) -> usize { value.len() }
+fn inspect_vec(value: Vec<u8>) -> bool { value.is_empty() }
+fn transfer(value: String) -> String { value }
+fn unknown(value: String) { consume(value); }
+fn shadow(value: String) { let value = 3; value.to_string(); }
+fn captured(value: String) { let later = move || value.len(); }
+fn opaque(value: String) { log!(value); value.len(); }
+pub fn api(value: String) -> usize { value.len() }
+async fn future(value: String) -> usize { value.len() }
+fn run() {
+    let owner = std::sync::Arc::new(String::new());
+    owner.as_ref();
+    let immediate = std::rc::Rc::new(3).as_ref().to_owned();
+    let shared = Arc::new(3);
+    shared.clone();
+    shared.as_ref();
+}
+fn stack() {
+    let buffer = [0u8; 65536];
+    let words: [u32; 16384] = make();
+    let small = [0u8; 65535];
+    let dynamic = [0u8; LIMIT];
+    let heap = vec![0u8; 100000];
+}
+type Nested = Arc<Box<u32>>;
+type Single = Arc<Mutex<Vec<u8>>>;
+type Custom = custom::Arc<Box<u32>>;
+type Scalar = std::sync::Mutex<bool>;
+type Counter = tokio::sync::Mutex<u64>;
+type Compound = Mutex<(bool, bool)>;
+type Wide = Mutex<u128>;
+#[repr(align(64))]
+struct Aligned(u8);
+#[repr(align(8))]
+struct Natural(u8);
+#[cfg(test)]
+struct TestOnly(Arc<Box<u8>>, Mutex<bool>);
+#[cfg(any(test, feature = "production"))]
+struct Mixed(Arc<Box<u8>>);
+#[cfg(all(test, feature = "optional"))]
+struct TestConditional(Arc<Box<u8>>);
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/ownership.rs"), source);
+    for (rule, expected) in [
+        ("P-RUST-OWNED-ARGUMENT-NOT-CONSUMED", &["fn inspect(", "fn inspect_vec("][..]),
+        ("P-RUST-REFERENCE-COUNTING-OVERUSE", &["let owner =", "let immediate ="][..]),
+        ("P-RUST-LARGE-STACK-ALLOCATION", &["let buffer =", "let words:"][..]),
+        ("P-RUST-UNNECESSARY-NESTED-INDIRECTION", &["type Nested", "struct Mixed"][..]),
+        ("P-RUST-LOCK-FOR-ATOMIC", &["type Scalar", "type Counter"][..]),
+        ("P-RUST-OVERALIGNMENT", &["#[repr(align(64))]"][..]),
+    ] {
+        let expected_lines: Vec<_> = source.lines().enumerate()
+            .filter(|(_, line)| expected.iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+            .map(|(index, _)| index + 1)
+            .collect();
+        let actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+            .map(|finding| {
+                assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+                assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+                finding.line
+            }).collect();
+        assert_eq!(actual, expected_lines, "{rule}");
+    }
+}

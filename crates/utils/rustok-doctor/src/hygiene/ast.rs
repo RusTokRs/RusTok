@@ -373,14 +373,16 @@ fn meta_contains_test(meta: &Meta) -> bool {
     match meta {
         Meta::Path(path) => path.is_ident("test"),
         Meta::List(list) => {
-            if list.path.is_ident("not") {
-                return false;
-            }
             let parser = Punctuated::<Meta, Token![,]>::parse_terminated;
-            parser
-                .parse2(list.tokens.clone())
-                .map(|nested| nested.iter().any(meta_contains_test))
-                .unwrap_or(false)
+            parser.parse2(list.tokens.clone()).is_ok_and(|nested| {
+                if list.path.is_ident("all") {
+                    nested.iter().any(meta_contains_test)
+                } else if list.path.is_ident("any") {
+                    !nested.is_empty() && nested.iter().all(meta_contains_test)
+                } else {
+                    false
+                }
+            })
         }
         _ => false,
     }
