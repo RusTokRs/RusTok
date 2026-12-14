@@ -95,3 +95,28 @@ mod tests {
         assert_eq!(selected_transport_path(), UiTransportPath::NativeServer);
     }
 }
+
+/// Resolve Shop URL settings only for an admitted tenant/channel. The host
+/// applies tenant-effective Commerce and Product policy before calling this.
+#[cfg(feature = "ssr")]
+pub async fn read_admitted_shop_routes(
+    locales: &[String],
+) -> Result<Option<Vec<rustok_commerce::storefront_shop_routes::ShopLocaleRoute>>, ()> {
+    use leptos::prelude::use_context;
+    use rustok_api::{HostRuntimeContext, RequestContext, TenantContext};
+    use rustok_commerce::storefront_shop_routes::{read_shop_routes, shop_route_channel_admitted};
+
+    let host = use_context::<HostRuntimeContext>().ok_or(())?;
+    let tenant = leptos_axum::extract::<TenantContext>().await.map_err(|_| ())?;
+    let request = leptos_axum::extract::<RequestContext>().await.map_err(|_| ())?;
+    if !tenant.is_active || tenant.id.is_nil() || tenant.id != request.tenant_id {
+        return Ok(None);
+    }
+    if !shop_route_channel_admitted(host.db(), tenant.id, &request).await.map_err(|_| ())? {
+        return Ok(None);
+    }
+    read_shop_routes(host.db(), tenant.id, locales)
+        .await
+        .map(Some)
+        .map_err(|_| ())
+}

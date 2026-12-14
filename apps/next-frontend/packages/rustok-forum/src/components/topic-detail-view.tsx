@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import Link from 'next/link';
+import Link from '@/shared/locale/shopper-navigation';
 import {
   ArrowLeft,
   CheckCircle2,

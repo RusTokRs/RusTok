@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { isCurrentCommentsThreadContract } from './lib/comments-fba-contract.mjs';
 import { requirePortSurface } from './lib/rust-public-surface.mjs';
 
 function read(path) { return fs.readFileSync(path, 'utf8'); }
@@ -50,7 +51,7 @@ const packageJson = json(packageJsonPath);
 
 if (registry.schema_version !== 5) fail('registry schema_version drift');
 if (registry.module !== 'comments' || registry.role !== 'provider' || !['in_progress', 'boundary_ready'].includes(registry.status)) fail('registry identity/status drift');
-if (registry.contract_version !== 'comments.thread.v1') fail('contract_version drift');
+if (!isCurrentCommentsThreadContract(registry)) fail('Comments contract identity drift');
 const port = registry.ports?.[0];
 if (!port || port.name !== 'CommentsThreadPort') fail('port name drift');
 hasAll(JSON.stringify(port), expectedOperations, 'port operations');
@@ -98,7 +99,7 @@ for (const filePath of [
 }
 
 const manifest = read('crates/modules/rustok-comments/rustok-module.toml');
-hasAll(manifest, ['[fba.provider]', 'registry = "contracts/comments-fba-registry.json"', 'contract_version = "comments.thread.v1"'], 'manifest');
+hasAll(manifest, ['[fba.provider]', 'registry = "contracts/comments-fba-registry.json"', 'contract_id = "comments.thread"'], 'manifest');
 const cargo = read('crates/modules/rustok-comments/Cargo.toml');
 hasAll(cargo, [
   'rustok-api.workspace = true',
@@ -220,7 +221,8 @@ for (const entry of registry.contract_tests.cases) if (entry.runtime_evidence !=
 if (evidence.fallback_smoke.status !== 'planned' || evidence.fallback_smoke.runtime_evidence !== 'pending') fail('evidence fallback status drift');
 if (registry.contract_tests.fallback_smoke.status !== 'planned' || registry.contract_tests.fallback_smoke.runtime_evidence !== 'pending') fail('registry fallback status drift');
 
-if (runtimeSmoke.generated_from !== registryPath || runtimeSmoke.runner !== registry.evidence.runtime_order_smoke_runner || runtimeSmoke.status !== 'executable_no_compile' || runtimeSmoke.contract_version !== registry.contract_version) fail('runtime order smoke header drift');
+if (/^\s*contract_version\s*=/m.test(manifest)) fail('manifest retains a legacy Comments contract version');
+if (runtimeSmoke.generated_from !== registryPath || runtimeSmoke.runner !== registry.evidence.runtime_order_smoke_runner || runtimeSmoke.status !== 'executable_no_compile' || !isCurrentCommentsThreadContract(runtimeSmoke)) fail('runtime order smoke header drift');
 const fallbackProfiles = registry.contract_tests.fallback_smoke.profiles.slice().sort().join('|');
 const smokeProfiles = runtimeSmoke.fallback_profiles.slice().sort().join('|');
 if (fallbackProfiles !== smokeProfiles) fail('runtime order fallback profile drift');

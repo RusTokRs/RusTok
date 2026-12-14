@@ -34,6 +34,7 @@ interface ForumSectionProps {
   tenantId?: string | null;
   tenantSlug?: string | null;
   locale: string;
+  sectionHome?: React.ReactNode;
   initialCategoryId?: string | null;
   initialTopicId?: string | null;
   /** Reply id from `?reply=` on a notification or mention deep link. */
@@ -45,6 +46,7 @@ export function ForumSection({
   tenantId,
   tenantSlug,
   locale,
+  sectionHome,
   initialCategoryId = null,
   initialTopicId = null,
   initialReplyId = null,
@@ -356,6 +358,8 @@ export function ForumSection({
   return (
     <ComposerProvider tenantId={tenantId} tenantSlug={tenantSlug}>
       <MemberCardProvider cards={memberCards}>
+        {activeView === 'topics' && activeTab === 'latest' && !normalizedSearchQuery &&
+         !selectedCategoryId && !selectedTopicId && sectionHome}
         <section className="overflow-hidden rounded-[2rem] border border-border bg-gradient-to-br from-card via-card to-muted/35 p-6 sm:p-8 shadow-sm">
           {/* Header & View Switcher */}
           <div className="flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">

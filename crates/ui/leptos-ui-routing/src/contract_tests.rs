@@ -19,6 +19,7 @@ fn test_route_context_query_reader_contract() {
     query.insert("sort".to_string(), "created_at".to_string());
 
     let ctx = UiRouteContext {
+        hide_storefront_locale_prefix: false,
         route_segment: Some("articles".to_string()),
         subpath: Some("list".to_string()),
         locale: Some("en-US".to_string()),

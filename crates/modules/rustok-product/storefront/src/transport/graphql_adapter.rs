@@ -3,7 +3,8 @@
 use super::native_server_adapter::ApiError;
 use crate::catalog_controls::CatalogListInput;
 use crate::model::{
-    ProductCatalogFacet, ProductCatalogSearchOption, ProductCatalogSearchOptions, ProductDetail,
+    ProductCatalogCategoryOption, ProductCatalogFacet, ProductCatalogSearchOption,
+    ProductCatalogSearchOptions, ProductDetail,
     ProductList, ProductPricingDetail,
 };
 use rustok_graphql::{GraphqlRequest, execute as execute_graphql, graphql_url};
@@ -14,7 +15,7 @@ const STOREFRONT_PRODUCT_QUERY: &str = "query StorefrontCommerceProduct($locale:
 const STOREFRONT_SAME_BRAND_QUERY: &str = "query StorefrontSameBrand($locale: String, $filter: StorefrontProductCatalogFilter, $brandId: UUID!) { storefrontProductCatalog(locale: $locale, filter: $filter, brandId: $brandId) { items { id title status publishedAt primaryImage { mediaId url altText } } } }";
 const STOREFRONT_RECOMMENDATIONS_QUERY: &str = "query StorefrontProductRecommendations($productId: UUID!, $locale: String, $currencyCode: String) { storefrontProductRecommendations(productId: $productId, locale: $locale, currencyCode: $currencyCode) { related { ...RecommendationCard } accessories { ...RecommendationCard } } } fragment RecommendationCard on GqlStorefrontRelatedProduct { id title handle image { mediaId url altText position } priceFrom { currencyCode amount compareAtAmount onSale } }";
 const STOREFRONT_PRICING_PRODUCT_QUERY: &str = "query StorefrontProductPricing($locale: String, $id: UUID!, $currencyCode: String, $regionId: UUID, $priceListId: UUID, $channelId: UUID, $channelSlug: String, $quantity: Int) { storefrontPricingProduct(locale: $locale, id: $id, currencyCode: $currencyCode, regionId: $regionId, priceListId: $priceListId, channelId: $channelId, channelSlug: $channelSlug, quantity: $quantity) { resolutionContext { currencyCode regionId priceListId channelId channelSlug quantity } resolvedAt id variants { id title sku effectivePrice { source { priceId kind ruleKind adjustmentPercent } currencyCode amount compareAtAmount discountPercent onSale priceListId channelId channelSlug } } } }";
-const STOREFRONT_CATALOG_SEARCH_OPTIONS_QUERY: &str = "query StorefrontCatalogSearchOptions($locale: String!) { storefrontCatalogSearchOptions(locale: $locale) { categoryOptions { value label } attributeOptions { value label } } }";
+const STOREFRONT_CATALOG_SEARCH_OPTIONS_QUERY: &str = "query StorefrontCatalogSearchOptions($locale: String!) { storefrontCatalogSearchOptions(locale: $locale) { categoryOptions { value label name parentId } attributeOptions { value label } } }";
 const STOREFRONT_CATALOG_FACETS_QUERY: &str = "query StorefrontCatalogFacets($locale: String, $filter: StorefrontProductCatalogFilter, $facetCodes: [String!]!) { storefrontProductCatalogFacets(locale: $locale, filter: $filter, facetCodes: $facetCodes) { code label valueType isLocalized isEnumerable isTruncated totalProducts values { value label count } } }";
 
 impl From<rustok_graphql::GraphqlHttpError> for ApiError {
@@ -172,7 +173,7 @@ struct CatalogSearchOptionsResponse {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct GraphqlCatalogSearchOptions {
-    category_options: Vec<ProductCatalogSearchOption>,
+    category_options: Vec<ProductCatalogCategoryOption>,
     attribute_options: Vec<ProductCatalogSearchOption>,
 }
 
@@ -376,12 +377,16 @@ mod tests {
     fn search_option_projection_reads_graphql_camel_case() {
         let response = serde_json::from_str::<CatalogSearchOptionsResponse>(
             r#"{"storefrontCatalogSearchOptions":{
-                "categoryOptions":[{"value":"category","label":"Category"}],
+                "categoryOptions":[{"value":"category","label":"Category path","name":"Category","parentId":"00000000-0000-0000-0000-000000000001"}],
                 "attributeOptions":[{"value":"color","label":"Color"}]
             }}"#,
         )
         .expect("Commerce search option envelope should decode");
         assert_eq!(response.options.category_options[0].value, "category");
+        assert_eq!(
+            response.options.category_options[0].parent_id.as_deref(),
+            Some("00000000-0000-0000-0000-000000000001")
+        );
         assert_eq!(response.options.attribute_options[0].value, "color");
         assert!(
             serde_json::from_str::<CatalogSearchOptionsResponse>(

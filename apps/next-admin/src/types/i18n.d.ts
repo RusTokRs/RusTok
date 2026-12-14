@@ -190,6 +190,8 @@ export type AppMessageKey =
   | 'app.nav.orders'
   | 'app-nav-pageBuilder'
   | 'app.nav.pageBuilder'
+  | 'app-nav-pageHomepages'
+  | 'app.nav.pageHomepages'
   | 'app-nav-pages'
   | 'app.nav.pages'
   | 'app-nav-payments'
@@ -1426,8 +1428,22 @@ export type AppMessageKey =
   | 'modules.section.core'
   | 'modules-section-optional'
   | 'modules.section.optional'
+  | 'modules-settings-blogHomepage'
+  | 'modules.settings.blogHomepage'
+  | 'modules-settings-forumHomepage'
+  | 'modules.settings.forumHomepage'
   | 'modules-settings-integer-invalid'
   | 'modules.settings.integer.invalid'
+  | 'modules-settings-shopHomepage'
+  | 'modules.settings.shopHomepage'
+  | 'modules-settings-shopUrls-help'
+  | 'modules.settings.shopUrls.help'
+  | 'modules-settings-shopUrls-invalid'
+  | 'modules.settings.shopUrls.invalid'
+  | 'modules-settings-shopUrls-title'
+  | 'modules.settings.shopUrls.title'
+  | 'modules-settings-websiteHomepage'
+  | 'modules.settings.websiteHomepage'
   | 'modules-settings-writeUnconfirmed'
   | 'modules.settings.writeUnconfirmed'
   | 'modules-subtitle'
@@ -1442,6 +1458,78 @@ export type AppMessageKey =
   | 'oauthRotation.close'
   | 'oauthRotation-unconfirmed'
   | 'oauthRotation.unconfirmed'
+  | 'pages-homepages-assignment'
+  | 'pages.homepages.assignment'
+  | 'pages-homepages-blog'
+  | 'pages.homepages.blog'
+  | 'pages-homepages-category'
+  | 'pages.homepages.category'
+  | 'pages-homepages-channel'
+  | 'pages.homepages.channel'
+  | 'pages-homepages-channelDefault'
+  | 'pages.homepages.channelDefault'
+  | 'pages-homepages-channelPage'
+  | 'pages.homepages.channelPage'
+  | 'pages-homepages-chooseChannel'
+  | 'pages.homepages.chooseChannel'
+  | 'pages-homepages-clearHint'
+  | 'pages.homepages.clearHint'
+  | 'pages-homepages-defaultHint'
+  | 'pages.homepages.defaultHint'
+  | 'pages-homepages-description'
+  | 'pages.homepages.description'
+  | 'pages-homepages-findPage'
+  | 'pages.homepages.findPage'
+  | 'pages-homepages-forum'
+  | 'pages.homepages.forum'
+  | 'pages-homepages-inheriting'
+  | 'pages.homepages.inheriting'
+  | 'pages-homepages-invalidId'
+  | 'pages.homepages.invalidId'
+  | 'pages-homepages-language'
+  | 'pages.homepages.language'
+  | 'pages-homepages-loadError'
+  | 'pages.homepages.loadError'
+  | 'pages-homepages-loading'
+  | 'pages.homepages.loading'
+  | 'pages-homepages-noChannels'
+  | 'pages.homepages.noChannels'
+  | 'pages-homepages-nonWebHint'
+  | 'pages.homepages.nonWebHint'
+  | 'pages-homepages-noSlots'
+  | 'pages.homepages.noSlots'
+  | 'pages-homepages-notAssigned'
+  | 'pages.homepages.notAssigned'
+  | 'pages-homepages-overridden'
+  | 'pages.homepages.overridden'
+  | 'pages-homepages-overrideHint'
+  | 'pages.homepages.overrideHint'
+  | 'pages-homepages-pageId'
+  | 'pages.homepages.pageId'
+  | 'pages-homepages-reload'
+  | 'pages.homepages.reload'
+  | 'pages-homepages-save'
+  | 'pages.homepages.save'
+  | 'pages-homepages-saved'
+  | 'pages.homepages.saved'
+  | 'pages-homepages-saveError'
+  | 'pages.homepages.saveError'
+  | 'pages-homepages-section'
+  | 'pages.homepages.section'
+  | 'pages-homepages-shop'
+  | 'pages.homepages.shop'
+  | 'pages-homepages-site'
+  | 'pages.homepages.site'
+  | 'pages-homepages-target'
+  | 'pages.homepages.target'
+  | 'pages-homepages-title'
+  | 'pages.homepages.title'
+  | 'pages-homepages-unavailable'
+  | 'pages.homepages.unavailable'
+  | 'pages-homepages-unsupported'
+  | 'pages.homepages.unsupported'
+  | 'pages-homepages-webHint'
+  | 'pages.homepages.webHint'
   | 'pages-layout-changeAssignment'
   | 'pages.layout.changeAssignment'
   | 'pages-layout-contextAfterCreate'
@@ -3700,6 +3788,8 @@ export interface AppMessageArgs {
   'app.nav.orders'?: Record<string, never>;
   'app-nav-pageBuilder'?: Record<string, never>;
   'app.nav.pageBuilder'?: Record<string, never>;
+  'app-nav-pageHomepages'?: Record<string, never>;
+  'app.nav.pageHomepages'?: Record<string, never>;
   'app-nav-pages'?: Record<string, never>;
   'app.nav.pages'?: Record<string, never>;
   'app-nav-payments'?: Record<string, never>;
@@ -4936,8 +5026,22 @@ export interface AppMessageArgs {
   'modules.section.core'?: Record<string, never>;
   'modules-section-optional'?: Record<string, never>;
   'modules.section.optional'?: Record<string, never>;
+  'modules-settings-blogHomepage'?: Record<string, never>;
+  'modules.settings.blogHomepage'?: Record<string, never>;
+  'modules-settings-forumHomepage'?: Record<string, never>;
+  'modules.settings.forumHomepage'?: Record<string, never>;
   'modules-settings-integer-invalid'?: Record<string, never>;
   'modules.settings.integer.invalid'?: Record<string, never>;
+  'modules-settings-shopHomepage'?: Record<string, never>;
+  'modules.settings.shopHomepage'?: Record<string, never>;
+  'modules-settings-shopUrls-help'?: Record<string, never>;
+  'modules.settings.shopUrls.help'?: Record<string, never>;
+  'modules-settings-shopUrls-invalid'?: Record<string, never>;
+  'modules.settings.shopUrls.invalid'?: Record<string, never>;
+  'modules-settings-shopUrls-title'?: Record<string, never>;
+  'modules.settings.shopUrls.title'?: Record<string, never>;
+  'modules-settings-websiteHomepage'?: Record<string, never>;
+  'modules.settings.websiteHomepage'?: Record<string, never>;
   'modules-settings-writeUnconfirmed'?: Record<string, never>;
   'modules.settings.writeUnconfirmed'?: Record<string, never>;
   'modules-subtitle'?: Record<string, never>;
@@ -4952,6 +5056,78 @@ export interface AppMessageArgs {
   'oauthRotation.close'?: Record<string, never>;
   'oauthRotation-unconfirmed'?: Record<string, never>;
   'oauthRotation.unconfirmed'?: Record<string, never>;
+  'pages-homepages-assignment'?: Record<string, never>;
+  'pages.homepages.assignment'?: Record<string, never>;
+  'pages-homepages-blog'?: Record<string, never>;
+  'pages.homepages.blog'?: Record<string, never>;
+  'pages-homepages-category'?: Record<string, never>;
+  'pages.homepages.category'?: Record<string, never>;
+  'pages-homepages-channel'?: Record<string, never>;
+  'pages.homepages.channel'?: Record<string, never>;
+  'pages-homepages-channelDefault'?: Record<string, never>;
+  'pages.homepages.channelDefault'?: Record<string, never>;
+  'pages-homepages-channelPage'?: Record<string, never>;
+  'pages.homepages.channelPage'?: Record<string, never>;
+  'pages-homepages-chooseChannel'?: Record<string, never>;
+  'pages.homepages.chooseChannel'?: Record<string, never>;
+  'pages-homepages-clearHint'?: Record<string, never>;
+  'pages.homepages.clearHint'?: Record<string, never>;
+  'pages-homepages-defaultHint'?: Record<string, never>;
+  'pages.homepages.defaultHint'?: Record<string, never>;
+  'pages-homepages-description'?: Record<string, never>;
+  'pages.homepages.description'?: Record<string, never>;
+  'pages-homepages-findPage'?: Record<string, never>;
+  'pages.homepages.findPage'?: Record<string, never>;
+  'pages-homepages-forum'?: Record<string, never>;
+  'pages.homepages.forum'?: Record<string, never>;
+  'pages-homepages-inheriting'?: Record<string, never>;
+  'pages.homepages.inheriting'?: Record<string, never>;
+  'pages-homepages-invalidId'?: Record<string, never>;
+  'pages.homepages.invalidId'?: Record<string, never>;
+  'pages-homepages-language'?: Record<string, never>;
+  'pages.homepages.language'?: Record<string, never>;
+  'pages-homepages-loadError'?: Record<string, never>;
+  'pages.homepages.loadError'?: Record<string, never>;
+  'pages-homepages-loading'?: Record<string, never>;
+  'pages.homepages.loading'?: Record<string, never>;
+  'pages-homepages-noChannels'?: Record<string, never>;
+  'pages.homepages.noChannels'?: Record<string, never>;
+  'pages-homepages-nonWebHint'?: Record<string, never>;
+  'pages.homepages.nonWebHint'?: Record<string, never>;
+  'pages-homepages-noSlots'?: Record<string, never>;
+  'pages.homepages.noSlots'?: Record<string, never>;
+  'pages-homepages-notAssigned'?: Record<string, never>;
+  'pages.homepages.notAssigned'?: Record<string, never>;
+  'pages-homepages-overridden'?: Record<string, never>;
+  'pages.homepages.overridden'?: Record<string, never>;
+  'pages-homepages-overrideHint'?: Record<string, never>;
+  'pages.homepages.overrideHint'?: Record<string, never>;
+  'pages-homepages-pageId'?: Record<string, never>;
+  'pages.homepages.pageId'?: Record<string, never>;
+  'pages-homepages-reload'?: Record<string, never>;
+  'pages.homepages.reload'?: Record<string, never>;
+  'pages-homepages-save'?: Record<string, never>;
+  'pages.homepages.save'?: Record<string, never>;
+  'pages-homepages-saved'?: Record<string, never>;
+  'pages.homepages.saved'?: Record<string, never>;
+  'pages-homepages-saveError'?: Record<string, never>;
+  'pages.homepages.saveError'?: Record<string, never>;
+  'pages-homepages-section'?: Record<string, never>;
+  'pages.homepages.section'?: Record<string, never>;
+  'pages-homepages-shop'?: Record<string, never>;
+  'pages.homepages.shop'?: Record<string, never>;
+  'pages-homepages-site'?: Record<string, never>;
+  'pages.homepages.site'?: Record<string, never>;
+  'pages-homepages-target'?: Record<string, never>;
+  'pages.homepages.target'?: Record<string, never>;
+  'pages-homepages-title'?: Record<string, never>;
+  'pages.homepages.title'?: Record<string, never>;
+  'pages-homepages-unavailable'?: Record<string, never>;
+  'pages.homepages.unavailable'?: Record<string, never>;
+  'pages-homepages-unsupported'?: Record<string, never>;
+  'pages.homepages.unsupported'?: Record<string, never>;
+  'pages-homepages-webHint'?: Record<string, never>;
+  'pages.homepages.webHint'?: Record<string, never>;
   'pages-layout-changeAssignment'?: Record<string, never>;
   'pages.layout.changeAssignment'?: Record<string, never>;
   'pages-layout-contextAfterCreate'?: Record<string, never>;
@@ -7211,6 +7387,8 @@ export interface AppMessages {
   'app.nav.orders': Record<string, never>;
   'app-nav-pageBuilder': Record<string, never>;
   'app.nav.pageBuilder': Record<string, never>;
+  'app-nav-pageHomepages': Record<string, never>;
+  'app.nav.pageHomepages': Record<string, never>;
   'app-nav-pages': Record<string, never>;
   'app.nav.pages': Record<string, never>;
   'app-nav-payments': Record<string, never>;
@@ -8447,8 +8625,22 @@ export interface AppMessages {
   'modules.section.core': Record<string, never>;
   'modules-section-optional': Record<string, never>;
   'modules.section.optional': Record<string, never>;
+  'modules-settings-blogHomepage': Record<string, never>;
+  'modules.settings.blogHomepage': Record<string, never>;
+  'modules-settings-forumHomepage': Record<string, never>;
+  'modules.settings.forumHomepage': Record<string, never>;
   'modules-settings-integer-invalid': Record<string, never>;
   'modules.settings.integer.invalid': Record<string, never>;
+  'modules-settings-shopHomepage': Record<string, never>;
+  'modules.settings.shopHomepage': Record<string, never>;
+  'modules-settings-shopUrls-help': Record<string, never>;
+  'modules.settings.shopUrls.help': Record<string, never>;
+  'modules-settings-shopUrls-invalid': Record<string, never>;
+  'modules.settings.shopUrls.invalid': Record<string, never>;
+  'modules-settings-shopUrls-title': Record<string, never>;
+  'modules.settings.shopUrls.title': Record<string, never>;
+  'modules-settings-websiteHomepage': Record<string, never>;
+  'modules.settings.websiteHomepage': Record<string, never>;
   'modules-settings-writeUnconfirmed': Record<string, never>;
   'modules.settings.writeUnconfirmed': Record<string, never>;
   'modules-subtitle': Record<string, never>;
@@ -8463,6 +8655,78 @@ export interface AppMessages {
   'oauthRotation.close': Record<string, never>;
   'oauthRotation-unconfirmed': Record<string, never>;
   'oauthRotation.unconfirmed': Record<string, never>;
+  'pages-homepages-assignment': Record<string, never>;
+  'pages.homepages.assignment': Record<string, never>;
+  'pages-homepages-blog': Record<string, never>;
+  'pages.homepages.blog': Record<string, never>;
+  'pages-homepages-category': Record<string, never>;
+  'pages.homepages.category': Record<string, never>;
+  'pages-homepages-channel': Record<string, never>;
+  'pages.homepages.channel': Record<string, never>;
+  'pages-homepages-channelDefault': Record<string, never>;
+  'pages.homepages.channelDefault': Record<string, never>;
+  'pages-homepages-channelPage': Record<string, never>;
+  'pages.homepages.channelPage': Record<string, never>;
+  'pages-homepages-chooseChannel': Record<string, never>;
+  'pages.homepages.chooseChannel': Record<string, never>;
+  'pages-homepages-clearHint': Record<string, never>;
+  'pages.homepages.clearHint': Record<string, never>;
+  'pages-homepages-defaultHint': Record<string, never>;
+  'pages.homepages.defaultHint': Record<string, never>;
+  'pages-homepages-description': Record<string, never>;
+  'pages.homepages.description': Record<string, never>;
+  'pages-homepages-findPage': Record<string, never>;
+  'pages.homepages.findPage': Record<string, never>;
+  'pages-homepages-forum': Record<string, never>;
+  'pages.homepages.forum': Record<string, never>;
+  'pages-homepages-inheriting': Record<string, never>;
+  'pages.homepages.inheriting': Record<string, never>;
+  'pages-homepages-invalidId': Record<string, never>;
+  'pages.homepages.invalidId': Record<string, never>;
+  'pages-homepages-language': Record<string, never>;
+  'pages.homepages.language': Record<string, never>;
+  'pages-homepages-loadError': Record<string, never>;
+  'pages.homepages.loadError': Record<string, never>;
+  'pages-homepages-loading': Record<string, never>;
+  'pages.homepages.loading': Record<string, never>;
+  'pages-homepages-noChannels': Record<string, never>;
+  'pages.homepages.noChannels': Record<string, never>;
+  'pages-homepages-nonWebHint': Record<string, never>;
+  'pages.homepages.nonWebHint': Record<string, never>;
+  'pages-homepages-noSlots': Record<string, never>;
+  'pages.homepages.noSlots': Record<string, never>;
+  'pages-homepages-notAssigned': Record<string, never>;
+  'pages.homepages.notAssigned': Record<string, never>;
+  'pages-homepages-overridden': Record<string, never>;
+  'pages.homepages.overridden': Record<string, never>;
+  'pages-homepages-overrideHint': Record<string, never>;
+  'pages.homepages.overrideHint': Record<string, never>;
+  'pages-homepages-pageId': Record<string, never>;
+  'pages.homepages.pageId': Record<string, never>;
+  'pages-homepages-reload': Record<string, never>;
+  'pages.homepages.reload': Record<string, never>;
+  'pages-homepages-save': Record<string, never>;
+  'pages.homepages.save': Record<string, never>;
+  'pages-homepages-saved': Record<string, never>;
+  'pages.homepages.saved': Record<string, never>;
+  'pages-homepages-saveError': Record<string, never>;
+  'pages.homepages.saveError': Record<string, never>;
+  'pages-homepages-section': Record<string, never>;
+  'pages.homepages.section': Record<string, never>;
+  'pages-homepages-shop': Record<string, never>;
+  'pages.homepages.shop': Record<string, never>;
+  'pages-homepages-site': Record<string, never>;
+  'pages.homepages.site': Record<string, never>;
+  'pages-homepages-target': Record<string, never>;
+  'pages.homepages.target': Record<string, never>;
+  'pages-homepages-title': Record<string, never>;
+  'pages.homepages.title': Record<string, never>;
+  'pages-homepages-unavailable': Record<string, never>;
+  'pages.homepages.unavailable': Record<string, never>;
+  'pages-homepages-unsupported': Record<string, never>;
+  'pages.homepages.unsupported': Record<string, never>;
+  'pages-homepages-webHint': Record<string, never>;
+  'pages.homepages.webHint': Record<string, never>;
   'pages-layout-changeAssignment': Record<string, never>;
   'pages.layout.changeAssignment': Record<string, never>;
   'pages-layout-contextAfterCreate': Record<string, never>;

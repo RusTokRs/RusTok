@@ -195,7 +195,7 @@ const STOREFRONT_PRICING_PRODUCT_QUERY = `
 const STOREFRONT_CATALOG_SEARCH_OPTIONS_QUERY = `
   query StorefrontCatalogSearchOptions($locale: String!) {
     storefrontCatalogSearchOptions(locale: $locale) {
-      categoryOptions { value label }
+      categoryOptions { value label name parentId }
       attributeOptions { value label }
     }
   }

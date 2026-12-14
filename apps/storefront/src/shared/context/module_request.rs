@@ -12,7 +12,12 @@ pub fn ModuleRequestProvider(
     children: Children,
 ) -> impl IntoView {
     let query = query_params.into_iter().collect::<BTreeMap<_, _>>();
+    #[cfg(feature = "ssr")]
+    let hide_storefront_locale_prefix = crate::locale_urls::bare_navigation();
+    #[cfg(not(feature = "ssr"))]
+    let hide_storefront_locale_prefix = false;
     provide_context(UiRouteContext {
+        hide_storefront_locale_prefix,
         locale,
         route_segment,
         subpath,

@@ -14,6 +14,8 @@ import { RelatedProductsSection } from "@rustok/product-relations-frontend";
 import { locales } from "@/i18n-config";
 import { cookies } from "next/headers";
 import { ADMIN_TOKEN_KEY } from "@rustok/ui-auth/browser";
+import { readStorefrontLocaleMode } from "@/shared/locale/read-storefront-mode";
+import { cleanStorefrontHref } from "@/shared/locale/public-path";
 import { ProductRouteClient } from "@/features/product/components/product-route-client";
 import { notFound } from "next/navigation";
 import { storefrontGraphql } from "@/shared/lib/graphql";
@@ -104,6 +106,9 @@ export default async function ProductDetailPage({
 
   const token = (await cookies()).get(ADMIN_TOKEN_KEY)?.value ?? null;
   const buyerPath = storefrontProductPath(locale, slug);
+  const publicBuyerPath = (await readStorefrontLocaleMode()) === "shopper"
+    ? cleanStorefrontHref(buyerPath, locale)
+    : undefined;
   const originalSearch = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) {
     if (Array.isArray(value))
@@ -158,6 +163,7 @@ export default async function ProductDetailPage({
           locale={locale}
           tenantSlug={tenantSlug}
           path={buyerPath}
+          publicPath={publicBuyerPath}
           localePaths={Object.fromEntries(
             locales.map((supported) => [
               supported,

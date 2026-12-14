@@ -63,11 +63,15 @@ richText-redo = Redo
 richText-editor = Rich text editor
 
 Catalog-title = Product Catalog
+Catalog-shopTitle = Shop
+Catalog-shopLanguages = Shop languages
 Catalog-subtitle = Explore our collection of products, variants, and curated bundles
 Catalog-viewAll = View all products
 Catalog-searchPlaceholder = Search products in catalog...
 Catalog-searchSubmit = Search catalog
 Catalog-allCategories = All Categories
+Catalog-categoryNavigation = Category navigation
+Catalog-childCategories = Subcategories
 Catalog-sortBy = Sort by
 Catalog-sortNewest = Publication date: newest first
 Catalog-sortOldest = Publication date: oldest first

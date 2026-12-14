@@ -1,5 +1,12 @@
 # rustok-forum
 
+## Storefront section homepage
+
+Set the Forum module's optional `storefront_home_page_id` to the UUID of a
+published Page Builder page. The optional content mounts only on the Forum
+overview, not on topic or category routes. This field requires both Forum
+and Pages and does not change the website homepage.
+
 ## Purpose
 
 `rustok-forum` owns the forum domain with forum-owned persistence.

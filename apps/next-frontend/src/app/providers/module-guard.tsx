@@ -11,7 +11,7 @@ export async function ModuleGuard({
   children,
   fallback,
 }: {
-  slug: string;
+  slug: string | readonly string[];
   children: ReactNode;
   fallback?: ReactNode;
 }) {
@@ -24,7 +24,8 @@ export async function ModuleGuard({
     return <ModulePolicyError />;
   }
 
-  if (!enabledModules.includes(slug)) {
+  const required = typeof slug === "string" ? [slug] : slug;
+  if (!required.every((module) => enabledModules.includes(module))) {
     if (fallback) {
       return <>{fallback}</>;
     }

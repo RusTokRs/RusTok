@@ -92,7 +92,7 @@ do not change the Tenant-owner count.
 - FFA status: `in_progress`
 - FBA status: `transport_verified`
 - Structural shape: `core_transport_ui`
-- Provider contract: `TenantReadPort` / `tenant.read_projection.v1` in
+- Provider contract: `TenantReadPort` / `tenant.read_projection` in
   `crates/modules/rustok-tenant/contracts/tenant-fba-registry.json`.
 - Static/runtime evidence:
   `crates/modules/rustok-tenant/contracts/evidence/tenant-contract-test-static-matrix.json`

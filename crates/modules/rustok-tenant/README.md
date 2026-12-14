@@ -38,7 +38,7 @@ Tenant routing domain is not a list of the tenant's storefront domains.
   and module lifecycle orchestration.
 - Tenant resolver invariants for `header`/`host`/`subdomain` resolution and disabled/not-found
   semantics are covered in `apps/server/tests/tenant_resolver_invariants_test.rs`.
-- Exposes `TenantReadPort` (`tenant.read_projection.v1`) for transport-neutral read projections by tenant id, slug, or domain with shared `rustok_api::PortContext`/`PortError` deadline semantics.
+- Exposes `TenantReadPort` (`tenant.read_projection`) for transport-neutral read projections by tenant id, slug, or domain with shared `rustok_api::PortContext`/`PortError` deadline semantics.
 - Exposes a read-only `TenantLocalePolicyPort` to modules. Tenant language
   configuration is a Tenant admin command guarded by `tenants:manage`.
   Its revision and idempotency receipts prevent conflicting updates.

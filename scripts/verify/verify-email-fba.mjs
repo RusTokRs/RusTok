@@ -21,12 +21,12 @@ const contractCargo = read('crates/modules/rustok-email/ports/Cargo.toml');
 if (pkg.scripts?.['verify:email:fba'] !== 'node scripts/verify/verify-email-fba.mjs && npm run verify:foundation:fba-runtime-smoke') fail('package script verify:email:fba drift');
 if (pkg.scripts?.['verify:foundation:fba-runtime-smoke'] !== 'node scripts/verify/verify-foundation-fba-runtime-smoke.mjs') fail('package script verify:foundation:fba-runtime-smoke drift');
 if (registry.schema_version !== 1 || registry.module !== 'email' || registry.role !== 'provider' || !['in_progress', 'boundary_ready', 'transport_verified'].includes(registry.status)) fail('registry identity/status drift');
-if (registry.contract_version !== 'email.delivery.v1') fail('contract version drift');
+if (registry.contract_id !== 'email.delivery' || Object.hasOwn(registry, 'contract_version')) fail('unversioned contract identity drift');
 const [port] = registry.ports ?? [];
 if (!port || port.name !== 'EmailDeliveryPort' || !port.operations.includes('send_transactional_email')) fail('EmailDeliveryPort operation missing');
 if (port.context !== 'rustok_api::PortContext' || port.error !== 'rustok_api::PortError') fail('context/error drift');
 if (port.deadline_required !== true || port.idempotency_required !== true) fail('email delivery must keep deadline + write idempotency semantics');
-if (!manifest.includes('[fba.provider]') || !manifest.includes('registry = "contracts/email-fba-registry.json"') || !manifest.includes('contract_version = "email.delivery.v1"')) fail('manifest FBA provider drift');
+if (!manifest.includes('[fba.provider]') || !manifest.includes('registry = "contracts/email-fba-registry.json"') || !manifest.includes('contract_id = "email.delivery"') || /^contract_version\s*=/m.test(manifest)) fail('manifest FBA provider drift');
 const symbols = new Set(rustPublicSymbols(contract).map(({ name }) => name));
 for (const { name } of registry.ports) {
   if (!symbols.has(name)) fail(`rustok-email-ports does not publish ${name}`);
@@ -48,7 +48,7 @@ const emailRow = central.split('\n').find((line) => line.startsWith('| `email` |
 if (!emailRow?.includes(registryPath) || !emailRow.includes(`| \`${registry.status}\` |`)) fail('central readiness board drift');
 if (registry.status === 'transport_verified' && evidence.status !== 'runtime_verified') fail('transport_verified email requires runtime_verified evidence');
 if (evidence.schema_version !== 1 || evidence.module !== 'email' || !['targeted_contract_tests_added_uncompiled', 'runtime_verified'].includes(evidence.status)) fail('evidence identity drift');
-if (evidence.generated_from !== registryPath || evidence.runner !== 'scripts/verify/verify-email-fba.mjs' || evidence.contract_version !== registry.contract_version) fail('evidence source/runner/version drift');
+if (evidence.generated_from !== registryPath || evidence.runner !== 'scripts/verify/verify-email-fba.mjs' || evidence.contract_id !== registry.contract_id || Object.hasOwn(evidence, 'contract_version')) fail('evidence source/runner/contract identity drift');
 if (!sameSet(evidence.profiles, registry.contract_tests.profiles)) fail('evidence profile drift');
 const rc = registry.contract_tests.cases.find((entry) => entry.operation === 'send_transactional_email');
 const ec = evidence.cases.find((entry) => entry.operation === 'send_transactional_email');

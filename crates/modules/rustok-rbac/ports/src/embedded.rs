@@ -1,5 +1,5 @@
 //! Native module declarations collected by the host during registration.
-//! Declarations do not grant permissions and do not participate in v1 decisions.
+//! Declarations do not grant permissions or participate in built-in permission decisions.
 
 use std::collections::{BTreeMap, BTreeSet};
 

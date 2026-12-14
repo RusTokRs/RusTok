@@ -11,7 +11,7 @@
 import { getTranslations } from '@rustok/next-fluent/server';
 import React from "react";
 import Image from "next/image";
-import Link from "next/link";
+import Link from "@/shared/locale/shopper-navigation";
 import { ArrowLeft, Calendar, Clock, Tag } from "lucide-react";
 import { RichTextHtml } from "@rustok/richtext/view";
 import type { BlogPostDetail, BlogPostSummary } from "../api/posts";

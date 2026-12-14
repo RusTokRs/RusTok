@@ -60,6 +60,16 @@
   are eligible. Authoring reads may resolve across channels. The response
   preserves the requested locale and uses the locale that owns the matched slug.
 - Published storefront output is selected through immutable landing artifacts.
+  Homepage, category decoration and section-home reads resolve an exact channel
+  and language and prefer the matched Web target's assignment. Otherwise the same
+  channel's shared assignment applies. Other channels are never considered.
+  A copied legacy assignment may still use its original publication fallback.
+  Current explicit assignments require a bound publication in their chosen language.
+- `pagesHomepageChannels` and `pagesHomepageWorkspace` expose actual channels,
+  targets and the available sections to Pages managers.
+  `setPagesHomepageAssignment` changes one slot at the observed Channel-profile
+  revision. The Channel owner locks the record, checks target ownership and
+  preserves unrelated settings; Pages validates the public page and language.
 - There is no public block entity, block service, block DTO or block mutation.
 
 ## Layout selection contract

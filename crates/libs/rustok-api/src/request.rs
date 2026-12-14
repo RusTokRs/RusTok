@@ -13,6 +13,15 @@ use crate::context::{
 const ADMIN_LOCALE_COOKIE: &str = "rustok-admin-locale";
 const MEDUSA_LOCALE_HEADER: &str = "x-medusa-locale";
 
+/// Read the URL presentation flag from a trusted Channel module settings snapshot.
+pub fn hide_storefront_locale_prefix(channel_settings: &serde_json::Value) -> bool {
+    channel_settings
+        .get("hide_storefront_locale_prefix")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+}
+
+
 #[derive(Debug, Clone)]
 pub struct RequestContext {
     pub tenant_id: Uuid,

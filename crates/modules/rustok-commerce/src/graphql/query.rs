@@ -126,6 +126,31 @@ fn product_schema_read_port(
 
 #[Object]
 impl CommerceQuery {
+    /// Exact shop address for each enabled site language, using trusted tenant settings.
+    async fn storefront_shop_routes(
+        &self,
+        ctx: &Context<'_>,
+    ) -> Result<Vec<crate::storefront_shop_routes::ShopLocaleRoute>> {
+        use crate::storefront_shop_routes::{read_shop_routes, shop_route_channel_admitted};
+        rustok_api::graphql::require_modules_enabled(ctx, &[MODULE_SLUG, PRODUCT_MODULE_SLUG]).await?;
+        let tenant = ctx.data::<TenantContext>()?;
+        let request = ctx.data::<RequestContext>()?;
+        let db = ctx.data::<DatabaseConnection>()?;
+        if !tenant.is_active
+            || ctx.data_opt::<AuthContext>().is_some_and(|auth| auth.tenant_id != tenant.id)
+            || !shop_route_channel_admitted(db, tenant.id, request).await.map_err(|_| {
+                <FieldError as GraphQLError>::internal_error("Shop availability could not be verified")
+            })?
+        {
+            return Err(<FieldError as GraphQLError>::permission_denied("Shop is not available"));
+        }
+        let policy = ctx.data::<rustok_api::SiteLocaleAdmission>()?;
+        let locales: Vec<_> = policy.enabled_locales().map(str::to_owned).collect();
+        read_shop_routes(db, tenant.id, &locales).await.map_err(|_| {
+            <FieldError as GraphQLError>::internal_error("Shop addresses are unavailable")
+        })
+    }
+
     /// Owner-consistent planning through the host-selected Product command provider.
     async fn preview_product_variant_axes(
         &self,
@@ -2347,7 +2372,7 @@ impl CommerceQuery {
             &port_context,
             "storefront_catalog_search_options",
         )?;
-        let category_options = schema_read_port
+        let categories = schema_read_port
             .list_categories(port_context.clone())
             .await
             .map_err(|error| {
@@ -2356,10 +2381,15 @@ impl CommerceQuery {
                     error,
                     "storefront_catalog_search_options",
                 ))
-            })?
+            })?;
+        let category_options = rustok_product::services::storefront_category_options(categories)
             .into_iter()
-            .filter_map(|category| category.into_search_filter_option())
-            .map(|(value, label)| GqlProductCatalogSearchOption { value, label })
+            .map(|category| GqlProductCatalogSearchOption {
+                value: category.value,
+                label: category.label,
+                name: Some(category.name),
+                parent_id: category.parent_id,
+            })
             .collect();
         let attribute_options = schema_read_port
             .list_attributes(port_context.clone())
@@ -2373,7 +2403,12 @@ impl CommerceQuery {
             })?
             .into_iter()
             .filter_map(|attribute| attribute.into_search_filter_option())
-            .map(|(value, label)| GqlProductCatalogSearchOption { value, label })
+            .map(|(value, label)| GqlProductCatalogSearchOption {
+                value,
+                label,
+                name: None,
+                parent_id: None,
+            })
             .collect();
 
         Ok(GqlProductCatalogSearchOptions {

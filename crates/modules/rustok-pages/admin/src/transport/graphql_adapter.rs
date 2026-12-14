@@ -520,6 +520,56 @@ where
     .await
 }
 
+const HOMEPAGE_CHANNELS_QUERY: &str = "query PagesHomepageChannels { pagesHomepageChannels { id name slug targets { id targetType label isWeb supportsPages } } }";
+const HOMEPAGE_WORKSPACE_QUERY: &str = "query PagesHomepageWorkspace($channelId: UUID!, $targetId: UUID) { pagesHomepageWorkspace(channelId: $channelId, targetId: $targetId) { channelId targetId revision locales sections { key } assignments { locale section pageId inheritedPageId } } }";
+const HOMEPAGE_ASSIGNMENT_MUTATION: &str = "mutation SetPagesHomepageAssignment($input: SetPagesHomepageAssignmentInput!) { setPagesHomepageAssignment(input: $input) { channelId targetId revision locales sections { key } assignments { locale section pageId inheritedPageId } } }";
+
+pub(crate) async fn fetch_homepage_channels(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+) -> Result<Vec<crate::model::HomepageChannel>, ApiError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Response { pages_homepage_channels: Vec<crate::model::HomepageChannel> }
+    let response: Response = request(HOMEPAGE_CHANNELS_QUERY, serde_json::json!({}), token, tenant_slug).await?;
+    Ok(response.pages_homepage_channels)
+}
+
+pub(crate) async fn fetch_homepage_workspace(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    channel_id: uuid::Uuid,
+    target_id: Option<uuid::Uuid>,
+) -> Result<crate::model::HomepageWorkspace, ApiError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Response { pages_homepage_workspace: crate::model::HomepageWorkspace }
+    let response: Response = request(
+        HOMEPAGE_WORKSPACE_QUERY,
+        serde_json::json!({ "channelId": channel_id, "targetId": target_id }),
+        token,
+        tenant_slug,
+    ).await?;
+    Ok(response.pages_homepage_workspace)
+}
+
+pub(crate) async fn save_homepage_assignment(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    input: crate::model::HomepageAssignmentInput,
+) -> Result<crate::model::HomepageWorkspace, ApiError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Response { set_pages_homepage_assignment: crate::model::HomepageWorkspace }
+    let response: Response = request(
+        HOMEPAGE_ASSIGNMENT_MUTATION,
+        serde_json::json!({ "input": input }),
+        token,
+        tenant_slug,
+    ).await?;
+    Ok(response.set_pages_homepage_assignment)
+}
+
 pub(crate) async fn starter_editor_document(
     token: Option<String>,
     tenant_slug: Option<String>,

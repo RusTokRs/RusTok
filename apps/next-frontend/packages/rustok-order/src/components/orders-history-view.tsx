@@ -11,8 +11,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
+import Link from "@/shared/locale/shopper-navigation";
+import { useStorefrontRouter as useRouter } from "@/shared/locale/shopper-navigation";
 import {
   ArrowRight,
   Calendar,

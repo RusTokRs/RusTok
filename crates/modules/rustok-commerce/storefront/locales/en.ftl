@@ -90,3 +90,6 @@ commerce-checkout-ownerDeliveryRequired = Choose a confirmed shipping method for
 commerce-checkout-unconfirmed = The order result is unconfirmed. Check your orders or retry this same checkout.
 
 commerce-checkout-deliveryCountryUnconfirmed = The new delivery country has not been confirmed. Check the updated cart before trying again.
+
+commerce-shop-title = Shop
+commerce-shop-open-catalog = Browse the catalog

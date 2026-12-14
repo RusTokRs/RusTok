@@ -1,4 +1,4 @@
-//! Public transport-neutral contract for `email.delivery.v1`.
+//! Public transport-neutral contract for `email.delivery`.
 
 use std::fmt;
 

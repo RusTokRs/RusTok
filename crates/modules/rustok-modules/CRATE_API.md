@@ -194,6 +194,11 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   cursors across UUID forms; existing collisions block migration and require
   reconciliation. Cursor reads and updates preserve the existing physical
   tenant key and fail if multiple representations exist for one consumer.
+- `ModuleLifecycleDbWriter::update_static_settings_with_requirements` checks
+  host-declared prerequisites only for changed fields in a normalized static
+  settings write. This keeps dormant settings intact and performs the check
+  after handling completed operation receipts, without moving section ownership
+  into the generic settings lifecycle.
 - `ModuleLifecycleDbWriter::with_static_settings_schema` supplies the active
   host-resolved schema for one static module. Enables with this schema validate
   retained settings under the lifecycle claim and persist the normalized value

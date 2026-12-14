@@ -10,6 +10,7 @@
 pub mod dto;
 pub mod entities;
 pub mod error;
+pub mod homepage_assignments;
 mod index_identity;
 pub mod index_projection;
 pub mod invalidation_generation;

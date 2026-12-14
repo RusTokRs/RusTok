@@ -98,8 +98,11 @@ import { ModuleUpdateCard } from './module-update-card';
 import { TransitionControlCard, type TransitionAction } from './transition-control-card';
 import { RecoveryWorkspace } from './recovery-workspace';
 import { ModuleSettingsDialog } from './module-settings-dialog';
+import { useEnabledModulesContext } from '@/shared/lib/enabled-modules-context';
 import { ForumModuleSettingsFields } from './module-settings-fields/forum';
 import { BlogModuleSettingsFields } from './module-settings-fields/blog';
+import { CommerceShopRoutesFields, SHOP_URLS_SETTING } from './module-settings-fields/shop-routes';
+import { fetchSiteLanguageSelection, type EnabledSiteLanguage } from '@/shared/api/site-languages-api';
 
 interface ModulesListProps {
   apiOpts: GqlOpts;
@@ -257,6 +260,7 @@ export function ModulesList({
   buildHistory: initialBuildHistory,
   loadErrors = []
 }: ModulesListProps) {
+  const { enabledModules } = useEnabledModulesContext();
   const [modules, setModules] = useState(initialModules);
   const [marketplaceCatalog, setMarketplaceCatalog] = useState(
     initialMarketplaceModules
@@ -313,6 +317,7 @@ export function ModulesList({
     slug: string;
     settings: string;
     settingsSchema: ModuleSettingField[];
+    siteLanguages?: EnabledSiteLanguage[];
     revision: number;
     scope: GqlOpts | null;
     request: number;
@@ -400,6 +405,10 @@ export function ModulesList({
           activeScope.current !== apiOpts
         )
           return;
+        const siteLanguages =
+          slug === "commerce" && current.settingsSchema.some(({ key }) => key === SHOP_URLS_SETTING)
+            ? (await fetchSiteLanguageSelection(apiOpts)).enabledLanguages
+            : undefined;
         setSettingsDialog((prev) =>
           activeScope.current !== apiOpts || request !== settingsRequest.current
             ? prev
@@ -408,6 +417,7 @@ export function ModulesList({
                 slug,
                 settings: current.settings,
                 settingsSchema: current.settingsSchema,
+                siteLanguages,
                 revision: current.revision,
                 scope: apiOpts,
                 request
@@ -1718,6 +1728,7 @@ export function ModulesList({
           moduleSlug={settingsDialog.slug}
           initialSettings={settingsDialog.settings}
           settingsSchema={settingsDialog.settingsSchema}
+          enabledModules={enabledModules}
           expectedRevision={settingsDialog.revision}
           open={settingsDialog.open}
           onOpenChange={(open) => {
@@ -1749,6 +1760,11 @@ export function ModulesList({
             );
           }}
           apiOpts={apiOpts}
+          settingsExtension={settingsDialog.siteLanguages ? (context) =>
+            context.visibleSettingKeys.includes(SHOP_URLS_SETTING) && settingsDialog.siteLanguages ? (
+              <CommerceShopRoutesFields {...context} languages={settingsDialog.siteLanguages} />
+            ) : null
+          : undefined}
           settingsFields={
             settingsDialog.slug === 'forum'
               ? ({

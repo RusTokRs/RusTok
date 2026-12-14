@@ -37,13 +37,14 @@ const storefrontEnabledModulesNative = read('apps/storefront/src/shared/context/
 
 if (registry.schema_version !== 1) fail('registry schema_version must be 1');
 if (registry.module !== 'tenant' || registry.role !== 'provider' || !['boundary_ready', 'transport_verified'].includes(registry.status)) fail('registry identity/status drift');
-if (registry.contract_version !== 'tenant.read_projection.v1') fail('contract version drift');
+if (registry.contract_id !== 'tenant.read_projection' || Object.hasOwn(registry, 'contract_version')) fail('unversioned contract identity drift');
 const [port] = registry.ports ?? [];
 if (!port || port.name !== 'TenantReadPort') fail('TenantReadPort missing');
+if (Object.hasOwn(port, 'contract_version') || Object.hasOwn(port, 'contract_id')) fail('declare the contract identity only at the registry root');
 if (!port.operations.includes('read_tenant')) fail('port lacks read_tenant');
 if (port.context !== 'crates/modules/rustok-tenant/src/ports.rs::PortContext' || port.error !== 'crates/modules/rustok-tenant/src/ports.rs::PortError') fail('context/error drift');
 if (port.deadline_required !== true || port.idempotency_required !== false) fail('tenant read projection must be read-like with deadline semantics');
-if (!manifest.includes('[fba.provider]') || !manifest.includes('registry = "contracts/tenant-fba-registry.json"') || !manifest.includes('contract_version = "tenant.read_projection.v1"')) fail('manifest metadata drift');
+if (!manifest.includes('[fba.provider]') || !manifest.includes('registry = "contracts/tenant-fba-registry.json"') || !manifest.includes('contract_id = "tenant.read_projection"') || /^[ 	]*contract_version\s*=/m.test(manifest)) fail('manifest metadata drift');
 if (!cargo.includes('rustok-api.workspace = true')) fail('tenant FBA provider must depend on shared rustok-api PortContext/PortError');
 {
   // The registry names the ports consumers import; the crate root has to publish exactly those,
@@ -252,7 +253,7 @@ if (!plan.includes(`- FBA status: \`${registry.status}\``) || !plan.includes(reg
 if (!central.includes('| `tenant` |') || !central.includes(registryPath) || !central.includes(`| \`tenant\` | admin | \`in_progress\` | \`${registry.status}\``)) fail('central readiness board drift');
 if (registry.status === 'transport_verified' && evidence.status !== 'runtime_verified') fail('transport_verified tenant requires runtime_verified evidence');
 if (evidence.schema_version !== 1 || evidence.module !== 'tenant' || evidence.status !== 'runtime_verified') fail('evidence identity drift');
-if (evidence.generated_from !== registryPath || evidence.runner !== 'scripts/verify/verify-tenant-fba.mjs' || evidence.contract_version !== registry.contract_version) fail('evidence source/runner/version drift');
+if (evidence.generated_from !== registryPath || evidence.runner !== 'scripts/verify/verify-tenant-fba.mjs' || evidence.contract_id !== registry.contract_id || Object.hasOwn(evidence, 'contract_version')) fail('evidence source/runner/contract identity drift');
 if (!sameSet(evidence.profiles, registry.contract_tests.profiles)) fail('evidence profile drift');
 const registryCase = registry.contract_tests.cases.find((entry) => entry.operation === 'read_tenant');
 const evidenceCase = evidence.cases.find((entry) => entry.operation === 'read_tenant');

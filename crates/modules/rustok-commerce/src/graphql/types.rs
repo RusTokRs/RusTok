@@ -290,6 +290,10 @@ pub struct GqlCatalogCategorySummary {
 pub struct GqlProductCatalogSearchOption {
     pub value: String,
     pub label: String,
+    /// Localized short category name; unset for attribute options.
+    pub name: Option<String>,
+    /// Exact parent category selected from the same directory.
+    pub parent_id: Option<String>,
 }
 
 #[derive(SimpleObject)]

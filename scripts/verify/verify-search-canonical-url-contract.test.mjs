@@ -121,7 +121,11 @@ function fixture({
       ? "mod navigation; navigation::enrich_search_result_urls(&mut payload); blog_result_url"
       : "execute_selected_transport(...).await",
   );
-  write(root, adminNativeRootPath, 'include!("native_server_adapter/mapping.rs");');
+  write(
+    root,
+    adminNativeRootPath,
+    "mod mapping;\nuse mapping::*;\nlet payload = map_search_preview_payload(preview, facets, plan);",
+  );
   write(
     root,
     adminNativeMappingPath,

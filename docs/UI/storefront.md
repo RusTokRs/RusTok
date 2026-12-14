@@ -43,12 +43,32 @@ All implementations must maintain a unified backend, routing, locale, and module
 ## Canonical Routing and Locale
 
 - Canonical URL policy and alias storage live in the backend/domain layer, not in the storefront host.
+- Commerce owns the Shop landing's locale-to-segment mapping through
+  `storefront_shop_urls` and the public `storefrontShopRoutes` projection. The
+  host matches only an exact admitted locale and owner-issued segment, or the
+  built-in `shop` entry as a temporary redirect to the current mapping. This
+  does not install a wildcard page or change catalog, checkout or site-home URLs.
+
 - The storefront uses a backend preflight for canonical route resolution before rendering a page.
 - Effective locale is selected by the runtime/host layer once and then passed through to the UI surface. A malformed explicit locale path selector is a missing route, not a request to render Home or a module in the fallback locale; valid locale preferences remain subject to tenant site-locale admission.
 - Manifest-entry adapters use `UiRouteContext.locale` and module-owned locale bundles from `[provides.storefront_ui.i18n]`; hardcoded copy is acceptable only as the last fallback for a missing key.
 - Query-based locale fallback is allowed only as a backward-compatible path; module-owned UI must not introduce its own fallback chain.
 - Route/query parity between `apps/storefront`, `apps/next-frontend` and `rustok_frontend_mobile` must be maintained at the level of
   key semantics and host contract, even if specific helper implementations differ.
+
+### Optional short storefront URLs
+
+The site's Modules → Channels settings may set `hide_storefront_locale_prefix`
+to turn on shopper-facing short addresses. With the setting off, existing
+prefixed routing remains unchanged. The storefront can keep a visitor's chosen
+language in its own first-party preference cookie, separate from admin language.
+This does not alter product, page, Shop or Forum route identities.
+
+Explicit, language-qualified URLs remain available independent of the cookie.
+Use those stable language variants in canonical language references and
+`hreflang` where the owner exposes translations. Cookie-dependent storefront
+documents must not be cached publicly or treated as the independent URLs of
+each translation. See [Google Search Central](https://developers.google.com/search/docs/specialty/international/managing-multi-regional-sites).
 
 ## Parity with Next.js and Flutter Storefront
 

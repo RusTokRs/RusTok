@@ -13964,6 +13964,7 @@ dependencies = [
  "rustok-payment-storefront",
  "rustok-pricing",
  "rustok-region",
+ "rustok-ui",
  "rustok-ui-core",
  "rustok-ui-i18n",
  "rustok-ui-transport",

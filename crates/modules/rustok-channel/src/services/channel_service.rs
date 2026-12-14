@@ -436,8 +436,11 @@ impl ChannelService {
             check_expected_name_locale(locale, expected_name_locale)?;
         }
         let now = chrono::Utc::now().into();
-        let settings =
+        let mut settings =
             normalize_channel_settings(input.settings.unwrap_or_else(|| serde_json::json!({})))?;
+        if let Some(settings) = settings.as_object_mut() {
+            settings.remove(crate::homepage_assignments::HOMEPAGE_ASSIGNMENTS_KEY);
+        }
         let model = ChannelActiveModel {
             id: Set(generate_id()),
             tenant_id: Set(input.tenant_id),
@@ -528,7 +531,16 @@ impl ChannelService {
         } else {
             None
         };
-        let settings = settings.filter(|settings| *settings != channel.settings);
+        let settings = settings.map(|mut settings| {
+            if let Some(object) = settings.as_object_mut() {
+                let key = crate::homepage_assignments::HOMEPAGE_ASSIGNMENTS_KEY;
+                object.remove(key);
+                if let Some(profile) = channel.settings.get(key) {
+                    object.insert(key.to_owned(), profile.clone());
+                }
+            }
+            settings
+        }).filter(|settings| *settings != channel.settings);
         if name_change.is_none() && settings.is_none() {
             let response = self.project_channel(&txn, channel).await?;
             txn.commit().await?;

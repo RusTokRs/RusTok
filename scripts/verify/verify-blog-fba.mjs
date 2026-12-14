@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { isCurrentCommentsThreadContract, matchesBlogCommentsOperations } from './lib/comments-fba-contract.mjs';
 import { collectBlogFbaVerificationChainFailures } from './blog-fba-verification-chain.mjs';
 import { blogProjectionRestartWiringFailures, hasBlogProjectionRegistration } from './blog-comment-projection-wiring.mjs';
 
@@ -147,10 +148,13 @@ if (aiRichtextBoundary.schema_version !== 2 || aiRichtextBoundary.status !== 'so
 const dependency = registry.provider_dependencies?.[0];
 if (!dependency) fail('missing comments provider dependency');
 if (dependency.module !== 'comments' || dependency.registry !== providerPath) fail('provider dependency identity drift');
-if (dependency.contract_version !== provider.contract_version || dependency.port !== 'CommentsThreadPort') fail('provider contract/port drift');
+if (
+  dependency.port !== 'CommentsThreadPort' ||
+  ![dependency, provider].every(isCurrentCommentsThreadContract)
+) fail('provider contract/port drift');
 if (provider.schema_version !== 5) fail('comments provider registry schema_version drift');
 if (provider.module !== 'comments' || provider.role !== 'provider' || !['in_progress', 'boundary_ready'].includes(provider.status)) fail('comments provider status drift');
-sameSet(dependency.operations, provider.ports?.[0]?.operations ?? [], 'consumer/provider operations');
+if (!matchesBlogCommentsOperations(registry, dependency, provider)) fail('consumer/provider operations drift');
 sameSet(dependency.fallback_profiles, provider.consumers?.find(c => c.module === 'blog')?.fallback_profiles ?? [], 'consumer/provider fallback profiles');
 sameSet(dependency.degraded_modes, provider.consumers?.find(c => c.module === 'blog')?.degraded_modes ?? [], 'consumer/provider degraded modes');
 if (dependency.context !== 'rustok_api::ports::PortContext' || dependency.error !== 'rustok_api::ports::PortError') fail('consumer context/error drift');
@@ -175,7 +179,7 @@ hasAll(manifest, [
   '[fba.consumer]',
   'registry = "contracts/blog-fba-registry.json"',
   'profile = "blog_post_comments"',
-  'provider_contracts = ["comments.thread.v1"]',
+  'provider_contracts = ["comments.thread"]',
   'context = "rustok_api::ports::PortContext"',
   'error = "rustok_api::ports::PortError"',
   'fallback_profiles = []',

@@ -11,7 +11,7 @@
 "use client";
 
 import { useCallback, useId, useMemo, useRef, useState } from "react";
-import Link from "next/link";
+import Link from "@/shared/locale/shopper-navigation";
 import { ArrowLeft, ChevronLeft, ChevronRight, ExternalLink, Maximize2, Package, X } from "lucide-react";
 import { Button } from "@/shared/ui/base/button";
 import { useTranslations } from "@rustok/next-fluent/client";

@@ -11,6 +11,139 @@ const MODULE_SLUG: &str = "pages";
 #[cfg(feature = "ssr")]
 use rustok_api::PLATFORM_FALLBACK_LOCALE;
 
+/// Resolve the assigned homepage inside a real storefront document request.
+#[cfg(feature = "ssr")]
+pub async fn read_published_storefront_home(
+    locale: &str,
+) -> Option<crate::model::PublishedStorefrontHome> {
+    let scope = trusted_storefront_pages_scope(locale, &[MODULE_SLUG]).await?;
+    match scope.service
+        .storefront_home(scope.tenant.id, &scope.locale, &scope.default_locale, scope.channel.as_deref(), scope.web_target.as_deref())
+        .await
+    {
+        Ok(home) => home.map(|home| crate::model::PublishedStorefrontHome {
+            title: home.title,
+            description: home.description,
+            landing: published_landing(home.landing),
+        }),
+        Err(_) => {
+            tracing::warn!("Published Pages home is unavailable; serving the standard storefront home");
+            None
+        }
+    }
+}
+
+/// Read the shared category decoration for a Product-admitted category page.
+/// It is request-only: no browser endpoint, tenant selector, or fallback credentials.
+#[cfg(feature = "ssr")]
+pub async fn read_published_storefront_category_layout(locale: &str) -> Option<PublishedLanding> {
+    let scope = trusted_storefront_pages_scope(locale, &[MODULE_SLUG, "commerce", "product"]).await?;
+    match scope.service
+        .storefront_category_layout(scope.tenant.id, &scope.locale, &scope.default_locale, scope.channel.as_deref(), scope.web_target.as_deref())
+        .await
+    {
+        Ok(artifact) => artifact.map(published_landing),
+        Err(_) => {
+            tracing::warn!("Published Pages category layout is unavailable; serving the standard Product category");
+            None
+        }
+    }
+}
+
+/// Read the published layout for an independently assigned section root.
+#[cfg(feature = "ssr")]
+pub async fn read_published_storefront_section_home(
+    locale: &str,
+    section: rustok_pages::StorefrontSection,
+) -> Option<PublishedLanding> {
+    let required_modules = [MODULE_SLUG, section.module_slug()];
+    let modules = if section == rustok_pages::StorefrontSection::Shop {
+        &[MODULE_SLUG, "commerce", "product"][..]
+    } else {
+        &required_modules
+    };
+    let scope = trusted_storefront_pages_scope(locale, modules).await?;
+    match scope.service.storefront_section_home(
+        scope.tenant.id, section, &scope.locale, &scope.default_locale, scope.channel.as_deref(), scope.web_target.as_deref(),
+    ).await {
+        Ok(artifact) => artifact.map(published_landing),
+        Err(_) => {
+            tracing::warn!(section = section.module_slug(), "Published section home unavailable; serving the standard section");
+            None
+        }
+    }
+}
+
+#[cfg(feature = "ssr")]
+struct TrustedStorefrontPagesScope {
+    service: rustok_pages::PageService,
+    tenant: rustok_api::TenantContext,
+    locale: String,
+    default_locale: String,
+    channel: Option<String>,
+    web_target: Option<String>,
+}
+
+#[cfg(feature = "ssr")]
+async fn trusted_storefront_pages_scope(
+    locale: &str,
+    required_modules: &[&str],
+) -> Option<TrustedStorefrontPagesScope> {
+    use rustok_api::{
+        HostRuntimeContext, RequestContext, TenantContext,
+        module_policy::SharedModuleEffectivePolicyReader,
+    };
+    use rustok_channel::ChannelService;
+    use rustok_core::events::TransactionalEventBus;
+
+    let host = use_context::<HostRuntimeContext>()?;
+    let tenant = leptos_axum::extract::<TenantContext>().await.ok()?;
+    let request = leptos_axum::extract::<RequestContext>().await.ok()?;
+    if !tenant.is_active || tenant.id.is_nil() || request.tenant_id != tenant.id {
+        return None;
+    }
+    let policy = host.shared_get::<SharedModuleEffectivePolicyReader>()?.0.resolve(tenant.id).await.ok()?;
+    if !required_modules.iter().all(|slug|
+        policy.decisions.iter().any(|decision| decision.module_slug == *slug && decision.enabled)
+    ) {
+        return None;
+    }
+    let channel = match (request.channel_id, request.channel_slug.as_deref()) {
+        (Some(id), Some(slug)) if !id.is_nil() => {
+            let slug = normalize_channel_slug(Some(slug))?;
+            let channels = ChannelService::new(host.db_clone());
+            for module in required_modules {
+                if !channels.is_module_enabled_for_tenant(tenant.id, id, module).await.ok()? {
+                    return None;
+                }
+            }
+            Some(slug)
+        }
+        (None, None) => None,
+        // Never widen a rejected or incomplete trusted channel selector.
+        _ => return None,
+    };
+    let web_target = leptos_axum::extract::<rustok_api::OptionalChannel>().await.ok()
+        .and_then(|channel| channel.0)
+        .filter(|selected| selected.tenant_id == tenant.id
+            && selected.is_active
+            && Some(selected.id) == request.channel_id
+            && Some(selected.slug.as_str()) == channel.as_deref()
+            && selected.target_type.as_deref() == Some("web_domain"))
+        .and_then(|selected| selected.target_value);
+    let locale = rustok_api::normalize_locale_tag(locale)?;
+    let default_locale = normalize_tenant_fallback_locale(&tenant.default_locale);
+    let events = host.shared_get::<TransactionalEventBus>()?;
+    Some(TrustedStorefrontPagesScope {
+        service: rustok_pages::PageService::new(host.db_clone(), events),
+        tenant,
+        locale,
+        default_locale,
+        channel,
+        web_target,
+    })
+}
+
 pub async fn fetch_storefront_pages_server(
     tenant_slug: Option<String>,
     page_slug: String,

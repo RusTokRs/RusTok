@@ -246,11 +246,15 @@ fn map_effective_price(value: rustok_pricing::ResolvedPrice) -> ProductEffective
 #[cfg(feature = "ssr")]
 fn structural_category_options(
     categories: impl IntoIterator<Item = rustok_product::services::CatalogCategoryListRecord>,
-) -> Vec<crate::model::ProductCatalogSearchOption> {
-    categories
+) -> Vec<crate::model::ProductCatalogCategoryOption> {
+    rustok_product::services::storefront_category_options(categories)
         .into_iter()
-        .filter_map(|category| category.into_search_filter_option())
-        .map(|(value, label)| crate::model::ProductCatalogSearchOption { value, label })
+        .map(|category| crate::model::ProductCatalogCategoryOption {
+            value: category.value,
+            label: category.label,
+            name: category.name,
+            parent_id: category.parent_id,
+        })
         .collect()
 }
 

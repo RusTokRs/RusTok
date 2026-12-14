@@ -4,7 +4,7 @@
   "status": "compile_free_runtime_smoke_locked",
   "generated_from": "crates/modules/rustok-workflow/contracts/workflow-fba-registry.json",
   "runner": "scripts/verify/verify-workflow-fba.mjs",
-  "contract_version": "workflow.read_projection.v1",
+  "contract_id": "workflow.read_projection",
   "captured_at_utc": "2026-06-20T00:00:00Z",
   "execution_mode": "compile_free_source_and_fixture_smoke",
   "promotion_allowed": false,

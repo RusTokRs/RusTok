@@ -112,3 +112,83 @@ export function readStorefrontPage(response: StorefrontPageResponse): PageDetail
   }
   return page;
 }
+
+export interface PublishedHomePage {
+  title: string | null;
+  description: string | null;
+  landing: PublishedLanding;
+}
+
+/** The assigned home is a public projection, never an authoring document. */
+export const STOREFRONT_HOME_PAGE_QUERY = `
+  query StorefrontHomePage($locale: String) {
+    storefrontHomePage(locale: $locale) {
+      title
+      description
+      landing { locale html css artifactHash }
+    }
+  }
+`;
+
+export function readStorefrontHomePage(response: {
+  data?: { storefrontHomePage?: PublishedHomePage | null };
+  errors?: { message: string }[];
+}): PublishedHomePage | null {
+  if (response.errors?.length) throw new Error("Published home query failed");
+  const home = response.data?.storefrontHomePage;
+  if (home === null) return null;
+  if (!home ||
+      (home.title !== null && typeof home.title !== "string") ||
+      (home.description !== null && typeof home.description !== "string")) {
+    throw new Error("Invalid published home response");
+  }
+  assertPublishedLanding(home.landing);
+  return home;
+}
+
+function assertPublishedLanding(landing: PublishedLanding | null | undefined): asserts landing is PublishedLanding {
+  if (!landing ||
+      typeof landing.locale !== "string" || !landing.locale.trim() ||
+      typeof landing.html !== "string" ||
+      typeof landing.css !== "string" ||
+      typeof landing.artifactHash !== "string" || !landing.artifactHash.trim()) {
+    throw new Error("Invalid published landing");
+  }
+}
+
+/** One tenant-level decorative artifact, not a lookup from category or buyer params. */
+export const STOREFRONT_CATEGORY_LAYOUT_QUERY = `
+  query StorefrontCategoryLayout($locale: String) {
+    storefrontCategoryLayout(locale: $locale) { locale html css artifactHash }
+  }
+`;
+
+export function readStorefrontCategoryLayout(response: {
+  data?: { storefrontCategoryLayout?: PublishedLanding | null };
+  errors?: { message: string }[];
+}): PublishedLanding | null {
+  if (response.errors?.length) throw new Error("Published category layout query failed");
+  const landing = response.data?.storefrontCategoryLayout;
+  if (landing === null) return null;
+  assertPublishedLanding(landing);
+  return landing;
+}
+
+export type StorefrontSection = "SHOP" | "BLOG" | "FORUM";
+
+export const STOREFRONT_SECTION_HOME_QUERY = `
+  query StorefrontSectionHome($section: StorefrontSection!, $locale: String) {
+    storefrontSectionHome(section: $section, locale: $locale) { locale html css artifactHash }
+  }
+`;
+
+export function readStorefrontSectionHome(response: {
+  data?: { storefrontSectionHome?: PublishedLanding | null };
+  errors?: { message: string }[];
+}): PublishedLanding | null {
+  if (response.errors?.length) throw new Error("Published section home query failed");
+  const landing = response.data?.storefrontSectionHome;
+  if (landing === null) return null;
+  assertPublishedLanding(landing);
+  return landing;
+}

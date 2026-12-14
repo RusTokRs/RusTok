@@ -4,7 +4,7 @@
   "status": "no_compile_source_locked_runtime_fallback_smoke",
   "generated_from": "crates/modules/rustok-tenant/contracts/tenant-fba-registry.json",
   "runner": "scripts/verify/verify-foundation-fba-runtime-smoke.mjs",
-  "contract_version": "tenant.read_projection.v1",
+  "contract_id": "tenant.read_projection",
   "profiles": [
     "embedded_native"
   ],

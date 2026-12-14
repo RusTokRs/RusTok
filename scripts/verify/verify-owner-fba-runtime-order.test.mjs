@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -44,5 +45,29 @@ const regionSmoke = JSON.parse(fs.readFileSync(regionSmokePath, 'utf8'));
 regionSmoke.degraded_modes = regionSmoke.degraded_modes.slice(1);
 fs.writeFileSync(regionSmokePath, `${JSON.stringify(regionSmoke, null, 2)}\n`);
 expectFailure(fallbackDrift, /region degraded mode drift/);
+
+const threadWriteWithoutFence = fixture();
+try {
+  const sourcePath = path.join(threadWriteWithoutFence, 'crates/modules/rustok-comments/src/ports.rs');
+  const source = fs.readFileSync(sourcePath, 'utf8');
+  const start = source.lastIndexOf('async fn set_thread_status(');
+  const fence = 'idempotency::lock_current(&txn, lease)';
+  assert.ok(start >= 0 && source.slice(start).includes(fence));
+  fs.writeFileSync(sourcePath, source.slice(0, start) + source.slice(start).replace(fence, 'missing_fence(&txn, lease)'));
+  expectFailure(threadWriteWithoutFence, /comments\.set_thread_status source marker missing: idempotency::lock_current/);
+} finally {
+  fs.rmSync(threadWriteWithoutFence, { recursive: true, force: true });
+}
+
+const wrongMediaImplementation = fixture();
+try {
+  const registryPath = path.join(wrongMediaImplementation, 'crates/modules/rustok-media/contracts/media-fba-registry.json');
+  const registry = JSON.parse(fs.readFileSync(registryPath, 'utf8'));
+  delete registry.in_process_provider_impl.marker;
+  fs.writeFileSync(registryPath, JSON.stringify(registry));
+  expectFailure(wrongMediaImplementation, /media\.get_translations source marker missing: require_media_read_policy/);
+} finally {
+  fs.rmSync(wrongMediaImplementation, { recursive: true, force: true });
+}
 
 console.log('owner FBA runtime-order fixture regressions passed');

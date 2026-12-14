@@ -14,3 +14,4 @@ export {
 } from './pages/pages-page';
 export { PageActions } from './components/page-actions';
 export * from './api/pages';
+export { default as PagesHomepagesPage } from './pages/homepages-page';

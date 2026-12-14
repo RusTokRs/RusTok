@@ -1,5 +1,14 @@
 # `rustok-pages-storefront` Public API & Architecture Contract
 
+- `read_published_storefront_home` (SSR) returns an optional `PublishedStorefrontHome` with escaped-by-host metadata and the existing published landing view model. It is a trusted document-context read, not a browser server function or preview endpoint.
+- `PublishedStorefrontCategoryLayout(locale)` (SSR) reads through
+  `read_published_storefront_category_layout` in the trusted Product/Pages
+  request, then renders the optional `PublishedLanding` via the existing
+  artifact bridge. Neither export is a browser server function.
+- `PublishedStorefrontSectionHome(locale, section)` (SSR) accepts a fixed
+  `StorefrontSection` and renders the separately assigned public artifact on
+  an admitted Shop, Blog or Forum overview.
+
 ## Minimum Contract Set
 
 - **Module Authority**: `rustok-pages-storefront` is the authoritative Leptos storefront UI package for static CMS pages, legal pages, about pages, and published Page Builder landing pages.

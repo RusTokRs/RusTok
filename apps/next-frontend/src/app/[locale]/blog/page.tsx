@@ -9,6 +9,8 @@
  */
 
 import type { Metadata } from "next";
+import { Suspense } from "react";
+import { PublishedSectionHome } from "@rustok/pages-frontend";
 import { storefrontGraphql } from "@/shared/lib/graphql";
 import {
   getStorefrontTenantId,
@@ -171,9 +173,17 @@ export default async function BlogListingPage({
     allCategories = Array.from(categoriesMap.entries()).map(([id, name]) => ({ id, name }));
   }
 
+  const isBaseView = !["q", "search", "tag", "category", "after", "page"]
+    .some((key) => Object.hasOwn(query, key));
+
   return (
     <BlogListingView
       locale={locale}
+      sectionHome={isBaseView ? (
+        <Suspense fallback={null}>
+          <PublishedSectionHome section="BLOG" locale={locale} tenantSlug={tenantSlug} />
+        </Suspense>
+      ) : undefined}
       searchQuery={searchQuery}
       selectedCategory={selectedCategory}
       selectedTag={selectedTag}

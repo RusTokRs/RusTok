@@ -36,6 +36,38 @@ Rather than isolating the public storefront within a sandboxed `<iframe>`, `@rus
 - `fly-actions.js` — Vendored byte-exact copy of the canonical action runtime asset (`crates/ui/fly/browser/assets/fly-actions.js`); imported for side effects only, typed by the sibling `fly-actions.d.ts` (`tsc` resolves `.js` → `.d.ts`; `allowJs` stays `false`). Never edit the copy by hand — re-copy it from the crate and keep `npm run verify:fly-actions-parity` green.
 - `fetchPublishedPage` — One GraphQL read of the published page and its landing; returns `null` when no published page matches the slug and throws on any GraphQL error. `PageDetail`, `PageTranslation` and `PublishedLanding` are its types.
 
+### Assigned storefront home
+
+The locale root reads `storefrontHomePage(locale)` only when Pages is effective.
+Metadata and rendering share one request-local owner projection including the
+published landing. The landing replaces the built-in home content at the same
+root URL, with the normal storefront layout, module providers, scoped styles,
+CSP nonce and Fly bridge. The assigned title and description feed root metadata
+without changing root routing or robots. Unset, ineligible, partial or failed
+results leave the built-in home intact. No draft document or page-by-slug
+follow-up is read.
+
+### Product category decoration
+
+One optional tenant Pages assignment can supply shared published decoration for
+the storefront's verified Product categories. It is read via
+`storefrontCategoryLayout(locale)` only after Product admits the category and
+Pages, Commerce and Product are effective. The artifact appears below the normal category
+heading and above the live Product filters and results. The ordinary scoped
+renderer, request CSP nonce and Fly bridge remain in use. No draft, raw
+category ID, buyer parameters, catalog metadata or result controls are used in
+selecting the artwork. Missing, failed and unpublished layouts are omitted.
+
+### Assigned section homes
+
+The Site root remains independent from the optional Shop, Blog and Forum
+publications. The corresponding base overview supplies a typed
+`storefrontSectionHome(section, locale)` query; Pages and the section's
+owning modules must be effective for the same tenant and channel. Shop's
+default route links to the separate live Product catalog. Blog and Forum
+mount published decoration alongside their normal listings only in the base
+view, never as a replacement for an owner listing, filter or detail route.
+
 ### Catalog handoff
 
 The Product-gated `catalog:open` event opens the current locale's Product

@@ -63,11 +63,15 @@ richText-redo = Rétablir
 richText-editor = Éditeur de texte enrichi
 
 Catalog-title = Catalogue de produits
+Catalog-shopTitle = Boutique
+Catalog-shopLanguages = Langues de la boutique
 Catalog-subtitle = Découvrez nos produits, leurs variantes et nos assortiments
 Catalog-viewAll = Voir tous les produits
 Catalog-searchPlaceholder = Rechercher dans le catalogue…
 Catalog-searchSubmit = Rechercher dans le catalogue
 Catalog-allCategories = Toutes les catégories
+Catalog-categoryNavigation = Navigation par catégorie
+Catalog-childCategories = Sous-catégories
 Catalog-sortBy = Trier par
 Catalog-sortNewest = Publication : plus récentes d’abord
 Catalog-sortOldest = Publication : plus anciennes d’abord

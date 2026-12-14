@@ -65,3 +65,55 @@ export function settingsChoices(text: string, fields: ModuleSettingField[]) {
     return [{ key, description, options, value }];
   });
 }
+
+/** Hidden module fields are projected out of the editor, without rounding numbers. */
+export function redactSettingsKeys(text: string, keys: readonly string[]): string {
+  if (keys.length === 0) return text;
+  const object = parseSettingsObject(text);
+  if (!keys.some((key) => Object.hasOwn(object, key))) return text;
+  for (const key of keys) delete object[key];
+  const result = stringify(object, null, 2);
+  if (result === undefined) throw new Error('Settings are not serializable');
+  return result;
+}
+
+/** Keep exact owner values (and absence), never a submitted value for a hidden field. */
+export function submitSettingsJson(
+  draft: string,
+  snapshot: string,
+  hiddenKeys: readonly string[]
+): string {
+  const document = parseSettingsObject(draft);
+  if (hiddenKeys.length) {
+    const original = parseSettingsObject(snapshot);
+    for (const key of hiddenKeys) {
+      if (Object.hasOwn(original, key)) {
+        Object.defineProperty(document, key, {
+          value: original[key], enumerable: true, configurable: true, writable: true
+        });
+      } else delete document[key];
+    }
+  }
+  const result = stringify(document);
+  if (result === undefined) throw new Error('Settings are not serializable');
+  return result;
+}
+
+export function settingsStringInputs(
+  text: string,
+  fields: ModuleSettingField[],
+  additionalKeys: readonly string[] = []
+) {
+  let values: Record<string, unknown>;
+  try {
+    values = parseSettingsObject(text);
+  } catch {
+    return [];
+  }
+  return fields.flatMap(({ key, type, description, options, defaultValue, requiredModules }) => {
+    if (type !== 'string' || options.length ||
+        (!requiredModules?.length && !additionalKeys.includes(key))) return [];
+    const raw = Object.hasOwn(values, key) ? values[key] : defaultValue;
+    return [{ key, description, value: typeof raw === 'string' ? raw : '' }];
+  });
+}

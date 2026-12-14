@@ -125,6 +125,7 @@
   "in_process_provider_impl": {
     "service": "MediaService",
     "source": "crates/modules/rustok-media/src/ports.rs",
+    "marker": "impl MediaAssetReadPort for MediaService",
     "status": "implemented"
   },
   "contract_tests": {

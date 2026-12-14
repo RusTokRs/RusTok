@@ -26,7 +26,7 @@
     "consumer_access": "search_ports_only",
     "credentials_exposed_to_consumers": false
   },
-  "contract_version": "search.query.v1",
+  "contract_id": "search.query",
   "ports": [
     {
       "name": "SearchQueryPort",

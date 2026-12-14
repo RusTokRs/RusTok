@@ -159,11 +159,12 @@ fn CartContents(
     checkout_route: StoredValue<Option<String>>,
 ) -> impl IntoView {
     let base = StoredValue::new(
-        UiRouteContext {
-            locale: locale.get_value(),
-            ..Default::default()
-        }
-        .module_route_base("cart"),
+        use_context::<UiRouteContext>()
+            .unwrap_or_else(|| UiRouteContext {
+                locale: locale.get_value(),
+                ..Default::default()
+            })
+            .module_route_base("cart"),
     );
     let close = move |_| on_open_change.run(false);
     view! {

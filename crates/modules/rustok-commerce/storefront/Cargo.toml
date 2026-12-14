@@ -18,6 +18,7 @@ hydrate = ["leptos/hydrate"]
 ssr = ["leptos/ssr", "dep:leptos_axum", "dep:rustok-cart", "dep:rustok-commerce", "dep:rustok-customer", "dep:rustok-inventory", "dep:rustok-pricing", "dep:rustok-region", "rustok-api/server"]
 
 [dependencies]
+rustok-ui.workspace = true
 rustok-ui-core.workspace = true
 rustok-ui-transport.workspace = true
 leptos.workspace = true

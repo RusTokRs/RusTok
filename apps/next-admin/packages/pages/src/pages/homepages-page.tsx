@@ -1,0 +1,269 @@
+'use client';
+
+import { useTranslations } from '@rustok/next-fluent/client';
+import { Input, Label, NativeSelect } from '@rustok/ui-controls';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useCallback, useId, useRef, useState } from 'react';
+import { useAdminQuery } from '@/shared/hooks/use-admin-query';
+import { Button } from '@/shared/ui/shadcn/button';
+import {
+  getHomepageChannels,
+  getHomepageWorkspace,
+  setHomepageAssignment,
+  type HomepageScope,
+  type HomepageWorkspace
+} from '../api/homepages';
+import type { GqlOpts } from '../api/pages';
+
+const PATH = '/dashboard/pages/homepages';
+const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+interface Props {
+  opts: GqlOpts;
+  channelId?: string;
+  targetId?: string;
+  invalidScope: boolean;
+}
+
+export default function PagesHomepagesPage({ opts, channelId, targetId, invalidScope }: Props) {
+  const t = useTranslations('pages.homepages');
+  const router = useRouter();
+  const id = useId();
+  const load = useCallback(() => getHomepageChannels(opts), [opts]);
+  const { result, reload } = useAdminQuery(load, { retainResultOnReload: false });
+
+  function changeScope(channel: string, target?: string) {
+    const params = new URLSearchParams();
+    if (channel) params.set('channel_id', channel);
+    if (channel && target) params.set('target_id', target);
+    router.replace(params.size ? `${PATH}?${params}` : PATH);
+  }
+
+  if (result.status === 'loading') return <p role='status'>{t('loading')}</p>;
+  if (result.status === 'error') {
+    return <div className='grid justify-items-start gap-3'>
+      <p role='alert'>{t('loadError')}</p>
+      <Button type='button' variant='outline' onClick={reload}>{t('reload')}</Button>
+    </div>;
+  }
+
+  const channels = result.data;
+  if (!channels.length) return <p>{t('noChannels')}</p>;
+  const channel = invalidScope ? undefined : (
+    channelId === undefined && channels.length === 1
+      ? channels[0]
+      : channels.find((entry) => entry.id === channelId)
+  );
+  const target = channel?.targets.find((entry) => entry.id === targetId);
+  const unavailable = invalidScope
+    || (channelId !== undefined && !channel)
+    || (targetId !== undefined && !target);
+
+  return (
+    <div className='grid gap-4'>
+      <div className='grid gap-3 sm:grid-cols-2'>
+        {channels.length !== 1 || !channel ? <div className='grid gap-2'>
+          <Label htmlFor={id + '-channel'}>{t('channel')}</Label>
+          <NativeSelect id={id + '-channel'} value={channel?.id ?? ''} onChange={(e) => changeScope(e.target.value)}>
+            <option value=''>{t('chooseChannel')}</option>
+            {channels.map((entry) => <option key={entry.id} value={entry.id}>{entry.name} ({entry.slug})</option>)}
+          </NativeSelect>
+        </div> : null}
+        {channel ? (
+          <div className='grid gap-2'>
+            <Label htmlFor={id + '-target'}>{t('target')}</Label>
+            <NativeSelect
+              id={id + '-target'}
+              value={target?.id ?? (targetId === undefined ? '' : 'unavailable')}
+              onChange={(e) => changeScope(channel.id, e.target.value)}
+            >
+              {targetId !== undefined && !target ? <option value='unavailable' disabled>{t('unavailable')}</option> : null}
+              <option value=''>{t('channelDefault')}</option>
+              {channel.targets.map((entry) => (
+                <option key={entry.id} value={entry.id}>{entry.label} ({entry.targetType})</option>
+              ))}
+            </NativeSelect>
+          </div>
+        ) : null}
+      </div>
+      {unavailable ? <p role='alert'>{t('unavailable')}</p> : null}
+      {!unavailable && channel ? (
+        <>
+          <p className='text-muted-foreground text-sm'>
+            {target ? t(target.isWeb ? 'webHint' : 'nonWebHint') : t('defaultHint')}
+          </p>
+          <Workspace
+            key={JSON.stringify([channel.id, target?.id ?? null])}
+            opts={opts}
+            channelId={channel.id}
+            targetId={target?.id ?? null}
+            readOnly={target?.supportsPages === false}
+          />
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+function Workspace({ opts, channelId, targetId, readOnly }: HomepageScope & { opts: GqlOpts; readOnly: boolean }) {
+  const t = useTranslations('pages.homepages');
+  const load = useCallback(() => getHomepageWorkspace({ channelId, targetId }, opts), [channelId, targetId, opts]);
+  const { result, reload } = useAdminQuery(load, { retainResultOnReload: false });
+  if (result.status === 'loading') return <p role='status'>{t('loading')}</p>;
+  if (result.status === 'error') {
+    return <div className='grid justify-items-start gap-3'>
+      <p role='alert'>{t('loadError')}</p>
+      <Button type='button' variant='outline' onClick={reload}>{t('reload')}</Button>
+    </div>;
+  }
+  return <WorkspaceEditor snapshot={result.data} opts={opts} reload={reload} readOnly={readOnly} />;
+}
+
+function WorkspaceEditor({ snapshot, opts, reload, readOnly }: {
+  snapshot: HomepageWorkspace;
+  opts: GqlOpts;
+  reload: () => void;
+  readOnly: boolean;
+}) {
+  const t = useTranslations('pages.homepages');
+  const [workspace, setWorkspace] = useState(snapshot);
+  const [locale, setLocale] = useState('');
+  const [section, setSection] = useState('');
+  const [saved, setSaved] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const id = useId();
+  const sections = workspace.sections;
+  if (!workspace.locales.length || !sections.length) return <p>{t('noSlots')}</p>;
+  const activeLocale = workspace.locales.includes(locale) ? locale : workspace.locales[0];
+  const activeSection = sections.some((entry) => entry.key === section) ? section : sections[0].key;
+  const assignment = workspace.assignments.find((item) => item.locale === activeLocale && item.section === activeSection);
+  const label = (key: string) => {
+    switch (key) {
+      case 'site': return t('site');
+      case 'shop': return t('shop');
+      case 'blog': return t('blog');
+      case 'forum': return t('forum');
+      case 'category': return t('category');
+      default: return key;
+    }
+  };
+
+  return (
+    <section aria-labelledby={id} className='grid gap-4 rounded-md border p-4'>
+      <h2 id={id} className='font-medium'>{t('assignment')}</h2>
+      <div className='grid gap-3 sm:grid-cols-2'>
+        <div className='grid gap-2'>
+          <Label htmlFor={id + '-locale'}>{t('language')}</Label>
+          <NativeSelect id={id + '-locale'} value={activeLocale} disabled={saving} onChange={(e) => { setSaved(false); setLocale(e.target.value); }}>
+            {workspace.locales.map((value) => <option key={value} value={value}>{value}</option>)}
+          </NativeSelect>
+        </div>
+        <div className='grid gap-2'>
+          <Label htmlFor={id + '-section'}>{t('section')}</Label>
+          <NativeSelect id={id + '-section'} value={activeSection} disabled={saving} onChange={(e) => { setSaved(false); setSection(e.target.value); }}>
+            {sections.map(({ key }) => <option key={key} value={key}>{label(key)}</option>)}
+          </NativeSelect>
+        </div>
+      </div>
+      {readOnly ? (
+        <div className='text-muted-foreground grid gap-1 text-sm'>
+          <p>{t('unsupported')}</p>
+          <p>{assignment?.pageId ? t('overridden') : t('inheriting')}</p>
+          <p>{t('channelPage')} {assignment?.inheritedPageId ? <code className='break-all'>{assignment.inheritedPageId}</code> : t('notAssigned')}</p>
+          {assignment?.pageId ? <p>{t('pageId')}: <code className='break-all'>{assignment.pageId}</code></p> : null}
+        </div>
+      ) : <AssignmentEditor
+        key={JSON.stringify([workspace.revision, activeLocale, activeSection])}
+        explicitPageId={assignment?.pageId ?? null}
+        inheritedPageId={assignment?.inheritedPageId ?? null}
+        target={workspace.targetId !== null}
+        reload={reload}
+        onSave={async (pageId) => {
+          setSaved(false);
+          setSaving(true);
+          try {
+            const updated = await setHomepageAssignment({
+              channelId: workspace.channelId, targetId: workspace.targetId,
+              expectedRevision: workspace.revision, locale: activeLocale,
+              section: activeSection, pageId
+            }, opts);
+            setWorkspace(updated);
+            setSaved(true);
+          } finally {
+            setSaving(false);
+          }
+        }}
+      />}
+      {saved ? <p role='status'>{t('saved')}</p> : null}
+    </section>
+  );
+}
+
+function AssignmentEditor({ explicitPageId, inheritedPageId, target, onSave, reload }: {
+  explicitPageId: string | null;
+  inheritedPageId: string | null;
+  target: boolean;
+  onSave: (pageId: string | null) => Promise<void>;
+  reload: () => void;
+}) {
+  const t = useTranslations('pages.homepages');
+  const id = useId();
+  const [value, setValue] = useState(explicitPageId ?? '');
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState(false);
+  const locked = useRef(false);
+  const pageId = value.trim().toLowerCase() || null;
+  const invalid = pageId !== null && (!UUID.test(pageId) || pageId === '00000000-0000-0000-0000-000000000000');
+
+  return (
+    <form
+      className='grid gap-3'
+      onSubmit={async (event) => {
+        event.preventDefault();
+        if (locked.current || error || invalid || pageId === explicitPageId) return;
+        locked.current = true;
+        setPending(true);
+        setError(false);
+        try {
+          await onSave(pageId);
+        } catch {
+          setError(true);
+        } finally {
+          locked.current = false;
+          setPending(false);
+        }
+      }}
+    >
+      {target ? (
+        <div className='text-muted-foreground grid gap-1 text-sm'>
+          <p>{explicitPageId ? t('overridden') : t('inheriting')}</p>
+          <p>{t('channelPage')} {inheritedPageId ? <code className='break-all'>{inheritedPageId}</code> : t('notAssigned')}</p>
+        </div>
+      ) : null}
+      <Label htmlFor={id}>{t('pageId')}</Label>
+      <Link href='/dashboard/pages' target='_blank' rel='noopener noreferrer' className='w-fit text-sm underline'>
+        {t('findPage')}
+      </Link>
+      <Input
+        id={id}
+        value={value}
+        onChange={(event) => setValue(event.target.value)}
+        disabled={pending}
+        autoComplete='off'
+        spellCheck={false}
+        dir='ltr'
+        aria-invalid={invalid}
+        aria-describedby={id + '-hint'}
+      />
+      <p id={id + '-hint'} className='text-muted-foreground text-sm'>
+        {invalid ? t('invalidId') : t(target ? 'overrideHint' : 'clearHint')}
+      </p>
+      <div className='flex flex-wrap gap-2'>
+        <Button type='submit' disabled={pending || error || invalid || pageId === explicitPageId}>{t('save')}</Button>
+        <Button type='button' variant='outline' disabled={pending} onClick={reload}>{t('reload')}</Button>
+      </div>
+      {error ? <p role='alert'>{t('saveError')}</p> : null}
+    </form>
+  );
+}

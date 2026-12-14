@@ -174,6 +174,16 @@ The ordering contract is deterministic and fail closed:
 - non-PostgreSQL backends retain Product `path` ordering and their donor-backed category
   read because they do not yet have the PostgreSQL binding/owner prerequisite.
 
+### Storefront category options
+
+The Product owner projects structural categories once for native and GraphQL storefronts.
+The existing Search filter `value` and path `label` are unchanged. Category options
+also carry the localized short `name` and an exact `parentId` only when the parent
+is itself selectable in that directory. The Product storefront uses these fields
+for the current category heading and parent/direct-child links. Its product
+query still applies the selected category and its structural descendants before
+pagination; the category option directory is navigation, not product admission.
+
 ## CAT-24 Taxonomy projection history
 
 At CAT-24 completion, Product categories remain a Product-owned **runtime** tree/closure

@@ -266,22 +266,34 @@ impl PageBuilderArtifactService {
         channel_slug: Option<&str>,
     ) -> PagesResult<Option<PublishedLandingArtifact>> {
         let txn = self.db.begin().await?;
-        let binding = resolve_public_binding_in_tx(
-            &txn,
-            tenant_id,
-            page_id,
-            locale,
-            fallback_locale,
-            channel_slug,
-        )
-        .await?;
-        let resolved = match binding {
-            Some(binding) => Some(self.load_public_artifact_in_tx(&txn, &binding).await?),
-            None => None,
-        };
-
+        let resolved = self
+            .load_public_bound_artifact_in_tx(
+                &txn, tenant_id, page_id, locale, fallback_locale, channel_slug,
+            )
+            .await?;
         txn.commit().await?;
         Ok(resolved)
+    }
+
+    /// Allow a Pages-owned public projection to read associated metadata
+    /// under the same page visibility lock as the published artifact.
+    pub(super) async fn load_public_bound_artifact_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        page_id: Uuid,
+        locale: &str,
+        fallback_locale: Option<&str>,
+        channel_slug: Option<&str>,
+    ) -> PagesResult<Option<PublishedLandingArtifact>> {
+        let binding = resolve_public_binding_in_tx(
+            txn, tenant_id, page_id, locale, fallback_locale, channel_slug,
+        )
+        .await?;
+        match binding {
+            Some(binding) => self.load_public_artifact_in_tx(txn, &binding).await.map(Some),
+            None => Ok(None),
+        }
     }
 
     /// Whether a public storefront request has a published landing to render.

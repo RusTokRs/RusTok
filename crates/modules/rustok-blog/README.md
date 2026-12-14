@@ -1,5 +1,12 @@
 # rustok-blog
 
+## Storefront section homepage
+
+Set the Blog module's optional `storefront_home_page_id` to the UUID of a
+published Page Builder page. The optional content mounts only on the Blog
+overview, not on posts, searches or paginated/filter views. This field
+requires both Blog and Pages and does not change the website homepage.
+
 ## Purpose
 
 `rustok-blog` owns the Blog domain: posts, Blog Category membership/settings,

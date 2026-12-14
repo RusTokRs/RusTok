@@ -1,6 +1,6 @@
 # rustok-email-ports
 
-The native consumer boundary for `email.delivery.v1`. This package publishes
+The native consumer boundary for `email.delivery`. This package publishes
 `EmailDeliveryPort`, its request and receipt, and the shared write-policy
 check without linking the Email engine, SMTP, Tera, or the database. The
 host supplies the provider and trusted call context; the consumer does not

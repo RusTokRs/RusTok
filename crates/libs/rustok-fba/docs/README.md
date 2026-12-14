@@ -23,7 +23,7 @@ Current entry points:
 - `FbaProviderDescriptor`
 - `FbaConsumerDependency`
 
-`contracts/provider-registry-v1.schema.json` is the canonical structural
+`contracts/provider-registry.schema.json` is the canonical structural
 baseline for compatible provider registry artifacts. The shared fast validator
 uses this schema for metadata shape, while module verifiers retain owner-specific
 port, persistence, consumer, and runtime semantics.

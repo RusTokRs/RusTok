@@ -5,6 +5,9 @@ pub(crate) use graphql_adapter::{
 mod asset_provider_adapter;
 mod builder_rollout_adapter;
 mod graphql_adapter;
+pub(crate) use graphql_adapter::{
+    fetch_homepage_channels, fetch_homepage_workspace, save_homepage_assignment,
+};
 #[cfg(target_arch = "wasm32")]
 mod rollback_retry_adapter;
 mod scenario_baseline_cas_adapter;

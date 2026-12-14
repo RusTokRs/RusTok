@@ -10,7 +10,7 @@
 
 import { getTranslations } from '@rustok/next-fluent/server';
 import React from 'react';
-import Link from 'next/link';
+import Link from '@/shared/locale/shopper-navigation';
 import { BookOpen, Newspaper, Rss, Search } from 'lucide-react';
 import type { BlogPostSummary } from '../api/posts';
 import { PostCard } from './post-card';
@@ -19,6 +19,7 @@ import { canAdvanceSearchPage } from '../utils/search';
 
 export interface BlogListingViewProps {
   locale: string;
+  sectionHome?: React.ReactNode;
   searchQuery?: string;
   selectedCategory?: string;
   selectedTag?: string;
@@ -35,6 +36,7 @@ export interface BlogListingViewProps {
 
 export async function BlogListingView({
   locale,
+  sectionHome,
   searchQuery,
   selectedCategory,
   selectedTag,
@@ -77,6 +79,8 @@ export async function BlogListingView({
             <span>RSS</span>
           </Link>
         </div>
+
+        {sectionHome}
 
         {/* Search & Filters */}
         <div className="space-y-4">

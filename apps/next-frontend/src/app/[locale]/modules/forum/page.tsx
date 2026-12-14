@@ -1,4 +1,6 @@
 import type { Metadata } from 'next';
+import { Suspense } from 'react';
+import { PublishedSectionHome } from '@rustok/pages-frontend';
 import { ForumSection } from '@rustok/forum-frontend';
 import { getStorefrontTenantId, getStorefrontTenantSlug } from '@/shared/api/modules';
 
@@ -41,9 +43,12 @@ export default async function ForumPage({
       ? resolvedSearchParams.reply
       : null;
 
+  const isBaseView = !['category', 'topic', 'reply', 'view', 'search', 'tab', 'page']
+    .some((key) => Object.hasOwn(resolvedSearchParams, key));
+
   return (
     <main className="min-h-screen bg-background py-8">
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+      <div className="mx-auto max-w-7xl space-y-6 px-4 sm:px-6 lg:px-8">
         <ForumSection
           tenantId={tenantId}
           tenantSlug={tenantSlug}
@@ -52,6 +57,11 @@ export default async function ForumPage({
           initialTopicId={topic}
           initialReplyId={reply}
           initialView={view}
+          sectionHome={isBaseView ? (
+            <Suspense fallback={null}>
+              <PublishedSectionHome section="FORUM" locale={locale} tenantSlug={tenantSlug} />
+            </Suspense>
+          ) : undefined}
         />
       </div>
     </main>

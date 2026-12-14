@@ -21,6 +21,7 @@ mod m20261213_000018_unique_channel_target_identity;
 mod m20261213_000019_guard_resolution_generation;
 mod m20261213_000020_canonical_index_identity_slugs;
 mod m20261213_000021_enforce_oauth_binding_tenant_scope;
+mod m20261214_000022_bind_legacy_homepages_to_default_channel;
 
 use rustok_core::MigrationDependencyDescriptor;
 use sea_orm_migration::MigrationTrait;
@@ -48,6 +49,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261213_000019_guard_resolution_generation::Migration),
         Box::new(m20261213_000020_canonical_index_identity_slugs::Migration),
         Box::new(m20261213_000021_enforce_oauth_binding_tenant_scope::Migration),
+        Box::new(m20261214_000022_bind_legacy_homepages_to_default_channel::Migration),
     ]
 }
 
@@ -61,5 +63,13 @@ pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
             "m20261213_000021_enforce_oauth_binding_tenant_scope",
             vec!["m20260720_000002_enforce_oauth_tenant_integrity"],
         ),
+        MigrationDependencyDescriptor::new(
+            "m20261214_000022_bind_legacy_homepages_to_default_channel",
+            vec![
+                "m20250101_000060_create_tenant_modules",
+                "m20261213_000016_enforce_channel_default_and_target_scope",
+            ],
+        ),
+
     ]
 }

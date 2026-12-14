@@ -67,4 +67,13 @@ const docResult = run(missingDoc);
 assert(docResult.status !== 0, 'expected missing README evidence reference to fail');
 assert(docResult.stderr.includes('README'), `expected README failure, got ${docResult.stderr}`);
 
+const legacyContract = copyFixture();
+const legacyContractPath = path.join(legacyContract, 'crates/modules/rustok-search/contracts/evidence/search-runtime-contract-smoke.json');
+const legacy = JSON.parse(fs.readFileSync(legacyContractPath, 'utf8'));
+legacy.contract_version = `${legacy.contract_id}.v1`;
+fs.writeFileSync(legacyContractPath, JSON.stringify(legacy, null, 2));
+const legacyResult = run(legacyContract);
+assert(legacyResult.status !== 0 && legacyResult.stderr.includes('runtime contract identity drift'),
+  `expected a version alias to be rejected, got ${legacyResult.stderr}`);
+
 console.log('[verify-search-fba-runtime-contract.test] fixture coverage passed');

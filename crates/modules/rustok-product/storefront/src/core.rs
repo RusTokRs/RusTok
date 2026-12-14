@@ -17,7 +17,8 @@ use crate::catalog_controls::{
 };
 use crate::i18n::t;
 use crate::model::{
-    PricingResolutionContext, ProductCatalogFacet, ProductCatalogSearchOptions, ProductDetail,
+    PricingResolutionContext, ProductCatalogCategoryOption, ProductCatalogFacet,
+    ProductCatalogSearchOptions, ProductDetail,
     ProductPricingDetail, ProductTranslation,
 };
 
@@ -395,6 +396,7 @@ pub fn build_selected_product_empty_view_model(
 fn product_breadcrumb_route(route: &UiRouteContext) -> UiRouteContext {
     UiRouteContext {
         locale: route.locale.as_deref().and_then(rustok_ui_i18n::normalize_locale_tag),
+        hide_storefront_locale_prefix: route.hide_storefront_locale_prefix,
         route_segment: Some(resolve_route_segment(route.route_segment.as_deref())),
         ..Default::default()
     }
@@ -403,7 +405,7 @@ fn product_breadcrumb_route(route: &UiRouteContext) -> UiRouteContext {
 pub(super) fn product_category_breadcrumb(
     route: &UiRouteContext,
     primary_category_id: uuid::Uuid,
-    category_options: &[crate::model::ProductCatalogSearchOption],
+    category_options: &[ProductCatalogCategoryOption],
 ) -> Option<UiBreadcrumb> {
     if primary_category_id.is_nil() {
         return None;
@@ -425,6 +427,74 @@ pub(super) fn product_category_breadcrumb(
     })
 }
 
+pub(crate) struct CatalogCategoryNavigation {
+    pub title: String,
+    pub all_categories: UiBreadcrumb,
+    pub parent: Option<UiBreadcrumb>,
+    pub child_label: String,
+    pub children: Vec<UiBreadcrumb>,
+}
+
+pub(crate) fn build_catalog_category_navigation(
+    catalog_base: &str,
+    category_id: &str,
+    currency: Option<&str>,
+    locale: Option<&str>,
+    options: &[ProductCatalogCategoryOption],
+) -> Option<CatalogCategoryNavigation> {
+    let parse_id = |value: &str| uuid::Uuid::parse_str(value).ok().filter(|id| !id.is_nil());
+    let category_id = parse_id(category_id)?;
+    let mut indexed = std::collections::HashMap::<uuid::Uuid, Option<&ProductCatalogCategoryOption>>::new();
+    for option in options {
+        if let Some(id) = parse_id(&option.value) {
+            indexed.entry(id).and_modify(|existing| *existing = None).or_insert(Some(option));
+        }
+    }
+    let verified = |id| indexed.get(&id).copied().flatten();
+    let category = verified(category_id)?;
+    let label = |option: &ProductCatalogCategoryOption| {
+        let name = option.name.trim();
+        if name.is_empty() { option.label.trim().to_owned() } else { name.to_owned() }
+    };
+    let title = label(category);
+    if title.is_empty() {
+        return None;
+    }
+    let href = |id: Option<uuid::Uuid>| apply_ui_query_pairs(catalog_base, &[
+        ("category_id", id.map(|id| id.to_string())),
+        ("currency", currency.map(str::to_owned)),
+    ]);
+    let link = |id, option: &ProductCatalogCategoryOption| {
+        let name = label(option);
+        (!name.is_empty()).then(|| UiBreadcrumb {
+            label: name,
+            href: Some(href(Some(id))),
+            is_current: false,
+        })
+    };
+    let parent = category.parent_id.as_deref().and_then(parse_id)
+        .filter(|id| *id != category_id)
+        .and_then(|id| link(id, verified(id)?));
+    let children = options.iter().filter_map(|option| {
+        let id = parse_id(&option.value)?;
+        (id != category_id && option.parent_id.as_deref().and_then(parse_id) == Some(category_id))
+            .then_some(())?;
+        link(id, verified(id)?)
+    }).collect();
+
+    Some(CatalogCategoryNavigation {
+        title,
+        all_categories: UiBreadcrumb {
+            label: t(locale, "product-list-allCategories", "All categories"),
+            href: Some(href(None)),
+            is_current: false,
+        },
+        parent,
+        child_label: t(locale, "product-list-subcategories", "Subcategories"),
+        children,
+    })
+}
+
 pub(super) fn build_product_breadcrumbs(
     route: &UiRouteContext,
     category: Option<UiBreadcrumb>,
@@ -435,7 +505,7 @@ pub(super) fn build_product_breadcrumbs(
     let mut crumbs = vec![
         UiBreadcrumb {
             label: t(locale, "product.selected.breadcrumbHome", "Home"),
-            href: Some(locale.map_or_else(|| "/".to_owned(), |locale| format!("/{locale}"))),
+            href: Some(route.storefront_home_path()),
             is_current: false,
         },
         UiBreadcrumb {
@@ -1138,8 +1208,6 @@ mod tests {
 
     #[test]
     fn product_breadcrumbs_use_only_the_exact_admitted_primary_category() {
-        use crate::model::ProductCatalogSearchOption;
-
         let primary = uuid::Uuid::from_u128(1);
         let filtered = uuid::Uuid::from_u128(2);
         let route = UiRouteContext {
@@ -1152,9 +1220,11 @@ mod tests {
             ].into(),
             ..Default::default()
         };
-        let admitted = ProductCatalogSearchOption {
+        let admitted = ProductCatalogCategoryOption {
             value: primary.to_string(),
             label: "Одежда › Обувь".into(),
+            name: "Обувь".into(),
+            parent_id: None,
         };
         assert!(product_category_breadcrumb(&route, primary, &[]).is_none());
         assert!(product_category_breadcrumb(&route, primary, &[admitted.clone(), admitted.clone()]).is_none());
@@ -1163,7 +1233,7 @@ mod tests {
             &route,
             primary,
             &[
-                ProductCatalogSearchOption { value: filtered.to_string(), label: "Текущий фильтр".into() },
+                ProductCatalogCategoryOption { value: filtered.to_string(), label: "Текущий фильтр".into(), name: "Фильтр".into(), parent_id: None },
                 admitted,
             ],
         );
@@ -1176,6 +1246,41 @@ mod tests {
         assert_eq!(crumbs[3].label, "Ботинки");
         assert_eq!(crumbs[3].href, None);
         assert!(crumbs[3].is_current);
+    }
+
+    #[test]
+    fn category_navigation_uses_verified_direct_links_without_kept_filters() {
+        let id = uuid::Uuid::from_u128;
+        let row = |own, parent: Option<u128>, name: &str| ProductCatalogCategoryOption {
+            value: id(own).to_string(),
+            parent_id: parent.map(|parent| id(parent).to_string()),
+            name: name.into(),
+            label: format!("Path › {name}"),
+        };
+        let options = [
+            row(1, None, "Одежда"),
+            row(2, Some(1), "Обувь"),
+            row(3, Some(2), "Ботинки"),
+            row(4, Some(3), "Зимние"),
+            row(5, Some(2), "Дубликат"),
+            row(5, Some(2), "Второй дубликат"),
+        ];
+        let base = "/ru/modules/products";
+        let navigation = build_catalog_category_navigation(
+            base, &id(2).to_string(), Some("RUB"), Some("ru"), &options,
+        ).unwrap();
+        assert_eq!(navigation.title, "Обувь");
+        assert_eq!(navigation.all_categories.href.as_deref(), Some("/ru/modules/products?currency=RUB"));
+        assert_eq!(navigation.parent.unwrap().label, "Одежда");
+        assert_eq!(navigation.children.len(), 1);
+        assert_eq!(navigation.children[0].label, "Ботинки");
+        assert_eq!(
+            navigation.children[0].href,
+            Some(format!("{base}?category_id={}&currency=RUB", id(3))),
+        );
+        assert!(build_catalog_category_navigation(
+            base, &id(8).to_string(), None, None, &options,
+        ).is_none());
     }
 
     #[test]

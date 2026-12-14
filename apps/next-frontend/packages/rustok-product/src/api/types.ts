@@ -13,8 +13,15 @@ export type ProductCatalogSearchOption = {
   label: string;
 };
 
+export type ProductCatalogCategoryOption = ProductCatalogSearchOption & {
+  /** The owner-localized short name; label remains the catalog filter path. */
+  name?: string | null;
+  /** The structural parent ID from Taxonomy; display paths are not hierarchy. */
+  parentId?: string | null;
+};
+
 export type ProductCatalogSearchOptions = {
-  categoryOptions: ProductCatalogSearchOption[];
+  categoryOptions: ProductCatalogCategoryOption[];
   attributeOptions: ProductCatalogSearchOption[];
 };
 

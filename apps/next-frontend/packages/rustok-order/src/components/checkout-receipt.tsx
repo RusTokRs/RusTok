@@ -4,7 +4,7 @@
  * See the LICENSE file in the project root for full license terms.
  */
 
-import Link from "next/link";
+import Link from "@/shared/locale/shopper-navigation";
 import { CheckCircle2 } from "lucide-react";
 
 interface CheckoutReceiptProps {

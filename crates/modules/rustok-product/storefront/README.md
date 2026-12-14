@@ -93,7 +93,14 @@ wires Cart SSR and the optional buyer assets explicitly.
   page and keeps the display currency. The results toolbar exposes the four
   owner-supported date orders using links that preserve filters and currency and
   return to the first page without hydration. Facet failures leave the already loaded
-  category options usable. The rail passes the URL page
+  category options usable. An admitted category route uses the same options
+  resource to show its localized heading, all-categories link, verified parent,
+  and direct structural children. Category navigation resets to page one and
+  retains only an explicit display currency; the catalog list continues to
+  resolve descendant products and filters through the Product owner.
+  The hosted document may provide a decoration slot for this verified category
+  only after the Product list succeeds; it never owns the category heading,
+  results, filters, or routes. The rail passes the URL page
   to both native and GraphQL list reads (12 rows per page), while facet counts ignore pagination.
   Page links preserve the query. An empty later page links back to page one.
   Storefront core owns the localized navigation and empty-page labels.

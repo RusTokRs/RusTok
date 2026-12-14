@@ -199,6 +199,11 @@ independently of the catalog query strategy.
 
 ## Operating and changing a boundary
 
+- During initial development, native service ports have a single current
+  contract in the owner package. Use an unversioned contract identifier; do
+  not add parallel compatibility ports or version routing before a release.
+  This does not rename durable identities or change stored or wire formats.
+
 - Authenticate the principal and peer. Derive tenant scope at the trusted
   boundary. Preserve delegation, channel, locale, deadlines and trace context.
   Agent operations remain limited to the intersection of the subject's and

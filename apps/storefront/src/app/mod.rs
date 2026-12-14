@@ -52,6 +52,10 @@ fn StorefrontLayout(locale: String, body: AnyView) -> impl IntoView {
             .map(|module| (module.render)())
             .collect::<Vec<_>>();
 
+    #[cfg(feature = "ssr")]
+    let cart_hide_locale_prefix = crate::locale_urls::bare_navigation().then_some("true");
+    #[cfg(not(feature = "ssr"))]
+    let cart_hide_locale_prefix: Option<&'static str> = None;
     let cart_host_tenant = request_tenant.clone();
     view! {
         <div class="min-h-screen bg-background text-foreground" data-rustok-storefront-tenant=request_tenant>
@@ -72,7 +76,7 @@ fn StorefrontLayout(locale: String, body: AnyView) -> impl IntoView {
 
             // Host-only composition point: Cart owns the client UI and receives this public
             // request tenant and locale, never a cookie, token or user profile.
-            <span data-rustok-cart-host="true" data-tenant=cart_host_tenant data-locale=locale.clone()></span>
+            <span data-rustok-cart-host="true" data-tenant=cart_host_tenant data-locale=locale.clone() data-hide-locale-prefix=cart_hide_locale_prefix></span>
 
             <Footer
                 tagline=strings.footer_tagline
@@ -83,7 +87,14 @@ fn StorefrontLayout(locale: String, body: AnyView) -> impl IntoView {
 }
 
 #[component]
-fn StorefrontShellContent(locale: String) -> impl IntoView {
+fn StorefrontShellContent(
+    locale: String,
+    published_home: Option<ChildrenFn>,
+) -> impl IntoView {
+    if let Some(render_home) = published_home {
+        let body = view! { <main class="w-full">{render_home()}</main> }.into_any();
+        return view! { <StorefrontLayout locale=locale body=body /> }.into_any();
+    }
     let strings = locale_strings(locale.as_str());
     let enabled_modules = use_enabled_modules().get_untracked();
     let catalog_href = catalog_href(&enabled_modules);
@@ -119,7 +130,7 @@ fn StorefrontShellContent(locale: String) -> impl IntoView {
     }
     .into_any();
 
-    view! { <StorefrontLayout locale=locale body=body /> }
+    view! { <StorefrontLayout locale=locale body=body /> }.into_any()
 }
 
 #[component]
@@ -135,14 +146,32 @@ pub fn StorefrontRouteNotFound(locale: String) -> impl IntoView {
     }
 }
 
+/// Optional published decoration selected by the hosted document route.
+#[derive(Clone)]
+pub(crate) struct StorefrontSectionDecoration(pub ChildrenFn);
+
 #[component]
 fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl IntoView {
     let enabled_modules = use_enabled_modules().get_untracked();
+    let decoration = use_context::<StorefrontSectionDecoration>().map(|render| (render.0)());
+    #[cfg(all(feature = "ssr", feature = "ui-commerce"))]
+    if route_segment == "shop" {
+        let body = match catalog_href(&enabled_modules) {
+            Some(catalog_href) => view! {
+                <main>
+                    <rustok_commerce_storefront::ShopHome locale=locale.clone() catalog_href decoration />
+                </main>
+            }.into_any(),
+            None => view! { <StorefrontRouteNotFound locale=locale.clone() /> }.into_any(),
+        };
+        return view! { <StorefrontLayout locale body /> }.into_any();
+    }
     let body = match page_for_route_segment(route_segment.as_str(), Some(&enabled_modules)) {
         StorefrontPageLookup::Found(page) => {
             if page.full_width {
                 view! {
                     <main class="w-full px-2 sm:px-6 py-4">
+                        {decoration}
                         {(page.render)()}
                     </main>
                 }
@@ -157,6 +186,7 @@ fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl In
                                 </p>
                                 <h1 class="text-4xl font-bold text-foreground">{page.title}</h1>
                             </div>
+                            {decoration}
                             {(page.render)()}
                         </section>
                     </main>
@@ -169,7 +199,7 @@ fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl In
         }
     };
 
-    view! { <StorefrontLayout locale=locale body=body /> }
+    view! { <StorefrontLayout locale=locale body=body /> }.into_any()
 }
 
 #[component]
@@ -178,9 +208,11 @@ pub fn StorefrontShell(
     enabled_modules: Vec<String>,
     query_params: HashMap<String, String>,
     #[prop(optional)] fetch_initial: bool,
+    #[prop(optional_no_strip)] published_home: Option<ChildrenFn>,
 ) -> impl IntoView {
     init_modules();
     let locale = StoredValue::new(locale);
+    let published_home = StoredValue::new(published_home);
 
     view! {
         <EnabledModulesProvider initial_modules=enabled_modules locale=locale.get_value() fetch_initial=fetch_initial>
@@ -190,7 +222,7 @@ pub fn StorefrontShell(
                 subpath=None
                 query_params=query_params.clone()
             >
-                <StorefrontShellContent locale=locale.get_value() />
+                <StorefrontShellContent locale=locale.get_value() published_home=published_home.get_value() />
             </ModuleRequestProvider>
         </EnabledModulesProvider>
     }

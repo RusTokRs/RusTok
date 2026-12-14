@@ -2,10 +2,11 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { isCurrentCommentsThreadContract, matchesBlogCommentsOperations } from "./lib/comments-fba-contract.mjs";
 
 const verifier = path.resolve("scripts/verify/verify-comments-port-boundary.mjs");
 const registryPath = "crates/modules/rustok-comments/contracts/comments-fba-registry.json";
@@ -256,7 +257,7 @@ function fixture({
       module: "comments",
       role: "provider",
       status: "boundary_ready",
-      contract_version: "comments.thread.v1",
+      contract_id: "comments.thread",
       ports: [
         {
           name: "CommentsThreadPort",
@@ -376,4 +377,27 @@ test("rejects runtime promotion without retained execution", () => {
 
 test("rejects public snapshot queries outside the owner transaction", () => {
   expectRejected({ unscopedPublicRead: true }, /public snapshot queries must share the owner read transaction/);
+});
+
+test("Comments provider, runtime smoke and Blog use only the current contract", () => {
+  const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
+  const provider = readJson(registryPath);
+  const smoke = readJson(provider.evidence.runtime_order_smoke);
+  const blog = readJson("crates/modules/rustok-blog/contracts/blog-fba-registry.json");
+  const dependency = blog.provider_dependencies.find((entry) => entry.module === "comments");
+  for (const entry of [provider, smoke, dependency]) {
+    assert.equal(isCurrentCommentsThreadContract(entry), true);
+    assert.equal(isCurrentCommentsThreadContract({ ...entry, contract_version: "legacy" }), false);
+    assert.equal(isCurrentCommentsThreadContract({ ...entry, contract_id: "comments.thread.v2" }), false);
+  }
+  assert.equal(matchesBlogCommentsOperations(blog, dependency, provider), true);
+  assert.ok(!dependency.operations.includes("set_thread_status"), "Blog does not claim owner-only thread moderation");
+  const missing = structuredClone(provider);
+  const port = missing.ports.find((entry) => entry.name === dependency.port);
+  port.operations = port.operations.filter((operation) => operation !== dependency.operations[0]);
+  assert.equal(matchesBlogCommentsOperations(blog, dependency, missing), false);
+  assert.equal(matchesBlogCommentsOperations(blog, {
+    ...dependency,
+    operations: [...dependency.operations, "set_thread_status"],
+  }, provider), false);
 });

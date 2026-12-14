@@ -9,6 +9,8 @@
  */
 
 import type { Metadata } from "next";
+import { Suspense } from "react";
+import { PublishedCategoryLayout } from "@rustok/pages-frontend";
 import { forLocale, getTranslations } from "@rustok/next-fluent/server";
 import { storefrontGraphql } from "@/shared/lib/graphql";
 import { getStorefrontTenantSlug } from "@/shared/api/modules";
@@ -16,6 +18,7 @@ import { buildSeoMetadata } from "@/shared/seo/metadata";
 import { resolveSeoPageContextForRoute } from "@/shared/seo/runtime";
 import {
   buildCatalogFacetCodes,
+  CatalogCategoryHeader,
   fetchStorefrontCatalogFacets,
   loadStorefrontCatalog,
   normalizeCatalogSort,
@@ -111,15 +114,17 @@ export default async function ProductsCatalogPage({
   return (
     <main className="min-h-screen bg-background">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-10 space-y-8">
-        {/* Page Header */}
-        <div className="space-y-2 border-b border-border pb-6">
-          <h1 className="text-3xl font-bold tracking-tight text-foreground sm:text-4xl">
-            {catalogText("title")}
-          </h1>
-          <p className="text-sm text-muted-foreground max-w-2xl">
-            {catalogText("subtitle")}
-          </p>
-        </div>
+        <CatalogCategoryHeader
+          locale={locale}
+          categoryId={categoryId}
+          categoryOptions={options?.categoryOptions}
+          currencyCode={currencyCode}
+          decoration={products.status === "fulfilled" ? (
+            <Suspense fallback={null}>
+              <PublishedCategoryLayout locale={locale} tenantSlug={tenantSlug} />
+            </Suspense>
+          ) : undefined}
+        />
 
         {products.status === "fulfilled" ? (
           <>

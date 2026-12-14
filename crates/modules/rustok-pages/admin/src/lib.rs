@@ -20,6 +20,7 @@ mod contract_tests;
 mod contribution_browser_intent;
 mod contributions;
 mod core;
+mod homepage_admin;
 mod i18n;
 #[cfg(feature = "inline-edit-launch")]
 mod inline_edit_launch;
@@ -124,7 +125,11 @@ pub use transport::fetch_layout_draft_preview;
 #[component]
 pub fn PagesAdmin() -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
+    let is_homepage_workspace = route_context.subpath() == Some("homepages");
     let default_locale = route_context.locale.unwrap_or_else(|| "en".to_string());
+    if is_homepage_workspace {
+        return view! { <homepage_admin::HomepageAdmin locale=default_locale /> }.into_any();
+    }
     let selected_page = use_route_query_value(AdminQueryKey::PageId.as_str());
     let token = use_token();
     let tenant = use_tenant();
@@ -177,5 +182,5 @@ pub fn PagesAdmin() -> impl IntoView {
                 }
             }}
         </div>
-    }
+    }.into_any()
 }

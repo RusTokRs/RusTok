@@ -527,10 +527,9 @@ mod tests {
     async fn delivery_port_treats_a_lost_smtp_acknowledgement_as_ambiguous() {
         let (result, message) = smtp_exchange(None).await;
         assert!(message.contains("Subject: Test"));
-        let namespace = uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, b"rustok.email.delivery.v1");
-        let tenant = uuid::Uuid::new_v5(&namespace, b"tenant");
-        let id = uuid::Uuid::new_v5(&tenant, b"delivery-test");
-        assert!(message.contains(&format!("Message-ID: <{id}@delivery.rustok.invalid>")));
+        assert!(message.contains(
+            "Message-ID: <2e1c3f80-8290-5d15-ade1-ee20e1c35d77@delivery.rustok.invalid>"
+        ));
         let error = result.expect_err("the peer did not acknowledge the message");
         assert_eq!(error.code, "email.smtp_outcome_unknown");
         assert!(!error.retryable);

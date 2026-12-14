@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
-import Link from 'next/link';
+import Link from '@/shared/locale/shopper-navigation';
 import { AlertTriangle, RefreshCcw, Home } from 'lucide-react';
 import { Button } from '@/shared/ui/base/button';
 

@@ -6,6 +6,14 @@ pub struct StorefrontPagesData {
     pub pages: PageList,
 }
 
+/// The already admitted assignment for a hosted storefront document.
+#[cfg(feature = "ssr")]
+pub struct PublishedStorefrontHome {
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub landing: PublishedLanding,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct PageList {
     pub items: Vec<PageListItem>,

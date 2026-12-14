@@ -371,6 +371,21 @@ impl ModuleLifecycleService {
                 }
             },
         )?;
+        let settings = validate_shop_url_settings(db, tenant_id, module_slug, settings).await?;
+        let setting_requirements = settings_schema
+            .iter()
+            .filter_map(|(key, spec)| {
+                let required_modules =
+                    crate::services::static_module_settings_admin::required_modules_for_setting(
+                        module_slug, key,
+                    );
+                (!required_modules.is_empty()).then_some(rustok_modules::StaticSettingRequirement {
+                    key,
+                    required_modules,
+                    default_value: spec.default.as_ref(),
+                })
+            })
+            .collect::<Vec<_>>();
         let settings = validate_forum_module_settings(module_slug, settings)?;
         #[cfg(feature = "mod-seo")]
         if module_slug == "seo" {
@@ -379,15 +394,18 @@ impl ModuleLifecycleService {
         }
 
         let state = writer
-            .update_static_normalized_settings(ModuleLifecycleSettingsCommand {
-                tenant_id,
-                module_slug: module_slug.to_string(),
-                settings,
-                context,
-                expected_revision,
-                expected_enabled: None,
-                expected_settings: None,
-            })
+            .update_static_settings_with_requirements(
+                ModuleLifecycleSettingsCommand {
+                    tenant_id,
+                    module_slug: module_slug.to_string(),
+                    settings,
+                    context,
+                    expected_revision,
+                    expected_enabled: None,
+                    expected_settings: None,
+                },
+                &setting_requirements,
+            )
             .await
             .map_err(map_lifecycle_writer_settings_error)?;
         Ok(ModuleLifecycleStateSnapshot {
@@ -398,6 +416,44 @@ impl ModuleLifecycleService {
             revision: state.revision,
         })
     }
+}
+
+async fn validate_shop_url_settings(
+    _db: &DatabaseConnection,
+    _tenant_id: uuid::Uuid,
+    _module_slug: &str,
+    settings: serde_json::Value,
+) -> Result<serde_json::Value, UpdateModuleSettingsError> {
+    #[cfg(feature = "mod-commerce")]
+    {
+        use rustok_commerce::storefront_shop_routes::{SHOP_URLS_SETTING, normalize_shop_url_settings};
+        use rustok_tenant::{TenantLocalePolicyPort, TenantService};
+
+        if _module_slug == "commerce"
+            && settings
+                .get(SHOP_URLS_SETTING)
+                .and_then(serde_json::Value::as_object)
+                .is_some_and(|urls| !urls.is_empty())
+        {
+            let context = rustok_api::PortContext::new(
+                _tenant_id.to_string(),
+                rustok_api::PortActor::service("rustok-server.shop-url-validation"),
+                rustok_api::PLATFORM_FALLBACK_LOCALE,
+                format!("shop-url-validation:{_tenant_id}"),
+            )
+            .with_deadline(std::time::Duration::from_secs(2));
+            let policy = TenantService::new(_db.clone())
+                .read_locale_policy(context)
+                .await
+                .map_err(|_| UpdateModuleSettingsError::Policy("Site languages are unavailable".to_owned()))?;
+            let locales = policy.locales.into_iter().map(|entry| entry.locale.into_inner()).collect::<Vec<_>>();
+            let mut settings = settings;
+            normalize_shop_url_settings(&mut settings, &locales)
+                .map_err(UpdateModuleSettingsError::Validation)?;
+            return Ok(settings);
+        }
+    }
+    Ok(settings)
 }
 
 fn validate_forum_module_settings(
