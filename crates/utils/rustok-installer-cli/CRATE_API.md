@@ -63,7 +63,33 @@
      separate signed launch decision. Launch prints a local JSON handoff for
      the supervisor; it does not grant worker admission.
 
-9. **`install status`:**
+9. **`install update-worker-plan` / `install update-workers`:**
+   - Read the confirmed PID and the current owner plan, or record one
+     separately signed one-use worker decision. The JSON handoff is not
+     proof of consumption, readiness, traffic admission, or activation.
+
+10. **`install update-traffic-plan` / `install update-traffic`:**
+   - Read the exact live owner plan, or store a separately signed short
+     private loopback window and return its handoff. Neither command
+     publishes ingress or sets Active.
+
+11. **`install update-ingress-plan` / `install update-ingress`:**
+   - Inspect the consumed local traffic plan, or register one signed
+     publication for an exact distinct loopback port. The handoff is not
+     a binding, a renewal, or an activation.
+
+12. **`install update-serving-plan` / `install update-serving`:**
+   - Inspect the exact current ingress receipt and executor, or register
+     one independently signed renewable horizon and return its first
+     lease handoff. This does not activate the rollout.
+
+13. **`install update-activate-plan` / `install update-activate`:**
+   - Read a current, continuity-aware successor plan or commit the
+     independently signed exact activation. A renewed lease is required;
+     activation is not inferred from serving approval or readiness alone.
+     The activation receipt is not a normal installer session receipt.
+
+14. **`install status`:**
    - Behavior: Reads and displays the latest durable installer session from persistence.
 
 ### Error Taxonomy

@@ -22,6 +22,10 @@ pub struct ModuleStaticNativeReadinessObservation {
     pub response_digest: String,
 }
 
+impl ModuleStaticNativeReadinessObservation {
+    pub const MAX_AGE_SECONDS: i64 = 20;
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModuleStaticNativeTrafficPlan {
     pub plan_digest: String,
@@ -38,6 +42,10 @@ pub struct ModuleStaticNativeTrafficAuthorizationCommand {
     pub attestation_digest: String,
     pub expires_at: DateTime<Utc>,
     pub context: ModuleCommandContext,
+}
+
+impl ModuleStaticNativeTrafficAuthorizationCommand {
+    pub const MAX_WINDOW_SECONDS: i64 = 10;
 }
 
 impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
@@ -89,12 +97,17 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         let observation_expiry = command
             .readiness
             .checked_at
-            .checked_add_signed(chrono::Duration::seconds(20))
+            .checked_add_signed(chrono::Duration::seconds(
+                ModuleStaticNativeReadinessObservation::MAX_AGE_SECONDS,
+            ))
             .ok_or_else(traffic_denied)?;
         if command.expires_at <= now
             || command.expires_at > observation_expiry
             || command.expires_at > launch_expiry
-            || command.expires_at - now > chrono::Duration::seconds(10)
+            || command.expires_at - now
+                > chrono::Duration::seconds(
+                    ModuleStaticNativeTrafficAuthorizationCommand::MAX_WINDOW_SECONDS,
+                )
         {
             return Err(traffic_denied());
         }
@@ -114,6 +127,17 @@ pub struct ModuleStaticNativeTrafficCommand {
     pub loopback_port: u16,
 }
 
+/// Local delivery hint after authorization. The application must still
+/// consume the exact durable decision; this does not convey ingress.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModuleStaticNativeTrafficHandoff {
+    pub observation: ModuleStaticNativeReadinessObservation,
+    pub decision_key: Uuid,
+    pub attestation_digest: String,
+    pub expires_at: DateTime<Utc>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ModuleStaticNativeTrafficWindow {
     pub issued_at: DateTime<Utc>,
@@ -125,8 +149,12 @@ impl ModuleStaticNativeTrafficWindow {
     /// budget and never extends its original monotonic deadline.
     pub fn remaining_window(self) -> Option<std::time::Duration> {
         let remaining = (self.expires_at - self.issued_at).to_std().ok()?;
-        (!remaining.is_zero() && remaining <= std::time::Duration::from_secs(10))
-            .then_some(remaining)
+        (!remaining.is_zero()
+            && remaining
+                <= std::time::Duration::from_secs(
+                    ModuleStaticNativeTrafficAuthorizationCommand::MAX_WINDOW_SECONDS as u64,
+                ))
+        .then_some(remaining)
     }
 }
 
@@ -279,7 +307,8 @@ async fn current_traffic_plan(
     let now = rollout_lease_database_now(tx).await?;
     if observation.checked_at < consumed_at
         || observation.checked_at > now
-        || now - observation.checked_at >= chrono::Duration::seconds(20)
+        || now - observation.checked_at
+            >= chrono::Duration::seconds(ModuleStaticNativeReadinessObservation::MAX_AGE_SECONDS)
         || now >= launch_expiry
     {
         return Err(traffic_denied());

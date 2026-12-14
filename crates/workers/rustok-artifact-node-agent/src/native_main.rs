@@ -112,7 +112,7 @@ pub(super) async fn run_local_first_install() -> Result<(), Box<dyn std::error::
     let successor = match first.successor {
         Some(config) if first.maintenance_drain => {
             let key = std::env::var("RUSTOK_ARTIFACT_NODE_AGENT_LAUNCH_PUBLIC_KEY")?;
-            config.validate(&key)?;
+            config.validate(&key, first.ingress_port)?;
             Some((config, key))
         }
         Some(_) => {
@@ -246,9 +246,73 @@ pub(super) async fn run_local_first_install() -> Result<(), Box<dyn std::error::
 struct LocalSuccessorConfig {
     handoff_file: std::path::PathBuf,
     signed_evidence_file: std::path::PathBuf,
+    #[serde(default)]
+    worker_handoff_file: Option<std::path::PathBuf>,
+    #[serde(default)]
+    traffic: Option<LocalTrafficConfig>,
+    #[serde(default)]
+    ingress: Option<LocalIngressConfig>,
     operations_release_id: uuid::Uuid,
     loopback_port: u16,
     environment: std::collections::BTreeMap<String, String>,
+}
+
+#[cfg(any(target_os = "linux", windows))]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LocalTrafficConfig {
+    observation_file: std::path::PathBuf,
+    handoff_file: std::path::PathBuf,
+}
+
+#[cfg(any(target_os = "linux", windows))]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LocalIngressConfig {
+    port: u16,
+    request_file: std::path::PathBuf,
+    handoff_file: std::path::PathBuf,
+    receipt_file: std::path::PathBuf,
+    #[serde(default)]
+    serving_handoff_file: Option<std::path::PathBuf>,
+}
+
+#[cfg(any(target_os = "linux", windows))]
+#[async_trait::async_trait]
+impl rustok_artifact_node_agent::NativeIngressExchange for LocalIngressConfig {
+    async fn await_publication(
+        &self,
+        request: rustok_modules::ModuleStaticNativeIngressRequest,
+    ) -> Result<rustok_modules::ModuleStaticNativeIngressHandoff, String> {
+        publish_local_record(&self.request_file, request).await?;
+        loop {
+            if let Some(handoff) = read_local_handoff(&self.handoff_file).await? {
+                return Ok(handoff);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    }
+
+    async fn record_receipt(
+        &self,
+        receipt: rustok_modules::ModuleStaticNativeIngressObservationReceipt,
+    ) -> Result<(), String> {
+        publish_local_record(&self.receipt_file, receipt).await
+    }
+
+    async fn await_serving(
+        &self,
+    ) -> Result<rustok_modules::ModuleStaticNativeServingHandoff, String> {
+        let Some(path) = &self.serving_handoff_file else {
+            return std::future::pending().await;
+        };
+        loop {
+            if let Some(handoff) = read_local_handoff(path).await? {
+                return Ok(handoff);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    }
 }
 
 #[cfg(any(target_os = "linux", windows))]
@@ -266,9 +330,55 @@ impl LocalSuccessorConfig {
         }
     }
 
-    fn validate(&self, key: &str) -> Result<(), String> {
+    fn validate(&self, key: &str, previous_ingress_port: u16) -> Result<(), String> {
+        if self.loopback_port == previous_ingress_port {
+            return Err(
+                "successor private listener must not reuse the incumbent ingress port".into(),
+            );
+        }
         if !self.handoff_file.is_absolute() || self.handoff_file == self.signed_evidence_file {
             return Err("successor handoff requires its own absolute delivery path".into());
+        }
+        if self.worker_handoff_file.as_ref().is_some_and(|path| {
+            !path.is_absolute() || path == &self.handoff_file || path == &self.signed_evidence_file
+        }) {
+            return Err("worker handoff requires a separate absolute delivery path".into());
+        }
+        if self.ingress.is_some() && self.traffic.is_none() {
+            return Err("ingress requires a separate loopback traffic approval".into());
+        }
+        if let Some(traffic) = &self.traffic {
+            let worker = self
+                .worker_handoff_file
+                .as_ref()
+                .ok_or("traffic requires a separate configured worker handoff")?;
+            let mut paths = vec![
+                &self.handoff_file,
+                &self.signed_evidence_file,
+                worker,
+                &traffic.observation_file,
+                &traffic.handoff_file,
+            ];
+            if let Some(ingress) = &self.ingress {
+                if [0, previous_ingress_port, self.loopback_port].contains(&ingress.port) {
+                    return Err("successor ingress needs a distinct nonzero loopback port".into());
+                }
+                paths.extend([
+                    &ingress.request_file,
+                    &ingress.handoff_file,
+                    &ingress.receipt_file,
+                ]);
+                paths.extend(ingress.serving_handoff_file.iter());
+            }
+            if paths
+                .iter()
+                .enumerate()
+                .any(|(i, path)| !path.is_absolute() || paths[..i].contains(path))
+            {
+                return Err(
+                    "successor traffic and ingress require separate absolute exchange paths".into(),
+                );
+            }
         }
         self.boot_config(key).validate_settings()
     }
@@ -296,7 +406,7 @@ async fn run_paused_successor(
         _ = &mut shutdown => return Ok(()),
         result = timeout_at(deadline, async {
             loop {
-                if let Some(handoff) = read_local_launch_handoff(&config.handoff_file).await? {
+                if let Some(handoff) = read_local_handoff::<rustok_runtime::NativeUpdateLaunchHandoff>(&config.handoff_file).await? {
                     return Ok::<_, String>(handoff);
                 }
                 sleep(poll_interval).await;
@@ -329,13 +439,82 @@ async fn run_paused_successor(
     };
     tracing::info!(rollout_id = %boot.receipt().rollout_id, pid = boot.receipt().process_id,
         "successor boot recorded; workers and traffic have not been admitted");
-    boot.supervise_paused(shutdown, PAUSED_LIMIT).await
+    let Some(path) = &config.worker_handoff_file else {
+        return boot.supervise_paused(shutdown, PAUSED_LIMIT).await;
+    };
+    let ingress =
+        config.ingress.as_ref().map(
+            |ingress| rustok_artifact_node_agent::NativeSuccessorIngress {
+                observer,
+                port: ingress.port,
+                exchange: ingress,
+            },
+        );
+    boot.supervise_worker_traffic_with_ingress(
+        async {
+            loop {
+                if let Some(handoff) = read_local_handoff(path).await? {
+                    return Ok(handoff);
+                }
+                sleep(poll_interval).await;
+            }
+        },
+        |observation| async move {
+            let Some(traffic) = &config.traffic else {
+                return Ok(None);
+            };
+            publish_local_record(&traffic.observation_file, observation).await?;
+            loop {
+                if let Some(handoff) = read_local_handoff(&traffic.handoff_file).await? {
+                    return Ok(Some(handoff));
+                }
+                sleep(poll_interval.min(Duration::from_millis(100))).await;
+            }
+        },
+        ingress,
+        shutdown,
+        PAUSED_LIMIT,
+    )
+    .await
 }
 
 #[cfg(any(target_os = "linux", windows))]
-async fn read_local_launch_handoff(
+async fn publish_local_record(
     path: &std::path::Path,
-) -> Result<Option<rustok_runtime::NativeUpdateLaunchHandoff>, String> {
+    record: impl serde::Serialize,
+) -> Result<(), String> {
+    use std::io::Write;
+    let path = path.to_owned();
+    let bytes = serde_json::to_vec(&record).map_err(|_| "cannot encode the local update record")?;
+    tokio::task::spawn_blocking(move || {
+        let parent = path
+            .parent()
+            .filter(|_| path.is_absolute())
+            .ok_or("update record needs a provisioned absolute path")?;
+        let temp = parent.join(format!(".update-record-{}", uuid::Uuid::new_v4()));
+        let mut file = std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&temp)
+            .map_err(|_| "cannot open the local update record staging file")?;
+        let result = file.write_all(&bytes).and_then(|()| file.sync_all());
+        drop(file);
+        // Same-directory hard link gives atomic create-without-replace
+        // on Linux and Windows; an obsolete destination is never overwritten.
+        let published = result.and_then(|()| std::fs::hard_link(&temp, &path));
+        let removed = std::fs::remove_file(&temp);
+        published.map_err(|_| "cannot publish the one-use update record")?;
+        removed.map_err(|_| "cannot clear the update record staging file")
+    })
+    .await
+    .map_err(|_| "update record publication did not complete")?
+    .map_err(str::to_owned)
+}
+
+#[cfg(any(target_os = "linux", windows))]
+async fn read_local_handoff<T: serde::de::DeserializeOwned + Send + 'static>(
+    path: &std::path::Path,
+) -> Result<Option<T>, String> {
     use std::io::Read;
     let path = path.to_owned();
     tokio::task::spawn_blocking(move || {
@@ -364,4 +543,126 @@ async fn read_local_launch_handoff(
     })
     .await
     .map_err(|_| "successor handoff read did not complete".to_string())?
+}
+
+#[cfg(all(test, any(target_os = "linux", windows)))]
+mod tests {
+    use super::*;
+    use rustok_modules::{
+        ModuleStaticNativeLaunchBootReceipt, ModuleStaticNativeReadinessObservation,
+        ModuleStaticNativeReadinessStatus,
+    };
+    use uuid::Uuid;
+
+    /// Child of the disposable PostgreSQL stock launch fixture. It supplies
+    /// its fixture-owned drain receipt to the production supervisor instead
+    /// of supervising a real predecessor. No production entry point exists.
+    #[tokio::test]
+    #[ignore = "child process of the disposable PostgreSQL stock launch fixture"]
+    async fn stock_paused_successor_subprocess() {
+        use std::{path::PathBuf, time::Duration};
+        let path = PathBuf::from(std::env::var_os("RUSTOK_STOCK_AGENT_TEST_CONFIG").unwrap());
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Fixture {
+            successor: LocalSuccessorConfig,
+            stopped: rustok_modules::ModuleStaticNativePredecessorDrainReceipt,
+            shutdown: PathBuf,
+        }
+        let fixture: Fixture = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let config = NativeRolePreparerConfig::from_environment().unwrap();
+        let layout = resolve_instance_layout_from_environment().unwrap();
+        let tls = MutualTlsClientConfig::from_env_prefix(CONTROLLER_TLS_PREFIX).unwrap();
+        let mut observer = rustok_artifact_node_agent::NativeReadinessObserver::connect(
+            config.controller_endpoint,
+            tls.tls_config(),
+            config.node_id,
+        )
+        .await
+        .unwrap();
+        let key = std::env::var("RUSTOK_ARTIFACT_NODE_AGENT_LAUNCH_PUBLIC_KEY").unwrap();
+        fixture.successor.validate(&key, 0).unwrap();
+        run_paused_successor(
+            &mut observer,
+            &layout,
+            &fixture.successor,
+            &key,
+            fixture.stopped,
+            Duration::from_millis(100),
+            async {
+                while !fixture.shutdown.is_file() {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            },
+        )
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn traffic_observation_publication_is_atomic_and_refuses_to_replace() {
+        struct Scratch(std::path::PathBuf);
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                if let Err(error) = std::fs::remove_dir_all(&self.0) {
+                    eprintln!("could not remove readiness test directory: {error}");
+                }
+            }
+        }
+        let root =
+            Scratch(std::env::temp_dir().join(format!("rustok-traffic-file-{}", Uuid::new_v4())));
+        std::fs::create_dir(&root.0).unwrap();
+        let observation_file = root.0.join("observation.json");
+        let digest = |c: &str| format!("sha256:{}", c.repeat(64));
+        let sample = ModuleStaticNativeReadinessObservation {
+            boot: ModuleStaticNativeLaunchBootReceipt {
+                rollout_id: Uuid::new_v4(),
+                node_id: Uuid::new_v4().to_string(),
+                dispatch_key: Uuid::new_v4(),
+                signed_evidence_digest: digest("a"),
+                artifact_digest: digest("b"),
+                process_id: 71,
+            },
+            worker_admission_key: Uuid::new_v4(),
+            loopback_port: 5100,
+            checked_at: chrono::Utc::now(),
+            status: ModuleStaticNativeReadinessStatus::Ok,
+            response_digest: digest("c"),
+        };
+        publish_local_record(&observation_file, sample.clone())
+            .await
+            .unwrap();
+        let changed = ModuleStaticNativeReadinessObservation {
+            status: ModuleStaticNativeReadinessStatus::Degraded,
+            ..sample.clone()
+        };
+        assert!(
+            publish_local_record(&observation_file, changed)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            read_local_handoff(&observation_file).await.unwrap(),
+            Some(sample)
+        );
+        assert_eq!(std::fs::read_dir(&root.0).unwrap().count(), 1);
+
+        let config = LocalSuccessorConfig {
+            handoff_file: root.0.join("launch-handoff.json"),
+            signed_evidence_file: root.0.join("launch-proof.json"),
+            worker_handoff_file: Some(root.0.join("worker-handoff.json")),
+            traffic: Some(LocalTrafficConfig {
+                observation_file,
+                handoff_file: root.0.join("traffic-handoff.json"),
+            }),
+            ingress: None,
+            operations_release_id: Uuid::new_v4(),
+            loopback_port: 5100,
+            environment: std::collections::BTreeMap::new(),
+        };
+        assert_eq!(
+            config.validate("unused", 5100).unwrap_err(),
+            "successor private listener must not reuse the incumbent ingress port"
+        );
+    }
 }

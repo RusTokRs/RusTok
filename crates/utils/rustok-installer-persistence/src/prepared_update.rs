@@ -201,6 +201,34 @@ impl CoreUpdatePreparation {
         Ok(crate::CoreUpdateLaunchPlanView::from_owner(plan, p.node_id))
     }
 
+    /// Resolve the exact persisted boot from the owner for the worker signer.
+    pub async fn inspect_worker_plan(
+        &self,
+        host: CoreUpdateHost<'_>,
+        database_url: &str,
+        rollout_id: Uuid,
+    ) -> Result<crate::CoreUpdateWorkerPlanView, InstallExecutionError> {
+        let p = &self.payload;
+        let (db, authority) = self.verify_inspection_host(host, database_url).await?;
+        let owner = ModuleControlPlane::new(db).static_distribution_rollout(authority, ());
+        let (plan, launch_expires_at) = owner
+            .inspect_current_native_worker_plan(rollout_id, &p.node_id.to_string())
+            .await
+            .map_err(|cause| error(format!("native worker plan unavailable: {cause}")))?;
+        if plan.launch.predecessor.rollout_id != p.predecessor_rollout_id
+            || plan.launch.candidate.distribution_release_id != p.binding.distribution_release_id
+            || plan.launch.candidate.bundle_root_digest != p.binding.bundle_root_digest
+            || plan.boot.artifact_digest != p.binding.roles[0].artifact_digest
+        {
+            return Err(error("current native worker plan differs from signed update preparation"));
+        }
+        Ok(crate::CoreUpdateWorkerPlanView {
+            boot: plan.boot,
+            worker_plan_digest: plan.plan_digest,
+            launch_expires_at,
+        })
+    }
+
     async fn verify_inspection_host(
         &self,
         host: CoreUpdateHost<'_>,
@@ -280,16 +308,7 @@ pub(super) async fn verify_native_update_host(
     database_url: &str,
     evidence: NativeUpdateHostEvidence<'_>,
 ) -> Result<(DatabaseConnection, DateTime<Utc>), InstallExecutionError> {
-    evidence.target.require_endpoint(database_url)?;
-    if url::Url::parse(database_url)
-        .map_err(|_| error("invalid signed native update PostgreSQL endpoint"))?
-        .query_pairs()
-        .any(|(name, _)| name.eq_ignore_ascii_case("options"))
-    {
-        return Err(error(
-            "native update does not accept PostgreSQL startup options",
-        ));
-    }
+    validate_update_endpoint(evidence.target, database_url)?;
     if !host.instance_root.is_absolute()
         || !host.recovery_file.is_absolute()
         || host.tools.release.payload.release_id != evidence.operations_release_id
@@ -298,21 +317,7 @@ pub(super) async fn verify_native_update_host(
             "native update requires exact independently provisioned paths and tools",
         ));
     }
-    let invocation = std::env::current_dir()
-        .map_err(|_| error("cannot resolve the update invocation directory"))?;
-    let root = host
-        .instance_root
-        .to_str()
-        .ok_or_else(|| error("native update instance root is not valid UTF-8"))?;
-    let layout = rustok_runtime::inspect_instance_layout(root, invocation)
-        .map_err(|_| error("cannot read the installed native instance marker"))?;
-    if layout.placement() != evidence.placement
-        || !std::fs::symlink_metadata(layout.marker()).is_ok_and(|entry| entry.is_file())
-    {
-        return Err(error(
-            "native update instance differs from the signed placement",
-        ));
-    }
+    let layout = verify_update_instance(host.instance_root, evidence.placement)?;
     let artifact = evidence.artifact_digest.to_owned();
     let staged = layout
         .deployment_cache_entry(&artifact)
@@ -328,7 +333,57 @@ pub(super) async fn verify_native_update_host(
     })
     .await
     .map_err(|_| error("native update file verification did not complete"))??;
-    host.controller
+    let tools_expires_at = verify_update_controller(&host.controller, &tools).await?;
+    let db = connect_update_target(database_url, evidence.target).await?;
+    Ok((db, tools_expires_at))
+}
+
+pub(super) fn validate_update_endpoint(
+    target: &CoreInstallTarget,
+    database_url: &str,
+) -> Result<(), InstallExecutionError> {
+    target.require_endpoint(database_url)?;
+    if url::Url::parse(database_url)
+        .map_err(|_| error("invalid signed native update PostgreSQL endpoint"))?
+        .query_pairs()
+        .any(|(name, _)| name.eq_ignore_ascii_case("options"))
+    {
+        return Err(error(
+            "native update does not accept PostgreSQL startup options",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn verify_update_instance(
+    instance_root: &std::path::Path,
+    placement: &InstancePlacement,
+) -> Result<rustok_runtime::InstanceLayout, InstallExecutionError> {
+    if !instance_root.is_absolute() {
+        return Err(error("native update instance needs its exact absolute path"));
+    }
+    let invocation = std::env::current_dir()
+        .map_err(|_| error("cannot resolve the update invocation directory"))?;
+    let root = instance_root
+        .to_str()
+        .ok_or_else(|| error("native update instance root is not valid UTF-8"))?;
+    let layout = rustok_runtime::inspect_instance_layout(root, invocation)
+        .map_err(|_| error("cannot read the installed native instance marker"))?;
+    if layout.placement() != placement
+        || !std::fs::symlink_metadata(layout.marker()).is_ok_and(|entry| entry.is_file())
+    {
+        return Err(error(
+            "native update instance differs from the signed placement",
+        ));
+    }
+    Ok(layout)
+}
+
+pub(super) async fn verify_update_controller(
+    controller: &rustok_artifact_node_transport::GrpcInstallerController,
+    tools: &InstallerOperationsTools,
+) -> Result<DateTime<Utc>, InstallExecutionError> {
+    controller
         .verify_identity(&tools.release.payload)
         .await
         .map_err(error)?;
@@ -337,6 +392,14 @@ pub(super) async fn verify_native_update_host(
         return Err(error("native update tools expired during verification"));
     }
 
+    Ok(tools_expires_at)
+}
+
+pub(super) async fn connect_update_target(
+    database_url: &str,
+    target: &CoreInstallTarget,
+) -> Result<DatabaseConnection, InstallExecutionError> {
+    validate_update_endpoint(target, database_url)?;
     let mut options = ConnectOptions::new(database_url.to_owned());
     options
         .sqlx_logging(false)
@@ -349,12 +412,12 @@ pub(super) async fn verify_native_update_host(
         .await
         .map_err(|_| error("native update target verification connection timed out"))?
         .map_err(|_| error("cannot connect to the signed native update target"))?;
-    if CoreInstallTarget::inspect(&db).await? != *evidence.target {
+    if CoreInstallTarget::inspect(&db).await? != *target {
         return Err(error(
             "connected PostgreSQL primary differs from the signed native update target",
         ));
     }
-    Ok((db, tools_expires_at))
+    Ok(db)
 }
 
 struct SignedUpdateTopology {

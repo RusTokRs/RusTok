@@ -18,6 +18,16 @@ pub struct NativeUpdateLaunchHandoff {
     pub expires_unix_ms: i64,
 }
 
+/// Local delivery only. The successor must consume the exact, still-live
+/// owner record before it starts a worker or opens its diagnostic listener.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeUpdateWorkerHandoff {
+    pub rollout_id: Uuid,
+    pub admission: ManagedUpdateWorkerAdmission,
+    pub expires_unix_ms: i64,
+}
+
 pub const MANAGED_UPDATE_WORKER_FRAME_MAX: usize = 512;
 const PREFIX: u8 = b'U';
 const TRAFFIC_PREFIX: u8 = b'V';

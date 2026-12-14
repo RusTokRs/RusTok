@@ -244,8 +244,9 @@ pub(super) async fn native_drain_transaction(
 }
 
 pub(super) struct NativeDrainHeads {
-    security_epoch: u64,
-    state: ModuleDesiredObservedState,
+    pub(super) security_epoch: u64,
+    pub(super) state: ModuleDesiredObservedState,
+    pub(super) release_state: ModuleStaticDistributionReleaseState,
 }
 
 pub(super) async fn lock_native_drain_heads(
@@ -256,11 +257,12 @@ pub(super) async fn lock_native_drain_heads(
         .map_err(store_error)?
         .current_epoch()
         .value();
-    load_release_state(tx, true).await.map_err(release_error)?;
+    let release_state = load_release_state(tx, true).await.map_err(release_error)?;
     let state = load_rollout_state(tx, true).await?;
     Ok(NativeDrainHeads {
         security_epoch,
         state,
+        release_state,
     })
 }
 

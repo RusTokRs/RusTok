@@ -345,7 +345,7 @@ pub(super) async fn load_confirmed_native_boot(
     Ok((plan, dispatch.actor_id, decision.expires_at))
 }
 
-async fn load_launch_plan(
+pub(super) async fn load_launch_plan(
     tx: &DatabaseTransaction,
     rollout_id: Uuid,
     node_id: &str,
@@ -372,16 +372,17 @@ async fn load_launch_plan(
     })
 }
 
-struct LaunchDecision {
-    expires_at: DateTime<Utc>,
-    dispatch: Option<LaunchDispatch>,
+pub(super) struct LaunchDecision {
+    pub(super) signed_evidence_digest: String,
+    pub(super) expires_at: DateTime<Utc>,
+    pub(super) dispatch: Option<LaunchDispatch>,
 }
 
-struct LaunchDispatch {
-    key: Uuid,
-    actor_id: Uuid,
+pub(super) struct LaunchDispatch {
+    pub(super) key: Uuid,
+    pub(super) actor_id: Uuid,
     expires_at: DateTime<Utc>,
-    booted_pid: Option<i64>,
+    pub(super) booted_pid: Option<i64>,
 }
 
 async fn load_launch_decision(
@@ -389,29 +390,37 @@ async fn load_launch_decision(
     plan: &ModuleStaticNativeLaunchPlan,
     signed_evidence_digest: &str,
 ) -> Result<Option<LaunchDecision>, ModuleStaticDistributionRolloutError> {
+    Ok(load_current_launch_decision(tx, plan)
+        .await?
+        .filter(|decision| decision.signed_evidence_digest == signed_evidence_digest))
+}
+
+pub(super) async fn load_current_launch_decision(
+    tx: &DatabaseTransaction,
+    plan: &ModuleStaticNativeLaunchPlan,
+) -> Result<Option<LaunchDecision>, ModuleStaticDistributionRolloutError> {
     let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
     tx.query_one_raw(Statement::from_sql_and_values(
         backend.db_backend(),
         format!(
-            "SELECT expires_at, dispatch_key, dispatch_actor_id, dispatch_expires_at, booted_pid
+            "SELECT signed_evidence_digest, expires_at, dispatch_key, dispatch_actor_id, dispatch_expires_at, booted_pid
             FROM module_static_native_launch_authorizations WHERE rollout_id = {} AND node_id = {}
-                AND launch_plan_digest = {} AND signed_evidence_digest = {}",
+                AND launch_plan_digest = {}",
             backend.placeholder(1),
             backend.placeholder(2),
             backend.placeholder(3),
-            backend.placeholder(4)
         ),
         vec![
             backend.uuid_value(plan.candidate.rollout_id),
             plan.node_id.clone().into(),
             plan.launch_plan_digest.clone().into(),
-            signed_evidence_digest.to_owned().into(),
         ],
     ))
     .await
     .map_err(store_error)?
     .map(|row| {
         Ok(LaunchDecision {
+            signed_evidence_digest: row.try_get("", "signed_evidence_digest").map_err(store_error)?,
             expires_at: backend
                 .datetime_from_row(&row, "expires_at")
                 .map_err(store_error)?,

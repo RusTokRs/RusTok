@@ -34,8 +34,9 @@ mod platform;
 pub use candidate::{NativeCandidatePreflight, NativeCandidateStatus};
 pub use managed::{
     ManagedFirstInstall, ManagedFirstInstallTermination, ManagedNativeDrain, ManagedNativeExit,
-    ManagedSuccessorBoot, NativeDrainRecordContext, NativeDrainReporter, NativePlannedDrain,
-    NativeSuccessorBootConfig, NativeSuccessorLaunch, PlannedDrainOutcome,
+    ManagedSuccessorBoot, NativeDrainRecordContext, NativeDrainReporter, NativeIngressExchange,
+    NativePlannedDrain, NativeSuccessorBootConfig, NativeSuccessorIngress, NativeSuccessorLaunch,
+    PlannedDrainOutcome,
 };
 
 const MAX_REPLY_BYTES: usize = 4096;

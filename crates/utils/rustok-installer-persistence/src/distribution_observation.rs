@@ -35,7 +35,7 @@ pub struct InstallerOperationsTools {
 }
 
 impl InstallerOperationsTools {
-    pub(crate) fn verify(&self, now: DateTime<Utc>) -> Result<(), InstallExecutionError> {
+    pub(crate) fn verify_release(&self, now: DateTime<Utc>) -> Result<(), InstallExecutionError> {
         let verified = self
             .release
             .verify(&self.trusted_signer_public_key, now)
@@ -53,6 +53,12 @@ impl InstallerOperationsTools {
                 "installer operations-tool release identity or protocol is incompatible",
             ));
         }
+        Ok(())
+    }
+
+    pub(crate) fn verify(&self, now: DateTime<Utc>) -> Result<(), InstallExecutionError> {
+        self.verify_release(now)?;
+        let release = &self.release.payload;
         for (component, path, digest) in [
             ("package", &self.package, &release.package_digest),
             ("controller", &self.controller, &release.controller_digest),

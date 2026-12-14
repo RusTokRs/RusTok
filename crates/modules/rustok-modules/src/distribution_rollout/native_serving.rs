@@ -1,6 +1,7 @@
 //! Control-plane lease for sustained candidate ingress. It does not open
 //! routes or advance rollout state. An expired lease can never be revived.
-use super::native_drain::native_drain_transaction;
+use super::native_activation::{load_native_activation, validate_serving_continuity};
+use super::native_drain::{NativeDrainHeads, lock_native_drain_heads, native_drain_transaction};
 use super::native_ingress::load_ingress_dispatch;
 use super::native_launch::load_confirmed_native_boot;
 use super::*;
@@ -18,6 +19,31 @@ pub struct ModuleStaticNativeServingAuthorizationCommand {
     pub evidence_digest: String,
     pub authorized_until: DateTime<Utc>,
     pub context: ModuleCommandContext,
+}
+
+impl ModuleStaticNativeServingAuthorizationCommand {
+    pub const MAX_AUTHORIZATION_SECONDS: i64 = MAX_AUTHORIZATION_SECONDS;
+}
+
+/// Credential-free live facts for the independent serving signer. This
+/// inspection neither writes a lease nor extends temporary ingress.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ModuleStaticNativeServingPlan {
+    pub receipt: ModuleStaticNativeIngressObservationReceipt,
+    pub boot: ModuleStaticNativeLaunchBootReceipt,
+    pub executor_id: Uuid,
+    pub ingress_port: u16,
+    pub backend_port: u16,
+}
+
+/// Delivery hint for the existing executor. A live generation-one owner
+/// lease and exact same-child handoff are still required before renewal.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModuleStaticNativeServingHandoff {
+    pub receipt: ModuleStaticNativeIngressObservationReceipt,
+    pub lease_key: Uuid,
+    pub initial_expires_at: DateTime<Utc>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,6 +85,23 @@ impl ModuleStaticNativeServingLease {
 impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
     SeaOrmModuleStaticDistributionRolloutService<A, T>
 {
+    pub async fn inspect_native_serving_plan(
+        &self,
+        receipt: &ModuleStaticNativeIngressObservationReceipt,
+        node_id: &str,
+    ) -> Result<ModuleStaticNativeServingPlan, ModuleStaticDistributionRolloutError> {
+        let tx = native_drain_transaction(&self.db).await?;
+        let (bridge, executor_id, _, _) = load_serving_ingress(&tx, receipt, node_id).await?;
+        tx.commit().await.map_err(store_error)?;
+        Ok(ModuleStaticNativeServingPlan {
+            receipt: receipt.clone(),
+            boot: bridge.boot,
+            executor_id,
+            ingress_port: bridge.ingress_port,
+            backend_port: bridge.backend_port,
+        })
+    }
+
     /// The operator can issue a single independently approved lease only
     /// while the exact original ingress observation and admission are live.
     /// Retrying the same decision cannot extend the window.
@@ -81,53 +124,21 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         self.authorizer
             .authorize_native_serving_intent(&tx, &command)
             .await?;
-        let (bridge, _) = load_ingress_dispatch(
-            &tx,
-            ModuleStaticNativeIngressClaimCommand {
-                rollout_id: ingress.rollout_id,
-                publication_key: ingress.publication_key,
-                dispatch_key: ingress.dispatch_key,
-                node_id: command.node_id.clone(),
-                actor_id: command.executor_id,
-            },
-            false,
-        )
-        .await?
-        .ok_or_else(serving_denied)?;
-        if ingress.valid_until != bridge.expires_at
+        let (bridge, executor_id, observed, now) =
+            load_serving_ingress(&tx, ingress, &command.node_id).await?;
+        if command.executor_id != executor_id
             || [
                 bridge.traffic_decision_key,
                 bridge.worker_admission_key,
                 bridge.boot.dispatch_key,
             ]
             .contains(&key)
-        {
-            return Err(serving_denied());
-        }
-        let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
-        let row = tx.query_one_raw(Statement::from_sql_and_values(
-            backend.db_backend(),
-            format!("SELECT recorded_at, observed_at FROM module_static_native_ingress_observations
-                WHERE rollout_id = {} AND dispatch_key = {} AND evidence_digest = {} AND actor_id = {}",
-                backend.placeholder(1), backend.placeholder(2), backend.placeholder(3), backend.placeholder(4)),
-            vec![backend.uuid_value(ingress.rollout_id), backend.uuid_value(ingress.dispatch_key),
-                ingress.evidence_digest.clone().into(), backend.uuid_value(command.executor_id)],
-        )).await.map_err(store_error)?.ok_or_else(serving_denied)?;
-        let observed = backend
-            .datetime_from_row(&row, "observed_at")
-            .map_err(store_error)?;
-        let now = rollout_lease_database_now(&tx).await?;
-        if backend
-            .datetime_from_row(&row, "recorded_at")
-            .map_err(store_error)?
-            != ingress.recorded_at
-            || !fresh_observation(observed, now)
-            || now >= bridge.expires_at
             || command.authorized_until <= now
             || command.authorized_until - now > chrono::Duration::seconds(MAX_AUTHORIZATION_SECONDS)
         {
             return Err(serving_denied());
         }
+        let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
         let (launch, _, _) = load_confirmed_native_boot(&tx, &bridge.boot).await?;
         let digest =
             crate::idempotency::semantic_request_digest(&command).map_err(promotion_error)?;
@@ -180,6 +191,7 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         command: ModuleStaticNativeServingReadCommand,
     ) -> Result<ModuleStaticNativeServingLease, ModuleStaticDistributionRolloutError> {
         let tx = native_drain_transaction(&self.db).await?;
+        let heads = lock_native_drain_heads(&tx).await?;
         let state = load_serving_lease(&tx, command.rollout_id, command.lease_key)
             .await?
             .ok_or_else(serving_denied)?;
@@ -188,7 +200,7 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         {
             return Err(serving_denied());
         }
-        let now = current_serving_time(&tx, &state).await?;
+        let now = current_serving_time(&tx, &heads, &state).await?;
         tx.commit().await.map_err(store_error)?;
         Ok(ModuleStaticNativeServingLease {
             issued_at: now,
@@ -204,6 +216,7 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
     ) -> Result<ModuleStaticNativeServingLease, ModuleStaticDistributionRolloutError> {
         let observation = &command.observation;
         let tx = native_drain_transaction(&self.db).await?;
+        let heads = lock_native_drain_heads(&tx).await?;
         let state = load_serving_lease(&tx, observation.rollout_id, command.lease_key)
             .await?
             .ok_or_else(serving_denied)?;
@@ -226,7 +239,7 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         {
             return Err(serving_denied());
         }
-        let now = current_serving_time(&tx, &state).await?;
+        let now = current_serving_time(&tx, &heads, &state).await?;
         if !fresh_observation(observation.checked_at, now) {
             return Err(serving_denied());
         }
@@ -280,14 +293,61 @@ pub async fn verify_native_serving_lease(
     backend_port: u16,
     lease_key: Uuid,
 ) -> Result<ModuleStaticNativeServingLease, ModuleStaticDistributionRolloutError> {
+    verify_native_host_serving(db, boot, backend_port, lease_key, None).await
+}
+
+/// A continuity-aware successor acknowledges generation one before it tells
+/// the agent to renew. Legacy processes use only the read-only verifier.
+/// This records protocol support, not activation permission or readiness.
+pub async fn confirm_native_serving_continuity(
+    db: &DatabaseConnection,
+    traffic: &ModuleStaticNativeTrafficCommand,
+    lease_key: Uuid,
+) -> Result<ModuleStaticNativeServingLease, ModuleStaticDistributionRolloutError> {
+    verify_native_host_serving(
+        db, &traffic.boot, traffic.loopback_port, lease_key, Some(traffic),
+    ).await
+}
+
+async fn verify_native_host_serving(
+    db: &DatabaseConnection,
+    boot: &ModuleStaticNativeLaunchBootReceipt,
+    backend_port: u16,
+    lease_key: Uuid,
+    continuity: Option<&ModuleStaticNativeTrafficCommand>,
+) -> Result<ModuleStaticNativeServingLease, ModuleStaticDistributionRolloutError> {
     let tx = native_drain_transaction(db).await?;
+    let heads = lock_native_drain_heads(&tx).await?;
     let state = load_serving_lease(&tx, boot.rollout_id, lease_key)
         .await?
         .ok_or_else(serving_denied)?;
     if state.lease.bridge.boot != *boot || state.lease.bridge.backend_port != backend_port {
         return Err(serving_denied());
     }
-    let now = current_serving_time(&tx, &state).await?;
+    let now = current_serving_time(&tx, &heads, &state).await?;
+    if let Some(traffic) = continuity {
+        if state.lease.generation != 1
+            || state.lease.bridge.worker_admission_key != traffic.worker_admission_key
+            || state.lease.bridge.traffic_decision_key != traffic.decision_key
+        {
+            return Err(serving_denied());
+        }
+        if !state.activation_continuity {
+            let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
+            let updated = tx.execute_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!(
+                    "UPDATE module_static_native_serving_leases SET activation_continuity = TRUE
+                     WHERE rollout_id = {} AND lease_key = {} AND generation = 1",
+                    backend.placeholder(1), backend.placeholder(2),
+                ),
+                vec![backend.uuid_value(boot.rollout_id), backend.uuid_value(lease_key)],
+            )).await.map_err(store_error)?;
+            if updated.rows_affected() != 1 {
+                return Err(serving_denied());
+            }
+        }
+    }
     tx.commit().await.map_err(store_error)?;
     Ok(ModuleStaticNativeServingLease {
         issued_at: now,
@@ -295,16 +355,86 @@ pub async fn verify_native_serving_lease(
     })
 }
 
-struct StoredServingLease {
-    lease: ModuleStaticNativeServingLease,
-    executor_id: Uuid,
-    launch_plan_digest: String,
-    request_digest: String,
-    authorized_until: DateTime<Utc>,
-    observed_at: DateTime<Utc>,
+async fn load_serving_ingress(
+    tx: &DatabaseTransaction,
+    receipt: &ModuleStaticNativeIngressObservationReceipt,
+    node_id: &str,
+) -> Result<
+    (
+        ModuleStaticNativeIngressWorkItem,
+        Uuid,
+        DateTime<Utc>,
+        DateTime<Utc>,
+    ),
+    ModuleStaticDistributionRolloutError,
+> {
+    if !valid_digest(&receipt.evidence_digest) {
+        return Err(ModuleStaticDistributionRolloutError::InvalidCommand);
+    }
+    let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
+    let row = tx
+        .query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "SELECT actor_id, recorded_at, observed_at
+                 FROM module_static_native_ingress_observations
+                 WHERE rollout_id = {} AND dispatch_key = {} AND evidence_digest = {}",
+                backend.placeholder(1),
+                backend.placeholder(2),
+                backend.placeholder(3),
+            ),
+            vec![
+                backend.uuid_value(receipt.rollout_id),
+                backend.uuid_value(receipt.dispatch_key),
+                receipt.evidence_digest.clone().into(),
+            ],
+        ))
+        .await
+        .map_err(store_error)?
+        .ok_or_else(serving_denied)?;
+    let executor = uuid_from_row(&row, "actor_id", backend).map_err(store_error)?;
+    let (bridge, _) = load_ingress_dispatch(
+        tx,
+        ModuleStaticNativeIngressClaimCommand {
+            rollout_id: receipt.rollout_id,
+            publication_key: receipt.publication_key,
+            dispatch_key: receipt.dispatch_key,
+            node_id: node_id.to_owned(),
+            actor_id: executor,
+        },
+        false,
+    )
+    .await?
+    .ok_or_else(serving_denied)?;
+    let observed = backend
+        .datetime_from_row(&row, "observed_at")
+        .map_err(store_error)?;
+    let now = rollout_lease_database_now(tx).await?;
+    if receipt.valid_until != bridge.expires_at
+        || backend
+            .datetime_from_row(&row, "recorded_at")
+            .map_err(store_error)?
+            != receipt.recorded_at
+        || !fresh_observation(observed, now)
+        || now >= bridge.expires_at
+    {
+        return Err(serving_denied());
+    }
+    Ok((bridge, executor, observed, now))
 }
 
-async fn load_serving_lease(
+pub(super) struct StoredServingLease {
+    pub(super) lease: ModuleStaticNativeServingLease,
+    pub(super) executor_id: Uuid,
+    launch_plan_digest: String,
+    request_digest: String,
+    pub(super) authorized_until: DateTime<Utc>,
+    pub(super) observed_at: DateTime<Utc>,
+    pub(super) last_observation_digest: String,
+    pub(super) activation_continuity: bool,
+}
+
+pub(super) async fn load_serving_lease(
     tx: &DatabaseTransaction,
     rollout: Uuid,
     key: Uuid,
@@ -313,7 +443,7 @@ async fn load_serving_lease(
     let row = tx.query_one_raw(Statement::from_sql_and_values(
         backend.db_backend(),
         format!("SELECT executor_id, launch_plan_digest, request_digest, authorized_until,
-            observed_at, issued_at, expires_at, generation, bridge_json FROM module_static_native_serving_leases
+            observed_at, issued_at, expires_at, generation, bridge_json, last_observation_digest, activation_continuity FROM module_static_native_serving_leases
             WHERE rollout_id = {} AND lease_key = {}", backend.placeholder(1), backend.placeholder(2)),
         vec![backend.uuid_value(rollout), backend.uuid_value(key)],
     )).await.map_err(store_error)?;
@@ -335,10 +465,14 @@ async fn load_serving_lease(
                     .map_err(store_error)?,
             },
             executor_id: uuid_from_row(&row, "executor_id", backend).map_err(store_error)?,
+            activation_continuity: row.try_get("", "activation_continuity").map_err(store_error)?,
             launch_plan_digest: row.try_get("", "launch_plan_digest").map_err(store_error)?,
             request_digest: row.try_get("", "request_digest").map_err(store_error)?,
             authorized_until: backend
                 .datetime_from_row(&row, "authorized_until")
+                .map_err(store_error)?,
+            last_observation_digest: row
+                .try_get("", "last_observation_digest")
                 .map_err(store_error)?,
             observed_at: backend
                 .datetime_from_row(&row, "observed_at")
@@ -348,20 +482,24 @@ async fn load_serving_lease(
     .transpose()
 }
 
-async fn current_serving_time(
+pub(super) async fn current_serving_time(
     tx: &DatabaseTransaction,
+    heads: &NativeDrainHeads,
     state: &StoredServingLease,
 ) -> Result<DateTime<Utc>, ModuleStaticDistributionRolloutError> {
-    // Recompute the owner plan and epoch. No reliance on the historical
-    // ingress or launch deadline: the separately authorized window is now
-    // the fence. Any change to the pre-Active owner plan still denies.
-    let (plan, executor, _) = load_confirmed_native_boot(tx, &state.lease.bridge.boot).await?;
-    let now = rollout_lease_database_now(tx).await?;
-    if executor != state.executor_id
-        || plan.launch_plan_digest != state.launch_plan_digest
-        || state.lease.expires_at > state.authorized_until
-        || state.lease.expires_at <= now
+    if let Some(activation) = load_native_activation(tx, state.lease.bridge.boot.rollout_id).await?
     {
+        // Only an explicit atomic owner cutover allows the same live lease
+        // to cross the Preparing -> Converged boundary.
+        validate_serving_continuity(tx, heads, state, &activation, true).await?;
+    } else {
+        let (plan, executor, _) = load_confirmed_native_boot(tx, &state.lease.bridge.boot).await?;
+        if executor != state.executor_id || plan.launch_plan_digest != state.launch_plan_digest {
+            return Err(serving_denied());
+        }
+    }
+    let now = rollout_lease_database_now(tx).await?;
+    if state.lease.expires_at > state.authorized_until || state.lease.expires_at <= now {
         return Err(serving_denied());
     }
     Ok(now)
@@ -377,7 +515,7 @@ fn next_expiry(
         .min(horizon))
 }
 
-fn fresh_observation(observed: DateTime<Utc>, now: DateTime<Utc>) -> bool {
+pub(super) fn fresh_observation(observed: DateTime<Utc>, now: DateTime<Utc>) -> bool {
     observed <= now && now - observed <= chrono::Duration::seconds(MAX_OBSERVATION_SECONDS)
 }
 

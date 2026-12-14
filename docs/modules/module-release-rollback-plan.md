@@ -1927,13 +1927,22 @@ backend preflight.
   measure its exact listener, and migration 000329 persists a separate
   short-lived traffic decision bound to that fresh evidence and the current
   owner plan. A separate private frame lets the same PID consume the exact
-  decision once. On loopback only, business routes then use an expiring
+  decision once. The explicitly opted-in supervisor now publishes the
+  measured observation for the independent signer. The stock CLI
+  `install update-traffic-plan` and `install update-traffic` drive the
+  read-only plan and short signed loopback decision. The separate handoff
+  is bound to the same observation and PID; the agent checks both health
+  probes without binding an ingress listener. On loopback only, business
+  routes then use an expiring
   monotonic gate with owner revalidation, returning to diagnostics on
   expiry, stale state or validation failure. EOF closes all routes and
   drains the process. A distinct publication decision can now dispatch a
   separate, same-node IPv4 loopback bridge to the exact boot executor. The
-  bridge revalidates its original window, watches the backend listener and
-  closes its connections when authority is lost. The executor must now
+  optional stock supervisor requests a separate signed publication through
+  `install update-ingress-plan` / `install update-ingress` after V. It
+  claims the owner grant by execution mTLS before binding the distinct
+  loopback proxy. The bridge revalidates its original window, watches the
+  backend listener and closes its connections when authority is lost. The executor must now
   observe both the business-gated /health and /health/ready through that
   exact bridge; the owner records an immutable receipt under the live
   dispatch. A diagnostics-only listener cannot provide it, and the receipt
@@ -1949,8 +1958,28 @@ backend preflight.
   and the same child acknowledges it. It renews only through fresh business
   and readiness measurements on that bridge, never from a read or replay.
   A lost or expired lease closes the listener and its connections without a
-  new bind. Production evidence, public ingress, Active and stock daemon
-  orchestration remain open.
+  new bind. The stock daemon can now adopt an explicitly offered
+  `install update-serving` handoff on that same temporary bridge. The
+  signed authorization must cite the exact fresh ingress receipt, and
+  the original executor reads the first owner generation by mTLS before
+  the same process acknowledges Q. Modules now has an independent
+  default-deny Active cutover after a fresh newer generation and an exact
+  operator approval; serving permission for degraded readiness is not
+  inherited without explicit degraded-activation approval. The owner atomically commits the assignment, active
+  release, observed rollout, outbox events and the continuity record in
+  migration 000334. That record binds the same serving lease, post-cutover
+  heads and security epoch, so the former Preparing checks are not relaxed
+  for a new launch or preparation. Installer observation refuses a
+  historical Active record whose exact lease is no longer current; the
+  durable head remains the last successfully observed release, not a live
+  probe. Automatic reconciliation of an expired Active record is separate.
+  Stock CLI `install update-activate-plan` / `install update-activate`
+  expose this separately authorized cutover. Migration 000335 adds a
+  successor protocol confirmation written by the exact host at the initial
+  lease handoff; an older successor can renew, but cannot cut over to
+  a state it cannot continue serving. Install migrations 000334 and 000335
+  before using these versions. The full stock update acceptance run and
+  production signer integration remain open.
   The signed first-install `install apply` route remains fresh-target-only.
   It checks the prepared PostgreSQL primary before starting an installer
   session or applying schema and must reject an installed target, not use

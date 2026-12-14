@@ -29,6 +29,7 @@ mod update_control;
 pub use update_control::{
     MANAGED_UPDATE_WORKER_FRAME_MAX, ManagedUpdateServingAdmission,
     ManagedUpdateTrafficAdmission, ManagedUpdateWorkerAdmission, NativeUpdateLaunchHandoff,
+    NativeUpdateWorkerHandoff,
 };
 #[cfg(windows)]
 mod windows_listener;

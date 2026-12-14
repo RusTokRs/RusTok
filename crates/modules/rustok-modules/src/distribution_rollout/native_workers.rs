@@ -1,7 +1,9 @@
 //! Worker authority belongs to Modules; committing it does not start workers
 //! or change assignments, readiness, ingress or the observed release.
 use super::native_drain::native_drain_transaction;
-use super::native_launch::load_confirmed_native_boot;
+use super::native_launch::{
+    load_confirmed_native_boot, load_current_launch_decision, load_launch_plan,
+};
 use super::*;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -20,6 +22,10 @@ pub struct ModuleStaticNativeWorkerAuthorizationCommand {
     pub worker_evidence_digest: String,
     pub expires_at: DateTime<Utc>,
     pub context: ModuleCommandContext,
+}
+
+impl ModuleStaticNativeWorkerAuthorizationCommand {
+    pub const MAX_LIFETIME_SECONDS: i64 = 30;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,6 +50,41 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         }
         tx.commit().await.map_err(store_error)?;
         Ok(plan)
+    }
+
+    /// Resolve the current confirmed PID for the independent worker signer;
+    /// no delivery, admission or assignment state is changed by this read.
+    pub async fn inspect_current_native_worker_plan(
+        &self,
+        rollout_id: Uuid,
+        node_id: &str,
+    ) -> Result<(ModuleStaticNativeWorkerPlan, DateTime<Utc>), ModuleStaticDistributionRolloutError>
+    {
+        let tx = native_drain_transaction(&self.db).await?;
+        let launch = load_launch_plan(&tx, rollout_id, node_id).await?;
+        let decision = load_current_launch_decision(&tx, &launch)
+            .await?
+            .ok_or_else(worker_admission_denied)?;
+        let dispatch = decision.dispatch.ok_or_else(worker_admission_denied)?;
+        let process_id = dispatch
+            .booted_pid
+            .and_then(|pid| u32::try_from(pid).ok())
+            .filter(|pid| *pid != 0)
+            .ok_or_else(worker_admission_denied)?;
+        if decision.expires_at <= rollout_lease_database_now(&tx).await? {
+            return Err(worker_admission_denied());
+        }
+        let boot = ModuleStaticNativeLaunchBootReceipt {
+            rollout_id,
+            node_id: node_id.to_owned(),
+            dispatch_key: dispatch.key,
+            signed_evidence_digest: decision.signed_evidence_digest,
+            artifact_digest: launch.candidate_artifact_digest.clone(),
+            process_id,
+        };
+        let plan = worker_plan(launch, &boot, dispatch.actor_id)?;
+        tx.commit().await.map_err(store_error)?;
+        Ok((plan, decision.expires_at))
     }
 
     /// Persist one separate decision under the owner locks. Repeating exactly
@@ -73,7 +114,10 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         let now = rollout_lease_database_now(&tx).await?;
         if command.expires_at <= now
             || command.expires_at > launch_expiry
-            || command.expires_at - now > chrono::Duration::seconds(30)
+            || command.expires_at - now
+                > chrono::Duration::seconds(
+                    ModuleStaticNativeWorkerAuthorizationCommand::MAX_LIFETIME_SECONDS,
+                )
         {
             return Err(worker_admission_denied());
         }
@@ -208,6 +252,14 @@ async fn load_worker_plan(
     boot: &ModuleStaticNativeLaunchBootReceipt,
 ) -> Result<(ModuleStaticNativeWorkerPlan, DateTime<Utc>), ModuleStaticDistributionRolloutError> {
     let (launch, executor_actor_id, launch_expiry) = load_confirmed_native_boot(tx, boot).await?;
+    Ok((worker_plan(launch, boot, executor_actor_id)?, launch_expiry))
+}
+
+fn worker_plan(
+    launch: ModuleStaticNativeLaunchPlan,
+    boot: &ModuleStaticNativeLaunchBootReceipt,
+    executor_actor_id: Uuid,
+) -> Result<ModuleStaticNativeWorkerPlan, ModuleStaticDistributionRolloutError> {
     let plan_digest = digest_json(&(
         "rustok.static_distribution.native_workers",
         &launch.launch_plan_digest,
@@ -215,15 +267,12 @@ async fn load_worker_plan(
         executor_actor_id,
     ))
     .map_err(promotion_error)?;
-    Ok((
-        ModuleStaticNativeWorkerPlan {
-            plan_digest,
-            launch,
-            boot: boot.clone(),
-            executor_actor_id,
-        },
-        launch_expiry,
-    ))
+    Ok(ModuleStaticNativeWorkerPlan {
+        plan_digest,
+        launch,
+        boot: boot.clone(),
+        executor_actor_id,
+    })
 }
 
 async fn persist_worker_admission(

@@ -22,6 +22,26 @@ pub struct ModuleStaticNativeIngressAuthorizationCommand {
     pub context: ModuleCommandContext,
 }
 
+/// Exact node-local request after the retained PID acknowledges local
+/// traffic. The owner rechecks consumption; this file is not authority.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModuleStaticNativeIngressRequest {
+    pub traffic: ModuleStaticNativeTrafficCommand,
+    pub ingress_port: u16,
+    pub traffic_expires_at: DateTime<Utc>,
+}
+
+/// Local delivery hint. The executor still claims this publication via
+/// execution mTLS before binding the separate loopback port.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModuleStaticNativeIngressHandoff {
+    pub request: ModuleStaticNativeIngressRequest,
+    pub publication_key: Uuid,
+    pub expires_at: DateTime<Utc>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModuleStaticNativeIngressClaimCommand {
     pub rollout_id: Uuid,

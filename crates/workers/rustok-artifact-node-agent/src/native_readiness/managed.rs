@@ -13,7 +13,10 @@ mod first_install;
 mod ingress;
 pub use first_install::{ManagedFirstInstall, ManagedFirstInstallTermination, PlannedDrainOutcome};
 mod launch;
-pub use launch::{ManagedSuccessorBoot, NativeSuccessorBootConfig, NativeSuccessorLaunch};
+pub use launch::{
+    ManagedSuccessorBoot, NativeIngressExchange, NativeSuccessorBootConfig, NativeSuccessorIngress,
+    NativeSuccessorLaunch,
+};
 mod report;
 pub use report::{NativeDrainRecordContext, NativeDrainReporter, NativePlannedDrain};
 

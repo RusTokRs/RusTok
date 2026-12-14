@@ -13,9 +13,9 @@ use rustok_modules::{
     ModuleCommandContext, ModuleStaticDistributionRolloutError,
     ModuleStaticNativeLaunchBootCommand, ModuleStaticNativeLaunchBootReceipt,
     ModuleStaticNativeServingLease, ModuleStaticNativeTrafficCommand,
-    ModuleStaticNativeWorkerConsumeCommand, consume_native_traffic,
-    consume_native_worker_admission, record_native_launch_boot, revalidate_native_traffic,
-    verify_native_serving_lease,
+    ModuleStaticNativeWorkerConsumeCommand, confirm_native_serving_continuity,
+    consume_native_traffic, consume_native_worker_admission, record_native_launch_boot,
+    revalidate_native_traffic, verify_native_serving_lease,
 };
 use rustok_runtime::{
     InstanceLayout, ManagedUpdateServingAdmission, ManagedUpdateTrafficAdmission,
@@ -299,7 +299,7 @@ impl VerifiedBoot {
             return Ok(None);
         }
         let Some((lease, deadline)) = self
-            .current_serving_window(traffic, frame.lease_key, current_deadline)
+            .current_serving_window(traffic, frame.lease_key, current_deadline, true)
             .await
         else {
             return Ok(None);
@@ -322,6 +322,7 @@ impl VerifiedBoot {
         traffic: &ModuleStaticNativeTrafficCommand,
         lease_key: Uuid,
         hard_limit: Instant,
+        confirm_continuity: bool,
     ) -> Option<(ModuleStaticNativeServingLease, Instant)> {
         let entered = Instant::now();
         if entered >= hard_limit {
@@ -334,13 +335,17 @@ impl VerifiedBoot {
                 if target != self.launch.payload.target {
                     return None;
                 }
-                verify_native_serving_lease(
-                    &self.db,
-                    &self.receipt,
-                    traffic.loopback_port,
-                    lease_key,
-                )
-                .await
+                if confirm_continuity {
+                    confirm_native_serving_continuity(&self.db, traffic, lease_key).await
+                } else {
+                    verify_native_serving_lease(
+                        &self.db,
+                        &self.receipt,
+                        traffic.loopback_port,
+                        lease_key,
+                    )
+                    .await
+                }
                 .ok()
             },
         )
@@ -370,7 +375,7 @@ impl VerifiedBoot {
                 _ = sleep(Duration::from_millis(200)) => {}
             }
             let Some((current, proposed)) = self
-                .current_serving_window(traffic, lease.lease_key, deadline)
+                .current_serving_window(traffic, lease.lease_key, deadline, false)
                 .await
             else {
                 break;

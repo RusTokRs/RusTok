@@ -13,7 +13,8 @@ use rustok_modules::{
     ModuleStaticNativeIngressWorkItem, ModuleStaticNativeLaunchBootReceipt,
     ModuleStaticNativeLaunchWorkItem, ModuleStaticNativePredecessorDrainReceipt,
     ModuleStaticNativeReadinessObservation, ModuleStaticNativeReadinessStatus,
-    ModuleStaticNativeServingLease, ModuleStaticNativeTrafficCommand,
+    ModuleStaticNativeServingLease, ModuleStaticNativeTrafficAuthorizationCommand,
+    ModuleStaticNativeTrafficCommand, ModuleStaticNativeTrafficHandoff,
     ModuleStaticNativeWorkerConsumeCommand,
 };
 use rustok_runtime::{
@@ -43,6 +44,40 @@ const INGRESS_RECHECK: Duration = Duration::from_millis(200);
 const INGRESS_IO_BUDGET: Duration = Duration::from_millis(750);
 const INGRESS_DEADLINE_MARGIN: Duration = Duration::from_millis(500);
 const SERVING_RENEW_BEFORE: Duration = Duration::from_secs(2);
+
+/// Node-local exchange with the independent signer. Returned files are
+/// delivery hints until the executor has claimed the exact owner publication.
+#[async_trait::async_trait]
+pub trait NativeIngressExchange: Send + Sync {
+    async fn await_publication(
+        &self,
+        request: rustok_modules::ModuleStaticNativeIngressRequest,
+    ) -> Result<rustok_modules::ModuleStaticNativeIngressHandoff, String>;
+
+    async fn record_receipt(
+        &self,
+        receipt: ModuleStaticNativeIngressObservationReceipt,
+    ) -> Result<(), String>;
+
+    /// Optional independent serving offer. With no configured delivery,
+    /// remain on the original grant until it expires without trying Q.
+    async fn await_serving(
+        &self,
+    ) -> Result<rustok_modules::ModuleStaticNativeServingHandoff, String> {
+        std::future::pending().await
+    }
+}
+
+struct ServingOffer {
+    key: Uuid,
+    initial_expires_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+pub struct NativeSuccessorIngress<'a> {
+    pub observer: &'a mut NativeReadinessObserver,
+    pub port: u16,
+    pub exchange: &'a dyn NativeIngressExchange,
+}
 
 /// Exact launch preparation held by the executor that accepted the owner's
 /// dispatch. It cannot be constructed out of a stop receipt or initial install.
@@ -434,6 +469,47 @@ impl ManagedSuccessorBoot {
         F: FnOnce(ModuleStaticNativeIngressObservationReceipt) -> Offer,
         Offer: std::future::Future<Output = Result<Uuid, String>>,
     {
+        let address = listener
+            .local_addr()
+            .map_err(|_| "successor ingress has no local address")?;
+        self.supervise_ingress_publication(
+            observer,
+            address,
+            publication_key,
+            None,
+            || std::future::ready(Ok(listener)),
+            |receipt| async move {
+                let key = offer_serving_key(receipt).await?;
+                Ok(ServingOffer {
+                    key,
+                    initial_expires_at: None,
+                })
+            },
+            shutdown,
+        )
+        .await
+    }
+
+    /// Run the shared bridge while its exact owner publication is live.
+    /// The stock path supplies a lazy bind so the port does not open even
+    /// briefly before owner approval. Retain the old budget until Q succeeds.
+    #[allow(clippy::too_many_arguments)]
+    async fn supervise_ingress_publication<F, Offer, B, Bind>(
+        &mut self,
+        observer: &mut NativeReadinessObserver,
+        address: std::net::SocketAddr,
+        publication_key: Uuid,
+        bound: Option<(Instant, chrono::DateTime<chrono::Utc>)>,
+        bind: B,
+        offer_serving_key: F,
+        shutdown: impl std::future::Future<Output = ()>,
+    ) -> Result<(), String>
+    where
+        F: FnOnce(ModuleStaticNativeIngressObservationReceipt) -> Offer,
+        Offer: std::future::Future<Output = Result<ServingOffer, String>>,
+        B: FnOnce() -> Bind,
+        Bind: std::future::Future<Output = Result<tokio::net::TcpListener, String>>,
+    {
         use std::net::{IpAddr, Ipv4Addr};
         use tokio::time::{sleep, sleep_until};
         let worker_key = self
@@ -442,9 +518,6 @@ impl ManagedSuccessorBoot {
         let traffic_key = self
             .admitted_traffic_key
             .ok_or("successor local traffic was not acknowledged")?;
-        let address = listener
-            .local_addr()
-            .map_err(|_| "successor ingress has no local address")?;
         if self.ingress_attempted
             || publication_key.is_nil()
             || address.ip() != IpAddr::V4(Ipv4Addr::LOCALHOST)
@@ -464,7 +537,8 @@ impl ManagedSuccessorBoot {
             _ = &mut shutdown => return Ok(()),
             result = observer.claim_successor_ingress(self.receipt.rollout_id, publication_key, dispatch_key) => result?,
         }.ok_or("owner denied successor ingress")?;
-        if work.boot != self.receipt
+        if work.publication_key != publication_key
+            || work.boot != self.receipt
             || work.worker_admission_key != worker_key
             || work.traffic_decision_key != traffic_key
             || work.ingress_port != address.port()
@@ -473,11 +547,27 @@ impl ManagedSuccessorBoot {
             return Err("successor ingress targets a different process or port".into());
         }
         let mut deadline = ingress_deadline(sent, work.remaining_window())?;
+        if let Some((local_cap, handoff_expires_at)) = bound {
+            if work.expires_at > handoff_expires_at {
+                return Err("owner ingress window exceeds its exact delivered approval".into());
+            }
+            deadline = deadline.min(local_cap);
+        }
         if exact_listener(&mut self.child, &self.snapshot, self.loopback_port).await?
             != original_socket
             || Instant::now() >= deadline
         {
             return Err("successor listener or ingress window changed before forwarding".into());
+        }
+        let listener = tokio::select! {
+            biased;
+            _ = &mut shutdown => return Ok(()),
+            result = timeout_at(deadline, bind()) => result.map_err(|_| "successor ingress expired before binding")??,
+        };
+        if listener.local_addr().ok() != Some(address) || Instant::now() >= deadline {
+            return Err(
+                "bound successor ingress does not match the admitted address or deadline".into(),
+            );
         }
         let mut ingress = LocalIngress::start(
             listener,
@@ -511,7 +601,7 @@ impl ManagedSuccessorBoot {
             let mut lease: Option<ModuleStaticNativeServingLease> = None;
 
             loop {
-                let key = tokio::select! {
+                let offered = tokio::select! {
                     biased;
                     _ = &mut shutdown => return Ok(()),
                     _ = sleep_until(deadline) => return Ok(()),
@@ -522,16 +612,18 @@ impl ManagedSuccessorBoot {
                     return Err("successor ingress forwarder stopped".into());
                 }
 
-                if let Some(key) = key {
+                if let Some(offered) = offered {
                     let adopted = tokio::select! {
                         biased;
                         _ = &mut shutdown => return Ok(()),
                         result = timeout_at(deadline, async {
                             let sent = Instant::now();
-                            let granted = timeout(INGRESS_IO_BUDGET, observer.read_successor_serving(&work, key))
+                            let granted = timeout(INGRESS_IO_BUDGET, observer.read_successor_serving(&work, offered.key))
                                 .await.map_err(|_| "successor serving offer could not be confirmed in time")??;
-                            if granted.generation != 1 {
-                                return Err("successor serving handoff requires the original generation".into());
+                            if granted.generation != 1
+                                || offered.initial_expires_at.is_some_and(|expiry| expiry != granted.expires_at)
+                            {
+                                return Err("successor serving handoff requires the exact original lease generation and expiry".into());
                             }
                             let until = ingress_deadline(sent, granted.remaining_window())?;
                             timeout_at(until, async {
@@ -546,6 +638,12 @@ impl ManagedSuccessorBoot {
                     ingress.replace_live_deadline(adopted.1)?;
                     deadline = adopted.1;
                     lease = Some(adopted.0);
+                    tracing::info!(
+                        rollout_id = %work.boot.rollout_id,
+                        pid = work.boot.process_id,
+                        port = work.ingress_port,
+                        "same loopback proxy adopted the renewable serving lease; rollout phase unchanged"
+                    );
                     continue;
                 }
 
@@ -643,6 +741,274 @@ impl ManagedSuccessorBoot {
         })
     }
 
+    /// Wait for local delivery of one owner decision, then retain only the
+    /// diagnostic listener. Never publish ingress or report the rollout Active.
+    pub async fn supervise_workers(
+        self,
+        delivery: impl std::future::Future<
+            Output = Result<rustok_runtime::NativeUpdateWorkerHandoff, String>,
+        >,
+        shutdown: impl std::future::Future<Output = ()>,
+        max_wait: Duration,
+    ) -> Result<(), String> {
+        self.supervise_worker_traffic(delivery, |_| async { Ok(None) }, shutdown, max_wait)
+            .await
+    }
+
+    /// Optional separately authorized loopback exercise after diagnostic
+    /// readiness. Never binds ingress or reports an assignment phase.
+    pub async fn supervise_worker_traffic<F, G>(
+        self,
+        delivery: impl std::future::Future<
+            Output = Result<rustok_runtime::NativeUpdateWorkerHandoff, String>,
+        >,
+        traffic: F,
+        shutdown: impl std::future::Future<Output = ()>,
+        max_wait: Duration,
+    ) -> Result<(), String>
+    where
+        F: FnOnce(ModuleStaticNativeReadinessObservation) -> G,
+        G: std::future::Future<Output = Result<Option<ModuleStaticNativeTrafficHandoff>, String>>,
+    {
+        self.supervise_worker_traffic_with_ingress(delivery, traffic, None, shutdown, max_wait)
+            .await
+    }
+
+    /// Stock paused successor sequence, with an optional independently
+    /// granted publication and independently approved renewable serving.
+    /// Neither is an Active report.
+    pub async fn supervise_worker_traffic_with_ingress<F, G>(
+        mut self,
+        delivery: impl std::future::Future<
+            Output = Result<rustok_runtime::NativeUpdateWorkerHandoff, String>,
+        >,
+        traffic: F,
+        ingress: Option<NativeSuccessorIngress<'_>>,
+        shutdown: impl std::future::Future<Output = ()>,
+        max_wait: Duration,
+    ) -> Result<(), String>
+    where
+        F: FnOnce(ModuleStaticNativeReadinessObservation) -> G,
+        G: std::future::Future<Output = Result<Option<ModuleStaticNativeTrafficHandoff>, String>>,
+    {
+        let deadline = Instant::now() + max_wait;
+        tokio::pin!(shutdown);
+        let handoff = tokio::select! {
+            biased;
+            _ = &mut shutdown => return self.drain().await,
+            reason = watch_successor_exit(&mut self.child) => return Err(format!("before worker admission: {reason}")),
+            result = tokio::time::timeout_at(deadline, delivery) => match result {
+                Ok(Ok(handoff)) => handoff,
+                Ok(Err(error)) => return self.drain_after_successor_failure(error).await,
+                Err(_) => return self.drain_after_successor_failure("worker handoff timed out".into()).await,
+            }
+        };
+        let command = match worker_handoff_command(
+            &self.receipt,
+            handoff,
+            chrono::Utc::now().timestamp_millis(),
+        ) {
+            Ok(command) => command,
+            Err(error) => return self.drain_after_successor_failure(error).await,
+        };
+        let confirmed = tokio::select! {
+            biased;
+            _ = &mut shutdown => return self.drain().await,
+            result = tokio::time::timeout_at(deadline, self.confirm_worker_admission(command)) => result,
+        };
+        match confirmed {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => return self.drain_after_successor_failure(error).await,
+            Err(_) => {
+                return self
+                    .drain_after_successor_failure("worker admission outcome timed out".into())
+                    .await;
+            }
+        }
+
+        // Readiness may lag the U acknowledgement while the listener starts.
+        // Reserve at most 30 seconds for measurement, never outside this hold.
+        let ready_until = deadline.min(Instant::now() + Duration::from_secs(30));
+        let observation = tokio::select! {
+            biased;
+            _ = &mut shutdown => return self.drain().await,
+            result = tokio::time::timeout_at(ready_until, async {
+                loop {
+                    match self.observe_readiness().await {
+                        Ok(observation) => return Ok(observation),
+                        Err(error) if self.child.id().is_none() => return Err(error),
+                        Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
+                    }
+                }
+            }) => match result {
+                Ok(Ok(observation)) => observation,
+                Ok(Err(error)) => return Err(format!("successor exited before diagnostic readiness; fence retained: {error}")),
+                Err(_) => return self.drain_after_successor_failure("successor did not reach diagnostic readiness".into()).await,
+            }
+        };
+        tracing::info!(
+            rollout_id = %observation.boot.rollout_id,
+            pid = observation.boot.process_id,
+            status = ?observation.status,
+            response_digest = %observation.response_digest,
+            "successor reached diagnostic readiness; business traffic remains closed"
+        );
+
+        // Receipt freshness is enforced again by the owner. Keep the
+        // same sample locally, so a handoff cannot substitute another probe.
+        let handoff = tokio::select! {
+            biased;
+            _ = &mut shutdown => return self.drain().await,
+            reason = watch_successor_exit(&mut self.child) => return Err(format!("before traffic admission: {reason}")),
+            result = timeout_at(deadline.min(Instant::now() + Duration::from_secs(ModuleStaticNativeReadinessObservation::MAX_AGE_SECONDS as u64)), traffic(observation.clone())) => match result {
+                Ok(Ok(handoff)) => handoff,
+                Ok(Err(error)) => return self.drain_after_successor_failure(error).await,
+                Err(_) => return self.drain_after_successor_failure("no separate loopback traffic approval before readiness expired".into()).await,
+            }
+        };
+
+        let deadline = if let Some(handoff) = handoff {
+            let traffic_expires_at = handoff.expires_at;
+            let sent = Instant::now();
+            let (command, budget) =
+                match traffic_handoff_command(&observation, handoff, chrono::Utc::now()) {
+                    Ok(value) => value,
+                    Err(error) => return self.drain_after_successor_failure(error).await,
+                };
+            let end = deadline.min(sent + budget);
+            let result = tokio::select! {
+                biased;
+                _ = &mut shutdown => return self.drain().await,
+                result = timeout_at(end, async {
+                    self.confirm_local_traffic(command.clone()).await?;
+                    let socket = exact_listener(&mut self.child, &self.snapshot, self.loopback_port).await?;
+                    let probe = observe_ingress_http(&self.http, self.loopback_port).await?;
+                    if exact_listener(&mut self.child, &self.snapshot, self.loopback_port).await? != socket {
+                        return Err("successor changed its exact socket during the loopback traffic probes".into());
+                    }
+                    if observation.status == ModuleStaticNativeReadinessStatus::Ok
+                        && probe.2 == ModuleStaticNativeReadinessStatus::Degraded
+                    {
+                        return Err("successor became degraded after its loopback approval".into());
+                    }
+                    Ok::<(), String>(())
+                }) => result,
+            };
+            match result {
+                Ok(Ok(())) => {
+                    tracing::info!(rollout_id = %self.receipt.rollout_id, pid = self.receipt.process_id,
+                    "temporary loopback traffic passed both health probes; ingress remains closed")
+                }
+                Ok(Err(error)) => return self.drain_after_successor_failure(error).await,
+                Err(_) => {
+                    return self
+                        .drain_after_successor_failure(
+                            "loopback traffic window elapsed before both health probes".into(),
+                        )
+                        .await;
+                }
+            }
+            if let Some(ingress) = ingress {
+                let request = rustok_modules::ModuleStaticNativeIngressRequest {
+                    traffic: command,
+                    ingress_port: ingress.port,
+                    traffic_expires_at,
+                };
+                let handoff = tokio::select! {
+                    biased;
+                    _ = &mut shutdown => return self.drain().await,
+                    reason = watch_successor_exit(&mut self.child) => return Err(format!("before ingress publication: {reason}")),
+                    result = timeout_at(end, ingress.exchange.await_publication(request.clone())) => match result {
+                        Ok(Ok(handoff)) => handoff,
+                        Ok(Err(error)) => return self.drain_after_successor_failure(error).await,
+                        Err(_) => return self.drain_after_successor_failure("no separate ingress publication before loopback expired".into()).await,
+                    },
+                };
+                let now = chrono::Utc::now();
+                if handoff.request != request
+                    || [
+                        request.traffic.boot.dispatch_key,
+                        request.traffic.worker_admission_key,
+                        request.traffic.decision_key,
+                        Uuid::nil(),
+                    ]
+                    .contains(&handoff.publication_key)
+                    || handoff.expires_at <= now
+                    || handoff.expires_at > traffic_expires_at
+                {
+                    return self
+                        .drain_after_successor_failure(
+                            "ingress handoff differs from the exact live loopback request".into(),
+                        )
+                        .await;
+                }
+                let address =
+                    std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, ingress.port));
+                let exchange = ingress.exchange;
+                let result = self
+                    .supervise_ingress_publication(
+                        ingress.observer,
+                        address,
+                        handoff.publication_key,
+                        Some((end, handoff.expires_at)),
+                        || async {
+                            tokio::net::TcpListener::bind(address).await.map_err(|_| {
+                                "cannot bind the admitted successor loopback ingress".into()
+                            })
+                        },
+                        |receipt| async move {
+                            exchange.record_receipt(receipt.clone()).await?;
+                            let handoff = exchange.await_serving().await?;
+                            if handoff.receipt != receipt
+                                || [Uuid::nil(), receipt.publication_key, receipt.dispatch_key]
+                                    .contains(&handoff.lease_key)
+                                || handoff.initial_expires_at <= chrono::Utc::now()
+                            {
+                                return Err(
+                                    "serving handoff does not match the exact live ingress receipt"
+                                        .into(),
+                                );
+                            }
+                            Ok(ServingOffer {
+                                key: handoff.lease_key,
+                                initial_expires_at: Some(handoff.initial_expires_at),
+                            })
+                        },
+                        &mut shutdown,
+                    )
+                    .await;
+                return match result {
+                    Ok(()) => self.drain().await,
+                    Err(error) => self.drain_after_successor_failure(error).await,
+                };
+            }
+            end
+        } else {
+            deadline
+        };
+
+        let hold_expired = if self.admitted_traffic_key.is_some() {
+            "successor loopback window expired without a serving transition"
+        } else {
+            "successor diagnostic hold expired without a serving transition"
+        };
+        tokio::select! {
+            biased;
+            _ = &mut shutdown => self.drain().await,
+            reason = watch_successor_exit(&mut self.child) => Err(format!("after successor readiness: {reason}")),
+            _ = tokio::time::sleep_until(deadline) => self.drain_after_successor_failure(
+                hold_expired.into()
+            ).await,
+        }
+    }
+
+    async fn drain_after_successor_failure(self, error: String) -> Result<(), String> {
+        match self.drain().await {
+            Ok(()) => Err(error),
+            Err(drain) => Err(format!("{error}; {drain}")),
+        }
+    }
+
     /// Own the paused PID until deliberate shutdown, without emitting a
     /// worker, traffic or serving admission. A surprise exit is fenced; a
     /// supervised shutdown can release the local fence only after clean EOF.
@@ -654,10 +1020,7 @@ impl ManagedSuccessorBoot {
         let expired = tokio::select! {
             biased;
             _ = shutdown => false,
-            status = self.child.wait() => return match status {
-                Ok(_) => Err("paused successor exited without a supervised drain".into()),
-                Err(_) => Err("could not confirm the status of the paused successor".into()),
-            },
+            reason = watch_successor_exit(&mut self.child) => return Err(reason),
             _ = tokio::time::sleep(max_wait) => true,
         };
         self.drain().await?;
@@ -685,6 +1048,80 @@ impl ManagedSuccessorBoot {
         }
         self.fence.release()
     }
+}
+
+// Child::wait closes stdin on its first poll, even when the select arm
+// loses. Keep the control pipe open until deliberate drain.
+async fn watch_successor_exit(child: &mut Child) -> String {
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => {
+                return "successor exited without a supervised drain; fence retained".into();
+            }
+            Err(_) => return "could not confirm the successor status; fence retained".into(),
+            Ok(None) => tokio::time::sleep(Duration::from_millis(100)).await,
+        }
+    }
+}
+
+fn traffic_handoff_command(
+    observation: &ModuleStaticNativeReadinessObservation,
+    handoff: ModuleStaticNativeTrafficHandoff,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<(ModuleStaticNativeTrafficCommand, Duration), String> {
+    let budget = (handoff.expires_at - now).to_std().ok().filter(|value| {
+        !value.is_zero()
+            && *value
+                <= Duration::from_secs(
+                    ModuleStaticNativeTrafficAuthorizationCommand::MAX_WINDOW_SECONDS as u64,
+                )
+    });
+    if &handoff.observation != observation
+        || handoff.decision_key.is_nil()
+        || [
+            observation.boot.dispatch_key,
+            observation.worker_admission_key,
+        ]
+        .contains(&handoff.decision_key)
+        || !valid_digest(&handoff.attestation_digest)
+        || handoff.attestation_digest == observation.response_digest
+        || handoff.attestation_digest == observation.boot.signed_evidence_digest
+    {
+        return Err("traffic handoff does not match the exact local readiness observation".into());
+    }
+    let budget = budget.ok_or("traffic handoff has no bounded live window")?;
+    Ok((
+        ModuleStaticNativeTrafficCommand {
+            boot: observation.boot.clone(),
+            worker_admission_key: observation.worker_admission_key,
+            loopback_port: observation.loopback_port,
+            decision_key: handoff.decision_key,
+            attestation_digest: handoff.attestation_digest,
+        },
+        budget,
+    ))
+}
+
+fn worker_handoff_command(
+    boot: &ModuleStaticNativeLaunchBootReceipt,
+    handoff: rustok_runtime::NativeUpdateWorkerHandoff,
+    now_unix_ms: i64,
+) -> Result<ModuleStaticNativeWorkerConsumeCommand, String> {
+    let admission = handoff.admission;
+    if handoff.rollout_id != boot.rollout_id
+        || admission.launch_dispatch != boot.dispatch_key
+        || admission.process_id != boot.process_id
+        || handoff.expires_unix_ms <= now_unix_ms
+        || admission.worker_evidence_digest == boot.signed_evidence_digest
+        || admission.encode().is_err()
+    {
+        return Err("worker handoff is stale or differs from the exact paused successor".into());
+    }
+    Ok(ModuleStaticNativeWorkerConsumeCommand {
+        boot: boot.clone(),
+        admission_key: admission.admission_key,
+        worker_evidence_digest: admission.worker_evidence_digest,
+    })
 }
 
 /// The business-gated /health route and the diagnostic /health/ready route
@@ -1174,6 +1611,53 @@ fn validate_successor_work(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loopback_handoff_accepts_only_the_exact_fresh_observation() {
+        let digest = |c: &str| format!("sha256:{}", c.repeat(64));
+        let now = chrono::Utc::now();
+        let observation = ModuleStaticNativeReadinessObservation {
+            boot: ModuleStaticNativeLaunchBootReceipt {
+                rollout_id: Uuid::new_v4(),
+                node_id: Uuid::new_v4().to_string(),
+                dispatch_key: Uuid::new_v4(),
+                signed_evidence_digest: digest("a"),
+                artifact_digest: digest("b"),
+                process_id: 41,
+            },
+            worker_admission_key: Uuid::new_v4(),
+            loopback_port: 5100,
+            checked_at: now,
+            status: ModuleStaticNativeReadinessStatus::Ok,
+            response_digest: digest("c"),
+        };
+        let handoff = ModuleStaticNativeTrafficHandoff {
+            observation: observation.clone(),
+            decision_key: Uuid::new_v4(),
+            attestation_digest: digest("d"),
+            expires_at: now + chrono::Duration::seconds(8),
+        };
+        let (command, budget) =
+            traffic_handoff_command(&observation, handoff.clone(), now).unwrap();
+        assert_eq!(budget, Duration::from_secs(8));
+        assert_eq!(command.boot, observation.boot);
+        assert_eq!(
+            command.worker_admission_key,
+            observation.worker_admission_key
+        );
+        let mut mismatch = handoff.clone();
+        mismatch.observation.boot.process_id += 1;
+        assert!(traffic_handoff_command(&observation, mismatch, now).is_err());
+        let mut mismatch = handoff.clone();
+        mismatch.observation.response_digest = digest("e");
+        assert!(traffic_handoff_command(&observation, mismatch, now).is_err());
+        let mut long = handoff.clone();
+        long.expires_at += chrono::Duration::seconds(3);
+        assert!(traffic_handoff_command(&observation, long, now).is_err());
+        assert!(
+            traffic_handoff_command(&observation, handoff.clone(), handoff.expires_at).is_err()
+        );
+    }
 
     #[test]
     fn diagnostic_success_alone_does_not_prove_ingress() {

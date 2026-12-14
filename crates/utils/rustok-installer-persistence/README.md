@@ -177,8 +177,27 @@ without starting workers or HTTP. The separate update CLI authorizes this
 decision through Modules after checking the clean-exit record, stage,
 schema and recovery evidence, and live operations tools. It returns an
 exact local handoff, not a worker or traffic lease. The opted-in agent can
-use it to start one paused successor. The full update cutover and Active
-transition remain unwired. A signed first-install `install apply` cannot update an
+use it to start one paused successor. The separate worker decision verifies
+`rustok.core_update_workers` against its own supervisor key, measured target
+and exact owner PID/digest. It authorizes a single local delivery; only the
+successor can consume it. The diagnostic readiness check does not enable
+business traffic. The optional traffic adapter separately verifies the exact signed readiness
+plan, live controller, installed placement and measured PostgreSQL. It
+records only a short private loopback decision; publishing ingress is a
+different authority. The separate ingress adapter signs the consumed V, exact owner plan,
+backend PID and distinct loopback port. In this short window it verifies
+the operations-release signature and live mTLS controller identity without
+re-reading packages already checked before launch; it does not run a
+local tool or bind a port. The renewable serving adapter accepts a distinct signature over the
+exact acknowledged ingress receipt, node, target and bounded horizon.
+It resolves the authenticated executor from the owner record and returns
+an initial lease hint, never an activation or a renewal. The separate
+activation adapter verifies the exact generation, artifact, node,
+observation digest, target and degraded-readiness decision against its
+own signed evidence. Modules rechecks the generation and deadline under
+its locks and commits activation with the existing transactional Events
+writer. No event transport or schema is provisioned by authorization.
+A signed first-install `install apply` cannot update an
 installed database: it stops before schema, session or rollout writes, even
 when the original evidence is still valid. The stock fixture exercises that
 refusal while the existing rollout remains Active and serving.

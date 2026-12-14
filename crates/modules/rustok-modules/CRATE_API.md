@@ -305,7 +305,20 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   an explicit authorization horizon. The exact executor may renew only a
   live generation using a newer ingress measurement; neither a replay nor
   a read extends it. Expiry, revoked epoch or a changed owner plan deny
-  renewal. The current pre-Active phase is intentionally part of the fence.
+  renewal. The pre-Active phase remains part of the admission fence until
+  the separate owner-only `activate_native_serving` transaction. That
+  default-deny operator boundary requires a fresh renewal under the exact
+  lease generation, never the generation-one offer alone. A bridge
+  originally allowed to serve while degraded requires a separate explicit
+  degraded-activation approval. It
+  requires explicit post-Active protocol support recorded by the exact
+  successor at its generation-one handoff (migration 000335), and
+  commits the release, observed rollout and Active assignment with an
+  immutable continuity record and the transactional outbox events. This
+  preserves only the exact current serving lease; no new ordinary claim
+  or expiry extension is minted. Installer completion refuses expired or
+  invalidated marked observations. The stock activation CLI submits this
+  independently signed command; the executor cannot grant it.
 - `SeaOrmModuleTransitionService` (via `ModuleControlPlane::transitions()`)
   owns durable transition checkpoints and the governed artifact transition:
   `start_governed_automatic_artifact_transition` accepts a

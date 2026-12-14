@@ -832,9 +832,38 @@ fi
                             .await
                             .is_err()
                     );
-                    boot.supervise_paused(std::future::ready(()), Duration::from_secs(1))
+                    let port_before = port;
+                    let wrong_pid = rustok_runtime::NativeUpdateWorkerHandoff {
+                        rollout_id: boot.receipt().rollout_id,
+                        admission: rustok_runtime::ManagedUpdateWorkerAdmission {
+                            launch_dispatch: boot.receipt().dispatch_key,
+                            process_id: boot.receipt().process_id + 1,
+                            admission_key: Uuid::new_v4(),
+                            worker_evidence_digest: format!("sha256:{}", "d".repeat(64)),
+                        },
+                        expires_unix_ms: chrono::Utc::now().timestamp_millis() + 1000,
+                    };
+                    let error = boot
+                        .supervise_workers(
+                            async {
+                                tokio::time::sleep(Duration::from_millis(150)).await;
+                                assert!(layout.run().join(FENCE_FILE).exists());
+                                Ok(wrong_pid)
+                            },
+                            std::future::pending(),
+                            Duration::from_secs(1),
+                        )
                         .await
-                        .unwrap();
+                        .unwrap_err();
+                    assert_eq!(
+                        error,
+                        "worker handoff is stale or differs from the exact paused successor"
+                    );
+                    assert!(
+                        TcpStream::connect((Ipv4Addr::LOCALHOST, port_before))
+                            .await
+                            .is_err()
+                    );
                     assert!(!layout.run().join(FENCE_FILE).exists());
                     assert_eq!(owner.reports.lock().unwrap().len(), 1);
                 }

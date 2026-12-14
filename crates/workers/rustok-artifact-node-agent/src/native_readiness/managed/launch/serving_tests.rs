@@ -33,6 +33,7 @@ use tokio::{
 use tonic::transport::{Certificate, ClientTlsConfig, Endpoint, Identity, server::TcpIncoming};
 
 const BACKEND_PORT: &str = "RUSTOK_TEST_SUCCESSOR_PROXY_PORT";
+const PROXY_FRAMES: &str = "RUSTOK_TEST_SUCCESSOR_PROXY_FRAMES";
 const BASIC: &str = r#"{"status":"ok","app":"rustok","version":"fixture"}"#;
 const READY: &str = r#"{"status":"ok"}"#;
 
@@ -44,17 +45,25 @@ async fn proxy_child_fixture() {
     let listener = TcpListener::bind(format!("127.0.0.1:{port}"))
         .await
         .unwrap();
-    let pipe = tokio::task::spawn_blocking(|| {
+    let frames = std::env::var(PROXY_FRAMES).unwrap();
+    let business = Arc::new(AtomicBool::new(frames == "Q"));
+    let gate = business.clone();
+    let pipe = tokio::task::spawn_blocking(move || {
         let mut input = std::io::stdin().lock();
         let mut frame = Vec::new();
         let mut out = std::io::stdout().lock();
         out.write_all(b"fixture-bound\n").unwrap();
         out.flush().unwrap();
-        input.read_until(b'\n', &mut frame).unwrap();
-        assert_eq!(frame.first(), Some(&b'Q'));
-        out.write_all(&frame).unwrap();
-        out.flush().unwrap();
-        frame.clear();
+        for prefix in frames.as_bytes() {
+            input.read_until(b'\n', &mut frame).unwrap();
+            assert_eq!(frame.first(), Some(prefix));
+            if *prefix == b'V' {
+                gate.store(true, Ordering::Release);
+            }
+            out.write_all(&frame).unwrap();
+            out.flush().unwrap();
+            frame.clear();
+        }
         assert_eq!(input.read_until(b'\n', &mut frame).unwrap(), 0);
     });
     tokio::pin!(pipe);
@@ -64,6 +73,7 @@ async fn proxy_child_fixture() {
             done = &mut pipe => { done.unwrap(); break; }
             _ = sessions.join_next(), if !sessions.is_empty() => {}
             socket = listener.accept() => {
+                let business = business.clone();
                 sessions.spawn(async move {
                     let mut socket = BufReader::new(socket.unwrap().0);
                     let mut line = String::new();
@@ -73,13 +83,21 @@ async fn proxy_child_fixture() {
                         line.clear();
                         socket.read_line(&mut line).await.unwrap();
                     }
-                    let payload = if request.starts_with("GET /health/ready ") { READY }
-                        else if request.starts_with("GET /health ") { BASIC }
-                        else { return };
+                    let (status, payload) = if request.starts_with("GET /health/ready ") {
+                        ("200 OK", READY)
+                    } else if request.starts_with("GET /health ") {
+                        if business.load(Ordering::Acquire) {
+                            ("200 OK", BASIC)
+                        } else {
+                            ("503 Service Unavailable", "{}")
+                        }
+                    } else {
+                        return;
+                    };
                     // This extra connection deliberately stays open after the
                     // HTTP checks, so the parent can verify withdrawal by EOF.
                     if socket.get_mut().write_all(format!(
-                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{payload}",
+                        "HTTP/1.1 {status}\r\nContent-Length: {}\r\n\r\n{payload}",
                         payload.len()
                     ).as_bytes()).await.is_ok() {
                         let _closed = socket.read_u8().await;
@@ -95,6 +113,7 @@ struct ProxyOwner {
     lease: Mutex<Option<ModuleStaticNativeServingLease>>,
     recorded: AtomicBool,
     revoked: AtomicBool,
+    check_unbound_on_first_claim: bool,
 }
 
 #[async_trait]
@@ -104,6 +123,20 @@ impl ModuleStaticDistributionAgentPort for ProxyOwner {
         command: ModuleStaticNativeIngressClaimCommand,
     ) -> Result<Option<ModuleStaticNativeIngressWorkItem>, ModuleStaticDistributionRolloutError>
     {
+        if self.revoked.load(Ordering::Acquire) {
+            return Ok(None);
+        }
+        let first_port = {
+            let work = self.bridge.lock().unwrap();
+            (self.check_unbound_on_first_claim && work.dispatch_key.is_nil())
+                .then_some(work.ingress_port)
+        };
+        if let Some(port) = first_port {
+            assert!(
+                TcpStream::connect(("127.0.0.1", port)).await.is_err(),
+                "temporary proxy bound before the owner acknowledged publication"
+            );
+        }
         let mut work = self.bridge.lock().unwrap();
         assert_eq!(command.rollout_id, work.boot.rollout_id);
         assert_eq!(command.node_id, work.boot.node_id);
@@ -244,20 +277,15 @@ fn verify_probe(
     );
 }
 
-#[tokio::test]
-#[ignore = "requires a disposable executor mTLS identity"]
-async fn successor_bridge_retains_listener_and_withdraws_on_serving_lease_loss() {
-    let fixtures = PathBuf::from(std::env::var_os("RUSTOK_NATIVE_AGENT_TEST_TLS_DIR").unwrap());
-    let read = |name: &str| std::fs::read(fixtures.join(name)).unwrap();
-    let root = fixtures.join("successor-serving-bridge");
-    std::fs::create_dir(&root).unwrap();
-    let snapshot = snapshot(&root);
-    let mut fence = FirstInstallFence::acquire(&root).unwrap();
+async fn spawn_proxy_fixture(root: &Path, frames: &str) -> ManagedSuccessorBoot {
+    let snapshot = snapshot(root);
+    let mut fence = FirstInstallFence::acquire(root).unwrap();
     let backend = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = backend.local_addr().unwrap().port();
     drop(backend);
-    let mut child = crate::native_process::command(&snapshot)
-        .unwrap()
+    let mut command = crate::native_process::command(&snapshot).unwrap();
+    command.env(PROXY_FRAMES, frames);
+    let mut child = command
         .args([
             "--exact",
             "native_readiness::managed::launch::serving_tests::proxy_child_fixture",
@@ -298,44 +326,104 @@ async fn successor_bridge_retains_listener_and_withdraws_on_serving_lease_loss()
         .timeout(Duration::from_secs(1))
         .build()
         .unwrap();
-    let worker = Uuid::new_v4();
-    let traffic = Uuid::new_v4();
-    let mut boot = ManagedSuccessorBoot {
+    ManagedSuccessorBoot {
         child,
         snapshot,
         fence,
-        receipt: receipt.clone(),
+        receipt,
         output,
-        admission_attempted: true,
-        admitted_worker_key: Some(worker),
-        traffic_attempted: true,
-        admitted_traffic_key: Some(traffic),
+        admission_attempted: false,
+        admitted_worker_key: None,
+        traffic_attempted: false,
+        admitted_traffic_key: None,
         ingress_attempted: false,
         serving_attempted: false,
         loopback_port: port,
-        http: http.clone(),
+        http,
+    }
+}
+
+#[tokio::test]
+async fn loopback_window_waits_for_independent_decision_then_drains_the_exact_pid() {
+    struct Root(PathBuf);
+    impl Drop for Root {
+        fn drop(&mut self) {
+            if let Err(error) = std::fs::remove_dir_all(&self.0) {
+                eprintln!("could not remove the loopback test directory: {error}");
+            }
+        }
+    }
+    let root = Root(std::env::temp_dir().join(format!("rustok-traffic-{}", Uuid::new_v4())));
+    std::fs::create_dir(&root.0).unwrap();
+    let boot = spawn_proxy_fixture(&root.0, "UV").await;
+    let port = boot.loopback_port;
+    let pid = boot.receipt.process_id;
+    let http = boot.http.clone();
+    let worker_key = Uuid::new_v4();
+    let handoff = rustok_runtime::NativeUpdateWorkerHandoff {
+        rollout_id: boot.receipt.rollout_id,
+        admission: ManagedUpdateWorkerAdmission {
+            launch_dispatch: boot.receipt.dispatch_key,
+            process_id: pid,
+            admission_key: worker_key,
+            worker_evidence_digest: format!("sha256:{}", "d".repeat(64)),
+        },
+        expires_unix_ms: (chrono::Utc::now() + chrono::Duration::seconds(4)).timestamp_millis(),
     };
-    let inlet = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let public = inlet.local_addr().unwrap();
-    let publication = Uuid::new_v4();
-    let key = Uuid::new_v4();
-    let owner = Arc::new(ProxyOwner {
-        bridge: Mutex::new(ModuleStaticNativeIngressWorkItem {
-            publication_key: publication,
-            dispatch_key: Uuid::nil(),
-            boot: receipt,
-            traffic_decision_key: traffic,
-            worker_admission_key: worker,
-            ingress_port: public.port(),
-            backend_port: port,
-            approved_readiness_status: ModuleStaticNativeReadinessStatus::Ok,
-            issued_at: chrono::Utc::now(),
-            expires_at: chrono::Utc::now() + chrono::Duration::seconds(4),
-        }),
-        lease: Mutex::new(None),
-        recorded: AtomicBool::new(false),
-        revoked: AtomicBool::new(false),
-    });
+
+    let policy_client = http.clone();
+    let lifecycle = boot.supervise_worker_traffic(
+        std::future::ready(Ok(handoff)),
+        move |observation| async move {
+            assert_eq!(observation.boot.process_id, pid);
+            assert_eq!(observation.loopback_port, port);
+            assert_eq!(observation.worker_admission_key, worker_key);
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            assert_eq!(
+                loopback_reply(&policy_client, port, "/health")
+                    .await
+                    .unwrap()
+                    .0,
+                reqwest::StatusCode::SERVICE_UNAVAILABLE
+            );
+            Ok(Some(ModuleStaticNativeTrafficHandoff {
+                observation,
+                decision_key: Uuid::new_v4(),
+                attestation_digest: format!("sha256:{}", "e".repeat(64)),
+                expires_at: chrono::Utc::now() + chrono::Duration::seconds(2),
+            }))
+        },
+        std::future::pending(),
+        Duration::from_secs(8),
+    );
+    let probe = async {
+        timeout(Duration::from_secs(6), async {
+            loop {
+                if let Ok((status, _)) = loopback_reply(&http, port, "/health").await
+                    && status == reqwest::StatusCode::OK
+                {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .unwrap();
+    };
+    let (outcome, ()) = tokio::join!(lifecycle, probe);
+    assert_eq!(
+        outcome.unwrap_err(),
+        "successor loopback window expired without a serving transition"
+    );
+    assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
+}
+
+async fn proxy_controller(
+    fixtures: &Path,
+    node: Uuid,
+    owner: Arc<ProxyOwner>,
+) -> (NativeReadinessObserver, tokio::task::JoinHandle<()>) {
+    let read = |name: &str| std::fs::read(fixtures.join(name)).unwrap();
     let controller = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = controller.local_addr().unwrap();
     let config = MutualTlsListenerConfig::new(
@@ -377,7 +465,7 @@ async fn successor_bridge_retains_listener_and_withdraws_on_serving_lease_loss()
             .await
             .unwrap();
     });
-    let mut observer = NativeReadinessObserver::connect(
+    let observer = NativeReadinessObserver::connect(
         Endpoint::from_shared(format!("https://{address}")).unwrap(),
         ClientTlsConfig::new()
             .domain_name("localhost")
@@ -390,6 +478,275 @@ async fn successor_bridge_retains_listener_and_withdraws_on_serving_lease_loss()
     )
     .await
     .unwrap();
+    (observer, server)
+}
+
+struct TemporaryExchange {
+    owner: Arc<ProxyOwner>,
+    receipt:
+        Mutex<Option<tokio::sync::oneshot::Sender<ModuleStaticNativeIngressObservationReceipt>>>,
+    serving_offer: tokio::sync::Mutex<
+        Option<tokio::sync::oneshot::Receiver<rustok_modules::ModuleStaticNativeServingHandoff>>,
+    >,
+}
+
+#[async_trait]
+impl NativeIngressExchange for TemporaryExchange {
+    async fn await_publication(
+        &self,
+        request: rustok_modules::ModuleStaticNativeIngressRequest,
+    ) -> Result<rustok_modules::ModuleStaticNativeIngressHandoff, String> {
+        assert!(
+            TcpStream::connect(("127.0.0.1", request.ingress_port))
+                .await
+                .is_err()
+        );
+        let mut work = self.owner.bridge.lock().unwrap();
+        assert_eq!(request.traffic.boot, work.boot);
+        assert_eq!(request.traffic.decision_key, work.traffic_decision_key);
+        assert_eq!(request.ingress_port, work.ingress_port);
+        work.expires_at = chrono::Utc::now() + chrono::Duration::seconds(4);
+        assert!(work.expires_at <= request.traffic_expires_at);
+        Ok(rustok_modules::ModuleStaticNativeIngressHandoff {
+            request,
+            publication_key: work.publication_key,
+            expires_at: work.expires_at,
+        })
+    }
+
+    async fn record_receipt(
+        &self,
+        receipt: ModuleStaticNativeIngressObservationReceipt,
+    ) -> Result<(), String> {
+        self.receipt
+            .lock()
+            .unwrap()
+            .take()
+            .unwrap()
+            .send(receipt)
+            .unwrap();
+        Ok(())
+    }
+
+    async fn await_serving(
+        &self,
+    ) -> Result<rustok_modules::ModuleStaticNativeServingHandoff, String> {
+        let receiver = self.serving_offer.lock().await.take();
+        match receiver {
+            Some(receiver) => receiver
+                .await
+                .map_err(|_| "fixture serving signer stopped".into()),
+            None => std::future::pending().await,
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable executor mTLS identity"]
+async fn stock_successor_binds_only_after_temporary_claim_and_withdraws_on_revoke() {
+    verify_stock_ingress(false).await;
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable executor mTLS identity"]
+async fn stock_successor_renews_the_same_proxy_after_an_independent_handoff() {
+    verify_stock_ingress(true).await;
+}
+
+async fn verify_stock_ingress(renewable: bool) {
+    let fixtures = PathBuf::from(std::env::var_os("RUSTOK_NATIVE_AGENT_TEST_TLS_DIR").unwrap());
+    let root = fixtures.join(if renewable {
+        "successor-stock-renewal"
+    } else {
+        "successor-temporary-bridge"
+    });
+    std::fs::create_dir(&root).unwrap();
+    let boot = spawn_proxy_fixture(&root, if renewable { "UVQ" } else { "UV" }).await;
+    let http = boot.http.clone();
+    let receipt = boot.receipt.clone();
+    let backend = boot.loopback_port;
+    let reservation = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = reservation.local_addr().unwrap();
+    drop(reservation);
+    let worker = Uuid::new_v4();
+    let traffic = Uuid::new_v4();
+    let publication = Uuid::new_v4();
+    let node = Uuid::parse_str(&receipt.node_id).unwrap();
+    let owner = Arc::new(ProxyOwner {
+        bridge: Mutex::new(ModuleStaticNativeIngressWorkItem {
+            publication_key: publication,
+            dispatch_key: Uuid::nil(),
+            boot: receipt.clone(),
+            traffic_decision_key: traffic,
+            worker_admission_key: worker,
+            ingress_port: address.port(),
+            backend_port: backend,
+            approved_readiness_status: ModuleStaticNativeReadinessStatus::Ok,
+            issued_at: chrono::Utc::now(),
+            expires_at: chrono::Utc::now(),
+        }),
+        lease: Mutex::new(None),
+        recorded: AtomicBool::new(false),
+        revoked: AtomicBool::new(false),
+        check_unbound_on_first_claim: true,
+    });
+    let (mut observer, server) = proxy_controller(&fixtures, node, owner.clone()).await;
+    let (sent, received) = tokio::sync::oneshot::channel();
+    let (offer, offered) = tokio::sync::oneshot::channel();
+    let exchange = TemporaryExchange {
+        owner: owner.clone(),
+        receipt: Mutex::new(Some(sent)),
+        serving_offer: tokio::sync::Mutex::new(renewable.then_some(offered)),
+    };
+    let worker_handoff = rustok_runtime::NativeUpdateWorkerHandoff {
+        rollout_id: receipt.rollout_id,
+        admission: ManagedUpdateWorkerAdmission {
+            launch_dispatch: receipt.dispatch_key,
+            process_id: receipt.process_id,
+            admission_key: worker,
+            worker_evidence_digest: format!("sha256:{}", "d".repeat(64)),
+        },
+        expires_unix_ms: (chrono::Utc::now() + chrono::Duration::seconds(8)).timestamp_millis(),
+    };
+    let lifecycle = boot.supervise_worker_traffic_with_ingress(
+        std::future::ready(Ok(worker_handoff)),
+        |observation| async move {
+            Ok(Some(ModuleStaticNativeTrafficHandoff {
+                observation,
+                decision_key: traffic,
+                attestation_digest: format!("sha256:{}", "e".repeat(64)),
+                expires_at: chrono::Utc::now() + chrono::Duration::seconds(8),
+            }))
+        },
+        Some(NativeSuccessorIngress {
+            observer: &mut observer,
+            port: address.port(),
+            exchange: &exchange,
+        }),
+        std::future::pending(),
+        Duration::from_secs(12),
+    );
+    let check = async {
+        let proof = timeout(Duration::from_secs(8), received)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(proof.publication_key, publication);
+        assert!(owner.recorded.load(Ordering::Acquire));
+        assert_eq!(
+            loopback_reply(&http, address.port(), "/health/ready")
+                .await
+                .unwrap()
+                .0,
+            reqwest::StatusCode::OK
+        );
+        let mut held = TcpStream::connect(address).await.unwrap();
+        held.write_all(b"GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .await
+            .unwrap();
+        let mut held = BufReader::new(held);
+        let mut status = String::new();
+        held.read_line(&mut status).await.unwrap();
+        assert!(status.contains("200 OK"));
+        if renewable {
+            let bridge = owner.bridge.lock().unwrap().clone();
+            let initial = chrono::Utc::now() + chrono::Duration::seconds(4);
+            let key = Uuid::new_v4();
+            *owner.lease.lock().unwrap() = Some(ModuleStaticNativeServingLease {
+                lease_key: key,
+                generation: 1,
+                bridge: bridge.clone(),
+                issued_at: chrono::Utc::now(),
+                expires_at: initial,
+            });
+            offer
+                .send(rustok_modules::ModuleStaticNativeServingHandoff {
+                    receipt: proof,
+                    lease_key: key,
+                    initial_expires_at: initial,
+                })
+                .unwrap();
+            // Use the already open TCP stream across both the original
+            // publication and generation-one expiry. It must not see EOF.
+            let goal = bridge.expires_at.max(initial);
+            let until = (goal - chrono::Utc::now()).to_std().unwrap() + Duration::from_millis(250);
+            let mut retained = Vec::new();
+            assert!(
+                timeout(until, held.read_to_end(&mut retained))
+                    .await
+                    .is_err()
+            );
+            assert!(owner.lease.lock().unwrap().as_ref().unwrap().generation > 1);
+            assert_eq!(
+                loopback_reply(&http, address.port(), "/health")
+                    .await
+                    .unwrap()
+                    .0,
+                reqwest::StatusCode::OK
+            );
+        }
+        owner.revoked.store(true, Ordering::Release);
+        let mut remainder = Vec::new();
+        timeout(Duration::from_secs(2), held.read_to_end(&mut remainder))
+            .await
+            .unwrap()
+            .unwrap();
+    };
+    let (result, ()) = tokio::join!(lifecycle, check);
+    let expected = if renewable {
+        rpc_error(tonic::Status::permission_denied(
+            "fixture serving lease withdrawn",
+        ))
+    } else {
+        "owner withdrew successor ingress".into()
+    };
+    assert_eq!(result.unwrap_err(), expected);
+    assert!(TcpStream::connect(address).await.is_err());
+    assert!(TcpStream::connect(("127.0.0.1", backend)).await.is_err());
+    assert_eq!(owner.lease.lock().unwrap().is_some(), renewable);
+    server.abort();
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable executor mTLS identity"]
+async fn successor_bridge_retains_listener_and_withdraws_on_serving_lease_loss() {
+    let fixtures = PathBuf::from(std::env::var_os("RUSTOK_NATIVE_AGENT_TEST_TLS_DIR").unwrap());
+    let root = fixtures.join("successor-serving-bridge");
+    std::fs::create_dir(&root).unwrap();
+    let mut boot = spawn_proxy_fixture(&root, "Q").await;
+    let http = boot.http.clone();
+    let receipt = boot.receipt.clone();
+    let node = Uuid::parse_str(&receipt.node_id).unwrap();
+    let port = boot.loopback_port;
+    let worker = Uuid::new_v4();
+    let traffic = Uuid::new_v4();
+    boot.admission_attempted = true;
+    boot.admitted_worker_key = Some(worker);
+    boot.traffic_attempted = true;
+    boot.admitted_traffic_key = Some(traffic);
+    let inlet = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let public = inlet.local_addr().unwrap();
+    let publication = Uuid::new_v4();
+    let key = Uuid::new_v4();
+    let owner = Arc::new(ProxyOwner {
+        bridge: Mutex::new(ModuleStaticNativeIngressWorkItem {
+            publication_key: publication,
+            dispatch_key: Uuid::nil(),
+            boot: receipt,
+            traffic_decision_key: traffic,
+            worker_admission_key: worker,
+            ingress_port: public.port(),
+            backend_port: port,
+            approved_readiness_status: ModuleStaticNativeReadinessStatus::Ok,
+            issued_at: chrono::Utc::now(),
+            expires_at: chrono::Utc::now() + chrono::Duration::seconds(4),
+        }),
+        lease: Mutex::new(None),
+        recorded: AtomicBool::new(false),
+        revoked: AtomicBool::new(false),
+        check_unbound_on_first_claim: false,
+    });
+    let (mut observer, server) = proxy_controller(&fixtures, node, owner.clone()).await;
     let (ready, offered) = tokio::sync::oneshot::channel();
     let lifecycle = boot.supervise_renewable_ingress_bridge(
         &mut observer,

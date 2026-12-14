@@ -78,6 +78,128 @@ only the bounded JSON handoff: publish it atomically to the opted-in
 supervisor's local handoff path. Registering a launch does not acknowledge
 boot, admit workers or mark the replacement Active.
 
+`install update-worker-plan --root /absolute/instance --database-secret-ref env:UPDATE_DB --rollout-id <id>`
+returns the current durable boot receipt, worker plan digest and launch
+deadline for the worker signer. It uses the still-current preparation
+configuration and returns no plan until the exact successor has booted.
+
+`install update-workers --root /absolute/instance --database-secret-ref env:UPDATE_DB`
+records one `rustok.core_update_workers` decision for that PID. Provision an
+absolute `RUSTOK_INSTALL_UPDATE_WORKERS_CONFIG` JSON file with
+`controller_endpoint`, the signed `workers` object, `recovery_evidence` and
+`tools`. Set the independent
+`RUSTOK_INSTALL_WORKERS_SUPERVISOR_PUBLIC_KEY`. Sign the returned `boot`
+and `worker_plan_digest` in the worker payload alongside the operator,
+placement, measured PostgreSQL identity and operations-tool release.
+Time the decision to be valid for at most 30 seconds without outliving
+the confirmed launch decision. Atomically deliver the JSON result to the
+supervisor's separate `worker_handoff_file`. A successful command records
+authorization, not consumption, readiness, ingress, or Active.
+
+`install update-traffic-plan` and `install update-traffic` require the same
+explicit `--root` and `--database-secret-ref`. The absolute JSON file named
+by `RUSTOK_INSTALL_UPDATE_TRAFFIC_CONFIG` provisions `controller_endpoint`,
+`placement`, `target`, `tools`, `observation_file` and `traffic_file`. The
+first command reads the agent's exact readiness observation and prints
+the owner plan without writing a grant. An independent signer signs
+`rustok.core_update_traffic` with that observation and plan digest; the
+second command verifies the signature using
+`RUSTOK_INSTALL_TRAFFIC_SUPERVISOR_PUBLIC_KEY`. Degraded readiness requires
+explicit signed `allow_degraded`. This is a machine-timed exchange: send a
+decision lasting at most ten seconds, within twenty seconds of the measurement
+and before the launch authority expires. Atomically deliver the output to
+the configured agent traffic handoff path. This is private loopback only,
+not published ingress, a serving lease, or an Active rollout.
+
+`install update-ingress-plan` and `install update-ingress` use an explicit
+`--root` and `--database-secret-ref`. Provision an absolute
+`RUSTOK_INSTALL_UPDATE_INGRESS_CONFIG` JSON file with `controller_endpoint`,
+`placement`, `target`, `tools`, `request_file` and `ingress_file`.
+The request comes from the exact running node after local traffic has been
+consumed. The first command reads the owner plan; the independent signer
+binds that plan and request in `rustok.core_update_ingress`. The second
+command verifies `RUSTOK_INSTALL_INGRESS_SUPERVISOR_PUBLIC_KEY` separately
+from the traffic key and returns a short-lived publication handoff as JSON.
+Automate this exchange inside the original local traffic window. The
+command neither binds a port nor extends that window, and does not mark
+the rollout Active.
+
+`install update-serving-plan` and `install update-serving` use explicit
+`--root` and `--database-secret-ref`. The absolute JSON file
+`RUSTOK_INSTALL_UPDATE_SERVING_CONFIG` provisions `controller_endpoint`,
+`placement`, `target`, `tools`, `node_id`, `receipt_file` and
+`serving_file`. The optional read-only plan resolves the executor and
+listener from the acknowledged ingress receipt. A machine signer can
+sign that receipt and node directly in `rustok.core_update_serving`; the
+authorizing command resolves and verifies the exact live plan again. Set
+`RUSTOK_INSTALL_SERVING_SUPERVISOR_PUBLIC_KEY` independently of the ingress
+key. Issue and deliver the lease handoff immediately: the owner requires
+a measurement within three seconds and a still-live original publication.
+The signed horizon is at most five minutes, but individual generations
+last at most five seconds. These commands do not mark the rollout Active.
+
+`install update-activate-plan` and `install update-activate` also require
+explicit `--root` and `--database-secret-ref`. The absolute
+`RUSTOK_INSTALL_UPDATE_ACTIVATION_CONFIG` JSON provisions
+`controller_endpoint`, `placement`, `target`, `tools`, `node_id`,
+`rollout_id`, `lease_key` and `activation_file`. Take the rollout and
+lease identities from the serving handoff. The read-only command returns
+the exact node, artifact, lease generation and observation digest after
+the compatible successor acknowledges the original handoff and renews.
+
+Use a separate signer pinned by
+`RUSTOK_INSTALL_ACTIVATION_SUPERVISOR_PUBLIC_KEY` for
+`rustok.core_update_activation`. Set an expiry no later than the current
+lease expiry and set `allow_degraded` explicitly. The approval is valid
+for at most five seconds; the owner also requires an observation no
+older than three seconds. Automate the plan, signature and submission:
+if renewal overtakes the signed generation, obtain and approve a new
+plan rather than reusing the old proof. The command returns the owner
+activation receipt; it does not start a new process or renew the lease.
+This step is not called automatically by `install apply`. Apply Modules
+migrations 000334 and 000335 before using these versions on an existing
+target.
+
+The stock activation boundary can be tested separately on a disposable
+loopback PostgreSQL cluster. Build the Digital Case server, stock CLI and
+artifact node controller first. Set `RUSTOK_NATIVE_SUCCESSOR_BOOT_TEST_BINARY`
+to the server and `RUSTOK_NATIVE_STOCK_ACTIVATION_FIXTURE` to a temporary
+directory containing `rustok-cli`, `rustok-artifact-node-controller`,
+`ca.crt`, `server.crt` (SAN `localhost`), `server.key`,
+`allowed.crt`, `allowed.key` and the client's DER SHA-256 fingerprint
+(`sha256:<hex>`) in `allowed.sha256`. Use test certificates only. With
+`RUSTOK_MODULES_TEST_DATABASE_URL` pointing to the disposable cluster:
+
+```sh
+cargo test -p rustok-modules --lib postgres_native_drain_requires_an_exact_maintenance_decision -- --ignored
+```
+
+This mode runs the real CLI, mTLS installer identity controller, database
+event writer and managed successor against one live serving lease. It does
+not exercise the stock agent or the earlier signed update commands.
+
+To test the earlier launch boundary instead, build the ignored subprocess
+test with `cargo test -p rustok-artifact-node-agent --bin rustok-artifact-node-agent --no-run`
+and set `RUSTOK_NATIVE_STOCK_PAUSED_AGENT_TEST` to that test executable.
+Add a distinct `executor.crt`, `executor.key` and `executor.sha256` to the same
+temporary TLS fixture. The same PostgreSQL test then runs stock
+`install update-launch`, the actual controller launch RPC, and the node
+agent's production successor supervisor. It supplies owner-fixture
+preparation and a recorded predecessor stop, and checks that the exact
+successor starts paused and shuts down cleanly without a worker or HTTP
+grant. It neither restarts a missing supervisor in production nor tests a
+real predecessor stop or update migration.
+
+Set `RUSTOK_NATIVE_STOCK_AGENT_CUTOVER=1` with that subprocess to keep
+the same agent and successor running from `update-launch` through
+`update-workers`, `update-traffic`, `update-ingress`, `update-serving` and
+`update-activate`. The fixture uses separate test signing keys, checks
+backend diagnostics before business admission, verifies that ingress
+stays closed before its approval, and requires a new serving generation
+on the same PID and port after activation. The predecessor stop and
+schema/recovery evidence are still fixture inputs. These commands are
+not a single `install apply` run.
+
 ## Commands
 
 Every `install plan`, `install preflight`, and `install apply` invocation

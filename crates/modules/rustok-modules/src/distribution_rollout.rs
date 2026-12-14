@@ -9,21 +9,28 @@ mod native_launch;
 mod native_workers;
 mod native_traffic;
 mod native_ingress;
+mod native_activation;
+pub use native_activation::{
+    ModuleStaticNativeActivationCommand, ModuleStaticNativeActivationPlan,
+    ModuleStaticNativeActivationReceipt,
+};
 mod native_serving;
 pub use native_serving::{
     ModuleStaticNativeServingAuthorizationCommand, ModuleStaticNativeServingRenewCommand,
-    ModuleStaticNativeServingLease, ModuleStaticNativeServingReadCommand, verify_native_serving_lease,
+    ModuleStaticNativeServingLease, ModuleStaticNativeServingPlan,
+    ModuleStaticNativeServingHandoff, ModuleStaticNativeServingReadCommand, confirm_native_serving_continuity, verify_native_serving_lease,
 };
 pub use native_ingress::{
     ModuleStaticNativeIngressAuthorizationCommand, ModuleStaticNativeIngressClaimCommand,
     ModuleStaticNativeIngressPlan, ModuleStaticNativeIngressWorkItem,
+    ModuleStaticNativeIngressHandoff, ModuleStaticNativeIngressRequest,
     ModuleStaticNativeIngressObservation, ModuleStaticNativeIngressObservationCommand,
     ModuleStaticNativeIngressObservationReceipt,
 };
 pub use native_traffic::{
     ModuleStaticNativeReadinessObservation, ModuleStaticNativeReadinessStatus,
     ModuleStaticNativeTrafficAuthorizationCommand, ModuleStaticNativeTrafficPlan,
-    ModuleStaticNativeTrafficCommand, ModuleStaticNativeTrafficWindow,
+    ModuleStaticNativeTrafficCommand, ModuleStaticNativeTrafficHandoff, ModuleStaticNativeTrafficWindow,
     consume_native_traffic, revalidate_native_traffic,
 };
 pub use native_workers::{
@@ -417,6 +424,17 @@ pub trait ModuleStaticDistributionRolloutAuthorizer: Send + Sync {
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
         Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
             "native serving requires an independent operator decision".into(),
+        ))
+    }
+
+    /// Neither a serving key nor a fresh health probe implies activation.
+    async fn authorize_native_activation_intent(
+        &self,
+        _transaction: &DatabaseTransaction,
+        _command: &ModuleStaticNativeActivationCommand,
+    ) -> Result<(), ModuleStaticDistributionRolloutError> {
+        Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+            "native activation requires separate operator approval".into(),
         ))
     }
 
@@ -1688,6 +1706,14 @@ async fn observe_static_distribution_rollout(
         })
     {
         return Err(ModuleStaticDistributionRolloutError::ObservationIdentityMismatch);
+    }
+    if rollout.predecessor_rollout_id.is_some()
+        && !native_activation::has_current_activation_or_legacy_observation(
+            &transaction, &rollout, state, release_state,
+        ).await?
+    {
+        transaction.commit().await.map_err(store_error)?;
+        return Ok(None);
     }
     transaction.commit().await.map_err(store_error)?;
     Ok(Some(ObservedStaticDistributionRollout { rollout, release }))
@@ -3622,6 +3648,8 @@ fn store_error(error: impl std::fmt::Display) -> ModuleStaticDistributionRollout
 
 #[cfg(test)]
 mod tests {
+    mod stock_activation;
+
     use std::sync::{Arc, Mutex};
 
     use async_trait::async_trait;
@@ -4001,6 +4029,24 @@ mod tests {
             }
         }
 
+        async fn authorize_native_activation_intent(
+            &self,
+            tx: &sea_orm::DatabaseTransaction,
+            command: &super::ModuleStaticNativeActivationCommand,
+        ) -> Result<(), ModuleStaticDistributionRolloutError> {
+            use super::*;
+            let backend = SupportedBackend::new(tx.get_database_backend()).unwrap();
+            let approved = tx.query_one_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!("SELECT 1 FROM fixture_activation_approvals WHERE proof = {} AND actor = {}",
+                    backend.placeholder(1), backend.placeholder(2)),
+                vec![command.expected_observation_digest.clone().into(), command.context.actor_id.to_string().into()],
+            )).await.unwrap().is_some();
+            if approved { Ok(()) } else {
+                Err(ModuleStaticDistributionRolloutError::AuthorizationDenied("fixture activation approval absent".into()))
+            }
+        }
+
         async fn authorize_native_serving_intent(
             &self,
             tx: &sea_orm::DatabaseTransaction,
@@ -4174,7 +4220,7 @@ mod tests {
 
     #[tokio::test]
     async fn sqlite_native_staging_keeps_old_lease_until_drain_or_loss_of_health() {
-        for scenario in ["update-stage", "maintenance-window", "approved", "epoch-changed", "unhealthy", "workers", "workers-stale", "workers-expired", "workers-serving-expired"] {
+        for scenario in ["update-stage", "maintenance-window", "approved", "epoch-changed", "unhealthy", "workers", "workers-stale", "workers-expired", "workers-serving-expired", "workers-active", "workers-active-expired"] {
             let db = Database::connect("sqlite::memory:").await.unwrap();
             verify_native_drain_gate(&db, scenario, None).await;
         }
@@ -4190,8 +4236,22 @@ mod tests {
             .min_connections(1)
             .sqlx_logging(false);
         let db = Database::connect(options).await.unwrap();
-        for scenario in ["update-stage", "maintenance-window", "approved", "revoked-pipe", "serving-revoked-pipe", "serving-expiry-pipe", "unapproved-pipe", "epoch-changed", "unhealthy", "workers", "workers-stale", "workers-expired", "workers-serving-expired"] {
-            if matches!(scenario, "approved" | "revoked-pipe" | "serving-revoked-pipe" | "serving-expiry-pipe" | "unapproved-pipe")
+        let scenarios = ["update-stage", "maintenance-window", "approved", "revoked-pipe", "serving-revoked-pipe", "serving-expiry-pipe", "serving-active-pipe", "unapproved-pipe", "epoch-changed", "unhealthy", "workers", "workers-stale", "workers-expired", "workers-serving-expired", "workers-active", "workers-active-expired"];
+        let stock = std::env::var_os("RUSTOK_NATIVE_STOCK_ACTIVATION_FIXTURE").is_some();
+        let agent = std::env::var_os("RUSTOK_NATIVE_STOCK_PAUSED_AGENT_TEST").is_some();
+        assert!(!agent || stock, "stock agent needs the CLI/controller TLS fixture");
+        let scenarios: &[&str] = if agent {
+            &["stock-agent-paused"]
+        } else if stock {
+            &["serving-active-pipe"]
+        } else {
+            &scenarios
+        };
+        if stock {
+            assert!(std::env::var_os("RUSTOK_NATIVE_SUCCESSOR_BOOT_TEST_BINARY").is_some());
+        }
+        for &scenario in scenarios {
+            if matches!(scenario, "approved" | "revoked-pipe" | "serving-revoked-pipe" | "serving-expiry-pipe" | "serving-active-pipe" | "unapproved-pipe" | "stock-agent-paused")
                 && let Some(binary) = std::env::var_os("RUSTOK_NATIVE_SUCCESSOR_BOOT_TEST_BINARY")
             {
                 let database = format!("native_boot_test_{}", Uuid::new_v4().simple());
@@ -4265,6 +4325,8 @@ mod tests {
                 "m20261214_000331_native_ingress_observations",
                 "m20261214_000332_native_serving_leases",
                 "m20261214_000333_native_drain_decision_expiry",
+                "m20261214_000334_native_serving_activations",
+                "m20261214_000335_native_activation_continuity",
             ] {
                 let index = migrations.iter().position(|m| m.name() == name).unwrap();
                 migrations.swap_remove(index).up(&schema).await.unwrap();
@@ -4862,7 +4924,19 @@ mod tests {
                     scenario,
                 )
                 .await;
-                assert_eq!(load_rollout_state(db, false).await.unwrap(), state);
+                let expected = if scenario.starts_with("workers-active")
+                    || (scenario == "serving-active-pipe" && boot.is_some())
+                    || (scenario == "stock-agent-paused" && stock_activation::with_agent_cutover())
+                {
+                    ModuleDesiredObservedState {
+                        revision: state.revision + 1,
+                        desired_id: Some(rollout_id),
+                        observed_id: Some(rollout_id),
+                    }
+                } else {
+                    state
+                };
+                assert_eq!(load_rollout_state(db, false).await.unwrap(), expected);
             } else {
                 let failed = service
                     .report_assignment(report_from(lease, ModuleReconciliationPhase::Failed))
@@ -4917,6 +4991,12 @@ mod tests {
             Some(boot) => Some(boot.prepare_signed_document(db, &launch, operator).await),
             None => None,
         };
+        if scenario == "stock-agent-paused" {
+            let (fixture, proof) = (boot.unwrap(), signed_boot.as_ref().unwrap());
+            stock_activation::StockActivation::start(db, fixture, proof)
+                .await.unwrap().verify_agent_update(db, fixture, proof, &launch, drain_receipt, operator).await;
+            return;
+        }
         let mut command = ModuleStaticNativeLaunchAuthorizationCommand {
             rollout_id,
             node_id: node_id.to_owned(),
@@ -5084,9 +5164,9 @@ mod tests {
                 signed_evidence_digest: command.signed_evidence_digest.clone(),
                 process_id: 42,
             }, |_| panic!("consumed dispatch must not accept a second PID")).await;
-            if matches!(scenario, "revoked-pipe" | "serving-revoked-pipe") {
+            if matches!(scenario, "revoked-pipe" | "serving-revoked-pipe" | "serving-active-pipe") {
                 assert!(matches!(replay, Err(ModuleStaticDistributionRolloutError::StaleRollout)),
-                    "revocation must invalidate the original plan, got {replay:?}");
+                    "a changed owner state must invalidate the pre-activation launch plan, got {replay:?}");
             } else {
                 assert!(matches!(replay, Err(ModuleStaticDistributionRolloutError::ClaimConflict)),
                     "the consumed launch must not start another PID, got {replay:?}");
@@ -5223,6 +5303,14 @@ mod tests {
             "CREATE TABLE fixture_worker_approvals (plan TEXT, evidence TEXT, actor TEXT)"
         ).await.unwrap();
         let plan = gate.inspect_native_worker_plan(&boot).await.unwrap();
+        let (resolved, expires_at) = gate
+            .inspect_current_native_worker_plan(boot.rollout_id, &boot.node_id)
+            .await
+            .unwrap();
+        assert_eq!(resolved, plan);
+        assert!(expires_at > Utc::now());
+        assert!(gate.inspect_current_native_worker_plan(boot.rollout_id, "other-node")
+            .await.is_err());
         assert_eq!(plan.executor_actor_id, executor_actor_id);
         let mut command = ModuleStaticNativeWorkerAuthorizationCommand {
             boot: boot.clone(),
@@ -5403,6 +5491,28 @@ mod tests {
         let (ingress_claim, ingress_observation, receipt) = verify_ingress_gate(db, gate, operator, consume.clone(), window.expires_at).await;
         let serving = verify_serving_gate(db, gate, operator, &consume, ingress_claim.clone(),
             ingress_observation.clone(), receipt, window.expires_at, scenario).await;
+        if scenario.starts_with("workers-active") {
+            verify_activation_cutover(db, gate, operator, &serving).await;
+            if scenario == "workers-active-expired" {
+                let remaining = (serving.expires_at - Utc::now()).to_std().unwrap_or_default();
+                tokio::time::sleep(remaining + std::time::Duration::from_millis(50)).await;
+            } else {
+                crate::SeaOrmSecurityEpochStore::advance(db, "revoke activated serving fixture", Utc::now())
+                    .await.unwrap();
+            }
+            assert!(verify_native_serving_lease(db, &consume.boot, consume.loopback_port, serving.lease_key)
+                .await.is_err());
+            let snapshot = db.begin().await.unwrap();
+            let rollout = load_rollout(&snapshot, consume.boot.rollout_id, false).await.unwrap();
+            assert!(!super::native_activation::has_current_activation_or_legacy_observation(
+                &snapshot, &rollout, load_rollout_state(&snapshot, false).await.unwrap(),
+                load_release_state(&snapshot, false).await.unwrap(),
+            ).await.unwrap());
+            snapshot.rollback().await.unwrap();
+            assert!(gate.inspect_native_launch_plan(consume.boot.rollout_id, &consume.boot.node_id)
+                .await.is_err(), "activation cannot reopen the staged launch gate");
+            return;
+        }
         crate::SeaOrmSecurityEpochStore::advance(db, "fixture traffic approval revoked", Utc::now())
             .await.unwrap();
         let executor = SeaOrmModuleStaticDistributionAgentService::with_infrastructure(
@@ -5557,6 +5667,15 @@ mod tests {
             authorized_until: Utc::now() + chrono::Duration::seconds(20),
             context,
         };
+        let inspected = gate.inspect_native_serving_plan(&command.ingress, &command.node_id)
+            .await.unwrap();
+        assert_eq!(inspected.executor_id, ingress.actor_id);
+        assert_eq!(inspected.boot, traffic.boot);
+        assert_eq!(inspected.backend_port, traffic.loopback_port);
+        assert!(gate.inspect_native_serving_plan(&command.ingress, "different-node").await.is_err());
+        let mut substituted = command.ingress.clone();
+        substituted.evidence_digest = digest('f');
+        assert!(gate.inspect_native_serving_plan(&substituted, &command.node_id).await.is_err());
         let key = command.context.idempotency_key;
         db.execute_unprepared("CREATE TABLE fixture_serving_approvals (proof TEXT, actor TEXT)")
             .await.unwrap();
@@ -5575,6 +5694,8 @@ mod tests {
         assert_eq!(gate.authorize_native_serving(command.clone()).await.unwrap(), first);
         assert!(first.expires_at > traffic_expiry);
         assert_eq!(first.generation, 1);
+        assert!(gate.inspect_native_activation(traffic.boot.rollout_id, first.lease_key)
+            .await.is_err(), "initial serving offer is not a verified renewal");
         let executor = SeaOrmModuleStaticDistributionAgentService::with_infrastructure(
             db.clone(), ControlPlaneInfrastructure::default(),
         );
@@ -5587,6 +5708,12 @@ mod tests {
         }).await.is_err());
         assert!(verify_native_serving_lease(db, &traffic.boot, traffic.loopback_port + 1, key).await.is_err());
 
+        assert!(confirm_native_serving_continuity(db, &ModuleStaticNativeTrafficCommand {
+            decision_key: Uuid::new_v4(), ..traffic.clone()
+        }, key).await.is_err());
+        if scenario.starts_with("workers-active") {
+            confirm_native_serving_continuity(db, traffic, key).await.unwrap();
+        }
         let mut renew = ModuleStaticNativeServingRenewCommand {
             lease_key: key, expected_generation: first.generation, observation: proof.observation,
             node_id: ingress.node_id.clone(), executor_id: ingress.actor_id,
@@ -5610,6 +5737,12 @@ mod tests {
         }).await.is_err());
         let next = executor.renew_native_serving(renew.clone()).await.unwrap();
         assert_eq!(next.generation, 2);
+        assert!(confirm_native_serving_continuity(db, traffic, key).await.is_err(),
+            "continuity must be confirmed at the original handoff");
+        if !scenario.starts_with("workers-active") {
+            assert!(gate.inspect_native_activation(traffic.boot.rollout_id, key).await.is_err(),
+                "a legacy successor can renew but cannot activate");
+        }
         assert!(next.expires_at > first.expires_at);
         assert!(executor.renew_native_serving(renew.clone()).await.is_err(), "old generation cannot renew");
         renew.expected_generation = next.generation;
@@ -5626,6 +5759,94 @@ mod tests {
             assert!(verify_native_serving_lease(db, &traffic.boot, traffic.loopback_port, key).await.is_err());
         }
         next
+    }
+
+    async fn verify_activation_cutover(
+        db: &sea_orm::DatabaseConnection,
+        gate: &super::SeaOrmModuleStaticDistributionRolloutService<TestNativeMaintenanceGate, ()>,
+        operator: &ModuleCommandContext,
+        renewed: &super::ModuleStaticNativeServingLease,
+    ) {
+        use super::*;
+        let rollout_id = renewed.bridge.boot.rollout_id;
+        let plan = gate.inspect_native_activation(rollout_id, renewed.lease_key).await
+            .unwrap_or_else(|error| panic!(
+                "activation inspect failed after generation {} ({:?} readiness): {error}",
+                renewed.generation, renewed.bridge.approved_readiness_status,
+            ));
+        assert_eq!(plan.lease.generation, renewed.generation);
+        let before = load_rollout_state(db, false).await.unwrap();
+        let release_before = load_release_state(db, false).await.unwrap();
+        assert_eq!(before.desired_id, Some(rollout_id));
+        assert_ne!(before.observed_id, Some(rollout_id));
+        let mut command = ModuleStaticNativeActivationCommand {
+            rollout_id, lease_key: renewed.lease_key,
+            expected_generation: renewed.generation,
+            node_id: renewed.bridge.boot.node_id.clone(),
+            artifact_digest: renewed.bridge.boot.artifact_digest.clone(),
+            expires_at: renewed.expires_at,
+            expected_observation_digest: plan.observation_digest,
+            allow_degraded: false,
+            context: operator.clone(),
+        };
+        command.context.idempotency_key = Uuid::new_v4();
+        db.execute_unprepared("CREATE TABLE fixture_activation_approvals (proof TEXT, actor TEXT)")
+            .await.unwrap();
+        assert!(matches!(gate.activate_native_serving(command.clone()).await,
+            Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))));
+
+        let backend = SupportedBackend::new(db.get_database_backend()).unwrap();
+        db.execute_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("INSERT INTO fixture_activation_approvals VALUES ({}, {})",
+                backend.placeholder(1), backend.placeholder(2)),
+            vec![command.expected_observation_digest.clone().into(), operator.actor_id.to_string().into()],
+        )).await.unwrap();
+        if renewed.bridge.approved_readiness_status == ModuleStaticNativeReadinessStatus::Degraded {
+            // Serving tolerated degraded health, but activation does not
+            // inherit that choice: an independent operator must allow it.
+            assert!(matches!(gate.activate_native_serving(command.clone()).await,
+                Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))));
+            command.allow_degraded = true;
+        }
+        // This adapter deliberately cannot append an outbox event. All
+        // release, observation and continuity writes must roll back together.
+        assert!(matches!(gate.activate_native_serving(command.clone()).await,
+            Err(ModuleStaticDistributionRolloutError::Store(_))));
+        assert_eq!(load_rollout_state(db, false).await.unwrap(), before);
+        assert_eq!(load_release_state(db, false).await.unwrap(), release_before);
+        assert_eq!(load_rollout(db, rollout_id, false).await.unwrap().status,
+            ModuleStaticDistributionRolloutStatus::Preparing);
+        assert_eq!(verify_native_serving_lease(db, &renewed.bridge.boot, renewed.bridge.backend_port, renewed.lease_key)
+            .await.unwrap().expires_at, renewed.expires_at);
+
+        let events = CapturingEventWriter::default();
+        let writer = SeaOrmModuleStaticDistributionRolloutService {
+            db: db.clone(), authorizer: TestNativeMaintenanceGate, topology: (),
+            infrastructure: ControlPlaneInfrastructure::default().with_transactional_event_writer(Arc::new(events.clone())),
+        };
+        assert!(matches!(writer.activate_native_serving(ModuleStaticNativeActivationCommand {
+            expected_generation: command.expected_generation + 1, ..command.clone()
+        }).await, Err(ModuleStaticDistributionRolloutError::StaleRollout)));
+        assert!(matches!(writer.activate_native_serving(ModuleStaticNativeActivationCommand {
+            artifact_digest: format!("sha256:{}", "0".repeat(64)), ..command.clone()
+        }).await, Err(ModuleStaticDistributionRolloutError::StaleRollout)));
+        let receipt = writer.activate_native_serving(command.clone()).await.unwrap();
+        assert!(receipt.created);
+        assert_eq!(receipt.activation_generation, renewed.generation);
+        let replay = writer.activate_native_serving(command).await.unwrap();
+        assert_eq!(replay, ModuleStaticNativeActivationReceipt { created: false, ..receipt });
+        assert_eq!(events.0.lock().unwrap().len(), 3, "activation is not re-announced");
+        let heads = load_rollout_state(db, false).await.unwrap();
+        assert_eq!(heads.converged_id(), Some(rollout_id));
+        let rollout = load_rollout(db, rollout_id, false).await.unwrap();
+        assert_eq!(rollout.status, ModuleStaticDistributionRolloutStatus::Converged);
+        assert_eq!(rollout.assignments[0].phase, ModuleReconciliationPhase::Active);
+        assert_eq!(rollout.assignments[0].active_claim_id, None);
+        assert_eq!(load_release_state(db, false).await.unwrap().active_release_id,
+            Some(rollout.distribution_release_id));
+        assert_eq!(verify_native_serving_lease(db, &renewed.bridge.boot, renewed.bridge.backend_port, renewed.lease_key)
+            .await.unwrap().expires_at, renewed.expires_at, "activation must not extend or revoke the current lease");
     }
 
     struct SuccessorBootFixture {
@@ -5807,8 +6028,8 @@ mod tests {
                     "server_port": row.try_get::<i32>("", "server_port").unwrap(),
                 },
                 "operations_release_id": operations_release_id,
-                "schema_evidence_digest": digest('6'),
-                "recovery_evidence_digest": digest('7'),
+                "schema_evidence_digest": format!("sha256:{}", hex::encode(Sha256::digest(stock_activation::SCHEMA_EVIDENCE))),
+                "recovery_evidence_digest": format!("sha256:{}", hex::encode(Sha256::digest(stock_activation::RECOVERY_EVIDENCE))),
                 "signer_key_digest": format!("sha256:{}", hex::encode(Sha256::digest(public_key.as_bytes()))),
                 "issued_at": now - chrono::Duration::seconds(1),
                 "expires_at": now + chrono::Duration::seconds(120),
@@ -5911,6 +6132,11 @@ mod tests {
             use rustok_runtime::{ManagedUpdateTrafficAdmission, ManagedUpdateWorkerAdmission};
             use sha2::{Digest, Sha256};
             let approved = scenario != "unapproved-pipe";
+            let stock = if scenario == "serving-active-pipe" {
+                stock_activation::StockActivation::start(db, self, proof).await
+            } else {
+                None
+            };
             use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
             let mut child = self
                 .command(
@@ -6058,6 +6284,9 @@ mod tests {
                 tokio::time::timeout(std::time::Duration::from_secs(3), reader.read_until(b'\n', &mut ack))
                     .await.unwrap().unwrap();
                 assert_eq!(ack, encoded);
+                let serving_health = format!("http://127.0.0.1:{}/health", self.port);
+                assert_eq!(client.get(&serving_health).send().await.unwrap().status(),
+                    reqwest::StatusCode::OK, "business-gated health must open on V");
                 let admitted = client.get(&business).send().await.unwrap().status();
                 assert_ne!(admitted, reqwest::StatusCode::SERVICE_UNAVAILABLE);
                 assert!(admitted.is_client_error(), "authorization still applies: {admitted}");
@@ -6065,7 +6294,8 @@ mod tests {
                 if serving {
                     self.assert_serving_handoff(
                         db, gate, operator, work, local_boot, &frame, &traffic, temporary_until,
-                        scenario == "serving-revoked-pipe", &mut pipe, &mut reader,
+                        scenario == "serving-revoked-pipe" || scenario == "serving-active-pipe",
+                        scenario == "serving-active-pipe", stock.as_ref(), &mut pipe, &mut reader,
                     ).await;
                 } else if revoke {
                     crate::SeaOrmSecurityEpochStore::advance(db, "revoke live traffic fixture", Utc::now())
@@ -6079,6 +6309,11 @@ mod tests {
                         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
                     }
                 }).await.unwrap();
+                assert_eq!(client.get(&serving_health).send().await.unwrap().status(),
+                    reqwest::StatusCode::SERVICE_UNAVAILABLE, "business health must close with the window");
+                let diagnostics = format!("http://127.0.0.1:{}/health/ready", self.port);
+                assert_eq!(client.get(diagnostics).send().await.unwrap().status(),
+                    reqwest::StatusCode::OK, "diagnostics stay available with business closed");
                 assert_eq!(child.id(), Some(pid));
                 drop(pipe);
                 assert!(tokio::time::timeout(std::time::Duration::from_secs(15), child.wait())
@@ -6108,6 +6343,8 @@ mod tests {
             traffic: &rustok_runtime::ManagedUpdateTrafficAdmission,
             temporary_until: chrono::DateTime<Utc>,
             revoke: bool,
+            activate: bool,
+            stock: Option<&stock_activation::StockActivation>,
             pipe: &mut tokio::process::ChildStdin,
             output: &mut (impl tokio::io::AsyncBufRead + Unpin),
         ) {
@@ -6249,6 +6486,21 @@ mod tests {
                 node_id: boot.node_id, executor_id,
             }).await.unwrap();
             assert!(next.expires_at > first.expires_at);
+            if activate {
+                if let Some(stock) = stock {
+                    stock.activate(db, operator, &next).await;
+                } else {
+                    verify_activation_cutover(db, gate, operator, &next).await;
+                }
+                through(Utc::now() + chrono::Duration::milliseconds(600)).await;
+                let after = executor.renew_native_serving(ModuleStaticNativeServingRenewCommand {
+                    lease_key: next.lease_key, expected_generation: next.generation,
+                    observation: measure(publication, dispatch).await,
+                    node_id: next.bridge.boot.node_id.clone(), executor_id,
+                }).await.unwrap();
+                assert_eq!(after.generation, next.generation + 1);
+                assert!(after.expires_at > next.expires_at);
+            }
             through(first.expires_at + chrono::Duration::milliseconds(100)).await;
             if revoke {
                 crate::SeaOrmSecurityEpochStore::advance(db, "revoke app serving fixture", Utc::now())
