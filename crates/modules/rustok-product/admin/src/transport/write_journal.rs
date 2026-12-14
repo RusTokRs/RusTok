@@ -215,12 +215,20 @@ pub(crate) fn store<S: JournalState>(
     }
     #[cfg(target_arch = "wasm32")]
     {
+        let previously_confirmed = expected.state.confirmed_product_ids(&expected.scope);
+        let newly_confirmed = next.state.confirmed_product_ids(&next.scope);
         let encoded = next.encode()?;
         storage()?
             .set_item(&expected.scope.storage_key::<S>(), &encoded)
             .map_err(|_| WriteJournalError::Unavailable)?;
         if read::<S>(&expected.scope)? != *next {
             return Err(WriteJournalError::Changed);
+        }
+        for product_id in newly_confirmed {
+            if previously_confirmed.contains(&product_id) { continue; }
+            if let Some((tenant_id, actor_id)) = next.scope.peer_identity(&product_id) {
+                let _ = super::peer_write::publish_confirmed_write(&tenant_id, &actor_id, &product_id);
+            }
         }
         Ok(())
     }

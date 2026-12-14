@@ -28,37 +28,64 @@ impl From<ServerFnError> for NativeProfilesStorefrontError {
 pub async fn load_profile(
     handle: String,
     locale: Option<String>,
-    authenticated: bool,
+    expected_user_id: Option<String>,
+    expected_tenant_slug: Option<String>,
 ) -> Result<ProfilesStorefrontPage, NativeProfilesStorefrontError> {
-    if authenticated {
-        profiles_storefront_authenticated_profile_native(handle, locale).await
-    } else {
-        profiles_storefront_profile_native(handle, locale).await
+    match expected_user_id {
+        Some(user_id) => {
+            let tenant_slug = expected_tenant_slug.ok_or_else(|| {
+                NativeProfilesStorefrontError("verified profile tenant is unavailable".into())
+            })?;
+            profiles_storefront_authenticated_profile_native(
+                handle,
+                locale,
+                user_id,
+                tenant_slug,
+            )
+            .await
+        }
+        None => profiles_storefront_profile_native(handle, locale).await,
     }
     .map_err(Into::into)
 }
 
 pub async fn set_follow(
     command: SetProfilesStorefrontFollowCommand,
+    expected_user_id: Option<String>,
+    expected_tenant_slug: Option<String>,
 ) -> Result<ProfilesStorefrontFollowState, NativeProfilesStorefrontError> {
-    profiles_storefront_follow_native(command)
+    let expected_user_id = expected_user_id.ok_or_else(|| {
+        NativeProfilesStorefrontError("verified profile owner is unavailable".into())
+    })?;
+    let expected_tenant_slug = expected_tenant_slug.ok_or_else(|| {
+        NativeProfilesStorefrontError("verified profile tenant is unavailable".into())
+    })?;
+    profiles_storefront_follow_native(command, expected_user_id, expected_tenant_slug)
         .await
         .map_err(Into::into)
 }
 
 pub async fn avatar_choices(
     user_id: String,
+    expected_tenant_slug: Option<String>,
 ) -> Result<Vec<ProfileAvatarChoice>, NativeProfilesStorefrontError> {
-    profiles_avatar_choices_native(user_id)
+    let expected_tenant_slug = expected_tenant_slug.ok_or_else(|| {
+        NativeProfilesStorefrontError("verified profile tenant is unavailable".into())
+    })?;
+    profiles_avatar_choices_native(user_id, expected_tenant_slug)
         .await
         .map_err(Into::into)
 }
 
 pub async fn set_avatar(
     user_id: String,
+    expected_tenant_slug: Option<String>,
     avatar_id: Option<String>,
 ) -> Result<ProfileAvatarReceipt, NativeProfilesStorefrontError> {
-    profiles_avatar_set_native(user_id, avatar_id)
+    let expected_tenant_slug = expected_tenant_slug.ok_or_else(|| {
+        NativeProfilesStorefrontError("verified profile tenant is unavailable".into())
+    })?;
+    profiles_avatar_set_native(user_id, expected_tenant_slug, avatar_id)
         .await
         .map_err(Into::into)
 }
@@ -66,6 +93,7 @@ pub async fn set_avatar(
 #[cfg(feature = "ssr")]
 async fn avatar_owner(
     expected_user_id: &str,
+    expected_tenant_slug: &str,
     require_media: bool,
 ) -> Result<
     (
@@ -85,7 +113,12 @@ async fn avatar_owner(
         .map_err(ServerFnError::new)?;
     if auth.is_service_principal()
         || auth.tenant_id != tenant.id
-        || auth.user_id.to_string() != expected_user_id
+        || !profile_owner_scope_matches(
+            expected_user_id,
+            expected_tenant_slug,
+            auth.user_id.to_string().as_str(),
+            tenant.slug.as_str(),
+        )
     {
         return Err(ServerFnError::new("profile owner changed"));
     }
@@ -110,10 +143,12 @@ async fn avatar_owner(
 )]
 async fn profiles_avatar_choices_native(
     expected_user_id: String,
+    expected_tenant_slug: String,
 ) -> Result<Vec<ProfileAvatarChoice>, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (runtime, auth, tenant) = avatar_owner(&expected_user_id, true).await?;
+        let (runtime, auth, tenant) =
+            avatar_owner(&expected_user_id, &expected_tenant_slug, true).await?;
         let storage = runtime
             .shared_get::<rustok_storage::StorageRuntime>()
             .ok_or_else(|| ServerFnError::new("image selection is unavailable"))?;
@@ -132,7 +167,7 @@ async fn profiles_avatar_choices_native(
 
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = expected_user_id;
+        let _ = (expected_user_id, expected_tenant_slug);
         Err(ServerFnError::new(
             "profiles storefront native transport requires the `ssr` feature",
         ))
@@ -146,6 +181,7 @@ async fn profiles_avatar_choices_native(
 )]
 async fn profiles_avatar_set_native(
     expected_user_id: String,
+    expected_tenant_slug: String,
     avatar_id: Option<String>,
 ) -> Result<ProfileAvatarReceipt, ServerFnError> {
     #[cfg(feature = "ssr")]
@@ -156,7 +192,8 @@ async fn profiles_avatar_set_native(
             ProfileMediaSlot, ProfileMutationContext, ProfileMutationService,
             validate_profile_media_asset,
         };
-        let (runtime, auth, tenant) = avatar_owner(&expected_user_id, avatar_id.is_some()).await?;
+        let (runtime, auth, tenant) =
+            avatar_owner(&expected_user_id, &expected_tenant_slug, avatar_id.is_some()).await?;
         let avatar = if let Some(id) = avatar_id {
             let id =
                 uuid::Uuid::parse_str(&id).map_err(|_| ServerFnError::new("invalid avatar ID"))?;
@@ -197,7 +234,7 @@ async fn profiles_avatar_set_native(
 
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (expected_user_id, avatar_id);
+        let _ = (expected_user_id, expected_tenant_slug, avatar_id);
         Err(ServerFnError::new(
             "profiles storefront native transport requires the `ssr` feature",
         ))
@@ -206,9 +243,13 @@ async fn profiles_avatar_set_native(
 
 pub async fn set_locale(
     expected_user_id: String,
+    expected_tenant_slug: Option<String>,
     locale: Option<String>,
 ) -> Result<ProfileLocaleReceipt, NativeProfilesStorefrontError> {
-    profiles_storefront_locale_native(expected_user_id, locale)
+    let expected_tenant_slug = expected_tenant_slug.ok_or_else(|| {
+        NativeProfilesStorefrontError("verified profile tenant is unavailable".into())
+    })?;
+    profiles_storefront_locale_native(expected_user_id, expected_tenant_slug, locale)
         .await
         .map_err(Into::into)
 }
@@ -220,6 +261,7 @@ pub async fn set_locale(
 )]
 async fn profiles_storefront_locale_native(
     expected_user_id: String,
+    expected_tenant_slug: String,
     locale: Option<String>,
 ) -> Result<ProfileLocaleReceipt, ServerFnError> {
     #[cfg(feature = "ssr")]
@@ -237,7 +279,12 @@ async fn profiles_storefront_locale_native(
             .map_err(ServerFnError::new)?;
         if auth.is_service_principal()
             || auth.tenant_id != tenant.id
-            || auth.user_id.to_string() != expected_user_id
+            || !profile_owner_scope_matches(
+                &expected_user_id,
+                &expected_tenant_slug,
+                auth.user_id.to_string().as_str(),
+                tenant.slug.as_str(),
+            )
         {
             return Err(ServerFnError::new("profile owner changed"));
         }
@@ -272,7 +319,7 @@ async fn profiles_storefront_locale_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (expected_user_id, locale);
+        let _ = (expected_user_id, expected_tenant_slug, locale);
         Err(ServerFnError::new(
             "profiles storefront native transport requires the `ssr` feature",
         ))
@@ -287,17 +334,33 @@ async fn profiles_storefront_locale_native(
 async fn profiles_storefront_authenticated_profile_native(
     handle: String,
     locale: Option<String>,
+    expected_user_id: String,
+    expected_tenant_slug: String,
 ) -> Result<ProfilesStorefrontPage, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        leptos_axum::extract::<rustok_api::AuthContext>()
+        let auth = leptos_axum::extract::<rustok_api::AuthContext>()
             .await
             .map_err(ServerFnError::new)?;
+        let tenant = leptos_axum::extract::<rustok_api::TenantContext>()
+            .await
+            .map_err(ServerFnError::new)?;
+        if auth.is_service_principal()
+            || auth.tenant_id != tenant.id
+            || !profile_owner_scope_matches(
+                &expected_user_id,
+                &expected_tenant_slug,
+                auth.user_id.to_string().as_str(),
+                tenant.slug.as_str(),
+            )
+        {
+            return Err(ServerFnError::new("profile owner changed"));
+        }
         profiles_storefront_profile_native(handle, locale).await
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (handle, locale);
+        let _ = (handle, locale, expected_user_id, expected_tenant_slug);
         Err(ServerFnError::new(
             "profiles storefront native transport requires the `ssr` feature",
         ))
@@ -480,6 +543,8 @@ async fn profiles_storefront_profile_native(
 )]
 async fn profiles_storefront_follow_native(
     command: SetProfilesStorefrontFollowCommand,
+    expected_user_id: String,
+    expected_tenant_slug: String,
 ) -> Result<ProfilesStorefrontFollowState, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
@@ -511,11 +576,21 @@ async fn profiles_storefront_follow_native(
                 "follow operations require human-user credentials",
             ));
         }
-        if auth.tenant_id != tenant.id {
-            return Err(ServerFnError::new("profiles tenant mismatch"));
+        if auth.tenant_id != tenant.id
+            || !profile_owner_scope_matches(
+                &expected_user_id,
+                &expected_tenant_slug,
+                auth.user_id.to_string().as_str(),
+                tenant.slug.as_str(),
+            )
+        {
+            return Err(ServerFnError::new("profile owner changed"));
         }
         let target_user_id = Uuid::parse_str(command.user_id.trim())
             .map_err(|_| ServerFnError::new("user_id must be a UUID"))?;
+        if target_user_id == auth.user_id {
+            return Err(ServerFnError::new("cannot follow your own profile"));
+        }
         let expected_revision = command
             .expected_revision
             .as_deref()
@@ -566,6 +641,16 @@ async fn profiles_storefront_follow_native(
         .await
         .map_err(|error| ServerFnError::new(error.message))?;
 
+        if relation.tenant_id != tenant.id
+            || relation.source_user_id != auth.user_id
+            || relation.target_user_id != target_user_id
+            || relation.relation_kind != SocialRelationKind::Follow
+            || relation.active != command.following
+            || relation.revision <= 0
+        {
+            return Err(ServerFnError::new("follow mutation receipt did not match the command"));
+        }
+
         Ok(ProfilesStorefrontFollowState {
             user_id: relation.target_user_id.to_string(),
             following: relation.active,
@@ -574,10 +659,40 @@ async fn profiles_storefront_follow_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = command;
+        let _ = (command, expected_user_id, expected_tenant_slug);
         Err(ServerFnError::new(
             "profiles storefront native transport requires the `ssr` feature",
         ))
+    }
+}
+
+
+fn profile_owner_scope_matches(
+    expected_user_id: &str,
+    expected_tenant_slug: &str,
+    actual_user_id: &str,
+    actual_tenant_slug: &str,
+) -> bool {
+    !expected_user_id.is_empty()
+        && !expected_tenant_slug.is_empty()
+        && expected_user_id == actual_user_id
+        && expected_tenant_slug == actual_tenant_slug
+}
+
+#[cfg(test)]
+mod owner_scope_tests {
+    use super::profile_owner_scope_matches;
+
+    const USER_A: &str = "550e8400-e29b-41d4-a716-446655440000";
+    const USER_B: &str = "550e8400-e29b-41d4-a716-446655440001";
+
+    #[test]
+    fn native_profile_commands_require_the_original_user_and_tenant() {
+        assert!(profile_owner_scope_matches(USER_A, "store-a", USER_A, "store-a"));
+        assert!(!profile_owner_scope_matches(USER_A, "store-a", USER_B, "store-a"));
+        assert!(!profile_owner_scope_matches(USER_A, "store-a", USER_A, "store-b"));
+        assert!(!profile_owner_scope_matches("", "store-a", USER_A, "store-a"));
+        assert!(!profile_owner_scope_matches(USER_A, "", USER_A, "store-a"));
     }
 }
 

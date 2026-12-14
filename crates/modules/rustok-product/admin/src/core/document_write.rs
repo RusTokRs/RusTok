@@ -43,6 +43,12 @@ impl JournalScope for DocumentWriteScope {
     fn for_locale(&self, locale: String) -> Self {
         Self { locale, ..self.clone() }
     }
+    fn product_id(&self) -> Option<&str> { self.product_id.as_deref() }
+    fn peer_identity(&self, product_id: &str) -> Option<(String, String)> {
+        (self.product_id.as_deref().is_none_or(|expected| expected == product_id)
+            && valid_uuid(product_id))
+            .then(|| (self.tenant_id.clone(), self.actor_id.clone()))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -94,6 +100,10 @@ impl JournalState for DocumentWritePhase {
     fn ready() -> Self { Self::Ready }
     fn is_ready(&self) -> bool { matches!(self, Self::Ready) }
     fn is_terminal(&self) -> bool { matches!(self, Self::Confirmed { .. } | Self::Rejected { .. }) }
+    fn is_confirmed(&self) -> bool { matches!(self, Self::Confirmed { .. }) }
+    fn confirmed_product_ids(&self, _scope: &Self::Scope) -> Vec<String> {
+        self.confirmed_id().map(str::to_owned).into_iter().collect()
+    }
     fn valid(&self) -> bool {
         self.draft().is_none_or(|draft| {
             !draft.title.trim().is_empty()
@@ -173,6 +183,7 @@ mod tests {
         assert!(restored.state.blocks_new_write(true));
         assert!(restored.fresh("en".into()).is_err());
         let terminal = restored.settle_document(Some(id())).unwrap();
+        assert_eq!(terminal.state.confirmed_product_ids(&terminal.scope), vec![id()]);
         assert!(terminal.state.blocks_new_write(true));
         assert_eq!(terminal.state.confirmed_id(), Some(id().as_str()));
         let fresh = terminal.fresh("en".into()).unwrap();

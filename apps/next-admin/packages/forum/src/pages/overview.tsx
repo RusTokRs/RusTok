@@ -30,6 +30,7 @@ const MODERATION_TOOLS = [
   { title: 'Categories', href: '/dashboard/forum/categories', hint: 'Taxonomy and posting policies' },
   { title: 'Topic Composer', href: '/dashboard/forum/topic', hint: 'Create a new topic' },
   { title: 'Reply Composer', href: '/dashboard/forum/reply', hint: 'Post a moderated reply' },
+  { title: 'Move Topic', href: '/dashboard/forum/move', hint: 'Move a thread to another category' },
   { title: 'Merge Topics', href: '/dashboard/forum/merge', hint: 'Combine duplicate threads' },
   { title: 'Split Replies', href: '/dashboard/forum/split', hint: 'Move replies into a new topic' },
   { title: 'Fork Branch', href: '/dashboard/forum/fork', hint: 'Copy a reply branch aside' },

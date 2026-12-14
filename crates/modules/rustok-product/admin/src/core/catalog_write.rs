@@ -45,6 +45,9 @@ impl JournalScope for CatalogWriteScope {
     fn for_locale(&self, locale: String) -> Self {
         Self { locale, ..self.clone() }
     }
+    fn peer_identity(&self, product_id: &str) -> Option<(String, String)> {
+        valid_uuid(product_id).then(|| (self.tenant_id.clone(), self.actor_id.clone()))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -138,6 +141,13 @@ impl JournalState for CatalogWritePhase {
     fn ready() -> Self { Self::Ready }
     fn is_ready(&self) -> bool { matches!(self, Self::Ready) }
     fn is_terminal(&self) -> bool { !self.is_ready() && !self.is_pending() }
+    fn is_confirmed(&self) -> bool {
+        self.items().iter().any(|item| item.state == CatalogItemState::Confirmed)
+    }
+    fn confirmed_product_ids(&self, _scope: &Self::Scope) -> Vec<String> {
+        self.items().iter().filter(|item| item.state == CatalogItemState::Confirmed)
+            .map(|item| item.product_id.clone()).collect()
+    }
     fn valid(&self) -> bool {
         if self.is_ready() { return true; }
         let items = self.items();
@@ -177,6 +187,32 @@ impl JournalState for CatalogWritePhase {
 }
 
 pub(crate) type CatalogWriteRecord = WriteJournal<CatalogWritePhase>;
+
+#[cfg(test)]
+mod peer_write_tests {
+    use super::*;
+
+    #[test]
+    fn only_confirmed_catalog_items_are_published_as_peer_writes() {
+        let scope = CatalogWriteScope {
+            tenant_id: "11111111-1111-1111-1111-111111111111".into(),
+            actor_id: "22222222-2222-2222-2222-222222222222".into(),
+            locale: "en".into(),
+        };
+        let confirmed = "33333333-3333-3333-3333-333333333333".to_string();
+        let rejected = "44444444-4444-4444-4444-444444444444".to_string();
+        let pending = "55555555-5555-5555-5555-555555555555".to_string();
+        let phase = CatalogWritePhase::Batch {
+            operation: CatalogOperation::Delete,
+            items: vec![
+                CatalogItem { product_id: confirmed.clone(), key: Uuid::new_v4(), state: CatalogItemState::Confirmed },
+                CatalogItem { product_id: rejected, key: Uuid::new_v4(), state: CatalogItemState::Rejected },
+                CatalogItem { product_id: pending, key: Uuid::new_v4(), state: CatalogItemState::Pending },
+            ],
+        };
+        assert_eq!(phase.confirmed_product_ids(&scope), vec![confirmed]);
+    }
+}
 
 impl WriteJournal<CatalogWritePhase> {
     pub fn begin_catalog(

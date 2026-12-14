@@ -152,9 +152,11 @@ terminal creation identity before navigation. `transport/document_write.rs` uses
 the canonical explicit-key Product lifecycle GraphQL gateway; the editor alone
 settles after authenticating the original attempt. Pending replay is separate
 from new-write admission and remains available when Product GET fails. The
-`document_recovery` marker detects missing storage; grid status/delete recovery
-and cross-tab coordination remain outside this source cutover. No backend API,
-new migration or runtime evidence is introduced.
+`document_recovery` marker detects missing storage. Grid status/delete recovery
+publishes confirmed Product IDs through the shared same-origin BroadcastChannel;
+peer editors fence new writes and require a reload. The notification is advisory,
+not a durable lock or server transaction. Product document revision CAS remains
+the authority when messages are missed. No backend API or migration is introduced.
 
 ## Mounted catalog status/delete recovery
 
@@ -164,8 +166,10 @@ existing Product lifecycle GraphQL commands with explicit immutable per-item
 keys. The mounted grid persists each terminal response only after verifying the
 original auth scope and predecessor; unknown outcomes stop the suffix. A batch
 is a sequence of independent owner commands, not a transaction. The shared
-journal's detached reads only fence new sibling operations in the same browser
-tab. The mounted editor reciprocally checks pending catalog targets. No cross-tab
-coordination or optimistic grid status/delete revision is added in Leptos.
-Next.js implements matching grid bulk recovery with same-origin tenant/actor
-Web Locks; Leptos/Next shared coordination and runtime verification remain open.
+journal's detached reads fence new sibling operations in the same tab. Each
+confirmed catalog item also emits a same-origin BroadcastChannel peer notice
+shared with Next.js; open Product editors fence new writes and require reload.
+The notice carries identity only and is advisory, not a durable lock. Product
+document expected-revision CAS remains authoritative if a message is missed.
+Grid status/delete operations still do not perform an optimistic revision update.
+Cross-origin/device coordination and runtime verification remain open.

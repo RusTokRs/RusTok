@@ -136,11 +136,15 @@ markers cannot settle the browser journal. The catalog compares the active
 session authority and original storage predecessor before acknowledging each
 item. Other tabs observe catalog progress through storage events.
 
-This coordinates updated Next clients on the same origin and tenant/actor only;
-it does not serialize Leptos, other origins/devices, other actors, unjournaled
-owner operations (e.g. optional relations/bundles/pricing) or already-open old
-client builds. Leptos still uses its separate per-tab journal. Current-page
-selection deliberately resets on route/filter changes; it does not imply a
-cross-page select-all. New catalog labels follow the existing English catalog
-surface. Tests are authored but unrun: no typecheck, build, browser execution or
-owner receipt certification is claimed.
+Confirmed Product journal writes now publish a small, strict BroadcastChannel message
+(shared with Leptos) containing only tenant, actor, Product and per-tab sender UUIDs.
+An already-open peer editor fences new writes and asks the owner to reload; request
+bodies and credentials are never broadcast. The notification is advisory, not a
+lock or durable presence record. Product document updates still rely on the owner's
+expected-revision compare-and-swap when a notification is unavailable or missed.
+Only updated clients on the same origin participate; other origins/devices, other
+actors, unjournaled owner operations (e.g. optional relations/bundles/pricing) and
+already-open old builds are not coordinated. Current-page selection deliberately
+resets on route/filter changes; it does not imply a cross-page select-all. Tests
+are authored but unrun: no typecheck, build, browser execution or owner receipt
+certification is claimed.

@@ -31,6 +31,13 @@ export const forumNav: NavItem = {
       moduleSlug: 'forum'
     },
     {
+      title: 'Move Topic',
+      url: '/dashboard/forum/move',
+      icon: 'forum',
+      moduleSlug: 'forum',
+      access: { permission: 'forum_topics:manage' }
+    },
+    {
       title: 'Rename Topic Route',
       url: '/dashboard/forum/rename-slug',
       icon: 'forum',

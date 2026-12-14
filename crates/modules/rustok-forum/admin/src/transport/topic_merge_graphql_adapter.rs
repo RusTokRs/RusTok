@@ -5,9 +5,19 @@ use crate::topic_merge_model::{
     ForumTopicMergeCandidate, ForumTopicMergeCommand, ForumTopicMergeReceipt,
 };
 
+use super::topic_candidates::{
+    ForumCursorItem, ForumCursorPageCollector, FORUM_ADMIN_CURSOR_PAGE_SIZE,
+};
+
+impl ForumCursorItem for ForumTopicMergeCandidate {
+    fn forum_cursor_item_id(&self) -> &str {
+        &self.id
+    }
+}
+
 pub type ApiError = String;
 
-const MERGE_CANDIDATES_QUERY: &str = "query ForumAdminMergeCandidates($locale: String, $perPage: Int) { forumTopics(locale: $locale, perPage: $perPage) { items { id title category_id: categoryId reply_count: replyCount solution_reply_id: solutionReplyId } } }";
+const MERGE_CANDIDATES_QUERY: &str = "query ForumAdminMergeCandidates($locale: String, $after: String, $perPage: Int) { forumTopics(locale: $locale, after: $after, perPage: $perPage) { nextCursor items { id title category_id: categoryId reply_count: replyCount solution_reply_id: solutionReplyId } } }";
 const MERGE_TOPIC_MUTATION: &str = "mutation ForumAdminMergeTopic($targetTopicId: UUID!, $input: MergeForumTopicGraphqlInput!) { mergeForumTopic(targetTopicId: $targetTopicId, input: $input) { operation_id: operationId event_id: eventId source_topic_id: sourceTopicId target_topic_id: targetTopicId category_id: categoryId actor_id: actorId reason moved_reply_count: movedReplyCount moved_published_reply_count: movedPublishedReplyCount resulting_published_reply_count: resultingPublishedReplyCount position_offset: positionOffset merged_at: mergedAt } }";
 const MERGE_TOPIC_RESOLVING_SOLUTION_MUTATION: &str = "mutation ForumAdminMergeTopicResolvingSolution($targetTopicId: UUID!, $input: ResolveForumTopicMergeSolutionGraphqlInput!) { mergeForumTopicResolvingSolution(targetTopicId: $targetTopicId, input: $input) { selected_solution_reply_id: selectedSolutionReplyId merge { operation_id: operationId event_id: eventId source_topic_id: sourceTopicId target_topic_id: targetTopicId category_id: categoryId actor_id: actorId reason moved_reply_count: movedReplyCount moved_published_reply_count: movedPublishedReplyCount resulting_published_reply_count: resultingPublishedReplyCount position_offset: positionOffset merged_at: mergedAt } } }";
 
@@ -20,6 +30,8 @@ struct CandidatesResponse {
 #[derive(Debug, Deserialize)]
 struct CandidateConnection {
     items: Vec<ForumTopicMergeCandidate>,
+    #[serde(rename = "nextCursor")]
+    next_cursor: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -42,6 +54,7 @@ struct ResolvedMerge {
 #[derive(Debug, Serialize)]
 struct CandidatesVariables {
     locale: Option<String>,
+    after: Option<String>,
     #[serde(rename = "perPage")]
     per_page: i64,
 }
@@ -99,17 +112,28 @@ pub async fn fetch_candidates(
     tenant_slug: Option<String>,
     locale: String,
 ) -> Result<Vec<ForumTopicMergeCandidate>, ApiError> {
-    let response: CandidatesResponse = request(
-        MERGE_CANDIDATES_QUERY,
-        CandidatesVariables {
-            locale: Some(locale),
-            per_page: 100,
-        },
-        token,
-        tenant_slug,
-    )
-    .await?;
-    Ok(response.forum_topics.items)
+    let mut collector = ForumCursorPageCollector::new("topic");
+    let mut after: Option<String> = None;
+    loop {
+        let response: CandidatesResponse = request(
+            MERGE_CANDIDATES_QUERY,
+            CandidatesVariables {
+                locale: Some(locale.clone()),
+                after: after.take(),
+                per_page: FORUM_ADMIN_CURSOR_PAGE_SIZE,
+            },
+            token.clone(),
+            tenant_slug.clone(),
+        )
+        .await?;
+        match collector.push_page(
+            response.forum_topics.items,
+            response.forum_topics.next_cursor,
+        )? {
+            Some(cursor) => after = Some(cursor),
+            None => return Ok(collector.finish()),
+        }
+    }
 }
 
 pub async fn merge_topic(

@@ -926,6 +926,14 @@ impl TaggedStorefrontLists {
         if let Some(probe) = &browser_probe {
             command.env("RUSTOK_PRODUCT_TEST_STOREFRONT_PROBE", probe);
         }
+        let observe_planning = taxonomy_available
+            && browser_probe.is_some()
+            && std::env::var_os("RUSTOK_INDEX_PLAN_EVIDENCE").is_some();
+        if observe_planning {
+            command
+                .env("RUSTOK_INDEX_PLAN_EVIDENCE", "1")
+                .env("RUST_LOG", "info,rustok_index::query_plan=trace");
+        }
         let timeout = if browser_probe.is_some() && taxonomy_available {
             230
         } else {
@@ -995,6 +1003,39 @@ impl TaggedStorefrontLists {
                 String::from_utf8_lossy(&err)
             )
             .into());
+        }
+        #[allow(clippy::print_stdout)]
+        if observe_planning {
+            fn window<'a>(
+                output: &'a str,
+                start: &str,
+                end: &str,
+            ) -> Result<&'a str, &'static str> {
+                if output.matches(start).count() != 1 || output.matches(end).count() != 1 {
+                    return Err("missing or repeated Index planning trace boundary");
+                }
+                output
+                    .split_once(start)
+                    .and_then(|(_, rest)| rest.split_once(end))
+                    .map(|(body, _)| body)
+                    .ok_or("out-of-order Index planning trace boundaries")
+            }
+            let observed = window(&stdout, "M91_DIRECT_PLAN_BEGIN", "M91_DIRECT_PLAN_END")?;
+            let control = window(
+                &stdout,
+                "M91_DIRECT_PLAN_CONTROL_BEGIN",
+                "M91_DIRECT_PLAN_CONTROL_END",
+            )?;
+            let event = "INDEX_LOGICAL_PLAN_MEASURED";
+            let direct = observed.matches(event).count();
+            let positive_control = control.matches(event).count();
+            if direct != 0 || positive_control != 1 {
+                return Err(format!(
+                    "expected 0 plans during Direct and 1 positive control, got {direct} / {positive_control}"
+                )
+                .into());
+            }
+            println!("M91_DIRECT_PLAN_EVIDENCE plans={direct} control={positive_control}");
         }
         #[allow(clippy::print_stdout)]
         {

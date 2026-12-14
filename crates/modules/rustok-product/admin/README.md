@@ -142,7 +142,8 @@ only merges acknowledged variants/axes; it does not rebase dirty document contro
 the separate SKU editor to a surviving variant only when its exact target was retired. Persisted-axis
 writes are blocked while the category is dirty. The mounted Product document and the
 specialized editor sections and mounted grid status/deletion actions now use per-tab
-durable browser journals; the unmounted catalog reference retains memory-only helpers.
+durable browser journals. Confirmed Product changes also emit same-origin peer-write
+notices shared with Next.js; the unmounted catalog reference retains memory-only helpers.
 
 `core/variant_axes.rs`, `ui/variant_axes.rs` and the selected native/GraphQL adapters now own
 existing-axis preview/full-tuple correction/CAS in source. Localized recovery controls persist
@@ -263,7 +264,8 @@ Regression sources are authored, not executed.
 ### Durable Media caller recovery (source only)
 
 Both Leptos Media compositions use the existing per-tab Product write journal,
-scoped to tenant, actor and Product. The full attach, exact-locale ALT patch,
+scoped to tenant, actor and Product. Confirmed Media writes also emit the shared
+same-origin peer notice so open Product editors can fence stale drafts. The full attach, exact-locale ALT patch,
 remove or reorder request and UUID caller key are persisted before owner IO.
 Unknown responses (including an unconfirmed Boolean) leave the immutable
 request pending; the explicit retry uses the original locale, body and key.
@@ -278,7 +280,14 @@ while Media recovery is unresolved or storage evidence is unavailable. The
 response is fenced by its original auth generation and pending record before
 browser settlement; the owner transport no longer changes browser storage after
 IO. Confirmed recovery without a Product projection requests a new Product GET.
-This is per-tab recovery, not cross-tab or cross-client serialization.
+The journals remain per-tab recovery records, but every newly confirmed Product
+write now emits a strict same-origin BroadcastChannel peer notice shared with
+Next.js. An already-open editor for the same tenant/actor/Product fences new writes
+and requires a reload to rebase. The notice contains identity metadata only; it
+does not carry a request, receipt or credentials and is not a lock. Product
+document writes remain protected by the owner's expected-revision compare-and-swap
+if a notice is missed or BroadcastChannel is unavailable. Other origins/devices,
+other actors and unjournaled owner operations are outside this advisory protocol.
 Rust regressions are authored; compilation, browser and owner receipt replay
 checks have not been executed.
 
@@ -326,8 +335,9 @@ The original auth generation and exact pending record are checked before termina
 storage settlement. Recovery of an edit refreshes the document projection; a
 confirmed create retains the returned Product UUID before navigation, and the
 new route offers Open created Product or an explicit fresh intent rather than
-creating a duplicate. The journal is per-tab; no cross-tab or cross-client
-serialization or unsubmitted draft persistence is claimed.
+creating a duplicate. The journal remains per-tab and does not persist unsubmitted
+drafts. Confirmed writes emit a same-origin peer notice to already-open editors;
+this is advisory and does not serialize in-flight writes or cross-device work.
 The grid lifecycle journal below covers the mounted catalog separately; older process-local
 helpers remain for the unmounted reference composition.
 Source regressions are authored; compilation, tests and browser/receipt execution
@@ -354,9 +364,11 @@ new editor commands against pending catalog items in the same tab. Detached read
 never authorize replay or initialize missing records. Explicit recovery of an
 existing attempt does not depend on the sibling admission fence. Authentication
 and exact predecessor checks run before terminal settlement; filter navigation
-may reattach only a matching persisted catalog marker. This is not cross-tab,
-cross-client, or server-side mutual exclusion. The Next.js mounted grid now
-implements the matching status/delete batch recovery, with a separate browser
+may reattach only a matching persisted catalog marker. Each confirmed catalog
+item also emits the shared same-origin peer notice to open Leptos and Next.js
+editors. This notification is advisory; it is not cross-tab mutual exclusion,
+cross-client coordination or a server-side lock. The Next.js mounted grid
+implements matching status/delete batch recovery, with a separate browser
 storage format and same-origin Web Lock described in the Next package README.
 The reference composition is not expanded.
 Rust regressions and source guards are authored; compilation, tests, browser

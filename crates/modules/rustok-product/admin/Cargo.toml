@@ -75,4 +75,4 @@ tracing.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 leptos = { workspace = true, features = ["csr"] }
-web-sys = { version = "0.3", features = ["Window", "Storage", "Location", "History", "Url", "UrlSearchParams"] }
+web-sys = { version = "0.3", features = ["Window", "Storage", "Location", "History", "Url", "UrlSearchParams", "BroadcastChannel", "MessageEvent"] }

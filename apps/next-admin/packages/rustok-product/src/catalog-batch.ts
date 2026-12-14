@@ -4,6 +4,7 @@
  * See the LICENSE file in the project root for full license terms.
  */
 import type { ProductWriteOutcome, ProductWriteScope } from './write-attempt.ts';
+import { publishProductPeerWrite } from './peer-write.ts';
 
 export const CATALOG_RECOVERY_QUERY = 'catalog_recovery';
 export const MAX_CATALOG_BATCH = 256;
@@ -183,6 +184,7 @@ export async function resumeCatalogBatch(
     } else return outcome?.status === 'unknown' && typeof outcome.message === 'string' ? outcome.message : 'Product operation outcome is unknown.';
     const next = settleCatalogItem(pending, item.key, state);
     driver.write(next, pending);
+    if (state === 'confirmed') publishProductPeerWrite(pending.scope, item.id);
     pending = next;
     changed(next);
   }

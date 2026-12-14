@@ -1,6 +1,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
+    time::Instant,
 };
 
 use serde::{Deserialize, Serialize};
@@ -141,8 +142,23 @@ pub enum QueryPlanError {
     ValidatedFieldMissing { schema: SchemaRef, field: FieldName },
 }
 
+const PLAN_TRACE_TARGET: &str = "rustok_index::query_plan";
+
+struct PlanTiming(Instant);
+
+impl Drop for PlanTiming {
+    fn drop(&mut self) {
+        let elapsed_ns = u64::try_from(self.0.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        tracing::trace!(target: PLAN_TRACE_TARGET, elapsed_ns, "INDEX_LOGICAL_PLAN_MEASURED");
+    }
+}
+
 impl SchemaRegistry {
     pub fn plan_query(&self, query: &IndexQuery) -> Result<ExecutableQueryPlan, QueryPlanError> {
+        // Count the actual planner invocation, including early return paths. Normal
+        // requests don't take a clock reading unless this trace target is enabled.
+        let _timing = tracing::enabled!(target: PLAN_TRACE_TARGET, tracing::Level::TRACE)
+            .then(|| PlanTiming(Instant::now()));
         match self.validate_query_with_aggregate_ordering(query) {
             Ok(()) => {}
             Err(AggregateOrderValidationError::Query(error)) => {

@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useLocale } from '@rustok/next-fluent/client';
 import { useMemo, useState, type FormEvent } from 'react';
+import { useAdminSubmission } from '@/shared/hooks/use-admin-submission';
 import { toast } from 'sonner';
 import { moveForumTopicReplyRange } from '../api/topic-reply-range';
 import type { ForumTopicSummary, GqlOpts } from '../api/forum';
@@ -37,7 +38,7 @@ export function ForumTopicReplyRange({
   const [identity, setIdentity] = useState<ForumReplyRangeMoveIdentity>(
     newForumReplyRangeMoveIdentity
   );
-  const [pending, setPending] = useState(false);
+  const submission = useAdminSubmission();
   const [receipt, setReceipt] = useState<ForumReplyRangeMoveReceipt | null>(
     null
   );
@@ -53,6 +54,7 @@ export function ForumTopicReplyRange({
   );
 
   function commandShapeChanged() {
+    if (submission.pending.current) return;
     setIdentity(newForumReplyRangeMoveIdentity());
     setReceipt(null);
   }
@@ -60,29 +62,31 @@ export function ForumTopicReplyRange({
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     try {
-      const command = buildForumReplyRangeMoveCommand({
-        identity,
-        sourceTopicId,
-        targetTopicId,
-        startPosition: Number(startPosition),
-        endPosition: Number(endPosition),
-        reason
+      await submission.submit(async () => {
+        const command = buildForumReplyRangeMoveCommand({
+          identity,
+          sourceTopicId,
+          targetTopicId,
+          startPosition: Number(startPosition),
+          endPosition: Number(endPosition),
+          reason
+        });
+        const result = await moveForumTopicReplyRange(command, gqlOpts);
+        if (!submission.mounted.current) return;
+        setReceipt(result);
+        toast.success(copy.success);
+        setSourceTopicId('');
+        setTargetTopicId('');
+        setStartPosition('1');
+        setEndPosition('1');
+        setReason('');
+        setIdentity(newForumReplyRangeMoveIdentity());
+        onChanged();
       });
-      setPending(true);
-      const result = await moveForumTopicReplyRange(command, gqlOpts);
-      setReceipt(result);
-      toast.success(copy.success);
-      setSourceTopicId('');
-      setTargetTopicId('');
-      setStartPosition('1');
-      setEndPosition('1');
-      setReason('');
-      setIdentity(newForumReplyRangeMoveIdentity());
-      onChanged();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : copy.failure);
-    } finally {
-      setPending(false);
+      if (submission.mounted.current) {
+        toast.error(error instanceof Error ? error.message : copy.failure);
+      }
     }
   }
 
@@ -98,6 +102,7 @@ export function ForumTopicReplyRange({
             className='grid gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]'
             onSubmit={submit}
           >
+            <fieldset disabled={submission.submitting} className='contents'>
             <div className='space-y-6'>
               <div className='grid gap-5 md:grid-cols-2'>
                 <label className='space-y-2 text-sm font-medium'>
@@ -204,10 +209,11 @@ export function ForumTopicReplyRange({
               <p className='text-muted-foreground mt-4 text-xs leading-5'>
                 {copy.retryHint}
               </p>
-              <Button className='mt-6 w-full' type='submit' disabled={pending}>
-                {pending ? copy.pending : copy.submit}
+              <Button className='mt-6 w-full' type='submit' disabled={submission.submitting}>
+                {submission.submitting ? copy.pending : copy.submit}
               </Button>
             </aside>
+            </fieldset>
           </form>
         </CardContent>
       </Card>

@@ -5,9 +5,19 @@ use crate::topic_reply_range_model::{
     ForumReplyRangeMoveCandidate, ForumReplyRangeMoveCommand, ForumReplyRangeMoveReceipt,
 };
 
+use super::topic_candidates::{
+    ForumCursorItem, ForumCursorPageCollector, FORUM_ADMIN_CURSOR_PAGE_SIZE,
+};
+
+impl ForumCursorItem for ForumReplyRangeMoveCandidate {
+    fn forum_cursor_item_id(&self) -> &str {
+        &self.id
+    }
+}
+
 pub type ApiError = String;
 
-const CANDIDATES_QUERY: &str = "query ForumAdminReplyRangeCandidates($locale: String, $perPage: Int) { forumTopics(locale: $locale, perPage: $perPage) { items { id locale title category_id: categoryId reply_count: replyCount } } }";
+const CANDIDATES_QUERY: &str = "query ForumAdminReplyRangeCandidates($locale: String, $after: String, $perPage: Int) { forumTopics(locale: $locale, after: $after, perPage: $perPage) { nextCursor items { id locale title category_id: categoryId reply_count: replyCount } } }";
 const MOVE_REPLY_RANGE_MUTATION: &str = "mutation ForumAdminMoveReplyRange($sourceTopicId: UUID!, $input: MoveForumTopicReplyRangeGraphqlInput!) { moveForumTopicReplyRange(sourceTopicId: $sourceTopicId, input: $input) { operation_id: operationId event_id: eventId source_topic_id: sourceTopicId target_topic_id: targetTopicId source_category_id: sourceCategoryId target_category_id: targetCategoryId actor_id: actorId reason source_start_position: sourceStartPosition source_end_position: sourceEndPosition target_start_position: targetStartPosition target_end_position: targetEndPosition moved_reply_count: movedReplyCount moved_published_reply_count: movedPublishedReplyCount source_resulting_published_reply_count: sourceResultingPublishedReplyCount target_resulting_published_reply_count: targetResultingPublishedReplyCount moved_solution_reply_id: movedSolutionReplyId source_resulting_solution_reply_id: sourceResultingSolutionReplyId target_resulting_solution_reply_id: targetResultingSolutionReplyId moved_at: movedAt } }";
 
 #[derive(Debug, Deserialize)]
@@ -19,6 +29,8 @@ struct CandidatesResponse {
 #[derive(Debug, Deserialize)]
 struct CandidateConnection {
     items: Vec<ForumReplyRangeMoveCandidate>,
+    #[serde(rename = "nextCursor")]
+    next_cursor: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -30,6 +42,7 @@ struct MoveResponse {
 #[derive(Debug, Serialize)]
 struct CandidatesVariables {
     locale: Option<String>,
+    after: Option<String>,
     #[serde(rename = "perPage")]
     per_page: i64,
 }
@@ -80,17 +93,28 @@ pub async fn fetch_candidates(
     tenant_slug: Option<String>,
     locale: String,
 ) -> Result<Vec<ForumReplyRangeMoveCandidate>, ApiError> {
-    let response: CandidatesResponse = request(
-        CANDIDATES_QUERY,
-        CandidatesVariables {
-            locale: Some(locale),
-            per_page: 100,
-        },
-        token,
-        tenant_slug,
-    )
-    .await?;
-    Ok(response.forum_topics.items)
+    let mut collector = ForumCursorPageCollector::new("topic");
+    let mut after: Option<String> = None;
+    loop {
+        let response: CandidatesResponse = request(
+            CANDIDATES_QUERY,
+            CandidatesVariables {
+                locale: Some(locale.clone()),
+                after: after.take(),
+                per_page: FORUM_ADMIN_CURSOR_PAGE_SIZE,
+            },
+            token.clone(),
+            tenant_slug.clone(),
+        )
+        .await?;
+        match collector.push_page(
+            response.forum_topics.items,
+            response.forum_topics.next_cursor,
+        )? {
+            Some(cursor) => after = Some(cursor),
+            None => return Ok(collector.finish()),
+        }
+    }
 }
 
 pub async fn move_reply_range(

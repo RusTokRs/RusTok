@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useLocale } from '@rustok/next-fluent/client';
 import { useMemo, useState, type FormEvent } from 'react';
+import { useAdminSubmission } from '@/shared/hooks/use-admin-submission';
 import { toast } from 'sonner';
 import {
   renameForumTopicSlug,
@@ -41,7 +42,7 @@ export function ForumTopicSlugRename({
   const copy = forumTopicSlugRenameCopy(locale);
   const [topicId, setTopicId] = useState('');
   const [slug, setSlug] = useState('');
-  const [pending, setPending] = useState(false);
+  const submission = useAdminSubmission();
   const [receipt, setReceipt] = useState<ForumTopicSlugRenameReceipt | null>(
     null
   );
@@ -53,23 +54,26 @@ export function ForumTopicSlugRename({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (submission.pending.current) return;
     if (!candidate) {
       toast.error(copy.renameErrorTopic);
       return;
     }
 
     try {
-      const command = buildForumTopicSlugRenameCommand({ candidate, slug });
-      setPending(true);
-      const result = await renameForumTopicSlug(command, gqlOpts);
-      setReceipt(result);
-      setSlug(result.slug);
-      toast.success(result.changed ? copy.renameSuccess : copy.renameReplay);
-      onChanged();
+      await submission.submit(async () => {
+        const command = buildForumTopicSlugRenameCommand({ candidate, slug });
+        const result = await renameForumTopicSlug(command, gqlOpts);
+        if (!submission.mounted.current) return;
+        setReceipt(result);
+        setSlug(result.slug);
+        toast.success(result.changed ? copy.renameSuccess : copy.renameReplay);
+        onChanged();
+      });
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : copy.renameFailure);
-    } finally {
-      setPending(false);
+      if (submission.mounted.current) {
+        toast.error(error instanceof Error ? error.message : copy.renameFailure);
+      }
     }
   }
 
@@ -85,6 +89,7 @@ export function ForumTopicSlugRename({
             className='grid gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]'
             onSubmit={submit}
           >
+            <fieldset disabled={submission.submitting} className='contents'>
             <div className='space-y-5'>
               <label className='space-y-2 text-sm font-medium'>
                 <span className='block'>{copy.renameTopic}</span>
@@ -133,10 +138,11 @@ export function ForumTopicSlugRename({
               <p className='text-muted-foreground text-xs leading-5'>
                 {copy.renameWarning}
               </p>
-              <Button className='mt-6 w-full' type='submit' disabled={pending}>
-                {pending ? copy.renamePending : copy.renameSubmit}
+              <Button className='mt-6 w-full' type='submit' disabled={submission.submitting}>
+                {submission.submitting ? copy.renamePending : copy.renameSubmit}
               </Button>
             </aside>
+            </fieldset>
           </form>
         </CardContent>
       </Card>

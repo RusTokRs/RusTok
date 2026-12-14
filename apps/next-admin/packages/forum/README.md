@@ -12,6 +12,7 @@ acknowledged command, the workspace reloads the affected Forum data.
 - **Topic & Reply Composition**: Rich-text authoring interfaces for editorial forum topics and discussion replies with draft protection and validation (`ForumTopicEditor`, `ForumReplyEditor`).
 - **Topic Lifecycle Moderation**: Pinned status toggles, locking, closing, reopening, deletion, and restoration actions.
 - **Advanced Discussion Restructuring**:
+  - **Topic Move**: Move a thread to another category while preserving topic and reply identities (`ForumTopicMove`).
   - **Topic Merge**: Merge replies and metadata from a source topic into a target topic (`ForumTopicMerge`).
   - **Branch Fork**: Extract a reply subtree into an independent new topic (`ForumTopicFork`).
   - **Range Move**: Transfer a contiguous range of replies from one topic to another (`ForumTopicReplyRange`).
@@ -31,5 +32,8 @@ lifecycle checks, not transport authorization or a guarantee of delivery of
 frame messages that were still in flight at submit time.
 
 ## Known Limitations / Pending Implementation
+
+The cross-domain reports/cases queue is owned by `rustok-moderation`; this package intentionally does not duplicate that workflow. The moderation owner currently lists broader module-owned admin UI as pending.
+
 
 Topic editing separates the active content locale from a candidate locale. Switching reloads the requested translation only after a clean-draft check; fallback text and tag labels are never writable as the requested translation. Unchanged tag attachments are omitted from ordinary updates. A late rich-text frame update blocks a locale switch. Topic saves now carry the loaded exact localized source revision, without numeric conversion; conflicts preserve the draft. The topic editor lists saved reference metadata and allows selecting individual references for removal on save or undoing the selection before save. A selection blocks locale switching; untouched references stay owner-preserved. Saved reference previews load the exact historical title and plain text through the authenticated owner GraphQL query on each open, discard state on close, session/source changes, pending removal, writes or window blur, and reject mismatched responses. New quote composition, reply-editor revision fencing/removal, live revocation of already-open previews, localization of the new controls, category locale-switch parity, reply locale draft protection and mounted browser verification remain pending.

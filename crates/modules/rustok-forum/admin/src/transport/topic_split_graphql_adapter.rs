@@ -6,14 +6,27 @@ use crate::topic_split_model::{
     ForumTopicSplitReplyPage,
 };
 
+use super::topic_candidates::{
+    ForumCursorItem, ForumCursorPageCollector, FORUM_ADMIN_CURSOR_PAGE_SIZE,
+};
+
+impl ForumCursorItem for ForumTopicSplitCandidate {
+    fn forum_cursor_item_id(&self) -> &str {
+        &self.id
+    }
+}
+
+impl ForumCursorItem for ForumTopicSplitReply {
+    fn forum_cursor_item_id(&self) -> &str {
+        &self.id
+    }
+}
+
 pub type ApiError = String;
 
-const SPLIT_CANDIDATES_QUERY: &str = "query ForumAdminSplitCandidates($locale: String, $perPage: Int) { forumTopics(locale: $locale, perPage: $perPage) { items { id title category_id: categoryId reply_count: replyCount } } }";
+const SPLIT_CANDIDATES_QUERY: &str = "query ForumAdminSplitCandidates($locale: String, $after: String, $perPage: Int) { forumTopics(locale: $locale, after: $after, perPage: $perPage) { nextCursor items { id title category_id: categoryId reply_count: replyCount } } }";
 const SPLIT_REPLIES_QUERY: &str = "query ForumAdminSplitReplies($topicId: UUID!, $locale: String, $after: String, $perPage: Int) { forumReplies(topicId: $topicId, locale: $locale, after: $after, perPage: $perPage) { nextCursor items { id content_preview: contentPlainText status parent_reply_id: parentReplyId created_at: createdAt } } }";
 const SPLIT_TOPIC_MUTATION: &str = "mutation ForumAdminSplitTopic($sourceTopicId: UUID!, $input: SplitForumTopicRepliesGraphqlInput!) { splitForumTopicReplies(sourceTopicId: $sourceTopicId, input: $input) { operation_id: operationId event_id: eventId source_topic_id: sourceTopicId target_topic_id: targetTopicId category_id: categoryId actor_id: actorId reason moved_reply_count: movedReplyCount moved_published_reply_count: movedPublishedReplyCount source_resulting_published_reply_count: sourceResultingPublishedReplyCount target_resulting_published_reply_count: targetResultingPublishedReplyCount solution_reply_id: solutionReplyId split_at: splitAt } }";
-
-const ADMIN_REPLY_PAGE_SIZE: i32 = 100;
-const ADMIN_REPLY_LOAD_LIMIT: usize = 5_000;
 
 #[derive(Debug, Deserialize)]
 struct CandidatesResponse {
@@ -24,6 +37,8 @@ struct CandidatesResponse {
 #[derive(Debug, Deserialize)]
 struct CandidateConnection {
     items: Vec<ForumTopicSplitCandidate>,
+    #[serde(rename = "nextCursor")]
+    next_cursor: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -48,6 +63,7 @@ struct SplitResponse {
 #[derive(Debug, Serialize)]
 struct CandidatesVariables {
     locale: Option<String>,
+    after: Option<String>,
     #[serde(rename = "perPage")]
     per_page: i64,
 }
@@ -109,17 +125,28 @@ pub async fn fetch_candidates(
     tenant_slug: Option<String>,
     locale: String,
 ) -> Result<Vec<ForumTopicSplitCandidate>, ApiError> {
-    let response: CandidatesResponse = request(
-        SPLIT_CANDIDATES_QUERY,
-        CandidatesVariables {
-            locale: Some(locale),
-            per_page: 100,
-        },
-        token,
-        tenant_slug,
-    )
-    .await?;
-    Ok(response.forum_topics.items)
+    let mut collector = ForumCursorPageCollector::new("topic");
+    let mut after: Option<String> = None;
+    loop {
+        let response: CandidatesResponse = request(
+            SPLIT_CANDIDATES_QUERY,
+            CandidatesVariables {
+                locale: Some(locale.clone()),
+                after: after.take(),
+                per_page: FORUM_ADMIN_CURSOR_PAGE_SIZE,
+            },
+            token.clone(),
+            tenant_slug.clone(),
+        )
+        .await?;
+        match collector.push_page(
+            response.forum_topics.items,
+            response.forum_topics.next_cursor,
+        )? {
+            Some(cursor) => after = Some(cursor),
+            None => return Ok(collector.finish()),
+        }
+    }
 }
 
 pub async fn fetch_replies(
@@ -128,9 +155,7 @@ pub async fn fetch_replies(
     source_topic_id: String,
     locale: String,
 ) -> Result<ForumTopicSplitReplyPage, ApiError> {
-    // Operations on a whole thread need every reply, so walk the keyset cursor to
-    // the end. The load is capped: a thread above the cap is refused, not truncated.
-    let mut items = Vec::new();
+    let mut collector = ForumCursorPageCollector::new("reply");
     let mut after: Option<String> = None;
     loop {
         let response: RepliesResponse = request(
@@ -139,21 +164,18 @@ pub async fn fetch_replies(
                 topic_id: source_topic_id.clone(),
                 locale: Some(locale.clone()),
                 after: after.take(),
-                per_page: ADMIN_REPLY_PAGE_SIZE,
+                per_page: FORUM_ADMIN_CURSOR_PAGE_SIZE as i32,
             },
             token.clone(),
             tenant_slug.clone(),
         )
         .await?;
-        items.extend(response.forum_replies.items);
-        if items.len() > ADMIN_REPLY_LOAD_LIMIT {
-            return Err(format!(
-                "Topic has more than {ADMIN_REPLY_LOAD_LIMIT} replies and cannot be loaded for this operation"
-            ));
-        }
-        match response.forum_replies.next_cursor {
+        match collector.push_page(
+            response.forum_replies.items,
+            response.forum_replies.next_cursor,
+        )? {
             Some(cursor) => after = Some(cursor),
-            None => return Ok(ForumTopicSplitReplyPage { items }),
+            None => return Ok(ForumTopicSplitReplyPage { items: collector.finish() }),
         }
     }
 }

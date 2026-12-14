@@ -52,8 +52,9 @@ fn StorefrontLayout(locale: String, body: AnyView) -> impl IntoView {
             .map(|module| (module.render)())
             .collect::<Vec<_>>();
 
+    let cart_host_tenant = request_tenant.clone();
     view! {
-        <div class="min-h-screen bg-background text-foreground" data-rustok-storefront-tenant=request_tenant.clone()>
+        <div class="min-h-screen bg-background text-foreground" data-rustok-storefront-tenant=request_tenant>
             <Header
                 locale=locale.clone()
                 nav_home=strings.nav_home
@@ -71,7 +72,7 @@ fn StorefrontLayout(locale: String, body: AnyView) -> impl IntoView {
 
             // Host-only composition point: Cart owns the client UI and receives this public
             // request tenant and locale, never a cookie, token or user profile.
-            <span data-rustok-cart-host="true" data-tenant=request_tenant data-locale=locale.clone()></span>
+            <span data-rustok-cart-host="true" data-tenant=cart_host_tenant data-locale=locale.clone()></span>
 
             <Footer
                 tagline=strings.footer_tagline
