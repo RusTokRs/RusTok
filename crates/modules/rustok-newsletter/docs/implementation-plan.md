@@ -12,7 +12,7 @@ The `rustok-newsletter` module provides subscriber lists, preference management,
 
 - **Slug:** `newsletter`
 - **Crate:** `rustok-newsletter`
-- **API crate:** `rustok-newsletter-api`
+- **Public port types:** `rustok_newsletter::ports` (the owner crate)
 - **Kind:** Optional
 - **Category:** Communication / Marketing
 
@@ -20,7 +20,7 @@ The `rustok-newsletter` module provides subscriber lists, preference management,
 
 | Dimension | Status |
 |---|---|
-| FFA/FBA gate | ✅ Passed |
+| FBA readiness | `in_progress` — source only; the campaign port is not host-registered |
 | Canonical domain contract | ✅ Defined |
 | Request context | ✅ `PortContext` from `rustok-api` |
 | Data ownership | ✅ 3 tables owned |
@@ -28,6 +28,11 @@ The `rustok-newsletter` module provides subscriber lists, preference management,
 | Central board row | ⏳ Pending |
 | Transport adapters | ✅ GraphQL complete |
 | Module-owned UI | ⏳ Pending (admin package) |
+
+The [campaign registry](../contracts/newsletter-fba-registry.json) records
+`newsletter.campaign` and the current Rust operations. The adapter does not
+enforce `PortContext`; neither managed runtime registration nor a fallback
+provider is established. The source check does not certify either.
 
 ## Release and Data Rollback Readiness
 
@@ -46,7 +51,7 @@ The `rustok-newsletter` module provides subscriber lists, preference management,
 
 ### Phase 1: Core Infrastructure ✅
 
-- [x] API crate with contracts
+- [x] Owner crate exposes source-level contracts
 - [x] Domain state machines (subscriber, campaign)
 - [x] DTO layer
 - [x] Entity mappings
