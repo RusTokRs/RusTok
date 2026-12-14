@@ -74,6 +74,54 @@ pub async fn read_published_storefront_section_home(
     }
 }
 
+/// Resolve configured Blog/Forum index segments from the trusted storefront
+/// request only. No browser selectors can supply a tenant, channel or target.
+#[cfg(feature = "ssr")]
+pub async fn read_admitted_section_routes(
+    locales: &[String],
+) -> Result<Option<Vec<rustok_pages::storefront_section_routes::StorefrontSectionLocaleRoute>>, ()> {
+    use rustok_api::{
+        HostRuntimeContext, OptionalChannel, RequestContext, TenantContext,
+        module_policy::SharedModuleEffectivePolicyReader,
+    };
+    use rustok_pages::storefront_section_routes::read_section_routes;
+
+    let host = use_context::<HostRuntimeContext>().ok_or(())?;
+    let tenant = leptos_axum::extract::<TenantContext>().await.map_err(|_| ())?;
+    let request = leptos_axum::extract::<RequestContext>().await.map_err(|_| ())?;
+    if !tenant.is_active || tenant.id.is_nil() || tenant.id != request.tenant_id {
+        return Ok(None);
+    }
+    let selected = leptos_axum::extract::<OptionalChannel>().await.map_err(|_| ())?.0;
+    match (request.channel_id, request.channel_slug.as_deref(), selected.as_ref()) {
+        (None, None, None) => {}
+        (Some(id), Some(slug), Some(channel)) if !id.is_nil() && !slug.is_empty()
+            && channel.id == id && channel.slug == slug && channel.tenant_id == tenant.id
+            && channel.is_active => {}
+        _ => return Ok(None),
+    }
+    let policy = host.shared_get::<SharedModuleEffectivePolicyReader>().ok_or(())?
+        .0.resolve(tenant.id).await.map_err(|_| ())?;
+    let enabled = |slug| policy.decisions.iter().any(|decision| decision.module_slug == slug && decision.enabled);
+    let (mut pages_enabled, mut blog_enabled, mut forum_enabled) =
+        (enabled("pages"), enabled("blog"), enabled("forum"));
+    if let Some(channel) = selected.as_ref() {
+        let channels = rustok_channel::ChannelService::new(host.db_clone());
+        for (slug, enabled) in [
+            ("pages", &mut pages_enabled), ("blog", &mut blog_enabled), ("forum", &mut forum_enabled),
+        ] {
+            if *enabled {
+                *enabled = channels.is_module_enabled_for_tenant(tenant.id, channel.id, slug)
+                    .await.map_err(|_| ())?;
+            }
+        }
+    }
+    read_section_routes(
+        host.db(), tenant.id, locales, if pages_enabled { selected.as_ref() } else { None },
+        blog_enabled, forum_enabled,
+    ).await.map(Some).map_err(|_| ())
+}
+
 #[cfg(feature = "ssr")]
 struct TrustedStorefrontPagesScope {
     service: rustok_pages::PageService,

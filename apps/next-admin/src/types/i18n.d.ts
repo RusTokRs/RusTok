@@ -1530,8 +1530,12 @@ export type AppMessageKey =
   | 'pages.homepages.unsupported'
   | 'pages-homepages-webHint'
   | 'pages.homepages.webHint'
+  | 'pages-homepages-webRouting-blogSegment'
+  | 'pages.homepages.webRouting.blogSegment'
   | 'pages-homepages-webRouting-effective'
   | 'pages.homepages.webRouting.effective'
+  | 'pages-homepages-webRouting-forumSegment'
+  | 'pages.homepages.webRouting.forumSegment'
   | 'pages-homepages-webRouting-hide'
   | 'pages.homepages.webRouting.hide'
   | 'pages-homepages-webRouting-inherit'
@@ -1548,6 +1552,12 @@ export type AppMessageKey =
   | 'pages.homepages.webRouting.readOnly'
   | 'pages-homepages-webRouting-save'
   | 'pages.homepages.webRouting.save'
+  | 'pages-homepages-webRouting-sectionCompatibility'
+  | 'pages.homepages.webRouting.sectionCompatibility'
+  | 'pages-homepages-webRouting-sectionHelp'
+  | 'pages.homepages.webRouting.sectionHelp'
+  | 'pages-homepages-webRouting-sectionUnavailable'
+  | 'pages.homepages.webRouting.sectionUnavailable'
   | 'pages-homepages-webRouting-shopCompatibility'
   | 'pages.homepages.webRouting.shopCompatibility'
   | 'pages-homepages-webRouting-shopHelp'
@@ -5158,8 +5168,12 @@ export interface AppMessageArgs {
   'pages.homepages.unsupported'?: Record<string, never>;
   'pages-homepages-webHint'?: Record<string, never>;
   'pages.homepages.webHint'?: Record<string, never>;
+  'pages-homepages-webRouting-blogSegment'?: Record<string, never>;
+  'pages.homepages.webRouting.blogSegment'?: Record<string, never>;
   'pages-homepages-webRouting-effective'?: Record<string, never>;
   'pages.homepages.webRouting.effective'?: Record<string, never>;
+  'pages-homepages-webRouting-forumSegment'?: Record<string, never>;
+  'pages.homepages.webRouting.forumSegment'?: Record<string, never>;
   'pages-homepages-webRouting-hide'?: Record<string, never>;
   'pages.homepages.webRouting.hide'?: Record<string, never>;
   'pages-homepages-webRouting-inherit'?: Record<string, never>;
@@ -5176,6 +5190,12 @@ export interface AppMessageArgs {
   'pages.homepages.webRouting.readOnly'?: Record<string, never>;
   'pages-homepages-webRouting-save'?: Record<string, never>;
   'pages.homepages.webRouting.save'?: Record<string, never>;
+  'pages-homepages-webRouting-sectionCompatibility'?: Record<string, never>;
+  'pages.homepages.webRouting.sectionCompatibility'?: Record<string, never>;
+  'pages-homepages-webRouting-sectionHelp'?: Record<string, never>;
+  'pages.homepages.webRouting.sectionHelp'?: Record<string, never>;
+  'pages-homepages-webRouting-sectionUnavailable'?: Record<string, never>;
+  'pages.homepages.webRouting.sectionUnavailable'?: Record<string, never>;
   'pages-homepages-webRouting-shopCompatibility'?: Record<string, never>;
   'pages.homepages.webRouting.shopCompatibility'?: Record<string, never>;
   'pages-homepages-webRouting-shopHelp'?: Record<string, never>;
@@ -8787,8 +8807,12 @@ export interface AppMessages {
   'pages.homepages.unsupported': Record<string, never>;
   'pages-homepages-webHint': Record<string, never>;
   'pages.homepages.webHint': Record<string, never>;
+  'pages-homepages-webRouting-blogSegment': Record<string, never>;
+  'pages.homepages.webRouting.blogSegment': Record<string, never>;
   'pages-homepages-webRouting-effective': Record<string, never>;
   'pages.homepages.webRouting.effective': Record<string, never>;
+  'pages-homepages-webRouting-forumSegment': Record<string, never>;
+  'pages.homepages.webRouting.forumSegment': Record<string, never>;
   'pages-homepages-webRouting-hide': Record<string, never>;
   'pages.homepages.webRouting.hide': Record<string, never>;
   'pages-homepages-webRouting-inherit': Record<string, never>;
@@ -8805,6 +8829,12 @@ export interface AppMessages {
   'pages.homepages.webRouting.readOnly': Record<string, never>;
   'pages-homepages-webRouting-save': Record<string, never>;
   'pages.homepages.webRouting.save': Record<string, never>;
+  'pages-homepages-webRouting-sectionCompatibility': Record<string, never>;
+  'pages.homepages.webRouting.sectionCompatibility': Record<string, never>;
+  'pages-homepages-webRouting-sectionHelp': Record<string, never>;
+  'pages.homepages.webRouting.sectionHelp': Record<string, never>;
+  'pages-homepages-webRouting-sectionUnavailable': Record<string, never>;
+  'pages.homepages.webRouting.sectionUnavailable': Record<string, never>;
   'pages-homepages-webRouting-shopCompatibility': Record<string, never>;
   'pages.homepages.webRouting.shopCompatibility': Record<string, never>;
   'pages-homepages-webRouting-shopHelp': Record<string, never>;

@@ -1,5 +1,5 @@
 //! Web routing overrides attached to Channel homepage profiles, not to mobile targets.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rustok_api::{ChannelContext, TenantLocale};
 use rustok_core::tenant_validation::TenantIdentifierValidator;
@@ -12,6 +12,8 @@ use crate::entities::{channel, channel_target};
 use crate::homepage_assignments::ChannelHomepages;
 
 pub const DEFAULT_SHOP_SEGMENT: &str = "shop";
+pub const DEFAULT_BLOG_SEGMENT: &str = "blog";
+pub const DEFAULT_FORUM_SEGMENT: &str = "forum";
 pub const LEGACY_SHOP_URLS_SETTING: &str = "storefront_shop_urls";
 pub const MAX_ROUTE_LOCALES: usize = 128;
 const MAX_TARGET_ROUTING_OVERRIDES: usize = 128;
@@ -24,13 +26,23 @@ const RESERVED_SEGMENTS: &[&str] = &[
 
 /// Single safe relative segment. Its locale prefix and origin are host-owned.
 pub fn normalize_shop_segment(value: &str, site_locales: &[String]) -> Option<String> {
+    normalize_section_segment(value, site_locales, DEFAULT_SHOP_SEGMENT)
+}
+
+/// A section may explicitly select its own built-in address to stop inheritance.
+pub fn normalize_section_segment(
+    value: &str,
+    site_locales: &[String],
+    default_segment: &str,
+) -> Option<String> {
     let trimmed = value.trim();
     let candidate = trimmed.strip_prefix('/').unwrap_or(trimmed);
     let segment = TenantIdentifierValidator::validate_slug(candidate).ok()?;
     if !candidate.eq_ignore_ascii_case(&segment)
         || segment.ends_with('-')
         || segment.contains("--")
-        || RESERVED_SEGMENTS.contains(&segment.as_str())
+        || (segment != default_segment
+            && (RESERVED_SEGMENTS.contains(&segment.as_str()) || segment == DEFAULT_SHOP_SEGMENT))
         || site_locales.iter().any(|locale| locale.eq_ignore_ascii_case(&segment))
     {
         return None;
@@ -43,12 +55,76 @@ pub fn normalize_shop_segment(value: &str, site_locales: &[String]) -> Option<St
 pub struct HomepageWebRouting {
     pub hide_locale_prefix: Option<bool>,
     pub shop_segments: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub blog_segments: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub forum_segments: BTreeMap<String, String>,
 }
 
 impl HomepageWebRouting {
     pub(crate) fn is_empty(&self) -> bool {
-        self.hide_locale_prefix.is_none() && self.shop_segments.is_empty()
+        self.hide_locale_prefix.is_none()
+            && self.shop_segments.is_empty()
+            && self.blog_segments.is_empty()
+            && self.forum_segments.is_empty()
     }
+
+    pub fn blog_segment(&self, locale: &str, site_locales: &[String]) -> String {
+        resolved_segment(&self.blog_segments, locale, site_locales, DEFAULT_BLOG_SEGMENT)
+    }
+
+    pub fn forum_segment(&self, locale: &str, site_locales: &[String]) -> String {
+        resolved_segment(&self.forum_segments, locale, site_locales, DEFAULT_FORUM_SEGMENT)
+    }
+
+    fn shop_segment(&self, locale: &str, site_locales: &[String]) -> String {
+        resolved_segment(&self.shop_segments, locale, site_locales, DEFAULT_SHOP_SEGMENT)
+    }
+
+    fn has_collision(&self, locale: &str, site_locales: &[String]) -> bool {
+        let shop = self.shop_segment(locale, site_locales);
+        let blog = self.blog_segment(locale, site_locales);
+        let forum = self.forum_segment(locale, site_locales);
+        shop == blog || shop == forum || blog == forum
+    }
+
+    fn exceeds_locale_limit(&self) -> bool {
+        [&self.shop_segments, &self.blog_segments, &self.forum_segments]
+            .into_iter()
+            .any(|map| map.len() > MAX_ROUTE_LOCALES)
+    }
+}
+
+fn resolved_segment(
+    segments: &BTreeMap<String, String>,
+    locale: &str,
+    site_locales: &[String],
+    default_segment: &str,
+) -> String {
+    segments.get(locale)
+        .and_then(|segment| normalize_section_segment(segment, site_locales, default_segment))
+        .unwrap_or_else(|| default_segment.to_owned())
+}
+
+fn apply_segment_edit(
+    map: &mut BTreeMap<String, String>,
+    locale: &str,
+    value: Option<String>,
+    site_locales: &[String],
+    section: &str,
+) -> ChannelResult<()> {
+    if let Some(value) = value {
+        if value.trim().is_empty() {
+            map.remove(locale);
+        } else {
+            let segment = normalize_section_segment(&value, site_locales, section)
+                .ok_or_else(|| ChannelError::Validation(
+                    format!("The {section} address must be one available path segment"),
+                ))?;
+            map.insert(locale.to_owned(), segment);
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug)]
@@ -58,8 +134,9 @@ pub struct HomepageWebEdit {
     pub locale: String,
     pub segment: Option<String>,
     pub hide_locale_prefix: Option<bool>,
-    /// An admitted mutator may update prefix visibility even when Shop is disabled.
-    pub edit_shop_segment: bool,
+    /// None leaves the section unchanged; an empty string removes the override.
+    pub blog_segment: Option<String>,
+    pub forum_segment: Option<String>,
     pub site_locales: Vec<String>,
 }
 
@@ -78,6 +155,8 @@ impl ChannelHomepages {
                 effective.hide_locale_prefix = Some(hide);
             }
             effective.shop_segments.extend(target.shop_segments.clone());
+            effective.blog_segments.extend(target.blog_segments.clone());
+            effective.forum_segments.extend(target.forum_segments.clone());
         }
         effective
     }
@@ -125,28 +204,18 @@ impl ChannelService {
         if edit.expected_revision < 0 || !edit.site_locales.contains(&locale) {
             return Err(ChannelError::Validation("invalid routing edit scope".into()));
         }
-        let segment = if edit.edit_shop_segment {
-            edit.segment.as_deref().map(str::trim).filter(|part| !part.is_empty())
-                .map(|part| normalize_shop_segment(part, &edit.site_locales)
-                    .ok_or_else(|| ChannelError::Validation("Shop address must be one available path segment".into())))
-                .transpose()?
-        } else {
-            None
-        };
         let txn = self.begin_write_tx(tenant_id).await?;
         let row = Self::load_channel_for_write(&txn, tenant_id, channel_id).await?;
         if !row.is_active {
             return Err(ChannelError::InactiveChannel(channel_id));
         }
-        let target = channel_target::Entity::find()
+        let web_targets: BTreeSet<_> = channel_target::Entity::find()
             .filter(channel_target::Column::TenantId.eq(tenant_id))
             .filter(channel_target::Column::ChannelId.eq(channel_id))
-            .filter(channel_target::Column::TargetType.eq("web_domain"));
-        let target = match edit.target_id {
-            Some(id) => target.filter(channel_target::Column::Id.eq(id)),
-            None => target,
-        };
-        if target.one(&txn).await?.is_none() {
+            .filter(channel_target::Column::TargetType.eq("web_domain"))
+            .all(&txn).await?
+            .into_iter().map(|target| target.id).collect();
+        if web_targets.is_empty() || edit.target_id.is_some_and(|id| !web_targets.contains(&id)) {
             return Err(ChannelError::Validation("Web routing requires an attached Web target".into()));
         }
         let mut profile = ChannelHomepages::from_channel_settings(&row.settings)?;
@@ -159,18 +228,29 @@ impl ChannelService {
             None => &mut profile.web,
         };
         routing.hide_locale_prefix = edit.hide_locale_prefix;
-        if edit.edit_shop_segment {
-            match segment {
-                Some(segment) => { routing.shop_segments.insert(locale, segment); }
-                None => { routing.shop_segments.remove(&locale); }
-            }
-        }
-        profile.web_targets.retain(|_, routing| !routing.is_empty());
+        apply_segment_edit(&mut routing.shop_segments, &locale, edit.segment, &edit.site_locales, DEFAULT_SHOP_SEGMENT)?;
+        apply_segment_edit(&mut routing.blog_segments, &locale, edit.blog_segment, &edit.site_locales, DEFAULT_BLOG_SEGMENT)?;
+        apply_segment_edit(&mut routing.forum_segments, &locale, edit.forum_segment, &edit.site_locales, DEFAULT_FORUM_SEGMENT)?;
+        profile.web_targets.retain(|id, routing| web_targets.contains(id) && !routing.is_empty());
         if profile.web_targets.len() > MAX_TARGET_ROUTING_OVERRIDES
             || std::iter::once(&profile.web).chain(profile.web_targets.values())
-                .any(|routing| routing.shop_segments.len() > MAX_ROUTE_LOCALES)
+                .any(HomepageWebRouting::exceeds_locale_limit)
         {
             return Err(ChannelError::Validation("too many Web routing overrides".into()));
+        }
+        // A channel edit can change the inherited half of *every* target's effective
+        // address pair, including parked section values. Never write an ambiguous profile.
+        let collision = match edit.target_id {
+            Some(id) => profile.effective_web_routing(Some(id)).has_collision(&locale, &edit.site_locales),
+            None => profile.web.has_collision(&locale, &edit.site_locales)
+                || profile.web_targets.keys().any(|&id| {
+                    profile.effective_web_routing(Some(id)).has_collision(&locale, &edit.site_locales)
+                }),
+        };
+        if collision {
+            return Err(ChannelError::Validation(
+                "Shop, Blog and Forum must have distinct addresses for each language and Web target".into(),
+            ));
         }
         if profile != previous {
             profile.revision = profile.revision.checked_add(1)
@@ -192,6 +272,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn web_section_aliases_inherit_independently_and_cannot_take_reserved_roots() {
+        let locales = ["en".to_owned(), "ru".to_owned()];
+        let target = Uuid::from_u128(5);
+        let mut profile = ChannelHomepages::default();
+        profile.web.blog_segments.insert("en".into(), "stories".into());
+        profile.web.forum_segments.insert("ru".into(), "club".into());
+        profile.web_targets.entry(target).or_default()
+            .blog_segments.insert("en".into(), DEFAULT_BLOG_SEGMENT.into());
+
+        let site = profile.effective_web_routing(Some(target));
+        assert_eq!(site.blog_segment("en", &locales), "blog");
+        assert_eq!(site.forum_segment("ru", &locales), "club");
+        assert_eq!(profile.web.blog_segment("en", &locales), "stories");
+        for reserved in ["forum", "shop", "ru", "account", "/two/parts"] {
+            assert_eq!(normalize_section_segment(reserved, &locales, DEFAULT_BLOG_SEGMENT), None);
+        }
+
+        profile.web_targets.entry(target).or_default()
+            .shop_segments.insert("ru".into(), "club".into());
+        assert!(!profile.web.has_collision("ru", &locales));
+        assert!(profile.effective_web_routing(Some(target)).has_collision("ru", &locales));
+        assert!(!profile.effective_web_routing(Some(target)).has_collision("en", &locales));
+    }
+
+    #[test]
     fn per_web_target_overrides_inherit_other_languages_and_false_is_explicit() {
         let web = Uuid::from_u128(1);
         let other = Uuid::from_u128(2);
@@ -202,6 +307,7 @@ mod tests {
         profile.web_targets.insert(web, HomepageWebRouting {
             hide_locale_prefix: Some(false),
             shop_segments: [("en".into(), "shop".into())].into(),
+            ..Default::default()
         });
         let effective = profile.effective_web_routing(Some(web));
         assert_eq!(effective.hide_locale_prefix, Some(false));

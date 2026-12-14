@@ -90,6 +90,13 @@ navigation, checkout or existing URLs. Channel owns the stored configuration and
 the revision used for updates; Pages owns the published artifact and rechecks its
 tenant, channel visibility, language and integrity on every public read.
 
+The separate Web URLs panel uses the same revision. It configures the localized
+Shop, Blog and Forum index paths and whether to display a language prefix. These
+are Web delivery settings, not content assignments. Empty target values inherit
+from that channel; a reserved section default can opt a target back into its
+native path. Changes to the index do not change article, feed, topic or category
+addresses. Mobile targets do not see or apply Web aliases.
+
 An additive Channel migration copies prior module homepage selections to the
 then-default active channel per tenant. It never replaces an existing profile
 or copies a legacy assignment to other channels. Where no channel records

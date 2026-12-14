@@ -99,21 +99,33 @@ export interface HomepageWebRouting extends HomepageScope {
   revision: number;
   canEditRouting: boolean;
   canEditShopUrls: boolean;
+  canEditBlogSegment: boolean;
+  canEditForumSegment: boolean;
   hideLocalePrefix: boolean | null;
   inheritedHideLocalePrefix: boolean;
-  routes: { locale: string; segment: string | null; inheritedSegment: string }[];
+  routes: {
+    locale: string;
+    segment: string | null;
+    inheritedSegment: string;
+    explicitBlogSegment: string | null;
+    effectiveBlogSegment: string;
+    explicitForumSegment: string | null;
+    effectiveForumSegment: string;
+  }[];
 }
 
 interface HomepageWebRoutingWrite extends HomepageScope {
   expectedRevision: number;
   locale: string;
-  segment: string | null;
+  segment?: string | null;
+  blogSegment?: string;
+  forumSegment?: string;
   hideLocalePrefix: boolean | null;
 }
 
 const WEB_ROUTING = `
-  channelId targetId revision canEditRouting canEditShopUrls hideLocalePrefix inheritedHideLocalePrefix
-  routes { locale segment inheritedSegment }
+  channelId targetId revision canEditRouting canEditShopUrls canEditBlogSegment canEditForumSegment hideLocalePrefix inheritedHideLocalePrefix
+  routes { locale segment inheritedSegment explicitBlogSegment effectiveBlogSegment explicitForumSegment effectiveForumSegment }
 `;
 
 export async function getHomepageWebRouting(scope: HomepageScope, opts: GqlOpts) {

@@ -570,8 +570,8 @@ pub(crate) async fn save_homepage_assignment(
     Ok(response.set_pages_homepage_assignment)
 }
 
-const HOMEPAGE_WEB_ROUTING_QUERY: &str = "query PagesHomepageWebRouting($channelId: UUID!, $targetId: UUID) { pagesHomepageWebRouting(channelId: $channelId, targetId: $targetId) { channelId targetId revision canEditRouting canEditShopUrls hideLocalePrefix inheritedHideLocalePrefix routes { locale segment inheritedSegment } } }";
-const HOMEPAGE_WEB_ROUTING_MUTATION: &str = "mutation SetPagesHomepageWebRouting($input: SetPagesHomepageWebRoutingInput!) { setPagesHomepageWebRouting(input: $input) { channelId targetId revision canEditRouting canEditShopUrls hideLocalePrefix inheritedHideLocalePrefix routes { locale segment inheritedSegment } } }";
+const HOMEPAGE_WEB_ROUTING_QUERY: &str = "query PagesHomepageWebRouting($channelId: UUID!, $targetId: UUID) { pagesHomepageWebRouting(channelId: $channelId, targetId: $targetId) { channelId targetId revision canEditRouting canEditShopUrls canEditBlogSegment canEditForumSegment hideLocalePrefix inheritedHideLocalePrefix routes { locale segment inheritedSegment explicitBlogSegment effectiveBlogSegment explicitForumSegment effectiveForumSegment } } }";
+const HOMEPAGE_WEB_ROUTING_MUTATION: &str = "mutation SetPagesHomepageWebRouting($input: SetPagesHomepageWebRoutingInput!) { setPagesHomepageWebRouting(input: $input) { channelId targetId revision canEditRouting canEditShopUrls canEditBlogSegment canEditForumSegment hideLocalePrefix inheritedHideLocalePrefix routes { locale segment inheritedSegment explicitBlogSegment effectiveBlogSegment explicitForumSegment effectiveForumSegment } } }";
 
 pub(crate) async fn fetch_homepage_web_routing(
     token: Option<String>,

@@ -565,3 +565,5 @@ Forum-openHistoricalQuote = Открыть историческую цитату
 Forum-closeHistoricalQuote = Закрыть историческую цитату
 Forum-loadingHistoricalQuote = Загрузка исторической цитаты…
 Forum-historicalQuoteUnavailable = Историческая цитата недоступна
+
+SectionIndex-languages = Доступные языки

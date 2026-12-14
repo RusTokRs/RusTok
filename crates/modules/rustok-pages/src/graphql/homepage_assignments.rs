@@ -1,14 +1,14 @@
 //! Pages operator projection for the Channel-owned homepage assignments.
-use async_graphql::{Context, FieldError, InputObject, Object, Result, SimpleObject};
+use async_graphql::{Context, FieldError, InputObject, MaybeUndefined, Object, Result, SimpleObject, Value};
 use rustok_api::{
-    AuthContext, Permission, PortActor, PortContext, TenantContext,
+    AuthContext, ChannelContext, Permission, PortActor, PortContext, RequestContext, SiteLocaleAdmission, TenantContext,
     graphql::{GraphQLError, require_module_enabled, require_modules_enabled},
     has_any_effective_permission,
 };
 use rustok_channel::{
     ChannelError, ChannelService, ChannelTargetType,
     homepage_assignments::{ChannelHomepages, HomepageEdit, SECTIONS},
-    homepage_web_routing::{HomepageWebEdit, DEFAULT_SHOP_SEGMENT, normalize_shop_segment},
+    homepage_web_routing::{HomepageWebEdit, HomepageWebRouting, DEFAULT_BLOG_SEGMENT, DEFAULT_FORUM_SEGMENT, DEFAULT_SHOP_SEGMENT, normalize_shop_segment},
 };
 use rustok_tenant::{TenantLocalePolicyPort, TenantService};
 use sea_orm::DatabaseConnection;
@@ -73,6 +73,8 @@ pub struct HomepageWebWorkspace {
     revision: i32,
     can_edit_routing: bool,
     can_edit_shop_urls: bool,
+    can_edit_blog_segment: bool,
+    can_edit_forum_segment: bool,
     hide_locale_prefix: Option<bool>,
     inherited_hide_locale_prefix: bool,
     routes: Vec<HomepageWebRoute>,
@@ -83,6 +85,10 @@ struct HomepageWebRoute {
     locale: String,
     segment: Option<String>,
     inherited_segment: String,
+    explicit_blog_segment: Option<String>,
+    effective_blog_segment: String,
+    explicit_forum_segment: Option<String>,
+    effective_forum_segment: String,
 }
 
 #[derive(InputObject)]
@@ -91,8 +97,24 @@ pub struct SetPagesHomepageWebRoutingInput {
     target_id: Option<Uuid>,
     expected_revision: i32,
     locale: String,
-    segment: Option<String>,
+    segment: MaybeUndefined<String>,
+    blog_segment: Option<String>,
+    forum_segment: Option<String>,
     hide_locale_prefix: Option<bool>,
+}
+
+#[derive(SimpleObject)]
+pub struct StorefrontHomepageWebRoutes {
+    default_blog_segment: String,
+    default_forum_segment: String,
+    routes: Vec<StorefrontHomepageWebLocaleRoute>,
+}
+
+#[derive(SimpleObject)]
+struct StorefrontHomepageWebLocaleRoute {
+    locale: String,
+    blog_segment: Option<String>,
+    forum_segment: Option<String>,
 }
 
 #[derive(Default)]
@@ -100,6 +122,50 @@ pub struct HomepageAssignmentsQuery;
 
 #[Object]
 impl HomepageAssignmentsQuery {
+    /// Public index route projection; does not expose assignments or other target settings.
+    async fn storefront_homepage_web_routes(
+        &self, ctx: &Context<'_>,
+    ) -> Result<StorefrontHomepageWebRoutes> {
+        require_module_enabled(ctx, "pages").await?;
+        let tenant = ctx.data::<TenantContext>()?;
+        let request = ctx.data::<RequestContext>()?;
+        if !tenant.is_active || tenant.id.is_nil() || request.tenant_id != tenant.id
+            || ctx.data_opt::<AuthContext>().is_some_and(|auth| auth.tenant_id != tenant.id)
+        {
+            return Err(<FieldError as GraphQLError>::permission_denied("Section routes are unavailable"));
+        }
+        let selected = match (request.channel_id, request.channel_slug.as_deref()) {
+            (None, None) => None,
+            (Some(id), Some(slug)) => Some(
+                ctx.data_opt::<ChannelContext>()
+                    .filter(|channel| channel.id == id && channel.slug == slug
+                        && channel.tenant_id == tenant.id && channel.is_active)
+                    .ok_or_else(|| <FieldError as GraphQLError>::permission_denied("Section route channel is unavailable"))?,
+            ),
+            _ => return Err(<FieldError as GraphQLError>::permission_denied("Section route channel is unavailable")),
+        };
+        let db = ctx.data::<DatabaseConnection>()?;
+        let channels = ChannelService::new(db.clone());
+        let channel_id = selected.map(|channel| channel.id);
+        let pages_available = web_module_enabled(ctx, &channels, tenant.id, channel_id, &["pages"]).await?;
+        let blog_enabled = web_module_enabled(ctx, &channels, tenant.id, channel_id, &["blog"]).await?;
+        let forum_enabled = web_module_enabled(ctx, &channels, tenant.id, channel_id, &["forum"]).await?;
+        let locales: Vec<_> = ctx.data::<SiteLocaleAdmission>()?.enabled_locales().map(str::to_owned).collect();
+        let routes = crate::storefront_section_routes::read_section_routes(
+            db, tenant.id, &locales, if pages_available { selected } else { None },
+            blog_enabled, forum_enabled,
+        ).await.map_err(channel_error)?;
+        Ok(StorefrontHomepageWebRoutes {
+            default_blog_segment: DEFAULT_BLOG_SEGMENT.to_owned(),
+            default_forum_segment: DEFAULT_FORUM_SEGMENT.to_owned(),
+            routes: routes.into_iter().map(|row| StorefrontHomepageWebLocaleRoute {
+                locale: row.locale,
+                blog_segment: blog_enabled.then(|| row.blog_segment.unwrap_or_else(|| DEFAULT_BLOG_SEGMENT.to_owned())),
+                forum_segment: forum_enabled.then(|| row.forum_segment.unwrap_or_else(|| DEFAULT_FORUM_SEGMENT.to_owned())),
+            }).collect(),
+        })
+    }
+
     async fn pages_homepage_channels(&self, ctx: &Context<'_>) -> Result<Vec<HomepageChannel>> {
         let (tenant_id, db) = authorize(ctx).await?;
         let service = ChannelService::new(db.clone());
@@ -161,18 +227,32 @@ impl HomepageAssignmentsMutation {
                 "Web routing changes also require Channel settings authority",
             ));
         }
+        if (input.blog_segment.is_some() && !scope.can_edit_blog_segment)
+            || (input.forum_segment.is_some() && !scope.can_edit_forum_segment)
+        {
+            return Err(<FieldError as GraphQLError>::permission_denied("This section is not available for Web routing"));
+        }
+        let segment = match input.segment {
+            MaybeUndefined::Undefined => None,
+            MaybeUndefined::Null => Some(String::new()),
+            MaybeUndefined::Value(value) => Some(value),
+        };
         let (tenant_id, db) = authorize(ctx).await?;
         scope.profile = ChannelService::new(db.clone()).set_homepage_web_routing(
             tenant_id, input.channel_id, HomepageWebEdit {
                 target_id: input.target_id,
                 expected_revision: input.expected_revision,
                 locale: input.locale,
-                segment: input.segment,
+                segment: if scope.can_edit_shop_urls { segment } else { None },
+                blog_segment: input.blog_segment,
+                forum_segment: input.forum_segment,
                 hide_locale_prefix: input.hide_locale_prefix,
-                edit_shop_segment: scope.can_edit_shop_urls,
                 site_locales: scope.locales.clone(),
             },
-        ).await.map_err(channel_error)?;
+        ).await.map_err(|error| match error {
+            ChannelError::Validation(message) => <FieldError as GraphQLError>::bad_user_input(&message),
+            other => channel_error(other),
+        })?;
         Ok(web_workspace(input.channel_id, input.target_id, scope))
     }
 
@@ -229,6 +309,8 @@ struct WebWorkspaceScope {
     global_hide_locale_prefix: bool,
     can_edit_routing: bool,
     can_edit_shop_urls: bool,
+    can_edit_blog_segment: bool,
+    can_edit_forum_segment: bool,
 }
 
 async fn web_workspace_scope(
@@ -248,13 +330,13 @@ async fn web_workspace_scope(
     let can_edit_routing = has_any_effective_permission(
         &auth.permissions, &[Permission::SETTINGS_MANAGE, Permission::MODULES_MANAGE],
     );
-    let mut shop_enabled = require_modules_enabled(ctx, &["commerce", "product"]).await.is_ok();
-    if shop_enabled {
-        for module in ["commerce", "product"] {
-            shop_enabled &= service.is_module_enabled_for_tenant(tenant_id, channel_id, module)
-                .await.map_err(channel_error)?;
-        }
-    }
+    let pages_enabled = web_module_enabled(ctx, &service, tenant_id, Some(channel_id), &["pages"]).await?;
+    let shop_enabled = pages_enabled
+        && web_module_enabled(ctx, &service, tenant_id, Some(channel_id), &["commerce", "product"]).await?;
+    let blog_enabled = pages_enabled
+        && web_module_enabled(ctx, &service, tenant_id, Some(channel_id), &["blog"]).await?;
+    let forum_enabled = pages_enabled
+        && web_module_enabled(ctx, &service, tenant_id, Some(channel_id), &["forum"]).await?;
     let global_hide_locale_prefix = TenantService::new(db.clone())
         .find_tenant_module(tenant_id, "channel")
         .await
@@ -267,6 +349,8 @@ async fn web_workspace_scope(
         global_hide_locale_prefix,
         can_edit_routing,
         can_edit_shop_urls: can_edit_routing && shop_enabled,
+        can_edit_blog_segment: can_edit_routing && blog_enabled,
+        can_edit_forum_segment: can_edit_routing && forum_enabled,
     })
 }
 
@@ -275,13 +359,28 @@ fn web_workspace(
 ) -> HomepageWebWorkspace {
     let explicit = scope.profile.explicit_web_routing(target_id);
     let inherited = target_id.map(|_| &scope.profile.web);
+    let effective: HomepageWebRouting = scope.profile.effective_web_routing(target_id);
     let routes = scope.locales.iter().map(|locale| {
         let segment = explicit.and_then(|routing| routing.shop_segments.get(locale)).cloned();
         let inherited_segment = inherited
             .and_then(|routing| routing.shop_segments.get(locale))
             .and_then(|segment| normalize_shop_segment(segment, &scope.locales))
             .unwrap_or_else(|| DEFAULT_SHOP_SEGMENT.to_owned());
-        HomepageWebRoute { locale: locale.clone(), segment, inherited_segment }
+        HomepageWebRoute {
+            locale: locale.clone(), segment, inherited_segment,
+            explicit_blog_segment: scope.can_edit_blog_segment
+                .then(|| explicit.and_then(|routing| routing.blog_segments.get(locale)).cloned())
+                .flatten(),
+            effective_blog_segment: if scope.can_edit_blog_segment {
+                effective.blog_segment(locale, &scope.locales)
+            } else { DEFAULT_BLOG_SEGMENT.to_owned() },
+            explicit_forum_segment: scope.can_edit_forum_segment
+                .then(|| explicit.and_then(|routing| routing.forum_segments.get(locale)).cloned())
+                .flatten(),
+            effective_forum_segment: if scope.can_edit_forum_segment {
+                effective.forum_segment(locale, &scope.locales)
+            } else { DEFAULT_FORUM_SEGMENT.to_owned() },
+        }
     }).collect();
     HomepageWebWorkspace {
         channel_id,
@@ -289,11 +388,35 @@ fn web_workspace(
         revision: scope.profile.revision,
         can_edit_routing: scope.can_edit_routing,
         can_edit_shop_urls: scope.can_edit_shop_urls,
+        can_edit_blog_segment: scope.can_edit_blog_segment,
+        can_edit_forum_segment: scope.can_edit_forum_segment,
         hide_locale_prefix: explicit.and_then(|routing| routing.hide_locale_prefix),
         inherited_hide_locale_prefix: inherited.and_then(|routing| routing.hide_locale_prefix)
             .unwrap_or(scope.global_hide_locale_prefix),
         routes,
     }
+}
+
+async fn web_module_enabled(
+    ctx: &Context<'_>, service: &ChannelService, tenant_id: Uuid, channel_id: Option<Uuid>,
+    modules: &[&str],
+) -> Result<bool> {
+    match require_modules_enabled(ctx, modules).await {
+        Ok(()) => {}
+        Err(error) if matches!(
+            error.extensions.as_ref().and_then(|extensions| extensions.get("code")),
+            Some(Value::String(code)) if code == "MODULE_NOT_ENABLED"
+        ) => return Ok(false),
+        Err(error) => return Err(error),
+    }
+    if let Some(channel_id) = channel_id {
+        for module in modules {
+            if !service.is_module_enabled_for_tenant(tenant_id, channel_id, module).await.map_err(channel_error)? {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
 }
 
 async fn authorize<'a>(ctx: &'a Context<'_>) -> Result<(Uuid, &'a DatabaseConnection)> {

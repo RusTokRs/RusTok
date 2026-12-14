@@ -49,6 +49,21 @@ All implementations must maintain a unified backend, routing, locale, and module
   host matches only an exact admitted locale and owner-issued segment, or the
   built-in `shop` entry as a temporary redirect to the current mapping. This
   does not install a wildcard page or change catalog, checkout or site-home URLs.
+- The same Web profile carries optional per-language index addresses for Blog
+  and Forum. Pages → Homepages → Web URLs shows a section only when its module
+  is admitted for the channel. An empty override inherits from the channel;
+  explicitly entering `blog` or `forum` restores that section's native index on
+  the target. The owner rejects overlapping shop, blog, and forum addresses
+  for the same language and Web target, including conflicting inherited values.
+  Pages projects the exact admitted aliases through `storefrontHomepageWebRoutes`
+  for Next.js and the native Pages storefront adapter for Leptos. Hosts only
+  mount the module-owned index behind an exact matching alias; index changes
+  do not move posts, feeds, topics, or categories. No alias is registered for a
+  mobile delivery target or a disabled section. Next.js server-side GraphQL
+  calls use the configured API origin. To distinguish multiple storefront
+  domains, that upstream request must already resolve to the matching Web
+  target on the backend; a shared API origin with no matching host binding
+  does not distinguish storefront domains by itself.
 
 - The storefront uses a backend preflight for canonical route resolution before rendering a page.
 - Effective locale is selected by the runtime/host layer once and then passed through to the UI surface. A malformed explicit locale path selector is a missing route, not a request to render Home or a module in the fallback locale; valid locale preferences remain subject to tenant site-locale admission.

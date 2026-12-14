@@ -8,6 +8,7 @@
  * You may not remove or alter this copyright notice or license header.
  */
 
+import { getSectionIndexHref } from "@/features/section-home/routes";
 import type { Metadata } from "next";
 import { notFound, permanentRedirect } from "next/navigation";
 import { storefrontGraphql } from "@/shared/lib/graphql";
@@ -164,6 +165,7 @@ export default async function BlogPostPage({
     <BlogPostDetailView
       post={post}
       locale={locale}
+      indexHref={await getSectionIndexHref("blog", locale)}
       slug={slug}
       tenantSlug={tenantSlug}
       tenantId={tenantId}

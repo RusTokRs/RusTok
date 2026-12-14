@@ -1010,6 +1010,8 @@ export type AppMessageKey =
   | 'richText.strike'
   | 'richText-undo'
   | 'richText.undo'
+  | 'SectionIndex-languages'
+  | 'SectionIndex.languages'
   | 'Storefront-alertDescription'
   | 'Storefront.alertDescription'
   | 'Storefront-alertTitle'
@@ -2060,6 +2062,8 @@ export interface AppMessageArgs {
   'richText.strike'?: Record<string, never>;
   'richText-undo'?: Record<string, never>;
   'richText.undo'?: Record<string, never>;
+  'SectionIndex-languages'?: Record<string, never>;
+  'SectionIndex.languages'?: Record<string, never>;
   'Storefront-alertDescription'?: Record<string, never>;
   'Storefront.alertDescription'?: Record<string, never>;
   'Storefront-alertTitle'?: Record<string, never>;
@@ -3111,6 +3115,8 @@ export interface AppMessages {
   'richText.strike': Record<string, never>;
   'richText-undo': Record<string, never>;
   'richText.undo': Record<string, never>;
+  'SectionIndex-languages': Record<string, never>;
+  'SectionIndex.languages': Record<string, never>;
   'Storefront-alertDescription': Record<string, never>;
   'Storefront.alertDescription': Record<string, never>;
   'Storefront-alertTitle': Record<string, never>;

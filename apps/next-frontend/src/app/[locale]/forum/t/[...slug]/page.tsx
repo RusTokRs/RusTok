@@ -1,3 +1,4 @@
+import { getSectionIndexHref } from "@/features/section-home/routes";
 import type { Metadata } from 'next';
 import { notFound, redirect } from 'next/navigation';
 import { cookies } from 'next/headers';
@@ -169,6 +170,7 @@ export default async function ForumTopicPage({ params, searchParams }: TopicPage
           tenantId={tenantId}
           tenantSlug={tenantSlug}
           locale={locale}
+          indexHref={await getSectionIndexHref("forum", locale)}
           topicId={topic.id}
           initialTopic={topic}
           initialReplies={repliesData.items}

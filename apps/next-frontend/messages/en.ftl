@@ -562,3 +562,5 @@ Forum-openHistoricalQuote = Open historical quote
 Forum-closeHistoricalQuote = Close historical quote
 Forum-loadingHistoricalQuote = Loading historical quote…
 Forum-historicalQuoteUnavailable = Historical quote unavailable
+
+SectionIndex-languages = Available languages

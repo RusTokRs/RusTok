@@ -562,3 +562,5 @@ Forum-openHistoricalQuote = Ouvrir la citation historique
 Forum-closeHistoricalQuote = Fermer la citation historique
 Forum-loadingHistoricalQuote = Chargement de la citation historique…
 Forum-historicalQuoteUnavailable = Citation historique indisponible
+
+SectionIndex-languages = Langues disponibles

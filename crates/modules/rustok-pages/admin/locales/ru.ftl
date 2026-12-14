@@ -394,3 +394,8 @@ pages-web-routing-shop-locked = Изменение адреса магазина
 pages-web-routing-save = Сохранить веб-адреса
 pages-web-routing-saved = Веб-адреса сохранены.
 pages-web-routing-save-error = Сохранение не подтверждено. Обновите веб-адреса перед повторной попыткой.
+
+pages-web-routing-blog = Сегмент адреса главной блога
+pages-web-routing-forum = Сегмент адреса главной форума
+pages-web-routing-index-default = Стандартный адрес раздела
+pages-web-routing-index-help = Введите один сегмент адреса главной. Пустое значение означает наследование; адреса публикаций, тем и ленты не меняются.

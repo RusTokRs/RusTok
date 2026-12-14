@@ -398,3 +398,8 @@ pages-web-routing-shop-locked = Shop URL editing is not available for this scope
 pages-web-routing-save = Save Web URLs
 pages-web-routing-saved = Web URLs saved.
 pages-web-routing-save-error = The save was not confirmed. Reload the Web URLs before trying again.
+
+pages-web-routing-blog = Blog index URL segment
+pages-web-routing-forum = Forum index URL segment
+pages-web-routing-index-default = Standard index URL
+pages-web-routing-index-help = Enter one segment for the index address. Leave blank to inherit; post, topic and feed links do not change.

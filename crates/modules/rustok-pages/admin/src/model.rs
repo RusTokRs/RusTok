@@ -500,6 +500,8 @@ pub(crate) struct HomepageWebRouting {
     pub revision: i32,
     pub can_edit_routing: bool,
     pub can_edit_shop_urls: bool,
+    pub can_edit_blog_segment: bool,
+    pub can_edit_forum_segment: bool,
     pub hide_locale_prefix: Option<bool>,
     pub inherited_hide_locale_prefix: bool,
     pub routes: Vec<HomepageWebRoute>,
@@ -511,6 +513,10 @@ pub(crate) struct HomepageWebRoute {
     pub locale: String,
     pub segment: Option<String>,
     pub inherited_segment: String,
+    pub explicit_blog_segment: Option<String>,
+    pub effective_blog_segment: String,
+    pub explicit_forum_segment: Option<String>,
+    pub effective_forum_segment: String,
 }
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -520,6 +526,11 @@ pub(crate) struct HomepageWebRoutingInput {
     pub target_id: Option<uuid::Uuid>,
     pub expected_revision: i32,
     pub locale: String,
-    pub segment: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub segment: Option<Option<String>>,
     pub hide_locale_prefix: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blog_segment: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub forum_segment: Option<String>,
 }

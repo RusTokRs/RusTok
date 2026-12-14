@@ -82,12 +82,12 @@ pub fn Header(
     #[cfg(not(feature = "ssr"))]
     let language_links = build_language_links([]);
     #[cfg(feature = "ssr")]
-    let shop_links = use_context::<crate::ShopDocumentLinks>();
+    let section_links = use_context::<crate::SectionDocumentLinks>();
     let language_links = language_links
         .into_iter()
         .map(|link| {
             #[cfg(feature = "ssr")]
-            let href = shop_links.as_ref().and_then(|routes| routes.language_path(&link.locale))
+            let href = section_links.as_ref().and_then(|routes| routes.language_path(&link.locale))
                 .map(str::to_owned).unwrap_or(link.href);
             #[cfg(feature = "ssr")]
             let href = if crate::locale_urls::current().is_some() {

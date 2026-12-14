@@ -162,8 +162,10 @@ pub(crate) async fn apply(
     let explicit = (!matches!(first, "modules" | "messages" | "forum" | "shop" | "assets"))
         .then(|| admitted_locale(&policy, first))
         .flatten();
+    let configured_section_index = rest.strip_prefix("modules/")
+        .is_some_and(|module| crate::section_routes::is_index(module, &query));
     if let (true, Some(locale), Some(bare_path)) =
-        (redirect_shopper, explicit.as_deref(), bare_document_target(rest))
+        (redirect_shopper && !configured_section_index, explicit.as_deref(), bare_document_target(rest))
     {
         return shopper_redirect(&bare_path, locale, query);
     }

@@ -15,7 +15,7 @@ pub use host_route_adapter::{
 
 #[cfg(feature = "ssr")]
 pub use native_server_adapter::{
-    read_published_storefront_category_layout, read_published_storefront_home,
+    read_admitted_section_routes, read_published_storefront_category_layout, read_published_storefront_home,
     read_published_storefront_section_home,
 };
 
