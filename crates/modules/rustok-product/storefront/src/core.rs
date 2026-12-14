@@ -1079,6 +1079,53 @@ pub(crate) fn applied_catalog_search(
     })
 }
 
+pub(crate) struct ActiveCatalogAttributeFilter {
+    pub code_label: String,
+    pub value_label: String,
+    pub remove_href: String,
+}
+
+/// An active filter is one shared semantic selection: case-insensitive code
+/// and exact trimmed value. Missing, stale, or ambiguous metadata must not
+/// prevent removing an otherwise valid selection.
+pub(crate) fn active_catalog_attribute_filters(
+    catalog_base: &str,
+    controls: &CatalogListInput,
+    facets: &[ProductCatalogFacet],
+    options: &[crate::model::ProductCatalogSearchOption],
+) -> Vec<ActiveCatalogAttributeFilter> {
+    use rustok_grid::facet_panel::split_selection;
+    let mut seen = std::collections::HashSet::new();
+    let mut normalized = controls.clone();
+    normalized.category_id = controls.category_id.as_deref().and_then(catalog_category_option_id)
+        .map(|id| id.to_string());
+    controls.attribute_filters.iter().filter_map(|entry| {
+        let (code, value) = split_selection(entry)?;
+        if !seen.insert((code.to_ascii_lowercase(), value)) {
+            return None;
+        }
+        let mut matching_facets = facets.iter().filter(|facet| facet.code.trim().eq_ignore_ascii_case(code));
+        let facet = matching_facets.next().filter(|_| matching_facets.next().is_none());
+        let code_label = facet.map(|facet| facet.label.trim()).filter(|label| !label.is_empty())
+            .or_else(|| {
+                let mut matching_options = options.iter().filter(|option| option.value.trim().eq_ignore_ascii_case(code));
+                let option = matching_options.next()?;
+                let label = option.label.trim();
+                (matching_options.next().is_none() && !label.is_empty()).then_some(label)
+            }).unwrap_or(code);
+        let value_label = facet.and_then(|facet| {
+            let mut matches = facet.values.iter().filter(|bucket| bucket.value.trim() == value);
+            let label = matches.next()?.label.trim();
+            (matches.next().is_none() && !label.is_empty()).then_some(label)
+        }).unwrap_or(value);
+        Some(ActiveCatalogAttributeFilter {
+            code_label: code_label.to_owned(),
+            value_label: value_label.to_owned(),
+            remove_href: build_catalog_facet_toggle_query(catalog_base, &normalized, code, value),
+        })
+    }).collect()
+}
+
 pub(crate) struct CatalogPaginationLabels {
     pub first_page: String,
     pub empty_page: String,
@@ -1778,6 +1825,43 @@ mod tests {
         assert!(applied_catalog_search("/modules/products", &blank).is_none());
         let no_query = CatalogListInput { search: None, ..controls };
         assert!(applied_catalog_search("/modules/products", &no_query).is_none());
+    }
+
+    #[test]
+    fn active_catalog_filters_remove_one_semantic_pair_and_keep_discovery_context() {
+        let controls = CatalogListInput {
+            search: Some("boots".into()),
+            category_id: Some("AAAAAAAA-1111-4444-ABCD-111111111111".into()),
+            sort_by: Some("created_at".into()),
+            sort_direction: Some("asc".into()),
+            attribute_filters: [" Color = red ", "color=red", "color=Red", "size=m", "stale=x"]
+                .into_iter().map(str::to_owned).collect(),
+            currency_code: Some("EUR".into()),
+        };
+        let red = crate::model::ProductCatalogFacetValue {
+            value: "red".into(),
+            label: "Красный".into(),
+            count: 0,
+        };
+        let facet = ProductCatalogFacet {
+            code: "color".into(), label: "Цвет".into(), value_type: "select".into(),
+            is_localized: true, is_enumerable: true, is_truncated: false, total_products: 0,
+            values: vec![red.clone()],
+        };
+        let options = [crate::model::ProductCatalogSearchOption { value: "size".into(), label: "Размер".into() }];
+        let base = "/ru/modules/products";
+        let chips = active_catalog_attribute_filters(base, &controls, std::slice::from_ref(&facet), &options);
+        assert_eq!(chips.len(), 4);
+        assert_eq!((&*chips[0].code_label, &*chips[0].value_label), ("Цвет", "Красный"));
+        assert_eq!(chips[0].remove_href, format!(
+            "{base}?search=boots&category_id=aaaaaaaa-1111-4444-abcd-111111111111&sort_by=created_at&sort_direction=asc&attribute_filters=color%3DRed%3Bsize%3Dm%3Bstale%3Dx&currency=EUR"
+        ));
+        assert_eq!((&*chips[1].code_label, &*chips[1].value_label), ("Цвет", "Red"));
+        assert_eq!((&*chips[2].code_label, &*chips[2].value_label), ("Размер", "m"));
+        assert_eq!((&*chips[3].code_label, &*chips[3].value_label), ("stale", "x"));
+        let ambiguous_values = ProductCatalogFacet { values: vec![red.clone(), red], ..facet.clone() };
+        assert_eq!(active_catalog_attribute_filters(base, &controls, &[ambiguous_values], &options)[0].value_label, "red");
+        assert_eq!(active_catalog_attribute_filters(base, &controls, &[facet.clone(), facet], &options)[0].code_label, "Color");
     }
 
     #[test]

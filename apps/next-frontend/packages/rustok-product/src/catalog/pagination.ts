@@ -116,7 +116,7 @@ interface CatalogRecoveryContext {
   sortDirection: string;
 }
 
-function catalogRecoveryParams(context: CatalogRecoveryContext) {
+function catalogRecoveryParams(context: CatalogRecoveryContext, search?: string) {
   let categoryId: string | undefined;
   try {
     if (context.categoryId) categoryId = parsePricingUuid(context.categoryId);
@@ -124,6 +124,7 @@ function catalogRecoveryParams(context: CatalogRecoveryContext) {
     // A malformed selection cannot provide the scope for a new catalog URL.
   }
   return storefrontCatalogContext({
+    search,
     category_id: categoryId,
     currency: context.currencyCode,
     sort_by: context.sortBy,
@@ -138,7 +139,12 @@ export function recoverEmptyCatalogHref(path: string, context: CatalogRecoveryCo
 
 /** Clear only search and pagination; the caller supplies the applied filter serialization. */
 export function clearCatalogSearchHref(path: string, context: CatalogRecoveryContext, attributeFilters: string): string {
-  const params = catalogRecoveryParams(context);
+  return catalogAppliedAttributesHref(path, context, attributeFilters);
+}
+
+/** Start on the first page with clean scoped discovery controls. */
+export function catalogAppliedAttributesHref(path: string, context: CatalogRecoveryContext, attributeFilters: string, search?: string): string {
+  const params = catalogRecoveryParams(context, search);
   if (attributeFilters) params.set("attribute_filters", attributeFilters);
   return catalogHref(path, params);
 }

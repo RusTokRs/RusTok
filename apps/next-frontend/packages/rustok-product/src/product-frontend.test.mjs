@@ -23,7 +23,7 @@ import {
   storefrontProductSubject,
 } from "./api/products.ts";
 import {
-  catalogPageHref, catalogPageTargets, clearCatalogSearchHref, newestPublishedCatalogHref, newestPublishedCatalogSort,
+  catalogAppliedAttributesHref, catalogPageHref, catalogPageTargets, clearCatalogSearchHref, newestPublishedCatalogHref, newestPublishedCatalogSort,
   normalizeCatalogSort, parseCatalogPage, recoverEmptyCatalogHref, storefrontCatalogReturnHref,
 } from "./catalog/pagination.ts";
 import {
@@ -32,7 +32,34 @@ import {
   formatSpecificationValue,
 } from "./catalog/specifications.ts";
 
+import { appliedCatalogAttributeChips, serializeAttributeFilters, toggleAttributeFilter } from "./catalog/facets.ts";
 import { productShareUrl } from "./catalog/share.ts";
+
+test("applied attribute chips use unique labels and remove only one semantic pair", () => {
+  const filters = [" Color = red ", "color=red", "color=Red", "size=m", "stale=x"];
+  const options = [{ value: "size", label: "Размер" }];
+  const facets = [{ code: "color", label: "Цвет", values: [{ value: "red", label: "Красный" }] }];
+  const chips = appliedCatalogAttributeChips(filters, facets, options);
+  assert.deepEqual(chips.map(({ attributeLabel, valueLabel }) => [attributeLabel, valueLabel]), [
+    ["Цвет", "Красный"], ["Цвет", "Red"], ["Размер", "m"], ["stale", "x"],
+  ]);
+  const remaining = serializeAttributeFilters(toggleAttributeFilter(filters, chips[0].code, chips[0].value));
+  const url = new URL(catalogAppliedAttributesHref("/ru/products", {
+    categoryId: "aaaaaaaa-1111-4444-abcd-111111111111",
+    currencyCode: "eur",
+    sortBy: "created_at",
+    sortDirection: "asc",
+  }, remaining, "boots"), "https://shop.example");
+  assert.deepEqual(Object.fromEntries(url.searchParams), {
+    search: "boots",
+    category_id: "aaaaaaaa-1111-4444-abcd-111111111111",
+    currency: "EUR",
+    sort_by: "created_at",
+    sort_direction: "asc",
+    attribute_filters: "color=Red;size=m;stale=x",
+  });
+  assert.equal(appliedCatalogAttributeChips(filters, [{ code: "color" }], options)[0].valueLabel, "red");
+});
 
 test("clear search retains applied catalog filters without imposing the buyer URL budget", () => {
   const category = "aaaaaaaa-1111-4444-abcd-111111111111";

@@ -142,6 +142,7 @@ export default async function ProductsCatalogPage({
               locale={locale}
               pagination={{ path: `/${encodeURIComponent(locale)}/products`, query }}
               categoryOptions={options?.categoryOptions}
+              attributeOptions={options?.attributeOptions}
               currentSearch={search}
               currentCategory={categoryId}
               currentSortBy={sortBy}

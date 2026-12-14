@@ -228,6 +228,8 @@ export type AppMessageKey =
   | 'Cart.unitPrice'
   | 'Catalog-allCategories'
   | 'Catalog.allCategories'
+  | 'Catalog-appliedFilters'
+  | 'Catalog.appliedFilters'
   | 'Catalog-appliedSearchLabel'
   | 'Catalog.appliedSearchLabel'
   | 'Catalog-bundleBadge'
@@ -264,6 +266,8 @@ export type AppMessageKey =
   | 'Catalog.recentlyPublished'
   | 'Catalog-recoverEmptyResults'
   | 'Catalog.recoverEmptyResults'
+  | 'Catalog-removeAppliedFilter'
+  | 'Catalog.removeAppliedFilter'
   | 'Catalog-resetFilters'
   | 'Catalog.resetFilters'
   | 'Catalog-saleBadge'
@@ -1302,6 +1306,8 @@ export interface AppMessageArgs {
   'Cart.unitPrice'?: Record<string, never>;
   'Catalog-allCategories'?: Record<string, never>;
   'Catalog.allCategories'?: Record<string, never>;
+  'Catalog-appliedFilters'?: Record<string, never>;
+  'Catalog.appliedFilters'?: Record<string, never>;
   'Catalog-appliedSearchLabel'?: Record<string, never>;
   'Catalog.appliedSearchLabel'?: Record<string, never>;
   'Catalog-bundleBadge'?: Record<string, never>;
@@ -1338,6 +1344,8 @@ export interface AppMessageArgs {
   'Catalog.recentlyPublished'?: Record<string, never>;
   'Catalog-recoverEmptyResults'?: Record<string, never>;
   'Catalog.recoverEmptyResults'?: Record<string, never>;
+  'Catalog-removeAppliedFilter': { 'attribute': string | number | Date; 'value': string | number | Date };
+  'Catalog.removeAppliedFilter': { 'attribute': string | number | Date; 'value': string | number | Date };
   'Catalog-resetFilters'?: Record<string, never>;
   'Catalog.resetFilters'?: Record<string, never>;
   'Catalog-saleBadge'?: Record<string, never>;
@@ -2377,6 +2385,8 @@ export interface AppMessages {
   'Cart.unitPrice': Record<string, never>;
   'Catalog-allCategories': Record<string, never>;
   'Catalog.allCategories': Record<string, never>;
+  'Catalog-appliedFilters': Record<string, never>;
+  'Catalog.appliedFilters': Record<string, never>;
   'Catalog-appliedSearchLabel': Record<string, never>;
   'Catalog.appliedSearchLabel': Record<string, never>;
   'Catalog-bundleBadge': Record<string, never>;
@@ -2413,6 +2423,8 @@ export interface AppMessages {
   'Catalog.recentlyPublished': Record<string, never>;
   'Catalog-recoverEmptyResults': Record<string, never>;
   'Catalog.recoverEmptyResults': Record<string, never>;
+  'Catalog-removeAppliedFilter': { 'attribute': string | number | Date; 'value': string | number | Date };
+  'Catalog.removeAppliedFilter': { 'attribute': string | number | Date; 'value': string | number | Date };
   'Catalog-resetFilters': Record<string, never>;
   'Catalog.resetFilters': Record<string, never>;
   'Catalog-saleBadge': Record<string, never>;

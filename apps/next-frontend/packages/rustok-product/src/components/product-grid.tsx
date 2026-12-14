@@ -9,7 +9,7 @@
  */
 
 import Link from "@/shared/locale/shopper-navigation";
-import { ChevronLeft, ChevronRight, PackageOpen } from "lucide-react";
+import { ChevronLeft, ChevronRight, PackageOpen, X } from "lucide-react";
 import { Button } from "@/shared/ui/base/button";
 import { forLocale } from "@rustok/next-fluent/server";
 import type {
@@ -22,10 +22,11 @@ import {
   catalogPageTargets,
   catalogSortOptions,
   clearCatalogSearchHref,
+  catalogAppliedAttributesHref,
   recoverEmptyCatalogHref,
   type CatalogQuery,
 } from "../catalog/pagination";
-import { serializeAttributeFilters } from "../catalog/facets";
+import { appliedCatalogAttributeChips, serializeAttributeFilters, toggleAttributeFilter } from "../catalog/facets";
 import { ProductCard } from "./product-card";
 import { ProductFilters } from "./product-filters";
 
@@ -37,6 +38,7 @@ interface ProductGridProps {
   hasNext: boolean;
   locale: string;
   categoryOptions?: ProductCatalogSearchOption[];
+  attributeOptions?: ProductCatalogSearchOption[];
   currentSearch?: string;
   currentCategory?: string;
   currentSortBy?: string;
@@ -57,6 +59,7 @@ export async function ProductGrid({
   hasNext,
   locale,
   categoryOptions = [],
+  attributeOptions = [],
   currentSearch = "",
   currentCategory = "",
   currentSortBy = "published_at",
@@ -86,6 +89,9 @@ export async function ProductGrid({
   const clearSearchHref = pagination && showFilters && appliedSearch
     ? clearCatalogSearchHref(pagination.path, recoveryContext, serializeAttributeFilters(currentAttributeFilters))
     : null;
+  const appliedChips = pagination && showFilters
+    ? appliedCatalogAttributeChips(currentAttributeFilters, facets, attributeOptions)
+    : [];
   const recoveryHref = pagination && showFilters && total === 0 && products.length === 0 &&
     (appliedSearch || currentAttributeFilters.length > 0)
     ? recoverEmptyCatalogHref(pagination.path, recoveryContext)
@@ -125,6 +131,31 @@ export async function ProductGrid({
               <Link href={clearSearchHref} prefetch={false}>{t("clearSearch")}</Link>
             </Button>
           </div>
+        )}
+        {pagination && appliedChips.length > 0 && (
+          <section aria-labelledby="catalog-applied-filters" className="space-y-2 rounded-lg border border-border bg-card px-4 py-3">
+            <h2 id="catalog-applied-filters" className="text-sm font-medium">{t("appliedFilters")}</h2>
+            <ul className="flex min-w-0 list-none flex-wrap gap-2">
+              {appliedChips.map(({ code, value, attributeLabel, valueLabel }) => (
+                <li key={JSON.stringify([code, value])} className="min-w-0 max-w-full">
+                  <Button asChild variant="outline" size="sm" className="h-auto min-h-8 max-w-full whitespace-normal text-start">
+                    <Link
+                      aria-label={t("removeAppliedFilter", { attribute: attributeLabel, value: valueLabel })}
+                      href={catalogAppliedAttributesHref(
+                        pagination.path, recoveryContext,
+                        serializeAttributeFilters(toggleAttributeFilter(currentAttributeFilters, code, value)),
+                        appliedSearch,
+                      )}
+                      prefetch={false}
+                    >
+                      <span className="min-w-0 [overflow-wrap:anywhere]"><bdi>{attributeLabel}</bdi>{": "}<bdi>{valueLabel}</bdi></span>
+                      <X aria-hidden="true" className="size-3.5 shrink-0" />
+                    </Link>
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          </section>
         )}
         {pagination && (
           <div className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-border bg-card px-4 py-3">

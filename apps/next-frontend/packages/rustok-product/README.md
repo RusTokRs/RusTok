@@ -88,7 +88,9 @@ Next.js storefront client package for the `rustok-product` module (`crates/modul
   as an embedded preview does not produce links to another route's pagination.
   The regular catalog shows the applied search above results, with a quick
   action to clear just that search and start from page one. The category,
-  attribute filters, display currency, and sorting are kept.
+  attribute filters, display currency, and sorting are kept. Active attribute
+  selections are likewise shown above results and can be removed individually
+  without clearing the search or other selections.
   When catalog search or attribute filters return zero matches, the empty-state
   link clears them and restarts at page one, keeping the section, currency and
   sorting. A later page that went empty still links to the first page of the

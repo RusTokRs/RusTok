@@ -356,7 +356,8 @@ pub fn ProductView() -> impl IntoView {
                             Suspend::new(async move {
                                 match resource.await {
                                     Ok(data) => view! {
-                                        <CatalogRail catalog=data.products controls=results_controls.get_value() />
+                                        <CatalogRail catalog=data.products controls=results_controls.get_value()
+                                            catalog_options=catalog_options_resource catalog_facets=catalog_facets_resource />
                                     }.into_any(),
                                     Err(err) => view! { <ProductTransportErrorMessage context=load_error error=err /> }.into_any(),
                                 }
@@ -1066,7 +1067,12 @@ fn CatalogSortMenu(route_context: UiRouteContext, catalog_base: String) -> impl 
 }
 
 #[component]
-fn CatalogRail(catalog: ProductList, controls: crate::catalog_controls::CatalogListInput) -> impl IntoView {
+fn CatalogRail(
+    catalog: ProductList,
+    controls: crate::catalog_controls::CatalogListInput,
+    catalog_options: Resource<transport::TransportResult<crate::model::ProductCatalogSearchOptions>>,
+    catalog_facets: Resource<Option<transport::TransportResult<Vec<crate::model::ProductCatalogFacet>>>>,
+) -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let locale = route_context.locale.clone();
     let route_segment = resolve_route_segment(route_context.route_segment.as_deref());
@@ -1107,6 +1113,36 @@ fn CatalogRail(catalog: ProductList, controls: crate::catalog_controls::CatalogL
         }
     });
 
+    let active_filters = if controls.attribute_filters.is_empty() {
+        None
+    } else {
+        let input = StoredValue::new((module_route_base.clone(), controls, locale.clone()));
+        let fallback = move || input.with_value(|(base, controls, locale)| {
+            active_attribute_filter_links(
+                crate::core::active_catalog_attribute_filters(base, controls, &[], &[]),
+                locale.as_deref(),
+            )
+        });
+        Some(view! {
+            <Suspense fallback=fallback>
+                {move || {
+                    let options = catalog_options.get().and_then(Result::ok);
+                    let facets = catalog_facets.get().flatten().and_then(Result::ok);
+                    input.with_value(|(base, controls, locale)| {
+                        active_attribute_filter_links(
+                            crate::core::active_catalog_attribute_filters(
+                                base, controls,
+                                facets.as_deref().unwrap_or_default(),
+                                options.as_ref().map(|options| options.attribute_options.as_slice()).unwrap_or_default(),
+                            ),
+                            locale.as_deref(),
+                        )
+                    })
+                }}
+            </Suspense>
+        })
+    };
+
     let results_title = view_model.title;
     let total_label = view_model.total_label;
     let toolbar = view! {
@@ -1129,6 +1165,7 @@ fn CatalogRail(catalog: ProductList, controls: crate::catalog_controls::CatalogL
         return view! {
             <div class="space-y-4">
                 {applied_search}
+                {active_filters}
                 {toolbar}
                 <article class="space-y-2 rounded-3xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
                     <p>{empty_message}</p>
@@ -1160,6 +1197,7 @@ fn CatalogRail(catalog: ProductList, controls: crate::catalog_controls::CatalogL
     view! {
         <div class="space-y-4">
             {applied_search}
+            {active_filters}
             {toolbar}
             <CatalogCardGrid items=view_model.items locale price_missing_label
                 catalog_query=catalog_query.to_vec() />
@@ -1174,6 +1212,45 @@ fn CatalogRail(catalog: ProductList, controls: crate::catalog_controls::CatalogL
     }.into_any()
 }
 
+
+fn active_attribute_filter_links(
+    filters: Vec<crate::core::ActiveCatalogAttributeFilter>,
+    locale: Option<&str>,
+) -> AnyView {
+    if filters.is_empty() {
+        return ().into_any();
+    }
+    let locale = locale.map(str::to_owned);
+    let heading = t(locale.as_deref(), "product-list-active-filters", "Active filters");
+    view! {
+        <nav aria-label=heading.clone() class="min-w-0 space-y-2">
+            <p class="text-sm font-medium text-foreground">{heading}</p>
+            <ul class="flex flex-wrap gap-2">
+                {filters.into_iter().map(|filter| {
+                    let label = format!("{}: {}", filter.code_label, filter.value_label);
+                    let remove = crate::i18n::format(
+                        locale.as_deref(), "product-list-remove-filter",
+                        Some(&rustok_ui_i18n::fluent_args!("filter" => label.clone())),
+                        &format!("Remove filter: {label}"),
+                    );
+                    view! {
+                        <li class="min-w-0 max-w-full">
+                            <a href=filter.remove_href aria-label=remove
+                                class=button_classes(ButtonVariant::Outline, Size::Sm,
+                                    Some("h-auto max-w-full whitespace-normal text-start [overflow-wrap:anywhere]"))>
+                                <span class="min-w-0">
+                                    <bdi dir="auto">{filter.code_label}</bdi>": "
+                                    <bdi dir="auto">{filter.value_label}</bdi>
+                                </span>
+                                <Icon name=IconName::X size=14 class="shrink-0" />
+                            </a>
+                        </li>
+                    }
+                }).collect_view()}
+            </ul>
+        </nav>
+    }.into_any()
+}
 
 #[component]
 fn CatalogCardGrid(

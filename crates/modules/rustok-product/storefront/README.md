@@ -107,7 +107,9 @@ wires Cart SSR and the optional buyer assets explicitly.
   to both native and GraphQL list reads (12 rows per page), while facet counts ignore pagination.
   Page links preserve the query. Above the regular catalog results, the applied
   search has a separate clear action that resets the page but keeps the category,
-  attribute filters, display currency and sorting.
+  attribute filters, display currency and sorting. Each active attribute
+  selection also has a separate action above the results; removing one keeps
+  the search and the other selections.
   An empty later page with matching products
   links back to page one without changing filters. When the owner reports zero
   matches for a search or attribute filter, the recovery link clears those

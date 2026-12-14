@@ -203,6 +203,46 @@ export function catalogFacetToSource(
   };
 }
 
+function displayFacetText(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function normalizedAttributeCode(code: unknown) {
+  return displayFacetText(code).replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+}
+
+type ProductAttributeOptionLabel = { value: string; label: string };
+
+export function appliedCatalogAttributeChips(
+  filters: readonly string[],
+  facets: readonly ProductCatalogFacet[],
+  attributeOptions: readonly ProductAttributeOptionLabel[],
+) {
+  const chips: { code: string; value: string; attributeLabel: string; valueLabel: string }[] = [];
+  const seen = new Set<string>();
+  for (const entry of filters) {
+    const pair = parseAttributeFilter(entry);
+    if (!pair) continue;
+    const code = normalizedAttributeCode(pair.code);
+    const key = JSON.stringify([code, pair.value]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const matches = facets.filter((facet) => normalizedAttributeCode(facet?.code) === code);
+    const facet = matches.length === 1 ? matches[0] : null;
+    const options = attributeOptions.filter((option) => normalizedAttributeCode(option?.value) === code);
+    const buckets = Array.isArray(facet?.values)
+      ? facet.values.filter((bucket) => displayFacetText(bucket?.value) === pair.value)
+      : [];
+    chips.push({
+      code,
+      value: pair.value,
+      attributeLabel: displayFacetText(facet?.label) || (options.length === 1 ? displayFacetText(options[0].label) : "") || pair.code,
+      valueLabel: (buckets.length === 1 ? displayFacetText(buckets[0].label) : "") || pair.value,
+    });
+  }
+  return chips;
+}
+
 /** Query of the current catalog page without any attribute-filter selection. */
 export function buildCatalogFacetClearQuery(
   routeBase: string,
