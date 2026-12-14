@@ -18,10 +18,6 @@ mod contract_tests;
 pub use config::{EmailConfig, SmtpConfig};
 pub use error::EmailError;
 pub use module::EmailModule;
-pub use ports::{
-    EmailDeliveryPort, EmailDeliveryReceipt, EmailDeliveryRequest, EmailProviderMode,
-    require_email_delivery_policy,
-};
 pub use service::{
     EmailService, PasswordResetEmail, PasswordResetEmailSender, SmtpEmailSender,
     TransactionalEmailSender,

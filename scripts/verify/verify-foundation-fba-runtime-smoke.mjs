@@ -68,18 +68,21 @@ export const foundationFbaRuntimeSmokeModules = [
     registry: 'crates/modules/rustok-email/contracts/email-fba-registry.json',
     smoke: 'crates/modules/rustok-email/contracts/evidence/email-runtime-fallback-smoke.json',
     markers: [
+      ['crates/modules/rustok-email/ports/src/lib.rs', [
+        'context\n        .require_policy(PortCallPolicy::write())',
+        'email.idempotency_required',
+        'email.deadline_required'
+      ]],
       ['crates/modules/rustok-email/src/ports.rs', [
         'impl EmailDeliveryPort for crate::EmailService',
         'require_email_delivery_policy(&context)?;',
-        'context\n        .require_policy(PortCallPolicy::write())',
         'validate_delivery_request(&request)?;',
         'EmailProviderMode::DisabledNoop',
         'EmailProviderMode::Smtp',
         'PortError::invariant_violation("email.template_failed"',
         'PortError::validation("email.delivery_invalid"',
         'PortError::unavailable("email.delivery_failed"',
-        'email.idempotency_required',
-        'email.deadline_required'
+        'email.idempotency_required'
       ]]
     ]
   }

@@ -6,7 +6,8 @@ use rustok_api::{PortActor, PortContext, PortError};
 use rustok_auth::recovery_email::{
     RecoveryEmailAttempt, RecoveryEmailDelivery, RecoveryEmailOutcome, RecoveryEmailPurpose,
 };
-use rustok_email::{EmailDeliveryReceipt, EmailDeliveryRequest, EmailProviderMode, EmailTemplateProvider};
+use rustok_email::EmailTemplateProvider;
+use rustok_email_ports::{EmailDeliveryReceipt, EmailDeliveryRequest, EmailProviderMode};
 
 /// Reuse the existing localized Auth templates and escaping, never render a
 /// second version of the password reset or verification email.

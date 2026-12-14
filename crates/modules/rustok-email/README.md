@@ -27,7 +27,7 @@
 - `EmailConfig`
 - `PasswordResetEmail`
 - `PasswordResetEmailSender`
-- `EmailDeliveryPort`
+- [`EmailDeliveryPort`](ports/README.md), from `rustok-email-ports`
 
 ## Known Limitations / Pending Implementation
 

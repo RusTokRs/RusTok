@@ -10,9 +10,10 @@ use async_trait::async_trait;
 use rustok_api::{HostAuthorityContext, PortActor, PortContext, with_host_authority_scope};
 use rustok_auth::VerifiedMailboxReader;
 use rustok_email::{
-    EmailConfig, EmailDeliveryPort, EmailDeliveryRequest, EmailProviderMode, EmailService,
-    FORUM_MENTION_EMAIL_TEMPLATE_ID, ForumMentionEmailTemplate, SmtpConfig,
+    EmailConfig, EmailService, FORUM_MENTION_EMAIL_TEMPLATE_ID, ForumMentionEmailTemplate,
+    SmtpConfig,
 };
+use rustok_email_ports::{EmailDeliveryPort, EmailDeliveryRequest, EmailProviderMode};
 use rustok_notifications::{
     AuthorizeNotificationTargetRequest, DescribeNotificationRequest, MentionEmailChannel,
     MentionEmailDelivery, MentionEmailDispatch, MentionEmailMessage, MentionEmailOutcome,

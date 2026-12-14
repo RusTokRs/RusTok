@@ -16,6 +16,7 @@ workspace = true
 [dependencies]
 rustok-core = { workspace = true }
 rustok-api = { workspace = true }
+rustok-email-ports.workspace = true
 async-trait.workspace = true
 tracing.workspace = true
 serde.workspace = true

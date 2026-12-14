@@ -479,7 +479,7 @@ mod tests {
     }
 
     async fn smtp_exchange(final_reply: Option<&str>) -> (
-        std::result::Result<crate::EmailDeliveryReceipt, rustok_api::PortError>,
+        std::result::Result<rustok_email_ports::EmailDeliveryReceipt, rustok_api::PortError>,
         String,
     ) {
         use std::{sync::Arc, time::Duration};
@@ -491,7 +491,7 @@ mod tests {
             time::timeout,
         };
 
-        use crate::{EmailDeliveryPort, EmailDeliveryRequest};
+        use rustok_email_ports::{EmailDeliveryPort, EmailDeliveryRequest};
 
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let service = EmailService::Smtp(Box::new(SmtpEmailSender {
