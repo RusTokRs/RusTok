@@ -4,12 +4,14 @@ use async_trait::async_trait;
 use chrono::Utc;
 use rustok_core::{MigrationSource, SecurityContext, UserRole};
 use rustok_taxonomy::{
-    CreateTaxonomyTermInput, SetTaxonomyCategoryPresentationInput, TaxonomyCategoryMediaId,
-    TaxonomyCategoryMediaReferenceValidator, TaxonomyError, TaxonomyModule, TaxonomyResult,
+    CreateTaxonomyTermInput, SetTaxonomyCategoryPresentationInput, SetTaxonomyModuleCategoryImageInput,
+    SyncModuleCategoryInput, TaxonomyCategoryMediaId, TaxonomyCategoryMediaReferenceValidator,
+    TaxonomyError, TaxonomyModule, TaxonomyModuleCategoryImageTarget, TaxonomyResult,
     TaxonomyScopeType, TaxonomyService, TaxonomyTermKind, entities::taxonomy_category_presentation,
+    sync_module_category_copy_in_tx,
 };
 use rustok_test_utils::db::setup_test_db;
-use sea_orm::{ActiveModelTrait, DatabaseConnection, Set};
+use sea_orm::{ActiveModelTrait, DatabaseConnection, Set, TransactionTrait};
 use sea_orm_migration::prelude::SchemaManager;
 use uuid::Uuid;
 
@@ -378,4 +380,102 @@ async fn storage_boundary_rejects_tag_and_non_positive_revision() {
             .to_string()
             .contains("revision must be positive")
     );
+}
+
+#[tokio::test]
+async fn module_category_image_cas_keeps_the_unavailable_cover_and_other_presentation() {
+    let (db, service) = setup().await;
+    let tenant_id = Uuid::new_v4();
+    let term_id = Uuid::new_v4();
+    let key = format!("product-category-{term_id}");
+    let txn = db.begin().await.unwrap();
+    sync_module_category_copy_in_tx(&txn, tenant_id, SyncModuleCategoryInput {
+        category_id: term_id,
+        module_scope: "product".to_string(),
+        canonical_key: key.clone(),
+        locale: "en".to_string(),
+        name: "Cameras".to_string(),
+        slug: "cameras".to_string(),
+        aliases: Vec::new(),
+        description: None,
+        parent_id: None,
+        position: 0,
+        icon_key: None,
+        color: None,
+    }).await.unwrap();
+    txn.commit().await.unwrap();
+
+    let auth = admin();
+    let target = TaxonomyModuleCategoryImageTarget {
+        term_id, canonical_key: &key, module_slug: "product",
+    };
+    let initial = service.get_module_category_image_presentation(tenant_id, &auth, target)
+        .await.unwrap();
+    assert_eq!(initial.revision, 0);
+    assert_eq!(initial.image_media_id, None);
+    let cover_id = Uuid::new_v4();
+    let image_id = Uuid::new_v4();
+    let seed_validator = FakeMediaValidator::new(tenant_id, [cover_id]);
+    let initial = service.set_category_presentation(tenant_id, admin(), term_id,
+        SetTaxonomyCategoryPresentationInput {
+            icon_key: Some("camera".to_string()),
+            color: Some("#111111".to_string()),
+            image_media_id: None,
+            cover_media_id: Some(cover_id.into()),
+            expected_revision: Some(0),
+        }, Some(&seed_validator),
+    ).await.unwrap();
+
+    // The old cover is not admitted by the current Media read. Updating only
+    // the thumbnail must not validate or change that unrelated reference.
+    let thumbnail_validator = FakeMediaValidator::new(tenant_id, [image_id]);
+    let assign = SetTaxonomyModuleCategoryImageInput {
+        expected_revision: initial.revision, image_media_id: Some(image_id.into()),
+    };
+    let denied = service.set_module_category_image(
+        tenant_id, &SecurityContext::public_read(), target, assign, Some(&thumbnail_validator),
+    ).await;
+    assert!(matches!(denied, Err(TaxonomyError::Forbidden(_))));
+    let rejected = service.set_module_category_image(tenant_id, &auth, target, assign, None).await;
+    assert!(matches!(rejected, Err(TaxonomyError::Validation(_))));
+    for wrong_target in [
+        TaxonomyModuleCategoryImageTarget { module_slug: "blog", ..target },
+        TaxonomyModuleCategoryImageTarget { canonical_key: "product-category-wrong", ..target },
+    ] {
+        let result = service.set_module_category_image(
+            tenant_id, &auth, wrong_target, assign, Some(&thumbnail_validator),
+        ).await;
+        assert!(matches!(result, Err(TaxonomyError::TermNotFound(_))));
+    }
+    let cross_tenant = service.set_module_category_image(
+        Uuid::new_v4(), &auth, target, assign, Some(&thumbnail_validator),
+    ).await;
+    assert!(matches!(cross_tenant, Err(TaxonomyError::TermNotFound(_))));
+
+    let saved = service.set_module_category_image(
+        tenant_id, &auth, target, assign, Some(&thumbnail_validator),
+    ).await.unwrap();
+    assert_eq!(saved.revision, initial.revision + 1);
+    assert_eq!(saved.image_media_id, Some(image_id.into()));
+    assert_eq!(saved.cover_media_id, initial.cover_media_id);
+    assert_eq!(saved.icon_key, initial.icon_key);
+    assert_eq!(saved.color, initial.color);
+
+    let stale = service.set_module_category_image(
+        tenant_id, &auth, target,
+        SetTaxonomyModuleCategoryImageInput { image_media_id: None, ..assign }, None,
+    ).await;
+    assert!(matches!(stale, Err(TaxonomyError::Conflict(_))));
+
+    let cleared = service.set_module_category_image(
+        tenant_id, &auth, target,
+        SetTaxonomyModuleCategoryImageInput {
+            expected_revision: saved.revision, image_media_id: None,
+        }, None,
+    ).await.unwrap();
+    assert_eq!(cleared.revision, saved.revision + 1);
+    assert_eq!(cleared.image_media_id, None);
+    assert_eq!(cleared.cover_media_id, initial.cover_media_id);
+    assert_eq!(cleared.icon_key, initial.icon_key);
+    assert_eq!(cleared.color, initial.color);
 }

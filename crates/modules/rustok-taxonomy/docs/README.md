@@ -70,6 +70,12 @@ identity/hierarchy and consumer attachment ownership are separate concerns.
 - `rustok-blog`, `rustok-forum`, `rustok-product` and `rustok-profiles` use Taxonomy as shared classification infrastructure;
 - consumer attachment/binding ownership and public domain policy remain inside owning modules;
 - canonical Category identity/hierarchy/localized copy migrates to Taxonomy instead of being reimplemented by each consumer;
+- module adapters can read and replace or clear a Category thumbnail through the
+  image-only presentation CAS. It requires exact tenant, module and canonical-key
+  identity and full Taxonomy permission. It preserves cover/icon/color, validates
+  only the assigned image through Media, and leaves Translation revisions alone.
+  The calling Product transport still owns live structural-category admission;
+  browser picker and transport wiring are not provided by this Taxonomy API;
 - module-scoped Category reorder accepts **exactly** the existing siblings of the
   selected parent (no omissions or extra ids that would silently reparent a
   child); module-scoped sibling insertion shifts positions only for Category

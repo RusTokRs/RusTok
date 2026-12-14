@@ -3,14 +3,15 @@ use chrono::Utc;
 use rustok_api::{Action, Resource};
 use rustok_core::{PermissionScope, SecurityContext};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set,
-    TransactionTrait, sea_query::Expr,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter,
+    QuerySelect, Set, TransactionTrait, sea_query::{Expr, LockType},
 };
 use uuid::Uuid;
 
 use crate::dto::{
-    SetTaxonomyCategoryPresentationInput, TaxonomyCategoryMediaId, TaxonomyCategoryPresentation,
-    TaxonomyTermKind,
+    SetTaxonomyCategoryPresentationInput, SetTaxonomyModuleCategoryImageInput,
+    TaxonomyCategoryMediaId, TaxonomyCategoryPresentation, TaxonomyModuleCategoryImageTarget,
+    TaxonomyScopeType, TaxonomyTermKind,
 };
 use crate::entities::{taxonomy_category_presentation, taxonomy_term};
 use crate::error::{TaxonomyError, TaxonomyResult};
@@ -103,131 +104,205 @@ impl TaxonomyService {
         .await?;
 
         let txn = self.database().begin().await?;
-        load_category(&txn, tenant_id, term_id).await?;
-        let existing = taxonomy_category_presentation::Entity::find_by_id((tenant_id, term_id))
-            .one(&txn)
+        lock_category_for_presentation(&txn, tenant_id, term_id).await?;
+        let existing = category_presentation_row(&txn, tenant_id, term_id).await?;
+        let input = SetTaxonomyCategoryPresentationInput { icon_key, color, ..input };
+        let result = persist_category_presentation(&txn, tenant_id, term_id, existing, input).await?;
+        txn.commit().await?;
+        Ok(result)
+    }
+
+    /// Read the image editor's snapshot for the exact module-owned category.
+    pub async fn get_module_category_image_presentation(
+        &self,
+        tenant_id: Uuid,
+        security: &SecurityContext,
+        target: TaxonomyModuleCategoryImageTarget<'_>,
+    ) -> TaxonomyResult<TaxonomyCategoryPresentation> {
+        enforce_module_category_presentation_scope(security, Action::Read)?;
+        let txn = self.database().begin().await?;
+        load_module_category_for_image(&txn, tenant_id, target, Some(LockType::Share)).await?;
+        let existing = category_presentation_row(&txn, tenant_id, target.term_id).await?;
+        let presentation = existing.map(presentation_from_model)
+            .unwrap_or_else(|| empty_presentation(target.term_id));
+        txn.commit().await?;
+        Ok(presentation)
+    }
+
+    /// Image-only CAS for a verified module-owned category. This must not
+    /// rewrite icon/color/cover from a client snapshot or revalidate an
+    /// unchanged cover when an operator clears an unavailable thumbnail.
+    pub async fn set_module_category_image(
+        &self,
+        tenant_id: Uuid,
+        security: &SecurityContext,
+        target: TaxonomyModuleCategoryImageTarget<'_>,
+        input: SetTaxonomyModuleCategoryImageInput,
+        media_validator: Option<&dyn TaxonomyCategoryMediaReferenceValidator>,
+    ) -> TaxonomyResult<TaxonomyCategoryPresentation> {
+        enforce_module_category_presentation_scope(security, Action::Update)?;
+        if input.expected_revision < 0 {
+            return Err(TaxonomyError::validation(
+                "Category presentation expected revision cannot be negative",
+            ));
+        }
+
+        if input.image_media_id.is_some_and(|id| id.into_uuid().is_nil()) {
+            return Err(TaxonomyError::validation("Category image identity cannot be nil"));
+        }
+
+        // Before asking Media, reject a target outside this owner or tenant.
+        load_module_category_for_image(self.database(), tenant_id, target, None).await?;
+        validate_media_references(media_validator, tenant_id, input.image_media_id, None).await?;
+
+        let txn = self.database().begin().await?;
+        // Both presentation writers serialize on the term. Recheck the exact
+        // owner here so a concurrent delete or reassignment cannot pass CAS.
+        load_module_category_for_image(&txn, tenant_id, target, Some(LockType::Update)).await?;
+        let existing = category_presentation_row(&txn, tenant_id, target.term_id).await?;
+        let composed = SetTaxonomyCategoryPresentationInput {
+            icon_key: existing.as_ref().and_then(|row| row.icon_key.clone()),
+            color: existing.as_ref().and_then(|row| row.color.clone()),
+            cover_media_id: existing.as_ref().and_then(|row| row.cover_media_id.map(Into::into)),
+            image_media_id: input.image_media_id,
+            expected_revision: Some(input.expected_revision),
+        };
+        let result = persist_category_presentation(
+            &txn, tenant_id, target.term_id, existing, composed,
+        ).await?;
+        txn.commit().await?;
+        Ok(result)
+    }
+}
+
+async fn category_presentation_row<C: ConnectionTrait>(
+    db: &C,
+    tenant_id: Uuid,
+    term_id: Uuid,
+) -> TaxonomyResult<Option<taxonomy_category_presentation::Model>> {
+    Ok(taxonomy_category_presentation::Entity::find_by_id((tenant_id, term_id)).one(db).await?)
+}
+
+async fn persist_category_presentation(
+    txn: &DatabaseTransaction,
+    tenant_id: Uuid,
+    term_id: Uuid,
+    existing: Option<taxonomy_category_presentation::Model>,
+    input: SetTaxonomyCategoryPresentationInput,
+) -> TaxonomyResult<TaxonomyCategoryPresentation> {
+    let SetTaxonomyCategoryPresentationInput {
+        icon_key, color, image_media_id, cover_media_id, expected_revision,
+    } = input;
+    match existing {
+        None => {
+            if let Some(expected_revision) = expected_revision
+                && expected_revision != 0
+            {
+                return Err(TaxonomyError::conflict(format!(
+                    "Category presentation revision changed: expected {expected_revision}, current 0",
+                )));
+            }
+
+            if icon_key.is_none()
+                && color.is_none()
+                && image_media_id.is_none()
+                && cover_media_id.is_none()
+            {
+                return Ok(empty_presentation(term_id));
+            }
+
+            let now = Utc::now().fixed_offset();
+            taxonomy_category_presentation::ActiveModel {
+                tenant_id: Set(tenant_id),
+                term_id: Set(term_id),
+                icon_key: Set(icon_key.clone()),
+                color: Set(color.clone()),
+                image_media_id: Set(image_media_id.map(TaxonomyCategoryMediaId::into_uuid)),
+                cover_media_id: Set(cover_media_id.map(TaxonomyCategoryMediaId::into_uuid)),
+                revision: Set(1),
+                created_at: Set(now),
+                updated_at: Set(now),
+            }
+            .insert(txn)
             .await?;
 
-        match existing {
-            None => {
-                if let Some(expected_revision) = input.expected_revision
-                    && expected_revision != 0
-                {
-                    return Err(TaxonomyError::conflict(format!(
-                        "Category presentation revision changed: expected {expected_revision}, current 0",
-                    )));
-                }
+            Ok(TaxonomyCategoryPresentation {
+                term_id,
+                icon_key,
+                color,
+                image_media_id,
+                cover_media_id,
+                revision: 1,
+            })
+        }
+        Some(existing) => {
+            if let Some(expected_revision) = expected_revision
+                && expected_revision != existing.revision
+            {
+                return Err(TaxonomyError::conflict(format!(
+                    "Category presentation revision changed: expected {expected_revision}, current {}",
+                    existing.revision,
+                )));
+            }
 
-                if icon_key.is_none()
-                    && color.is_none()
-                    && input.image_media_id.is_none()
-                    && input.cover_media_id.is_none()
-                {
-                    txn.commit().await?;
-                    return Ok(empty_presentation(term_id));
-                }
+            let image_uuid = image_media_id.map(TaxonomyCategoryMediaId::into_uuid);
+            let cover_uuid = cover_media_id.map(TaxonomyCategoryMediaId::into_uuid);
+            if existing.icon_key == icon_key
+                && existing.color == color
+                && existing.image_media_id == image_uuid
+                && existing.cover_media_id == cover_uuid
+            {
+                return Ok(presentation_from_model(existing));
+            }
 
-                let now = Utc::now().fixed_offset();
-                taxonomy_category_presentation::ActiveModel {
-                    tenant_id: Set(tenant_id),
-                    term_id: Set(term_id),
-                    icon_key: Set(icon_key.clone()),
-                    color: Set(color.clone()),
-                    image_media_id: Set(input
-                        .image_media_id
-                        .map(TaxonomyCategoryMediaId::into_uuid)),
-                    cover_media_id: Set(input
-                        .cover_media_id
-                        .map(TaxonomyCategoryMediaId::into_uuid)),
-                    revision: Set(1),
-                    created_at: Set(now),
-                    updated_at: Set(now),
-                }
-                .insert(&txn)
+            let next_revision = existing.revision.checked_add(1).ok_or_else(|| {
+                TaxonomyError::conflict("Category presentation revision is exhausted")
+            })?;
+            let now = Utc::now().fixed_offset();
+            let updated = taxonomy_category_presentation::Entity::update_many()
+                .col_expr(
+                    taxonomy_category_presentation::Column::IconKey,
+                    Expr::value(icon_key.clone()),
+                )
+                .col_expr(
+                    taxonomy_category_presentation::Column::Color,
+                    Expr::value(color.clone()),
+                )
+                .col_expr(
+                    taxonomy_category_presentation::Column::ImageMediaId,
+                    Expr::value(image_uuid),
+                )
+                .col_expr(
+                    taxonomy_category_presentation::Column::CoverMediaId,
+                    Expr::value(cover_uuid),
+                )
+                .col_expr(
+                    taxonomy_category_presentation::Column::Revision,
+                    Expr::value(next_revision),
+                )
+                .col_expr(
+                    taxonomy_category_presentation::Column::UpdatedAt,
+                    Expr::value(now),
+                )
+                .filter(taxonomy_category_presentation::Column::TenantId.eq(tenant_id))
+                .filter(taxonomy_category_presentation::Column::TermId.eq(term_id))
+                .filter(taxonomy_category_presentation::Column::Revision.eq(existing.revision))
+                .exec(txn)
                 .await?;
-                txn.commit().await?;
-
-                Ok(TaxonomyCategoryPresentation {
-                    term_id,
-                    icon_key,
-                    color,
-                    image_media_id: input.image_media_id,
-                    cover_media_id: input.cover_media_id,
-                    revision: 1,
-                })
+            if updated.rows_affected != 1 {
+                return Err(TaxonomyError::conflict(
+                    "Category presentation changed before the update could commit",
+                ));
             }
-            Some(existing) => {
-                if let Some(expected_revision) = input.expected_revision
-                    && expected_revision != existing.revision
-                {
-                    return Err(TaxonomyError::conflict(format!(
-                        "Category presentation revision changed: expected {expected_revision}, current {}",
-                        existing.revision,
-                    )));
-                }
 
-                let image_media_id = input.image_media_id.map(TaxonomyCategoryMediaId::into_uuid);
-                let cover_media_id = input.cover_media_id.map(TaxonomyCategoryMediaId::into_uuid);
-                if existing.icon_key == icon_key
-                    && existing.color == color
-                    && existing.image_media_id == image_media_id
-                    && existing.cover_media_id == cover_media_id
-                {
-                    let result = presentation_from_model(existing);
-                    txn.commit().await?;
-                    return Ok(result);
-                }
-
-                let next_revision = existing.revision.checked_add(1).ok_or_else(|| {
-                    TaxonomyError::conflict("Category presentation revision is exhausted")
-                })?;
-                let now = Utc::now().fixed_offset();
-                let updated = taxonomy_category_presentation::Entity::update_many()
-                    .col_expr(
-                        taxonomy_category_presentation::Column::IconKey,
-                        Expr::value(icon_key.clone()),
-                    )
-                    .col_expr(
-                        taxonomy_category_presentation::Column::Color,
-                        Expr::value(color.clone()),
-                    )
-                    .col_expr(
-                        taxonomy_category_presentation::Column::ImageMediaId,
-                        Expr::value(image_media_id),
-                    )
-                    .col_expr(
-                        taxonomy_category_presentation::Column::CoverMediaId,
-                        Expr::value(cover_media_id),
-                    )
-                    .col_expr(
-                        taxonomy_category_presentation::Column::Revision,
-                        Expr::value(next_revision),
-                    )
-                    .col_expr(
-                        taxonomy_category_presentation::Column::UpdatedAt,
-                        Expr::value(now),
-                    )
-                    .filter(taxonomy_category_presentation::Column::TenantId.eq(tenant_id))
-                    .filter(taxonomy_category_presentation::Column::TermId.eq(term_id))
-                    .filter(taxonomy_category_presentation::Column::Revision.eq(existing.revision))
-                    .exec(&txn)
-                    .await?;
-                if updated.rows_affected != 1 {
-                    return Err(TaxonomyError::conflict(
-                        "Category presentation changed before the update could commit",
-                    ));
-                }
-
-                txn.commit().await?;
-                Ok(TaxonomyCategoryPresentation {
-                    term_id,
-                    icon_key,
-                    color,
-                    image_media_id: input.image_media_id,
-                    cover_media_id: input.cover_media_id,
-                    revision: next_revision,
-                })
-            }
+            Ok(TaxonomyCategoryPresentation {
+                term_id,
+                icon_key,
+                color,
+                image_media_id,
+                cover_media_id,
+                revision: next_revision,
+            })
         }
     }
 }
@@ -282,6 +357,50 @@ where
         )));
     }
     Ok(term)
+}
+
+pub(crate) async fn lock_category_for_presentation(
+    txn: &DatabaseTransaction,
+    tenant_id: Uuid,
+    term_id: Uuid,
+) -> TaxonomyResult<()> {
+    taxonomy_term::Entity::find_by_id(term_id)
+        .filter(taxonomy_term::Column::TenantId.eq(tenant_id))
+        .filter(taxonomy_term::Column::Kind.eq(TaxonomyTermKind::Category))
+        .lock_exclusive()
+        .one(txn)
+        .await?
+        .ok_or(TaxonomyError::TermNotFound(term_id))?;
+    Ok(())
+}
+
+async fn load_module_category_for_image<C: ConnectionTrait>(
+    db: &C,
+    tenant_id: Uuid,
+    target: TaxonomyModuleCategoryImageTarget<'_>,
+    lock: Option<LockType>,
+) -> TaxonomyResult<()> {
+    let query = taxonomy_term::Entity::find_by_id(target.term_id)
+        .filter(taxonomy_term::Column::TenantId.eq(tenant_id))
+        .filter(taxonomy_term::Column::Kind.eq(TaxonomyTermKind::Category))
+        .filter(taxonomy_term::Column::ScopeType.eq(TaxonomyScopeType::Module))
+        .filter(taxonomy_term::Column::ScopeValue.eq(target.module_slug))
+        .filter(taxonomy_term::Column::CanonicalKey.eq(target.canonical_key));
+    let query = if let Some(lock) = lock { query.lock(lock) } else { query };
+    query.one(db).await?.ok_or(TaxonomyError::TermNotFound(target.term_id))?;
+    Ok(())
+}
+
+fn enforce_module_category_presentation_scope(
+    security: &SecurityContext,
+    action: Action,
+) -> TaxonomyResult<()> {
+    // Taxonomy has no per-user ownership fact for module categories. An Own
+    // grant alone therefore cannot authorize access to an arbitrary category.
+    if security.get_scope(Resource::Taxonomy, action) != PermissionScope::All {
+        return Err(TaxonomyError::forbidden("Permission denied"));
+    }
+    Ok(())
 }
 
 fn presentation_from_model(
