@@ -201,7 +201,7 @@ path.
 | `CLEAN-062` | P1 | Next Admin exports an unused faker-backed production mock database; Notifications exports an unused degraded legacy state. | Delete shipped fakes/sentinels and unused dependencies/types. Tests keep isolated fixtures only. |
 | `CLEAN-063` | P1 | Rust Storefront accepts legacy `?lang=` routing and tests/docs preserve it. | Host/server effective locale plus canonical locale path only; delete query parsing and redirect propagation atomically. |
 | `CLEAN-070` | P1 | Cart checkout now uses the unversioned port identity `cart.checkout`. Other repository-owned FBA manifests still use compatibility families such as `marketplace.family.v3`, version ranges, and compound `*.v1+*.v1` strings. | One unversioned capability/port identity in manifests, DTOs, GraphQL, registries, health evidence, and verifiers. Package/release SemVer remains separate. |
-| `CLEAN-071` | P1 | Seven owner contracts still have `-v1`/`-v2` filenames and internal IDs; Page Builder retains other internal version ranges/browser keys, while the `grapesjs_v1` format alias is removed. | Rename remaining files and IDs atomically with every registry/test/doc reference; remove current-only version fields and browser keys. No alias files or redirects. |
+| `CLEAN-071` | P1 | Five owner contracts still have `-v1`/`-v2` filenames and internal IDs; Page Builder retains other internal version ranges/browser keys, while the `grapesjs_v1` format alias is removed. | Rename remaining files and IDs atomically with every registry/test/doc reference; remove current-only version fields and browser keys. No alias files or redirects. |
 | `CLEAN-072` | P1 | Index replay/reconciliation/partition/evidence tools create a large current-only `*_v1` family; moderation stores an internal V1 effect envelope; Pages/SEO cache and operation labels are suffixed. | One typed unversioned internal representation per job/effect/evidence/cache contract. Preserve only proven independently deployed wire identity and historical retained evidence. |
 | `CLEAN-080` | P1 | Registry accepts legacy scalar/invalid principals; AI invents legacy resolver config; MCP combines legacy tool filtering with current authorization. | Migrate rows/configuration, require typed principals and canonical security configuration, and keep one fail-closed access policy. Registry external V2 wire identity stays unchanged. |
 | `CLEAN-081` | P1 | `rustok-core::events` re-exports contract types from `rustok-events`; the Auth compatibility export has been removed; the old/new error transition still needs review. | Callers import contract types from their owner, runtime types remain with their actual owner, and one domain-to-transport error mapping replaces compatibility re-exports/wrappers. |
@@ -213,8 +213,6 @@ The version-suffixed owner-contract files in `CLEAN-071` are:
 - `marketplace-reversal-recovery-v1.json`;
 - `financial-orchestration-v2.json`;
 - `seller-balance-transfer-v1.json`;
-- `order-checkout-compensation-v1.json`;
-- `order-checkout-payment-settlement-v1.json`;
 - `payment-checkout-compensation-v1.json`;
 - `payment-checkout-execution-v1.json`.
 

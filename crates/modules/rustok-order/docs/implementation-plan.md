@@ -105,10 +105,10 @@ digital order creation or historical reads. The canonical matrix is in
 - FBA provider contract: `order.checkout_completion` in
   `crates/modules/rustok-order/contracts/order-fba-registry.json`.
 - Additional workflow contracts:
-  - `order.checkout_compensation.v1` in
-    `crates/modules/rustok-order/contracts/order-checkout-compensation-v1.json`.
-  - `order.checkout_payment_settlement.v1` in
-    `crates/modules/rustok-order/contracts/order-checkout-payment-settlement-v1.json`.
+  - `order.checkout_compensation` in
+    `crates/modules/rustok-order/contracts/order-checkout-compensation.json`.
+  - `order.checkout_payment_settlement` in
+    `crates/modules/rustok-order/contracts/order-checkout-payment-settlement.json`.
 - Published provider ports: `CheckoutCompletionPort`,
   `CheckoutOrderIdentityPort`, `CheckoutOrderCompensationPort`, and
   `CheckoutOrderPaymentSettlementPort`.

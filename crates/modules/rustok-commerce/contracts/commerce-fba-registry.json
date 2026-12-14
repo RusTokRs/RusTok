@@ -190,8 +190,8 @@
   "workflow_contracts": [
     {
       "owner": "order",
-      "contract_version": "order.checkout_compensation.v1",
-      "contract": "crates/modules/rustok-order/contracts/order-checkout-compensation-v1.json",
+      "contract_id": "order.checkout_compensation",
+      "contract": "crates/modules/rustok-order/contracts/order-checkout-compensation.json",
       "port": "CheckoutOrderCompensationPort",
       "operation": "compensate_checkout_order",
       "profile": "checkout_compensation_orchestration",
@@ -234,8 +234,8 @@
     },
     {
       "owner": "order",
-      "contract_version": "order.checkout_payment_settlement.v1",
-      "contract": "crates/modules/rustok-order/contracts/order-checkout-payment-settlement-v1.json",
+      "contract_id": "order.checkout_payment_settlement",
+      "contract": "crates/modules/rustok-order/contracts/order-checkout-payment-settlement.json",
       "port": "CheckoutOrderPaymentSettlementPort",
       "operation": "settle_checkout_payment",
       "profile": "checkout_payment_settlement",
