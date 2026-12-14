@@ -145,6 +145,9 @@ pub(super) fn map_product_detail(value: rustok_product::dto::ProductResponse) ->
         vendor: value.vendor,
         product_type: value.product_type,
         tags: value.tags,
+        catalog_tags: value.storefront_catalog_tags.into_iter().map(|tag| crate::model::CatalogProductTag {
+            id: tag.id.to_string(), name: tag.name,
+        }).collect(),
         published_at: value.published_at.map(|item| item.to_rfc3339()),
         images: value
             .images

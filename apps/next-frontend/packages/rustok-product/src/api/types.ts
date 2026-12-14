@@ -175,6 +175,7 @@ export type StorefrontProductDetail = {
   vendor?: string | null;
   productType?: string | null;
   tags: string[];
+  catalogTags?: { id: string; name: string }[] | null;
   publishedAt?: string | null;
   primaryCategoryId?: string | null;
   brands?: Array<{ brandId: string; isPrimary: boolean }>;
@@ -190,6 +191,7 @@ export type StorefrontProductDetail = {
 export type StorefrontCatalogFilter = {
   search?: string;
   categoryId?: string;
+  tagId?: string;
   sortBy?: string;
   sortDirection?: string;
   attributeFilters?: string[];

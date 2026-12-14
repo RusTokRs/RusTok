@@ -241,7 +241,7 @@ pub struct SelectedProductViewModel {
     pub gallery: Vec<SelectedProductImageViewModel>,
     pub vendor: Option<String>,
     pub primary_brand_name: Option<String>,
-    pub tags: Vec<String>,
+    pub tags: Vec<SelectedProductTagViewModel>,
     pub title: String,
     pub description: Option<String>,
     /// Header of the specifications block ("Specifications").
@@ -249,6 +249,12 @@ pub struct SelectedProductViewModel {
     /// Storefront-safe specifications: already localized by the Product owner, so the view only
     /// prints them. Empty when the cataloguer filled nothing for the storefront.
     pub attributes: Vec<SelectedProductAttributeViewModel>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SelectedProductTagViewModel {
+    pub name: String,
+    pub tag_id: Option<uuid::Uuid>,
 }
 
 /// One specification row of the product detail panel.
@@ -745,11 +751,32 @@ pub fn build_selected_product_view_model(
         })
         .collect::<Vec<_>>();
 
+    // Only an unambiguous relation from the same Product projection can turn
+    // an actual display tag into an exact catalog filter. Keep unmatched text.
+    let mut names = std::collections::HashMap::new();
+    let mut id_counts = std::collections::HashMap::new();
+    for tag in &product.catalog_tags {
+        let id = crate::catalog_controls::parse_catalog_tag_id(Some(&tag.id)).ok().flatten();
+        if let Some(id) = id {
+            *id_counts.entry(id).or_insert(0usize) += 1;
+        }
+        let key = tag.name.trim().to_ascii_lowercase();
+        if !key.is_empty() {
+            names.entry(key).and_modify(|existing| *existing = None).or_insert(id);
+        }
+    }
     // Mirror Product owner tag identity without adding an SSR-only dependency.
     let mut seen_tags = std::collections::HashSet::new();
     let tags = product.tags.iter().map(|tag| tag.trim())
-        .filter(|tag| !tag.is_empty() && seen_tags.insert(tag.to_ascii_lowercase()))
-        .map(str::to_owned).collect();
+        .filter_map(|name| {
+            let key = name.to_ascii_lowercase();
+            if key.is_empty() || !seen_tags.insert(key.clone()) {
+                return None;
+            }
+            let tag_id = names.get(&key).copied().flatten()
+                .filter(|id| id_counts.get(id) == Some(&1));
+            Some(SelectedProductTagViewModel { name: name.to_owned(), tag_id })
+        }).collect();
 
     SelectedProductViewModel {
         gallery,
@@ -978,6 +1005,12 @@ pub fn parse_catalog_page(raw: Option<&str>) -> u64 {
 
 pub fn catalog_page_href(route: &UiRouteContext, base: &str, page: u64) -> String {
     let mut params = route.query.clone();
+    if let Some(tag_id) = crate::catalog_controls::parse_catalog_tag_id(route.query_value("tag_id")).ok().flatten() {
+        // A tag-scoped catalog visit is discovery state, not a buyer handoff.
+        params.retain(|key, _| matches!(key.as_str(),
+            "search" | "category_id" | "tag_id" | "sort_by" | "sort_direction" | "attribute_filters" | "currency"));
+        params.insert("tag_id".to_owned(), tag_id.to_string());
+    }
     if page <= 1 {
         params.remove("page");
     } else {
@@ -1009,6 +1042,21 @@ pub(crate) fn catalog_list_retry_href(
     apply_ui_query_pairs(&href, &[("page", (2..=MAX_CATALOG_PAGE).contains(&page).then(|| page.to_string()))])
 }
 
+/// Remove only the explicit tag scope; search and the ordinary filters stay.
+pub(crate) fn clear_catalog_tag_href(catalog_base: &str, controls: &CatalogListInput) -> Option<String> {
+    controls.tag_id?;
+    let mut cleared = controls.clone();
+    cleared.tag_id = None;
+    cleared.category_id = controls.category_id.as_deref().and_then(catalog_category_option_id)
+        .map(|id| id.to_string());
+    let filters = std::mem::take(&mut cleared.attribute_filters);
+    Some(build_catalog_query_with_filters(catalog_base, &cleared, filters))
+}
+
+pub(crate) fn catalog_tag_href(catalog_base: &str, tag_id: uuid::Uuid) -> String {
+    apply_ui_query_pairs(catalog_base, &[("tag_id", Some(tag_id.to_string()))])
+}
+
 /// Recover from a confirmed zero-match catalog, not a failed read or an
 /// out-of-range page. Only normalized catalog scope and ordering survive.
 pub(crate) fn catalog_zero_match_reset_href(
@@ -1025,6 +1073,7 @@ pub(crate) fn catalog_zero_match_reset_href(
         .map(|id| id.to_string());
     Some(apply_ui_query_pairs(catalog_base, &[
         ("category_id", category_id),
+        ("tag_id", controls.tag_id.map(|id| id.to_string())),
         ("currency", controls.currency_code.clone()),
         ("sort_by", controls.sort_by.clone()),
         ("sort_direction", controls.sort_direction.clone()),
@@ -1184,6 +1233,7 @@ fn build_catalog_query_with_filters(
         &[
             ("search", controls.search.clone()),
             ("category_id", controls.category_id.clone()),
+            ("tag_id", controls.tag_id.map(|id| id.to_string())),
             ("sort_by", controls.sort_by.clone()),
             ("sort_direction", controls.sort_direction.clone()),
             (
@@ -1787,6 +1837,30 @@ mod tests {
     }
 
     #[test]
+    fn exact_tag_scope_is_preserved_by_catalog_actions_until_explicitly_removed() {
+        let tag_id = uuid::Uuid::from_u128(7);
+        let controls = CatalogListInput {
+            search: Some("shoe".into()),
+            tag_id: Some(tag_id),
+            currency_code: Some("USD".into()),
+            attribute_filters: vec!["color=red".into()],
+            ..Default::default()
+        };
+        for base in ["/ru/modules/products", "/modules/products"] {
+            assert_eq!(catalog_tag_href(base, tag_id), format!("{base}?tag_id={tag_id}"));
+            assert_eq!(clear_catalog_tag_href(base, &controls), Some(format!(
+                "{base}?search=shoe&attribute_filters=color%3Dred&currency=USD"
+            )));
+            assert_eq!(catalog_list_retry_href(base, &controls, 2), format!(
+                "{base}?search=shoe&tag_id={tag_id}&attribute_filters=color%3Dred&currency=USD&page=2"
+            ));
+            let reset = catalog_zero_match_reset_href(base, &controls, 0).unwrap();
+            assert_eq!(reset, format!("{base}?tag_id={tag_id}&currency=USD"));
+            assert!(applied_catalog_search(base, &controls).unwrap().clear_href.contains(&format!("tag_id={tag_id}")));
+        }
+    }
+
+    #[test]
     fn zero_match_recovery_preserves_category_currency_and_valid_sort_only() {
         use crate::catalog_controls::build_catalog_list_input;
 
@@ -1842,6 +1916,7 @@ mod tests {
         let controls = CatalogListInput {
             search: Some("boots".into()),
             category_id: Some("AAAAAAAA-1111-4444-ABCD-111111111111".into()),
+            tag_id: None,
             sort_by: Some("created_at".into()),
             sort_direction: Some("asc".into()),
             attribute_filters: [" Color = red ", "color=red", "color=Red", "size=m", "stale=x"]
@@ -1902,6 +1977,7 @@ mod tests {
         CatalogListInput {
             search: Some("bag".to_string()),
             category_id: Some("category-1".to_string()),
+            tag_id: None,
             sort_by: Some("created_at".to_string()),
             sort_direction: Some("asc".to_string()),
             attribute_filters: filters.iter().map(|value| (*value).to_string()).collect(),
@@ -2327,6 +2403,7 @@ mod tests {
         let mut product = ProductDetail {
             primary_brand_name: None,
             primary_category_id: None,
+            catalog_tags: Vec::new(),
             same_brand: Vec::new(),
             related_products: Vec::new(),
             accessories: Vec::new(),
@@ -2424,7 +2501,19 @@ mod tests {
         assert!(!view_model.gallery[1].is_primary);
         assert_eq!(view_model.gallery[1].alt_text, "Trail boot 2".to_string());
         assert_eq!(view_model.title, "Trail boot");
-        assert_eq!(view_model.tags, ["Featured", "outdoor"]);
+        assert_eq!(view_model.tags.iter().map(|tag| tag.name.as_str()).collect::<Vec<_>>(), ["Featured", "outdoor"]);
+        assert!(view_model.tags.iter().all(|tag| tag.tag_id.is_none()));
+        let featured = uuid::Uuid::from_u128(7);
+        let outdoor = uuid::Uuid::from_u128(8);
+        product.catalog_tags = vec![
+            crate::model::CatalogProductTag { id: featured.to_string(), name: "FEATURED".into() },
+            crate::model::CatalogProductTag { id: outdoor.to_string(), name: "outdoor".into() },
+            crate::model::CatalogProductTag { id: outdoor.to_string(), name: "aliased".into() },
+        ];
+        let tagged = build_selected_product_view_model(&product, Some("en"));
+        assert_eq!(tagged.tags[0].tag_id, Some(featured));
+        assert_eq!(tagged.tags[1].tag_id, None);
+
         assert_eq!(view_model.description.as_deref(), Some("Ready for mud"));
         assert_eq!(view_model.attributes_label, "Specifications");
         assert_eq!(view_model.attributes.len(), 2);
@@ -2463,6 +2552,7 @@ mod tests {
         let mut product = ProductDetail {
             primary_brand_name: None,
             primary_category_id: None,
+            catalog_tags: Vec::new(),
             same_brand: Vec::new(),
             related_products: Vec::new(),
             accessories: Vec::new(),

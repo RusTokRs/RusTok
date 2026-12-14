@@ -11,7 +11,7 @@ use rustok_graphql::{GraphqlRequest, execute as execute_graphql, graphql_url};
 use serde::{Deserialize, Serialize};
 
 const STOREFRONT_PRODUCTS_QUERY: &str = "query StorefrontProductCatalog($locale: String, $filter: StorefrontProductCatalogFilter) { storefrontProductCatalog(locale: $locale, filter: $filter) { total page perPage hasNext items { id status title handle sellerId vendor productType tags primaryImage { mediaId url altText position } priceFrom { currencyCode amount compareAtAmount onSale } createdAt publishedAt } } }";
-const STOREFRONT_PRODUCT_QUERY: &str = "query StorefrontCommerceProduct($locale: String, $id: UUID, $handle: String, $includePrimaryBrand: Boolean!) { storefrontProduct(locale: $locale, id: $id, handle: $handle) { id status primaryCategoryId sellerId vendor productType tags publishedAt brands { brandId isPrimary } primaryBrand @include(if: $includePrimaryBrand) { id name } images { id mediaId url altText position } translations { locale title handle description } variantAxes { id attributeId name position allowedValues { optionId value position } } variants { id imageId title sku inventoryQuantity inventoryPolicy combinationIdentity axisValues { attributeId optionId } inStock prices { currencyCode amount compareAtAmount onSale } } attributes { code label valueType isLocalized values { text } } } }";
+const STOREFRONT_PRODUCT_QUERY: &str = "query StorefrontCommerceProduct($locale: String, $id: UUID, $handle: String, $includePrimaryBrand: Boolean!) { storefrontProduct(locale: $locale, id: $id, handle: $handle) { id status primaryCategoryId sellerId vendor productType tags catalogTags { id name } publishedAt brands { brandId isPrimary } primaryBrand @include(if: $includePrimaryBrand) { id name } images { id mediaId url altText position } translations { locale title handle description } variantAxes { id attributeId name position allowedValues { optionId value position } } variants { id imageId title sku inventoryQuantity inventoryPolicy combinationIdentity axisValues { attributeId optionId } inStock prices { currencyCode amount compareAtAmount onSale } } attributes { code label valueType isLocalized values { text } } } }";
 const STOREFRONT_SAME_BRAND_QUERY: &str = "query StorefrontSameBrand($locale: String, $filter: StorefrontProductCatalogFilter, $brandId: UUID!) { storefrontProductCatalog(locale: $locale, filter: $filter, brandId: $brandId) { items { id title status publishedAt primaryImage { mediaId url altText } } } }";
 const STOREFRONT_RECOMMENDATIONS_QUERY: &str = "query StorefrontProductRecommendations($productId: UUID!, $locale: String, $currencyCode: String) { storefrontProductRecommendations(productId: $productId, locale: $locale, currencyCode: $currencyCode) { related { ...RecommendationCard } accessories { ...RecommendationCard } } } fragment RecommendationCard on GqlStorefrontRelatedProduct { id title handle image { mediaId url altText position } priceFrom { currencyCode amount compareAtAmount onSale } }";
 const STOREFRONT_PRICING_PRODUCT_QUERY: &str = "query StorefrontProductPricing($locale: String, $id: UUID!, $currencyCode: String, $regionId: UUID, $priceListId: UUID, $channelId: UUID, $channelSlug: String, $quantity: Int) { storefrontPricingProduct(locale: $locale, id: $id, currencyCode: $currencyCode, regionId: $regionId, priceListId: $priceListId, channelId: $channelId, channelSlug: $channelSlug, quantity: $quantity) { resolutionContext { currencyCode regionId priceListId channelId channelSlug quantity } resolvedAt id variants { id title sku effectivePrice { source { priceId kind ruleKind adjustmentPercent } currencyCode amount compareAtAmount discountPercent onSale priceListId channelId channelSlug } } } }";
@@ -152,6 +152,8 @@ struct StorefrontProductsFilter {
     search: Option<String>,
     #[serde(rename = "categoryId")]
     category_id: Option<String>,
+    #[serde(rename = "tagId", skip_serializing_if = "Option::is_none")]
+    tag_id: Option<uuid::Uuid>,
     #[serde(rename = "sortBy")]
     sort_by: Option<String>,
     #[serde(rename = "sortDirection")]
@@ -256,6 +258,7 @@ fn catalog_facets_filter(controls: &CatalogListInput) -> StorefrontProductsFilte
     StorefrontProductsFilter {
         search: controls.search.clone(),
         category_id: controls.category_id.clone(),
+        tag_id: controls.tag_id,
         sort_by: controls.sort_by.clone(),
         sort_direction: controls.sort_direction.clone(),
         attribute_filters: controls.attribute_filters.clone(),
@@ -295,6 +298,7 @@ pub(super) async fn fetch_products(
             filter: StorefrontProductsFilter {
                 search: controls.search,
                 category_id: controls.category_id,
+                tag_id: controls.tag_id,
                 sort_by: controls.sort_by,
                 sort_direction: controls.sort_direction,
                 attribute_filters: controls.attribute_filters,

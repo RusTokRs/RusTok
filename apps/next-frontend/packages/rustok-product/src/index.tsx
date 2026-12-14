@@ -79,7 +79,7 @@ export {
   loadStorefrontCatalog,
 } from "./api/products";
 
-export { normalizeCatalogSort, parseCatalogPage } from "./catalog/pagination";
+export { normalizeCatalogSort, parseCatalogPage, parseCatalogTagId, catalogNavigationParams } from "./catalog/pagination";
 
 export { CatalogSection } from "./components/catalog-section";
 export { ShopLanding } from "./components/shop-landing";

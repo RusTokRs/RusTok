@@ -101,6 +101,7 @@ const STOREFRONT_PRODUCT_QUERY = `
       vendor
       productType
       tags
+      catalogTags { id name }
       publishedAt
       primaryCategoryId
       brands { brandId isPrimary }
@@ -247,6 +248,7 @@ const STOREFRONT_CATALOG_FACETS_QUERY = `
 type CatalogFilterVariables = {
   search?: string;
   categoryId?: string;
+  tagId?: string;
   sortBy?: string;
   sortDirection?: string;
   attributeFilters?: string[];
@@ -263,6 +265,7 @@ function toCatalogFilterVariables(
   const variables: CatalogFilterVariables = {
     search: filter.search?.trim() || undefined,
     categoryId: filter.categoryId?.trim() || undefined,
+    tagId: filter.tagId,
     sortBy: filter.sortBy || undefined,
     sortDirection: filter.sortDirection || undefined,
     attributeFilters: filter.attributeFilters?.length

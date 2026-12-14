@@ -151,6 +151,12 @@ async fn storefront_catalog_matches_exact_tag_attachment_before_paging() {
         .filter(product_tag::Column::TenantId.eq(tenant))
         .filter(product_tag::Column::ProductId.eq(tagged.id))
         .one(&db).await.unwrap().unwrap().term_id;
+    let detail = service.get_published_product_by_id_with_locale_fallback(
+        tenant, tagged.id, "en", None, None,
+    ).await.unwrap().unwrap();
+    assert_eq!(detail.storefront_catalog_tags.len(), 1);
+    assert_eq!(detail.storefront_catalog_tags[0].id, tag);
+    assert_eq!(detail.storefront_catalog_tags[0].name, "sale");
     let filter = StorefrontProductListQuery::default().with_tag_id(Some(tag));
     let page = service.list_published_products_with_query(
         tenant, "en", None, None, filter.clone().with_pagination(1, 1),

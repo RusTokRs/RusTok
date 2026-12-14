@@ -16,6 +16,7 @@ interface CatalogReadUnavailableProps {
   controls: {
     search?: string;
     categoryId?: string;
+    tagId?: string;
     currencyCode?: string;
     sortBy: string;
     sortDirection: string;
@@ -30,6 +31,7 @@ export async function CatalogReadUnavailable({ locale, path, page, controls }: C
   );
   const href = catalogAppliedAttributesHref(path, {
     categoryId: controls.categoryId ?? "",
+    tagId: controls.tagId,
     currencyCode: controls.currencyCode,
     sortBy: controls.sortBy,
     sortDirection: controls.sortDirection,

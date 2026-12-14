@@ -68,11 +68,19 @@ pub struct GqlProduct {
     pub images: Vec<GqlProductImage>,
     /// Storefront-safe specifications; empty on admin roots (see `GqlStorefrontProductAttribute`).
     pub attributes: Vec<GqlStorefrontProductAttribute>,
+    /// Public tag identities resolved by the same published Product projection.
+    pub catalog_tags: Vec<GqlStorefrontCatalogTag>,
     /// Brand bindings owned by `rustok-product::product_brands`, primary first.
     pub brands: Vec<GqlProductBrand>,
     /// Set only after the published storefront Product projection admits the item.
     #[graphql(skip)]
     pub(super) storefront_brand_locale: Option<String>,
+}
+
+#[derive(SimpleObject)]
+pub struct GqlStorefrontCatalogTag {
+    pub id: Uuid,
+    pub name: String,
 }
 
 /// Shopper-facing Brand identity, without admin metadata or media.
@@ -2138,6 +2146,7 @@ impl From<dto::ProductResponse> for GqlProduct {
             shipping_profile_slug: product.shipping_profile_slug,
             primary_category_id: product.primary_category_id,
             tags: product.tags,
+            catalog_tags: Vec::new(),
             custom_fields,
             created_at: product.created_at.to_rfc3339(),
             updated_at: product.updated_at.to_rfc3339(),

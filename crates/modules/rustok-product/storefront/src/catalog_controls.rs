@@ -17,6 +17,7 @@ const SORT_DIRECTION_DESC: &str = "desc";
 pub struct CatalogListInput {
     pub search: Option<String>,
     pub category_id: Option<String>,
+    pub tag_id: Option<uuid::Uuid>,
     pub sort_by: Option<String>,
     pub sort_direction: Option<String>,
     pub attribute_filters: Vec<String>,
@@ -86,6 +87,7 @@ pub fn build_catalog_list_input(
     CatalogListInput {
         search: normalize_optional_ui_text(search),
         category_id: normalize_category_id(category_id),
+        tag_id: None,
         sort_by: normalize_sort_by(sort_by),
         sort_direction: normalize_sort_direction(sort_direction),
         attribute_filters: normalize_attribute_filters(attribute_filters),
@@ -216,6 +218,19 @@ pub fn build_catalog_search_labels(locale: Option<&str>) -> CatalogSearchLabels 
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct InvalidCatalogTag;
+
+/// Public tag selectors use a nonnil hyphenated UUID, not a title,
+/// arbitrary UUID encoding, or fallback to an unfiltered catalog.
+pub(crate) fn parse_catalog_tag_id(raw: Option<&str>) -> Result<Option<uuid::Uuid>, InvalidCatalogTag> {
+    raw.map(|value| {
+        uuid::Uuid::parse_str(value).ok().filter(|id| {
+            !id.is_nil() && id.to_string().eq_ignore_ascii_case(value)
+        }).ok_or(InvalidCatalogTag)
+    }).transpose()
+}
+
 fn normalize_category_id(value: Option<String>) -> Option<String> {
     normalize_optional_ui_text(value).filter(|value| uuid::Uuid::parse_str(value.as_str()).is_ok())
 }
@@ -243,6 +258,18 @@ fn normalize_attribute_filters(value: Option<String>) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exact_tag_query_rejects_nil_or_non_hyphenated_selectors() {
+        assert_eq!(parse_catalog_tag_id(None), Ok(None));
+        let id = "aaaaaaaa-1111-4444-abcd-111111111111";
+        assert_eq!(parse_catalog_tag_id(Some(&id.to_ascii_uppercase())),
+            Ok(Some(uuid::Uuid::parse_str(id).unwrap())));
+        for invalid in ["", "red shoes", "00000000-0000-0000-0000-000000000000",
+            "aaaaaaaa11114444abcd111111111111", " aaaaaaaa-1111-4444-abcd-111111111111"] {
+            assert_eq!(parse_catalog_tag_id(Some(invalid)), Err(InvalidCatalogTag));
+        }
+    }
 
     #[test]
     fn shop_new_arrivals_link_uses_the_preview_order_on_explicit_and_short_paths() {

@@ -41,6 +41,7 @@ interface ProductGridProps {
   attributeOptions?: ProductCatalogSearchOption[];
   currentSearch?: string;
   currentCategory?: string;
+  currentTag?: string;
   currentSortBy?: string;
   currentSortDirection?: string;
   currentAttributeFilters?: string[];
@@ -62,6 +63,7 @@ export async function ProductGrid({
   attributeOptions = [],
   currentSearch = "",
   currentCategory = "",
+  currentTag,
   currentSortBy = "published_at",
   currentSortDirection = "desc",
   currentAttributeFilters = [],
@@ -82,6 +84,7 @@ export async function ProductGrid({
   const appliedSearch = currentSearch.trim();
   const recoveryContext = {
     categoryId: currentCategory,
+    tagId: currentTag,
     currencyCode,
     sortBy: currentSortBy,
     sortDirection: currentSortDirection,
@@ -112,6 +115,7 @@ export async function ProductGrid({
           locale={locale}
           currentSearch={currentSearch}
           currentCategory={currentCategory}
+          currentTag={currentTag}
           currentSortBy={currentSortBy}
           currentSortDirection={currentSortDirection}
           currentAttributeFilters={currentAttributeFilters}
@@ -132,10 +136,25 @@ export async function ProductGrid({
             </Button>
           </div>
         )}
-        {pagination && appliedChips.length > 0 && (
+        {pagination && (appliedChips.length > 0 || (showFilters && currentTag)) && (
           <section aria-labelledby="catalog-applied-filters" className="space-y-2 rounded-lg border border-border bg-card px-4 py-3">
             <h2 id="catalog-applied-filters" className="text-sm font-medium">{t("appliedFilters")}</h2>
             <ul className="flex min-w-0 list-none flex-wrap gap-2">
+              {currentTag && (
+                <li>
+                  <Button asChild variant="outline" size="sm">
+                    <Link
+                      aria-label={t("removeTagFilter")}
+                      href={catalogAppliedAttributesHref(pagination.path, { ...recoveryContext, tagId: undefined },
+                        serializeAttributeFilters(currentAttributeFilters), appliedSearch)}
+                      prefetch={false}
+                    >
+                      {t("activeTagFilter")}
+                      <X aria-hidden="true" className="size-3.5 shrink-0" />
+                    </Link>
+                  </Button>
+                </li>
+              )}
               {appliedChips.map(({ code, value, attributeLabel, valueLabel }) => (
                 <li key={JSON.stringify([code, value])} className="min-w-0 max-w-full">
                   <Button asChild variant="outline" size="sm" className="h-auto min-h-8 max-w-full whitespace-normal text-start">

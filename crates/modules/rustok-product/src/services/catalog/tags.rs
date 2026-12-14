@@ -170,13 +170,14 @@ impl CatalogService {
             }
         };
 
-        let mut tags = Vec::new();
-        for relation in relations {
-            if let Some(name) = names.get(&relation.term_id) {
-                tags.push(name.clone());
-            }
-        }
-
+        let tags = relations
+            .into_iter()
+            .filter_map(|relation| {
+                let id = relation.term_id;
+                let name = names.get(&id)?;
+                Some(crate::dto::StorefrontCatalogTag { id, name: name.clone() })
+            })
+            .collect();
         Ok(ProductTagState { tags })
     }
 

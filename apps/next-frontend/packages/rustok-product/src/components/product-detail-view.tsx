@@ -12,6 +12,7 @@
 
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import Link from "@/shared/locale/shopper-navigation";
+import { localizedPath } from "@/shared/seo/site";
 import { ArrowLeft, ChevronLeft, ChevronRight, ExternalLink, Package, X, ZoomIn } from "lucide-react";
 import { Button } from "@/shared/ui/base/button";
 import { useTranslations } from "@rustok/next-fluent/client";
@@ -24,7 +25,7 @@ import {
   buildProductSpecificationLabels,
   buildProductSpecifications,
 } from "../catalog/specifications";
-import { storefrontCatalogReturnHref } from "../catalog/pagination";
+import { parseCatalogTagId, storefrontCatalogReturnHref } from "../catalog/pagination";
 import { storefrontProductTranslation } from "../catalog/localized-product";
 import { ProductShareLink } from "./product-share-link";
 import { ProductDetailSections } from "./product-detail-sections";
@@ -425,14 +426,29 @@ export function ProductDetailView({
   const specsId = `product-specifications-${product.id}`;
   const purchaseId = `product-purchase-${product.id}`;
   const vendor = product.vendor?.trim();
-  const tags: string[] = [];
+  const tagKey = (label: string) => label.trim().replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+  const tagLinks = new Map<string, string | null>();
+  const tagCounts = new Map<string, number>();
+  for (const attachment of product.catalogTags ?? []) {
+    const id = parseCatalogTagId(attachment?.id);
+    const label = typeof attachment?.name === "string" ? tagKey(attachment.name) : "";
+    if (id) tagCounts.set(id, (tagCounts.get(id) ?? 0) + 1);
+    if (label) tagLinks.set(label, tagLinks.has(label) ? null : id ?? null);
+  }
+  const tags: { label: string; href: string | null }[] = [];
   const seenTags = new Set<string>();
   for (const ownerTag of product.tags) {
-    const tag = ownerTag.trim();
-    const key = tag.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
-    if (!tag || seenTags.has(key)) continue;
+    const label = ownerTag.trim();
+    const key = tagKey(label);
+    if (!label || seenTags.has(key)) continue;
     seenTags.add(key);
-    tags.push(tag);
+    const id = tagLinks.get(key);
+    tags.push({
+      label,
+      href: id && tagCounts.get(id) === 1
+        ? localizedPath(locale, "/products") + "?" + new URLSearchParams({ tag_id: id })
+        : null,
+    });
   }
   const tagsLabelId = `product-tags-${product.id}`;
   const brandName = primaryBrandName(product);
@@ -496,9 +512,10 @@ export function ProductDetailView({
             <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-sm">
               <span id={tagsLabelId} className="text-muted-foreground">{t("tagsLabel")}</span>
               <ul aria-labelledby={tagsLabelId} className="flex min-w-0 list-none flex-wrap gap-x-2 gap-y-1">
-                {tags.map((tag, index) => (
-                  <li key={tag} className="min-w-0 [overflow-wrap:anywhere]">
-                    <bdi>{tag}</bdi>{index < tags.length - 1 && <span aria-hidden="true">,</span>}
+                {tags.map(({ label, href }, index) => (
+                  <li key={label} className="min-w-0 [overflow-wrap:anywhere]">
+                    {href ? <Link href={href} prefetch={false} className="rounded underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"><bdi>{label}</bdi></Link>
+                      : <bdi>{label}</bdi>}{index < tags.length - 1 && <span aria-hidden="true">,</span>}
                   </li>
                 ))}
               </ul>

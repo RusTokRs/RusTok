@@ -161,6 +161,8 @@ pub struct ProductDetail {
     #[serde(rename = "productType")]
     pub product_type: Option<String>,
     pub tags: Vec<String>,
+    #[serde(rename = "catalogTags", default, skip_serializing_if = "Vec::is_empty")]
+    pub catalog_tags: Vec<CatalogProductTag>,
     #[serde(rename = "publishedAt")]
     pub published_at: Option<String>,
     /// Locale-resolved product gallery; empty until the product has media.
@@ -175,6 +177,13 @@ pub struct ProductDetail {
     /// storefront.
     #[serde(default)]
     pub attributes: Vec<ProductAttribute>,
+}
+
+/// Exact Product-owned catalog relation, separate from free-text tags.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct CatalogProductTag {
+    pub id: String,
+    pub name: String,
 }
 
 /// One display-ready product specification.

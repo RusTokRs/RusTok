@@ -10,6 +10,9 @@ product-list-attributeFiltersLabel = Фильтры по атрибутам
 product-list-attributeFiltersPlaceholder = color=red;weight=12.5
 product-list-backToCatalog = Назад в каталог
 product-list-categoryLabel = Категория
+product-list-tag-filter = Тег
+product-list-remove-tag = Снять фильтр по тегу
+product-list-invalid-tag = Этот фильтр по тегу недействителен.
 product-list-empty = Опубликованные товары пока недоступны.
 product-list-facetsClear = Очистить фильтры
 # Bucket counts are rendered by the code-owned panel count template, not by Fluent.

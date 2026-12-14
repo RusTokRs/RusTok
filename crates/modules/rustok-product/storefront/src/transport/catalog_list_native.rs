@@ -24,6 +24,7 @@ pub async fn fetch_products(
         locale,
         controls.search,
         controls.category_id,
+        controls.tag_id,
         controls.sort_by,
         controls.sort_direction,
         controls.attribute_filters,
@@ -83,6 +84,7 @@ async fn storefront_catalog_list_native(
     locale: Option<String>,
     search: Option<String>,
     category_id: Option<String>,
+    #[server(default)] tag_id: Option<uuid::Uuid>,
     sort_by: Option<String>,
     sort_direction: Option<String>,
     #[server(default)] attribute_filters: Vec<String>,
@@ -93,6 +95,9 @@ async fn storefront_catalog_list_native(
     #[cfg(feature = "ssr")]
     {
         use rustok_product::StorefrontProductListQuery;
+        if tag_id.is_some_and(|id| id.is_nil()) {
+            return Err(ServerFnError::new("Invalid catalog tag selector"));
+        }
 
         let per_page = per_page.unwrap_or(crate::core::CATALOG_PER_PAGE);
         if per_page != crate::core::CATALOG_PER_PAGE && !crate::core::is_shop_preview_limit(per_page) {
@@ -111,6 +116,7 @@ async fn storefront_catalog_list_native(
             attribute_filters,
         )
         .map_err(|error| map_product_service_error(error, "storefront_catalog_list_input"))?
+        .with_tag_id(tag_id)
         .with_pagination(page, per_page)
         .with_currency_code(currency_code)
         .map_err(|error| map_product_service_error(error, "storefront_catalog_list_input"))?;
@@ -159,6 +165,7 @@ async fn storefront_catalog_list_native(
             locale,
             search,
             category_id,
+            tag_id,
             sort_by,
             sort_direction,
             attribute_filters,

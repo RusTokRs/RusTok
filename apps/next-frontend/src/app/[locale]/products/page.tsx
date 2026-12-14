@@ -9,6 +9,7 @@
  */
 
 import type { Metadata } from "next";
+import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { PublishedCategoryLayout } from "@rustok/pages-frontend";
 import { forLocale, getTranslations } from "@rustok/next-fluent/server";
@@ -28,6 +29,9 @@ import {
   normalizeCatalogSort,
   parseAttributeFilters,
   parseCatalogPage,
+  parseCatalogTagId,
+  catalogNavigationParams,
+  serializeAttributeFilters,
   ProductGrid,
 } from "@rustok/product-frontend";
 import type { ProductCatalogFacet } from "@rustok/product-frontend";
@@ -70,6 +74,8 @@ export default async function ProductsCatalogPage({
   const search = typeof query.search === "string" ? query.search : undefined;
   const categoryId =
     typeof query.category_id === "string" ? query.category_id : undefined;
+  const tagId = parseCatalogTagId(query.tag_id);
+  if (query.tag_id !== undefined && !tagId) notFound();
   const { sortBy, sortDirection } = normalizeCatalogSort(query.sort_by, query.sort_direction);
   const page = parseCatalogPage(query.page);
   const perPage = 12;
@@ -86,6 +92,7 @@ export default async function ProductsCatalogPage({
   const filter = {
     search,
     categoryId,
+    tagId,
     sortBy,
     sortDirection,
     currencyCode,
@@ -99,6 +106,9 @@ export default async function ProductsCatalogPage({
   );
   const catalogText = await getTranslations("Catalog");
   const catalogPath = localizedPath(locale, "/products");
+  const catalogQuery = catalogNavigationParams({
+    categoryId: categoryId ?? "", tagId, currencyCode, sortBy, sortDirection,
+  }, serializeAttributeFilters(attributeFilters), search);
   const retryPath = products.status === "rejected" && await readStorefrontLocaleMode() === "shopper"
     ? cleanStorefrontHref(catalogPath, locale)
     : catalogPath;
@@ -125,9 +135,10 @@ export default async function ProductsCatalogPage({
         <CatalogCategoryHeader
           locale={locale}
           categoryId={categoryId}
+          tagId={tagId}
           categoryOptions={options?.categoryOptions}
           currencyCode={currencyCode}
-          decoration={products.status === "fulfilled" ? (
+          decoration={!tagId && products.status === "fulfilled" ? (
             <Suspense fallback={null}>
               <PublishedCategoryLayout locale={locale} tenantSlug={tenantSlug} />
             </Suspense>
@@ -148,11 +159,12 @@ export default async function ProductsCatalogPage({
               perPage={products.value.perPage}
               hasNext={products.value.hasNext}
               locale={locale}
-              pagination={{ path: catalogPath, query }}
+              pagination={{ path: catalogPath, query: Object.fromEntries(catalogQuery) }}
               categoryOptions={options?.categoryOptions}
               attributeOptions={options?.attributeOptions}
               currentSearch={search}
               currentCategory={categoryId}
+              currentTag={tagId}
               currentSortBy={sortBy}
               currentSortDirection={sortDirection}
               currentAttributeFilters={attributeFilters}

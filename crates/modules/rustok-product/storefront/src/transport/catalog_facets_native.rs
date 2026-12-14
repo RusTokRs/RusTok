@@ -63,6 +63,7 @@ async fn storefront_catalog_facets_native(
     locale: Option<String>,
     search: Option<String>,
     category_id: Option<String>,
+    #[server(default)] tag_id: Option<uuid::Uuid>,
     sort_by: Option<String>,
     sort_direction: Option<String>,
     attribute_filters: Vec<String>,
@@ -71,6 +72,9 @@ async fn storefront_catalog_facets_native(
     #[cfg(feature = "ssr")]
     {
         use rustok_product::StorefrontProductListQuery;
+        if tag_id.is_some_and(|id| id.is_nil()) {
+            return Err(ServerFnError::new("Invalid catalog tag selector"));
+        }
 
         let scope =
             super::native_server_adapter::product_buyer_scope(PRODUCT_STOREFRONT_FACETS_OPERATION)
@@ -84,7 +88,8 @@ async fn storefront_catalog_facets_native(
             sort_direction,
             attribute_filters,
         )
-        .map_err(|error| map_product_service_error(error, "storefront_catalog_facets_input"))?;
+        .map_err(|error| map_product_service_error(error, "storefront_catalog_facets_input"))?
+        .with_tag_id(tag_id);
         let facets = super::native_server_adapter::product_read_call(
             &scope,
             super::native_server_adapter::product_read_port(&scope).load_storefront_catalog_facets(
@@ -113,6 +118,7 @@ async fn storefront_catalog_facets_native(
             locale,
             search,
             category_id,
+            tag_id,
             sort_by,
             sort_direction,
             attribute_filters,
@@ -133,6 +139,7 @@ pub async fn fetch_catalog_facets(
         locale,
         controls.search,
         controls.category_id,
+        controls.tag_id,
         controls.sort_by,
         controls.sort_direction,
         controls.attribute_filters,

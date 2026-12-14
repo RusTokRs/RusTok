@@ -19,10 +19,11 @@ import { storefrontCatalogContext } from "../catalog/pagination";
 import { catalogCategoryNavigation } from "../catalog/shop-categories";
 
 export async function CatalogCategoryHeader({
-  locale, categoryId, categoryOptions, currencyCode, decoration,
+  locale, categoryId, tagId, categoryOptions, currencyCode, decoration,
 }: {
   locale: string;
   categoryId?: string;
+  tagId?: string;
   categoryOptions?: ProductCatalogCategoryOption[];
   currencyCode?: string;
   decoration?: ReactNode;
@@ -35,9 +36,9 @@ export async function CatalogCategoryHeader({
   const relatedTitleId = children.length ? "catalog-child-categories" : "catalog-sibling-categories";
 
   function href(id?: string) {
-    // Category browsing starts a fresh result set. Currency is storefront context;
+    // Category browsing starts a fresh result set. Currency and the exact tag carry over;
     // page, search, sort, other facets, and buyer state do not carry over.
-    const params = storefrontCatalogContext({ currency: currencyCode });
+    const params = storefrontCatalogContext({ currency: currencyCode, tag_id: tagId });
     if (id) params.set("category_id", id);
     const query = params.toString();
     const path = localizedPath(locale, "/products");

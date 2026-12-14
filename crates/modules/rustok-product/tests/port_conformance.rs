@@ -78,6 +78,7 @@ impl MockProductCatalogReadPort {
             variants: Vec::new(),
             images: Vec::new(),
             storefront_attributes: Vec::new(),
+            storefront_catalog_tags: Vec::new(),
         }
     }
 }
@@ -664,6 +665,7 @@ impl ProductCatalogCommandPort for MockProductCatalogCommandPort {
             variants: Vec::new(),
             images: Vec::new(),
             storefront_attributes: Vec::new(),
+            storefront_catalog_tags: Vec::new(),
         })
     }
 

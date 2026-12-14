@@ -15,7 +15,6 @@ import { useTranslations } from "@rustok/next-fluent/client";
 import { Input, NativeSelect } from "@rustok/ui-controls";
 import Link from "@/shared/locale/shopper-navigation";
 import { useStorefrontRouter as useRouter } from "@/shared/locale/shopper-navigation";
-import { useSearchParams } from "next/navigation";
 import {
   ListFilter,
   RotateCcw,
@@ -28,14 +27,16 @@ import type {
 import {
   buildCatalogFacetFiltersView,
   buildCatalogFacetLabels,
+  serializeAttributeFilters,
 } from "../catalog/facets";
-import { resetCatalogFilters } from "../catalog/pagination";
+import { catalogNavigationParams, resetCatalogFilters } from "../catalog/pagination";
 
 interface ProductFiltersProps {
   categoryOptions: ProductCatalogSearchOption[];
   locale: string;
   currentSearch?: string;
   currentCategory?: string;
+  currentTag?: string;
   currentSortBy?: string;
   currentSortDirection?: string;
   currentAttributeFilters?: string[];
@@ -48,6 +49,7 @@ export function ProductFilters({
   locale,
   currentSearch = "",
   currentCategory = "",
+  currentTag,
   currentSortBy = "published_at",
   currentSortDirection = "desc",
   currentAttributeFilters = [],
@@ -55,7 +57,6 @@ export function ProductFilters({
   currencyCode,
 }: ProductFiltersProps) {
   const router = useRouter();
-  const searchParams = useSearchParams();
   const [isPending, startTransition] = useTransition();
   const t = useTranslations("Catalog");
 
@@ -68,6 +69,7 @@ export function ProductFilters({
     {
       search: currentSearch,
       categoryId: currentCategory,
+      tagId: currentTag,
       sortBy: currentSortBy,
       sortDirection: currentSortDirection,
       attributeFilters: currentAttributeFilters,
@@ -76,8 +78,12 @@ export function ProductFilters({
     buildCatalogFacetLabels(locale),
   );
 
+  const appliedParams = () => catalogNavigationParams({
+    categoryId: currentCategory, tagId: currentTag, currencyCode,
+    sortBy: currentSortBy, sortDirection: currentSortDirection,
+  }, serializeAttributeFilters(currentAttributeFilters), currentSearch);
   const updateParam = (key: string, value: string) => {
-    const params = new URLSearchParams(searchParams.toString());
+    const params = appliedParams();
     if (value) {
       params.set(key, value);
     } else {
@@ -95,14 +101,14 @@ export function ProductFilters({
   const resetAll = () => {
     startTransition(() => {
       router.push(
-        resetCatalogFilters(`/${locale}/products`, new URLSearchParams(searchParams.toString())),
+        resetCatalogFilters(`/${locale}/products`, appliedParams()),
       );
     });
   };
 
   const hasActiveFilters =
     Boolean(currentSearch) ||
-    Boolean(currentCategory) ||
+    Boolean(currentCategory) || Boolean(currentTag) ||
     currentAttributeFilters.length > 0 ||
     currentSortBy !== "published_at" ||
     currentSortDirection !== "desc";

@@ -2522,14 +2522,25 @@ impl CommerceQuery {
                 ))
             })?;
 
-        Ok(product.map(|product| {
-            let brand_locale = (product.tenant_id == tenant_id
+        Ok(product.map(|mut product| {
+            let admitted = product.tenant_id == tenant_id
                 && product.status == rustok_product::ProductStatus::Active
                 && product.published_at.is_some()
-                && id.is_none_or(|expected| product.id == expected))
-            .then_some(locale);
+                && id.is_none_or(|expected| product.id == expected);
+            let tags = if admitted {
+                std::mem::take(&mut product.storefront_catalog_tags)
+            } else {
+                Vec::new()
+            };
             let mut view = GqlProduct::from(product);
-            view.storefront_brand_locale = brand_locale;
+            view.storefront_brand_locale = admitted.then_some(locale);
+            view.catalog_tags = tags.into_iter().filter_map(|tag| {
+                let name = tag.name.trim();
+                (!tag.id.is_nil() && !name.is_empty()).then(|| super::GqlStorefrontCatalogTag {
+                    id: tag.id,
+                    name: name.to_owned(),
+                })
+            }).collect();
             view
         }))
     }

@@ -44,7 +44,8 @@ and Brand. The field exposes no Brand metadata or media.
 `filter: { tagId: UUID }`. The Product owner matches the exact tag attachment
 within the current tenant and normal storefront visibility. The filter
 intersects with category, text and attribute filters. It is not a tag-name
-search and does not yet create storefront tag links.
+search. `storefrontProduct.catalogTags { id name }` supplies the exact public
+attachments and localized labels for storefront links, without a second read.
 
 ## Purpose
 

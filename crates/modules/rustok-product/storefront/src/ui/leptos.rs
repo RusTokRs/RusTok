@@ -43,7 +43,7 @@ pub fn ProductView() -> impl IntoView {
             .into_any();
         }
     };
-    let catalog_input = build_catalog_list_input(
+    let mut catalog_input = build_catalog_list_input(
         read_route_query_value(&route_context, "search"),
         read_route_query_value(&route_context, "category_id"),
         read_route_query_value(&route_context, "sort_by"),
@@ -51,6 +51,26 @@ pub fn ProductView() -> impl IntoView {
         read_route_query_value(&route_context, "attribute_filters"),
     )
     .with_currency_code(read_route_query_value(&route_context, "currency"));
+    let tag_id = match crate::catalog_controls::parse_catalog_tag_id(route_context.query_value("tag_id")) {
+        Ok(tag_id) => tag_id,
+        Err(_) => {
+            let locale = route_input.locale.as_deref();
+            let label = t(locale, "product-list-invalid-tag", "This tag filter is invalid.");
+            let clear = t(locale, "product-list-remove-tag", "Remove tag");
+            let base = route_context.module_route_base(
+                resolve_route_segment(route_context.route_segment.as_deref()).as_str(),
+            );
+            let href = crate::core::catalog_list_retry_href(&base, &catalog_input, 1);
+            return view! {
+                <div class="space-y-2">
+                    <rustok_ui_leptos::Alert>{label}</rustok_ui_leptos::Alert>
+                    <a href=href class=button_classes(ButtonVariant::Outline, Size::Sm, None)>{clear}</a>
+                </div>
+            }.into_any();
+        }
+    };
+    catalog_input.tag_id = tag_id;
+    let current_tag_id = tag_id.map(|id| id.to_string());
     let control_labels = build_catalog_search_labels(route_input.locale.as_deref());
     let current_search = catalog_input.search.clone().unwrap_or_default();
     let current_category_id = catalog_input.category_id.clone().unwrap_or_default();
@@ -78,11 +98,14 @@ pub fn ProductView() -> impl IntoView {
         .then(|| {
             apply_ui_query_pairs(
                 &facet_route_base,
-                &[("currency", catalog_input.currency_code.clone())],
+                &[
+                    ("currency", catalog_input.currency_code.clone()),
+                    ("tag_id", current_tag_id.clone()),
+                ],
             )
         });
     let category_navigation_context = StoredValue::new((
-        facet_route_base.clone(),
+        apply_ui_query_pairs(&facet_route_base, &[("tag_id", current_tag_id.clone())]),
         current_category_id.clone(),
         catalog_input.currency_code.clone(),
         route_input.locale.clone(),
@@ -90,7 +113,9 @@ pub fn ProductView() -> impl IntoView {
     let show_category_navigation = !current_category_id.is_empty()
         && route_input.product_id.is_none()
         && route_input.handle.is_none();
-    let category_decoration = StoredValue::new(use_context::<CatalogCategoryDecoration>());
+    let category_decoration = StoredValue::new(
+        use_context::<CatalogCategoryDecoration>().filter(|_| tag_id.is_none()),
+    );
     let facet_controls = catalog_input.clone();
     let support_controls = catalog_input.clone();
     let results_controls = StoredValue::new(catalog_input.clone());
@@ -313,6 +338,7 @@ pub fn ProductView() -> impl IntoView {
                             />
                             <p class="text-xs text-muted-foreground">{attribute_filters_help}</p>
                         </div>
+                        {current_tag_id.map(|value| view! { <input type="hidden" name="tag_id" value=value /> })}
                         <input type="hidden" name="sort_by" value=current_sort_by />
                         <input type="hidden" name="sort_direction" value=current_sort_direction />
                         {currency.map(|value| view! { <input type="hidden" name="currency" value=value /> })}
@@ -562,6 +588,7 @@ fn SelectedProductCard(product: Option<ProductDetail>, category: Option<UiBreadc
     );
     let same_brand = std::mem::take(&mut product.same_brand);
     let brand_base = related_base.clone();
+    let tag_base = related_base.clone();
     let related_currency = crate::core::buyer::route_input(&route_context)
         .ok()
         .and_then(|input| input.currency_code);
@@ -706,7 +733,16 @@ fn SelectedProductCard(product: Option<ProductDetail>, category: Option<UiBreadc
                             {tags_label}": "
                             {view_model.tags.into_iter().enumerate().map(|(index, tag)| view! {
                                 {(index > 0).then_some(", ")}
-                                <bdi dir="auto" class="text-foreground">{tag}</bdi>
+                                {match tag.tag_id {
+                                    Some(id) => view! {
+                                        <a href=crate::core::catalog_tag_href(&tag_base, id)
+                                            class=button_classes(ButtonVariant::Link, Size::Md,
+                                                Some("h-auto min-w-0 max-w-full whitespace-normal p-0 text-start underline [overflow-wrap:anywhere]"))>
+                                            <bdi dir="auto">{tag.name}</bdi>
+                                        </a>
+                                    }.into_any(),
+                                    None => view! { <bdi dir="auto" class="text-foreground">{tag.name}</bdi> }.into_any(),
+                                }}
                             }).collect_view()}
                         </p>
                     })}
@@ -1238,6 +1274,18 @@ fn CatalogRail(
         }
     });
 
+    let tag_filter = crate::core::clear_catalog_tag_href(&module_route_base, &controls).map(|href| {
+        let label = t(locale.as_deref(), "product-list-tag-filter", "Tag");
+        let remove = t(locale.as_deref(), "product-list-remove-tag", "Remove tag");
+        view! {
+            <a href=href aria-label=remove
+                class=button_classes(ButtonVariant::Outline, Size::Sm,
+                    Some("h-auto max-w-full whitespace-normal text-start"))>
+                {label}
+                <Icon name=IconName::X size=14 class="shrink-0" />
+            </a>
+        }
+    });
     let active_filters = if controls.attribute_filters.is_empty() {
         None
     } else {
@@ -1290,6 +1338,7 @@ fn CatalogRail(
         return view! {
             <div class="space-y-4">
                 {applied_search}
+                {tag_filter}
                 {active_filters}
                 {toolbar}
                 <article class="space-y-2 rounded-3xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
@@ -1317,11 +1366,17 @@ fn CatalogRail(
         "page",
         "currency",
     ]
-    .map(|key| (key, read_route_query_value(&route_context, key)));
+    .map(|key| (key, read_route_query_value(&route_context, key)))
+    .into_iter()
+    .chain([("tag_id", route_context.query_value("tag_id").and_then(|tag| {
+        crate::catalog_controls::parse_catalog_tag_id(Some(tag)).ok().flatten().map(|id| id.to_string())
+    }))])
+    .collect::<Vec<_>>();
 
     view! {
         <div class="space-y-4">
             {applied_search}
+            {tag_filter}
             {active_filters}
             {toolbar}
             <CatalogCardGrid items=view_model.items locale price_missing_label

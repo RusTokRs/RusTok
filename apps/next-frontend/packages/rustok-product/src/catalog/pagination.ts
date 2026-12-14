@@ -18,6 +18,14 @@ export const newestPublishedCatalogSort = {
 // Reserve the other half of Product's 16 KiB buyer URL budget for SKU and pricing selectors.
 const MAX_CATALOG_CONTEXT_LENGTH = 8 * 1024;
 
+/** A tag is an owner UUID, never a fuzzy label or multi-value selector. */
+export function parseCatalogTagId(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.length !== 36 ||
+      !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value) ||
+      value === "00000000-0000-0000-0000-000000000000") return undefined;
+  return value.toLowerCase();
+}
+
 /** Only whole ASCII decimals within the GraphQL Int range are routable. */
 export function parseCatalogPage(value: string | string[] | undefined): number {
   if (typeof value !== "string" || !value || /[^0-9]/.test(value))
@@ -66,11 +74,16 @@ function catalogHref(path: string, params: URLSearchParams): string {
 export function storefrontCatalogContext(query: CatalogQuery | URLSearchParams): URLSearchParams {
   const source = catalogQueryParams(query);
   const result = new URLSearchParams();
-  for (const key of ["search", "category_id", "sort_by", "sort_direction", "attribute_filters", "currency"]) {
+  for (const key of ["search", "category_id", "tag_id", "sort_by", "sort_direction", "attribute_filters", "currency"]) {
     const values = source.getAll(key);
     if (values.length !== 1) continue;
     const value = values[0].trim();
     if (!value) continue;
+    if (key === "tag_id") {
+      const tagId = parseCatalogTagId(values[0]);
+      if (tagId) result.set(key, tagId);
+      continue;
+    }
     if (key === "search" && (value.length > 1022 || new TextEncoder().encode(value).length > 1022)) continue;
     if (key === "category_id" && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)) continue;
     if (key === "sort_by" && value !== "published_at" && value !== "created_at") continue;
@@ -109,8 +122,9 @@ export function catalogPageHref(path: string, query: CatalogQuery, page: number)
   return catalogHref(path, params);
 }
 
-interface CatalogRecoveryContext {
+export interface CatalogRecoveryContext {
   categoryId: string;
+  tagId?: string;
   currencyCode?: string;
   sortBy: string;
   sortDirection: string;
@@ -126,6 +140,7 @@ function catalogRecoveryParams(context: CatalogRecoveryContext, search?: string)
   return storefrontCatalogContext({
     search,
     category_id: categoryId,
+    tag_id: context.tagId,
     currency: context.currencyCode,
     sort_by: context.sortBy,
     sort_direction: context.sortDirection,
@@ -143,19 +158,23 @@ export function clearCatalogSearchHref(path: string, context: CatalogRecoveryCon
 }
 
 /** Keep clean scoped discovery controls; omit page to start a fresh result set. */
-export function catalogAppliedAttributesHref(path: string, context: CatalogRecoveryContext, attributeFilters: string, search?: string, page = 1): string {
+export function catalogNavigationParams(context: CatalogRecoveryContext, attributeFilters: string, search?: string, page = 1): URLSearchParams {
   const params = catalogRecoveryParams(context, search);
   if (attributeFilters) params.set("attribute_filters", attributeFilters);
   const selectedPage = parseCatalogPage(String(page));
   if (selectedPage > 1) params.set("page", String(selectedPage));
-  return catalogHref(path, params);
+  return params;
+}
+
+export function catalogAppliedAttributesHref(path: string, context: CatalogRecoveryContext, attributeFilters: string, search?: string, page = 1): string {
+  return catalogHref(path, catalogNavigationParams(context, attributeFilters, search, page));
 }
 
 // Clearing discovery controls must not discard currency or other unrelated route context.
 export function resetCatalogFilters(path: string, query: CatalogQuery | URLSearchParams): string {
   const params = catalogQueryParams(query);
   for (const key of [
-    "search", "category_id", "sort_by", "sort_direction", "attribute_filters", "page",
+    "search", "category_id", "tag_id", "sort_by", "sort_direction", "attribute_filters", "page",
   ]) {
     params.delete(key);
   }
