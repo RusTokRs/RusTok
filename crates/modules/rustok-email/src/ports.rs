@@ -50,7 +50,7 @@ impl crate::EmailService {
                         &request.locale,
                         &request.to,
                         &request.vars,
-                        Some(message_id),
+                        message_id,
                     )
                     .map_err(map_email_error)?;
                 let budget = Duration::from_millis(context.deadline_ms.unwrap_or_default());

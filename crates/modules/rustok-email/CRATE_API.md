@@ -8,7 +8,7 @@
 - **Email Service & Transport**:
   - `EmailService` (`Disabled`, `Smtp`) providing transactional and template-based email delivery.
   - `EmailConfig` and `SmtpConfig` parsed from environment or configuration profiles.
-  - `SmtpEmailSender` and `TransactionalEmailSender` traits.
+  - `SmtpEmailSender` and the narrow `PasswordResetEmailSender` trait.
 - **Template Rendering**:
   - `EmailTemplateProvider` leveraging Tera for localized HTML and plain text email rendering.
   - `RenderedEmail` containing subject, HTML body, and optional plain text content.

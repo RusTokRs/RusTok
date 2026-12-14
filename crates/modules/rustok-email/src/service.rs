@@ -49,25 +49,6 @@ pub trait PasswordResetEmailSender: Send + Sync {
     async fn send_password_reset(&self, email: PasswordResetEmail) -> Result<()>;
 }
 
-/// General-purpose transactional email sender.
-///
-/// Modules register their templates via [`EmailTemplateProvider`] and call
-/// `send_transactional` with a `template_id` and JSON vars. The sender looks up
-/// the provider that handles the template, renders it, and delivers via SMTP.
-///
-/// Template ID convention: `{module_slug}/{action}`
-/// e.g. `"auth/password_reset"`, `"commerce/order_confirmed"`, `"forum/new_reply"`.
-#[async_trait]
-pub trait TransactionalEmailSender: Send + Sync {
-    async fn send_transactional(
-        &self,
-        template_id: &str,
-        locale: &str,
-        to: &str,
-        vars: &serde_json::Value,
-    ) -> Result<()>;
-}
-
 /// Top-level email service — disabled or SMTP-backed.
 #[derive(Clone)]
 pub enum EmailService {
@@ -146,32 +127,6 @@ impl PasswordResetEmailSender for EmailService {
                 Ok(())
             }
             Self::Smtp(sender) => sender.send_password_reset(email).await,
-        }
-    }
-}
-
-#[async_trait]
-impl TransactionalEmailSender for EmailService {
-    async fn send_transactional(
-        &self,
-        template_id: &str,
-        locale: &str,
-        to: &str,
-        vars: &serde_json::Value,
-    ) -> Result<()> {
-        match self {
-            Self::Disabled => {
-                tracing::info!(
-                    template_id,
-                    "Transactional email provider disabled; skipping outbound send"
-                );
-                Ok(())
-            }
-            Self::Smtp(sender) => {
-                sender
-                    .send_transactional(template_id, locale, to, vars)
-                    .await
-            }
         }
     }
 }
@@ -328,12 +283,12 @@ impl SmtpEmailSender {
         locale: &str,
         to: &str,
         vars: &serde_json::Value,
-        message_id: Option<String>,
+        message_id: String,
     ) -> Result<Message> {
         for provider in &self.providers {
             if let Some(result) = provider.render(template_id, locale, vars) {
                 let rendered = result?;
-                return self.build_message(to, &rendered, message_id);
+                return self.build_message(to, &rendered, Some(message_id));
             }
         }
         Err(EmailError::Template(format!(
@@ -389,20 +344,6 @@ impl PasswordResetEmailSender for SmtpEmailSender {
             .multipart(body)
             .map_err(|e| EmailError::Build(e.to_string()))?;
 
-        self.send_message(message).await
-    }
-}
-
-#[async_trait]
-impl TransactionalEmailSender for SmtpEmailSender {
-    async fn send_transactional(
-        &self,
-        template_id: &str,
-        locale: &str,
-        to: &str,
-        vars: &serde_json::Value,
-    ) -> Result<()> {
-        let message = self.prepare_transactional(template_id, locale, to, vars, None)?;
         self.send_message(message).await
     }
 }
@@ -562,6 +503,24 @@ mod tests {
         .await
         .expect("the delivery port must enforce its deadline");
         (result, message)
+    }
+
+    #[tokio::test]
+    async fn delivery_port_returns_a_receipt_after_smtp_acknowledges_the_message() {
+        let (result, message) = smtp_exchange(Some("250 accepted\r\n")).await;
+        let receipt = result.expect("SMTP acknowledged acceptance");
+        assert!(receipt.accepted);
+        assert_eq!(
+            receipt.provider_mode,
+            rustok_email_ports::EmailProviderMode::Smtp
+        );
+        assert_eq!(
+            message
+                .lines()
+                .filter(|line| line.starts_with("Message-ID:"))
+                .count(),
+            1
+        );
     }
 
     #[tokio::test]
