@@ -65,8 +65,10 @@ Next.js storefront client package for the `rustok-product` module (`crates/modul
   retain valid display currency and reset result controls. The Product query and Page Builder
   decoration are unchanged.
 - SEO-ready metadata and a responsive media gallery. Featured Product media starts selected;
-  equal positions retain the owner's attachment order. Thumbnail radios and previous/next
-  controls navigate the same gallery. The [Martfury React Product Default](https://martfury.nouhtml5.com/product/15)
+  equal positions retain the owner's attachment order. The main photo and compact
+  start-side thumbnail rail follow the desktop Martfury layout. On narrower screens,
+  the thumbnails scroll horizontally below the photo. The selected thumbnail uses
+  the storefront accent and retains a separate keyboard-focus indicator. The [Martfury React Product Default](https://martfury.nouhtml5.com/product/15)
   reference informs the photo opening affordance and dark full-screen viewer: click
   the large photo, with the counter and compact controls at the top. Product still
   owns the photos and retains its multi-photo sequence, Escape dismissal, and original

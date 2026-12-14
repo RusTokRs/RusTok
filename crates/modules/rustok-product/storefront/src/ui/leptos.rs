@@ -876,13 +876,13 @@ fn ProductGallery(
     selected: usize,
     locale: Option<String>,
 ) -> impl IntoView {
-    const FRAME: &str = "aspect-square min-w-0 items-center justify-center overflow-hidden rounded-xl border border-border bg-muted/30 p-4 sm:p-6";
+    const FRAME: &str = "aspect-square min-w-0 items-center justify-center overflow-hidden rounded-lg";
     let locale = locale.as_deref();
     let enlarge_label = t(locale, "product.selected.galleryEnlarge", "Open full-size photo (new tab)");
     if images.is_empty() {
         let empty = crate::i18n::t(locale, "product.selected.galleryEmpty", "No product photo");
         return view! {
-            <div class=format!("flex flex-col gap-3 text-sm text-muted-foreground {FRAME}")>
+            <div class=format!("flex flex-col gap-3 border border-border bg-muted/30 p-4 text-sm text-muted-foreground {FRAME}")>
                 <rustok_ui_leptos::Icon name=rustok_ui_leptos::IconName::Package class="size-12" />
                 <span>{empty}</span>
             </div>
@@ -897,7 +897,7 @@ fn ProductGallery(
         let position = gallery_position(locale, 1, count);
         return view! {
             <div data-product-gallery=can_enlarge.then_some("true") data-product-gallery-label=open_label>
-                <ProductGalleryImage image=image.clone() frame=format!("flex {FRAME}") eager=true enlarge_label position counter=format!("1 / {count}") />
+                <ProductGalleryImage image=image.clone() frame=format!("flex bg-card {FRAME}") eager=true enlarge_label position counter=format!("1 / {count}") />
                 {can_enlarge.then(|| view! {
                     <ProductGalleryDialog id=dialog_id locale=dialog_locale multiple=false />
                 })}
@@ -908,30 +908,40 @@ fn ProductGallery(
     let title = crate::i18n::t(locale, "product.selected.galleryTitle", "Product photos");
     let image_label = crate::i18n::t(locale, "product.selected.galleryImage", "Image");
     let group = format!("product-gallery-{product_id}");
-    // Native radios work in the SSR host before any buyer assets load. Each radio,
-    // full image and thumbnail label are siblings so the peer selectors stay local.
+    // The rail stays static: its overflow clips the thumbnails, not the
+    // absolute photo whose containing block is the outer fieldset. The grid
+    // spacer reserves that photo's square, even when the desktop rail is long.
+    // Each radio remains the photo's immediate sibling for native peer CSS and
+    // the existing SKU/lightbox bridge. Place it in-flow with its label so
+    // native keyboard selection can scroll the correct thumbnail into view.
     view! {
         <div data-product-gallery=can_enlarge.then_some("true") data-product-gallery-label=open_label>
-        <fieldset class="grid min-w-0 grid-cols-4 gap-2 sm:grid-cols-6">
+        <fieldset class="relative grid min-w-0 grid-cols-1 gap-2 md:grid-cols-[5rem_minmax(0,1fr)]">
             <legend class="sr-only">{title}</legend>
-            {images.into_iter().enumerate().map(|(index, image)| {
-                let id = crate::core::gallery_radio_id(&product_id, index);
-                let label = format!("{image_label} {}: {}", index + 1, image.alt_text);
-                let thumb_url = image.url.clone();
-                let featured = selected == index;
-                let enlarge_label = enlarge_label.clone();
-                let position = gallery_position(locale, index + 1, count);
-                view! {
-                    <div class="contents">
-                        <input id=id.clone() name=group.clone() type="radio" class="peer sr-only" checked=featured />
-                        <ProductGalleryImage image frame=format!("col-span-full row-start-1 hidden peer-checked:flex {FRAME}") eager=featured enlarge_label position counter=format!("{} / {count}", index + 1) />
-                        <label for=id class="flex aspect-square min-w-0 cursor-pointer items-center justify-center overflow-hidden rounded-lg border border-border bg-card p-1.5 hover:border-primary peer-checked:border-primary peer-checked:ring-1 peer-checked:ring-primary peer-focus-visible:ring-2 peer-focus-visible:ring-ring">
-                            <span class="sr-only">{label}</span>
-                            <img src=thumb_url alt="" loading="lazy" class="h-full w-full object-contain" />
-                        </label>
-                    </div>
-                }
-            }).collect_view()}
+            <div aria-hidden="true" class="pointer-events-none col-start-1 row-start-1 aspect-square w-full md:col-start-2"></div>
+            <div class="col-start-1 row-start-2 flex min-h-0 min-w-0 gap-2 overflow-x-auto overflow-y-hidden p-1 md:row-start-1 md:flex-col md:overflow-x-hidden md:overflow-y-auto md:[contain:size]">
+                {images.into_iter().enumerate().map(|(index, image)| {
+                    let id = crate::core::gallery_radio_id(&product_id, index);
+                    let label = format!("{image_label} {}: {}", index + 1, image.alt_text);
+                    let thumb_url = image.url.clone();
+                    let featured = selected == index;
+                    let enlarge_label = enlarge_label.clone();
+                    let position = gallery_position(locale, index + 1, count);
+                    view! {
+                        <div class="grid shrink-0">
+                            <input id=id.clone() name=group.clone() type="radio"
+                                class="peer col-start-1 row-start-1 size-px self-center justify-self-center opacity-0" checked=featured />
+                            <ProductGalleryImage image
+                                frame=format!("absolute inset-x-0 top-0 hidden peer-checked:flex bg-card md:start-22 {FRAME}")
+                                eager=featured enlarge_label position counter=format!("{} / {count}", index + 1) />
+                            <label for=id class="col-start-1 row-start-1 flex size-16 cursor-pointer items-center justify-center overflow-hidden rounded-md border border-border bg-card p-1 hover:border-primary peer-checked:border-primary peer-focus-visible:ring-2 peer-focus-visible:ring-ring md:size-14">
+                                <span class="sr-only">{label}</span>
+                                <img src=thumb_url alt="" loading="lazy" class="h-full w-full object-contain" />
+                            </label>
+                        </div>
+                    }
+                }).collect_view()}
+            </div>
         </fieldset>
         {can_enlarge.then(|| view! {
             <ProductGalleryDialog id=dialog_id locale=dialog_locale multiple=true />
@@ -965,7 +975,7 @@ fn ProductGalleryImage(
     };
     view! {
         <figure data-product-gallery-frame="true" data-product-gallery-position=position
-            data-product-gallery-counter=counter class=format!("relative {frame}")>
+            data-product-gallery-counter=counter class=frame>
             {match image.enlarge_href {
                 Some(href) => view! {
                     <a

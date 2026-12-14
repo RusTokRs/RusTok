@@ -41,8 +41,10 @@ wires Cart SSR and the optional buyer assets explicitly.
   catalog snapshot, not from the buyer quote. The published Page Builder Product
   Showcase can open this route via the host's locale-aware `catalog:open` action.
   Product detail places the owner-ordered photo gallery beside the existing
-  buyer panel on wide screens and stacks them on small screens. Thumbnail
-  selection uses native labeled radios in both web hosts and does not depend
+  buyer panel on wide screens and stacks them on small screens. Inside the gallery,
+  compact thumbnails run vertically beside the large photo on wide screens and
+  scroll horizontally beneath it on narrow ones. The current thumbnail uses the
+  storefront accent. Selection uses native labeled radios and does not depend
   on buyer hydration or modify the Product/Cart request state. The first photo
   in Product's order loads eagerly; other main images are lazy. Full-size photo
   links keep a direct safe media link as the no-JavaScript fallback. When the

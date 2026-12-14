@@ -10,7 +10,7 @@
 
 "use client";
 
-import { useCallback, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import Link from "@/shared/locale/shopper-navigation";
 import { ArrowLeft, ChevronLeft, ChevronRight, ExternalLink, Package, X, ZoomIn } from "lucide-react";
 import { Button } from "@/shared/ui/base/button";
@@ -81,11 +81,26 @@ function ProductGallery({
     images.findIndex((image) => image.id === (manualImageId ?? preferredImageId)),
   );
   const active = images[activeIndex];
-  const frame = "aspect-square min-w-0 items-center justify-center overflow-hidden rounded-xl border border-border bg-muted/30 p-4 sm:p-6";
+  const thumbnailRail = useRef<HTMLDivElement>(null);
+  const activeThumbnail = useRef<HTMLLabelElement>(null);
+  useEffect(() => {
+    const rail = thumbnailRail.current;
+    const thumbnail = activeThumbnail.current;
+    if (!rail || !thumbnail) return;
+    const viewport = rail.getBoundingClientRect();
+    const tile = thumbnail.getBoundingClientRect();
+    const x = tile.left < viewport.left ? tile.left - viewport.left - 4
+      : tile.right > viewport.right ? tile.right - viewport.right + 4 : 0;
+    const y = tile.top < viewport.top ? tile.top - viewport.top - 4
+      : tile.bottom > viewport.bottom ? tile.bottom - viewport.bottom + 4 : 0;
+    // Keep selection in view without scrolling the page or moving keyboard focus.
+    if (x || y) rail.scrollBy({ left: x, top: y, behavior: "instant" });
+  }, [active?.id]);
+  const frame = "aspect-square min-w-0 items-center justify-center overflow-hidden rounded-lg bg-card";
 
   if (!active) {
     return (
-      <div className={`flex flex-col gap-3 text-sm text-muted-foreground ${frame}`}>
+      <div className={`flex flex-col gap-3 border border-border bg-muted/30 p-4 text-sm text-muted-foreground ${frame}`}>
         <Package aria-hidden="true" className="size-12" />
         <span>{t("galleryEmpty")}</span>
       </div>
@@ -133,8 +148,8 @@ function ProductGallery({
   const lightboxArrow = "pointer-events-auto size-11 shrink-0 rounded-full bg-black/45 text-white hover:bg-black/70 hover:text-white focus-visible:ring-white";
 
   return (
-    <section aria-label={t("galleryTitle")} className={images.length > 1 ? "grid min-w-0 gap-3 sm:grid-cols-[4.25rem_minmax(0,1fr)]" : "min-w-0"}>
-      <div className="relative min-w-0 sm:col-start-2">
+    <section aria-label={t("galleryTitle")} className={images.length > 1 ? "grid min-w-0 gap-2 md:grid-cols-[5rem_minmax(0,1fr)]" : "min-w-0"}>
+      <div className={images.length > 1 ? "relative min-w-0 md:col-start-2 md:row-start-1" : "relative min-w-0"}>
         {isOriginalImageLink(active.url) ? (
           <a
             ref={triggerRef}
@@ -164,24 +179,26 @@ function ProductGallery({
           </a>
         ) : <div className={`flex ${frame}`}>{mainPhoto}</div>}
         {images.length > 1 && (
-          <div className="mt-2 flex items-center justify-center gap-3">
-            <Button type="button" variant="outline" size="icon" aria-label={t("galleryPrevious")} onClick={() => move(-1)}>
-              <ChevronLeft aria-hidden="true" className="rtl:rotate-180" />
-            </Button>
-            <span aria-live="polite" aria-atomic="true" className="min-w-14 text-center text-sm tabular-nums text-muted-foreground">
-              {activeIndex + 1} / {images.length}
+          <>
+            <div className="pointer-events-none absolute inset-x-2 top-1/2 flex -translate-y-1/2 justify-between sm:inset-x-3">
+              <Button type="button" variant="outline" size="icon" className="pointer-events-auto size-10 shrink-0 rounded-full bg-card/95" aria-label={t("galleryPrevious")} onClick={() => move(-1)}>
+                <ChevronLeft aria-hidden="true" className="rtl:rotate-180" />
+              </Button>
+              <Button type="button" variant="outline" size="icon" className="pointer-events-auto size-10 shrink-0 rounded-full bg-card/95" aria-label={t("galleryNext")} onClick={() => move(1)}>
+                <ChevronRight aria-hidden="true" className="rtl:rotate-180" />
+              </Button>
+            </div>
+            <span aria-live="polite" aria-atomic="true" className="sr-only">
+              {t("galleryPosition", { number: activeIndex + 1, total: images.length })}
             </span>
-            <Button type="button" variant="outline" size="icon" aria-label={t("galleryNext")} onClick={() => move(1)}>
-              <ChevronRight aria-hidden="true" className="rtl:rotate-180" />
-            </Button>
-          </div>
+          </>
         )}
       </div>
 
       {images.length > 1 && (
-        <fieldset className="min-w-0 sm:col-start-1 sm:row-start-1">
+        <fieldset className="min-w-0 md:relative md:col-start-1 md:row-start-1">
           <legend className="sr-only">{t("galleryTitle")}</legend>
-          <div className="flex gap-2 overflow-auto p-1 sm:max-h-[min(55vw,28rem)] sm:flex-col">
+          <div ref={thumbnailRail} className="flex min-w-0 gap-2 overflow-x-auto overflow-y-hidden overscroll-contain p-1 md:absolute md:inset-0 md:flex-col md:overflow-x-hidden md:overflow-y-auto">
             {images.map((image, index) => {
               const id = `${group}-${index}`;
               return (
@@ -195,8 +212,9 @@ function ProductGallery({
                     onChange={() => setManualImageId(image.id)}
                   />
                   <label
+                    ref={activeIndex === index ? activeThumbnail : undefined}
                     htmlFor={id}
-                    className="flex size-14 cursor-pointer items-center justify-center overflow-hidden rounded-lg border border-border bg-card p-1 hover:border-primary peer-checked:border-primary peer-checked:ring-1 peer-checked:ring-primary peer-focus-visible:ring-2 peer-focus-visible:ring-ring"
+                    className="flex size-16 cursor-pointer items-center justify-center overflow-hidden rounded-md border border-border bg-card p-1 hover:border-primary peer-checked:border-primary peer-focus-visible:ring-2 peer-focus-visible:ring-ring md:size-14"
                   >
                     <span className="sr-only">
                       {t("galleryImage", { number: index + 1 })}
