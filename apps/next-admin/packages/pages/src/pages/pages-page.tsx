@@ -157,7 +157,16 @@ export default function PagesPage({
             {
               id: 'title',
               header: 'Title',
-              cell: (page) => page.title ?? page.slug ?? page.id
+              cell: (page) => (
+                <>
+                  {page.title ?? page.slug ?? page.id}
+                  {page.status === 'published' && (page.title || page.slug) ? (
+                    <div className='text-muted-foreground text-xs'>
+                      {t('homepages.pageId')}: <code className='break-all'>{page.id}</code>
+                    </div>
+                  ) : null}
+                </>
+              )
             },
             { id: 'slug', header: 'Slug', cell: (page) => page.slug ?? '—' },
             {

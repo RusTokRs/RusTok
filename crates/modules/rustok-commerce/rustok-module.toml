@@ -26,7 +26,7 @@ fulfillment = { version_req = ">=0.1.0" }
 
 [settings]
 storefront_shop_urls = { type = "object", default = {}, description = "Shop address by site language, e.g. { en = 'shopper', ru = 'magazin' }. Enter one URL segment, not a domain or full path. An empty value keeps /shop." }
-storefront_home_page_id = { type = "string", default = "", max = 36, description = "UUID of a published Page Builder page for the shop homepage, independent of the website homepage. Leave empty for the standard shop view." }
+storefront_home_page_id = { type = "string", default = "", max = 36, description = "Legacy setting for installations without channels. For channel sites, use Pages → Homepages. UUID of a published Page Builder page for the shop homepage, independent of the website homepage. Leave empty for the standard shop view." }
 
 [crate]
 entry_type = "CommerceModule"

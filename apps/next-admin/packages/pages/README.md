@@ -76,3 +76,12 @@ Host wiring (already done in `apps/next-admin`):
 - `src/app/dashboard/pages/page.tsx`: renders `PagesPage` with the session
   token/tenant, Rust admin origin (`builderBaseUrl`), and Storefront origin (`storefrontBaseUrl`).
 - Provides deep links to visual editing (`builderUrlForPage`) and, for published pages, to the live storefront page (`storefrontUrlForPage`). Both use the effective locale of the list row rather than the UI language when the row falls back to another translation. A page that is not published has no storefront link; its working copy is previewed in the builder.
+
+**Homepages** (`/dashboard/pages/homepages`) edits published page assignments
+using the Pages owner workspace. Choose a channel, then its default assignment
+or one of its actual targets. For a target, an empty page ID removes the explicit
+override and inherits the same channel’s page for the selected language and
+section. Removing a channel default removes that assignment. Saves use the
+observed workspace revision; reload before repeating an uncertain save. Web
+URL settings stay separate, and an assignment alone does not enable rendering
+on a non-Web storefront.

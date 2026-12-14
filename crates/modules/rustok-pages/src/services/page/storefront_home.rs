@@ -8,6 +8,7 @@
  * You may not remove or alter this copyright notice or license header.
  */
 
+use rustok_channel::{ChannelService, ChannelTargetType, homepage_assignments::ChannelHomepages};
 use rustok_tenant::TenantService;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, TransactionTrait};
 use serde_json::Value;
@@ -33,6 +34,14 @@ pub enum StorefrontSection {
 }
 
 impl StorefrontSection {
+    const fn homepage_key(self) -> &'static str {
+        match self {
+            Self::Shop => "shop",
+            Self::Blog => "blog",
+            Self::Forum => "forum",
+        }
+    }
+
     pub const fn module_slug(self) -> &'static str {
         match self {
             Self::Shop => "commerce",
@@ -59,8 +68,9 @@ impl PageService {
         locale: &str,
         default_locale: &str,
         channel_slug: Option<&str>,
+        web_target: Option<&str>,
     ) -> PagesResult<Option<PublishedHomePage>> {
-        self.storefront_home_with_cache(tenant_id, locale, default_locale, channel_slug, None)
+        self.storefront_home_with_cache(tenant_id, locale, default_locale, channel_slug, web_target, None)
             .await
     }
 
@@ -70,15 +80,16 @@ impl PageService {
         locale: &str,
         default_locale: &str,
         channel_slug: Option<&str>,
+        web_target: Option<&str>,
         cache: Option<PagesCacheReadRuntime>,
     ) -> PagesResult<Option<PublishedHomePage>> {
-        let Some(page_id) = self
-            .storefront_assigned_page_id(tenant_id, "pages", STOREFRONT_HOME_PAGE_ID)
+        let locale = normalize_locale(locale)?;
+        let Some((page_id, legacy)) = self
+            .storefront_assigned_page_id(tenant_id, &locale, channel_slug, web_target, "site", "pages", STOREFRONT_HOME_PAGE_ID)
             .await?
         else {
             return Ok(None);
         };
-        let locale = normalize_locale(locale)?;
         let default_locale = normalize_locale(default_locale)?;
         let txn = self.db.begin().await?;
         let landing = PageBuilderArtifactService::new(self.db.clone())
@@ -92,7 +103,7 @@ impl PageService {
                 channel_slug,
             )
             .await?;
-        let Some(landing) = landing else {
+        let Some(landing) = landing.filter(|entry| legacy || entry.locale == locale) else {
             txn.commit().await?;
             return Ok(None);
         };
@@ -128,12 +139,14 @@ impl PageService {
         locale: &str,
         default_locale: &str,
         channel_slug: Option<&str>,
+        web_target: Option<&str>,
     ) -> PagesResult<Option<PublishedLandingArtifact>> {
         self.storefront_category_layout_with_cache(
             tenant_id,
             locale,
             default_locale,
             channel_slug,
+            web_target,
             None,
         )
         .await
@@ -145,16 +158,18 @@ impl PageService {
         locale: &str,
         default_locale: &str,
         channel_slug: Option<&str>,
+        web_target: Option<&str>,
         cache: Option<PagesCacheReadRuntime>,
     ) -> PagesResult<Option<PublishedLandingArtifact>> {
-        let Some(page_id) = self
-            .storefront_assigned_page_id(tenant_id, "pages", STOREFRONT_CATEGORY_LAYOUT_PAGE_ID)
+        let locale = normalize_locale(locale)?;
+        let Some((page_id, legacy)) = self
+            .storefront_assigned_page_id(tenant_id, &locale, channel_slug, web_target, "category", "pages", STOREFRONT_CATEGORY_LAYOUT_PAGE_ID)
             .await?
         else {
             return Ok(None);
         };
         self.storefront_assigned_landing(
-            tenant_id, page_id, locale, default_locale, channel_slug, cache,
+            tenant_id, page_id, &locale, default_locale, channel_slug, legacy, cache,
         )
         .await
     }
@@ -167,9 +182,10 @@ impl PageService {
         locale: &str,
         default_locale: &str,
         channel_slug: Option<&str>,
+        web_target: Option<&str>,
     ) -> PagesResult<Option<PublishedLandingArtifact>> {
         self.storefront_section_home_with_cache(
-            tenant_id, section, locale, default_locale, channel_slug, None,
+            tenant_id, section, locale, default_locale, channel_slug, web_target, None,
         )
         .await
     }
@@ -181,16 +197,18 @@ impl PageService {
         locale: &str,
         default_locale: &str,
         channel_slug: Option<&str>,
+        web_target: Option<&str>,
         cache: Option<PagesCacheReadRuntime>,
     ) -> PagesResult<Option<PublishedLandingArtifact>> {
-        let Some(page_id) = self
-            .storefront_assigned_page_id(tenant_id, section.module_slug(), STOREFRONT_HOME_PAGE_ID)
+        let locale = normalize_locale(locale)?;
+        let Some((page_id, legacy)) = self
+            .storefront_assigned_page_id(tenant_id, &locale, channel_slug, web_target, section.homepage_key(), section.module_slug(), STOREFRONT_HOME_PAGE_ID)
             .await?
         else {
             return Ok(None);
         };
         self.storefront_assigned_landing(
-            tenant_id, page_id, locale, default_locale, channel_slug, cache,
+            tenant_id, page_id, &locale, default_locale, channel_slug, legacy, cache,
         )
         .await
     }
@@ -202,6 +220,7 @@ impl PageService {
         locale: &str,
         default_locale: &str,
         channel_slug: Option<&str>,
+        legacy: bool,
         cache: Option<PagesCacheReadRuntime>,
     ) -> PagesResult<Option<PublishedLandingArtifact>> {
         let locale = normalize_locale(locale)?;
@@ -212,16 +231,53 @@ impl PageService {
                 tenant_id, page_id, &locale, Some(&default_locale), channel_slug,
             )
             .await
+            .map(|landing| landing.filter(|entry| legacy || entry.locale == locale))
     }
 
     async fn storefront_assigned_page_id(
         &self,
         tenant_id: Uuid,
-        module_slug: &str,
-        setting: &str,
-    ) -> PagesResult<Option<Uuid>> {
+        locale: &str,
+        channel_slug: Option<&str>,
+        web_target: Option<&str>,
+        section: &str,
+        legacy_module_slug: &str,
+        legacy_setting: &str,
+    ) -> PagesResult<Option<(Uuid, bool)>> {
+        if let Some(channel_slug) = channel_slug {
+            let service = ChannelService::new(self.db.clone());
+            let unavailable = |_| PagesError::validation("Channel homepage assignments are unavailable");
+            let Some(channel) = service.get_channel_by_slug(tenant_id, channel_slug).await.map_err(unavailable)?
+                .filter(|row| row.is_active)
+            else {
+                return Ok(None);
+            };
+            let profile = ChannelHomepages::from_channel_settings(&channel.settings).map_err(unavailable)?;
+            let target = if let Some(web_target) = web_target
+                .and_then(|value| ChannelTargetType::WebDomain.normalize_value(value)) {
+                service.homepage_targets(tenant_id, &[channel.id]).await.map_err(unavailable)?
+                    .into_iter()
+                    .find(|target| target.target_type == "web_domain" && target.value == web_target)
+                    .map(|target| target.id)
+            } else {
+                None
+            };
+            let legacy = profile.explicit(target, locale, section).is_none()
+                && !profile.shared.get(locale).is_some_and(|entries| entries.contains_key(section));
+            return Ok(profile.effective(target, locale, section).map(|id| (id, legacy)));
+        }
+        // Keep the pre-channel path only for installations with no Channel
+        // records. An unresolved channel in a multi-channel tenant cannot fall
+        // back to another site's older assignment.
+        let (_, channel_count) = ChannelService::new(self.db.clone())
+            .list_channels(tenant_id, 1, 1)
+            .await
+            .map_err(|_| PagesError::validation("Channel homepage assignments are unavailable"))?;
+        if channel_count != 0 {
+            return Ok(None);
+        }
         let Some(module) = TenantService::new(self.db.clone())
-            .find_tenant_module(tenant_id, module_slug)
+            .find_tenant_module(tenant_id, legacy_module_slug)
             .await?
         else {
             return Ok(None);
@@ -229,7 +285,7 @@ impl PageService {
         if module.enabled == Some(false) {
             return Ok(None);
         }
-        configured_storefront_page_id(&module.settings, setting)
+        configured_storefront_page_id(&module.settings, legacy_setting).map(|id| id.map(|id| (id, true)))
     }
 }
 

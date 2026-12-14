@@ -60,6 +60,7 @@ impl PagesQuery {
                 &locale,
                 &scope.default_locale,
                 scope.channel_slug.as_deref(),
+                scope.web_target.as_deref(),
                 assigned_landing_cache(ctx),
             )
             .await
@@ -93,6 +94,7 @@ impl PagesQuery {
                 &locale,
                 &scope.default_locale,
                 scope.channel_slug.as_deref(),
+                scope.web_target.as_deref(),
                 assigned_landing_cache(ctx),
             )
             .await
@@ -116,6 +118,7 @@ impl PagesQuery {
                 &locale,
                 &scope.default_locale,
                 scope.channel_slug.as_deref(),
+                scope.web_target.as_deref(),
                 assigned_landing_cache(ctx),
             )
             .await
@@ -538,6 +541,7 @@ struct StorefrontAssignmentScope {
     tenant_id: Uuid,
     default_locale: String,
     channel_slug: Option<String>,
+    web_target: Option<String>,
 }
 
 async fn storefront_assignment_scope(
@@ -571,10 +575,18 @@ async fn storefront_assignment_scope(
     for module in modules {
         ensure_public_channel_module_enabled(db, request, module).await?;
     }
+    let web_target = ctx.data_opt::<rustok_api::ChannelContext>()
+        .filter(|channel| channel.tenant_id == tenant_id
+            && channel.is_active
+            && Some(channel.id) == request.and_then(|request| request.channel_id)
+            && Some(channel.slug.as_str()) == channel_slug.as_deref()
+            && channel.target_type.as_deref() == Some("web_domain"))
+        .and_then(|channel| channel.target_value.clone());
     Ok(StorefrontAssignmentScope {
         tenant_id,
         default_locale: tenant.default_locale.clone(),
         channel_slug,
+        web_target,
     })
 }
 

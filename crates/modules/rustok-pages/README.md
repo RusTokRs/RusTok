@@ -72,54 +72,28 @@ channel visibility, deterministic published landing artifacts and page routes.
   Existing page drafts and published artifacts are not rewritten by a starter update.
 - Enforce `pages:*` permissions in adapters and services.
 
-## Website homepage
+## Channel homepages
 
-In Admin → Modules → Pages settings, set `storefront_home_page_id` to the
-UUID of a Page Builder page with a reviewed publication. Leave it blank to
-use the built-in website homepage. The setting selects one page per
-tenant, with the ordinary locale fallback and channel visibility rules.
-Other published Pages remain available at their own URLs and can be selected
-later. Configure/publish the Page first; assignment alone never publishes
-it and never exposes a working copy.
+In Pages → Homepages, select the Channel, then its shared assignments or one of its
+real delivery targets. A single channel does not need a channel picker. An
+assignment refers to a reviewed published page in the chosen language. Web targets
+can override it, and removing that override uses the current shared assignment in
+the same channel. Adding a target does not copy records or require a write to
+Pages; the new target sees the shared values immediately. Changes never cross
+channel boundaries. A channel with no applicable assignment keeps its normal
+built-in view. Non-web targets can inspect inheritance but this workspace does not
+promise a Page Builder renderer for them or expose web URL settings.
 
-Next.js and Leptos render the assigned published landing at the root without
-changing the URL to the Page's slug. The storefront shell and its Commerce
-capabilities stay available independently. If Pages is disabled, the
-assignment is absent, or the page has no public landing for the request,
-the host keeps its built-in home. The public `storefrontHomePage` GraphQL
-query and the native Pages owner return only the safe published landing plus
-localized title and description, not the editable document.
+Shop, Blog, Forum and category decoration appear only if the required modules are
+enabled in the selected channel. These assignments do not change Product,
+navigation, checkout or existing URLs. Channel owns the stored configuration and
+the revision used for updates; Pages owns the published artifact and rechecks its
+tenant, channel visibility, language and integrity on every public read.
 
-## Section homepages
-
-The website root does not serve as the homepage of every installed section.
-Shop, Blog, and Forum each read `storefront_home_page_id` from their **own**
-module settings (Commerce, Blog, and Forum respectively). These independently
-select a published Page Builder page. The Forms module does not publish a section
-route, so it has no homepage assignment.
-
-The storefront mounts the optional publication only on that section's entry
-page. The separate Shop entry does not replace the Product catalog or checkout.
-Blog and Forum keep their own listings, filters and details. Pages and the
-section owner must be effectively enabled for the tenant and current channel
-(Shop also needs Product). The website homepage can still combine content from
-available modules; its assignment does not depend on Shop, Blog or Forum.
-Unavailable or unassigned section pages keep the ordinary section view.
-
-## Storefront category layout
-
-In Admin → Modules → Pages settings, set `storefront_category_layout_page_id`
-to the UUID of a published Page Builder page. One assignment serves all
-verified structural categories for that tenant when Commerce and Product are enabled, with normal locale fallback
-and channel visibility. Use it for content above results, such as a banner,
-editorial copy, or links. Title, subcategory navigation, the live product grid,
-facets, sorting, paging, and canonical category URLs remain Product-owned.
-The normal catalog index and product details do not mount this decoration.
-
-The public `storefrontCategoryLayout` field and hosted Pages reader resolve only
-the currently bound public landing. Blank, unavailable, or disabled assignments
-leave the standard category display; saving an unpublished draft does not
-change the mounted category decoration.
+An additive Channel migration copies prior module homepage selections to the
+then-default active channel per tenant. It never replaces an existing profile
+or copies a legacy assignment to other channels. Where no channel records
+exist, legacy single-site configuration remains readable.
 
 ## Architecture
 

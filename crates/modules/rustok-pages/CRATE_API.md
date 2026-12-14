@@ -60,20 +60,16 @@
   are eligible. Authoring reads may resolve across channels. The response
   preserves the requested locale and uses the locale that owns the matched slug.
 - Published storefront output is selected through immutable landing artifacts.
-  `PageService::storefront_home` and GraphQL `storefrontHomePage(locale: String)`
-  resolve the optional `storefront_home_page_id` module setting for the admitted
-  tenant and channel. They return only the bound public landing and its localized
-  metadata. The storefront keeps its built-in home if there is no eligible page.
-- `PageService::storefront_category_layout` and GraphQL
-  `storefrontCategoryLayout(locale: String)` resolve the optional
-  `storefront_category_layout_page_id` assignment against the same public
-  landing authority. They return only the bound artifact, never page metadata,
-  mutable source, or an alternative Product route. Product decides which
-  requests qualify to mount the category decoration.
-- `PageService::storefront_section_home` and GraphQL
-  `storefrontSectionHome(section: StorefrontSection!, locale: String)` accept
-  only `SHOP`, `BLOG` or `FORUM`. The assigned Page ID is read from the owning
-  module's settings, not from the site-root assignment or the URL.
+  Homepage, category decoration and section-home reads resolve an exact channel
+  and language and prefer the matched Web target's assignment. Otherwise the same
+  channel's shared assignment applies. Other channels are never considered.
+  A copied legacy assignment may still use its original publication fallback.
+  Current explicit assignments require a bound publication in their chosen language.
+- `pagesHomepageChannels` and `pagesHomepageWorkspace` expose actual channels,
+  targets and the available sections to Pages managers.
+  `setPagesHomepageAssignment` changes one slot at the observed Channel-profile
+  revision. The Channel owner locks the record, checks target ownership and
+  preserves unrelated settings; Pages validates the public page and language.
 - There is no public block entity, block service, block DTO or block mutation.
 
 ## Layout selection contract

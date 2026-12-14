@@ -25,8 +25,8 @@ contract = "grapesjs"
 contract_version = "1.1"
 
 [settings]
-storefront_home_page_id = { type = "string", default = "", max = 36, description = "UUID of the published Page Builder page used at the website root, independent of Shop, Blog and Forum. Leave empty for the built-in site homepage." }
-storefront_category_layout_page_id = { type = "string", default = "", max = 36, description = "UUID of the published Page Builder page displayed above results on storefront category pages. Leave empty for the standard category layout." }
+storefront_home_page_id = { type = "string", default = "", max = 36, description = "Legacy setting for installations without channels. For channel sites, use Pages → Homepages. UUID of the published Page Builder page used at the website root, independent of Shop, Blog and Forum. Leave empty for the built-in site homepage." }
+storefront_category_layout_page_id = { type = "string", default = "", max = 36, description = "Legacy setting for installations without channels. For channel sites, use Pages → Homepages. UUID of the published Page Builder page displayed above results on storefront category pages. Leave empty for the standard category layout." }
 builder = { type = "object", default = {}, description = "Existing Pages builder feature controls.", properties = { enabled = { type = "boolean" }, preview = { type = "object", properties = { enabled = { type = "boolean" } } }, properties = { type = "object", properties = { enabled = { type = "boolean" } } }, publish = { type = "object", properties = { enabled = { type = "boolean" } } }, inline_edit = { type = "object", properties = { enabled = { type = "boolean" } } } } }
 
 [crate]
@@ -50,6 +50,11 @@ next_package = "@rustok/pages-admin"
 default_locale = "en"
 supported_locales = ["en", "ru"]
 leptos_locales_path = "admin/locales"
+
+[[provides.admin_ui.child_pages]]
+subpath = "homepages"
+title = "Homepages"
+nav_label = "Homepages"
 
 [[provides.admin_ui.child_pages]]
 subpath = "all"

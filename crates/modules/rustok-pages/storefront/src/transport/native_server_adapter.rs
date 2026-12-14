@@ -18,7 +18,7 @@ pub async fn read_published_storefront_home(
 ) -> Option<crate::model::PublishedStorefrontHome> {
     let scope = trusted_storefront_pages_scope(locale, &[MODULE_SLUG]).await?;
     match scope.service
-        .storefront_home(scope.tenant.id, &scope.locale, &scope.default_locale, scope.channel.as_deref())
+        .storefront_home(scope.tenant.id, &scope.locale, &scope.default_locale, scope.channel.as_deref(), scope.web_target.as_deref())
         .await
     {
         Ok(home) => home.map(|home| crate::model::PublishedStorefrontHome {
@@ -39,7 +39,7 @@ pub async fn read_published_storefront_home(
 pub async fn read_published_storefront_category_layout(locale: &str) -> Option<PublishedLanding> {
     let scope = trusted_storefront_pages_scope(locale, &[MODULE_SLUG, "commerce", "product"]).await?;
     match scope.service
-        .storefront_category_layout(scope.tenant.id, &scope.locale, &scope.default_locale, scope.channel.as_deref())
+        .storefront_category_layout(scope.tenant.id, &scope.locale, &scope.default_locale, scope.channel.as_deref(), scope.web_target.as_deref())
         .await
     {
         Ok(artifact) => artifact.map(published_landing),
@@ -64,7 +64,7 @@ pub async fn read_published_storefront_section_home(
     };
     let scope = trusted_storefront_pages_scope(locale, modules).await?;
     match scope.service.storefront_section_home(
-        scope.tenant.id, section, &scope.locale, &scope.default_locale, scope.channel.as_deref(),
+        scope.tenant.id, section, &scope.locale, &scope.default_locale, scope.channel.as_deref(), scope.web_target.as_deref(),
     ).await {
         Ok(artifact) => artifact.map(published_landing),
         Err(_) => {
@@ -81,6 +81,7 @@ struct TrustedStorefrontPagesScope {
     locale: String,
     default_locale: String,
     channel: Option<String>,
+    web_target: Option<String>,
 }
 
 #[cfg(feature = "ssr")]
@@ -122,6 +123,14 @@ async fn trusted_storefront_pages_scope(
         // Never widen a rejected or incomplete trusted channel selector.
         _ => return None,
     };
+    let web_target = leptos_axum::extract::<rustok_api::OptionalChannel>().await.ok()
+        .and_then(|channel| channel.0)
+        .filter(|selected| selected.tenant_id == tenant.id
+            && selected.is_active
+            && Some(selected.id) == request.channel_id
+            && Some(selected.slug.as_str()) == channel.as_deref()
+            && selected.target_type.as_deref() == Some("web_domain"))
+        .and_then(|selected| selected.target_value);
     let locale = rustok_api::normalize_locale_tag(locale)?;
     let default_locale = normalize_tenant_fallback_locale(&tenant.default_locale);
     let events = host.shared_get::<TransactionalEventBus>()?;
@@ -131,6 +140,7 @@ async fn trusted_storefront_pages_scope(
         locale,
         default_locale,
         channel,
+        web_target,
     })
 }
 

@@ -341,3 +341,13 @@ archived pages. A translation in the selected locale supplies the title and
 editor link if available; otherwise the report uses the first available
 translation or links by page ID. The report never detaches a page and does
 not replace the owner check at deletion.
+
+## Homepages
+
+**Pages → Homepages** scopes an assignment to a real channel, optional delivery
+target, enabled site language and available section. Choose **Channel default**
+to edit the shared assignment for that channel. Clearing a target override
+inherits only its own channel’s default. The current source is shown before an
+edit. Save accepts a published Pages UUID, binds the update to the observed
+revision and reloads before a retry when the result is unconfirmed. Unsupported
+targets appear as unavailable and do not get an editor or public URL.

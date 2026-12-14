@@ -14,6 +14,11 @@ export const pagesNavItems: NavItem[] = [
         url: '/dashboard/pages',
         i18nKey: 'pages',
         shortcut: ['p', 'l']
+      },
+      {
+        title: 'Homepages',
+        url: '/dashboard/pages/homepages',
+        i18nKey: 'pageHomepages'
       }
     ]
   }

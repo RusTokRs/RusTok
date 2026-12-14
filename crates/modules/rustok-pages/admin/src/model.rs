@@ -434,3 +434,59 @@ pub struct SiteSymbolSummary {
     #[serde(rename = "updatedAt", default)]
     pub updated_at: String,
 }
+
+
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct HomepageChannel {
+    pub id: uuid::Uuid,
+    pub name: String,
+    pub slug: String,
+    pub targets: Vec<HomepageTarget>,
+}
+
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct HomepageTarget {
+    pub id: uuid::Uuid,
+    pub target_type: String,
+    pub label: String,
+    pub is_web: bool,
+    pub supports_pages: bool,
+}
+
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct HomepageWorkspace {
+    pub channel_id: uuid::Uuid,
+    pub target_id: Option<uuid::Uuid>,
+    pub revision: i32,
+    pub locales: Vec<String>,
+    pub sections: Vec<HomepageSection>,
+    pub assignments: Vec<HomepageAssignment>,
+}
+
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+pub(crate) struct HomepageSection {
+    pub key: String,
+}
+
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct HomepageAssignment {
+    pub locale: String,
+    pub section: String,
+    pub page_id: Option<uuid::Uuid>,
+    pub inherited_page_id: Option<uuid::Uuid>,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct HomepageAssignmentInput {
+    pub channel_id: uuid::Uuid,
+    pub target_id: Option<uuid::Uuid>,
+    pub expected_revision: i32,
+    pub locale: String,
+    pub section: String,
+    pub page_id: Option<uuid::Uuid>,
+}
