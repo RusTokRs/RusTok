@@ -101,6 +101,13 @@ function runVerifier(root) {
 function withTempFixture(options, assertion) {
   const root = withFixture(options);
   try {
+    if (options.mutation) {
+      const [file, mutate] = options.mutation;
+      const original = readFileSync(path.join(root, file), "utf8");
+      const changed = mutate(original);
+      assert.notEqual(changed, original, "mutation must actually change the fixture");
+      writeFixtureFile(root, file, changed);
+    }
     assertion(runVerifier(root));
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -141,3 +148,35 @@ test("cart storefront boundary verifier rejects raw api calls from UI", () => {
     assert.match(result.stderr, /UI adapter must not call raw transport or services/);
   });
 });
+
+const nativePath = "crates/modules/rustok-cart/storefront/src/transport/native_server_adapter.rs";
+const ssrPath = "crates/modules/rustok-cart/storefront/src/transport/native_server_adapter_ssr.rs";
+const transportPath = "crates/modules/rustok-cart/storefront/src/transport/mod.rs";
+
+for (const [label, file, mutate, expected] of [
+  ["commented server binding", nativePath,
+    (source) => source.replace(/#\[cfg_attr\([\s\S]+?\)\]/, "/*$&*/"),
+    /storefront_cart_native must expose its authenticated SSR\/hydrate server function/],
+  ["wrong mutation endpoint", nativePath,
+    (source) => source.replace('endpoint = "cart/remove-line-item"', 'endpoint = "cart/wrong"'),
+    /storefront_cart_remove_line_item must expose its authenticated SSR\/hydrate server function/],
+  ["unprotected native client", nativePath,
+    (source) => source.replace("AuthorizedBrowserClient", "OtherBrowserClient"),
+    /storefront_cart_native must expose its authenticated SSR\/hydrate server function/],
+  ["wrong SSR delegate", nativePath,
+    (source) => source.replace("super::native_server_adapter_ssr::storefront_cart_native", "super::other::storefront_cart_native"),
+    /storefront_cart_native must delegate to its SSR handler/],
+  ["missing SSR handler", ssrPath,
+    (source) => source.replace("async fn storefront_cart_native(", "async fn renamed_cart_native("),
+    /storefront_cart_native must have an SSR handler implementation/],
+  ["unwired SSR module", transportPath,
+    (source) => source.replace("mod native_server_adapter_ssr;", ""),
+    /transport must wire the SSR-only native handlers/],
+]) {
+  test(`cart storefront boundary verifier rejects ${label}`, () => {
+    withTempFixture({ mutation: [file, mutate] }, (result) => {
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, expected);
+    });
+  });
+}
