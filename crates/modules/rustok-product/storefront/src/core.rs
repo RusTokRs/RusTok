@@ -37,7 +37,7 @@ pub struct RouteInput {
     pub quantity: Option<i32>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FetchRequest {
     pub product_id: Option<uuid::Uuid>,
     pub selected_handle: Option<String>,
@@ -433,6 +433,29 @@ pub(crate) struct CatalogCategoryNavigation {
     pub parent: Option<UiBreadcrumb>,
     pub child_label: String,
     pub children: Vec<UiBreadcrumb>,
+}
+
+/// Product-owned structural roots from the same admitted directory as the
+/// catalog filter. The catalog remains responsible for descendant expansion.
+pub(crate) fn shop_category_entrances(
+    catalog_href: &str,
+    categories: &[crate::model::ProductCatalogCategoryOption],
+) -> Vec<(String, String)> {
+    let mut seen = std::collections::HashSet::new();
+    categories.iter().filter_map(|category| {
+        if category.parent_id.is_some() {
+            return None;
+        }
+        let id = uuid::Uuid::parse_str(&category.value).ok().filter(|id| !id.is_nil())?;
+        let label = category.name.trim();
+        if label.is_empty() || !seen.insert(id) {
+            return None;
+        }
+        Some((
+            label.to_owned(),
+            apply_ui_query_pairs(catalog_href, &[("category_id", Some(id.to_string()))]),
+        ))
+    }).take(SHOP_PREVIEW_LIMIT as usize).collect()
 }
 
 pub(crate) fn build_catalog_category_navigation(
@@ -833,6 +856,7 @@ fn catalog_facet_to_grid(facet: &ProductCatalogFacet) -> GridFacet {
 // Keep page numbers representable by the storefront GraphQL Int input on both transports.
 const MAX_CATALOG_PAGE: u64 = i32::MAX as u64;
 pub const CATALOG_PER_PAGE: u64 = 12;
+pub(crate) const SHOP_PREVIEW_LIMIT: u64 = 8;
 
 pub fn parse_catalog_page(raw: Option<&str>) -> u64 {
     raw.filter(|value| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))

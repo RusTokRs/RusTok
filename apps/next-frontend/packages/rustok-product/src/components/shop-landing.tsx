@@ -52,10 +52,10 @@ export async function ShopLanding({ locale, decoration, languages = [], explicit
           </ul>
         </nav>
       )}
-      {decoration}
       <Button asChild>
         <Link href={localizedPath(locale, "/products")}>{storefront("primaryCta")}</Link>
       </Button>
+      {decoration}
     </section>
   );
 }

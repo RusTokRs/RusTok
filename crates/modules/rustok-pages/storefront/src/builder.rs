@@ -50,15 +50,29 @@ pub fn PublishedStorefrontCategoryLayout(locale: String) -> impl IntoView {
 pub fn PublishedStorefrontSectionHome(
     locale: String,
     section: rustok_pages::StorefrontSection,
+    #[prop(optional_no_strip)] fallback: Option<ChildrenFn>,
 ) -> impl IntoView {
     view! {
         <Suspense fallback=|| ()>
             {move || {
                 let locale = locale.clone();
+                let fallback = fallback.clone();
                 Suspend::new(async move {
-                    crate::transport::read_published_storefront_section_home(&locale, section)
-                        .await
-                        .map(|landing| view! { <PublishedLandingBody landing=landing /> })
+                    match crate::transport::read_published_storefront_section_home(&locale, section).await {
+                        Ok(Some(landing)) => view! { <PublishedLandingBody landing=landing /> }.into_any(),
+                        Ok(None) => fallback.as_ref().map_or_else(|| ().into_any(), |render| render()),
+                        Err(()) if fallback.is_some() => view! {
+                            <div class="space-y-2">
+                                <p role="alert" class="text-sm text-destructive">
+                                    {crate::i18n::t(Some(&locale), "pages-section-load-error", "The published section could not be loaded.")}
+                                </p>
+                                <a href="" class="text-sm underline">
+                                    {crate::i18n::t(Some(&locale), "pages-section-retry", "Try again")}
+                                </a>
+                            </div>
+                        }.into_any(),
+                        Err(()) => ().into_any(),
+                    }
                 })
             }}
         </Suspense>

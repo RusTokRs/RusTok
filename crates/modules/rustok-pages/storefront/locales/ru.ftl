@@ -40,3 +40,6 @@ pages-selected-localeLabel = локаль
 pages-selected-slugLabel = выбранный слаг
 pages-subtitle = Этот пакет модуля рендерит реальные данные страниц через GraphQL-контракт модуля pages.
 pages-title = Витрина на основе страниц
+
+pages-section-load-error = Не удалось загрузить опубликованную страницу раздела.
+pages-section-retry = Повторить

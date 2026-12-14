@@ -8,6 +8,7 @@
  * You may not remove or alter this copyright notice or license header.
  */
 
+import type { ReactNode } from "react";
 import { fetchEnabledModules } from "@/shared/api/modules";
 import { getRequestCspNonce } from "@/shared/security/nonce";
 import { fetchPublishedSectionHome, type StorefrontSection } from "../api/pages";
@@ -24,19 +25,22 @@ export async function PublishedSectionHome({
   section,
   locale,
   tenantSlug,
+  fallback = null,
+  unavailable = null,
 }: {
   section: StorefrontSection;
   locale: string;
   tenantSlug: string | null;
+  fallback?: ReactNode;
+  unavailable?: ReactNode;
 }) {
-  if (!tenantSlug) return null;
+  if (!tenantSlug) return unavailable;
   try {
     const enabled = await fetchEnabledModules(tenantSlug);
-    if (!enabled.includes("pages") || !sectionModules[section].every((slug) => enabled.includes(slug))) {
-      return null;
-    }
+    if (!sectionModules[section].every((slug) => enabled.includes(slug))) return null;
+    if (!enabled.includes("pages")) return fallback;
     const landing = await fetchPublishedSectionHome(section, locale, tenantSlug);
-    if (!landing) return null;
+    if (!landing?.html.trim()) return fallback;
     const nonce = await getRequestCspNonce();
     return (
       <PageBuilderContent
@@ -47,6 +51,6 @@ export async function PublishedSectionHome({
       />
     );
   } catch {
-    return null;
+    return unavailable;
   }
 }

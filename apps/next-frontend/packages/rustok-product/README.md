@@ -5,6 +5,11 @@ Next.js storefront client package for the `rustok-product` module (`crates/modul
 ## Responsibilities
 
 - Renders storefront product catalog grids, featured product sections, and rich product detail views.
+- Provides the built-in Shop overview: up to eight owner-projected root
+  category links open the filtered catalog, and up to eight recently published
+  products reuse the catalog grid. Category and product reads can fail
+  independently; a successful empty product list is not a failed read.
+  A published Page Builder Shop assignment takes precedence over this overview.
 - Registers the `product-featured-catalog` slot in `home:afterHero`.
 - Pure URL-driven facet filtering (`ProductFilters`) with drill-down counting, multi-select toggling, and query serialization (`attribute_filters`).
 - Product specifications presentation (`buildProductSpecifications`) with localized boolean labels (`Yes`/`No`, `Да`/`Нет`) and display-ready attributes.

@@ -18,6 +18,7 @@ pub async fn fetch_products(
     locale: Option<String>,
     controls: CatalogListInput,
     page: u64,
+    per_page: u64,
 ) -> Result<ProductList, ApiError> {
     storefront_catalog_list_native(
         locale,
@@ -28,6 +29,7 @@ pub async fn fetch_products(
         controls.attribute_filters,
         controls.currency_code,
         page,
+        Some(per_page),
     )
     .await
     .map_err(ApiError::from)
@@ -86,11 +88,16 @@ async fn storefront_catalog_list_native(
     #[server(default)] attribute_filters: Vec<String>,
     currency_code: Option<String>,
     page: u64,
+    #[server(default)] per_page: Option<u64>,
 ) -> Result<ProductList, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
         use rustok_product::StorefrontProductListQuery;
 
+        let per_page = per_page.unwrap_or(crate::core::CATALOG_PER_PAGE);
+        if !matches!(per_page, crate::core::CATALOG_PER_PAGE | crate::core::SHOP_PREVIEW_LIMIT) {
+            return Err(ServerFnError::new("Unsupported storefront catalog page size"));
+        }
         let scope =
             native_server_adapter::product_buyer_scope(PRODUCT_STOREFRONT_CATALOG_OPERATION)
                 .await?;
@@ -104,7 +111,7 @@ async fn storefront_catalog_list_native(
             attribute_filters,
         )
         .map_err(|error| map_product_service_error(error, "storefront_catalog_list_input"))?
-        .with_pagination(page, crate::core::CATALOG_PER_PAGE)
+        .with_pagination(page, per_page)
         .with_currency_code(currency_code)
         .map_err(|error| map_product_service_error(error, "storefront_catalog_list_input"))?;
         let list_runtime = scope
@@ -157,6 +164,7 @@ async fn storefront_catalog_list_native(
             attribute_filters,
             currency_code,
             page,
+            per_page,
         );
         Err(ServerFnError::new(
             "product/storefront/catalog-list requires the `ssr` feature",

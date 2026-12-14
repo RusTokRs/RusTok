@@ -209,3 +209,12 @@ The Product page shows links to the description and specifications when both
 are present. These links and the full content work without hydration. Empty
 descriptions and specification rows are not rendered. The SKU gallery
 selection uses only the same deliverable photos shown by the gallery.
+
+
+The default Commerce Shop home uses the Product-owned `ShopCatalogPreview`:
+up to eight structural roots from the admitted catalog directory and up to
+eight published list cards, using the same grid presentation as the catalog.
+Category entrances open the normal catalog with `category_id`, so category
+descendants follow the same Product rules. The preview does not fetch a selected
+detail, quotes, or facets. Catalog and category retrieval errors are independent,
+and only a successful empty list shows the empty catalog message.

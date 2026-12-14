@@ -266,8 +266,18 @@ export type AppMessageKey =
   | 'Catalog.searchPlaceholder'
   | 'Catalog-searchSubmit'
   | 'Catalog.searchSubmit'
+  | 'Catalog-shopBrowseCategories'
+  | 'Catalog.shopBrowseCategories'
+  | 'Catalog-shopCategoriesUnavailable'
+  | 'Catalog.shopCategoriesUnavailable'
+  | 'Catalog-shopEmpty'
+  | 'Catalog.shopEmpty'
   | 'Catalog-shopLanguages'
   | 'Catalog.shopLanguages'
+  | 'Catalog-shopPublicationUnavailable'
+  | 'Catalog.shopPublicationUnavailable'
+  | 'Catalog-shopRetry'
+  | 'Catalog.shopRetry'
   | 'Catalog-shopTitle'
   | 'Catalog.shopTitle'
   | 'Catalog-sortBy'
@@ -1320,8 +1330,18 @@ export interface AppMessageArgs {
   'Catalog.searchPlaceholder'?: Record<string, never>;
   'Catalog-searchSubmit'?: Record<string, never>;
   'Catalog.searchSubmit'?: Record<string, never>;
+  'Catalog-shopBrowseCategories'?: Record<string, never>;
+  'Catalog.shopBrowseCategories'?: Record<string, never>;
+  'Catalog-shopCategoriesUnavailable'?: Record<string, never>;
+  'Catalog.shopCategoriesUnavailable'?: Record<string, never>;
+  'Catalog-shopEmpty'?: Record<string, never>;
+  'Catalog.shopEmpty'?: Record<string, never>;
   'Catalog-shopLanguages'?: Record<string, never>;
   'Catalog.shopLanguages'?: Record<string, never>;
+  'Catalog-shopPublicationUnavailable'?: Record<string, never>;
+  'Catalog.shopPublicationUnavailable'?: Record<string, never>;
+  'Catalog-shopRetry'?: Record<string, never>;
+  'Catalog.shopRetry'?: Record<string, never>;
   'Catalog-shopTitle'?: Record<string, never>;
   'Catalog.shopTitle'?: Record<string, never>;
   'Catalog-sortBy'?: Record<string, never>;
@@ -2375,8 +2395,18 @@ export interface AppMessages {
   'Catalog.searchPlaceholder': Record<string, never>;
   'Catalog-searchSubmit': Record<string, never>;
   'Catalog.searchSubmit': Record<string, never>;
+  'Catalog-shopBrowseCategories': Record<string, never>;
+  'Catalog.shopBrowseCategories': Record<string, never>;
+  'Catalog-shopCategoriesUnavailable': Record<string, never>;
+  'Catalog.shopCategoriesUnavailable': Record<string, never>;
+  'Catalog-shopEmpty': Record<string, never>;
+  'Catalog.shopEmpty': Record<string, never>;
   'Catalog-shopLanguages': Record<string, never>;
   'Catalog.shopLanguages': Record<string, never>;
+  'Catalog-shopPublicationUnavailable': Record<string, never>;
+  'Catalog.shopPublicationUnavailable': Record<string, never>;
+  'Catalog-shopRetry': Record<string, never>;
+  'Catalog.shopRetry': Record<string, never>;
   'Catalog-shopTitle': Record<string, never>;
   'Catalog.shopTitle': Record<string, never>;
   'Catalog-sortBy': Record<string, never>;

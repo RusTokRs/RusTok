@@ -13,7 +13,7 @@ import { Suspense } from "react";
 import { notFound, redirect } from "next/navigation";
 import { forLocale } from "@rustok/next-fluent/server";
 import { PublishedSectionHome } from "@rustok/pages-frontend";
-import { ShopLanding } from "@rustok/product-frontend";
+import { ShopCatalog, ShopLanding, ShopOverviewUnavailable } from "@rustok/product-frontend";
 import { getStorefrontTenantSlug } from "@/shared/api/modules";
 import { buildRequestSeoMetadata } from "@/shared/seo/request-site.server";
 import { resolveSeoPageContextForRoute } from "@/shared/seo/runtime";
@@ -55,9 +55,8 @@ export async function renderShop(locale: string, segment: string) {
     readStorefrontLocaleMode(),
   ]);
   if (!route) notFound();
-  if (segment !== route.canonical) {
-    redirect(localeMode === "shopper" ? cleanStorefrontHref(route.href, locale) : route.href);
-  }
+  const publicHref = localeMode === "shopper" ? cleanStorefrontHref(route.href, locale) : route.href;
+  if (segment !== route.canonical) redirect(publicHref);
 
   return (
     <main className="rustok-page-wrapper min-h-screen bg-background">
@@ -72,7 +71,13 @@ export async function renderShop(locale: string, segment: string) {
         explicitLanguageNavigation={localeMode !== null}
         decoration={
           <Suspense fallback={null}>
-            <PublishedSectionHome section="SHOP" locale={locale} tenantSlug={tenantSlug} />
+            <PublishedSectionHome
+              section="SHOP"
+              locale={locale}
+              tenantSlug={tenantSlug}
+              fallback={<ShopCatalog locale={locale} tenantSlug={tenantSlug} retryHref={publicHref} />}
+              unavailable={<ShopOverviewUnavailable locale={locale} retryHref={publicHref} />}
+            />
           </Suspense>
         }
       />

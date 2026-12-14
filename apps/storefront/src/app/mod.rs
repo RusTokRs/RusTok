@@ -165,26 +165,44 @@ pub fn StorefrontRouteNotFound(locale: String) -> impl IntoView {
     }
 }
 
-/// Optional published decoration selected by the hosted document route.
+/// Optional published section owner with a host-provided default body.
 #[derive(Clone)]
-pub(crate) struct StorefrontSectionDecoration(pub ChildrenFn);
+pub(crate) struct StorefrontSectionDecoration(
+    pub std::sync::Arc<dyn Fn(Option<ChildrenFn>) -> AnyView + Send + Sync>,
+);
 
 #[component]
 fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl IntoView {
     let enabled_modules = use_enabled_modules().get_untracked();
-    let decoration = use_context::<StorefrontSectionDecoration>().map(|render| (render.0)());
+    let section_owner = use_context::<StorefrontSectionDecoration>();
     #[cfg(all(feature = "ssr", feature = "ui-commerce"))]
     if route_segment == "shop" {
         let body = match catalog_href(&enabled_modules) {
-            Some(catalog_href) => view! {
-                <main>
-                    <rustok_commerce_storefront::ShopHome locale=locale.clone() catalog_href decoration />
-                </main>
-            }.into_any(),
+            Some(catalog_href) => {
+                let product_locale = locale.clone();
+                let product_catalog_href = catalog_href.clone();
+                let fallback: ChildrenFn = std::sync::Arc::new(move || {
+                    view! {
+                        <rustok_product_storefront::ShopCatalogPreview
+                            locale=product_locale.clone() catalog_href=product_catalog_href.clone()
+                        />
+                    }.into_any()
+                });
+                let decoration = Some(match section_owner {
+                    Some(render) => (render.0)(Some(fallback)),
+                    None => fallback(),
+                });
+                view! {
+                    <main>
+                        <rustok_commerce_storefront::ShopHome locale=locale.clone() catalog_href decoration />
+                    </main>
+                }.into_any()
+            }
             None => view! { <StorefrontRouteNotFound locale=locale.clone() /> }.into_any(),
         };
         return view! { <StorefrontLayout locale body /> }.into_any();
     }
+    let decoration = section_owner.map(|render| (render.0)(None));
     let body = match page_for_route_segment(route_segment.as_str(), Some(&enabled_modules)) {
         StorefrontPageLookup::Found(page) => {
             if page.full_width {

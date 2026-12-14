@@ -67,6 +67,22 @@ All implementations must maintain a unified backend, routing, locale, and module
 - Route/query parity between `apps/storefront`, `apps/next-frontend` and `rustok_frontend_mobile` must be maintained at the level of
   key semantics and host contract, even if specific helper implementations differ.
 
+### Built-in Shop landing
+
+The Shop entry remains separate from the site home and the full Product catalog.
+A published Page Builder assignment for the current channel, Web target and
+language takes precedence over built-in merchandising. Without an assignment,
+the Shop landing uses Product's public catalog to show up to eight top-level
+category shortcuts and eight recently published products. Category shortcuts
+open the existing category-filtered catalog, whose results include descendant
+categories; product links keep their existing detail routes. The catalog action
+and language switching remain available independently of the landing content.
+
+Both storefronts reuse the Product-owned card presentation and request-scoped
+catalog admission. They do not synthesize promotions, prices, stock or products.
+An unavailable publication or catalog read is distinct from a successful empty
+response.
+
 ### Built-in section navigation
 
 Generated storefront navigation points to the effective Shop, Blog and Forum

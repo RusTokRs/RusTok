@@ -27,11 +27,13 @@ pub fn ShopHome(locale: String, catalog_href: String, #[prop(optional_no_strip)]
     use rustok_ui::{ButtonVariant, Size, button_classes};
     view! {
         <section class="mx-auto max-w-5xl space-y-6 px-4 py-8">
-            <h1 class="text-4xl font-bold text-foreground">{shop_home_title(&locale)}</h1>
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <h1 class="text-4xl font-bold text-foreground">{shop_home_title(&locale)}</h1>
+                <a href=catalog_href class=button_classes(ButtonVariant::Default, Size::Lg, None)>
+                    {t(Some(&locale), "commerce-shop-open-catalog", "Browse the catalog")}
+                </a>
+            </div>
             {decoration}
-            <a href=catalog_href class=button_classes(ButtonVariant::Default, Size::Lg, None)>
-                {t(Some(&locale), "commerce-shop-open-catalog", "Browse the catalog")}
-            </a>
         </section>
     }
 }

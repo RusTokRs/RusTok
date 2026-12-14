@@ -1126,9 +1126,7 @@ fn CatalogRail(catalog: ProductList) -> impl IntoView {
     }
 
     let has_links = previous.is_some() || next.is_some();
-    let price_missing_label = view_model.price_missing_label.clone();
-    let sale_label = t(locale.as_deref(), "product-list-sale", "Sale");
-    let bundle_label = t(locale.as_deref(), "product-selected-bundle", "Bundle");
+    let price_missing_label = view_model.price_missing_label;
     // Keep the discovery state on this combined list/detail route, not the previous SKU or quote.
     let catalog_query = [
         "search",
@@ -1144,68 +1142,8 @@ fn CatalogRail(catalog: ProductList) -> impl IntoView {
     view! {
         <div class="space-y-4">
             {toolbar}
-            <ul role="list" class="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4">
-                {view_model.items.into_iter().map(|product| {
-                    let href = format!("{}#product-details", apply_ui_query_pairs(&product.href, &catalog_query));
-                    let sale = product.on_sale.then(|| sale_label.clone());
-                    let bundle = product.is_bundle.then(|| bundle_label.clone());
-                    let price_missing_label = price_missing_label.clone();
-                    view! {
-                        <li class="min-w-0">
-                            <article class="h-full">
-                                <Card class="h-full gap-0! overflow-hidden rounded-lg py-0! transition hover:border-primary/50 focus-within:border-primary">
-                                    <a href=href class="group flex h-full flex-col rounded-lg -outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring">
-                                        <div class="relative flex aspect-square items-center justify-center bg-muted/30 p-3 sm:p-5">
-                                            {if let Some(image_url) = product.image_url {
-                                                view! {
-                                                    <img class="h-full w-full object-contain" src=image_url alt=product.image_alt loading="lazy" />
-                                                }.into_any()
-                                            } else {
-                                                view! {
-                                                    <svg aria-hidden="true" class="size-10 text-muted-foreground" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                                                        <path d="m12 2 9 5v10l-9 5-9-5V7l9-5Zm0 10 9-5m-9 5L3 7m9 5v10"/>
-                                                    </svg>
-                                                }.into_any()
-                                            }}
-                                            {if sale.is_some() || bundle.is_some() {
-                                                view! {
-                                                    <div class="absolute inset-s-2 top-2 flex flex-wrap gap-1">
-                                                        {sale.map(|label| view! {
-                                                            <span class="rounded bg-destructive px-1.5 py-0.5 text-xs font-medium text-destructive-foreground">{label}</span>
-                                                        })}
-                                                        {bundle.map(|label| view! {
-                                                            <span class="rounded bg-secondary px-1.5 py-0.5 text-xs font-medium text-secondary-foreground">{label}</span>
-                                                        })}
-                                                    </div>
-                                                }.into_any()
-                                            } else {
-                                                ().into_any()
-                                            }}
-                                        </div>
-                                        <CardContent class="flex flex-1 flex-col gap-1 p-3! sm:p-4!">
-                                            <p class="break-words text-xs text-muted-foreground">{product.vendor}</p>
-                                            <h4 class="line-clamp-2 break-words text-sm font-semibold text-card-foreground group-hover:underline group-focus-visible:underline">{product.title}</h4>
-                                            <div class="mt-auto flex flex-wrap items-baseline gap-x-2 pt-2">
-                                                {match product.price_label {
-                                                    Some(price_label) => view! {
-                                                        <span class="break-words text-sm font-bold tabular-nums text-card-foreground">{price_label}</span>
-                                                    }.into_any(),
-                                                    None => view! {
-                                                        <span class="text-xs text-muted-foreground">{price_missing_label}</span>
-                                                    }.into_any(),
-                                                }}
-                                                {product.compare_at_price_label.map(|label| view! {
-                                                    <del class="text-xs tabular-nums text-muted-foreground">{label}</del>
-                                                })}
-                                            </div>
-                                        </CardContent>
-                                    </a>
-                                </Card>
-                            </article>
-                        </li>
-                    }
-                }).collect_view()}
-            </ul>
+            <CatalogCardGrid items=view_model.items locale price_missing_label
+                catalog_query=catalog_query.to_vec() />
             {has_links.then(|| view! {
                 <nav aria-label=pagination.navigation class="flex items-center gap-4 text-sm">
                     {previous.map(|href| view! { <a class="underline" href=href rel="prev">{pagination.previous_page}</a> })}
@@ -1215,4 +1153,181 @@ fn CatalogRail(catalog: ProductList) -> impl IntoView {
             })}
         </div>
     }.into_any()
+}
+
+
+#[component]
+fn CatalogCardGrid(
+    items: Vec<crate::core::ProductCatalogRailItemViewModel>,
+    #[prop(optional_no_strip)] locale: Option<String>,
+    price_missing_label: String,
+    #[prop(optional)] catalog_query: Vec<(&'static str, Option<String>)>,
+    #[prop(optional)] preview: bool,
+) -> impl IntoView {
+    let sale_label = t(locale.as_deref(), "product-list-sale", "Sale");
+    let bundle_label = t(locale.as_deref(), "product-selected-bundle", "Bundle");
+    view! {
+        <ul role="list" class="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4">
+            {items.into_iter().map(|product| {
+                let href = format!("{}#product-details", apply_ui_query_pairs(&product.href, &catalog_query));
+                let sale = product.on_sale.then(|| sale_label.clone());
+                let bundle = product.is_bundle.then(|| bundle_label.clone());
+                let price_missing_label = price_missing_label.clone();
+                view! {
+                    <li class="min-w-0">
+                        <article class="h-full">
+                            <Card class="h-full gap-0! overflow-hidden rounded-lg py-0! transition hover:border-primary/50 focus-within:border-primary">
+                                <a href=href class="group flex h-full flex-col rounded-lg -outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring">
+                                    <div class="relative flex aspect-square items-center justify-center bg-muted/30 p-3 sm:p-5">
+                                        {if let Some(image_url) = product.image_url {
+                                            view! {
+                                                <img class="h-full w-full object-contain" src=image_url alt=product.image_alt loading="lazy" />
+                                            }.into_any()
+                                        } else {
+                                            view! {
+                                                <svg aria-hidden="true" class="size-10 text-muted-foreground" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                                                    <path d="m12 2 9 5v10l-9 5-9-5V7l9-5Zm0 10 9-5m-9 5L3 7m9 5v10"/>
+                                                </svg>
+                                            }.into_any()
+                                        }}
+                                        {if sale.is_some() || bundle.is_some() {
+                                            view! {
+                                                <div class="absolute inset-s-2 top-2 flex flex-wrap gap-1">
+                                                    {sale.map(|label| view! {
+                                                        <span class="rounded bg-destructive px-1.5 py-0.5 text-xs font-medium text-destructive-foreground">{label}</span>
+                                                    })}
+                                                    {bundle.map(|label| view! {
+                                                        <span class="rounded bg-secondary px-1.5 py-0.5 text-xs font-medium text-secondary-foreground">{label}</span>
+                                                    })}
+                                                </div>
+                                            }.into_any()
+                                        } else {
+                                            ().into_any()
+                                        }}
+                                    </div>
+                                    <CardContent class="flex flex-1 flex-col gap-1 p-3! sm:p-4!">
+                                        <p class="break-words text-xs text-muted-foreground">{product.vendor}</p>
+                                        {if preview {
+                                            view! { <h3 class="line-clamp-2 break-words text-sm font-semibold text-card-foreground group-hover:underline group-focus-visible:underline">{product.title}</h3> }.into_any()
+                                        } else {
+                                            view! { <h4 class="line-clamp-2 break-words text-sm font-semibold text-card-foreground group-hover:underline group-focus-visible:underline">{product.title}</h4> }.into_any()
+                                        }}
+                                        <div class="mt-auto flex flex-wrap items-baseline gap-x-2 pt-2">
+                                            {match product.price_label {
+                                                Some(price_label) => view! {
+                                                    <span class="break-words text-sm font-bold tabular-nums text-card-foreground">{price_label}</span>
+                                                }.into_any(),
+                                                None => view! {
+                                                    <span class="text-xs text-muted-foreground">{price_missing_label}</span>
+                                                }.into_any(),
+                                            }}
+                                            {product.compare_at_price_label.map(|label| view! {
+                                                <del class="text-xs tabular-nums text-muted-foreground">{label}</del>
+                                            })}
+                                        </div>
+                                    </CardContent>
+                                </a>
+                            </Card>
+                        </article>
+                    </li>
+                }
+            }).collect_view()}
+        </ul>
+    }
+}
+
+#[component]
+fn ShopPreviewError(
+    locale: String,
+    categories: bool,
+    error: transport::ProductTransportError,
+) -> impl IntoView {
+    let label = if categories {
+        t(Some(&locale), "product-shop-categories-error", "Categories could not be loaded.")
+    } else {
+        t(Some(&locale), "product-shop-products-error", "Products could not be loaded.")
+    };
+    view! {
+        <div class="space-y-2">
+            <ProductTransportErrorMessage context=label error />
+            <a href="" class="text-sm underline">
+                {t(Some(&locale), "product-shop-retry", "Try again")}
+            </a>
+        </div>
+    }
+}
+
+/// Small Product-owned landing preview, without catalog filters, paging
+/// or the catalog route's selected-product detail/quote reads.
+#[component]
+pub fn ShopCatalogPreview(locale: String, catalog_href: String) -> impl IntoView {
+    let locale = StoredValue::new(locale);
+    let catalog_href = StoredValue::new(catalog_href);
+    let categories = Resource::new_blocking(move || locale.get_value(), transport::fetch_catalog_search_options);
+    let products = Resource::new_blocking(move || locale.get_value(), transport::fetch_shop_catalog);
+    let loading = move || locale.with_value(|locale| t(Some(locale), "product-shop-loading", "Loading catalog…"));
+    view! {
+        <div class="space-y-6">
+            <Suspense fallback=move || view! { <p role="status" class="text-sm text-muted-foreground">{loading()}</p> }>
+                {move || Suspend::new(async move {
+                    let locale = locale.get_value();
+                    match categories.await {
+                        Ok(options) => {
+                            let roots = catalog_href.with_value(|href| {
+                                crate::core::shop_category_entrances(href, &options.category_options)
+                            });
+                            if roots.is_empty() {
+                                return ().into_any();
+                            }
+                            let title = t(Some(&locale), "product-shop-categories", "Shop by category");
+                            view! {
+                                <section class="space-y-2">
+                                    <h2 class="text-lg font-semibold text-foreground">{title.clone()}</h2>
+                                    <nav aria-label=title>
+                                        <ul class="flex flex-wrap gap-2">
+                                            {roots.into_iter().map(|(label, href)| view! {
+                                                <li>
+                                                    <a href=href class=button_classes(
+                                                        ButtonVariant::Outline, Size::Sm, Some("h-auto whitespace-normal text-start")
+                                                    )>{label}</a>
+                                                </li>
+                                            }).collect_view()}
+                                        </ul>
+                                    </nav>
+                                </section>
+                            }.into_any()
+                        }
+                        Err(error) => view! { <ShopPreviewError locale categories=true error /> }.into_any(),
+                    }
+                })}
+            </Suspense>
+            <Suspense fallback=move || view! { <p role="status" class="text-sm text-muted-foreground">{loading()}</p> }>
+                {move || Suspend::new(async move {
+                    let locale = locale.get_value();
+                    match products.await {
+                        Ok(mut catalog) => {
+                            catalog.items.truncate(crate::core::SHOP_PREVIEW_LIMIT as usize);
+                            let view_model = catalog_href.with_value(|href| build_catalog_rail_view_model(
+                                href, &catalog.items, catalog.total, Some(&locale),
+                                build_product_catalog_rail_labels(Some(&locale)),
+                            ));
+                            let content = if view_model.show_empty_state {
+                                view! { <p class="text-sm text-muted-foreground">{view_model.empty_message}</p> }.into_any()
+                            } else {
+                                view! { <CatalogCardGrid items=view_model.items locale=Some(locale)
+                                    price_missing_label=view_model.price_missing_label preview=true /> }.into_any()
+                            };
+                            view! {
+                                <section class="space-y-3">
+                                    <h2 class="text-lg font-semibold text-foreground">{view_model.title}</h2>
+                                    {content}
+                                </section>
+                            }.into_any()
+                        }
+                        Err(error) => view! { <ShopPreviewError locale categories=false error /> }.into_any(),
+                    }
+                })}
+            </Suspense>
+        </div>
+    }
 }

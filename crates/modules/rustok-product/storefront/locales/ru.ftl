@@ -126,3 +126,9 @@ product-buyer-availabilityInStock = В наличии
 product-buyer-availabilityOutOfStock = Нет в наличии
 product-buyer-availabilityToOrder = Под заказ
 product-buyer-availabilityQuantityUnavailable = Запрошенное количество недоступно
+
+product-shop-categories = Покупки по категориям
+product-shop-categories-error = Не удалось загрузить категории.
+product-shop-products-error = Не удалось загрузить товары.
+product-shop-retry = Повторить
+product-shop-loading = Загрузка каталога…
