@@ -8,47 +8,17 @@
  * You may not remove or alter this copyright notice or license header.
  */
 
-import type { Metadata } from "next";
-import { Suspense } from "react";
-import { forLocale } from "@rustok/next-fluent/server";
-import { PublishedSectionHome } from "@rustok/pages-frontend";
-import { ShopLanding } from "@rustok/product-frontend";
-import { getStorefrontTenantSlug } from "@/shared/api/modules";
-import { buildSeoMetadata } from "@/shared/seo/metadata";
-import { resolveSeoPageContextForRoute } from "@/shared/seo/runtime";
+import { buildShopMetadata, renderShop } from "@/features/shop/render-shop";
+import { DEFAULT_SHOP_SEGMENT } from "@/features/shop/routes";
 
 type ShopPageProps = { params: Promise<{ locale: string }> };
-const SHOP_ROUTE = "/shop";
 
-export async function generateMetadata({ params }: ShopPageProps): Promise<Metadata> {
+export async function generateMetadata({ params }: ShopPageProps) {
   const { locale } = await params;
-  const t = await forLocale(locale, "Catalog");
-  const seo = await resolveSeoPageContextForRoute({ locale, route: SHOP_ROUTE });
-  return buildSeoMetadata({
-    locale,
-    path: SHOP_ROUTE,
-    title: t("shopTitle"),
-    description: t("subtitle"),
-    context: seo.context,
-  });
+  return buildShopMetadata(locale, DEFAULT_SHOP_SEGMENT);
 }
 
 export default async function ShopPage({ params }: ShopPageProps) {
   const { locale } = await params;
-  return (
-    <main className="rustok-page-wrapper min-h-screen bg-background">
-      <ShopLanding
-        locale={locale}
-        decoration={
-          <Suspense fallback={null}>
-            <PublishedSectionHome
-              section="SHOP"
-              locale={locale}
-              tenantSlug={getStorefrontTenantSlug()}
-            />
-          </Suspense>
-        }
-      />
-    </main>
-  );
+  return renderShop(locale, DEFAULT_SHOP_SEGMENT);
 }

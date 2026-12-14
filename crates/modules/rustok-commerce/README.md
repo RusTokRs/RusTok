@@ -8,6 +8,16 @@ UUID of a published Page Builder page. The storefront exposes `/shop` with
 Commerce and Product admitted; the assignment field also requires Pages.
 The assignment does not change catalog, cart or checkout routes.
 
+Under the same Commerce settings, **Shop URLs by language** writes
+`storefront_shop_urls`, for example `{"en":"shopper","ru":"magazin"}`.
+Each enabled site language uses its own canonical segment independently;
+a blank input keeps `shop`. Either `shopper` or `/shopper` is accepted.
+Enter only one segment using Latin letters, digits or hyphens. A full URL,
+nested path, reserved storefront route, or site-language collision is refused.
+The built-in `/shop` for that language continues to redirect to the current
+address (307); previously configured custom segments are not retained as aliases.
+The map does not enable site languages that a storefront host does not support.
+
 ## Build features
 
 The default `server` feature enables the Commerce runtime and its migrations.

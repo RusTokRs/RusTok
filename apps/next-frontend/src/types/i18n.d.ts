@@ -266,6 +266,8 @@ export type AppMessageKey =
   | 'Catalog.searchPlaceholder'
   | 'Catalog-searchSubmit'
   | 'Catalog.searchSubmit'
+  | 'Catalog-shopLanguages'
+  | 'Catalog.shopLanguages'
   | 'Catalog-shopTitle'
   | 'Catalog.shopTitle'
   | 'Catalog-sortBy'
@@ -1314,6 +1316,8 @@ export interface AppMessageArgs {
   'Catalog.searchPlaceholder'?: Record<string, never>;
   'Catalog-searchSubmit'?: Record<string, never>;
   'Catalog.searchSubmit'?: Record<string, never>;
+  'Catalog-shopLanguages'?: Record<string, never>;
+  'Catalog.shopLanguages'?: Record<string, never>;
   'Catalog-shopTitle'?: Record<string, never>;
   'Catalog.shopTitle'?: Record<string, never>;
   'Catalog-sortBy'?: Record<string, never>;
@@ -2363,6 +2367,8 @@ export interface AppMessages {
   'Catalog.searchPlaceholder': Record<string, never>;
   'Catalog-searchSubmit': Record<string, never>;
   'Catalog.searchSubmit': Record<string, never>;
+  'Catalog-shopLanguages': Record<string, never>;
+  'Catalog.shopLanguages': Record<string, never>;
   'Catalog-shopTitle': Record<string, never>;
   'Catalog.shopTitle': Record<string, never>;
   'Catalog-sortBy': Record<string, never>;

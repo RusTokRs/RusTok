@@ -563,6 +563,7 @@ async fn render_module_page_with_nonce(
         csp_nonce,
         navigation_snapshot,
         enabled_modules,
+        None,
     )
     .await)
 }
@@ -587,24 +588,92 @@ fn section_home_for_document(
     enabled(section.module_slug()).then_some(section)
 }
 
+#[cfg(feature = "ssr")]
+#[derive(Clone)]
+pub(crate) struct ShopDocumentLinks {
+    canonical: String,
+    language_paths: std::collections::HashMap<String, String>,
+}
+
+#[cfg(feature = "ssr")]
+impl ShopDocumentLinks {
+    pub(crate) fn language_path(&self, locale: &str) -> Option<&str> {
+        self.language_paths.get(locale).map(String::as_str)
+    }
+}
+
+#[cfg(all(feature = "ssr", feature = "ui-commerce"))]
+fn is_shop_path_segment(segment: &str) -> bool {
+    !segment.is_empty() && segment.len() <= 64
+        && segment.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+}
+
 #[cfg(all(feature = "ssr", feature = "ui-commerce"))]
 async fn shop_document_response(
-    locale: &str,
+    prefix: Option<&str>,
+    requested_segment: &str,
+    admission: Option<&rustok_api::SiteLocaleAdmission>,
     nonce: Option<&CspNonce>,
     query: std::collections::HashMap<String, String>,
-) -> Response {
+) -> Option<Response> {
+    use rustok_commerce_storefront::DEFAULT_SHOP_SEGMENT;
+
+    let legacy = requested_segment == DEFAULT_SHOP_SEGMENT;
+    if !is_shop_path_segment(requested_segment) {
+        return None;
+    }
+    let default_locale = admission.map(|policy| policy.default_locale()).unwrap_or(DEFAULT_STOREFRONT_LOCALE);
+    let locales = admission.map(|policy| policy.enabled_locales().map(str::to_owned).collect::<Vec<_>>())
+        .filter(|locales| !locales.is_empty())
+        .unwrap_or_else(|| vec![default_locale.to_owned()]);
+    let locale = match prefix {
+        Some(prefix) => normalize_storefront_locale(prefix)
+            .filter(|locale| locales.iter().any(|enabled| enabled == locale)),
+        None => Some(default_locale.to_owned()),
+    };
+    let Some(locale) = locale else {
+        return legacy.then(|| module_route_not_found(default_locale, nonce));
+    };
     let Ok(modules) = read_storefront_modules().await else {
-        return policy_document_response(Err(()), locale, nonce);
+        return legacy.then(|| policy_document_response(Err(()), &locale, nonce));
     };
     if !modules.iter().any(|module| module == "commerce")
         || !matches!(module_route_lookup("products", &modules), StorefrontPageLookup::Found(page) if page.module_slug == "product")
-        || !rustok_commerce_storefront::shop_home_channel_admitted().await
     {
-        return module_route_not_found(locale, nonce);
+        return legacy.then(|| module_route_not_found(&locale, nonce));
     }
-    storefront_html_response(
-        render_module_page_with_modules(locale, "shop", query, None, nonce, None, modules).await,
-    )
+    let routes = match rustok_commerce_storefront::read_admitted_shop_routes(&locales).await {
+        Ok(Some(routes)) => routes,
+        Ok(None) => return legacy.then(|| module_route_not_found(&locale, nonce)),
+        Err(()) => return legacy.then(|| policy_document_response(Err(()), &locale, nonce)),
+    };
+    // Relative, fully reconstructible locations only. Re-check the path parts
+    // before using owner output in an HTTP Location or the public head.
+    let paths: std::collections::HashMap<_, _> = routes.iter().filter_map(|route| {
+        let locale = normalize_storefront_locale(&route.locale)?;
+        let segment = route.segment.as_str();
+        if !locales.contains(&locale) || !is_shop_path_segment(segment) {
+            return None;
+        }
+        let path = format!("/{locale}/{segment}");
+        Some((locale, path))
+    }).collect();
+    let canonical = paths.get(&locale)?.clone();
+    let owner_segment = canonical.rsplit('/').next()?;
+    if requested_segment != owner_segment && !legacy {
+        return None;
+    }
+    let requested_path = match prefix {
+        Some(locale) => format!("/{locale}/{requested_segment}"),
+        None => format!("/{requested_segment}"),
+    };
+    if canonical != requested_path {
+        return Some(redirect_response(&canonical, Some(307)));
+    }
+    let links = ShopDocumentLinks { canonical, language_paths: paths };
+    Some(storefront_html_response(
+        render_module_page_with_modules(locale.as_str(), "shop", query, None, nonce, None, modules, Some(links)).await,
+    ))
 }
 
 #[cfg(all(feature = "ssr", feature = "ui-commerce"))]
@@ -614,20 +683,24 @@ fn with_shop_routes(router: Router) -> Router {
             |nonce: Option<Extension<CspNonce>>,
              admission: Option<Extension<rustok_api::SiteLocaleAdmission>>,
              axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>| async move {
-                let locale = resolve_storefront_locale(None, &query, admission.as_ref().map(|Extension(policy)| policy));
-                shop_document_response(&locale, nonce.as_ref().map(|Extension(value)| value), query).await
+                let nonce = nonce.as_ref().map(|Extension(value)| value);
+                let admission = admission.as_ref().map(|Extension(policy)| policy);
+                shop_document_response(None, "shop", admission, nonce, query)
+                    .await.unwrap_or_else(|| module_route_not_found(
+                        admission.map(|policy| policy.default_locale()).unwrap_or(DEFAULT_STOREFRONT_LOCALE), nonce,
+                    ))
             },
         ))
-        .route("/{locale}/shop", get(
-            |Path(prefix): Path<String>,
+        .route("/{locale}/{section_slug}", get(
+            |Path((prefix, segment)): Path<(String, String)>,
              nonce: Option<Extension<CspNonce>>,
              admission: Option<Extension<rustok_api::SiteLocaleAdmission>>,
              axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>| async move {
                 let nonce = nonce.as_ref().map(|Extension(value)| value);
-                match resolve_localized_storefront_route(&prefix, &query, admission.as_ref().map(|Extension(policy)| policy), nonce) {
-                    Ok(locale) => shop_document_response(&locale, nonce, query).await,
-                    Err(response) => response,
-                }
+                let admission = admission.as_ref().map(|Extension(policy)| policy);
+                let error_locale = resolve_storefront_locale(Some(&prefix), &query, admission);
+                shop_document_response(Some(&prefix), &segment, admission, nonce, query)
+                    .await.unwrap_or_else(|| module_route_not_found(&error_locale, nonce))
             },
         ))
 }
@@ -641,6 +714,7 @@ async fn render_module_page_with_modules(
     csp_nonce: Option<&CspNonce>,
     navigation_snapshot: Option<StorefrontNavigationSnapshot>,
     enabled_modules: Vec<String>,
+    shop_links: Option<ShopDocumentLinks>,
 ) -> String {
     let locale_owned = locale.to_string();
     let route_segment_owned = route_segment.to_string();
@@ -657,10 +731,14 @@ async fn render_module_page_with_modules(
 
     let owner = Owner::new();
     let page_modules = enabled_modules.clone();
+    let canonical = shop_links.as_ref().map(|links| links.canonical.clone());
     let app_html = owner
         .with(|| {
             if let Some(nonce) = surface_nonce {
                 provide_context(nonce);
+            }
+            if let Some(links) = shop_links {
+                provide_context(links);
             }
             if let Some(snapshot) = navigation_snapshot {
                 provide_context(snapshot);
@@ -728,6 +806,9 @@ async fn render_module_page_with_modules(
         rustok_core::html_escape(&enabled_modules.join(","))
     );
     let mut head = head_html;
+    if let Some(canonical) = canonical {
+        head.push_str(&format!(r#"<link rel="canonical" href="{}" />"#, rustok_core::html_escape(&canonical)));
+    }
     if !head.is_empty() {
         head.push('\n');
     }
@@ -905,6 +986,7 @@ async fn render_canonical_pages_response(
         csp_nonce,
         Some(navigation.clone()),
         enabled_modules,
+        None,
     )
     .await;
     let etag = if csp_nonce.is_some() {
@@ -1128,6 +1210,7 @@ async fn render_module_page_response(
         csp_nonce,
         None,
         enabled_modules,
+        None,
     )
     .await;
     let mut response = storefront_html_response(html);
@@ -1537,6 +1620,19 @@ pub fn router(runtime: rustok_api::HostRuntimeContext) -> Router {
                     std::collections::HashMap<String, String>,
                 >| async move {
                     let nonce = nonce.as_ref().map(|Extension(value)| value);
+                    #[cfg(feature = "ui-commerce")]
+                    {
+                        let policy = admission.as_ref().map(|Extension(policy)| policy);
+                        let enabled_locale = normalize_storefront_locale(&locale_path_prefix)
+                            .is_some_and(|locale| policy.is_some_and(|policy| {
+                                policy.enabled_locales().any(|enabled| enabled == locale)
+                            }));
+                        if !enabled_locale {
+                            if let Some(shop) = shop_document_response(None, &locale_path_prefix, policy, nonce, params.clone()).await {
+                                return shop;
+                            }
+                        }
+                    }
                     let locale = match resolve_localized_storefront_route(
                         locale_path_prefix.as_str(),
                         &params,
@@ -2344,6 +2440,7 @@ mod tests {
             Some(&nonce),
             None,
             vec!["nonce-test-module".to_string()],
+            None,
         )
         .await;
         assert!(!html.contains("data-render-error=\"true\""));

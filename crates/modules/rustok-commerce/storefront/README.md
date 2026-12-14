@@ -24,7 +24,11 @@ Leptos storefront UI package for the `rustok-commerce` module.
 - `ShopHome` - locale-aware `/shop` section overview. It links to the Product catalog
   without rendering a second product grid or changing checkout. The host admits it
   only with Commerce and Product enabled for the active tenant and channel and may
-  compose the published Pages artifact there.
+  compose the published Pages artifact there. Each enabled site language has a
+  canonical `/{locale}/{segment}` from Commerce settings. The default-language
+  bare address and the built-in `shop` paths temporarily redirect there; shop
+  language links use each target's canonical path. URL changes do not rename the
+  website root, Product routes, or checkout.
 
 ## Interactions
 

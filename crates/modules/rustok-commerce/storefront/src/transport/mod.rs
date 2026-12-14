@@ -96,38 +96,27 @@ mod tests {
     }
 }
 
-/// The host already applies tenant-effective Commerce and Product policy.
-/// Match the trusted active channel before checking both channel overrides.
+/// Resolve Shop URL settings only for an admitted tenant/channel. The host
+/// applies tenant-effective Commerce and Product policy before calling this.
 #[cfg(feature = "ssr")]
-pub async fn shop_home_channel_admitted() -> bool {
+pub async fn read_admitted_shop_routes(
+    locales: &[String],
+) -> Result<Option<Vec<rustok_commerce::storefront_shop_routes::ShopLocaleRoute>>, ()> {
     use leptos::prelude::use_context;
     use rustok_api::{HostRuntimeContext, RequestContext, TenantContext};
-    use rustok_channel::ChannelService;
+    use rustok_commerce::storefront_shop_routes::{read_shop_routes, shop_route_channel_admitted};
 
-    let Some(host) = use_context::<HostRuntimeContext>() else { return false };
-    let (Ok(tenant), Ok(request)) = (
-        leptos_axum::extract::<TenantContext>().await,
-        leptos_axum::extract::<RequestContext>().await,
-    ) else { return false };
+    let host = use_context::<HostRuntimeContext>().ok_or(())?;
+    let tenant = leptos_axum::extract::<TenantContext>().await.map_err(|_| ())?;
+    let request = leptos_axum::extract::<RequestContext>().await.map_err(|_| ())?;
     if !tenant.is_active || tenant.id.is_nil() || tenant.id != request.tenant_id {
-        return false;
+        return Ok(None);
     }
-    match (request.channel_id, request.channel_slug.as_deref()) {
-        (None, None) => true,
-        (Some(id), Some(slug)) if !id.is_nil() && !slug.is_empty() => {
-            let channel = ChannelService::new(host.db_clone());
-            if !channel.get_channel_by_slug(tenant.id, slug).await
-                .is_ok_and(|selected| selected.is_some_and(|selected| selected.id == id && selected.slug == slug && selected.is_active))
-            {
-                return false;
-            }
-            for module in ["commerce", "product"] {
-                if !channel.is_module_enabled_for_tenant(tenant.id, id, module).await.unwrap_or(false) {
-                    return false;
-                }
-            }
-            true
-        }
-        _ => false,
+    if !shop_route_channel_admitted(host.db(), tenant.id, &request).await.map_err(|_| ())? {
+        return Ok(None);
     }
+    read_shop_routes(host.db(), tenant.id, locales)
+        .await
+        .map(Some)
+        .map_err(|_| ())
 }

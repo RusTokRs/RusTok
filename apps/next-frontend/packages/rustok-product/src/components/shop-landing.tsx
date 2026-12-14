@@ -15,7 +15,11 @@ import { localizedPath } from "@/shared/seo/site";
 import { Button } from "@/shared/ui/base/button";
 
 /** Commerce overview heading and catalog navigation remain owner content. */
-export async function ShopLanding({ locale, decoration }: { locale: string; decoration?: ReactNode }) {
+export async function ShopLanding({ locale, decoration, languages = [] }: {
+  locale: string;
+  decoration?: ReactNode;
+  languages?: readonly { locale: string; href: string }[];
+}) {
   const catalog = await forLocale(locale, "Catalog");
   const storefront = await forLocale(locale, "Storefront");
   return (
@@ -24,6 +28,27 @@ export async function ShopLanding({ locale, decoration }: { locale: string; deco
         {catalog("shopTitle")}
       </h1>
       <p className="max-w-2xl text-sm text-muted-foreground">{catalog("subtitle")}</p>
+      {languages.length > 1 && (
+        <nav aria-label={catalog("shopLanguages")} className="text-sm">
+          <ul className="flex list-none flex-wrap gap-x-4 gap-y-1">
+            {languages.map((language) => {
+              const name = new Intl.DisplayNames([language.locale], { type: "language" })
+                .of(language.locale) ?? language.locale;
+              return (
+                <li key={language.locale}>
+                  {language.locale === locale ? (
+                    <span aria-current="page" lang={language.locale} className="font-semibold">{name}</span>
+                  ) : (
+                    <Link href={language.href} hrefLang={language.locale} lang={language.locale} className="underline">
+                      {name}
+                    </Link>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </nav>
+      )}
       {decoration}
       <Button asChild>
         <Link href={localizedPath(locale, "/products")}>{storefront("primaryCta")}</Link>

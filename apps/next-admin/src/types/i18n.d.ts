@@ -1434,6 +1434,12 @@ export type AppMessageKey =
   | 'modules.settings.integer.invalid'
   | 'modules-settings-shopHomepage'
   | 'modules.settings.shopHomepage'
+  | 'modules-settings-shopUrls-help'
+  | 'modules.settings.shopUrls.help'
+  | 'modules-settings-shopUrls-invalid'
+  | 'modules.settings.shopUrls.invalid'
+  | 'modules-settings-shopUrls-title'
+  | 'modules.settings.shopUrls.title'
   | 'modules-settings-websiteHomepage'
   | 'modules.settings.websiteHomepage'
   | 'modules-settings-writeUnconfirmed'
@@ -4952,6 +4958,12 @@ export interface AppMessageArgs {
   'modules.settings.integer.invalid'?: Record<string, never>;
   'modules-settings-shopHomepage'?: Record<string, never>;
   'modules.settings.shopHomepage'?: Record<string, never>;
+  'modules-settings-shopUrls-help'?: Record<string, never>;
+  'modules.settings.shopUrls.help'?: Record<string, never>;
+  'modules-settings-shopUrls-invalid'?: Record<string, never>;
+  'modules.settings.shopUrls.invalid'?: Record<string, never>;
+  'modules-settings-shopUrls-title'?: Record<string, never>;
+  'modules.settings.shopUrls.title'?: Record<string, never>;
   'modules-settings-websiteHomepage'?: Record<string, never>;
   'modules.settings.websiteHomepage'?: Record<string, never>;
   'modules-settings-writeUnconfirmed'?: Record<string, never>;
@@ -8471,6 +8483,12 @@ export interface AppMessages {
   'modules.settings.integer.invalid': Record<string, never>;
   'modules-settings-shopHomepage': Record<string, never>;
   'modules.settings.shopHomepage': Record<string, never>;
+  'modules-settings-shopUrls-help': Record<string, never>;
+  'modules.settings.shopUrls.help': Record<string, never>;
+  'modules-settings-shopUrls-invalid': Record<string, never>;
+  'modules.settings.shopUrls.invalid': Record<string, never>;
+  'modules-settings-shopUrls-title': Record<string, never>;
+  'modules.settings.shopUrls.title': Record<string, never>;
   'modules-settings-websiteHomepage': Record<string, never>;
   'modules.settings.websiteHomepage': Record<string, never>;
   'modules-settings-writeUnconfirmed': Record<string, never>;

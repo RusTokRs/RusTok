@@ -64,6 +64,7 @@ richText-editor = Rich text editor
 
 Catalog-title = Каталог товаров
 Catalog-shopTitle = Магазин
+Catalog-shopLanguages = Языки магазина
 Catalog-subtitle = Исследуйте нашу коллекцию товаров, вариантов и готовых наборов
 Catalog-viewAll = Смотреть весь каталог
 Catalog-searchPlaceholder = Поиск по каталогу товаров...

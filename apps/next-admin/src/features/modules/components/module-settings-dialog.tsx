@@ -50,6 +50,7 @@ interface ModuleSettingsFieldsContext {
   onSettingsTextChange: (value: string) => void;
   onFieldValidityChange: (field: string, valid: boolean) => void;
   disabled: boolean;
+  visibleSettingKeys: readonly string[];
 }
 
 interface PendingSettingsWrite {
@@ -100,6 +101,7 @@ interface ModuleSettingsDialogProps {
   settingsSchema?: ModuleSettingField[];
   enabledModules?: readonly string[];
   settingsFields?: (context: ModuleSettingsFieldsContext) => ReactNode;
+  settingsExtension?: (context: ModuleSettingsFieldsContext) => ReactNode;
 }
 
 export function ModuleSettingsDialog({
@@ -112,7 +114,8 @@ export function ModuleSettingsDialog({
   apiOpts = {},
   settingsSchema = [],
   enabledModules = [],
-  settingsFields
+  settingsFields,
+  settingsExtension
 }: ModuleSettingsDialogProps) {
   const t = useTranslations('modules');
   const homeSettingLabels = {
@@ -421,19 +424,25 @@ export function ModuleSettingsDialog({
                 </div>
               )
             )}
-            {settingsFields?.({
-              settingsText,
-              onSettingsTextChange: setSettingsText,
-              onFieldValidityChange: (field, valid) => {
-                setInvalidFields((current) => {
-                  const next = new Set(current);
-                  if (valid) next.delete(field);
-                  else next.add(field);
-                  return next;
-                });
-              },
-              disabled: isSaving || lockedDraft
-            })}
+            {[settingsFields, settingsExtension].map((render, index) => (
+              <Fragment key={index}>
+                {render?.({
+                  settingsText,
+                  onSettingsTextChange: setSettingsText,
+                  onFieldValidityChange: (field, valid) => {
+                    setInvalidFields((current) => {
+                      if (current.has(field) === !valid) return current;
+                      const next = new Set(current);
+                      if (valid) next.delete(field);
+                      else next.add(field);
+                      return next;
+                    });
+                  },
+                  disabled: isSaving || lockedDraft,
+                  visibleSettingKeys: visibleSchema.map((field) => field.key)
+                })}
+              </Fragment>
+            ))}
           </Fragment>
 
           <div className='flex items-center justify-between'>

@@ -78,3 +78,10 @@ one 3.30.5 cohort. No `--force` or legacy peer install flags are required, and
 Next build-time type errors are no longer ignored. Full host typecheck/lint and
 scoped Forum tests pass on the installed graph; browser/runtime acceptance is
 separate. See the central richtext plan for dependency evidence and limits.
+
+The Shop overview's public one-segment URL is resolved from the live Commerce
+route map for the exact tenant/channel and enabled locale. The built-in
+`/shop` address redirects to that locale's configured address when it differs.
+Unknown paths or a failed route read do not admit aliases. Metadata uses the
+actual canonical path and exact available locale alternates, and `/products`
+remains the separate Product catalog.

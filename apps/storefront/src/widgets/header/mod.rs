@@ -78,13 +78,20 @@ pub fn Header(
         build_language_links(policy.iter().flat_map(|policy| policy.enabled_locales()));
     #[cfg(not(feature = "ssr"))]
     let language_links = build_language_links([]);
+    #[cfg(feature = "ssr")]
+    let shop_links = use_context::<crate::ShopDocumentLinks>();
     let language_links = language_links
         .into_iter()
         .map(|link| {
+            #[cfg(feature = "ssr")]
+            let href = shop_links.as_ref().and_then(|routes| routes.language_path(&link.locale))
+                .map(str::to_owned).unwrap_or(link.href);
+            #[cfg(not(feature = "ssr"))]
+            let href = link.href;
             view! {
                 <li>
                     <a class="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium text-popover-foreground hover:bg-accent hover:text-accent-foreground transition-colors"
-                        href=link.href hreflang=link.locale.clone() lang=link.locale>
+                        href=href hreflang=link.locale.clone() lang=link.locale>
                         {link.label}
                     </a>
                 </li>

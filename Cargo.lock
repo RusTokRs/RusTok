@@ -13955,7 +13955,6 @@ dependencies = [
  "rustok-api",
  "rustok-cart",
  "rustok-cart-storefront",
- "rustok-channel",
  "rustok-commerce",
  "rustok-customer",
  "rustok-fulfillment-storefront",

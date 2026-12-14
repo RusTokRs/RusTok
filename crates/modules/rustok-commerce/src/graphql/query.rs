@@ -126,6 +126,31 @@ fn product_schema_read_port(
 
 #[Object]
 impl CommerceQuery {
+    /// Exact shop address for each enabled site language, using trusted tenant settings.
+    async fn storefront_shop_routes(
+        &self,
+        ctx: &Context<'_>,
+    ) -> Result<Vec<crate::storefront_shop_routes::ShopLocaleRoute>> {
+        use crate::storefront_shop_routes::{read_shop_routes, shop_route_channel_admitted};
+        rustok_api::graphql::require_modules_enabled(ctx, &[MODULE_SLUG, PRODUCT_MODULE_SLUG]).await?;
+        let tenant = ctx.data::<TenantContext>()?;
+        let request = ctx.data::<RequestContext>()?;
+        let db = ctx.data::<DatabaseConnection>()?;
+        if !tenant.is_active
+            || ctx.data_opt::<AuthContext>().is_some_and(|auth| auth.tenant_id != tenant.id)
+            || !shop_route_channel_admitted(db, tenant.id, request).await.map_err(|_| {
+                <FieldError as GraphQLError>::internal_error("Shop availability could not be verified")
+            })?
+        {
+            return Err(<FieldError as GraphQLError>::permission_denied("Shop is not available"));
+        }
+        let policy = ctx.data::<rustok_api::SiteLocaleAdmission>()?;
+        let locales: Vec<_> = policy.enabled_locales().map(str::to_owned).collect();
+        read_shop_routes(db, tenant.id, &locales).await.map_err(|_| {
+            <FieldError as GraphQLError>::internal_error("Shop addresses are unavailable")
+        })
+    }
+
     /// Owner-consistent planning through the host-selected Product command provider.
     async fn preview_product_variant_axes(
         &self,

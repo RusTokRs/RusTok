@@ -40,6 +40,109 @@ fn tr(locale: Locale, en: &'static str, ru: &'static str) -> &'static str {
     }
 }
 
+#[component]
+fn LocalizedShopUrlsEditor(
+    locale: Locale,
+    value: Signal<String>,
+    disabled: Signal<bool>,
+    on_input: Callback<String>,
+) -> impl IntoView {
+    use rustok_auth_ui::ui::leptos::hooks::use_auth;
+    use rustok_ui_leptos::Input;
+    use serde_json::{Map, Value};
+
+    fn object(value: &str) -> Option<Map<String, Value>> {
+        if value.trim().is_empty() {
+            return Some(Map::new());
+        }
+        serde_json::from_str(value).ok()
+    }
+
+    let auth = use_auth();
+    let generation = Memo::new(move |_| {
+        let scope = auth.client_scope();
+        scope.is_ready().then_some(scope.generation)
+    });
+    let policy = Resource::new(
+        move || generation.get(),
+        |generation| async move {
+            let generation = generation?;
+            let languages = rustok_tenant_admin::site_languages().await.ok()
+                .map(|policy| policy.languages.into_iter()
+                    .filter(|language| language.is_enabled)
+                    .map(|language| (language.locale, language.native_name))
+                    .collect::<Vec<_>>());
+            Some((generation, languages))
+        },
+    );
+    let fallback = move || view! {
+        <ComplexSettingEditor
+            field_type="object".to_string()
+            placeholder=r#"{"en":"shopper","ru":"magazin"}"#
+            array_item_type=None
+            schema_shape=None
+            value
+            disabled
+            on_input
+        />
+    }.into_any();
+    view! {
+        <Suspense fallback=|| ()>
+            {move || {
+                let Some(current) = generation.get() else { return ().into_any() };
+                let Some((resolved, result)) = policy.get().flatten() else { return ().into_any() };
+                if resolved != current {
+                    return ().into_any();
+                }
+                let Some(languages) = result else { return fallback() };
+                if languages.is_empty() || object(&value.get_untracked()).is_none() {
+                    return fallback();
+                }
+                view! {
+                    <div class="space-y-2">
+                        <p class="text-xs text-muted-foreground">
+                            {tr(locale, "Enter one address segment per site language. Leave blank to use shop.", "Введите один сегмент адреса на язык сайта. Если оставить поле пустым, будет использован shop.")}
+                        </p>
+                        {languages.into_iter().map(|(locale_code, native_name)| {
+                            let label = format!("{native_name} ({locale_code})");
+                            let input_id = format!("storefront-shop-url-{locale_code}");
+                            let code = StoredValue::new(locale_code);
+                            let text = Signal::derive(move || {
+                                object(&value.get()).and_then(|mut map| map.remove(&code.get_value()))
+                                    .and_then(|value| value.as_str().map(str::to_owned))
+                                    .unwrap_or_default()
+                            });
+                            view! {
+                                <div class="space-y-1">
+                                    <label for=input_id.clone() class="text-sm font-medium text-card-foreground">{label}</label>
+                                    <Input
+                                        id=input_id
+                                        placeholder="shop"
+                                        disabled
+                                        derived_value=text
+                                        on_change=Callback::new(move |segment: String| {
+                                            if disabled.get_untracked() || generation.get_untracked() != Some(current) {
+                                                return;
+                                            }
+                                            let Some(mut map) = object(&value.get_untracked()) else { return };
+                                            if segment.trim().is_empty() {
+                                                map.remove(&code.get_value());
+                                            } else {
+                                                map.insert(code.get_value(), Value::String(segment));
+                                            }
+                                            on_input.run(Value::Object(map).to_string());
+                                        })
+                                    />
+                                </div>
+                            }
+                        }).collect_view()}
+                    </div>
+                }.into_any()
+            }}
+        </Suspense>
+    }
+}
+
 fn short_checksum(value: Option<&str>) -> Option<String> {
     let value = value?;
     if value.len() > 16 {
@@ -2429,6 +2532,17 @@ pub fn ModuleDetailPanel(input: ModuleDetailPanelInput) -> impl IntoView {
                                                                 </div>
 
                                                                 {match field_type.as_str() {
+                                                                    "object" if selected_slug_for_body.get_value() == "commerce" && field_key == "storefront_shop_urls" => {
+                                                                        let key = field_key.clone();
+                                                                        view! {
+                                                                            <LocalizedShopUrlsEditor
+                                                                                locale
+                                                                                value=Signal::derive(value_for_text)
+                                                                                disabled
+                                                                                on_input=Callback::new(move |next| on_settings_field_input.run((key.clone(), next)))
+                                                                            />
+                                                                        }.into_any()
+                                                                    }
                                                                     "boolean" => {
                                                                         if !field_options.is_empty() {
                                                                             let field_key_for_select = field_key.clone();

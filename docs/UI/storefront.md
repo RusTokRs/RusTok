@@ -43,6 +43,12 @@ All implementations must maintain a unified backend, routing, locale, and module
 ## Canonical Routing and Locale
 
 - Canonical URL policy and alias storage live in the backend/domain layer, not in the storefront host.
+- Commerce owns the Shop landing's locale-to-segment mapping through
+  `storefront_shop_urls` and the public `storefrontShopRoutes` projection. The
+  host matches only an exact admitted locale and owner-issued segment, or the
+  built-in `shop` entry as a temporary redirect to the current mapping. This
+  does not install a wildcard page or change catalog, checkout or site-home URLs.
+
 - The storefront uses a backend preflight for canonical route resolution before rendering a page.
 - Effective locale is selected by the runtime/host layer once and then passed through to the UI surface. A malformed explicit locale path selector is a missing route, not a request to render Home or a module in the fallback locale; valid locale preferences remain subject to tenant site-locale admission.
 - Manifest-entry adapters use `UiRouteContext.locale` and module-owned locale bundles from `[provides.storefront_ui.i18n]`; hardcoded copy is acceptable only as the last fallback for a missing key.

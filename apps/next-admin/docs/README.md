@@ -77,6 +77,10 @@ Local documentation for `apps/next-admin`.
   when saving; manually supplied disabled values are discarded. Visibility changes
   close the editor and invalidate pending UI receipts, so reopening obtains a
   fresh snapshot.
+  Commerce Shop address inputs read the exact enabled site-language selection
+  from the tenant owner. Each field edits only its locale's one-segment route;
+  clearing it removes the override and restores /shop. The server still owns
+  validation and route collision policy.
   Formatting, submission and the Forum/Blog field merges preserve the number
   lexemes received by the editor instead of rounding unrelated large integers.
   Forum numeric controls display and write decimal integers losslessly; an
