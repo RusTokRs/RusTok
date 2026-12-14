@@ -47,14 +47,9 @@ pub fn admin_frontend_build_plan(
             command_parts.push("--release".to_string());
         }
 
-        // A standalone Trunk build runs as CSR; an embedded SSR host needs
-        // the hydration client paired with the server-side page tree.
-        let mode = if manifest.build.server.embed_admin {
-            "hydrate"
-        } else {
-            "csr"
-        };
-        let cargo_features = surface_features(native_build::LeptosSurface::Admin, mode, manifest);
+        // Both Trunk deployments serve a static admin document without an
+        // SSR tree. Use the same-origin browser adapter, not hydration RPCs.
+        let cargo_features = surface_features(native_build::LeptosSurface::Admin, "csr", manifest);
         append_cargo_selection(&mut command_parts, true, &cargo_features);
 
         FrontendBuildPlan {

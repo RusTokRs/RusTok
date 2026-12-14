@@ -45,7 +45,7 @@ fn features(args: &[OsString]) -> Result<Vec<String>, Box<dyn Error>> {
 
     Ok(native_build::leptos_features(
         native_build::LeptosSurface::Admin,
-        "hydrate",
+        "csr",
         installed,
     ))
 }

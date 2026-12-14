@@ -274,7 +274,7 @@ impl AuthContext {
             return false;
         };
         let auth = self.clone();
-        let listener = Closure::<dyn FnMut(web_sys::Event)>::new(move |event| {
+        let listener = Closure::<dyn FnMut(web_sys::Event)>::new(move |event: web_sys::Event| {
             // Unrelated localStorage writes are not Auth transitions.
             if let Some(event) = event.dyn_ref::<web_sys::StorageEvent>()
                 && event.key().is_some_and(|key| {

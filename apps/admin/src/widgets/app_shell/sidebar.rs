@@ -86,7 +86,7 @@ pub fn Sidebar(#[prop(into)] sidebar_open: Signal<bool>) -> impl IntoView {
                                 }}
                             </span>
                             <span class="truncate text-xs text-sidebar-foreground/60">
-                                {move || current_user.get().map(|u| u.role).unwrap_or_else(|| "Workspace".to_string())}
+                                {move || current_user.get().map(|u| u.role).unwrap_or_else(|| i18n.translate("app.nav.workspace"))}
                             </span>
                         </div>
                     </div>
