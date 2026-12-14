@@ -142,7 +142,8 @@ only merges acknowledged variants/axes; it does not rebase dirty document contro
 the separate SKU editor to a surviving variant only when its exact target was retired. Persisted-axis
 writes are blocked while the category is dirty. The mounted Product document and the
 specialized editor sections and mounted grid status/deletion actions now use per-tab
-durable browser journals; the unmounted catalog reference retains memory-only helpers.
+durable browser journals. Confirmed Product changes also emit same-origin peer-write
+notices shared with Next.js; the unmounted catalog reference retains memory-only helpers.
 
 `core/variant_axes.rs`, `ui/variant_axes.rs` and the selected native/GraphQL adapters now own
 existing-axis preview/full-tuple correction/CAS in source. Localized recovery controls persist
