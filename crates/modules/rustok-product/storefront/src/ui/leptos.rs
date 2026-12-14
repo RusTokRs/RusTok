@@ -1091,6 +1091,21 @@ fn CatalogRail(catalog: ProductList, controls: crate::catalog_controls::CatalogL
     let next = next.map(|target| catalog_page_href(&route_context, &module_route_base, target));
     let pagination = catalog_pagination_labels(locale.as_deref());
     let reset_filters = crate::core::catalog_zero_match_reset_href(&module_route_base, &controls, catalog.total);
+    let applied_search = crate::core::applied_catalog_search(&module_route_base, &controls).map(|applied| {
+        let label = t(locale.as_deref(), "product-list-applied-search", "Search");
+        let clear = t(locale.as_deref(), "product-list-clear-search", "Clear search");
+        view! {
+            <div class="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-4 py-3">
+                <p class="min-w-0 max-w-full text-sm text-foreground [overflow-wrap:anywhere]">
+                    <span class="font-medium">{label}": "</span>
+                    <bdi dir="auto" class="break-words">{applied.query}</bdi>
+                </p>
+                <a href=applied.clear_href class=button_classes(ButtonVariant::Outline, Size::Sm, Some("h-auto whitespace-normal text-start"))>
+                    {clear}
+                </a>
+            </div>
+        }
+    });
 
     let results_title = view_model.title;
     let total_label = view_model.total_label;
@@ -1113,6 +1128,7 @@ fn CatalogRail(catalog: ProductList, controls: crate::catalog_controls::CatalogL
         };
         return view! {
             <div class="space-y-4">
+                {applied_search}
                 {toolbar}
                 <article class="space-y-2 rounded-3xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
                     <p>{empty_message}</p>
@@ -1143,6 +1159,7 @@ fn CatalogRail(catalog: ProductList, controls: crate::catalog_controls::CatalogL
 
     view! {
         <div class="space-y-4">
+            {applied_search}
             {toolbar}
             <CatalogCardGrid items=view_model.items locale price_missing_label
                 catalog_query=catalog_query.to_vec() />

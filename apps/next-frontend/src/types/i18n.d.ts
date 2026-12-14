@@ -228,12 +228,16 @@ export type AppMessageKey =
   | 'Cart.unitPrice'
   | 'Catalog-allCategories'
   | 'Catalog.allCategories'
+  | 'Catalog-appliedSearchLabel'
+  | 'Catalog.appliedSearchLabel'
   | 'Catalog-bundleBadge'
   | 'Catalog.bundleBadge'
   | 'Catalog-categoryNavigation'
   | 'Catalog.categoryNavigation'
   | 'Catalog-childCategories'
   | 'Catalog.childCategories'
+  | 'Catalog-clearSearch'
+  | 'Catalog.clearSearch'
   | 'Catalog-empty'
   | 'Catalog.empty'
   | 'Catalog-emptyPage'
@@ -1298,12 +1302,16 @@ export interface AppMessageArgs {
   'Cart.unitPrice'?: Record<string, never>;
   'Catalog-allCategories'?: Record<string, never>;
   'Catalog.allCategories'?: Record<string, never>;
+  'Catalog-appliedSearchLabel'?: Record<string, never>;
+  'Catalog.appliedSearchLabel'?: Record<string, never>;
   'Catalog-bundleBadge'?: Record<string, never>;
   'Catalog.bundleBadge'?: Record<string, never>;
   'Catalog-categoryNavigation'?: Record<string, never>;
   'Catalog.categoryNavigation'?: Record<string, never>;
   'Catalog-childCategories'?: Record<string, never>;
   'Catalog.childCategories'?: Record<string, never>;
+  'Catalog-clearSearch'?: Record<string, never>;
+  'Catalog.clearSearch'?: Record<string, never>;
   'Catalog-empty'?: Record<string, never>;
   'Catalog.empty'?: Record<string, never>;
   'Catalog-emptyPage'?: Record<string, never>;
@@ -2369,12 +2377,16 @@ export interface AppMessages {
   'Cart.unitPrice': Record<string, never>;
   'Catalog-allCategories': Record<string, never>;
   'Catalog.allCategories': Record<string, never>;
+  'Catalog-appliedSearchLabel': Record<string, never>;
+  'Catalog.appliedSearchLabel': Record<string, never>;
   'Catalog-bundleBadge': Record<string, never>;
   'Catalog.bundleBadge': Record<string, never>;
   'Catalog-categoryNavigation': Record<string, never>;
   'Catalog.categoryNavigation': Record<string, never>;
   'Catalog-childCategories': Record<string, never>;
   'Catalog.childCategories': Record<string, never>;
+  'Catalog-clearSearch': Record<string, never>;
+  'Catalog.clearSearch': Record<string, never>;
   'Catalog-empty': Record<string, never>;
   'Catalog.empty': Record<string, never>;
   'Catalog-emptyPage': Record<string, never>;

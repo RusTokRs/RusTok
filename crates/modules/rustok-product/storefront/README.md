@@ -105,7 +105,10 @@ wires Cart SSR and the optional buyer assets explicitly.
   only after the Product list succeeds; it never owns the category heading,
   results, filters, or routes. The rail passes the URL page
   to both native and GraphQL list reads (12 rows per page), while facet counts ignore pagination.
-  Page links preserve the query. An empty later page with matching products
+  Page links preserve the query. Above the regular catalog results, the applied
+  search has a separate clear action that resets the page but keeps the category,
+  attribute filters, display currency and sorting.
+  An empty later page with matching products
   links back to page one without changing filters. When the owner reports zero
   matches for a search or attribute filter, the recovery link clears those
   filters and the page but keeps the category, currency and selected sorting.

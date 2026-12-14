@@ -21,9 +21,11 @@ import {
   catalogPageHref,
   catalogPageTargets,
   catalogSortOptions,
+  clearCatalogSearchHref,
   recoverEmptyCatalogHref,
   type CatalogQuery,
 } from "../catalog/pagination";
+import { serializeAttributeFilters } from "../catalog/facets";
 import { ProductCard } from "./product-card";
 import { ProductFilters } from "./product-filters";
 
@@ -74,14 +76,19 @@ export async function ProductGrid({
   const nextHref = pagination && next !== null
     ? catalogPageHref(pagination.path, pagination.query, next)
     : null;
+  const appliedSearch = currentSearch.trim();
+  const recoveryContext = {
+    categoryId: currentCategory,
+    currencyCode,
+    sortBy: currentSortBy,
+    sortDirection: currentSortDirection,
+  };
+  const clearSearchHref = pagination && showFilters && appliedSearch
+    ? clearCatalogSearchHref(pagination.path, recoveryContext, serializeAttributeFilters(currentAttributeFilters))
+    : null;
   const recoveryHref = pagination && showFilters && total === 0 && products.length === 0 &&
-    (currentSearch.trim() || currentAttributeFilters.length > 0)
-    ? recoverEmptyCatalogHref(pagination.path, {
-        categoryId: currentCategory,
-        currencyCode,
-        sortBy: currentSortBy,
-        sortDirection: currentSortDirection,
-      })
+    (appliedSearch || currentAttributeFilters.length > 0)
+    ? recoverEmptyCatalogHref(pagination.path, recoveryContext)
     : null;
   const previousHref = pagination && previous !== null && !recoveryHref
     ? catalogPageHref(pagination.path, pagination.query, previous)
@@ -108,6 +115,17 @@ export async function ProductGrid({
       )}
 
       <div className="min-w-0 space-y-4">
+        {clearSearchHref && (
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-4 py-3">
+            <p className="min-w-0 text-sm [overflow-wrap:anywhere]">
+              <span className="font-medium">{t("appliedSearchLabel")}{" "}</span>
+              <bdi dir="auto">{appliedSearch}</bdi>
+            </p>
+            <Button asChild variant="outline" size="sm">
+              <Link href={clearSearchHref} prefetch={false}>{t("clearSearch")}</Link>
+            </Button>
+          </div>
+        )}
         {pagination && (
           <div className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-border bg-card px-4 py-3">
             {products.length > 0 && (

@@ -23,7 +23,7 @@ import {
   storefrontProductSubject,
 } from "./api/products.ts";
 import {
-  catalogPageHref, catalogPageTargets, newestPublishedCatalogHref, newestPublishedCatalogSort,
+  catalogPageHref, catalogPageTargets, clearCatalogSearchHref, newestPublishedCatalogHref, newestPublishedCatalogSort,
   normalizeCatalogSort, parseCatalogPage, recoverEmptyCatalogHref, storefrontCatalogReturnHref,
 } from "./catalog/pagination.ts";
 import {
@@ -33,6 +33,26 @@ import {
 } from "./catalog/specifications.ts";
 
 import { productShareUrl } from "./catalog/share.ts";
+
+test("clear search retains applied catalog filters without imposing the buyer URL budget", () => {
+  const category = "aaaaaaaa-1111-4444-abcd-111111111111";
+  const attributeFilters = "style=" + "é".repeat(1500) + ";size=m";
+  const url = new URL(clearCatalogSearchHref("/ru/products", {
+    categoryId: category.toUpperCase(),
+    currencyCode: "eur",
+    sortBy: "created_at",
+    sortDirection: "asc",
+  }, attributeFilters), "https://shop.example");
+  assert.equal(url.pathname, "/ru/products");
+  assert.ok(url.search.length > 8192);
+  assert.deepEqual(Object.fromEntries(url.searchParams), {
+    attribute_filters: attributeFilters,
+    category_id: category,
+    currency: "EUR",
+    sort_by: "created_at",
+    sort_direction: "asc",
+  });
+});
 
 test("empty catalog recovery preserves only the category, currency, and sort", () => {
   const category = "aaaaaaaa-1111-4444-abcd-111111111111";

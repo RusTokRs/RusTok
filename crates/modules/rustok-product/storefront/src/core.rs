@@ -1053,6 +1053,32 @@ pub(crate) fn catalog_zero_match_reset_href(
     ]))
 }
 
+pub(crate) struct AppliedCatalogSearch {
+    pub query: String,
+    pub clear_href: String,
+}
+
+/// Display and clear only the accepted text query. The same catalog state
+/// builder as the facet actions retains discovery settings, never buyer data.
+pub(crate) fn applied_catalog_search(
+    catalog_base: &str,
+    controls: &CatalogListInput,
+) -> Option<AppliedCatalogSearch> {
+    let query = controls.search.as_deref()?.trim();
+    if query.is_empty() {
+        return None;
+    }
+    let mut cleared = controls.clone();
+    cleared.search = None;
+    cleared.category_id = controls.category_id.as_deref().and_then(catalog_category_option_id)
+        .map(|id| id.to_string());
+    let filters = std::mem::take(&mut cleared.attribute_filters);
+    Some(AppliedCatalogSearch {
+        query: query.to_owned(),
+        clear_href: build_catalog_query_with_filters(catalog_base, &cleared, filters),
+    })
+}
+
 pub(crate) struct CatalogPaginationLabels {
     pub first_page: String,
     pub empty_page: String,
@@ -1727,6 +1753,31 @@ mod tests {
             Some("  ".into()), None, Some("invalid".into()), None, Some("invalid".into()),
         );
         assert!(catalog_zero_match_reset_href("/modules/products", &no_effective_filters, 0).is_none());
+    }
+
+    #[test]
+    fn clear_applied_catalog_search_preserves_normalized_discovery_filters() {
+        use crate::catalog_controls::build_catalog_list_input;
+
+        let category = "aaaaaaaa-1111-4444-abcd-111111111111";
+        let controls = build_catalog_list_input(
+            Some("  Ботинки <&>  ".into()),
+            Some(category.to_ascii_uppercase()),
+            Some("created_at".into()),
+            Some("asc".into()),
+            Some("color=blue;size=m".into()),
+        ).with_currency_code(Some("eur".into()));
+        for base in ["/ru/modules/products", "/modules/products"] {
+            let applied = applied_catalog_search(base, &controls).unwrap();
+            assert_eq!(applied.query, "Ботинки <&>");
+            assert_eq!(applied.clear_href,
+                format!("{base}?category_id={category}&sort_by=created_at&sort_direction=asc&attribute_filters=color%3Dblue%3Bsize%3Dm&currency=EUR"));
+        }
+
+        let blank = CatalogListInput { search: Some("  ".into()), ..controls.clone() };
+        assert!(applied_catalog_search("/modules/products", &blank).is_none());
+        let no_query = CatalogListInput { search: None, ..controls };
+        assert!(applied_catalog_search("/modules/products", &no_query).is_none());
     }
 
     #[test]

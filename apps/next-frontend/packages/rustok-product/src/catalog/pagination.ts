@@ -109,25 +109,38 @@ export function catalogPageHref(path: string, query: CatalogQuery, page: number)
   return catalogHref(path, params);
 }
 
-/** Recover an empty filtered result without leaving its category or currency context. */
-export function recoverEmptyCatalogHref(path: string, context: {
+interface CatalogRecoveryContext {
   categoryId: string;
   currencyCode?: string;
   sortBy: string;
   sortDirection: string;
-}): string {
+}
+
+function catalogRecoveryParams(context: CatalogRecoveryContext) {
   let categoryId: string | undefined;
   try {
     if (context.categoryId) categoryId = parsePricingUuid(context.categoryId);
   } catch {
     // A malformed selection cannot provide the scope for a new catalog URL.
   }
-  return catalogHref(path, storefrontCatalogContext({
+  return storefrontCatalogContext({
     category_id: categoryId,
     currency: context.currencyCode,
     sort_by: context.sortBy,
     sort_direction: context.sortDirection,
-  }));
+  });
+}
+
+/** Recover an empty filtered result without leaving its category or currency context. */
+export function recoverEmptyCatalogHref(path: string, context: CatalogRecoveryContext): string {
+  return catalogHref(path, catalogRecoveryParams(context));
+}
+
+/** Clear only search and pagination; the caller supplies the applied filter serialization. */
+export function clearCatalogSearchHref(path: string, context: CatalogRecoveryContext, attributeFilters: string): string {
+  const params = catalogRecoveryParams(context);
+  if (attributeFilters) params.set("attribute_filters", attributeFilters);
+  return catalogHref(path, params);
 }
 
 // Clearing discovery controls must not discard currency or other unrelated route context.
