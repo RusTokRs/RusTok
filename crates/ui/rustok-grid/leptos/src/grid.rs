@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use leptos::prelude::*;
 
 use crate::{
+    column_order::ColumnOrder,
     header::GridHeader,
     pagination::{GridCursorPagination, GridCursorPaginationBar, GridPaginationBar},
     row::GridRowView,
@@ -112,9 +113,10 @@ where
     } else {
         GridMessages::for_locale(use_grid_locale().as_deref())
     };
-    provide_context(messages.clone());
     let grid_loading = messages.text("grid.loading");
-    let local_columns = RwSignal::new(columns);
+    let definitions = RwSignal::new(columns);
+    let order = ColumnOrder::new(definitions);
+    let local_columns = order.columns;
     let local_widths = column_widths.unwrap_or_else(|| RwSignal::new(ColumnWidths::new()));
     let local_filters = filters.unwrap_or_else(|| RwSignal::new(ColumnFilters::new()));
     let local_sort = sort_state.unwrap_or_else(|| RwSignal::new(SortState::default()));
@@ -257,7 +259,7 @@ where
     });
 
     let handle_toggle_visibility = Callback::new(move |col_id: String| {
-        local_columns.update(|cols| {
+        definitions.update(|cols| {
             for column in cols.iter_mut() {
                 if column.id.as_str() == col_id {
                     column.visible = !column.visible;
@@ -349,6 +351,8 @@ where
     let has_active_filters = Signal::derive(move || !local_filters.get().is_empty());
 
     view! {
+        <leptos::context::Provider value=messages>
+        <leptos::context::Provider value=order>
         <div class="w-full rounded-xl border border-border/80 bg-card shadow-sm flex flex-col overflow-hidden">
             <GridToolbar
                 total_count=total_count
@@ -477,6 +481,8 @@ where
                 }.into_any()
             }}
         </div>
+        </leptos::context::Provider>
+        </leptos::context::Provider>
     }
 }
 

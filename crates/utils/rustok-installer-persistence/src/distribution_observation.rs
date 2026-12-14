@@ -4,6 +4,7 @@ use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
 use chrono::{DateTime, Utc};
 
+use rustok_artifact_node_transport::GrpcInstallerController;
 use rustok_installer::{
     DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_MESSAGE, InstallDeploymentPort,
     InstallDistributionDeployment, InstallDistributionDeploymentRequest,
@@ -14,7 +15,7 @@ use rustok_modules::{
     CURRENT_OPERATIONS_TOOL_PROTOCOL, ModuleStaticDistributionInstallBinding,
     ModuleStaticDistributionRolloutAuthorizer, ModuleStaticDistributionRolloutReceipt,
     ModuleStaticDistributionRolloutRequest, ModuleStaticDistributionTopologyResolver,
-    OperationsToolProtocolMatrix, OperationsToolRelease,
+    OperationsToolProtocolMatrix, OperationsToolRelease, OperationsToolReleasePayload,
     SeaOrmModuleStaticDistributionRolloutService,
 };
 use sea_orm::DatabaseConnection;
@@ -22,7 +23,8 @@ use uuid::Uuid;
 
 /// Independent operations release and local files chosen by trusted host
 /// provisioning, never by an installer request or by a candidate release.
-#[derive(Clone)]
+#[derive(Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct InstallerOperationsTools {
     pub release: OperationsToolRelease,
     pub trusted_signer_public_key: String,
@@ -69,9 +71,22 @@ impl InstallerOperationsTools {
     }
 }
 
+#[async_trait::async_trait]
+trait ControllerIdentityProbe: Send + Sync {
+    async fn verify_identity(&self, expected: &OperationsToolReleasePayload) -> Result<(), String>;
+}
+
+#[async_trait::async_trait]
+impl ControllerIdentityProbe for GrpcInstallerController {
+    async fn verify_identity(&self, expected: &OperationsToolReleasePayload) -> Result<(), String> {
+        GrpcInstallerController::verify_identity(self, expected).await
+    }
+}
+
 struct InstallerDeploymentBinding {
     provider: Arc<dyn InstallDeploymentPort<DatabaseConnection>>,
     tools: InstallerOperationsTools,
+    controller: Arc<dyn ControllerIdentityProbe>,
 }
 
 /// A controller and its independently provisioned tools selected by the host.
@@ -83,10 +98,20 @@ impl InstallerDeployment {
     pub fn new(
         provider: Arc<dyn InstallDeploymentPort<DatabaseConnection>>,
         tools: InstallerOperationsTools,
+        controller: GrpcInstallerController,
+    ) -> Self {
+        Self::with_probe(provider, tools, Arc::new(controller))
+    }
+
+    fn with_probe(
+        provider: Arc<dyn InstallDeploymentPort<DatabaseConnection>>,
+        tools: InstallerOperationsTools,
+        controller: Arc<dyn ControllerIdentityProbe>,
     ) -> Self {
         Self(Some(Arc::new(InstallerDeploymentBinding {
             provider,
             tools,
+            controller,
         })))
     }
 
@@ -102,7 +127,7 @@ impl InstallerDeployment {
         let binding = self.binding().cloned().ok_or_else(|| {
             InstallExecutionError::new(DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_MESSAGE)
         })?;
-        tokio::task::spawn_blocking(move || {
+        let binding = tokio::task::spawn_blocking(move || {
             binding.tools.verify(Utc::now())?;
             if binding.tools.release.payload.expires_at <= Utc::now() {
                 return Err(InstallExecutionError::new(
@@ -114,7 +139,18 @@ impl InstallerDeployment {
         .await
         .map_err(|_| {
             InstallExecutionError::new("installer operations-tool verification did not complete")
-        })?
+        })??;
+        binding
+            .controller
+            .verify_identity(&binding.tools.release.payload)
+            .await
+            .map_err(InstallExecutionError::new)?;
+        if binding.tools.release.payload.expires_at <= Utc::now() {
+            return Err(InstallExecutionError::new(
+                "installer operations-tool release expired during controller authentication",
+            ));
+        }
+        Ok(binding)
     }
 }
 
@@ -133,6 +169,19 @@ impl InstallDeploymentPort<DatabaseConnection> for InstallerDeployment {
             .await?
             .provider
             .verify_distribution_preparation(request, database_url)
+            .await
+    }
+
+    async fn confirm_distribution_target(
+        &self,
+        runtime: &DatabaseConnection,
+        request: &InstallDistributionPreparationRequest,
+        preparation: &InstallDistributionPreparation,
+    ) -> Result<(), InstallExecutionError> {
+        self.verified_binding()
+            .await?
+            .provider
+            .confirm_distribution_target(runtime, request, preparation)
             .await
     }
 
@@ -355,6 +404,19 @@ mod tests {
         }
     }
 
+    struct RecordingIdentity(std::sync::atomic::AtomicBool);
+
+    #[async_trait::async_trait]
+    impl ControllerIdentityProbe for RecordingIdentity {
+        async fn verify_identity(&self, _: &OperationsToolReleasePayload) -> Result<(), String> {
+            if self.0.load(Ordering::SeqCst) {
+                Ok(())
+            } else {
+                Err("fixture controller identity denied".into())
+            }
+        }
+    }
+
     struct RecordingController(AtomicUsize);
 
     #[async_trait::async_trait]
@@ -390,12 +452,15 @@ mod tests {
         let root = tempfile::tempdir().expect("local fixture");
         let tools = fixture_release(root.path(), CURRENT_OPERATIONS_TOOL_PROTOCOL);
         let controller = Arc::new(RecordingController(AtomicUsize::new(0)));
-        let deployment = InstallerDeployment::new(controller.clone(), tools.clone());
+        let identity = Arc::new(RecordingIdentity(std::sync::atomic::AtomicBool::new(false)));
+        let deployment =
+            InstallerDeployment::with_probe(controller.clone(), tools.clone(), identity.clone());
         let request = InstallDistributionPreparationRequest {
             session_id: Uuid::new_v4(),
             placement: InstancePlacement::new(root.path().join("instance").display().to_string()),
             topology: InstallTopology::for_mode(InstallTopologyMode::Monolith),
             plan_checksum: "fixture".to_owned(),
+            create_database: false,
         };
 
         for (label, path) in [
@@ -413,6 +478,17 @@ mod tests {
             assert_eq!(controller.0.load(Ordering::SeqCst), 0);
             std::fs::write(path, label).expect("restore test file");
         }
+
+        let err = deployment
+            .verify_distribution_preparation(&request, "not a connection")
+            .await
+            .expect_err("a local match without a live identity must fail");
+        assert!(
+            err.to_string()
+                .contains("fixture controller identity denied")
+        );
+        assert_eq!(controller.0.load(Ordering::SeqCst), 0);
+        identity.0.store(true, Ordering::SeqCst);
 
         let proof = deployment
             .verify_distribution_preparation(&request, "not a connection")

@@ -109,7 +109,7 @@ impl NativeReadinessObserver {
     }
 }
 
-fn validate_environment(environment: &BTreeMap<String, String>) -> Result<(), String> {
+pub(super) fn validate_environment(environment: &BTreeMap<String, String>) -> Result<(), String> {
     if environment.keys().any(|name| {
         !REQUIRED_ENV.contains(&name.as_str()) && !OPTIONAL_ENV.contains(&name.as_str())
     }) || REQUIRED_ENV.iter().any(|key| {

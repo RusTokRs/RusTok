@@ -65,6 +65,547 @@ async fn postgres_native_health_handoff_records_healthy_without_active()
     verify_signed_base_distribution(Some(native_handoff::Fixture::from_env()?)).await
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL, pg_dump/pg_restore, and the live controller TLS fixture"]
+async fn prepared_core_submits_only_for_the_verified_postgres_target() -> Result<(), Box<dyn Error>>
+{
+    use rustok_artifact_node_transport::GrpcInstallerController;
+    use rustok_installer::InstallDeploymentPort;
+    use rustok_installer_persistence::{
+        CORE_INSTALL_PREPARATION_CONTRACT, CoreInstallPreparation, CoreInstallPreparationPayload,
+        CoreInstallTarget, InstallerDeployment, InstallerOperationsTools, PreparedCoreFiles,
+    };
+    use rustok_modules::{
+        CURRENT_OPERATIONS_TOOL_PROTOCOL, OPERATIONS_TOOL_RELEASE_CONTRACT, OperationsToolRelease,
+        OperationsToolReleasePayload,
+    };
+    use rustok_worker_transport::MutualTlsClientConfig;
+    use std::{net::TcpListener, path::PathBuf, process::Stdio, time::Duration as StdDuration};
+    use tokio::{
+        process::Command,
+        time::{sleep, timeout},
+    };
+
+    let admin_url = std::env::var("RUSTOK_PREPARED_CORE_TEST_ADMIN_URL")?;
+    let pg_bin =
+        PathBuf::from(std::env::var_os("RUSTOK_PREPARED_CORE_TEST_PG_BIN").ok_or("PG bins")?);
+    let controller = PathBuf::from(
+        std::env::var_os("RUSTOK_PREPARED_CORE_TEST_CONTROLLER").ok_or("controller binary")?,
+    );
+    let tls = PathBuf::from(
+        std::env::var_os("RUSTOK_INSTALLER_CONTROLLER_TEST_TLS_DIR").ok_or("TLS fixture")?,
+    );
+    let tmp = tempfile::tempdir()?;
+    let db_name = unique_postgres_database_name("core_prepared");
+    let restore_name = unique_postgres_database_name("core_rehearsal");
+    let admin = connect_postgres(&admin_url).await?;
+    create_postgres_database(&admin, &db_name).await?;
+    let result: Result<(), Box<dyn Error>> = async {
+        create_postgres_database(&admin, &restore_name).await?;
+        let db_url = postgres_database_url(&admin_url, &db_name);
+        let restore_url = postgres_database_url(&admin_url, &restore_name);
+        let backup = tmp.path().join("source.dump");
+        let dumped = Command::new(pg_bin.join("pg_dump"))
+            .args(["--format=custom", "--dbname", &db_url])
+            .arg("--file")
+            .arg(&backup)
+            .output()
+            .await?;
+        if !dumped.status.success() {
+            return Err("failed to archive the disposable target".into());
+        }
+        let restored = Command::new(pg_bin.join("pg_restore"))
+            .args(["--exit-on-error", "--dbname", &restore_url])
+            .arg(&backup)
+            .output()
+            .await?;
+        if !restored.status.success() {
+            return Err("failed to rehearse recovery into a separate database".into());
+        }
+
+        let target_db = connect_postgres(&db_url).await?;
+        let wrong_db = connect_postgres(&restore_url).await?;
+        assert_postgres_table_missing(&target_db, "users").await?;
+        assert_postgres_table_missing(&wrong_db, "users").await?;
+        let hash = |bytes: &[u8]| format!("sha256:{}", hex::encode(Sha256::digest(bytes)));
+        let signer = SigningKey::from_bytes(&[38; 32]);
+        let public_key = signer.verifying_key().to_bytes();
+        let signer_digest = hash(&public_key);
+        let now = Utc::now();
+        let signed = |payload: &serde_json::Value| -> Result<String, Box<dyn Error>> {
+            let bytes = rustok_api::manifest_hash::canonical_json_bytes(payload)?;
+            Ok(STANDARD.encode(signer.sign(&bytes).to_bytes()))
+        };
+        let package = tmp.path().join("ops-package");
+        let reconciler = tmp.path().join("ops-reconciler");
+        let agent = tmp.path().join("ops-agent");
+        let monolith = tmp.path().join("core-staged");
+        for (path, value) in [
+            (&package, "package identity fixture"),
+            (&reconciler, "reconciler identity fixture"),
+            (&agent, "agent identity fixture"),
+            (
+                &monolith,
+                "staged artifact fixture, not a serving executable",
+            ),
+        ] {
+            std::fs::write(path, value)?;
+        }
+        let operations = OperationsToolReleasePayload {
+            contract: OPERATIONS_TOOL_RELEASE_CONTRACT.into(),
+            release_id: Uuid::new_v4(),
+            version: "prepared-core-fixture".into(),
+            protocol_revision: CURRENT_OPERATIONS_TOOL_PROTOCOL,
+            package_digest: hash(&std::fs::read(&package)?),
+            controller_digest: hash(&std::fs::read(&controller)?),
+            reconciler_digest: hash(&std::fs::read(&reconciler)?),
+            agent_digest: hash(&std::fs::read(&agent)?),
+            signer_key_digest: signer_digest.clone(),
+            issued_at: now - Duration::minutes(1),
+            expires_at: now + Duration::hours(1),
+        };
+        let operations = OperationsToolRelease {
+            signature: signed(&serde_json::to_value(&operations)?)?,
+            payload: operations,
+        };
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let address = listener.local_addr()?.to_string();
+        drop(listener);
+        let fingerprint = std::fs::read_to_string(tls.join("allowed.sha256"))?;
+        let identity = serde_json::json!({
+            "release": &operations,
+            "trusted_signer_public_key": STANDARD.encode(public_key),
+            "allowed_certificate_fingerprints": [fingerprint.trim()],
+        });
+        let mut process = Command::new(&controller)
+            .env(
+                "RUSTOK_ARTIFACT_NODE_CONTROLLER_INSTALLER_IDENTITY_JSON",
+                identity.to_string(),
+            )
+            .env(
+                "RUSTOK_ARTIFACT_NODE_CONTROLLER_DATABASE_URL",
+                "invalid-ambient-dsn",
+            )
+            .env_remove("RUSTOK_ARTIFACT_NODE_CONTROLLER_AGENT_IDENTITIES_JSON")
+            .env_remove("RUSTOK_ARTIFACT_NODE_CONTROLLER_NATIVE_AGENT_IDENTITIES_JSON")
+            .env("RUSTOK_ARTIFACT_NODE_CONTROLLER_LISTEN_ADDR", &address)
+            .env(
+                "RUSTOK_ARTIFACT_NODE_CONTROLLER_SERVER_CERT_PEM",
+                tls.join("server.crt"),
+            )
+            .env(
+                "RUSTOK_ARTIFACT_NODE_CONTROLLER_SERVER_KEY_PEM",
+                tls.join("server.key"),
+            )
+            .env(
+                "RUSTOK_ARTIFACT_NODE_CONTROLLER_CLIENT_CA_PEM",
+                tls.join("ca.crt"),
+            )
+            .stdin(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()?;
+        let tls_config = MutualTlsClientConfig::new(
+            std::fs::read(tls.join("allowed.crt"))?,
+            std::fs::read(tls.join("allowed.key"))?,
+            std::fs::read(tls.join("ca.crt"))?,
+            "localhost",
+        )?;
+        let client = GrpcInstallerController::new(format!("https://{address}"), &tls_config)?;
+        timeout(StdDuration::from_secs(15), async {
+            while client.verify_identity(&operations.payload).await.is_err() {
+                sleep(StdDuration::from_millis(100)).await;
+            }
+        })
+        .await?;
+        let artifact_digest = hash(&std::fs::read(&monolith)?);
+        let (binding, base_key) = signed_base_distribution(artifact_digest.clone())?;
+        let receipt = binding
+            .bootstrap_receipt
+            .as_ref()
+            .ok_or("missing base bundle")?;
+        let plan = InstallPlan::production_minimal(
+            InstancePlacement::new(tmp.path().join("instance").display().to_string()),
+            SecretValue::Plaintext {
+                value: db_url.clone(),
+            },
+            TenantBootstrap {
+                slug: "installer".into(),
+                name: "Installer".into(),
+            },
+            AdminBootstrap {
+                email: "installer@example.invalid".into(),
+                password: SecretValue::Plaintext {
+                    value: "fixture-only".into(),
+                },
+            },
+            InstallComposition {
+                revision: receipt.payload.host_composition_revision.clone(),
+                hash: receipt.payload.host_composition_hash.clone(),
+            },
+            binding.clone(),
+        );
+        let request = InstallDistributionPreparationRequest {
+            session_id: Uuid::new_v4(),
+            placement: plan.placement.clone(),
+            topology: plan.topology.clone(),
+            plan_checksum: rustok_installer::checksum_json(
+                &rustok_installer::redact_install_plan(&plan),
+            )?,
+            create_database: false,
+        };
+        let prep = CoreInstallPreparationPayload {
+            contract: CORE_INSTALL_PREPARATION_CONTRACT.to_owned(),
+            preparation_id: Uuid::new_v4(),
+            placement: request.placement.clone(),
+            plan_checksum: request.plan_checksum.clone(),
+            topology_checksum: rustok_installer::checksum_json(&request.topology)?,
+            target: CoreInstallTarget::inspect(&target_db).await?,
+            distribution_release_id: binding.distribution_release_id,
+            artifact_digest,
+            backup_digest: hash(&std::fs::read(&backup)?),
+            restore_evidence_reference: format!("fixture:successful-restore:{restore_name}"),
+            operations_release_id: operations.payload.release_id,
+            signer_key_digest: signer_digest,
+            node_id: Uuid::parse_str(FIXTURE_NODE)?,
+            actor_id: Uuid::new_v4(),
+            policy_revision: "prepared-core-fixture".into(),
+            issued_at: now - Duration::minutes(1),
+            expires_at: now + Duration::hours(1),
+        };
+        let actor = prep.actor_id;
+        let preparation = CoreInstallPreparation {
+            signature: signed(&serde_json::to_value(&prep)?)?,
+            payload: prep,
+        };
+        let files = PreparedCoreFiles {
+            monolith,
+            recovery_backup: backup,
+        };
+        let tools = InstallerOperationsTools {
+            release: operations,
+            trusted_signer_public_key: STANDARD.encode(public_key),
+            package,
+            controller,
+            reconciler,
+            agent,
+        };
+        let new_deployment = || {
+            InstallerDeployment::prepared_core(
+                preparation.clone(),
+                &STANDARD.encode(public_key),
+                files.clone(),
+                tools.clone(),
+                client.clone(),
+                StdDuration::from_millis(350),
+            )
+        };
+        let deployment = new_deployment()?;
+        let wrong = deployment
+            .verify_distribution_preparation(&request, &restore_url)
+            .await
+            .expect_err("restore target has a different PostgreSQL identity");
+        assert!(
+            wrong.to_string().contains("not the independently prepared"),
+            "{wrong}"
+        );
+        let proof = deployment
+            .verify_distribution_preparation(&request, &db_url)
+            .await?;
+        assert_eq!(
+            deployment
+                .verify_distribution_preparation(&request, &db_url)
+                .await?,
+            proof
+        );
+        let competitor = new_deployment()?;
+        let mut other_session = request.clone();
+        other_session.session_id = Uuid::new_v4();
+        let busy = competitor
+            .verify_distribution_preparation(&other_session, &db_url)
+            .await
+            .expect_err("another process must not prepare the same empty target");
+        assert!(
+            busy.to_string()
+                .contains("already holds the Core target reservation"),
+            "{busy}"
+        );
+        let wrong = deployment
+            .confirm_distribution_target(&wrong_db, &request, &proof)
+            .await
+            .expect_err("a new target connection cannot switch databases");
+        assert!(
+            wrong.to_string().contains("not the independently prepared"),
+            "{wrong}"
+        );
+        deployment
+            .confirm_distribution_target(&target_db, &request, &proof)
+            .await?;
+
+        let ports = SeaOrmInstallerPorts;
+        ports.apply_owner_schema_for_plan(&target_db, &plan).await?;
+        ports
+            .import_base_distribution(&target_db, &plan, Some(&base_key))
+            .await?;
+        ports.apply_remaining_schema(&target_db).await?;
+        let deploy = distribution_deployment_request(&plan, &request, proof, Uuid::new_v4())?;
+        let stopped = deployment
+            .deploy_distribution(&target_db, deploy.clone())
+            .await
+            .expect_err("no serving process, so readiness must not be reported");
+        assert!(
+            stopped
+                .to_string()
+                .contains("Modules accepted the Core rollout"),
+            "{stopped}"
+        );
+        let owner = ModuleControlPlane::new(target_db.clone())
+            .static_distribution_rollout(FixtureAuthority(actor), MonolithFixtureTopology);
+        let state = owner.state().await?;
+        let id = state
+            .desired_id
+            .ok_or("no desired rollout from the production provider")?;
+        let rollout = owner.get(id).await?;
+        assert_eq!(
+            rollout.distribution_release_id,
+            binding.distribution_release_id
+        );
+        assert_eq!(
+            rollout.status,
+            ModuleStaticDistributionRolloutStatus::Preparing
+        );
+        assert!(state.observed_id.is_none());
+        let stopped = deployment
+            .deploy_distribution(&target_db, deploy)
+            .await
+            .expect_err("retry may observe, but cannot mark an unstarted process ready");
+        assert!(
+            stopped
+                .to_string()
+                .contains("Modules accepted the Core rollout")
+        );
+        assert_eq!(owner.state().await?.desired_id, Some(id));
+
+        process.kill().await?;
+        wrong_db.close().await?;
+        target_db.close().await?;
+        Ok(())
+    }
+    .await;
+    let source_cleanup = drop_postgres_database_if_exists(&admin, &db_name).await;
+    let restore_cleanup = drop_postgres_database_if_exists(&admin, &restore_name).await;
+    result?;
+    source_cleanup?;
+    restore_cleanup?;
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "only the managed Core pilot may supply its disposable PostgreSQL fixture"]
+async fn postgres_owner_assignment_launches_real_managed_core() -> Result<(), Box<dyn Error>> {
+    use rustok_artifact_node_agent::NativeServingStatus;
+    use rustok_installer_persistence::{
+        CORE_INSTALL_PREPARATION_CONTRACT, CoreInstallPreparation, CoreInstallPreparationPayload,
+        CoreInstallTarget,
+    };
+    use rustok_runtime::{InstanceLayout, prepare_instance_layout};
+    use std::{collections::BTreeMap, path::PathBuf};
+
+    let env_file = PathBuf::from(
+        std::env::var_os("RUSTOK_NATIVE_SERVING_TEST_ENV_FILE")
+            .ok_or("Core pilot environment missing")?,
+    );
+    let mut env: BTreeMap<String, String> = serde_json::from_slice(&std::fs::read(env_file)?)?;
+    let db_url = env
+        .get("DATABASE_URL")
+        .ok_or("Core pilot database missing")?
+        .clone();
+    // This test never uses PostgreSQL admin environment variables or the
+    // working database. The isolated pilot supplies its dedicated role.
+    let target = url::Url::parse(&db_url)?;
+    if target.username() != "pilot"
+        || target.host_str() != Some("127.0.0.1")
+        || target.path() != "/managed_core"
+        || target.port().is_none()
+        || target.query().is_some()
+    {
+        return Err("managed owner test requires the disposable pilot Core database".into());
+    }
+    let executable = PathBuf::from(
+        std::env::var_os("RUSTOK_NATIVE_STARTUP_PROBE_TEST_BINARY").ok_or("Core image missing")?,
+    );
+    let fixture = native_handoff::Fixture::from_executable(executable)?;
+    let (binding, public_key) = signed_base_distribution(fixture.digest.clone())?;
+    let receipt = binding
+        .bootstrap_receipt
+        .as_ref()
+        .ok_or("missing signed base bundle")?;
+    let release_id = receipt.payload.distribution_release_id;
+    let tmp = tempfile::tempdir()?;
+    let plan = InstallPlan::production_minimal(
+        InstancePlacement::new(tmp.path().join("instance").display().to_string()),
+        SecretValue::Plaintext {
+            value: db_url.clone(),
+        },
+        TenantBootstrap {
+            slug: "default".into(),
+            name: "Core pilot".into(),
+        },
+        AdminBootstrap {
+            email: "fixture@example.invalid".into(),
+            password: SecretValue::Plaintext {
+                value: "metadata-only".into(),
+            },
+        },
+        InstallComposition {
+            revision: receipt.payload.host_composition_revision.clone(),
+            hash: receipt.payload.host_composition_hash.clone(),
+        },
+        binding,
+    );
+    let db = connect_postgres(&db_url).await?;
+    assert_postgres_table_missing(&db, "users").await?;
+    let layout = InstanceLayout::resolve(plan.placement.clone(), tmp.path())?;
+    prepare_instance_layout(&layout)?;
+    let signer = SigningKey::from_bytes(&[41; 32]);
+    let key = signer.verifying_key().to_bytes();
+    let node_id = Uuid::parse_str(FIXTURE_NODE)?;
+    let now = Utc::now();
+    let payload = CoreInstallPreparationPayload {
+        contract: CORE_INSTALL_PREPARATION_CONTRACT.into(),
+        preparation_id: Uuid::new_v4(),
+        placement: plan.placement.clone(),
+        plan_checksum: rustok_installer::checksum_json(&rustok_installer::redact_install_plan(
+            &plan,
+        ))?,
+        topology_checksum: rustok_installer::checksum_json(&plan.topology)?,
+        target: CoreInstallTarget::inspect(&db).await?,
+        distribution_release_id: release_id,
+        artifact_digest: fixture.digest.clone(),
+        // This fixture tests launch binding, not archive provenance. The
+        // separately prepared provider test exercises real pg_dump/pg_restore.
+        backup_digest: test_digest('3'),
+        restore_evidence_reference: "fixture:managed-core-launch".into(),
+        operations_release_id: Uuid::new_v4(),
+        signer_key_digest: format!("sha256:{}", hex::encode(Sha256::digest(key))),
+        node_id,
+        actor_id: Uuid::new_v4(),
+        policy_revision: "managed-core-pilot".into(),
+        issued_at: now - Duration::minutes(1),
+        expires_at: now + Duration::minutes(10),
+    };
+    let signature = signer.sign(&rustok_api::manifest_hash::canonical_json_bytes(&payload)?);
+    let evidence = CoreInstallPreparation {
+        payload,
+        signature: STANDARD.encode(signature.to_bytes()),
+    };
+    let evidence_path = tmp.path().join("managed-preparation.json");
+    std::fs::write(&evidence_path, serde_json::to_vec(&evidence)?)?;
+    env.insert(
+        "RUSTOK_CORE_INSTALL_PREPARATION_FILE".into(),
+        evidence_path.display().to_string(),
+    );
+    env.insert(
+        "RUSTOK_CORE_INSTALL_SUPERVISOR_PUBLIC_KEY".into(),
+        STANDARD.encode(key),
+    );
+
+    // Same PostgreSQL endpoint, different OID. Test the server's gate itself
+    // before allowing the exact target to proceed to assignment readiness.
+    let wrong_url = postgres_database_url(&db_url, "managed_wrong");
+    fixture
+        .verify_wrong_database_rejected(&layout, &env, &wrong_url, release_id, node_id)
+        .await?;
+    let wrong = connect_postgres(&wrong_url).await?;
+    assert_postgres_table_missing(&wrong, "users").await?;
+    wrong.close().await?;
+
+    let ports = SeaOrmInstallerPorts;
+    ports.apply_owner_schema_for_plan(&db, &plan).await?;
+    ports
+        .import_base_distribution(&db, &plan, Some(&public_key))
+        .await?
+        .ok_or("failed to import signed exact Core image")?;
+    ports.apply_remaining_schema(&db).await?;
+
+    let pilot_request = InstallDistributionPreparationRequest {
+        session_id: Uuid::new_v4(),
+        placement: plan.placement.clone(),
+        topology: plan.topology.clone(),
+        plan_checksum: rustok_installer::checksum_json(&rustok_installer::redact_install_plan(
+            &plan,
+        ))?,
+        create_database: false,
+    };
+    // The separate prepared_core integration covers signed recovery. This
+    // fixture exercises installer schema, owner admission and serving on the
+    // same fresh DB, not the complete stock CLI apply.
+    let proof = InstallDistributionPreparation {
+        request_checksum: pilot_request.checksum()?,
+        staging_reference: "isolated-pilot:exact-managed-core".into(),
+        recovery_point_reference: "isolated-pilot:disposable-postgres".into(),
+    };
+    let request = distribution_deployment_request(&plan, &pilot_request, proof, Uuid::new_v4())?;
+    let actor = Uuid::new_v4();
+    let command = ModuleStaticDistributionRolloutRequest {
+        distribution_release_id: release_id,
+        expected_release_state_revision: 1,
+        expected_distribution_release_revision: 1,
+        expected_rollout_state_revision: 0,
+        policy_revision: "managed-core-pilot".into(),
+        installer_preparation_digest: None,
+        context: ModuleCommandContext {
+            actor_id: actor,
+            tenant_id: None,
+            trace_id: "managed-core-pilot".into(),
+            correlation_id: Uuid::new_v4(),
+            idempotency_key: Uuid::new_v4(),
+        },
+    };
+    let modules = ModuleControlPlane::new(db.clone());
+    let owner =
+        modules.static_distribution_rollout(FixtureAuthority(actor), MonolithFixtureTopology);
+    let admitted = submit_install_distribution_rollout(&owner, &request, command.clone()).await?;
+    let observation = fixture
+        .verify_managed(
+            modules.static_distribution_agent(),
+            admitted.rollout_id,
+            layout,
+            &env,
+            async {
+                let rollout = owner.get(admitted.rollout_id).await?;
+                assert_eq!(
+                    rollout.status,
+                    ModuleStaticDistributionRolloutStatus::Activating
+                );
+                assert_eq!(
+                    rollout.assignments[0].phase,
+                    ModuleReconciliationPhase::Healthy
+                );
+                assert!(
+                    observe_install_distribution_deployment(&owner, &request, command.clone())
+                        .await?
+                        .is_none()
+                );
+                Ok(())
+            },
+        )
+        .await?;
+    assert_eq!(observation.rollout_id, admitted.rollout_id);
+    assert_eq!(observation.artifact_digest, fixture.digest);
+    assert_eq!(observation.status, NativeServingStatus::Ok);
+    // The fixture drains after the owner's Healthy decision. It never issues
+    // a traffic decision or claims that an exited child completed apply.
+    assert!(
+        observe_install_distribution_deployment(&owner, &request, command)
+            .await?
+            .is_none()
+    );
+    db.close().await?;
+    Ok(())
+}
+
 async fn verify_signed_base_distribution(
     #[cfg(target_os = "linux")] native: Option<native_handoff::Fixture>,
 ) -> Result<(), Box<dyn Error>> {
@@ -169,6 +710,7 @@ async fn verify_signed_base_distribution(
             session_id: Uuid::new_v4(),
             placement: plan.placement.clone(),
             topology: plan.topology.clone(),
+            create_database: plan.database.create_if_missing,
             plan_checksum: rustok_installer::checksum_json(
                 &rustok_installer::redact_install_plan(&plan),
             )?,

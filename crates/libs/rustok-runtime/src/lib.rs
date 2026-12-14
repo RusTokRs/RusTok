@@ -39,7 +39,7 @@ pub use deployment::{
     MAX_DEPLOYMENT_ARTIFACT_BYTES, RoleMaterializationError, RoleMaterializationReceipt,
     RoleMaterializationRequest, NATIVE_STARTUP_PROBE_COMMAND, NativeRoleProbeSnapshot, NativeStartupProbeResponse,
     snapshot_native_role_for_probe,
-    materialize_role, verify_native_artifact_digest,
+    materialize_role, verify_native_artifact_digest, verify_open_native_artifact,
 };
 
 pub use layout::{

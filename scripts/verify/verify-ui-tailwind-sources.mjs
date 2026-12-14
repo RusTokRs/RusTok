@@ -76,6 +76,7 @@ const HOSTS = [
     roots: [
       "apps/storefront/src",
       "crates/ui/fly/leptos/src",
+      "crates/ui/rustok-grid/leptos/src",
       "crates/ui/rustok-ui/leptos/src",
       "crates/ui/rustok-ui/src",
       "crates/ui/rustok-ui-forms/leptos/src",

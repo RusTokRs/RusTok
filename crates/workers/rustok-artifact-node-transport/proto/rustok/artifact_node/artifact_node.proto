@@ -28,6 +28,34 @@ service ArtifactNodeReconciliationService {
   rpc ReconcileTopology(ReconcileTopologyRequest) returns (ReconcileTopologyResponse);
 }
 
+// Installer bootstrap peers have their own mTLS allowlist. This read-only
+// service does not grant any node, preparation, or rollout command authority.
+service InstallerControllerIdentityService {
+  rpc ProbeIdentity(ProbeInstallerControllerIdentityRequest)
+      returns (ProbeInstallerControllerIdentityResponse);
+}
+
+message ProbeInstallerControllerIdentityRequest {
+  uint32 protocol_revision = 1;
+  string nonce = 2;
+}
+
+message ProbeInstallerControllerIdentityResponse {
+  uint32 protocol_revision = 1;
+  string nonce = 2;
+  string release_id = 3;
+  uint32 operations_protocol_revision = 4;
+  string package_digest = 5;
+  string controller_digest = 6;
+  string reconciler_digest = 7;
+  string agent_digest = 8;
+  string signer_key_digest = 9;
+  string release_version = 10;
+  string issued_at = 11;
+  string expires_at = 12;
+  string release_contract = 13;
+}
+
 message ClaimAssignmentRequest {
   uint32 protocol_revision = 1;
 }

@@ -8,7 +8,7 @@
 
 use std::{
     fs::{self, File, OpenOptions},
-    io::{Read, Write},
+    io::{Read, Seek, Write},
     path::Path,
 };
 
@@ -363,7 +363,25 @@ pub fn verify_native_artifact_digest(
     if metadata.len() > MAX_DEPLOYMENT_ARTIFACT_BYTES {
         return Err(RoleMaterializationError::ArtifactTooLarge);
     }
-    let mut file = File::open(path).map_err(|source| io_error(path, source))?;
+    let file = File::open(path).map_err(|source| io_error(path, source))?;
+    verify_open_native_artifact(&file, path, expected_digest)
+}
+
+/// Verify the already opened image handle selected by trusted host provisioning.
+/// The label is for errors only; no path is reopened by this operation.
+pub fn verify_open_native_artifact(
+    mut file: &File,
+    path: &Path,
+    expected_digest: &str,
+) -> Result<(), RoleMaterializationError> {
+    let metadata = file.metadata().map_err(|source| io_error(path, source))?;
+    if !metadata.is_file() {
+        return Err(RoleMaterializationError::UnsafeStagedArtifact(path.display().to_string()));
+    }
+    if metadata.len() > MAX_DEPLOYMENT_ARTIFACT_BYTES {
+        return Err(RoleMaterializationError::ArtifactTooLarge);
+    }
+    file.rewind().map_err(|source| io_error(path, source))?;
     let mut hasher = Sha256::new();
     let mut buffer = [0_u8; 64 * 1024];
     let mut remaining = MAX_DEPLOYMENT_ARTIFACT_BYTES;

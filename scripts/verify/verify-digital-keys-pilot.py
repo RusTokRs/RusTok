@@ -13,9 +13,12 @@ import secrets
 import shlex
 import shutil
 import socket
+import socketserver
+import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import tomllib
 from urllib.error import HTTPError, URLError
@@ -579,7 +582,7 @@ def pilot_environment(work, config, jwt, password):
     return env
 
 
-def check_scoped_schema(pg_bin, work, db, profile):
+def check_scoped_schema(pg_bin, work, db, profile, *, database=None):
     excluded = (
         "ai", "alloy", "blog", "comments", "content", "customer", "forms", "forum", "region",
         "cart", "commerce", "fulfillment", "inventory", "order", "payment", "marketplace_allocation", "marketplace_balance", "marketplace_commission",
@@ -592,7 +595,7 @@ def check_scoped_schema(pg_bin, work, db, profile):
         excluded += ("accounting", "media")
     digest = sha256(",".join(sorted(excluded)).encode("ascii")).hexdigest()
     binding = f"m20250101_000000_bind_standard_scope_{digest}"
-    observed = pilot_sql(pg_bin, work, db, profile, f"""
+    observed = pilot_sql(pg_bin, work, db, database or profile, f"""
         SELECT to_regclass('public.media_assets') IS {expectation}
            AND to_regclass('public.accounting_journal_transactions') IS {expectation}
            AND to_regclass('public.carts') IS NULL
@@ -662,11 +665,105 @@ def check_scoped_schema(pg_bin, work, db, profile):
     print(f"[{profile}] scoped journal bound; no tables for {', '.join(excluded)}", flush=True)
 
 
-def core_readiness(binary, work, db, config, jwt, pg_bin):
+@contextlib.contextmanager
+def smtp_readiness_fixture(work):
+    """Loopback TLS handshake/NOOP only; this fixture cannot deliver mail."""
+    key = work / "smtp-key.pem"
+    certificate = work / "smtp-server.pem"
+    ca = work / "smtp-ca.pem"
+    ca_key = work / "smtp-ca-key.pem"
+    csr = work / "smtp-server.csr"
+    extensions = work / "smtp-server.ext"
+    extensions.write_text("basicConstraints=CA:FALSE\nsubjectAltName=DNS:localhost\n"
+                          "extendedKeyUsage=serverAuth\nkeyUsage=critical,digitalSignature\n"
+                          "authorityKeyIdentifier=keyid:always\nsubjectKeyIdentifier=hash\n")
+
+    def openssl(*args):
+        subprocess.run(["openssl", *args], check=True, env=fixture_environment(),
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    openssl("req", "-new", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+            "-subj", "/CN=RusTok Disposable SMTP CA", "-addext", "basicConstraints=critical,CA:TRUE",
+            "-addext", "keyUsage=critical,keyCertSign,cRLSign",
+            "-addext", "subjectKeyIdentifier=hash", "-keyout", ca_key, "-out", ca)
+    openssl("req", "-new", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=localhost",
+            "-keyout", key, "-out", csr)
+    openssl("x509", "-req", "-days", "1", "-in", csr, "-CA", ca, "-CAkey", ca_key,
+            "-set_serial", "2", "-extfile", extensions, "-out", certificate)
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(certificate, key)
+    enabled = threading.Event()
+    enabled.set()
+
+    class ProbeHandler(socketserver.StreamRequestHandler):
+        def handle(self):
+            self.request.settimeout(3)
+            self.wfile.write(b"220 core-pilot.local SMTP\r\n")
+            for _ in range(12):
+                line = self.rfile.readline(1024)
+                if not line:
+                    return
+                parts = line.split(maxsplit=1)
+                if not parts:
+                    return
+                command = parts[0].upper()
+                if not enabled.is_set():
+                    self.wfile.write(b"421 fixture unavailable\r\n")
+                    return
+                if command in (b"EHLO", b"HELO", b"NOOP"):
+                    self.wfile.write(b"250 core-pilot.local\r\n")
+                elif command == b"QUIT":
+                    self.wfile.write(b"221 closing\r\n")
+                    return
+                else:
+                    self.wfile.write(b"502 probe-only fixture\r\n")
+
+    class ProbeServer(socketserver.ThreadingTCPServer):
+        daemon_threads = True
+
+    with ProbeServer(("127.0.0.1", 0), ProbeHandler) as server:
+        server.socket = tls.wrap_socket(server.socket, server_side=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield server.server_address[1], ca.read_text(), enabled
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+
+
+def wait_exact_core_ok(base, process, snapshot, operator):
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        public = exact_readiness(base, process, snapshot)
+        if public["status"] == "ok":
+            return public
+        time.sleep(0.25)
+    details = exact_readiness(base, process, snapshot, headers=operator)
+    failed = sorted(f"{check['name']}={check['status']}" for check in
+                    details.get("checks", []) + details.get("modules", [])
+                    if check["status"] != "ok")
+    raise RuntimeError(f"exact Core did not report ok ({', '.join(failed)})")
+
+
+def core_readiness(binary, work, db, config, jwt, pg_bin, smtp_port, smtp_ca, smtp_enabled,
+                   lease_test=None, tls_fixture=None):
     require(sys.platform == "linux", "exact process validation requires Linux /proc")
     password = "Pilot-Aa1!" + secrets.token_hex(16)
     env = pilot_environment(work, config, jwt, password)
     env.update(DATABASE_URL=f"{db}/core", RUSTOK_MODULES_MANIFEST=str(ROOT / MANIFESTS["core"]))
+    # Exercise a real configured Email backend instead of changing the meaning
+    # of a disabled or unreachable SMTP backend in readiness.
+    cfg = config / "browser-smoke.yaml"
+    value = cfg.read_text()
+    email = "    email:\n      enabled: false\n      provider: none"
+    require(value.count(email) == 1, "browser-smoke Email configuration changed")
+    cfg.write_text(value.replace(email,
+        "    email:\n      enabled: true\n      provider: smtp\n"
+        "      from: readiness@pilot.example.invalid\n"
+        "      reset_base_url: https://pilot.example.invalid/reset\n"
+        "      smtp:\n        host: localhost\n"
+        f"        port: {smtp_port}\n        ca_pem: {json.dumps(smtp_ca)}"))
     host_token = secrets.token_hex(32)
     observability_token = secrets.token_hex(32)
     env["RUSTOK_HOST_AUTHORITY_CREDENTIALS"] = json.dumps([{
@@ -689,7 +786,7 @@ def core_readiness(binary, work, db, config, jwt, pg_bin):
 
     with host(snapshot, env, work, "core-readiness", exact=True, managed=True) as (base, process):
         check_scoped_schema(pg_bin, work, db, "core")
-        public = exact_readiness(base, process, snapshot)
+        public = wait_exact_core_ok(base, process, snapshot, operator)
         require(set(public) == {"status"}, "public readiness leaked diagnostic data")
         details = exact_readiness(base, process, snapshot, headers=operator)
         state = details["status"]
@@ -721,10 +818,33 @@ def core_readiness(binary, work, db, config, jwt, pg_bin):
     require(process.poll() is not None, "the first Core process was not reaped")
     print(f"[core] exact binary ready ({state}), login and foreign-listener rejection passed", flush=True)
 
+    if lease_test:
+        # The real owner test must install into a second clean target with
+        # the installer schema ports, not reuse the warm-up Core's database.
+        for database in ("managed_core", "managed_wrong"):
+            run(str(pg_bin / "createdb"), "-h", work, "-p", str(urlsplit(db).port),
+                "-U", "pilot", "-w", database, env=fixture_environment())
+        fixture = work / "managed-environment.json"
+        names = ("RUSTOK_ENV", "RUSTOK_CONFIG_DIR", "RUSTOK_JWT_KEYRING_FILE",
+                 "JWT_ISSUER", "RUSTOK_MODULES_MANIFEST")
+        managed_env = {name: env[name] for name in names}
+        managed_env["DATABASE_URL"] = f"{db}/managed_core"
+        fixture.write_text(json.dumps(managed_env))
+        fixture.chmod(0o600)
+        test_env = fixture_environment()
+        test_env.update(
+            RUSTOK_NATIVE_AGENT_TEST_TLS_DIR=str(tls_fixture),
+            RUSTOK_NATIVE_SERVING_TEST_ENV_FILE=str(fixture),
+            RUSTOK_NATIVE_STARTUP_PROBE_TEST_BINARY=str(binary),
+        )
+        run(lease_test, "postgres_owner_assignment_launches_real_managed_core",
+            "--ignored", "--exact", env=test_env)
+        check_scoped_schema(pg_bin, work, db, "core", database="managed_core")
+
     # This is the already-initialized database, so restart must not require DDL.
     env["DATABASE_AUTO_MIGRATE"] = "false"
     with host(snapshot, env, work, "core-readiness-restart", exact=True) as (base, process):
-        state = exact_readiness(base, process, snapshot)["status"]
+        state = wait_exact_core_ok(base, process, snapshot, operator)["status"]
         print(f"[core] exact restart ready ({state}) without auto-migration", flush=True)
         stop_postgres(pg_bin, work)
         deadline = time.monotonic() + 30
@@ -750,9 +870,15 @@ def core_readiness(binary, work, db, config, jwt, pg_bin):
 
     start_postgres(pg_bin, work, urlsplit(db).port)
     with host(snapshot, env, work, "core-readiness-recovered", exact=True) as (base, process):
-        state = exact_readiness(base, process, snapshot)["status"]
+        state = wait_exact_core_ok(base, process, snapshot, operator)["status"]
         require(login(base, password), "recovered Core login did not return an access token")
         print(f"[core] exact new process ready ({state}) after PostgreSQL recovery", flush=True)
+        smtp_enabled.clear()
+        failed = exact_readiness(base, process, snapshot, headers=operator)
+        email = next(check for check in failed["checks"] if check["name"] == "email_backend")
+        require(failed["status"] == "degraded" and email["status"] == "degraded",
+                "an unavailable configured SMTP backend was counted as ready")
+        print("[core] failed real SMTP check stays degraded", flush=True)
     require(process.poll() is not None, "the recovered Core process was not reaped")
     require(binary_digest(snapshot) == digest, "the verified copy changed during the test")
     print(f"PASS: exact Core sha256:{digest}, restart, and fail-closed recovery")
@@ -949,7 +1075,14 @@ def main():
     binaries.add_argument("--save-binaries", type=Path, help="save built binaries to a new directory for a repeat run")
     binaries.add_argument("--core-readiness-binary", type=Path,
                           help="verify an existing Core binary, isolated candidate and PostgreSQL failure")
+    parser.add_argument("--managed-lease-test", type=Path,
+                        help="run a compiled native-agent lease test after the Core fixture is drained")
+    parser.add_argument("--native-tls-fixture", type=Path,
+                        help="disposable certificate fixture for --managed-lease-test")
     args = parser.parse_args()
+    if args.managed_lease_test or args.native_tls_fixture:
+        if not (args.core_readiness_binary and args.managed_lease_test and args.native_tls_fixture):
+            parser.error("managed lease verification requires Core binary, test binary and TLS fixture")
     if args.dependency_audit:
         if args.pg_bin or args.pg_share:
             parser.error("PostgreSQL options do not apply to --dependency-audit")
@@ -980,8 +1113,11 @@ def main():
         if args.core_readiness_binary:
             binary = args.core_readiness_binary.resolve(strict=True)
             require(binary.is_file(), "Core binary must be a regular file")
-            with postgres(pg_bin, args.pg_share, work) as db:
-                core_readiness(binary, work, db, work / "config", jwt, pg_bin)
+            with smtp_readiness_fixture(work) as (smtp_port, smtp_ca, smtp_enabled), postgres(pg_bin, args.pg_share, work) as db:
+                lease_test = args.managed_lease_test.resolve(strict=True) if args.managed_lease_test else None
+                tls_fixture = args.native_tls_fixture.resolve(strict=True) if args.native_tls_fixture else None
+                core_readiness(binary, work, db, work / "config", jwt, pg_bin, smtp_port,
+                               smtp_ca, smtp_enabled, lease_test, tls_fixture)
             return
         bins = (args.binaries or args.save_binaries or work).resolve()
         if args.save_binaries:

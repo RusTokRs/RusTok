@@ -117,3 +117,35 @@ fn numbered_grid_uses_the_current_page_when_infinite_scroll_is_disabled() {
     });
     owner.cleanup();
 }
+
+#[test]
+fn ambient_locale_names_only_movable_column_handles() {
+    init_executor();
+    let owner = Owner::new();
+    owner.with(|| {
+        provide_context(rustok_ui_core::UiRouteContext {
+            locale: Some("fr".to_string()),
+            ..Default::default()
+        });
+        assert_eq!(use_grid_locale().as_deref(), Some("fr"));
+        provide_grid_locale(Signal::derive(|| Some("ru-RU".to_string())));
+        let columns = vec![
+            GridColumnDef::checkbox(),
+            GridColumnDef::new("name", "Имя").filter(GridFilterType::text()),
+            GridColumnDef::new("hidden", "Скрытый").hidden(),
+            GridColumnDef::new("status", "Статус"),
+            GridColumnDef::actions("tools", "Действия"),
+        ];
+        let html = view! {
+            <DataGrid columns=columns
+                data=Signal::derive(|| vec![1_u64]) key_fn=|id: &u64| *id
+                cell_renderer=Callback::new(|(_, column): (u64, String)| column.into_any()) />
+        }.to_html();
+        assert_eq!(html.matches("data-column-handle=").count(), 2);
+        assert!(html.contains("Переместите столбец"));
+        assert!(html.contains("aria-valuenow=\"2\""));
+        assert!(!html.contains("Вернуть исходный порядок столбцов"));
+        assert!(!html.contains("grid.moveColumn"));
+    });
+    owner.cleanup();
+}

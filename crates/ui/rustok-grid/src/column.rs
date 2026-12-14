@@ -4,6 +4,8 @@
 //! ever has to defend itself against a nonsensical configuration
 //! (`min > max`, `current` outside of the range, ...).
 
+use std::collections::{HashMap, HashSet};
+
 use serde::{Deserialize, Serialize};
 
 use crate::filter::GridFilterType;
@@ -388,6 +390,60 @@ pub fn visible_column_count(columns: &[GridColumnDef]) -> usize {
     visible_columns(columns).count()
 }
 
+fn fixed_position(column: &GridColumnDef) -> bool {
+    column.pinned.is_some() || matches!(column.id.as_str(), CHECKBOX_COLUMN_ID | "select" | "actions")
+}
+
+/// Visible data slots, in display order. Ambiguous identities cannot be moved safely.
+pub fn movable_column_ids(columns: &[GridColumnDef]) -> Vec<ColumnId> {
+    let mut seen = HashSet::new();
+    if columns.iter().any(|col| col.id.trim().is_empty() || !seen.insert(&col.id)) {
+        return Vec::new();
+    }
+    visible_columns(columns)
+        .filter(|col| !fixed_position(col))
+        .map(|col| col.id.clone())
+        .collect()
+}
+
+/// Move the source to the target's slot, shifting only intervening visible data columns.
+pub fn move_column(columns: &[GridColumnDef], source: &str, target: &str) -> Option<Vec<ColumnId>> {
+    let mut movable = movable_column_ids(columns);
+    let from = movable.iter().position(|id| id == source)?;
+    let to = movable.iter().position(|id| id == target)?;
+    if from == to {
+        return None;
+    }
+    let moved = movable.remove(from);
+    movable.insert(to, moved);
+    let mut order: Vec<_> = columns.iter().map(|col| col.id.clone()).collect();
+    let slots = columns.iter().zip(&mut order)
+        .filter(|(col, _)| col.visible && !fixed_position(col));
+    for ((_, slot), id) in slots.zip(movable) {
+        *slot = id;
+    }
+    Some(order)
+}
+
+/// Project the current definitions by ID. An empty or stale order uses declaration order.
+pub fn apply_column_order(columns: &[GridColumnDef], order: &[ColumnId]) -> Vec<GridColumnDef> {
+    if order.is_empty() || order.len() != columns.len() {
+        return columns.to_vec();
+    }
+    let mut by_id: HashMap<_, _> = columns.iter().map(|col| (&col.id, col)).collect();
+    let mut result = Vec::with_capacity(columns.len());
+    for (slot, id) in columns.iter().zip(order) {
+        let Some(column) = by_id.remove(id) else {
+            return columns.to_vec();
+        };
+        if fixed_position(slot) && slot.id != *id {
+            return columns.to_vec();
+        }
+        result.push(column.clone());
+    }
+    result
+}
+
 /// `true` when at least one visible column renders a filter control.
 pub fn has_filter_row(columns: &[GridColumnDef]) -> bool {
     visible_columns(columns).any(GridColumnDef::has_filter)
@@ -396,6 +452,38 @@ pub fn has_filter_row(columns: &[GridColumnDef]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn moving_columns_only_shifts_visible_data_slots() {
+        let columns = vec![
+            GridColumnDef::checkbox(),
+            GridColumnDef::new("name", "Name").width(210),
+            GridColumnDef::new("hidden", "Hidden").hidden(),
+            GridColumnDef::new("code", "Code"),
+            GridColumnDef::new("fixed", "Fixed").pin(PinnedSide::Right),
+            GridColumnDef::new("status", "Status"),
+            GridColumnDef::new("actions", ""),
+        ];
+        assert_eq!(movable_column_ids(&columns), ["name", "code", "status"]);
+        let order = move_column(&columns, "name", "status").unwrap();
+        assert_eq!(order, [CHECKBOX_COLUMN_ID, "code", "hidden", "status", "fixed", "name", "actions"]);
+        let moved = apply_column_order(&columns, &order);
+        assert_eq!(moved[5], columns[1]);
+        let back = move_column(&moved, "name", "code").unwrap();
+        assert_eq!(apply_column_order(&columns, &back), columns);
+        for invalid in [CHECKBOX_COLUMN_ID, "fixed", "hidden", "actions", "missing", "code"] {
+            assert!(move_column(&columns, invalid, "code").is_none());
+            assert!(move_column(&columns, "code", invalid).is_none());
+        }
+        assert_eq!(apply_column_order(&columns, &[]), columns);
+        let mut stale = order.clone();
+        stale.swap(0, 1);
+        assert_eq!(apply_column_order(&columns, &stale), columns);
+        stale[0] = "missing".into();
+        assert_eq!(apply_column_order(&columns, &stale), columns);
+        let duplicate = [columns[1].clone(), columns[1].clone()];
+        assert!(movable_column_ids(&duplicate).is_empty());
+    }
 
     #[test]
     fn width_builders_preserve_invariants() {

@@ -1,7 +1,163 @@
+"use client";
+
 import * as React from "react";
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
-import { ariaSortForColumn, emptySortState } from "@rustok/ui-grid";
+import { useTranslations } from "@rustok/next-fluent/client";
+import {
+  ariaSortForColumn,
+  emptySortState,
+  applyColumnOrder,
+  movableColumnIds,
+  moveColumn,
+  type PinnedSide,
+} from "@rustok/ui-grid";
+import { GripVertical, RotateCcw } from "lucide-react";
+
+import { Button } from "@/shared/ui/shadcn/button";
+
+type Column = { id: string; visible?: boolean; pinned?: PinnedSide | null };
+
+function dropTarget(event: React.PointerEvent<HTMLElement>) {
+  const handle = event.currentTarget;
+  const cell = handle.ownerDocument
+    .elementFromPoint(event.clientX, event.clientY)
+    ?.closest("th");
+  if (!cell || cell.parentElement !== handle.closest("tr")) return;
+  const id = cell.querySelector<HTMLElement>("[data-column-handle]")?.dataset
+    .columnHandle;
+  return id === handle.dataset.columnHandle ? undefined : id;
+}
+
+/** Bind the same header interactions to static definitions and TanStack column state. */
+export function useColumnOrder<T extends Column>(
+  definitions: T[],
+  order: string[],
+  setOrder: (ids: string[]) => void,
+) {
+  const t = useTranslations("data-table");
+  const columns = applyColumnOrder(definitions, order);
+  const movable = movableColumnIds(columns);
+  const changed = columns.some(
+    (column, index) => column.id !== definitions[index].id,
+  );
+  const pointer = React.useRef<number | null>(null);
+  const focus = React.useRef<HTMLElement | null>(null);
+  const [target, setTarget] = React.useState<string>();
+
+  React.useLayoutEffect(() => {
+    // Drop stale TanStack overrides when a dynamic schema replaces a column.
+    if (order.length && !changed) setOrder([]);
+    focus.current?.focus();
+    focus.current = null;
+  }, [order, changed, setOrder]);
+
+  function cancel() {
+    pointer.current = null;
+    setTarget(undefined);
+  }
+
+  function move(source: string, destination?: string, handle?: HTMLElement) {
+    cancel();
+    if (destination === undefined) return;
+    const next = moveColumn(columns, source, destination);
+    if (next) {
+      focus.current = handle ?? null;
+      setOrder(next);
+    }
+  }
+
+  function renderHandle(id: string, title: unknown) {
+    const index = movable.indexOf(id);
+    if (index < 0 || movable.length < 2) return null;
+    const label = t("move-column", {
+      column: typeof title === "string" && title.trim() ? title : id,
+    });
+    return (
+      <span
+        role="slider"
+        tabIndex={0}
+        data-column-handle={id}
+        data-drop-target={target === id || undefined}
+        aria-valuemin={1}
+        aria-valuemax={movable.length}
+        aria-valuenow={index + 1}
+        aria-label={label}
+        title={label}
+        className="text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring data-[drop-target]:bg-primary/15 data-[drop-target]:text-primary mr-1 -ml-1 inline-flex size-6 shrink-0 cursor-grab touch-none items-center justify-center rounded align-middle select-none focus-visible:ring-2 active:cursor-grabbing"
+        onKeyDown={(event) => {
+          let destination;
+          switch (event.key) {
+            case "ArrowLeft":
+            case "ArrowDown":
+              destination = movable[index - 1];
+              break;
+            case "ArrowRight":
+            case "ArrowUp":
+              destination = movable[index + 1];
+              break;
+            case "Home":
+              destination = movable[0];
+              break;
+            case "End":
+              destination = movable.at(-1);
+              break;
+            case "Escape":
+              cancel();
+              return;
+            default:
+              return;
+          }
+          event.preventDefault();
+          event.stopPropagation();
+          move(id, destination, event.currentTarget);
+        }}
+        onPointerDown={(event) => {
+          if (
+            !event.isPrimary ||
+            event.button !== 0 ||
+            pointer.current !== null
+          )
+            return;
+          event.currentTarget.setPointerCapture(event.pointerId);
+          pointer.current = event.pointerId;
+        }}
+        onPointerMove={(event) => {
+          if (event.pointerId === pointer.current) setTarget(dropTarget(event));
+        }}
+        onPointerUp={(event) => {
+          if (event.pointerId === pointer.current) move(id, dropTarget(event));
+        }}
+        onPointerCancel={(event) => {
+          if (event.pointerId === pointer.current) cancel();
+        }}
+        onLostPointerCapture={(event) => {
+          if (event.pointerId === pointer.current) cancel();
+        }}
+      >
+        <GripVertical aria-hidden className="size-4" />
+      </span>
+    );
+  }
+
+  const reset = changed ? (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      className="ml-auto flex text-xs"
+      onClick={() => {
+        cancel();
+        setOrder([]);
+      }}
+    >
+      <RotateCcw aria-hidden />
+      {t("reset-column-order")}
+    </Button>
+  ) : null;
+
+  return { columns, renderHandle, reset };
+}
 
 function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -133,7 +289,7 @@ export interface DataTableStaticProps<T> {
 
 export function DataTableStatic<T>({
   rows,
-  columns,
+  columns: definitions,
   getRowKey,
   emptyState,
   isLoading,
@@ -146,6 +302,12 @@ export function DataTableStatic<T>({
   density = "default",
   ariaLabel,
 }: DataTableStaticProps<T>) {
+  const [order, setOrder] = React.useState<string[]>([]);
+  const { columns, renderHandle, reset } = useColumnOrder(
+    definitions,
+    order,
+    setOrder,
+  );
   const isCompact = density === "compact";
   const sortState = sort ?? emptySortState();
 
@@ -174,10 +336,12 @@ export function DataTableStatic<T>({
                       : undefined
                   }
                   className={cn(
+                    "has-[[data-drop-target]]:bg-primary/15",
                     isCompact && "h-8 px-2.5 py-1 text-xs",
                     column.headerClassName,
                   )}
                 >
+                  {renderHandle(column.id, column.header)}
                   {isSortable ? (
                     <button
                       type="button"
@@ -273,6 +437,7 @@ export function DataTableStatic<T>({
           )}
         </TableBody>
       </Table>
+      {reset}
     </div>
   );
 }

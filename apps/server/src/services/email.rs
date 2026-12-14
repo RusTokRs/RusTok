@@ -1311,7 +1311,11 @@ fn smtp_sender_from_ctx(
         from: settings.from.clone(),
         reset_base_url: settings.reset_base_url.clone(),
     };
-    let service = EmailService::from_config(&config).map_err(email_err)?;
+    let service = match &settings.smtp.ca_pem {
+        Some(pem) => EmailService::from_config_with_ca(&config, pem.as_bytes()),
+        None => EmailService::from_config(&config),
+    }
+    .map_err(email_err)?;
     let EmailService::Smtp(sender) = service else {
         return Ok(None);
     };

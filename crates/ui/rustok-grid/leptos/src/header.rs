@@ -1,6 +1,9 @@
 use leptos::prelude::*;
 
-use crate::{filter_inputs::GridFilterCell, resize_handle::ColumnResizeHandle};
+use crate::{
+    column_order::{ColumnOrder, column_handle},
+    filter_inputs::GridFilterCell, resize_handle::ColumnResizeHandle,
+};
 use rustok_grid::{
     ColumnAlign, ColumnFilters, ColumnWidths, FilterValue, GridColumnDef, SortDirection, SortState,
     has_filter_row,
@@ -36,21 +39,22 @@ pub fn GridHeader(
     on_clear_filters: Callback<()>,
 ) -> impl IntoView {
     let messages = StoredValue::new(use_context::<rustok_grid::GridMessages>().unwrap_or_default());
+    let order = use_context::<ColumnOrder>();
+    let visible = move || columns.get().into_iter().filter(|column| column.visible);
     view! {
         // Same classes as the Dioxus twin. `sticky` cannot engage yet — see the doc comment
         // above — so this is class parity, not a behaviour change.
         <thead class="sticky top-0 z-10 bg-muted/50 text-muted-foreground text-xs font-medium border-b border-border select-none">
             // Row 1: column titles + sort + resize handles
             <tr>
-                {move || {
-                    columns
-                        .get()
-                        .into_iter()
-                        .filter(|col| col.visible)
-                        .map(|col| {
+                <For
+                    each=move || visible().map(move |col| (col, sort_enabled.get()))
+                    key=|(col, enabled)| (col.id.clone(), *enabled)
+                    children=move |(col, enabled)| {
                             let id = col.id.as_str().to_string();
+                            let target_id = id.clone();
                             let is_checkbox = col.is_checkbox();
-                            let sortable = col.sortable && !is_checkbox && sort_enabled.get();
+                            let sortable = col.sortable && !is_checkbox && enabled;
                             let title = col.title.clone();
                             let width = col.width;
                             let resizable = col.resizable && width.is_flexible();
@@ -85,10 +89,14 @@ pub fn GridHeader(
                             view! {
                                 <th
                                     scope="col"
-                                    class="relative px-3 py-2.5 font-semibold text-foreground/80 tracking-wide border-r border-border/40 last:border-r-0 group/th"
+                                    class="relative px-3 py-2.5 font-semibold text-foreground/80 tracking-wide border-r border-border/40 last:border-r-0 group/th data-[drop-target]:bg-primary/15"
+                                    data-drop-target=move || order.is_some_and(|order| {
+                                        order.target.with(|target| target.as_ref() == Some(&target_id))
+                                    }).then_some("")
                                     aria-sort=aria_sort
                                 >
-                                    <div class=format!("flex items-center gap-1.5 {align_class}")>
+                                    <div class=format!("flex items-center gap-1 {align_class}")>
+                                        {order.map(|order| column_handle(order, &col, &messages.get_value()))}
                                         {if is_checkbox {
                                             view! {
                                                 <input
@@ -152,24 +160,18 @@ pub fn GridHeader(
                                     }}
                                 </th>
                             }
-                        })
-                        .collect_view()
-                }}
+                    }
+                />
             </tr>
 
             // Row 2: filter row — only rendered when a visible column actually
             // provides a filter control.
-            {move || {
-                let cols = columns.get();
-                if !has_filter_row(&cols) {
-                    return ().into_any();
-                }
-                view! {
+            <Show when=move || columns.with(|cols| has_filter_row(cols))>
                     <tr class="bg-muted/30 border-t border-border/40">
-                        {cols
-                            .into_iter()
-                            .filter(|col| col.visible)
-                            .map(|col| {
+                        <For
+                            each=visible
+                            key=|col| col.id.clone()
+                            children=move |col| {
                                 let id = col.id.as_str().to_string();
                                 let is_checkbox = col.is_checkbox();
                                 let has_filter = col.has_filter();
@@ -213,12 +215,10 @@ pub fn GridHeader(
                                         }}
                                     </td>
                                 }
-                            })
-                            .collect_view()}
+                            }
+                        />
                     </tr>
-                }
-                    .into_any()
-            }}
+            </Show>
         </thead>
     }
 }

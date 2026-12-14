@@ -12872,12 +12872,19 @@ dependencies = [
 name = "rustok-artifact-node-controller"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
+ "chrono",
+ "ed25519-dalek",
+ "hex",
+ "rustok-api",
  "rustok-artifact-node-transport",
  "rustok-modules",
+ "rustok-runtime",
  "rustok-worker-transport",
  "sea-orm",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "tokio",
  "uuid",
 ]
@@ -12900,6 +12907,7 @@ name = "rustok-artifact-node-transport"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "chrono",
  "prost",
  "protoc-bin-vendored",
  "rustok-modules",
@@ -14816,6 +14824,8 @@ dependencies = [
  "leptos",
  "leptos-use",
  "rustok-grid",
+ "rustok-ui-core",
+ "rustok-ui-leptos",
  "web-sys",
 ]
 
@@ -15042,6 +15052,7 @@ dependencies = [
  "ed25519-dalek",
  "hex",
  "rustok-api",
+ "rustok-artifact-node-transport",
  "rustok-cli-core",
  "rustok-core",
  "rustok-distribution",
@@ -15052,6 +15063,8 @@ dependencies = [
  "rustok-runtime",
  "rustok-starter",
  "rustok-tenant",
+ "rustok-worker-transport",
+ "serde",
  "serde_json",
  "sha2 0.11.3",
  "tokio",

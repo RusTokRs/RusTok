@@ -94,11 +94,39 @@ the child handle and repeats verification around the request.
 The Windows snapshot requires a volume with persistent ACLs, uses a
 protected owner/SYSTEM directory, and holds the executable open against
 writes and deletion until cleanup.
-The supervisor must keep the artifact and private listener under its own
-control and must not share the listener with another process. The observer
-does not launch children, grant worker or traffic admission, publish Healthy,
-or replace the owner's final authorization. The observed `degraded` status
-is not mapped to `ok`.
+The supervisor must keep the deployment root and private listener under its
+own control. A `degraded` response is never mapped to `ok`.
+
+For the first install only, `start_managed_first_install` retains the verified
+monolith, its private control pipe and its exclusive local launch fence.
+The trusted supervisor supplies an absolute, regular `RUSTOK_MODULES_MANIFEST`
+for that exact serving composition. No implicit monorepo default is used.
+Provisioning also passes the signed `RUSTOK_CORE_INSTALL_PREPARATION_FILE`
+and the independently configured `RUSTOK_CORE_INSTALL_SUPERVISOR_PUBLIC_KEY`.
+The agent supplies the release and node from the assignment. Host startup
+validates the signature, executable, prepared instance and the actual
+PostgreSQL endpoint, cluster identifier and database OID before application
+migrations, business traffic and workers. This startup check is not an
+ongoing database lease or a production traffic cutover. A second cooperating
+executor cannot start against that instance, even using
+the same mTLS credentials. The retained process can produce a new, exact
+`Healthy` report using the owner-issued claim. Release the local fence only
+after confirmed clean drain. An unconfirmed exit or supervisor crash leaves
+the fence in place for operator reconciliation; do not remove it without
+proving the process and all its workers are stopped. The fence only protects
+one trusted instance root and provides no cluster-wide worker or ingress
+authority.
+
+## Known Limitations / Pending Implementation
+
+Neither the retained-process API nor its bounded diagnostic variant admits
+traffic or issues `Active`. The standalone agent and stock installer aren't
+wired to a durable serving supervisor. The real-process test uses the installer
+schema ports on a fresh PostgreSQL database and observes `Healthy` while the child is alive and drains it without issuing
+an installer completion receipt. The authority for serving admission,
+ongoing supervision, and reconciliation on lost or aborted handoff still
+needs to be wired before stock apply can finish. Replacement and recovery
+launches remain outside this first-install capability.
 
 The Linux disposable-PostgreSQL integration test
 `native_preparer::tests::exact_serving_core_is_observed_only_under_the_matching_live_lease`

@@ -1157,7 +1157,25 @@ to request the ordinary HTTP and worker drain. EOF is not a receipt. The
 supervisor still needs to confirm a clean exit of the exact tracked process
 before launching another worker-capable process. Do not start this mode as a
 standby beside a worker-capable predecessor; it performs normal host startup.
-It is not wired to stock apply.
+It is not wired to stock apply. The retained first-install launch accepts
+an owner-issued Prepared monolith lease and holds the verified child and its
+local launch fence across a fresh `Healthy` report. The disposable
+PostgreSQL test applies the installer schema to a second clean database,
+checks the selected migration inventory, records `Healthy` through mTLS
+while the exact Core process is still live, rejects a duplicate local launch,
+and drains the child. The serving launch takes an explicit composition
+manifest, not the checkout default.
+Modules remains `Activating` and the installer cannot get a completion
+receipt. This path never grants worker/traffic admission or issues
+`Active`; it cannot launch replacements or recovery rollouts.
+New Unix layouts create local storage with owner-only permissions, even
+under a group-writable umask. An existing directory is never chmodded.
+The Core pilot uses a loopback TLS SMTP fixture with a disposable CA. For
+private SMTP relays, `rustok.email.smtp.ca_pem` adds an explicit trust anchor
+without disabling hostname or certificate validation. The pilot can invoke
+the real Modules-assignment test via `--managed-lease-test` and disposable
+`--native-tls-fixture`. Coverage of database/outbox/search/email dependencies
+comes from their concrete host checks, not placeholder module hooks.
 The external native-controller port stays preparation-only for replacement
 and recovery rollouts until the owner has a durable predecessor-drain handoff.
 This rule also applies if a degraded rollout lost its observed head. It does

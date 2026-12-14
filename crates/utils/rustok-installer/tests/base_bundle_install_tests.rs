@@ -21,6 +21,8 @@ struct TestPorts {
     database_prepared: AtomicBool,
     preparation_verified: AtomicBool,
     mismatched_preparation: bool,
+    mismatched_runtime_target: bool,
+    owner_schema_applied: AtomicBool,
     pub states: Mutex<Vec<InstallState>>,
     pub receipts: Mutex<Vec<InstallReceipt>>,
     pub fail_at_bootstrap: Mutex<bool>,
@@ -55,6 +57,7 @@ impl InstallDatabasePort for TestPorts {
 #[async_trait]
 impl InstallSchemaPort<()> for TestPorts {
     async fn apply_owner_schema(&self, _runtime: &()) -> Result<(), InstallExecutionError> {
+        self.owner_schema_applied.store(true, Ordering::Relaxed);
         Ok(())
     }
 
@@ -255,6 +258,22 @@ impl InstallDeploymentPort<()> for TestPorts {
             staging_reference: "controller:all-roles-staged".into(),
             recovery_point_reference: "controller:recovery-point".into(),
         })
+    }
+
+    async fn confirm_distribution_target(
+        &self,
+        _runtime: &(),
+        request: &InstallDistributionPreparationRequest,
+        preparation: &InstallDistributionPreparation,
+    ) -> Result<(), InstallExecutionError> {
+        assert!(self.database_prepared.load(Ordering::Relaxed));
+        assert_eq!(preparation.request_checksum, request.checksum()?);
+        if self.mismatched_runtime_target {
+            return Err(InstallExecutionError::new(
+                "prepared database identity changed",
+            ));
+        }
+        Ok(())
     }
 
     async fn deploy_distribution(
@@ -523,6 +542,28 @@ async fn another_install_preparation_cannot_create_layout_or_database() {
     assert!(ports.preparation_verified.load(Ordering::Relaxed));
     assert!(!ports.database_prepared.load(Ordering::Relaxed));
     assert!(!root.exists());
+    assert!(ports.receipts.lock().unwrap().is_empty());
+    cleanup_temp_dir(&temp);
+}
+
+#[tokio::test]
+async fn changed_runtime_target_cannot_reach_owner_migrations() {
+    let temp = std::env::temp_dir().join(format!("rustok-install-test-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&temp).unwrap();
+    let ports = TestPorts {
+        mismatched_runtime_target: true,
+        ..Default::default()
+    };
+    let error = execute_install_apply(&ports, sample_plan(&temp), InstallApplyOptions::default())
+        .await
+        .expect_err("preflight evidence cannot authorize a different runtime target");
+    assert!(
+        error
+            .to_string()
+            .contains("prepared database identity changed")
+    );
+    assert!(ports.database_prepared.load(Ordering::Relaxed));
+    assert!(!ports.owner_schema_applied.load(Ordering::Relaxed));
     assert!(ports.receipts.lock().unwrap().is_empty());
     cleanup_temp_dir(&temp);
 }

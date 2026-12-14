@@ -282,6 +282,59 @@ export function visibleColumnCount<T extends Pick<GridColumnDef, 'visible'>>(
   return visibleColumns(columns).length;
 }
 
+type OrderColumn = Pick<GridColumnDef, 'id'> & Partial<Pick<GridColumnDef, 'visible' | 'pinned'>>;
+
+function fixedPosition(column: OrderColumn): boolean {
+  return column.pinned != null || isCheckboxColumn(column) ||
+    column.id === 'select' || column.id === 'actions';
+}
+
+/** Visible data slots, in display order. Reject ambiguous identities. */
+export function movableColumnIds(columns: readonly OrderColumn[]): ColumnId[] {
+  const ids = new Set(columns.map((column) => column.id));
+  if (ids.size !== columns.length || columns.some((column) => !column.id.trim())) return [];
+  return columns
+    .filter((column) => column.visible !== false && !fixedPosition(column))
+    .map((column) => column.id);
+}
+
+/** Insert at the target slot without shifting hidden or fixed columns. */
+export function moveColumn(
+  columns: readonly OrderColumn[],
+  source: ColumnId,
+  target: ColumnId,
+): ColumnId[] | undefined {
+  const movable = movableColumnIds(columns);
+  const from = movable.indexOf(source);
+  const to = movable.indexOf(target);
+  if (from < 0 || to < 0 || from === to) return undefined;
+  movable.splice(from, 1);
+  movable.splice(to, 0, source);
+  let index = 0;
+  return columns.map((column) =>
+    column.visible === false || fixedPosition(column) ? column.id : movable[index++],
+  );
+}
+
+/** Resolve against live definitions. A changed schema invalidates the entire override. */
+export function applyColumnOrder<T extends OrderColumn>(
+  columns: readonly T[],
+  order: readonly ColumnId[],
+): T[] {
+  if (!order.length || order.length !== columns.length) return [...columns];
+  const byId = new Map(columns.map((column) => [column.id, column]));
+  const result: T[] = [];
+  for (const [index, id] of order.entries()) {
+    const column = byId.get(id);
+    if (!column || (fixedPosition(columns[index]) && columns[index].id !== id)) {
+      return [...columns];
+    }
+    byId.delete(id);
+    result.push(column);
+  }
+  return result;
+}
+
 /** True when at least one visible column renders a filter control. */
 export function hasFilterRow(
   columns: readonly GridColumnDef[],

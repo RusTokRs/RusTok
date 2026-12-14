@@ -14,7 +14,8 @@ import {
   TableCell,
   TableHead,
   TableHeader,
-  TableRow
+  TableRow,
+  useColumnOrder
 } from '@iu/StaticGrid';
 import { ScrollArea, ScrollBar } from '@/shared/ui/shadcn/scroll-area';
 
@@ -38,9 +39,24 @@ export function DataTable<TData extends RowData = any>({
   pagination
 }: DataTableProps<TData>) {
   const t = useTranslations('data-table');
+  const definitions = table
+    .getAllFlatColumns()
+    .filter((column) => !column.columns.length)
+    .map((column) => {
+      const pin = column.getIsPinned();
+      return {
+        id: column.id,
+        visible: column.getIsVisible(),
+        pinned: pin ? (pin === 'start' ? 'left' : 'right') : null
+      } as const;
+    });
+  const controls = useColumnOrder(definitions, table.state.columnOrder, (ids) =>
+    table.setColumnOrder(ids)
+  );
   return (
     <div className='flex flex-1 flex-col space-y-4'>
       {children}
+      {controls.reset}
       <div className='relative flex min-h-[400px] flex-1'>
         <div className='absolute inset-0 flex overflow-hidden rounded-lg border'>
           <ScrollArea className='h-full w-full'>
@@ -49,13 +65,25 @@ export function DataTable<TData extends RowData = any>({
                 {table.getHeaderGroups().map((headerGroup) => (
                   <TableRow key={headerGroup.id}>
                     {headerGroup.headers.map((header) => (
-                      <TableHead key={header.id} colSpan={header.colSpan}>
-                        {header.isPlaceholder
-                          ? null
-                          : flexRender(
+                      <TableHead
+                        key={header.id}
+                        colSpan={header.colSpan}
+                        className='has-[[data-drop-target]]:bg-primary/15'
+                      >
+                        {!header.isPlaceholder && (
+                          <div className='flex items-center'>
+                            {!header.subHeaders.length &&
+                              controls.renderHandle(
+                                header.column.id,
+                                header.column.columnDef.meta?.label ??
+                                  header.column.columnDef.header
+                              )}
+                            {flexRender(
                               header.column.columnDef.header,
                               header.getContext()
                             )}
+                          </div>
+                        )}
                       </TableHead>
                     ))}
                   </TableRow>
@@ -81,7 +109,10 @@ export function DataTable<TData extends RowData = any>({
                 ) : (
                   <TableRow>
                     <TableCell
-                      colSpan={table.getAllColumns().length}
+                      colSpan={Math.max(
+                        1,
+                        table.getVisibleLeafColumns().length
+                      )}
                       className='h-24 text-center'
                     >
                       {emptyMessage ?? t('empty')}

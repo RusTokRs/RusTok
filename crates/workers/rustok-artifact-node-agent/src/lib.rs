@@ -28,9 +28,9 @@ pub use materializer::StorageArtifactNodeMaterializer;
 pub use native_preparer::NativeRolePreparer;
 #[cfg(any(target_os = "linux", windows))]
 pub use native_readiness::{
-    ManagedNativeDrain, ManagedNativeExit, NativeCandidatePreflight, NativeCandidateStatus,
-    NativeDrainRecordContext, NativeDrainReporter, NativeReadinessObserver, NativeServingHandoff,
-    NativeServingObservation, NativeServingStatus,
+    ManagedFirstInstall, ManagedNativeDrain, ManagedNativeExit, NativeCandidatePreflight,
+    NativeCandidateStatus, NativeDrainRecordContext, NativeDrainReporter, NativeReadinessObserver,
+    NativeServingHandoff, NativeServingObservation, NativeServingStatus,
 };
 pub use slot_supervisor::{
     DeploymentSlot, FencedWorkerGenerationCoordinator, HttpSsrSwitchingCoordinator,

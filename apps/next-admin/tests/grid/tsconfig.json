@@ -5,6 +5,10 @@
       "@/*": ["../../src/*"],
       "@iu/StaticGrid": ["../../../../UI/next/components/StaticGrid.tsx"],
       "@rustok/ui-grid": ["../../../../packages/rustok-ui-grid/src/index.ts"],
+      "@rustok/next-fluent/client": [
+        "../../node_modules/@rustok/next-fluent/dist/client.js"
+      ],
+      "lucide-react": ["../../node_modules/lucide-react"],
       "@rustok/next-fluent/utils": [
         "../../node_modules/@rustok/next-fluent/dist/utils.js"
       ],

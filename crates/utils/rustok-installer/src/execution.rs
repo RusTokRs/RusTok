@@ -375,6 +375,7 @@ where
         session_id,
         placement: layout.placement().clone(),
         topology: plan.topology.clone(),
+        create_database: plan.database.create_if_missing,
         plan_checksum: crate::checksum_json(&snapshot)
             .map_err(|error| InstallExecutionError::new(error.to_string()))?,
     };
@@ -387,6 +388,10 @@ where
         .map_err(|error| InstallExecutionError::requiring_recovery(error.to_string()))?;
     let database = ports
         .prepare_database(&plan, &database_url, &options)
+        .await
+        .map_err(InstallExecutionError::mark_recovery_required)?;
+    ports
+        .confirm_distribution_target(&database.runtime, &preparation_request, &preparation)
         .await
         .map_err(InstallExecutionError::mark_recovery_required)?;
     ports

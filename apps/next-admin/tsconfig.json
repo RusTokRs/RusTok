@@ -15,6 +15,8 @@
     "isolatedModules": true,
     "jsx": "react-jsx",
     "paths": {
+      "@rustok/next-fluent/client": ["./node_modules/@rustok/next-fluent/dist/client"],
+      "lucide-react": ["./node_modules/lucide-react"],
       "@/*": ["./src/*"],
       "@iu/*": ["../../UI/next/components/*"],
       "@rustok/ui-grid": ["../../packages/rustok-ui-grid/src/index.ts"],

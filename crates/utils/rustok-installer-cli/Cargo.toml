@@ -51,6 +51,8 @@ iggy-schema = ["rustok-installer-persistence/iggy-schema", "rustok-events-module
 async-trait.workspace = true
 chrono.workspace = true
 rustok-cli-core.workspace = true
+rustok-artifact-node-transport.workspace = true
+rustok-worker-transport.workspace = true
 rustok-distribution = { workspace = true, features = ["mod-cart", "mod-customer", "mod-product", "mod-profiles", "mod-region", "mod-pricing", "mod-inventory", "mod-order", "mod-payment", "mod-fulfillment", "mod-commerce", "mod-content", "mod-blog", "mod-forum", "mod-comments", "mod-pages", "mod-page_builder", "mod-taxonomy", "mod-alloy", "mod-flex", "mod-media", "mod-seo", "mod-workflow"] }
 rustok-core.workspace = true
 rustok-installer.workspace = true
@@ -59,6 +61,7 @@ rustok-events-module = { workspace = true, features = ["outbox-publisher"] }
 rustok-runtime.workspace = true
 rustok-starter = { workspace = true, features = ["mod-blog", "mod-forum", "mod-pages", "mod-navigation"] }
 rustok-tenant.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 uuid.workspace = true

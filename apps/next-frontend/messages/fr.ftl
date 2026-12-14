@@ -1,3 +1,6 @@
+data-table-move-column = Déplacez la colonne « { $column } » par glisser-déposer ou avec les flèches gauche et droite
+data-table-reset-column-order = Rétablir l’ordre des colonnes
+
 Storefront-eyebrow = RusToK Next.js
 Storefront-title = Une vitrine facile à personnaliser
 Storefront-subtitle = Les bibliothèques et modèles sont prêts. Ajoutez vos pages, composants et intégrations sans repartir de zéro.

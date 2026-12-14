@@ -141,13 +141,13 @@ pub async fn validate_jwt_keyring_bootstrap() -> Result<()> {
 
 /// Starts the HTTP-only Axum host.
 pub async fn run() -> Result<()> {
-    run_with_shutdown(wait_for_shutdown_signal()).await
+    run_with_shutdown(false, wait_for_shutdown_signal()).await
 }
 
 /// Starts the same host with an additional shutdown signal from its parent.
 /// This does not grant worker or traffic admission.
 pub async fn run_managed() -> Result<()> {
-    run_with_shutdown(async {
+    run_with_shutdown(true, async {
         tokio::select! {
             biased;
             result = wait_for_managed_shutdown() => result,
@@ -182,7 +182,67 @@ fn read_managed_shutdown(mut input: impl std::io::Read) -> std::io::Result<()> {
     }
 }
 
+async fn load_managed_core_preparation(
+    managed: bool,
+) -> Result<Option<rustok_installer_persistence::CoreInstallPreparation>> {
+    use rustok_installer_persistence::CoreInstallPreparation;
+    use std::io::Read;
+
+    let path = read_optional_env("RUSTOK_CORE_INSTALL_PREPARATION_FILE")?;
+    let key = read_optional_env("RUSTOK_CORE_INSTALL_SUPERVISOR_PUBLIC_KEY")?;
+    let release = read_optional_env("RUSTOK_CORE_INSTALL_RELEASE_ID")?;
+    match (path, key, release) {
+        (None, None, None) => Ok(None), // generic managed shutdown, not installer authority
+        (Some(path), Some(key), Some(release)) if managed => {
+            let release = uuid::Uuid::parse_str(&release)
+                .map_err(|_| Error::BadRequest("managed Core requires an owner release ID".into()))?;
+            let node = read_optional_env("RUSTOK_ARTIFACT_NODE_ID")?
+                .and_then(|raw| uuid::Uuid::parse_str(&raw).ok())
+                .ok_or_else(|| Error::BadRequest("managed Core requires an owner node ID".into()))?;
+            tokio::task::spawn_blocking(move || {
+                const MAX_PREPARATION_BYTES: u64 = 64 * 1024;
+                let path = std::path::Path::new(&path);
+                let unreadable = || Error::BadRequest("managed Core preparation must be a bounded, absolute regular file".into());
+                if !path.is_absolute()
+                    || !std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file())
+                {
+                    return Err(unreadable());
+                }
+                let mut bytes = Vec::new();
+                std::fs::File::open(path).map_err(|_| unreadable())?
+                    .take(MAX_PREPARATION_BYTES + 1)
+                    .read_to_end(&mut bytes).map_err(|_| unreadable())?;
+                if bytes.len() as u64 > MAX_PREPARATION_BYTES {
+                    return Err(unreadable());
+                }
+                let preparation: CoreInstallPreparation = serde_json::from_slice(&bytes)
+                    .map_err(|_| Error::BadRequest("invalid managed Core preparation document".into()))?;
+                preparation.verify_trusted_signature(&key)
+                    .map_err(|error| Error::BadRequest(error.to_string()))?;
+                let layout = rustok_runtime::resolve_instance_layout_from_environment()
+                    .map_err(|_| Error::BadRequest("cannot resolve the prepared Core instance".into()))?;
+                let executable = std::env::current_exe()
+                    .map_err(|_| Error::BadRequest("cannot identify the managed Core executable".into()))?;
+                if preparation.payload.placement != *layout.placement()
+                    || preparation.payload.node_id != node
+                    || preparation.payload.distribution_release_id != release
+                    || rustok_runtime::verify_native_artifact_digest(&executable, &preparation.payload.artifact_digest).is_err()
+                {
+                    return Err(Error::BadRequest("managed Core placement, assignment or executable differs from the signed preparation".into()));
+                }
+                Ok(Some(preparation))
+            })
+            .await
+            .map_err(|_| Error::BadRequest("managed Core preparation verification did not complete".into()))?
+        }
+        _ => Err(Error::BadRequest(
+            "managed Core preparation requires its dedicated launch and complete supervisor evidence".into(),
+        )),
+    }
+}
+
 async fn run_with_shutdown(
+    managed: bool,
     shutdown_signal: impl std::future::Future<Output = Result<()>>,
 ) -> Result<()> {
     // Poll this future before the first asynchronous startup operation so
@@ -210,6 +270,29 @@ async fn run_with_shutdown(
     let production = crate::common::is_production_security_mode();
     validate_database_deployment(&database_uri, production)?;
     validate_database_runtime_policy(&config.database, production)?;
+    let prepared_core = tokio::select! {
+        biased;
+        signal = &mut shutdown_signal => return signal,
+        result = load_managed_core_preparation(managed) => result?,
+    };
+    if let Some(preparation) = &prepared_core {
+        if binding != "127.0.0.1" {
+            return Err(Error::BadRequest(
+                "managed Core first install must bind IPv4 loopback before traffic admission"
+                    .into(),
+            ));
+        }
+        if config.database.auto_migrate {
+            return Err(Error::BadRequest(
+                "managed Core first install must not run migrations".into(),
+            ));
+        }
+        preparation
+            .payload
+            .target
+            .require_endpoint(&database_uri)
+            .map_err(|error| Error::BadRequest(error.to_string()))?;
+    }
     let database_options = database_connect_options(&config.database, &database_uri)?;
     check_production_environment(&config.auth.jwt.mac_root, &database_uri, production)?;
     validate_https_deployment(production, hsts_enabled())?;
@@ -265,6 +348,25 @@ async fn run_with_shutdown(
         }
         result = Database::connect(database_options) => result.map_err(Error::Database)?,
     };
+    if let Some(preparation) = &prepared_core {
+        let actual = tokio::select! {
+            biased;
+            signal = &mut shutdown_signal => return signal,
+            result = rustok_installer_persistence::CoreInstallTarget::inspect(&db) => {
+                result.map_err(|error| Error::BadRequest(error.to_string()))?
+            }
+        };
+        if actual != preparation.payload.target {
+            return Err(Error::BadRequest(
+                "managed Core connected to a different PostgreSQL database than the signed preparation".into(),
+            ));
+        }
+        if chrono::Utc::now() >= preparation.payload.expires_at {
+            return Err(Error::BadRequest(
+                "managed Core preparation expired before startup".into(),
+            ));
+        }
+    }
     // Do not cancel a migration halfway through. If shutdown arrives during
     // migration, let the current migration finish and then exit before starting
     // workers or opening the HTTP listener.
@@ -686,7 +788,9 @@ fn validate_database_deployment(database_uri: &str, production: bool) -> Result<
     }
 
     let username = decode_percent_encoded_component(parsed.username()).ok_or_else(|| {
-        Error::BadRequest("Production database URI contains invalid percent-encoding".to_string())
+        Error::BadRequest(
+            "Production database URI contains invalid percent-encoding".to_string(),
+        )
     })?;
     let password = match parsed.password() {
         Some(password) => decode_percent_encoded_component(password).ok_or_else(|| {

@@ -9,6 +9,8 @@ use uuid::Uuid;
 
 use super::{ListeningSocket, exact_listener};
 
+mod first_install;
+pub use first_install::ManagedFirstInstall;
 mod report;
 pub use report::{NativeDrainRecordContext, NativeDrainReporter};
 

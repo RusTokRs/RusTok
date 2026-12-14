@@ -49,8 +49,8 @@ export type AppMessageKey =
   | 'Blog-author-profile'
   | 'Blog.author.profile'
   | 'Blog-comments-empty'
-  | 'Blog-comments-emptyPage'
   | 'Blog.comments.empty'
+  | 'Blog-comments-emptyPage'
   | 'Blog.comments.emptyPage'
   | 'Blog-comments-readOnly'
   | 'Blog.comments.readOnly'
@@ -352,6 +352,10 @@ export type AppMessageKey =
   | 'Comments.composer.success'
   | 'Comments-composer-title'
   | 'Comments.composer.title'
+  | 'data-table-move-column'
+  | 'data.table.move.column'
+  | 'data-table-reset-column-order'
+  | 'data.table.reset.column.order'
   | 'Forum-allTopics'
   | 'Forum.allTopics'
   | 'Forum-allTopicsHint'
@@ -380,6 +384,8 @@ export type AppMessageKey =
   | 'Forum.clearSearch'
   | 'Forum-close'
   | 'Forum.close'
+  | 'Forum-closeHistoricalQuote'
+  | 'Forum.closeHistoricalQuote'
   | 'Forum-communityMap'
   | 'Forum.communityMap'
   | 'Forum-copiedLink'
@@ -432,6 +438,8 @@ export type AppMessageKey =
   | 'Forum.fresh'
   | 'Forum-grid'
   | 'Forum.grid'
+  | 'Forum-historicalQuoteUnavailable'
+  | 'Forum.historicalQuoteUnavailable'
   | 'Forum-joinTheConversation'
   | 'Forum.joinTheConversation'
   | 'Forum-joinTheConversationHint'
@@ -452,6 +460,8 @@ export type AppMessageKey =
   | 'Forum.loadedThreads'
   | 'Forum-loading'
   | 'Forum.loading'
+  | 'Forum-loadingHistoricalQuote'
+  | 'Forum.loadingHistoricalQuote'
   | 'Forum-loadMoreReplies'
   | 'Forum.loadMoreReplies'
   | 'Forum-loadMoreTopics'
@@ -498,6 +508,8 @@ export type AppMessageKey =
   | 'Forum.openAThreadHint'
   | 'Forum-openCategoryMatrix'
   | 'Forum.openCategoryMatrix'
+  | 'Forum-openHistoricalQuote'
+  | 'Forum.openHistoricalQuote'
   | 'Forum-openTopicFullPage'
   | 'Forum.openTopicFullPage'
   | 'Forum-pinned'
@@ -957,8 +969,8 @@ export interface AppMessageArgs {
   'Blog-author-profile'?: Record<string, never>;
   'Blog.author.profile'?: Record<string, never>;
   'Blog-comments-empty'?: Record<string, never>;
-  'Blog-comments-emptyPage'?: Record<string, never>;
   'Blog.comments.empty'?: Record<string, never>;
+  'Blog-comments-emptyPage'?: Record<string, never>;
   'Blog.comments.emptyPage'?: Record<string, never>;
   'Blog-comments-readOnly'?: Record<string, never>;
   'Blog.comments.readOnly'?: Record<string, never>;
@@ -1260,6 +1272,10 @@ export interface AppMessageArgs {
   'Comments.composer.success'?: Record<string, never>;
   'Comments-composer-title'?: Record<string, never>;
   'Comments.composer.title'?: Record<string, never>;
+  'data-table-move-column': { 'column': string | number | Date };
+  'data.table.move.column': { 'column': string | number | Date };
+  'data-table-reset-column-order'?: Record<string, never>;
+  'data.table.reset.column.order'?: Record<string, never>;
   'Forum-allTopics'?: Record<string, never>;
   'Forum.allTopics'?: Record<string, never>;
   'Forum-allTopicsHint'?: Record<string, never>;
@@ -1288,6 +1304,8 @@ export interface AppMessageArgs {
   'Forum.clearSearch'?: Record<string, never>;
   'Forum-close'?: Record<string, never>;
   'Forum.close'?: Record<string, never>;
+  'Forum-closeHistoricalQuote'?: Record<string, never>;
+  'Forum.closeHistoricalQuote'?: Record<string, never>;
   'Forum-communityMap'?: Record<string, never>;
   'Forum.communityMap'?: Record<string, never>;
   'Forum-copiedLink'?: Record<string, never>;
@@ -1340,6 +1358,8 @@ export interface AppMessageArgs {
   'Forum.fresh'?: Record<string, never>;
   'Forum-grid'?: Record<string, never>;
   'Forum.grid'?: Record<string, never>;
+  'Forum-historicalQuoteUnavailable'?: Record<string, never>;
+  'Forum.historicalQuoteUnavailable'?: Record<string, never>;
   'Forum-joinTheConversation'?: Record<string, never>;
   'Forum.joinTheConversation'?: Record<string, never>;
   'Forum-joinTheConversationHint'?: Record<string, never>;
@@ -1360,6 +1380,8 @@ export interface AppMessageArgs {
   'Forum.loadedThreads': { 'count': string | number | Date };
   'Forum-loading'?: Record<string, never>;
   'Forum.loading'?: Record<string, never>;
+  'Forum-loadingHistoricalQuote'?: Record<string, never>;
+  'Forum.loadingHistoricalQuote'?: Record<string, never>;
   'Forum-loadMoreReplies'?: Record<string, never>;
   'Forum.loadMoreReplies'?: Record<string, never>;
   'Forum-loadMoreTopics'?: Record<string, never>;
@@ -1406,6 +1428,8 @@ export interface AppMessageArgs {
   'Forum.openAThreadHint'?: Record<string, never>;
   'Forum-openCategoryMatrix'?: Record<string, never>;
   'Forum.openCategoryMatrix'?: Record<string, never>;
+  'Forum-openHistoricalQuote'?: Record<string, never>;
+  'Forum.openHistoricalQuote'?: Record<string, never>;
   'Forum-openTopicFullPage'?: Record<string, never>;
   'Forum.openTopicFullPage'?: Record<string, never>;
   'Forum-pinned'?: Record<string, never>;
@@ -1866,8 +1890,8 @@ export interface AppMessages {
   'Blog-author-profile': Record<string, never>;
   'Blog.author.profile': Record<string, never>;
   'Blog-comments-empty': Record<string, never>;
-  'Blog-comments-emptyPage': Record<string, never>;
   'Blog.comments.empty': Record<string, never>;
+  'Blog-comments-emptyPage': Record<string, never>;
   'Blog.comments.emptyPage': Record<string, never>;
   'Blog-comments-readOnly': Record<string, never>;
   'Blog.comments.readOnly': Record<string, never>;
@@ -2169,6 +2193,10 @@ export interface AppMessages {
   'Comments.composer.success': Record<string, never>;
   'Comments-composer-title': Record<string, never>;
   'Comments.composer.title': Record<string, never>;
+  'data-table-move-column': { 'column': string | number | Date };
+  'data.table.move.column': { 'column': string | number | Date };
+  'data-table-reset-column-order': Record<string, never>;
+  'data.table.reset.column.order': Record<string, never>;
   'Forum-allTopics': Record<string, never>;
   'Forum.allTopics': Record<string, never>;
   'Forum-allTopicsHint': Record<string, never>;
@@ -2197,6 +2225,8 @@ export interface AppMessages {
   'Forum.clearSearch': Record<string, never>;
   'Forum-close': Record<string, never>;
   'Forum.close': Record<string, never>;
+  'Forum-closeHistoricalQuote': Record<string, never>;
+  'Forum.closeHistoricalQuote': Record<string, never>;
   'Forum-communityMap': Record<string, never>;
   'Forum.communityMap': Record<string, never>;
   'Forum-copiedLink': Record<string, never>;
@@ -2249,6 +2279,8 @@ export interface AppMessages {
   'Forum.fresh': Record<string, never>;
   'Forum-grid': Record<string, never>;
   'Forum.grid': Record<string, never>;
+  'Forum-historicalQuoteUnavailable': Record<string, never>;
+  'Forum.historicalQuoteUnavailable': Record<string, never>;
   'Forum-joinTheConversation': Record<string, never>;
   'Forum.joinTheConversation': Record<string, never>;
   'Forum-joinTheConversationHint': Record<string, never>;
@@ -2269,6 +2301,8 @@ export interface AppMessages {
   'Forum.loadedThreads': { 'count': string | number | Date };
   'Forum-loading': Record<string, never>;
   'Forum.loading': Record<string, never>;
+  'Forum-loadingHistoricalQuote': Record<string, never>;
+  'Forum.loadingHistoricalQuote': Record<string, never>;
   'Forum-loadMoreReplies': Record<string, never>;
   'Forum.loadMoreReplies': Record<string, never>;
   'Forum-loadMoreTopics': Record<string, never>;
@@ -2315,6 +2349,8 @@ export interface AppMessages {
   'Forum.openAThreadHint': Record<string, never>;
   'Forum-openCategoryMatrix': Record<string, never>;
   'Forum.openCategoryMatrix': Record<string, never>;
+  'Forum-openHistoricalQuote': Record<string, never>;
+  'Forum.openHistoricalQuote': Record<string, never>;
   'Forum-openTopicFullPage': Record<string, never>;
   'Forum.openTopicFullPage': Record<string, never>;
   'Forum-pinned': Record<string, never>;

@@ -750,6 +750,8 @@ export type AppMessageKey =
   | 'data.table.first.page'
   | 'data-table-last-page'
   | 'data.table.last.page'
+  | 'data-table-move-column'
+  | 'data.table.move.column'
   | 'data-table-next-page'
   | 'data.table.next.page'
   | 'data-table-no-columns'
@@ -762,6 +764,8 @@ export type AppMessageKey =
   | 'data.table.previous.page'
   | 'data-table-reset'
   | 'data.table.reset'
+  | 'data-table-reset-column-order'
+  | 'data.table.reset.column.order'
   | 'data-table-reset-filters'
   | 'data.table.reset.filters'
   | 'data-table-rows-per-page'
@@ -1980,6 +1984,8 @@ export type AppMessageKey =
   | 'profile.emailChangePasswordLabel'
   | 'profile-emailChangeProfileUnconfirmed'
   | 'profile.emailChangeProfileUnconfirmed'
+  | 'profile-emailChangeRecoveryRequired'
+  | 'profile.emailChangeRecoveryRequired'
   | 'profile-emailChangeRequested'
   | 'profile.emailChangeRequested'
   | 'profile-emailChangeRequired'
@@ -1992,6 +1998,8 @@ export type AppMessageKey =
   | 'profile.emailChangeTokenLabel'
   | 'profile-emailChangeTokenRequired'
   | 'profile.emailChangeTokenRequired'
+  | 'profile-emailChangeUnconfirmed'
+  | 'profile.emailChangeUnconfirmed'
   | 'profile-emailLabel'
   | 'profile.emailLabel'
   | 'profile-loadError'
@@ -3280,12 +3288,16 @@ export type AppMessageKey =
   | 'users.detail.loading'
   | 'users-detail-member-since'
   | 'users.detail.member.since'
+  | 'users-detail-mutationUnconfirmed'
+  | 'users.detail.mutationUnconfirmed'
   | 'users-detail-name'
   | 'users.detail.name'
   | 'users-detail-name-placeholder'
   | 'users.detail.name.placeholder'
   | 'users-detail-pending'
   | 'users.detail.pending'
+  | 'users-detail-reload'
+  | 'users.detail.reload'
   | 'users-detail-role'
   | 'users.detail.role'
   | 'users-detail-role-select-placeholder'
@@ -4232,6 +4244,8 @@ export interface AppMessageArgs {
   'data.table.first.page'?: Record<string, never>;
   'data-table-last-page'?: Record<string, never>;
   'data.table.last.page'?: Record<string, never>;
+  'data-table-move-column': { 'column': string | number | Date };
+  'data.table.move.column': { 'column': string | number | Date };
   'data-table-next-page'?: Record<string, never>;
   'data.table.next.page'?: Record<string, never>;
   'data-table-no-columns'?: Record<string, never>;
@@ -4244,6 +4258,8 @@ export interface AppMessageArgs {
   'data.table.previous.page'?: Record<string, never>;
   'data-table-reset'?: Record<string, never>;
   'data.table.reset'?: Record<string, never>;
+  'data-table-reset-column-order'?: Record<string, never>;
+  'data.table.reset.column.order'?: Record<string, never>;
   'data-table-reset-filters'?: Record<string, never>;
   'data.table.reset.filters'?: Record<string, never>;
   'data-table-rows-per-page'?: Record<string, never>;
@@ -5462,6 +5478,8 @@ export interface AppMessageArgs {
   'profile.emailChangePasswordLabel'?: Record<string, never>;
   'profile-emailChangeProfileUnconfirmed'?: Record<string, never>;
   'profile.emailChangeProfileUnconfirmed'?: Record<string, never>;
+  'profile-emailChangeRecoveryRequired'?: Record<string, never>;
+  'profile.emailChangeRecoveryRequired'?: Record<string, never>;
   'profile-emailChangeRequested'?: Record<string, never>;
   'profile.emailChangeRequested'?: Record<string, never>;
   'profile-emailChangeRequired'?: Record<string, never>;
@@ -5474,6 +5492,8 @@ export interface AppMessageArgs {
   'profile.emailChangeTokenLabel'?: Record<string, never>;
   'profile-emailChangeTokenRequired'?: Record<string, never>;
   'profile.emailChangeTokenRequired'?: Record<string, never>;
+  'profile-emailChangeUnconfirmed'?: Record<string, never>;
+  'profile.emailChangeUnconfirmed'?: Record<string, never>;
   'profile-emailLabel'?: Record<string, never>;
   'profile.emailLabel'?: Record<string, never>;
   'profile-loadError'?: Record<string, never>;
@@ -6762,12 +6782,16 @@ export interface AppMessageArgs {
   'users.detail.loading'?: Record<string, never>;
   'users-detail-member-since'?: Record<string, never>;
   'users.detail.member.since'?: Record<string, never>;
+  'users-detail-mutationUnconfirmed'?: Record<string, never>;
+  'users.detail.mutationUnconfirmed'?: Record<string, never>;
   'users-detail-name'?: Record<string, never>;
   'users.detail.name'?: Record<string, never>;
   'users-detail-name-placeholder'?: Record<string, never>;
   'users.detail.name.placeholder'?: Record<string, never>;
   'users-detail-pending'?: Record<string, never>;
   'users.detail.pending'?: Record<string, never>;
+  'users-detail-reload'?: Record<string, never>;
+  'users.detail.reload'?: Record<string, never>;
   'users-detail-role'?: Record<string, never>;
   'users.detail.role'?: Record<string, never>;
   'users-detail-role-select-placeholder'?: Record<string, never>;
@@ -7715,6 +7739,8 @@ export interface AppMessages {
   'data.table.first.page': Record<string, never>;
   'data-table-last-page': Record<string, never>;
   'data.table.last.page': Record<string, never>;
+  'data-table-move-column': { 'column': string | number | Date };
+  'data.table.move.column': { 'column': string | number | Date };
   'data-table-next-page': Record<string, never>;
   'data.table.next.page': Record<string, never>;
   'data-table-no-columns': Record<string, never>;
@@ -7727,6 +7753,8 @@ export interface AppMessages {
   'data.table.previous.page': Record<string, never>;
   'data-table-reset': Record<string, never>;
   'data.table.reset': Record<string, never>;
+  'data-table-reset-column-order': Record<string, never>;
+  'data.table.reset.column.order': Record<string, never>;
   'data-table-reset-filters': Record<string, never>;
   'data.table.reset.filters': Record<string, never>;
   'data-table-rows-per-page': Record<string, never>;
@@ -8945,6 +8973,8 @@ export interface AppMessages {
   'profile.emailChangePasswordLabel': Record<string, never>;
   'profile-emailChangeProfileUnconfirmed': Record<string, never>;
   'profile.emailChangeProfileUnconfirmed': Record<string, never>;
+  'profile-emailChangeRecoveryRequired': Record<string, never>;
+  'profile.emailChangeRecoveryRequired': Record<string, never>;
   'profile-emailChangeRequested': Record<string, never>;
   'profile.emailChangeRequested': Record<string, never>;
   'profile-emailChangeRequired': Record<string, never>;
@@ -8957,6 +8987,8 @@ export interface AppMessages {
   'profile.emailChangeTokenLabel': Record<string, never>;
   'profile-emailChangeTokenRequired': Record<string, never>;
   'profile.emailChangeTokenRequired': Record<string, never>;
+  'profile-emailChangeUnconfirmed': Record<string, never>;
+  'profile.emailChangeUnconfirmed': Record<string, never>;
   'profile-emailLabel': Record<string, never>;
   'profile.emailLabel': Record<string, never>;
   'profile-loadError': Record<string, never>;
@@ -10245,12 +10277,16 @@ export interface AppMessages {
   'users.detail.loading': Record<string, never>;
   'users-detail-member-since': Record<string, never>;
   'users.detail.member.since': Record<string, never>;
+  'users-detail-mutationUnconfirmed': Record<string, never>;
+  'users.detail.mutationUnconfirmed': Record<string, never>;
   'users-detail-name': Record<string, never>;
   'users.detail.name': Record<string, never>;
   'users-detail-name-placeholder': Record<string, never>;
   'users.detail.name.placeholder': Record<string, never>;
   'users-detail-pending': Record<string, never>;
   'users.detail.pending': Record<string, never>;
+  'users-detail-reload': Record<string, never>;
+  'users.detail.reload': Record<string, never>;
   'users-detail-role': Record<string, never>;
   'users.detail.role': Record<string, never>;
   'users-detail-role-select-placeholder': Record<string, never>;

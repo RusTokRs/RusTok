@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { FluentProvider } from '@rustok/next-fluent/client';
 import { JSDOM } from 'jsdom';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -63,41 +65,54 @@ test('the empty and loading states render within the shared grid', () => {
 });
 
 test('the storefront price matrix displays the effective and base prices separately', () => {
+  const messages = readFileSync(
+    new URL('../../../next-frontend/messages/ru.ftl', import.meta.url),
+    'utf8'
+  );
   const html = renderToStaticMarkup(
-    <PricingProductDetailView
-      locale='ru'
-      product={{
-        id: 'product',
-        status: 'published',
-        resolutionContext: { currencyCode: 'EUR' },
-        resolvedAt: null,
-        translations: [
-          { locale: 'ru', title: 'Пробный товар', handle: 'sample' }
-        ],
-        variants: [
-          {
-            id: 'variant',
-            title: 'Стандартный вариант',
-            sku: 'TEST-SKU',
-            prices: [{ currencyCode: 'EUR', amount: '20', onSale: false }],
-            effectivePrice: {
-              currencyCode: 'EUR',
-              amount: '16',
-              onSale: true,
-              discountPercent: '20',
-              source: {
-                priceId: 'price',
-                kind: 'price_list_override',
-                ruleKind: null,
-                adjustmentPercent: null
+    <FluentProvider locale='ru' messages={messages}>
+      <PricingProductDetailView
+        locale='ru'
+        product={{
+          id: 'product',
+          status: 'published',
+          resolutionContext: { currencyCode: 'EUR' },
+          resolvedAt: null,
+          translations: [
+            { locale: 'ru', title: 'Пробный товар', handle: 'sample' }
+          ],
+          variants: [
+            {
+              id: 'variant',
+              title: 'Стандартный вариант',
+              sku: 'TEST-SKU',
+              prices: [{ currencyCode: 'EUR', amount: '20', onSale: false }],
+              effectivePrice: {
+                currencyCode: 'EUR',
+                amount: '16',
+                onSale: true,
+                discountPercent: '20',
+                source: {
+                  priceId: 'price',
+                  kind: 'price_list_override',
+                  ruleKind: null,
+                  adjustmentPercent: null
+                }
               }
             }
-          }
-        ]
-      }}
-    />
+          ]
+        }}
+      />
+    </FluentProvider>
   );
   const { document } = new JSDOM(html).window;
+  assert.equal(document.querySelectorAll('[data-column-handle]').length, 5);
+  assert.match(
+    document
+      .querySelector('[data-column-handle=variant]')!
+      .getAttribute('aria-label')!,
+    /Переместите столбец.*Вариант/
+  );
   const cells = [...document.querySelectorAll('tbody td')].map(
     (cell) => cell.textContent
   );

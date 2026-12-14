@@ -25,8 +25,9 @@ The controller operates under strict boundary guarantees:
 
 ## Configuration & Environment
 
-The controller binary (`rustok-artifact-node-controller`) requires a database,
-mTLS listener settings and at least one agent identity map:
+The controller binary requires mTLS listener settings. Agent services require
+a database and their own identity map. An installer-only listener has no
+database dependency and exposes only the authenticated identity probe:
 - `RUSTOK_ARTIFACT_NODE_CONTROLLER_DATABASE_URL`: Connection URL for the owner-side database.
 - `RUSTOK_ARTIFACT_NODE_CONTROLLER_AGENT_IDENTITIES_JSON`: Non-empty JSON array mapping peer certificate fingerprints to node and agent identities:
   ```json
@@ -46,6 +47,11 @@ mTLS listener settings and at least one agent identity map:
   - Optional: `_CONCURRENCY_LIMIT`, `_REQUEST_TIMEOUT_MS`, `_ADMISSION_TIMEOUT_MS`, `_MAX_MESSAGE_SIZE`.
 - Optional `RUSTOK_ARTIFACT_NODE_CONTROLLER_NATIVE_AGENT_IDENTITIES_JSON`:
   separate map for the native service. Unset disables it; invalid values deny startup.
+- Optional `RUSTOK_ARTIFACT_NODE_CONTROLLER_INSTALLER_IDENTITY_JSON`:
+  explicitly enables a read-only identity probe with a separately verified
+  signed release and installer allowlist. The startup image must match the
+  signed controller digest. Agent identities cannot use this service, and
+  installer identities cannot claim, report, or start a rollout.
 
 ## Minimum Contract Set
 

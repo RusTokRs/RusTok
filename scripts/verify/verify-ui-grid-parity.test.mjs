@@ -71,6 +71,34 @@ test("column descriptors carry width bounds, visibility and filter capability", 
   `);
 });
 
+test("moving columns only shifts visible data slots", () => {
+  runTestInGridModule(`
+    import assert from "node:assert/strict";
+    const col = (id) => grid.createGridColumnDef(id, id);
+    const columns = [
+      grid.createCheckboxColumn(), grid.withColumnWidth(col("name"), 210),
+      grid.hideColumn(col("hidden")), col("code"), grid.pinColumn(col("fixed"), "right"),
+      col("status"), col("actions"),
+    ];
+    assert.deepEqual(grid.movableColumnIds(columns), ["name", "code", "status"]);
+    const order = grid.moveColumn(columns, "name", "status");
+    assert.deepEqual(order, [grid.CHECKBOX_COLUMN_ID, "code", "hidden", "status", "fixed", "name", "actions"]);
+    const moved = grid.applyColumnOrder(columns, order);
+    assert.equal(moved[5], columns[1]);
+    const back = grid.moveColumn(moved, "name", "code");
+    assert.deepEqual(grid.applyColumnOrder(columns, back), columns);
+    for (const invalid of [grid.CHECKBOX_COLUMN_ID, "fixed", "hidden", "actions", "missing", "code"]) {
+      assert.equal(grid.moveColumn(columns, invalid, "code"), undefined);
+      assert.equal(grid.moveColumn(columns, "code", invalid), undefined);
+    }
+    assert.deepEqual(grid.applyColumnOrder(columns, []), columns);
+    assert.deepEqual(grid.applyColumnOrder(columns, order.toReversed()), columns);
+    assert.deepEqual(grid.applyColumnOrder(columns, order.with(1, "missing")), columns);
+    assert.deepEqual(grid.applyColumnOrder(columns, order.with(1, "name")), columns);
+    assert.deepEqual(grid.movableColumnIds([col("name"), col("name")]), []);
+  `);
+});
+
 test("pagination repairs state, derives the window and refuses unsound totals", () => {
   runTestInGridModule(`
     import assert from "node:assert/strict";

@@ -2,6 +2,9 @@ use leptos::ev::KeyboardEvent;
 use leptos::prelude::*;
 
 use rustok_grid::GridColumnDef;
+use rustok_ui_leptos::{Button, ButtonVariant, Size};
+
+use crate::column_order::ColumnOrder;
 
 /// Grid toolbar: selection banner with bulk actions, active-filter reset and
 /// the column visibility picker.
@@ -20,6 +23,7 @@ pub fn GridToolbar(
 ) -> impl IntoView {
     let messages = StoredValue::new(use_context::<rustok_grid::GridMessages>().unwrap_or_default());
     let (show_columns_dropdown, set_show_columns_dropdown) = signal(false);
+    let order = use_context::<ColumnOrder>();
 
     // Columns the user is allowed to hide: the synthetic checkbox column and
     // pinned columns are structural and always stay visible.
@@ -32,7 +36,7 @@ pub fn GridToolbar(
     });
 
     view! {
-        <div class="flex items-center justify-between gap-3 px-4 py-3 border-b border-border/80 bg-background text-sm">
+        <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-border/80 bg-background text-sm">
             // Left: total count or selection banner
             <div class="flex items-center gap-3">
                 {move || {
@@ -78,6 +82,17 @@ pub fn GridToolbar(
                     </button>
                 </Show>
             </div>
+
+            {order.map(|order| view! {
+                <Show when=move || order.changed.get()>
+                    <Button
+                        variant=ButtonVariant::Ghost size=Size::Sm class="ml-auto text-xs"
+                        on_click=Box::new(move || order.reset())
+                    >
+                        {messages.get_value().text("grid.resetColumnOrder")}
+                    </Button>
+                </Show>
+            })}
 
             // Right: column visibility picker
             <div

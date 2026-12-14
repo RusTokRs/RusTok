@@ -125,6 +125,9 @@ pub struct SmtpSettings {
     pub username: String,
     #[serde(default)]
     pub password: String,
+    /// Additional trust anchor for a private relay, not a TLS bypass.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ca_pem: Option<String>,
 }
 
 impl Default for SmtpSettings {
@@ -134,6 +137,7 @@ impl Default for SmtpSettings {
             port: default_smtp_port(),
             username: String::new(),
             password: String::new(),
+            ca_pem: None,
         }
     }
 }
@@ -1547,6 +1551,17 @@ fn validate_email_settings(
         ));
     }
 
+    if email
+        .smtp
+        .ca_pem
+        .as_ref()
+        .is_some_and(|pem| pem.trim().is_empty() || pem.len() > 64 * 1024)
+    {
+        return Err(settings_validation_error(
+            "rustok.email.smtp.ca_pem must be a nonempty certificate of at most 64 KiB",
+        ));
+    }
+
     let username = email.smtp.username.trim();
     let password = email.smtp.password.trim();
     let username_configured = !email.smtp.username.is_empty();
@@ -1587,7 +1602,10 @@ fn validate_email_settings(
         ));
     }
 
-    let smtp_url = url::Url::parse(&format!("smtp://{smtp_host}")).map_err(|_| {
+    // SMTP is a non-special URL scheme: without an explicit slash a bare
+    // hostname has an empty path, not "/". Append our own slash so a
+    // hostname passes, but a caller-supplied path is still rejected.
+    let smtp_url = url::Url::parse(&format!("smtp://{smtp_host}/")).map_err(|_| {
         settings_validation_error("rustok.email.smtp.host must be a hostname, not a URL")
     })?;
     if smtp_url.host_str().is_none()
@@ -2179,6 +2197,24 @@ mod tests {
         assert_eq!(settings.email.smtp.port, 2525);
         assert_eq!(settings.email.smtp.username, "mailer");
         assert_eq!(settings.email.smtp.password, "smtp-secret");
+    }
+
+    #[test]
+    fn smtp_settings_accept_bare_hosts_but_reject_url_components() {
+        let mut email = EmailSettings::default();
+        email.enabled = true;
+        email.provider = EmailProvider::Smtp;
+        email.from = "mailer@pilot.example.invalid".into();
+        email.reset_base_url = "https://pilot.example.invalid/reset".into();
+        for host in ["localhost", "127.0.0.1", "smtp.dev.internal"] {
+            email.smtp.host = host.into();
+            validate_email_settings(&email, false).expect("valid SMTP hostname");
+        }
+        for host in ["localhost:2525", "localhost/", "localhost/path", "user@localhost",
+                     "localhost?value=1", "localhost#fragment"] {
+            email.smtp.host = host.into();
+            assert!(validate_email_settings(&email, false).is_err(), "{host}");
+        }
     }
 
     #[test]

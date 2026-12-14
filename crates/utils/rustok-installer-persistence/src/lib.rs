@@ -7,6 +7,7 @@
 mod distribution_observation;
 pub mod entities;
 mod persistence;
+mod prepared_core;
 mod seaorm_ports;
 
 pub use distribution_observation::{
@@ -17,6 +18,10 @@ pub use distribution_observation::{
 pub use entities::install_http_job::Model as InstallHttpJobModel;
 pub use persistence::{
     HTTP_INSTALL_JOB_RECOVERY_REQUIRED_MESSAGE, InstallStepReceiptItem, InstallerPersistenceService,
+};
+pub use prepared_core::{
+    CORE_INSTALL_PREPARATION_CONTRACT, CoreInstallPreparation, CoreInstallPreparationPayload,
+    CoreInstallTarget, PreparedCoreFiles,
 };
 pub use seaorm_ports::{
     SeaOrmInstallerApplyPorts, SeaOrmInstallerBootstrapPorts, SeaOrmInstallerPorts,

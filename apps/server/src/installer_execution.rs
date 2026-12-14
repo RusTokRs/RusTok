@@ -72,6 +72,17 @@ impl rustok_installer::InstallDeploymentPort<DatabaseConnection> for ServerInsta
         .await
     }
 
+    async fn confirm_distribution_target(
+        &self,
+        runtime: &DatabaseConnection,
+        request: &rustok_installer::InstallDistributionPreparationRequest,
+        preparation: &rustok_installer::InstallDistributionPreparation,
+    ) -> Result<(), InstallExecutionError> {
+        rustok_installer::InstallDeploymentPort::confirm_distribution_target(
+            &self.deployment, runtime, request, preparation,
+        ).await
+    }
+
     async fn deploy_distribution(
         &self,
         runtime: &DatabaseConnection,

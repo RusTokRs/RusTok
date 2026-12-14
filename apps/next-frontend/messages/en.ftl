@@ -1,3 +1,6 @@
+data-table-move-column = Move column “{ $column }” by dragging or using the left and right arrow keys
+data-table-reset-column-order = Reset column order
+
 Storefront-eyebrow = RusToK Next.js
 Storefront-title = Storefront skeleton that is easy to customize
 Storefront-subtitle = Libraries and templates are ready — add pages, components, and integrations faster than a blank starter.

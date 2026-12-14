@@ -1,6 +1,7 @@
 //! Typed mTLS transport for durable artifact-node agent and topology operations.
 
 mod client;
+mod installer_identity;
 mod native_server;
 mod reconciliation_server;
 mod server;
@@ -14,6 +15,7 @@ pub mod proto {
 }
 
 pub use client::GrpcArtifactNodeAgent;
+pub use installer_identity::{GrpcInstallerController, InstallerControllerIdentityGrpcService};
 pub use native_server::NativeDistributionAgentGrpcService;
 pub use reconciliation_server::{
     ArtifactNodeReconciliationGrpcService, ModuleArtifactNodeReconciliationAuthenticator,

@@ -319,6 +319,15 @@ impl InstallDeploymentPort<DatabaseConnection> for SeaOrmInstallerApplyPorts<'_>
             .await
     }
 
+    async fn confirm_distribution_target(
+        &self,
+        runtime: &DatabaseConnection,
+        request: &InstallDistributionPreparationRequest,
+        preparation: &InstallDistributionPreparation,
+    ) -> Result<(), InstallExecutionError> {
+        self.deployment.confirm_distribution_target(runtime, request, preparation).await
+    }
+
     async fn deploy_distribution(
         &self,
         runtime: &DatabaseConnection,

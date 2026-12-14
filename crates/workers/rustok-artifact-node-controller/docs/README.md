@@ -1,7 +1,7 @@
 # Artifact node controller
 
 `rustok-artifact-node-controller` is the deployment composition for the
-current artifact-node mTLS transport. It requires the following controller
+current artifact-node mTLS transport. Serving agent assignments requires the following controller
 configuration:
 
 - `RUSTOK_ARTIFACT_NODE_CONTROLLER_DATABASE_URL` for the owner database;
@@ -37,6 +37,36 @@ RPC. The supervisor certificate cannot claim, renew or report assignment
 work. Node and actor are taken from its mTLS identity, not from the payload.
 Recording the receipt does not permit starting the replacement.
 The dynamic agent framing is unchanged.
+
+## Installer controller identity
+
+Opt in with `RUSTOK_ARTIFACT_NODE_CONTROLLER_INSTALLER_IDENTITY_JSON`.
+The deployment supervisor supplies a bounded JSON object with `release`
+(the signed operations-tool release), `trusted_signer_public_key` (base64
+Ed25519 key from independent provisioning), and
+`allowed_certificate_fingerprints` (dedicated installer peer fingerprints).
+The controller checks the signature, validity, owner protocol, and the
+digest of its opened image before exposing the endpoint. Linux reads the
+running executable handle through `/proc/self/exe`; on Windows the running
+image path must be protected by the provisioning account. This is process
+identity, not hardware attestation. Installer fingerprints cannot also occur
+in either agent map.
+
+With only installer identity configured, the controller listens without
+any database connection; an ambient database URL is not consumed. A live
+probe requires mTLS and a fresh nonce, and returns only the exact signed
+operations release identity. It cannot prepare targets, accept a deployment,
+report health, or grant activation. Never reuse agent or supervisor
+certificates for installer clients.
+
+The live integration checks an actual controller binary and rejects
+a different signed executable digest and an unlisted peer. Use the isolated
+TLS fixture from the [transport guide](../../rustok-artifact-node-transport/docs/README.md)
+with `RUSTOK_INSTALLER_CONTROLLER_TEST_TLS_DIR`:
+
+```sh
+cargo test -p rustok-artifact-node-controller --test installer_identity -- --ignored
+```
 
 The shared listener uses the `RUSTOK_ARTIFACT_NODE_CONTROLLER` prefix:
 

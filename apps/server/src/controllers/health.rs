@@ -336,6 +336,7 @@ async fn collect_readiness(
     }
     let mut checks = vec![marketplace_provider_check(&ctx)];
     let mut module_checks = Vec::new();
+    let mut host_backed_modules = Vec::new();
 
     if profile.includes_runtime_dependencies() {
         {
@@ -440,6 +441,12 @@ async fn collect_readiness(
 
     if profile.includes_module_health() {
         for module in registry.modules() {
+            // These built-in hooks intentionally cannot inspect their live
+            // host dependencies. Project their real checks after those run.
+            if matches!(module.slug(), "email" | "events" | "outbox" | "search") {
+                host_backed_modules.push(module.slug());
+                continue;
+            }
             let criticality = if CRITICAL_MODULES.contains(&module.slug()) {
                 DependencyCriticality::Critical
             } else {
@@ -472,7 +479,9 @@ async fn collect_readiness(
         });
     }
 
-    finish_readiness_checks(&ctx, profile, checks, module_checks, pending, deadline).await
+    finish_readiness_checks(
+        &ctx, profile, checks, module_checks, pending, &host_backed_modules, deadline,
+    ).await
 }
 
 async fn finish_readiness_checks(
@@ -481,6 +490,7 @@ async fn finish_readiness_checks(
     mut checks: Vec<ReadinessCheck>,
     mut module_checks: Vec<ReadinessCheck>,
     pending: Vec<PendingReadinessCheck>,
+    host_backed_modules: &[&'static str],
     deadline: tokio::time::Instant,
 ) -> ReadinessResponse {
     for check in run_readiness_checks(pending, deadline).await {
@@ -525,6 +535,10 @@ async fn finish_readiness_checks(
 
     checks.push(runtime_shutdown_check(ctx));
 
+    module_checks.extend(host_backed_modules.iter().map(|slug| {
+        project_host_backed_module(slug, ctx.settings(), &checks)
+    }));
+
     // Stable output is useful to operators and avoids completion-order churn.
     checks.sort_by(|left, right| left.name.cmp(&right.name));
     module_checks.sort_by(|left, right| left.name.cmp(&right.name));
@@ -536,6 +550,48 @@ async fn finish_readiness_checks(
         checks,
         modules: module_checks,
         degraded_reasons,
+    }
+}
+
+/// A delegated module is ready only when its authoritative host evidence is
+/// actually present and healthy. Unknown/missing evidence still degrades.
+fn project_host_backed_module(
+    slug: &str,
+    settings: &RustokSettings,
+    checks: &[ReadinessCheck],
+) -> ReadinessCheck {
+    let mut required: Vec<&str> = match slug {
+        "email" => vec!["email_backend"],
+        "events" => vec!["event_transport"],
+        "outbox" => vec!["event_transport", "outbox_pending_lag"],
+        "search" => vec!["database", "database_schema"],
+        _ => vec![],
+    };
+    if slug == "search" {
+        if settings.search.enabled
+            && !settings.search.driver.eq_ignore_ascii_case("postgres")
+            && !settings.search.driver.eq_ignore_ascii_case("memory")
+        {
+            required.push("search_backend");
+        }
+        if settings.features.search_indexing {
+            required.push("search_index_lag");
+        }
+    }
+    let failure = required.iter().find_map(|name| {
+        match checks.iter().find(|check| check.name == *name) {
+            Some(check) if check.status == ReadinessStatus::Ok => None,
+            Some(_) => Some(format!("host readiness check {name} is not ok")),
+            None => Some(format!("host readiness check {name} is missing")),
+        }
+    }).or_else(|| required.is_empty().then(|| "module has no host readiness contract".into()));
+    ReadinessCheck {
+        name: format!("module:{slug}"),
+        kind: "module",
+        criticality: DependencyCriticality::NonCritical,
+        status: if failure.is_some() { ReadinessStatus::Degraded } else { ReadinessStatus::Ok },
+        latency_ms: 0,
+        reason: failure,
     }
 }
 
@@ -1634,7 +1690,7 @@ mod tests {
                 Arc::new(rustok_core::EventBus::new()),
             ));
             let readiness = finish_readiness_checks(
-                &ctx, profile, vec![], vec![], vec![],
+                &ctx, profile, vec![], vec![], vec![], &[],
                 tokio::time::Instant::now() + Duration::from_secs(1),
             ).await;
             let checks: Vec<_> = readiness.checks.iter()
@@ -1706,6 +1762,7 @@ mod tests {
                     Vec::new(),
                     Vec::new(),
                     Vec::new(),
+                    &[],
                     tokio::time::Instant::now() + READINESS_TIMEOUT,
                 )
                 .await
@@ -2132,6 +2189,7 @@ mod tests {
             Vec::new(),
             Vec::new(),
             pending,
+            &[],
             tokio::time::Instant::now() + READINESS_TIMEOUT,
         )
         .await;
@@ -2928,6 +2986,24 @@ mod tests {
                 .as_deref()
                 .is_some_and(|reason| reason.contains("stopping"))
         );
+    }
+
+    #[test]
+    fn delegated_outbox_requires_its_own_live_queue_evidence() {
+        let settings = RustokSettings::default();
+        let evidence = |name: &str, status| ReadinessCheck {
+            name: name.into(), kind: "dependency", criticality: DependencyCriticality::NonCritical,
+            status, latency_ms: 0, reason: None,
+        };
+        let mut checks = vec![evidence("event_transport", ReadinessStatus::Ok)];
+        assert_eq!(project_host_backed_module("events", &settings, &checks).status, ReadinessStatus::Ok);
+        assert_eq!(project_host_backed_module("outbox", &settings, &checks).status, ReadinessStatus::Degraded);
+        checks.push(evidence("outbox_pending_lag", ReadinessStatus::Degraded));
+        assert_eq!(project_host_backed_module("outbox", &settings, &checks).status, ReadinessStatus::Degraded);
+        checks[1].status = ReadinessStatus::Ok;
+        assert_eq!(project_host_backed_module("outbox", &settings, &checks).status, ReadinessStatus::Ok);
+        checks.push(evidence("email_backend", ReadinessStatus::Degraded));
+        assert_eq!(project_host_backed_module("email", &settings, &checks).status, ReadinessStatus::Degraded);
     }
 
     #[test]

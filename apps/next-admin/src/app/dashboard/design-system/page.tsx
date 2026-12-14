@@ -1,6 +1,8 @@
 'use client';
 
 import * as React from 'react';
+import { useTranslations } from '@rustok/next-fluent/client';
+import { DataTableStatic } from '@/widgets/data-table/data-table-static';
 import { Button } from '@/shared/ui/shadcn/button';
 import { Badge } from '@/shared/ui/shadcn/badge';
 import { Input } from '@/shared/ui/shadcn/input';
@@ -52,6 +54,8 @@ type VariantType =
 type SizeType = 'default' | 'sm' | 'lg' | 'icon';
 
 export default function DesignSystemPage() {
+  const t = useTranslations('users');
+  const nav = useTranslations('app');
   // Playground state
   const [btnVariant, setBtnVariant] = React.useState<VariantType>('default');
   const [btnSize, setBtnSize] = React.useState<SizeType>('default');
@@ -573,6 +577,20 @@ export default function DesignSystemPage() {
           </Card>
         </div>
       </section>
+
+      <DataTableStatic
+        ariaLabel={nav('nav-users')}
+        rows={[
+          { id: 1, name: 'Alex Morgan', email: 'alex@example.org' },
+          { id: 2, name: 'Sam Lee', email: 'sam@example.org' }
+        ]}
+        getRowKey={(row) => row.id}
+        columns={[
+          { id: 'id', header: t('detail-id'), cell: (row) => row.id },
+          { id: 'name', header: t('detail-name'), cell: (row) => row.name },
+          { id: 'email', header: t('detail-email'), cell: (row) => row.email }
+        ]}
+      />
 
       {/* RichText Editor Sandbox */}
       <section className='space-y-4'>
