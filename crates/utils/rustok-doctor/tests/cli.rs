@@ -80,6 +80,17 @@ fn coverage_reports_the_repository_catalog_and_detects_missing_documentation() {
     ] {
         assert_eq!(report["patterns"][rule], "source", "{rule}");
     }
+    for rule in [
+        "P-RUST-SMALLVEC-OVERUSE",
+        "P-RUST-REUSE-HOT-ALLOCATIONS",
+        "P-RUST-UNPLANNED-COLLECTION-GROWTH",
+        "P-RUST-BLOCK-ON-IN-ASYNC",
+        "P-RUST-UNNECESSARY-TASK-SPAWN",
+        "P-RUST-UNBOUNDED-TASK-FANOUT",
+    ] {
+        assert_eq!(report["patterns"][rule], "source", "{rule}");
+    }
+    assert_eq!(report["patterns"]["P-RUST-ASYNC-MUTEX-OVERUSE"], "owner_review");
     assert_eq!(report["patterns"]["P-RUST-FALSE-SHARING"], "owner_review");
     assert_eq!(report["patterns"]["P-RUST-STRUCT-LAYOUT-PADDING"], "owner_review");
     let total: u64 = ["source_rules", "compiler_rules", "owner_review"]

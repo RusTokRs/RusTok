@@ -4994,6 +4994,16 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-LOCK-FOR-ATOMIC: detects conventional Mutex type spellings wrapping bool or integer primitives with standard atomic counterparts on supported targets. It does not prove target atomic support, ordering, or that critical sections implement only independent scalar operations.
 - P-RUST-OWNED-ARGUMENT-NOT-CONSUMED: detects immutable owned String/Vec arguments in private non-async Rust free functions whose body uses the argument exclusively as receiver of narrow read-only methods. Unknown uses, moves, macros, shadowing, closures and nested items invalidate candidates. Trait methods, public APIs and caller contracts are outside this check.
 
+- P-RUST-SMALLVEC-OVERUSE: detects conventional SmallVec<[primitive; literal]> type spellings with at least 1 KiB of known inline element storage. It does not measure actual type size or collection length distributions.
+- P-RUST-REUSE-HOT-ALLOCATIONS: detects local Vec/String::with_capacity with a positive integer literal inside a repeated loop region. It does not establish allocator calls or whether the value escapes each iteration.
+- P-RUST-UNPLANNED-COLLECTION-GROWTH: detects a mutable Vec::new binding immediately followed by an exclusive literal range loop with at least 32 iterations and a sole direct push of the loop binding into that Vec. It does not evaluate general bounds or prove an allocation strategy is optimal.
+- P-RUST-BLOCK-ON-IN-ASYNC: detects qualified synchronous block_on functions from futures, pollster, async-std and Tokio runtime UFCS inside async bodies. The execution context resets for nested synchronous functions and closures. Unresolved receiver methods and imports are outside the check.
+- P-RUST-UNNECESSARY-TASK-SPAWN: detects a qualified Tokio spawn call immediately awaited; panic, cancellation, task-local state and scheduling semantics must be reviewed before removing the task.
+- P-RUST-UNBOUNDED-TASK-FANOUT: detects a qualified Tokio spawn result pushed directly into a collection inside a loop. It does not prove missing admission, unbounded input or actual concurrency; bounded workloads may match.
+
+Async mutex guard lifetimes, general generic abstraction cost, Deref intent and
+error type erasure across owner boundaries remain owner-review topics.
+
 The catalog patterns concerning cache-line false sharing, actual struct padding,
 zero-copy retention, generic code bloat, and workload-dependent allocation
 reuse remain owner-review topics. Reliable detection requires target layout,

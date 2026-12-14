@@ -1920,3 +1920,73 @@ struct TestConditional(Arc<Box<u8>>);
         assert_eq!(actual, expected_lines, "{rule}");
     }
 }
+
+#[test]
+fn ast_rust_engineering_reviews_capacity_and_async_boundaries() {
+    let source = r#"
+type Large = smallvec::SmallVec<[u32; 256]>;
+type Small = SmallVec<[u8; 1023]>;
+type Unknown = SmallVec<[usize; 10000]>;
+type Custom = custom::SmallVec<[u8; 2048]>;
+fn buffers() {
+    let mut items = Vec::new();
+    for i in 0..64 { items.push(i); }
+    let mut small = Vec::new();
+    for i in 0..8 { small.push(i); }
+    let mut conditional = Vec::new();
+    for i in 0..64 { if ready(i) { conditional.push(i); } }
+    for _ in 0..10 {
+        let fresh = Vec::with_capacity(256);
+        let text = String::with_capacity(16);
+        let empty = Vec::with_capacity(0);
+        let lazy = || { let delayed = Vec::with_capacity(16); };
+    }
+}
+async fn run() {
+    futures::executor::block_on(work());
+    let later = || futures::executor::block_on(work());
+    tokio::task::spawn_blocking(|| pollster::block_on(work())).await;
+    fn sync() { pollster::block_on(work()); }
+    let future = async { pollster::block_on(work()); };
+    tokio::spawn(work()).await;
+    tokio::task::spawn(work()).await?;
+    let handle = tokio::spawn(work());
+    handle.await?;
+    let mut handles = Vec::new();
+    for item in items {
+        handles.push(tokio::spawn(work(item)));
+        custom::spawn(work(item)).await;
+    }
+}
+#[cfg(test)]
+trait Fixture {
+    async fn run() { pollster::block_on(work()); }
+}
+fn custom_methods(value: Custom) {
+    let borrowed = &value.clone(3);
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/capacity.rs"), source);
+    for (rule, expected) in [
+        ("P-RUST-SMALLVEC-OVERUSE", &["type Large"][..]),
+        ("P-RUST-UNPLANNED-COLLECTION-GROWTH", &["let mut items ="][..]),
+        ("P-RUST-REUSE-HOT-ALLOCATIONS", &["let fresh =", "let text ="][..]),
+        ("P-RUST-BLOCK-ON-IN-ASYNC", &["futures::executor::block_on", "let future = async"][..]),
+        ("P-RUST-UNNECESSARY-TASK-SPAWN", &["tokio::spawn(work()).await", "tokio::task::spawn(work()).await"][..]),
+        ("P-RUST-UNBOUNDED-TASK-FANOUT", &["handles.push(tokio::spawn"][..]),
+        ("P-RUST-UNNECESSARY-CLONE", &[][..]),
+    ] {
+        let expected_lines: Vec<_> = source.lines().enumerate()
+            .filter(|(_, line)| expected.iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+            .map(|(index, _)| index + 1)
+            .collect();
+        let mut actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+            .map(|finding| {
+                assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+                assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+                finding.line
+            }).collect();
+        actual.sort_unstable();
+        assert_eq!(actual, expected_lines, "{rule}");
+    }
+}

@@ -26,6 +26,7 @@ struct RustPatternVisitor<'a> {
     reported: BTreeSet<(usize, &'static str)>,
     source_lines: Vec<&'a str>,
     loop_depth: usize,
+    async_context: bool,
 }
 
 impl RustPatternVisitor<'_> {
@@ -52,6 +53,9 @@ impl RustPatternVisitor<'_> {
     }
 
     fn check_borrowed_conversion(&mut self, call: &ExprMethodCall) {
+        if !call.args.is_empty() {
+            return;
+        }
         match call.method.to_string().as_str() {
             "clone" => self.add(
                 call.span().start().line,
@@ -254,7 +258,9 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
             return;
         }
         let loop_depth = self.loop_depth;
+        let async_context = self.async_context;
         self.loop_depth = 0;
+        self.async_context = item.sig.asyncness.is_some();
         if matches!(&item.vis, syn::Visibility::Inherited)
             && item.sig.abi.is_none()
             && item.sig.asyncness.is_none()
@@ -285,6 +291,7 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         }
         visit::visit_item_fn(self, item);
         self.loop_depth = loop_depth;
+        self.async_context = async_context;
     }
 
     fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
@@ -292,9 +299,18 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
             return;
         }
         let loop_depth = self.loop_depth;
+        let async_context = self.async_context;
         self.loop_depth = 0;
+        self.async_context = item.sig.asyncness.is_some();
         visit::visit_impl_item_fn(self, item);
         self.loop_depth = loop_depth;
+        self.async_context = async_context;
+    }
+
+    fn visit_item_trait(&mut self, item: &'ast syn::ItemTrait) {
+        if !is_test_item(&item.attrs) {
+            visit::visit_item_trait(self, item);
+        }
     }
 
     fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
@@ -378,6 +394,18 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     }
 
     fn visit_block(&mut self, block: &'ast syn::Block) {
+        for pair in block.stmts.windows(2) {
+            if let Some((line, count)) = known_vec_growth(pair) {
+                self.add(
+                    line,
+                    RUST_UNPLANNED_COLLECTION_GROWTH,
+                    "Vec Growth With Known Element Count",
+                    Severity::Medium,
+                    format!("A new Vec is immediately filled by a literal range loop with one direct push per iteration ({count} elements). The count is available before allocation."),
+                    "Consider Vec::with_capacity or collecting the range directly when this preserves allocation timing and resource limits. Do not reserve untrusted or excessive sizes.",
+                );
+            }
+        }
         for (index, statement) in block.stmts.iter().enumerate() {
             let syn::Stmt::Local(local) = statement else { continue };
             if is_test_item(&local.attrs) {
@@ -403,6 +431,19 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     fn visit_local(&mut self, local: &'ast syn::Local) {
         if is_test_item(&local.attrs) {
             return;
+        }
+        if self.loop_depth > 0
+            && let Some(init) = &local.init
+            && let Some(owner) = fresh_buffer(&init.expr)
+        {
+            self.add(
+                init.expr.span().start().line,
+                RUST_REUSE_HOT_ALLOCATIONS,
+                "Fresh Buffer With Capacity Inside Loop",
+                Severity::Medium,
+                format!("A fresh {owner} with explicit positive capacity is constructed in a repeatedly evaluated region. This may repeatedly allocate storage rather than reuse it."),
+                "Review whether the buffer is iteration-local scratch storage and can be cleared and reused. Keep independent buffers when ownership escapes or retained capacity would be excessive.",
+            );
         }
         let typed_size = match &local.pat {
             syn::Pat::Type(typed) => fixed_array_size(&typed.ty),
@@ -452,16 +493,22 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
 
     fn visit_expr_closure(&mut self, item: &'ast syn::ExprClosure) {
         let loop_depth = self.loop_depth;
+        let async_context = self.async_context;
         self.loop_depth = 0;
+        self.async_context = item.asyncness.is_some();
         visit::visit_expr_closure(self, item);
         self.loop_depth = loop_depth;
+        self.async_context = async_context;
     }
 
     fn visit_expr_async(&mut self, item: &'ast syn::ExprAsync) {
         let loop_depth = self.loop_depth;
+        let async_context = self.async_context;
         self.loop_depth = 0;
+        self.async_context = true;
         visit::visit_expr_async(self, item);
         self.loop_depth = loop_depth;
+        self.async_context = async_context;
     }
 
     fn visit_trait_item_fn(&mut self, item: &'ast syn::TraitItemFn) {
@@ -469,9 +516,12 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
             return;
         }
         let loop_depth = self.loop_depth;
+        let async_context = self.async_context;
         self.loop_depth = 0;
+        self.async_context = item.sig.asyncness.is_some();
         visit::visit_trait_item_fn(self, item);
         self.loop_depth = loop_depth;
+        self.async_context = async_context;
     }
 
     fn visit_expr_while(&mut self, item: &'ast ExprWhile) {
@@ -500,6 +550,20 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
 
     fn visit_expr_method_call(&mut self, item: &'ast ExprMethodCall) {
         let method = item.method.to_string();
+        if self.loop_depth > 0
+            && method == "push"
+            && item.args.len() == 1
+            && matches!(item.args.first().map(strip_parens), Some(Expr::Call(call)) if is_tokio_spawn(call))
+        {
+            self.add(
+                item.span().start().line,
+                RUST_UNBOUNDED_TASK_FANOUT,
+                "Spawned Task Handle Accumulated Inside Loop",
+                Severity::Medium,
+                "A loop pushes a new Tokio JoinHandle into a collection. The syntax does not establish a bound on concurrent tasks or prove that admission is missing.",
+                "Verify a bounded input, semaphore, bounded task set, or other admission policy before launching tasks. Retaining handles alone does not limit concurrency.",
+            );
+        }
         if item.args.is_empty()
             && is_read_only_borrow_method(&method)
             && let Some(owner) = reference_counted_new(&item.receiver)
@@ -585,9 +649,35 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         visit::visit_expr_method_call(self, item);
     }
 
+    fn visit_expr_await(&mut self, item: &'ast syn::ExprAwait) {
+        if let Expr::Call(call) = strip_parens(&item.base)
+            && is_tokio_spawn(call)
+        {
+            self.add(
+                call.span().start().line,
+                RUST_UNNECESSARY_TASK_SPAWN,
+                "Spawn Immediately Awaited",
+                Severity::Medium,
+                "A Tokio spawn call is immediately awaited rather than allowing the caller to continue independently. This introduces a task boundary and may be avoidable.",
+                "Consider awaiting the future directly only when independent scheduling, task-local context, panic isolation, cancellation and JoinError semantics are not required.",
+            );
+        }
+        visit::visit_expr_await(self, item);
+    }
+
     fn visit_expr_call(&mut self, item: &'ast ExprCall) {
         if let Expr::Path(function) = item.func.as_ref() {
             let path = &function.path;
+            if self.async_context && function.qself.is_none() && is_executor_block_on(path) {
+                self.add(
+                    item.span().start().line,
+                    RUST_BLOCK_ON_IN_ASYNC,
+                    "Synchronous Executor Entry Inside Async Body",
+                    Severity::High,
+                    "A synchronous executor block_on function is called directly in an async body. Nested blocking can stall executor workers or conflict with runtime entry rules.",
+                    "Await the future directly, or move genuinely synchronous orchestration to an appropriate outer runtime or blocking boundary. Verify the runtime and thread contract.",
+                );
+            }
             let last = path
                 .segments
                 .last()
@@ -736,6 +826,19 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         }
 
         if let Some(inner) = first_type_argument(&last.arguments) {
+            if item.qself.is_none()
+                && path_matches(&item.path, &["SmallVec", "smallvec::SmallVec"])
+                && let Some(bytes) = fixed_array_size(inner).filter(|bytes| *bytes >= 1024)
+            {
+                self.add(
+                    item.span().start().line,
+                    RUST_SMALLVEC_OVERUSE,
+                    "Large SmallVec Inline Capacity",
+                    Severity::Medium,
+                    format!("The SmallVec type specifies {bytes} bytes of fixed-width primitive inline element storage. This is not the measured size of the complete type."),
+                    "Review observed length distributions and containing-type layout. Prefer a smaller inline capacity or Vec if the inline footprint outweighs allocation savings.",
+                );
+            }
             let outer = known_type_path(item);
             let inner_known = known_type(inner);
             if matches!(outer, Some("Box" | "Rc" | "Arc"))
@@ -793,6 +896,110 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         }
         visit::visit_expr_unsafe(self, item);
     }
+}
+
+fn path_matches(path: &Path, candidates: &[&str]) -> bool {
+    let name = path
+        .segments
+        .iter()
+        .map(|segment| segment.ident.to_string())
+        .collect::<Vec<_>>()
+        .join("::");
+    candidates.contains(&name.as_str())
+}
+
+fn is_tokio_spawn(call: &ExprCall) -> bool {
+    matches!(call.func.as_ref(), Expr::Path(path)
+        if path.qself.is_none() && call.args.len() == 1
+            && path_matches(&path.path, &["tokio::spawn", "tokio::task::spawn"]))
+}
+
+fn is_executor_block_on(path: &Path) -> bool {
+    path_matches(
+        path,
+        &[
+            "futures::executor::block_on",
+            "futures_executor::block_on",
+            "pollster::block_on",
+            "async_std::task::block_on",
+            "tokio::runtime::Runtime::block_on",
+            "tokio::runtime::Handle::block_on",
+        ],
+    )
+}
+
+fn fresh_buffer(expr: &Expr) -> Option<&'static str> {
+    let Expr::Call(call) = strip_parens(expr) else {
+        return None;
+    };
+    let Expr::Path(function) = call.func.as_ref() else {
+        return None;
+    };
+    if function.qself.is_some() || call.args.len() != 1
+        || literal_length(call.args.first()?)? == 0
+    {
+        return None;
+    }
+    if path_matches(&function.path, &["Vec::with_capacity", "std::vec::Vec::with_capacity", "alloc::vec::Vec::with_capacity"]) {
+        Some("Vec")
+    } else if path_matches(&function.path, &["String::with_capacity", "std::string::String::with_capacity", "alloc::string::String::with_capacity"]) {
+        Some("String")
+    } else {
+        None
+    }
+}
+
+fn known_vec_growth(pair: &[syn::Stmt]) -> Option<(usize, u64)> {
+    let [syn::Stmt::Local(local), syn::Stmt::Expr(Expr::ForLoop(loop_), _)] = pair else {
+        return None;
+    };
+    if !local.attrs.is_empty() || !loop_.attrs.is_empty() {
+        return None;
+    }
+    let syn::Pat::Ident(binding) = &local.pat else {
+        return None;
+    };
+    if binding.mutability.is_none() || binding.by_ref.is_some() || binding.subpat.is_some() {
+        return None;
+    }
+    let init = local.init.as_ref()?;
+    let Expr::Call(call) = strip_parens(&init.expr) else {
+        return None;
+    };
+    let Expr::Path(function) = call.func.as_ref() else {
+        return None;
+    };
+    if function.qself.is_some() || !call.args.is_empty()
+        || known_path(&function.path, true) != Some("Vec")
+    {
+        return None;
+    }
+    let Expr::Range(range) = strip_parens(&loop_.expr) else {
+        return None;
+    };
+    if !matches!(&range.limits, syn::RangeLimits::HalfOpen(_)) {
+        return None;
+    }
+    let start = literal_length(range.start.as_deref()?)?;
+    let end = literal_length(range.end.as_deref()?)?;
+    let count = end.checked_sub(start)?;
+    if count < 32 {
+        return None;
+    }
+    let loop_binding = plain_binding(&loop_.pat)?;
+    if loop_binding == &binding.ident {
+        return None;
+    }
+    let [syn::Stmt::Expr(Expr::MethodCall(push), _)] = loop_.body.stmts.as_slice() else {
+        return None;
+    };
+    if !push.attrs.is_empty() || push.method != "push" || push.args.len() != 1
+        || !matches!(strip_parens(&push.receiver), Expr::Path(path) if path.qself.is_none() && path.path.is_ident(&binding.ident))
+        || !matches!(push.args.first().map(strip_parens), Some(Expr::Path(path)) if path.qself.is_none() && path.path.is_ident(loop_binding))
+    {
+        return None;
+    }
+    Some((init.expr.span().start().line, count))
 }
 
 // Recognize conventional standard-library spellings and known Mutex paths;

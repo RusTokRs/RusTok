@@ -70,6 +70,8 @@ The native Rust-engineering AST pass additionally checks borrowed clone and owne
 
 Native source review also covers locally read-only Rc/Arc ownership, nested owning pointers, explicit alignment of at least 64 bytes, local fixed-width primitive arrays of at least 64 KiB, Mutex-wrapped atomic-capable scalars, and narrow read-only owned String/Vec arguments in private synchronous functions. These are advisory candidates, not layout, stack placement, atomic ordering, or ownership proofs. False sharing and actual type layout require target-specific evidence.
 
+Additional native candidates cover large SmallVec inline storage, repeated positive-capacity scratch-buffer construction, literal range Vec growth, qualified synchronous executor entry inside async bodies, immediately awaited Tokio tasks, and task handles accumulated in loops. They do not establish actual allocations, runtime bounds, or task cancellation equivalence.
+
 The AST pass currently emits heuristic findings for cancellation-unsafe method
 calls in select! branch futures (excluding generic read/write names because
 those also identify cancellation-safe I/O methods), manual unsafe Send/Sync
