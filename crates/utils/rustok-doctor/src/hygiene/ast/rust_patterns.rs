@@ -108,12 +108,11 @@ impl RustPatternVisitor<'_> {
         }
 
         let has_borrowed_input = signature.inputs.iter().any(|argument| {
-            let ty = match argument {
-                FnArg::Typed(argument) => argument.ty.as_ref(),
-                FnArg::Receiver(receiver) => receiver.ty.as_ref(),
+            let FnArg::Typed(argument) = argument else {
+                return false;
             };
             let mut visitor = BorrowedInputVisitor::default();
-            visitor.visit_type(ty);
+            visitor.visit_type(&argument.ty);
             visitor.found
         });
         if !has_borrowed_input {
@@ -651,7 +650,7 @@ fn owned_deserialization_type_parameters(signature: &Signature) -> BTreeSet<Stri
             let WherePredicate::Type(predicate) = predicate else {
                 continue;
             };
-            let Type::Path(path) = predicate.bounded_ty.as_ref() else {
+            let Type::Path(path) = &predicate.bounded_ty else {
                 continue;
             };
             if path.qself.is_none()
