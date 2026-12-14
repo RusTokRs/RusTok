@@ -9,7 +9,7 @@ use rustok_order_storefront::transport::CompleteCheckoutRequest;
 use rustok_order_storefront::{OrderCheckoutCompleteButton, OrderCheckoutReceipt};
 use rustok_payment_storefront::transport::PaymentCollectionCreateRequest;
 use rustok_payment_storefront::{
-    PaymentCheckoutReceiptStatus, PaymentCollectionActionButton, PaymentCollectionCard,
+    PaymentCheckoutReceiptStatus, PaymentCheckoutStatusCard, PaymentCollectionActionButton,
 };
 use rustok_ui_core::{UiEnabledModules, UiRouteContext};
 
@@ -64,7 +64,7 @@ pub fn CommerceView() -> impl IntoView {
     let on_create_payment_collection = {
         let action_error_label = action_error_label.clone();
         Callback::new(move |request: PaymentCollectionCreateRequest| {
-            if action_busy.get_untracked() {
+            if !payment_enabled || action_busy.get_untracked() {
                 return;
             }
             let action_error_label = action_error_label.clone();
@@ -293,6 +293,8 @@ fn CheckoutWorkspace(
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let locale = route_context.locale.clone();
     let cart_base_href = route_context.module_route_base("cart");
+    let payment_enabled = use_context::<UiEnabledModules>()
+        .is_some_and(|modules| modules.0.contains("payment"));
 
     match selected_cart_id {
         None => view! {
@@ -386,12 +388,14 @@ fn CheckoutWorkspace(
                                 {t(locale.as_deref(), "commerce.checkout.openCart", "Open cart workspace")}
                             </a>
                             {checkout_ready.then(|| view! {
-                                <PaymentCollectionActionButton
-                                    cart_id=cart.id.clone()
-                                    busy
-                                    labels=core::build_payment_collection_action_labels(locale.as_deref())
-                                    on_create_payment_collection
-                                />
+                                {payment_enabled.then(|| view! {
+                                    <PaymentCollectionActionButton
+                                        cart_id=cart.id.clone()
+                                        busy
+                                        labels=core::build_payment_collection_action_labels(locale.as_deref())
+                                        on_create_payment_collection
+                                    />
+                                })}
                                 <OrderCheckoutCompleteButton
                                     cart_id=cart.id.clone()
                                     busy
@@ -400,12 +404,14 @@ fn CheckoutWorkspace(
                                 />
                             })}
                         </div>
-                        <div class="mt-6">
-                            <PaymentCollectionCard
-                                payment_collection=payment_collection.map(core::build_payment_collection_card_data)
-                                labels=core::build_payment_collection_card_labels(locale.as_deref())
-                            />
-                        </div>
+                        {payment_enabled.then(|| view! {
+                            <div class="mt-6">
+                                <PaymentCheckoutStatusCard
+                                    status=core::checkout_payment_status(payment_collection)
+                                    explain=true
+                                />
+                            </div>
+                        })}
                     </article>
                 }.into_any()
                 },

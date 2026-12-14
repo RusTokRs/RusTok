@@ -322,20 +322,10 @@ export type AppMessageKey =
   | 'Checkout.orderSummary'
   | 'Checkout-orderTotal'
   | 'Checkout.orderTotal'
-  | 'Checkout-paymentCard'
-  | 'Checkout.paymentCard'
-  | 'Checkout-paymentCardDesc'
-  | 'Checkout.paymentCardDesc'
-  | 'Checkout-paymentCod'
-  | 'Checkout.paymentCod'
-  | 'Checkout-paymentCodDesc'
-  | 'Checkout.paymentCodDesc'
   | 'Checkout-paymentSection'
   | 'Checkout.paymentSection'
-  | 'Checkout-paymentTransfer'
-  | 'Checkout.paymentTransfer'
-  | 'Checkout-paymentTransferDesc'
-  | 'Checkout.paymentTransferDesc'
+  | 'Checkout-paymentStatusNote'
+  | 'Checkout.paymentStatusNote'
   | 'Checkout-phone'
   | 'Checkout.phone'
   | 'Checkout-placeOrder'
@@ -1310,20 +1300,10 @@ export interface AppMessageArgs {
   'Checkout.orderSummary'?: Record<string, never>;
   'Checkout-orderTotal'?: Record<string, never>;
   'Checkout.orderTotal'?: Record<string, never>;
-  'Checkout-paymentCard'?: Record<string, never>;
-  'Checkout.paymentCard'?: Record<string, never>;
-  'Checkout-paymentCardDesc'?: Record<string, never>;
-  'Checkout.paymentCardDesc'?: Record<string, never>;
-  'Checkout-paymentCod'?: Record<string, never>;
-  'Checkout.paymentCod'?: Record<string, never>;
-  'Checkout-paymentCodDesc'?: Record<string, never>;
-  'Checkout.paymentCodDesc'?: Record<string, never>;
   'Checkout-paymentSection'?: Record<string, never>;
   'Checkout.paymentSection'?: Record<string, never>;
-  'Checkout-paymentTransfer'?: Record<string, never>;
-  'Checkout.paymentTransfer'?: Record<string, never>;
-  'Checkout-paymentTransferDesc'?: Record<string, never>;
-  'Checkout.paymentTransferDesc'?: Record<string, never>;
+  'Checkout-paymentStatusNote'?: Record<string, never>;
+  'Checkout.paymentStatusNote'?: Record<string, never>;
   'Checkout-phone'?: Record<string, never>;
   'Checkout.phone'?: Record<string, never>;
   'Checkout-placeOrder'?: Record<string, never>;
@@ -2299,20 +2279,10 @@ export interface AppMessages {
   'Checkout.orderSummary': Record<string, never>;
   'Checkout-orderTotal': Record<string, never>;
   'Checkout.orderTotal': Record<string, never>;
-  'Checkout-paymentCard': Record<string, never>;
-  'Checkout.paymentCard': Record<string, never>;
-  'Checkout-paymentCardDesc': Record<string, never>;
-  'Checkout.paymentCardDesc': Record<string, never>;
-  'Checkout-paymentCod': Record<string, never>;
-  'Checkout.paymentCod': Record<string, never>;
-  'Checkout-paymentCodDesc': Record<string, never>;
-  'Checkout.paymentCodDesc': Record<string, never>;
   'Checkout-paymentSection': Record<string, never>;
   'Checkout.paymentSection': Record<string, never>;
-  'Checkout-paymentTransfer': Record<string, never>;
-  'Checkout.paymentTransfer': Record<string, never>;
-  'Checkout-paymentTransferDesc': Record<string, never>;
-  'Checkout.paymentTransferDesc': Record<string, never>;
+  'Checkout-paymentStatusNote': Record<string, never>;
+  'Checkout.paymentStatusNote': Record<string, never>;
   'Checkout-phone': Record<string, never>;
   'Checkout.phone': Record<string, never>;
   'Checkout-placeOrder': Record<string, never>;

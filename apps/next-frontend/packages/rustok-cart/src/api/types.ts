@@ -125,7 +125,6 @@ export interface CustomerShippingAddress {
   city: string;
   streetAddress: string;
   postalCode: string;
-  paymentMethod: "card" | "cod" | "transfer";
   notes?: string;
 }
 

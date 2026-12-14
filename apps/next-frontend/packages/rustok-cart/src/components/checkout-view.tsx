@@ -18,13 +18,8 @@ import { useStorefrontModuleEnabled } from "@/shared/lib/enabled-modules-context
 import {
   AlertCircle,
   ArrowLeft,
-  CreditCard,
-  HelpCircle,
   Loader2,
-  Lock,
   Package,
-  ShieldCheck,
-  Wallet,
 } from "lucide-react";
 import type {
   CartDeliveryGroup,
@@ -90,7 +85,6 @@ export function CheckoutView({
     city: "",
     streetAddress: "",
     postalCode: "",
-    paymentMethod: "card",
     notes: "",
   });
   const [formData, setFormData] = useState(initialFormData);
@@ -236,7 +230,6 @@ export function CheckoutView({
           streetAddress: formData.streetAddress.trim(),
           postalCode: formData.postalCode.trim(),
         },
-        paymentMethod: formData.paymentMethod,
         notes: formData.notes?.trim() || null,
       });
 
@@ -402,10 +395,7 @@ export function CheckoutView({
           </h1>
         </div>
 
-        <div className="flex items-center gap-2 rounded-xl border border-border/80 bg-secondary/50 px-3 py-1.5 text-xs text-muted-foreground">
-          <Lock className="h-3.5 w-3.5 text-emerald-500" />
-          <span>{isRu ? "Безопасное соединение SSL" : "Secure 256-bit SSL"}</span>
-        </div>
+
       </div>
 
       {errorMessage && (
@@ -643,89 +633,12 @@ export function CheckoutView({
             </div>
           </div>
 
-          {/* Section 4: Payment Method */}
-          <div className="rounded-3xl border border-border bg-card p-6 sm:p-8 shadow-xs">
-            <div className="flex items-center gap-3 border-b border-border/60 pb-4">
-              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary">
-                4
-              </span>
-              <h2 className="text-lg font-bold text-foreground">
-                {isRu ? "Способ оплаты" : "Payment Method"}
-              </h2>
-            </div>
-
-            <div className="mt-6 space-y-3">
-              {[
-                {
-                  id: "card",
-                  title: isRu ? "Банковская карта онлайн" : "Credit or Debit Card",
-                  desc: isRu
-                    ? "Мир, Visa, Mastercard через защищенный платежный шлюз"
-                    : "Secure card processing via gateway",
-                  icon: CreditCard,
-                },
-                {
-                  id: "cod",
-                  title: isRu ? "Оплата при получении" : "Cash on Delivery (COD)",
-                  desc: isRu
-                    ? "Оплата наличными или картой курьеру при вручении"
-                    : "Pay with cash or card upon receiving order",
-                  icon: Wallet,
-                },
-                {
-                  id: "transfer",
-                  title: isRu ? "Банковский перевод / Счет" : "Bank Transfer",
-                  desc: isRu
-                    ? "Оплата по банковским реквизитам или счету"
-                    : "Invoice and bank wire transfer",
-                  icon: HelpCircle,
-                },
-              ].map((method) => {
-                const isSelected = formData.paymentMethod === method.id;
-                const Icon = method.icon;
-                return (
-                  <label
-                    key={method.id}
-                    onClick={() =>
-                      setFormData((prev) => ({
-                        ...prev,
-                        paymentMethod: method.id as "card" | "cod" | "transfer",
-                      }))
-                    }
-                    className={`flex items-start gap-3 p-4 rounded-2xl border transition cursor-pointer ${
-                      isSelected
-                        ? "border-primary bg-primary/5 ring-1 ring-primary"
-                        : "border-border bg-background/60 hover:bg-muted/40"
-                    }`}
-                  >
-                    <input
-                      type="radio"
-                      name="paymentMethod"
-                      checked={isSelected}
-                      onChange={() =>
-                        setFormData((prev) => ({
-                          ...prev,
-                          paymentMethod: method.id as "card" | "cod" | "transfer",
-                        }))
-                      }
-                      className="h-4 w-4 mt-1 text-primary focus:ring-primary"
-                    />
-                    <div className="flex-1">
-                      <div className="flex items-center gap-2">
-                        <Icon className="h-4 w-4 text-primary" />
-                        <span className="text-sm font-semibold text-foreground">
-                          {method.title}
-                        </span>
-                      </div>
-                      <p className="mt-0.5 text-xs text-muted-foreground">
-                        {method.desc}
-                      </p>
-                    </div>
-                  </label>
-                );
-              })}
-            </div>
-          </div>
+          {paymentEnabled && (
+            <section className="rounded-3xl border border-border bg-card p-6 sm:p-8">
+              <h2 className="text-lg font-bold text-foreground">{checkoutText("paymentSection")}</h2>
+              <p className="mt-2 text-sm text-muted-foreground">{checkoutText("paymentStatusNote")}</p>
+            </section>
+          )}
         </fieldset>
 
         {/* Right Column: Order Summary & Placement (4 cols) */}
@@ -821,25 +734,7 @@ export function CheckoutView({
               </button>
             </div>
 
-            {/* Trust Badges */}
-            <div className="mt-6 pt-4 border-t border-border/60 space-y-2 text-[11px] text-muted-foreground">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="h-4 w-4 text-emerald-500 shrink-0" />
-                <span>
-                  {isRu
-                    ? "Гарантия защиты покупателя и безопасной оплаты"
-                    : "100% Secure Checkout & Buyer Protection"}
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <Package className="h-4 w-4 text-primary shrink-0" />
-                <span>
-                  {isRu
-                    ? "Возврат или обмен товара в течение 14 дней"
-                    : "14-day easy returns and exchanges"}
-                </span>
-              </div>
-            </div>
+
           </div>
         </div>
       </form>
