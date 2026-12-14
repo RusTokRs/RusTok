@@ -6,7 +6,6 @@ use rustok_api::{
     StaticModuleSettingsSnapshot,
 };
 use rustok_core::ModuleRuntimeExtensions;
-use rustok_core::search_projection::SearchProjectionSourceFactory;
 use rustok_forum::{
     ForumCategoryAudienceReadService, ForumError, ForumPublicDiscoveryService,
     ForumReplyAudienceReadService, ForumSearchProjectionSourceFactory, ForumSearchResultCandidate,
@@ -14,6 +13,7 @@ use rustok_forum::{
     ForumTopicAudienceListService, ForumTopicAudienceReadService, ListTopicsFilter,
 };
 use rustok_outbox::{OutboxTransport, TransactionalEventBus};
+use rustok_search_ports::embedded::SearchProjectionSourceFactory;
 use sea_orm::Database;
 use uuid::Uuid;
 

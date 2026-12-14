@@ -6,6 +6,15 @@
 navigation, dictionaries, analytics, diagnostics, and provider contracts for
 RusToK.
 
+## Projection data contract
+
+Producers construct documents and pages with [`rustok-search-ports`](ports/README.md).
+The embedded host and native providers use the `embedded` feature of that
+same package to register and invoke sources. The adapter preserves
+transaction-aware reads; data-only producers do not enable it. Projection data alone neither registers a module nor
+grants public discovery. The [external source smoke test](scripts/README.md#external-native-projection-smoke-test)
+checks the independent producer and the embedded integration separately.
+
 ## Responsibilities
 
 - Provide `SearchModule` metadata for the runtime registry.

@@ -18,11 +18,11 @@ use sea_orm::{
 use serde_json::json;
 use uuid::Uuid;
 
-use rustok_core::search_projection::{
+use rustok_core::{Error, Result};
+use rustok_search_ports::embedded::{
     MAX_SEARCH_PROJECTION_PAGE_SIZE, SearchProjectionDocument, SearchProjectionPage,
     SearchProjectionSource, SearchProjectionSourceFactory,
 };
-use rustok_core::{Error, Result};
 
 use crate::entities::page;
 use crate::services::DocumentService;

@@ -19,7 +19,7 @@ use std::sync::Arc;
 use sea_orm::{ActiveModelTrait, DatabaseConnection, EntityTrait, Set};
 use uuid::Uuid;
 
-use rustok_core::search_projection::SearchProjectionSource;
+use rustok_search_ports::embedded::SearchProjectionSource;
 
 use super::hardening::{admin, create_draft_post, post_service, setup_hardening_schema};
 use crate::BlogSearchProjectionSource;

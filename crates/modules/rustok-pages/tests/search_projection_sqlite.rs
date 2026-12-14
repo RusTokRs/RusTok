@@ -8,7 +8,6 @@ use std::error::Error;
 
 use chrono::Utc;
 use rustok_core::MigrationSource;
-use rustok_core::search_projection::{SearchProjectionDocument, SearchProjectionSource};
 use rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT;
 use rustok_page_builder::static_landing::StaticLandingCompiler;
 use rustok_pages::entities::{
@@ -16,6 +15,7 @@ use rustok_pages::entities::{
     page_translation,
 };
 use rustok_pages::{PageSearchProjectionSource, PagesModule};
+use rustok_search_ports::embedded::{SearchProjectionDocument, SearchProjectionSource};
 use sea_orm::{ActiveModelTrait, ConnectOptions, Database, DatabaseConnection, Set};
 use sea_orm_migration::SchemaManager;
 use serde_json::{Value, json};

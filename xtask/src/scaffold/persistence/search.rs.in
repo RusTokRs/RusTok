@@ -4,9 +4,11 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use rustok_api::{TenantLocale, search_publication::TenantSearchPublicationSources};
-use rustok_core::search_projection::{
-    MAX_SEARCH_PROJECTION_PAGE_SIZE, SearchProjectionDocument, SearchProjectionPage,
+use rustok_search_ports::embedded::{
     SearchProjectionSource, SearchProjectionSourceFactory, register_search_projection_source,
+};
+use rustok_search_ports::{
+    MAX_SEARCH_PROJECTION_PAGE_SIZE, SearchProjectionDocument, SearchProjectionPage,
 };
 use rustok_core::{Error, ModuleRuntimeExtensions, Result};
 use sea_orm::{

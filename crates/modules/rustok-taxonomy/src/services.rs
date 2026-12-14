@@ -15,9 +15,9 @@ use rustok_api::{
     locale::{available_locales_from, normalize_locale_code, resolve_by_locale_with_fallback},
 };
 use rustok_core::events::TransactionalEventBus;
-use rustok_core::search_projection::SearchProjectionSource;
 use rustok_core::{PermissionScope, SecurityContext};
 use rustok_events::DomainEvent;
+use rustok_search_ports::embedded::SearchProjectionSource;
 
 use crate::dto::{
     ApplyExactTaxonomyTranslationInput, CreateTaxonomyTermInput, ListTaxonomyTermsFilter,

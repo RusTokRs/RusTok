@@ -38,11 +38,11 @@ pub mod search {
     //! All discoverable domain entities emit search projection documents into `rustok-search`.
 
     use async_trait::async_trait;
-    use rustok_core::search_projection::{
+    use rustok_core::{ModuleRuntimeExtensions, Result};
+    use rustok_search_ports::embedded::{
         SearchProjectionDocument, SearchProjectionPage, SearchProjectionSource,
         SearchProjectionSourceFactory,
     };
-    use rustok_core::{ModuleRuntimeExtensions, Result};
     use sea_orm::DatabaseConnection;
     use std::sync::Arc;
     use uuid::Uuid;

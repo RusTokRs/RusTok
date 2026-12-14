@@ -10,7 +10,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use rustok_api::PLATFORM_FALLBACK_LOCALE;
-use rustok_core::search_projection::{
+use rustok_search_ports::embedded::{
     MAX_SEARCH_PROJECTION_PAGE_SIZE, SearchProjectionDocument, SearchProjectionPage,
     SearchProjectionSource, SearchProjectionSourceFactory,
 };

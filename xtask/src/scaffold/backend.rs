@@ -47,7 +47,7 @@ pub(crate) fn render_backend(
             "chrono.workspace = true\n{api}\nsea-orm.workspace = true\nthiserror.workspace = true\nuuid.workspace = true\n\n[dev-dependencies]\nrustok-migrations.workspace = true\ntokio.workspace = true\n{relay_test}"
         )
     } else if entity.is_some() {
-        "chrono.workspace = true\nrustok-api = { workspace = true, features = [\"runtime\"] }\nrustok-cache.workspace = true\nrustok-cache-ports.workspace = true\nrustok-events.workspace = true\nrustok-outbox-storage.workspace = true\nrustok-search.workspace = true\nsea-orm.workspace = true\nserde.workspace = true\nserde_json.workspace = true\nthiserror.workspace = true\ntracing.workspace = true\nuuid.workspace = true\n\n[dev-dependencies]\nrustok-channel-ports.workspace = true\nrustok-migrations.workspace = true\nrustok-modules.workspace = true\nrustok-test-utils.workspace = true\ntokio.workspace = true\ntoml.workspace = true\n".to_owned()
+        "chrono.workspace = true\nrustok-api = { workspace = true, features = [\"runtime\"] }\nrustok-cache.workspace = true\nrustok-cache-ports.workspace = true\nrustok-events.workspace = true\nrustok-outbox-storage.workspace = true\nrustok-search.workspace = true\nrustok-search-ports = { workspace = true, features = [\"embedded\"] }\nsea-orm.workspace = true\nserde.workspace = true\nserde_json.workspace = true\nthiserror.workspace = true\ntracing.workspace = true\nuuid.workspace = true\n\n[dev-dependencies]\nrustok-channel-ports.workspace = true\nrustok-migrations.workspace = true\nrustok-modules.workspace = true\nrustok-test-utils.workspace = true\ntokio.workspace = true\ntoml.workspace = true\n".to_owned()
     } else {
         String::new()
     };
@@ -808,6 +808,20 @@ mod tests {
                 .1
         };
 
+        let cargo: toml::Table = toml::from_str(file("Cargo.toml")).unwrap();
+        let search_ports = &cargo["dependencies"]["rustok-search-ports"];
+        assert_eq!(search_ports["workspace"].as_bool(), Some(true));
+        assert_eq!(
+            search_ports["features"].as_array().unwrap(),
+            &[toml::Value::String("embedded".into())]
+        );
+        assert!(
+            file("src/integrations/search.rs").contains("use rustok_search_ports::embedded::{")
+        );
+        assert!(
+            file("src/domain/mod.rs")
+                .contains("rustok_search_ports::MAX_SEARCH_PROJECTION_DOCUMENTS_PER_ENTITY")
+        );
         assert!(file("src/lib.rs").contains("KnowledgeEntryService"));
         assert!(file("src/module.rs").contains("crate::migrations::Migration"));
         assert!(
@@ -920,6 +934,8 @@ mod tests {
                 .unwrap()
         };
         assert!(!source("Cargo.toml").contains("rustok-search"));
+        assert!(source("src/domain/mod.rs").contains("MAX_LOCALIZED_COPIES: usize = 32;"));
+        assert!(!source("src/domain/mod.rs").contains("rustok_search"));
         assert!(source("src/module.rs").contains("Resource::Posts, Action::List"));
         let persistence = super::super::persistence::render(
             &options,
@@ -939,6 +955,11 @@ mod tests {
         }));
 
         let files = super::super::fba::render(&options, "Example");
+        assert!(files.iter().any(|(path, source)| {
+            path.ends_with("src/services/record/index/reader.rs")
+                && source.contains("domain::MAX_LOCALIZED_COPIES")
+                && !source.contains("rustok_search")
+        }));
         assert!(
             files
                 .iter()
