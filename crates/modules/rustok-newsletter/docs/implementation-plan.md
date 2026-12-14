@@ -30,9 +30,11 @@ The `rustok-newsletter` module provides subscriber lists, preference management,
 | Module-owned UI | ⏳ Pending (admin package) |
 
 The [campaign registry](../contracts/newsletter-fba-registry.json) records
-`newsletter.campaign` and the current Rust operations. The adapter does not
-enforce `PortContext`; neither managed runtime registration nor a fallback
-provider is established. The source check does not certify either.
+`newsletter.campaign` and the current Rust operations. The adapter takes the
+tenant only from trusted `PortContext` and rejects malformed or nil tenant
+IDs before invoking a service. This validates tenant scope, not the actor's
+authority. Host registration, caller admission and full port policy are not
+implemented; no fallback provider is established.
 
 ## Release and Data Rollback Readiness
 

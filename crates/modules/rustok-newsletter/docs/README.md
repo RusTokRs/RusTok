@@ -81,7 +81,7 @@ This follows the same pattern as `rustok-notifications-api` / `rustok-notificati
 - `newsletterCancelCampaign(id, tenantId)` — cancel campaign
 - `newsletterDeleteCampaign(id, tenantId)` — delete campaign
 
-### Ports (from `rustok-newsletter-api`)
+### Ports (from `rustok-newsletter`)
 
 **`NewsletterContentProvider`** — trait for source modules:
 - `source_slug()` — identifier (e.g., "blog", "forum")
@@ -93,6 +93,7 @@ This follows the same pattern as `rustok-notifications-api` / `rustok-notificati
 
 **`NewsletterCampaignPort`** — typed port for campaign operations:
 - `create_campaign()`, `schedule_campaign()`, `cancel_campaign()`, `fetch_campaign_content()`
+- The tenant comes from trusted `PortContext`. The adapter is not host-registered and does not authorize callers.
 
 ## State Machines
 

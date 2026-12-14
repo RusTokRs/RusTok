@@ -54,14 +54,14 @@ pub trait NewsletterSubscriberPort: Send + Sync {
 
 /// Typed port for campaign operations.
 ///
-/// Used by admin UI to create, schedule, and manage newsletter campaigns.
+/// The tenant comes only from the trusted host context. The host must
+/// authorize the caller before dispatch; this adapter only validates tenant scope.
 #[async_trait]
 pub trait NewsletterCampaignPort: Send + Sync {
     /// Create a new draft campaign.
     async fn create_campaign(
         &self,
         context: PortContext,
-        tenant_id: Uuid,
         title: String,
         subject: String,
         content_sources: Vec<ContentSourceSlug>,
@@ -71,7 +71,6 @@ pub trait NewsletterCampaignPort: Send + Sync {
     async fn schedule_campaign(
         &self,
         context: PortContext,
-        tenant_id: Uuid,
         campaign_id: Uuid,
         scheduled_at: chrono::DateTime<chrono::Utc>,
     ) -> Result<(), PortError>;
@@ -80,7 +79,6 @@ pub trait NewsletterCampaignPort: Send + Sync {
     async fn cancel_campaign(
         &self,
         context: PortContext,
-        tenant_id: Uuid,
         campaign_id: Uuid,
     ) -> Result<(), PortError>;
 
@@ -88,7 +86,6 @@ pub trait NewsletterCampaignPort: Send + Sync {
     async fn fetch_campaign_content(
         &self,
         context: PortContext,
-        tenant_id: Uuid,
         campaign_id: Uuid,
     ) -> Result<Vec<NewsletterContentItem>, PortError>;
 }
@@ -240,20 +237,12 @@ impl CampaignPortImpl {
 impl NewsletterCampaignPort for CampaignPortImpl {
     async fn create_campaign(
         &self,
-        _context: PortContext,
-        tenant_id: Uuid,
+        context: PortContext,
         title: String,
         subject: String,
         content_sources: Vec<ContentSourceSlug>,
     ) -> Result<Uuid, PortError> {
-        if tenant_id.is_nil() {
-            return Err(PortError {
-                kind: rustok_api::PortErrorKind::Validation,
-                code: "newsletter.invalid_tenant_id".to_string(),
-                message: "Tenant ID must not be nil".to_string(),
-                retryable: false,
-            });
-        }
+        let tenant_id = campaign_tenant(&context)?;
         let service = CampaignService::new(self.db.clone());
         let input = CreateCampaignInput {
             title,
@@ -274,18 +263,16 @@ impl NewsletterCampaignPort for CampaignPortImpl {
 
     async fn schedule_campaign(
         &self,
-        _context: PortContext,
-        tenant_id: Uuid,
+        context: PortContext,
         campaign_id: Uuid,
         scheduled_at: chrono::DateTime<chrono::Utc>,
     ) -> Result<(), PortError> {
-        if tenant_id.is_nil() || campaign_id.is_nil() {
-            return Err(PortError {
-                kind: rustok_api::PortErrorKind::Validation,
-                code: "newsletter.invalid_id".to_string(),
-                message: "Tenant ID and Campaign ID must not be nil".to_string(),
-                retryable: false,
-            });
+        let tenant_id = campaign_tenant(&context)?;
+        if campaign_id.is_nil() {
+            return Err(PortError::validation(
+                "newsletter.invalid_id",
+                "Campaign ID must not be nil",
+            ));
         }
         let service = CampaignService::new(self.db.clone());
         let input = ScheduleCampaignInput { scheduled_at };
@@ -298,17 +285,15 @@ impl NewsletterCampaignPort for CampaignPortImpl {
 
     async fn cancel_campaign(
         &self,
-        _context: PortContext,
-        tenant_id: Uuid,
+        context: PortContext,
         campaign_id: Uuid,
     ) -> Result<(), PortError> {
-        if tenant_id.is_nil() || campaign_id.is_nil() {
-            return Err(PortError {
-                kind: rustok_api::PortErrorKind::Validation,
-                code: "newsletter.invalid_id".to_string(),
-                message: "Tenant ID and Campaign ID must not be nil".to_string(),
-                retryable: false,
-            });
+        let tenant_id = campaign_tenant(&context)?;
+        if campaign_id.is_nil() {
+            return Err(PortError::validation(
+                "newsletter.invalid_id",
+                "Campaign ID must not be nil",
+            ));
         }
         let service = CampaignService::new(self.db.clone());
         service
@@ -320,17 +305,15 @@ impl NewsletterCampaignPort for CampaignPortImpl {
 
     async fn fetch_campaign_content(
         &self,
-        _context: PortContext,
-        tenant_id: Uuid,
+        context: PortContext,
         campaign_id: Uuid,
     ) -> Result<Vec<NewsletterContentItem>, PortError> {
-        if tenant_id.is_nil() || campaign_id.is_nil() {
-            return Err(PortError {
-                kind: rustok_api::PortErrorKind::Validation,
-                code: "newsletter.invalid_id".to_string(),
-                message: "Tenant ID and Campaign ID must not be nil".to_string(),
-                retryable: false,
-            });
+        let tenant_id = campaign_tenant(&context)?;
+        if campaign_id.is_nil() {
+            return Err(PortError::validation(
+                "newsletter.invalid_id",
+                "Campaign ID must not be nil",
+            ));
         }
         let Some(registry) = &self.content_registry else {
             return Ok(Vec::new());
@@ -365,6 +348,18 @@ impl NewsletterCampaignPort for CampaignPortImpl {
                 retryable: true,
             })
     }
+}
+
+fn campaign_tenant(context: &PortContext) -> Result<Uuid, PortError> {
+    Uuid::parse_str(&context.tenant_id)
+        .ok()
+        .filter(|tenant_id| !tenant_id.is_nil())
+        .ok_or_else(|| {
+            PortError::validation(
+                "newsletter.invalid_tenant_id",
+                "Port context tenant must be a non-nil UUID",
+            )
+        })
 }
 
 fn map_newsletter_error(error: crate::NewsletterError) -> PortError {
@@ -419,5 +414,52 @@ fn map_newsletter_error(error: crate::NewsletterError) -> PortError {
             message: err.to_string(),
             retryable: false,
         },
+    }
+}
+
+#[cfg(test)]
+mod campaign_port_tests {
+    use super::*;
+    use rustok_api::{PortActor, PortErrorKind};
+
+    fn context(tenant_id: impl Into<String>) -> PortContext {
+        PortContext::new(tenant_id, PortActor::system(), "en", "newsletter-test")
+    }
+
+    #[test]
+    fn campaign_tenant_is_derived_from_context() {
+        let tenant_id = Uuid::new_v4();
+        assert_eq!(
+            campaign_tenant(&context(tenant_id.to_string())),
+            Ok(tenant_id)
+        );
+    }
+
+    #[tokio::test]
+    async fn campaign_operations_reject_invalid_context_before_using_services() {
+        let port = CampaignPortImpl::new(DatabaseConnection::default());
+        let campaign_id = Uuid::new_v4();
+        for tenant_id in ["", "invalid-tenant", "00000000-0000-0000-0000-000000000000"] {
+            let context = context(tenant_id);
+            let errors = [
+                port.create_campaign(context.clone(), "Draft".into(), "Subject".into(), vec![])
+                    .await
+                    .unwrap_err(),
+                port.schedule_campaign(context.clone(), campaign_id, chrono::Utc::now())
+                    .await
+                    .unwrap_err(),
+                port.cancel_campaign(context.clone(), campaign_id)
+                    .await
+                    .unwrap_err(),
+                port.fetch_campaign_content(context, campaign_id)
+                    .await
+                    .unwrap_err(),
+            ];
+            for error in errors {
+                assert_eq!(error.kind, PortErrorKind::Validation);
+                assert_eq!(error.code, "newsletter.invalid_tenant_id");
+                assert!(!error.retryable);
+            }
+        }
     }
 }

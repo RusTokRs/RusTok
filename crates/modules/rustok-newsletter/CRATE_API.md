@@ -13,7 +13,10 @@
   - `NewsletterSubscriberPort`: Neutral port for subscribing, unsubscribing, and status inspection.
 - **Campaign Lifecycle & Delivery**:
   - `CampaignService`: Campaign creation, content assembly, scheduling, dispatch, cancellation, and metrics.
-  - `NewsletterCampaignPort`: Cross-module campaign scheduling and management.
+  - `NewsletterCampaignPort`: Source-only campaign scheduling and management.
+    All operations take the tenant from trusted `PortContext`, not a separate
+    parameter. The adapter validates the tenant UUID; it is not a caller
+    authorization boundary and is not registered in the host.
 - **Content Aggregation**:
   - `ContentProviderRegistry` / `NewsletterContentProvider`: Dynamic digest content aggregator for Blog, Forum, and Products.
 
