@@ -14,7 +14,10 @@ use rustok_tenant::{TenantLocalePolicyPort, TenantService};
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
-use crate::{PageBuilderArtifactService, services::page::normalize_locale};
+use crate::{
+    PageBuilderArtifactService,
+    services::page::{HomepagePageOptions, HomepagePageOptionsFilter, list_homepage_page_options, normalize_locale},
+};
 
 #[derive(SimpleObject)]
 pub struct HomepageChannel {
@@ -192,6 +195,35 @@ impl HomepageAssignmentsQuery {
     ) -> Result<HomepageWebWorkspace> {
         let scope = web_workspace_scope(ctx, channel_id, target_id).await?;
         Ok(web_workspace(channel_id, target_id, scope))
+    }
+
+    /// Only released Pages landings eligible for this channel and exact language.
+    async fn pages_homepage_page_options(
+        &self, ctx: &Context<'_>, channel_id: Uuid, locale: String,
+        search: Option<String>, offset: Option<i32>, include_page_ids: Option<Vec<Uuid>>,
+    ) -> Result<HomepagePageOptions> {
+        let (tenant_id, db) = authorize(ctx).await?;
+        let service = ChannelService::new(db.clone());
+        let channel = service.get_channel_for_tenant(tenant_id, channel_id).await.map_err(channel_error)?;
+        if !channel.is_active ||
+            !service.is_module_enabled_for_tenant(tenant_id, channel_id, "pages").await.map_err(channel_error)?
+        {
+            return Err(<FieldError as GraphQLError>::not_found("Pages is not available in this channel"));
+        }
+        let locale = normalize_locale(&locale).map_err(super::map_pages_error)?;
+        if !enabled_locales(db, tenant_id).await?.contains(&locale) {
+            return Err(<FieldError as GraphQLError>::bad_user_input("Homepage language is unavailable"));
+        }
+        list_homepage_page_options(db, HomepagePageOptionsFilter {
+            tenant_id,
+            channel_slug: &channel.slug,
+            locale: &locale,
+            search: search.as_deref(),
+            offset: offset.unwrap_or_default(),
+            include_ids: include_page_ids.as_deref().unwrap_or_default(),
+        })
+        .await
+        .map_err(super::map_pages_error)
     }
 
     async fn pages_homepage_workspace(

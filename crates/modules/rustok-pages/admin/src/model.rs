@@ -534,3 +534,19 @@ pub(crate) struct HomepageWebRoutingInput {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub forum_segment: Option<String>,
 }
+
+
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+pub(crate) struct HomepagePageOption {
+    pub id: uuid::Uuid,
+    pub title: String,
+    pub slug: String,
+}
+
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct HomepagePageOptions {
+    pub options: Vec<HomepagePageOption>,
+    pub included: Vec<HomepagePageOption>,
+    pub next_offset: Option<i32>,
+}

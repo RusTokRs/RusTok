@@ -347,10 +347,13 @@ not replace the owner check at deletion.
 **Pages → Homepages** scopes an assignment to a real channel, optional delivery
 target, enabled site language and available section. Choose **Channel default**
 to edit the shared assignment for that channel. Clearing a target override
-inherits only its own channel’s default. The current source is shown before an
-edit. Save accepts a published Pages UUID, binds the update to the observed
-revision and reloads before a retry when the result is unconfirmed. Unsupported
-targets appear as unavailable and do not get an editor or public URL.
+inherits only its own channel’s default. The searchable picker shows published
+pages by title and slug for the selected channel and exact language. Current
+and inherited titles remain visible independently of search; an old ineligible
+assignment is identified by UUID only when Pages confirms it cannot be chosen.
+Saving binds the update to the observed revision, and an unconfirmed result
+requires reloading before retry. Read-only targets do not get picker or URL
+controls.
 
 The **Web URLs** panel is available only on an actual Web target or channel
 defaults with at least one Web target. It shows persisted effective and inherited

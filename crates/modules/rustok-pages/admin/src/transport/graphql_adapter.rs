@@ -524,6 +524,32 @@ const HOMEPAGE_CHANNELS_QUERY: &str = "query PagesHomepageChannels { pagesHomepa
 const HOMEPAGE_WORKSPACE_QUERY: &str = "query PagesHomepageWorkspace($channelId: UUID!, $targetId: UUID) { pagesHomepageWorkspace(channelId: $channelId, targetId: $targetId) { channelId targetId revision locales sections { key } assignments { locale section pageId inheritedPageId } } }";
 const HOMEPAGE_ASSIGNMENT_MUTATION: &str = "mutation SetPagesHomepageAssignment($input: SetPagesHomepageAssignmentInput!) { setPagesHomepageAssignment(input: $input) { channelId targetId revision locales sections { key } assignments { locale section pageId inheritedPageId } } }";
 
+const HOMEPAGE_PAGE_OPTIONS_QUERY: &str = "query PagesHomepagePageOptions($channelId: UUID!, $locale: String!, $search: String, $offset: Int, $includePageIds: [UUID!]) { pagesHomepagePageOptions(channelId: $channelId, locale: $locale, search: $search, offset: $offset, includePageIds: $includePageIds) { options { id title slug } included { id title slug } nextOffset } }";
+
+pub(crate) async fn fetch_homepage_page_options(
+    token: Option<String>,
+    tenant_slug: String,
+    channel_id: uuid::Uuid,
+    locale: String,
+    search: Option<String>,
+    offset: i32,
+    include_page_ids: Vec<uuid::Uuid>,
+) -> Result<crate::model::HomepagePageOptions, ApiError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Response { pages_homepage_page_options: crate::model::HomepagePageOptions }
+    let response: Response = request(
+        HOMEPAGE_PAGE_OPTIONS_QUERY,
+        serde_json::json!({
+            "channelId": channel_id, "locale": locale, "search": search, "offset": offset,
+            "includePageIds": include_page_ids,
+        }),
+        token,
+        Some(tenant_slug),
+    ).await?;
+    Ok(response.pages_homepage_page_options)
+}
+
 pub(crate) async fn fetch_homepage_channels(
     token: Option<String>,
     tenant_slug: Option<String>,

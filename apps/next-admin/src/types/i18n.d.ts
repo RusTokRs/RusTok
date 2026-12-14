@@ -1472,20 +1472,14 @@ export type AppMessageKey =
   | 'pages.homepages.channelPage'
   | 'pages-homepages-chooseChannel'
   | 'pages.homepages.chooseChannel'
-  | 'pages-homepages-clearHint'
-  | 'pages.homepages.clearHint'
   | 'pages-homepages-defaultHint'
   | 'pages.homepages.defaultHint'
   | 'pages-homepages-description'
   | 'pages.homepages.description'
-  | 'pages-homepages-findPage'
-  | 'pages.homepages.findPage'
   | 'pages-homepages-forum'
   | 'pages.homepages.forum'
   | 'pages-homepages-inheriting'
   | 'pages.homepages.inheriting'
-  | 'pages-homepages-invalidId'
-  | 'pages.homepages.invalidId'
   | 'pages-homepages-language'
   | 'pages.homepages.language'
   | 'pages-homepages-loadError'
@@ -1502,10 +1496,42 @@ export type AppMessageKey =
   | 'pages.homepages.notAssigned'
   | 'pages-homepages-overridden'
   | 'pages.homepages.overridden'
-  | 'pages-homepages-overrideHint'
-  | 'pages.homepages.overrideHint'
-  | 'pages-homepages-pageId'
-  | 'pages.homepages.pageId'
+  | 'pages-homepages-picker-current'
+  | 'pages.homepages.picker.current'
+  | 'pages-homepages-picker-currentSelection'
+  | 'pages.homepages.picker.currentSelection'
+  | 'pages-homepages-picker-empty'
+  | 'pages.homepages.picker.empty'
+  | 'pages-homepages-picker-inherit'
+  | 'pages.homepages.picker.inherit'
+  | 'pages-homepages-picker-inheritHelp'
+  | 'pages.homepages.picker.inheritHelp'
+  | 'pages-homepages-picker-label'
+  | 'pages.homepages.picker.label'
+  | 'pages-homepages-picker-loading'
+  | 'pages.homepages.picker.loading'
+  | 'pages-homepages-picker-nameError'
+  | 'pages.homepages.picker.nameError'
+  | 'pages-homepages-picker-next'
+  | 'pages.homepages.picker.next'
+  | 'pages-homepages-picker-previous'
+  | 'pages.homepages.picker.previous'
+  | 'pages-homepages-picker-retry'
+  | 'pages.homepages.picker.retry'
+  | 'pages-homepages-picker-retryNames'
+  | 'pages.homepages.picker.retryNames'
+  | 'pages-homepages-picker-search'
+  | 'pages.homepages.picker.search'
+  | 'pages-homepages-picker-searchError'
+  | 'pages.homepages.picker.searchError'
+  | 'pages-homepages-picker-unassign'
+  | 'pages.homepages.picker.unassign'
+  | 'pages-homepages-picker-unassignHelp'
+  | 'pages.homepages.picker.unassignHelp'
+  | 'pages-homepages-picker-unavailable'
+  | 'pages.homepages.picker.unavailable'
+  | 'pages-homepages-picker-untitled'
+  | 'pages.homepages.picker.untitled'
   | 'pages-homepages-reload'
   | 'pages.homepages.reload'
   | 'pages-homepages-save'
@@ -5110,20 +5136,14 @@ export interface AppMessageArgs {
   'pages.homepages.channelPage'?: Record<string, never>;
   'pages-homepages-chooseChannel'?: Record<string, never>;
   'pages.homepages.chooseChannel'?: Record<string, never>;
-  'pages-homepages-clearHint'?: Record<string, never>;
-  'pages.homepages.clearHint'?: Record<string, never>;
   'pages-homepages-defaultHint'?: Record<string, never>;
   'pages.homepages.defaultHint'?: Record<string, never>;
   'pages-homepages-description'?: Record<string, never>;
   'pages.homepages.description'?: Record<string, never>;
-  'pages-homepages-findPage'?: Record<string, never>;
-  'pages.homepages.findPage'?: Record<string, never>;
   'pages-homepages-forum'?: Record<string, never>;
   'pages.homepages.forum'?: Record<string, never>;
   'pages-homepages-inheriting'?: Record<string, never>;
   'pages.homepages.inheriting'?: Record<string, never>;
-  'pages-homepages-invalidId'?: Record<string, never>;
-  'pages.homepages.invalidId'?: Record<string, never>;
   'pages-homepages-language'?: Record<string, never>;
   'pages.homepages.language'?: Record<string, never>;
   'pages-homepages-loadError'?: Record<string, never>;
@@ -5140,10 +5160,42 @@ export interface AppMessageArgs {
   'pages.homepages.notAssigned'?: Record<string, never>;
   'pages-homepages-overridden'?: Record<string, never>;
   'pages.homepages.overridden'?: Record<string, never>;
-  'pages-homepages-overrideHint'?: Record<string, never>;
-  'pages.homepages.overrideHint'?: Record<string, never>;
-  'pages-homepages-pageId'?: Record<string, never>;
-  'pages.homepages.pageId'?: Record<string, never>;
+  'pages-homepages-picker-current'?: Record<string, never>;
+  'pages.homepages.picker.current'?: Record<string, never>;
+  'pages-homepages-picker-currentSelection'?: Record<string, never>;
+  'pages.homepages.picker.currentSelection'?: Record<string, never>;
+  'pages-homepages-picker-empty'?: Record<string, never>;
+  'pages.homepages.picker.empty'?: Record<string, never>;
+  'pages-homepages-picker-inherit'?: Record<string, never>;
+  'pages.homepages.picker.inherit'?: Record<string, never>;
+  'pages-homepages-picker-inheritHelp'?: Record<string, never>;
+  'pages.homepages.picker.inheritHelp'?: Record<string, never>;
+  'pages-homepages-picker-label'?: Record<string, never>;
+  'pages.homepages.picker.label'?: Record<string, never>;
+  'pages-homepages-picker-loading'?: Record<string, never>;
+  'pages.homepages.picker.loading'?: Record<string, never>;
+  'pages-homepages-picker-nameError'?: Record<string, never>;
+  'pages.homepages.picker.nameError'?: Record<string, never>;
+  'pages-homepages-picker-next'?: Record<string, never>;
+  'pages.homepages.picker.next'?: Record<string, never>;
+  'pages-homepages-picker-previous'?: Record<string, never>;
+  'pages.homepages.picker.previous'?: Record<string, never>;
+  'pages-homepages-picker-retry'?: Record<string, never>;
+  'pages.homepages.picker.retry'?: Record<string, never>;
+  'pages-homepages-picker-retryNames'?: Record<string, never>;
+  'pages.homepages.picker.retryNames'?: Record<string, never>;
+  'pages-homepages-picker-search'?: Record<string, never>;
+  'pages.homepages.picker.search'?: Record<string, never>;
+  'pages-homepages-picker-searchError'?: Record<string, never>;
+  'pages.homepages.picker.searchError'?: Record<string, never>;
+  'pages-homepages-picker-unassign'?: Record<string, never>;
+  'pages.homepages.picker.unassign'?: Record<string, never>;
+  'pages-homepages-picker-unassignHelp'?: Record<string, never>;
+  'pages.homepages.picker.unassignHelp'?: Record<string, never>;
+  'pages-homepages-picker-unavailable'?: Record<string, never>;
+  'pages.homepages.picker.unavailable'?: Record<string, never>;
+  'pages-homepages-picker-untitled'?: Record<string, never>;
+  'pages.homepages.picker.untitled'?: Record<string, never>;
   'pages-homepages-reload'?: Record<string, never>;
   'pages.homepages.reload'?: Record<string, never>;
   'pages-homepages-save'?: Record<string, never>;
@@ -8749,20 +8801,14 @@ export interface AppMessages {
   'pages.homepages.channelPage': Record<string, never>;
   'pages-homepages-chooseChannel': Record<string, never>;
   'pages.homepages.chooseChannel': Record<string, never>;
-  'pages-homepages-clearHint': Record<string, never>;
-  'pages.homepages.clearHint': Record<string, never>;
   'pages-homepages-defaultHint': Record<string, never>;
   'pages.homepages.defaultHint': Record<string, never>;
   'pages-homepages-description': Record<string, never>;
   'pages.homepages.description': Record<string, never>;
-  'pages-homepages-findPage': Record<string, never>;
-  'pages.homepages.findPage': Record<string, never>;
   'pages-homepages-forum': Record<string, never>;
   'pages.homepages.forum': Record<string, never>;
   'pages-homepages-inheriting': Record<string, never>;
   'pages.homepages.inheriting': Record<string, never>;
-  'pages-homepages-invalidId': Record<string, never>;
-  'pages.homepages.invalidId': Record<string, never>;
   'pages-homepages-language': Record<string, never>;
   'pages.homepages.language': Record<string, never>;
   'pages-homepages-loadError': Record<string, never>;
@@ -8779,10 +8825,42 @@ export interface AppMessages {
   'pages.homepages.notAssigned': Record<string, never>;
   'pages-homepages-overridden': Record<string, never>;
   'pages.homepages.overridden': Record<string, never>;
-  'pages-homepages-overrideHint': Record<string, never>;
-  'pages.homepages.overrideHint': Record<string, never>;
-  'pages-homepages-pageId': Record<string, never>;
-  'pages.homepages.pageId': Record<string, never>;
+  'pages-homepages-picker-current': Record<string, never>;
+  'pages.homepages.picker.current': Record<string, never>;
+  'pages-homepages-picker-currentSelection': Record<string, never>;
+  'pages.homepages.picker.currentSelection': Record<string, never>;
+  'pages-homepages-picker-empty': Record<string, never>;
+  'pages.homepages.picker.empty': Record<string, never>;
+  'pages-homepages-picker-inherit': Record<string, never>;
+  'pages.homepages.picker.inherit': Record<string, never>;
+  'pages-homepages-picker-inheritHelp': Record<string, never>;
+  'pages.homepages.picker.inheritHelp': Record<string, never>;
+  'pages-homepages-picker-label': Record<string, never>;
+  'pages.homepages.picker.label': Record<string, never>;
+  'pages-homepages-picker-loading': Record<string, never>;
+  'pages.homepages.picker.loading': Record<string, never>;
+  'pages-homepages-picker-nameError': Record<string, never>;
+  'pages.homepages.picker.nameError': Record<string, never>;
+  'pages-homepages-picker-next': Record<string, never>;
+  'pages.homepages.picker.next': Record<string, never>;
+  'pages-homepages-picker-previous': Record<string, never>;
+  'pages.homepages.picker.previous': Record<string, never>;
+  'pages-homepages-picker-retry': Record<string, never>;
+  'pages.homepages.picker.retry': Record<string, never>;
+  'pages-homepages-picker-retryNames': Record<string, never>;
+  'pages.homepages.picker.retryNames': Record<string, never>;
+  'pages-homepages-picker-search': Record<string, never>;
+  'pages.homepages.picker.search': Record<string, never>;
+  'pages-homepages-picker-searchError': Record<string, never>;
+  'pages.homepages.picker.searchError': Record<string, never>;
+  'pages-homepages-picker-unassign': Record<string, never>;
+  'pages.homepages.picker.unassign': Record<string, never>;
+  'pages-homepages-picker-unassignHelp': Record<string, never>;
+  'pages.homepages.picker.unassignHelp': Record<string, never>;
+  'pages-homepages-picker-unavailable': Record<string, never>;
+  'pages.homepages.picker.unavailable': Record<string, never>;
+  'pages-homepages-picker-untitled': Record<string, never>;
+  'pages.homepages.picker.untitled': Record<string, never>;
   'pages-homepages-reload': Record<string, never>;
   'pages.homepages.reload': Record<string, never>;
   'pages-homepages-save': Record<string, never>;

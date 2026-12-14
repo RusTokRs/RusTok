@@ -1,6 +1,6 @@
 use leptos::{prelude::*, task::spawn_local};
 use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_current_user, use_tenant, use_token};
-use rustok_ui_leptos::{Button, ButtonVariant, Input, Select, SelectOption};
+use rustok_ui_leptos::{Button, ButtonVariant, Select, SelectOption};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -296,7 +296,11 @@ pub(crate) fn HomepageAdmin(locale: String) -> impl IntoView {
                             snapshot
                             locale=labels.get_value()
                             previous_slot=previous_slot
-                            disabled=Signal::derive(move || busy.get() || !can_edit.get() || !can_edit_target.get() || blocked())
+                            token
+                            tenant_slug=expected.with_value(|scope| scope.session.tenant.clone())
+                            scope_current=Signal::derive(move || scope.get().as_ref() == Some(&expected.get_value()))
+                            allow_picker=Signal::derive(move || can_edit.get() && can_edit_target.get())
+                            disabled=Signal::derive(move || busy.get() || blocked())
                             on_save
                         />
                     }.into_any()
@@ -339,6 +343,10 @@ fn AssignmentEditor(
     snapshot: HomepageWorkspace,
     locale: String,
     #[prop(optional_no_strip)] previous_slot: Option<(String, String)>,
+    token: Signal<Option<String>>,
+    tenant_slug: String,
+    scope_current: Signal<bool>,
+    allow_picker: Signal<bool>,
     disabled: Signal<bool>,
     on_save: Callback<HomepageAssignmentInput>,
 ) -> impl IntoView {
@@ -358,42 +366,13 @@ fn AssignmentEditor(
     let initial_section = previous_slot.as_ref().map(|(_, section)| section)
         .filter(|section| sections.iter().any(|option| &option.value == *section))
         .cloned().unwrap_or_else(|| sections[0].value.clone());
-    let initial_page = snapshot.assignments.iter()
-        .find(|row| row.locale == initial_locale && row.section == initial_section)
-        .and_then(|row| row.page_id)
-        .map(|page| page.to_string()).unwrap_or_default();
     let (active_locale, set_locale) = signal(initial_locale);
     let (active_section, set_section) = signal(initial_section);
-    let (page, set_page) = signal(initial_page);
+    let ui_locale = StoredValue::new(locale.clone());
+    let tenant_slug = StoredValue::new(tenant_slug);
     let snapshot = StoredValue::new(snapshot);
-    let selected_assignment = Signal::derive(move || snapshot.with_value(|snapshot| {
-        let locale = active_locale.get();
-        let section = active_section.get();
-        snapshot.assignments.iter().find(|assignment| {
-            assignment.locale == locale && assignment.section == section
-        }).cloned()
-    }));
-    let explicit = Signal::derive(move || selected_assignment.get().and_then(|row| row.page_id));
-    let inherited = Signal::derive(move || selected_assignment.get().and_then(|row| row.inherited_page_id));
-    Effect::new(move |_| set_page.set(explicit.get().map(|page| page.to_string()).unwrap_or_default()));
-    let candidate = Signal::derive(move || {
-        let raw = page.get();
-        let trimmed = raw.trim();
-        if trimmed.is_empty() { Ok(None) }
-        else { Uuid::parse_str(trimmed).ok().filter(|id| !id.is_nil()).map(Some).ok_or(()) }
-    });
-    let invalid = Signal::derive(move || candidate.get().is_err());
-    let current_label = text("pages-homepages-explicit", "Assigned page");
-    let inherited_label = text("pages-homepages-inherited", "Inherited page");
-    let default_label = text("pages-homepages-built-in", "Built-in layout");
     let locale_label = text("pages-homepages-locale", "Language");
     let section_label = text("pages-homepages-section", "Section");
-    let page_label = text("pages-homepages-page", "Published page UUID");
-    let empty_help = if snapshot.with_value(|snapshot| snapshot.target_id.is_some()) {
-        text("pages-homepages-inheritance", "Leave blank to inherit this channel’s default.")
-    } else {
-        text("pages-homepages-built-in-help", "Leave blank to use the built-in layout.")
-    };
     view! {
         <div class="space-y-3">
             <div class="grid gap-3 sm:grid-cols-2">
@@ -408,38 +387,35 @@ fn AssignmentEditor(
                         value=active_section set_value=set_section />
                 </div>
             </div>
-            <p class="text-sm text-muted-foreground">
-                {move || match (explicit.get(), inherited.get()) {
-                    (Some(id), _) => format!("{current_label}: {id}"),
-                    (None, Some(id)) => format!("{inherited_label}: {id}"),
-                    (None, None) => default_label.clone(),
-                }}
-            </p>
-            <label for="pages-homepage-page">{page_label}</label>
-            <Input id="pages-homepage-page" value=page set_value=set_page disabled=disabled invalid=invalid
-                described_by="pages-homepage-page-help" render_value=true />
-            <p id="pages-homepage-page-help" class="text-sm text-muted-foreground">{empty_help}</p>
-            <Show when=move || invalid.get()>
-                <p role="status">{text("pages-homepages-invalid", "Enter a valid page UUID, or leave the field blank.")}</p>
-            </Show>
-            <Button
-                disabled=Signal::derive(move || disabled.get()
-                    || !candidate.get().is_ok_and(|page| page != explicit.get()))
-                on_click=Box::new(move || {
-                    if disabled.get_untracked() { return; }
-                    let Ok(page_id) = candidate.get_untracked() else { return };
-                    if page_id == explicit.get_untracked() { return; }
-                    let input = snapshot.with_value(|snapshot| HomepageAssignmentInput {
-                        channel_id: snapshot.channel_id,
-                        target_id: snapshot.target_id,
-                        expected_revision: snapshot.revision,
-                        locale: active_locale.get_untracked(),
-                        section: active_section.get_untracked(),
-                        page_id,
+            {move || {
+                let language = active_locale.get();
+                let section = active_section.get();
+                let (channel_id, target_id, revision, assigned, inherited) = snapshot.with_value(|snapshot| {
+                    let assignment = snapshot.assignments.iter().find(|row| row.locale == language && row.section == section);
+                    (snapshot.channel_id, snapshot.target_id, snapshot.revision,
+                        assignment.and_then(|row| row.page_id), assignment.and_then(|row| row.inherited_page_id))
+                });
+                let recorded = StoredValue::new((language.clone(), section));
+                let slot_current = Signal::derive(move || scope_current.get() && recorded.with_value(|(language, section)| {
+                    active_locale.get() == *language && active_section.get() == *section
+                }));
+                let save_page = Callback::new(move |page_id| {
+                    if !slot_current.get_untracked() || !allow_picker.get_untracked() || disabled.get_untracked() {
+                        return;
+                    }
+                    let (locale, section) = recorded.get_value();
+                    on_save.run(HomepageAssignmentInput {
+                        channel_id, target_id, expected_revision: revision, locale, section, page_id,
                     });
-                    on_save.run(input);
-                })
-            >{text("pages-homepages-save", "Save assignment")}</Button>
+                });
+                view! {
+                    <crate::homepage_page_picker::HomepagePagePicker
+                        ui_locale=ui_locale.get_value() channel_id tenant_slug=tenant_slug.get_value()
+                        language explicit=assigned inherited target_override=target_id.is_some()
+                        token scope_current=slot_current can_edit=allow_picker disabled on_save=save_page
+                    />
+                }
+            }}
         </div>
     }.into_any()
 }

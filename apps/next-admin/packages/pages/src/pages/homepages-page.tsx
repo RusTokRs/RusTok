@@ -1,8 +1,7 @@
 'use client';
 
 import { useTranslations } from '@rustok/next-fluent/client';
-import { Input, Label, NativeSelect } from '@rustok/ui-controls';
-import Link from 'next/link';
+import { Label, NativeSelect } from '@rustok/ui-controls';
 import { useRouter } from 'next/navigation';
 import { useCallback, useId, useRef, useState } from 'react';
 import { useAdminQuery } from '@/shared/hooks/use-admin-query';
@@ -15,10 +14,10 @@ import {
   type HomepageWorkspace
 } from '../api/homepages';
 import type { GqlOpts } from '../api/pages';
+import { HomepageAssignmentNames, HomepagePagePicker } from '../components/homepage-page-picker';
 import { HomepageWebRoutingPanel } from './homepage-web-routing-panel';
 
 const PATH = '/dashboard/pages/homepages';
-const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 interface Props {
   opts: GqlOpts;
@@ -195,6 +194,7 @@ function WorkspaceEditor({ snapshot, opts, reload, readOnly, writePending, write
   const activeLocale = workspace.locales.includes(locale) ? locale : workspace.locales[0];
   const activeSection = sections.some((entry) => entry.key === section) ? section : sections[0].key;
   const assignment = workspace.assignments.find((item) => item.locale === activeLocale && item.section === activeSection);
+  const scope = { opts, channelId: workspace.channelId, locale: activeLocale };
   const label = (key: string) => {
     switch (key) {
       case 'site': return t('site');
@@ -224,14 +224,17 @@ function WorkspaceEditor({ snapshot, opts, reload, readOnly, writePending, write
         </div>
       </div>
       {readOnly ? (
-        <div className='text-muted-foreground grid gap-1 text-sm'>
-          <p>{t('unsupported')}</p>
-          <p>{assignment?.pageId ? t('overridden') : t('inheriting')}</p>
-          <p>{t('channelPage')} {assignment?.inheritedPageId ? <code className='break-all'>{assignment.inheritedPageId}</code> : t('notAssigned')}</p>
-          {assignment?.pageId ? <p>{t('pageId')}: <code className='break-all'>{assignment.pageId}</code></p> : null}
-        </div>
+        <HomepageAssignmentNames
+          key={JSON.stringify([workspace.revision, activeLocale, activeSection])}
+          scope={scope}
+          pageId={assignment?.pageId ?? null}
+          inheritedPageId={assignment?.inheritedPageId ?? null}
+          target={workspace.targetId !== null}
+          readOnly
+        />
       ) : <AssignmentEditor
         key={JSON.stringify([workspace.revision, activeLocale, activeSection])}
+        scope={scope}
         explicitPageId={assignment?.pageId ?? null}
         inheritedPageId={assignment?.inheritedPageId ?? null}
         target={workspace.targetId !== null}
@@ -259,7 +262,8 @@ function WorkspaceEditor({ snapshot, opts, reload, readOnly, writePending, write
   );
 }
 
-function AssignmentEditor({ explicitPageId, inheritedPageId, target, onSave, reload, writePending }: {
+function AssignmentEditor({ scope, explicitPageId, inheritedPageId, target, onSave, reload, writePending }: {
+  scope: { opts: GqlOpts; channelId: string; locale: string };
   explicitPageId: string | null;
   inheritedPageId: string | null;
   target: boolean;
@@ -268,20 +272,17 @@ function AssignmentEditor({ explicitPageId, inheritedPageId, target, onSave, rel
   reload: () => void;
 }) {
   const t = useTranslations('pages.homepages');
-  const id = useId();
-  const [value, setValue] = useState(explicitPageId ?? '');
+  const [pageId, setPageId] = useState(explicitPageId);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(false);
   const locked = useRef(false);
-  const pageId = value.trim().toLowerCase() || null;
-  const invalid = pageId !== null && (!UUID.test(pageId) || pageId === '00000000-0000-0000-0000-000000000000');
 
   return (
     <form
       className='grid gap-3'
       onSubmit={async (event) => {
         event.preventDefault();
-        if (locked.current || writePending || error || invalid || pageId === explicitPageId) return;
+        if (locked.current || writePending || error || pageId === explicitPageId) return;
         locked.current = true;
         setPending(true);
         setError(false);
@@ -295,32 +296,17 @@ function AssignmentEditor({ explicitPageId, inheritedPageId, target, onSave, rel
         }
       }}
     >
-      {target ? (
-        <div className='text-muted-foreground grid gap-1 text-sm'>
-          <p>{explicitPageId ? t('overridden') : t('inheriting')}</p>
-          <p>{t('channelPage')} {inheritedPageId ? <code className='break-all'>{inheritedPageId}</code> : t('notAssigned')}</p>
-        </div>
-      ) : null}
-      <Label htmlFor={id}>{t('pageId')}</Label>
-      <Link href='/dashboard/pages' target='_blank' rel='noopener noreferrer' className='w-fit text-sm underline'>
-        {t('findPage')}
-      </Link>
-      <Input
-        id={id}
-        value={value}
-        onChange={(event) => setValue(event.target.value)}
+      <HomepageAssignmentNames scope={scope} pageId={explicitPageId} inheritedPageId={inheritedPageId} target={target} readOnly={false} />
+      <HomepagePagePicker
+        scope={scope}
+        initialId={explicitPageId}
+        selectedId={pageId}
+        onChange={setPageId}
+        target={target}
         disabled={pending || writePending}
-        autoComplete='off'
-        spellCheck={false}
-        dir='ltr'
-        aria-invalid={invalid}
-        aria-describedby={id + '-hint'}
       />
-      <p id={id + '-hint'} className='text-muted-foreground text-sm'>
-        {invalid ? t('invalidId') : t(target ? 'overrideHint' : 'clearHint')}
-      </p>
       <div className='flex flex-wrap gap-2'>
-        <Button type='submit' disabled={pending || writePending || error || invalid || pageId === explicitPageId}>{t('save')}</Button>
+        <Button type='submit' disabled={pending || writePending || error || pageId === explicitPageId}>{t('save')}</Button>
         <Button type='button' variant='outline' disabled={pending || writePending} onClick={reload}>{t('reload')}</Button>
       </div>
       {error ? <p role='alert'>{t('saveError')}</p> : null}

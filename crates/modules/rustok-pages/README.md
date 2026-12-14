@@ -76,7 +76,13 @@ channel visibility, deterministic published landing artifacts and page routes.
 
 In Pages → Homepages, select the Channel, then its shared assignments or one of its
 real delivery targets. A single channel does not need a channel picker. An
-assignment refers to a reviewed published page in the chosen language. Web targets
+assignment refers to a reviewed published page in the chosen language. The
+picker searches by title or slug and shows only exact-language published
+landings visible to the selected channel. It never reads editor drafts or
+renders artifact HTML. The save command independently rechecks the live
+publication and visibility; if a previously assigned page is no longer
+eligible, it can still be cleared without selecting an invalid replacement.
+Web targets
 can override it, and removing that override uses the current shared assignment in
 the same channel. Adding a target does not copy records or require a write to
 Pages; the new target sees the shared values immediately. Changes never cross

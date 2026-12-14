@@ -371,10 +371,6 @@ pages-homepages-inherited = Унаследованная страница
 pages-homepages-built-in = Стандартный макет
 pages-homepages-locale = Язык
 pages-homepages-section = Раздел
-pages-homepages-page = UUID опубликованной страницы
-pages-homepages-inheritance = Оставьте поле пустым, чтобы использовать настройку этого канала.
-pages-homepages-built-in-help = Оставьте поле пустым, чтобы использовать стандартный макет.
-pages-homepages-invalid = Введите корректный UUID страницы или оставьте поле пустым.
 pages-homepages-save = Сохранить назначение
 
 pages-web-routing-title = Адреса Web
@@ -399,3 +395,16 @@ pages-web-routing-blog = Сегмент адреса главной блога
 pages-web-routing-forum = Сегмент адреса главной форума
 pages-web-routing-index-default = Стандартный адрес раздела
 pages-web-routing-index-help = Введите один сегмент адреса главной. Пустое значение означает наследование; адреса публикаций, тем и ленты не меняются.
+
+pages-homepages-page = Опубликованная страница
+pages-homepages-search = Поиск опубликованных страниц
+pages-homepages-search-submit = Найти
+pages-homepages-page-unavailable = Страница больше недоступна
+pages-homepages-page-unconfirmed = Заголовок недоступен
+pages-homepages-page-load-error = Не удалось загрузить опубликованные страницы.
+pages-homepages-page-empty = Нет подходящих опубликованных страниц.
+pages-homepages-page-previous = Назад
+pages-homepages-page-next = Далее
+pages-homepages-page-selected = Выбрано
+pages-homepages-clear-override = Использовать настройку канала
+pages-homepages-clear-default = Использовать стандартный макет

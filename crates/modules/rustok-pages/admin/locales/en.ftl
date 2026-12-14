@@ -375,10 +375,6 @@ pages-homepages-inherited = Inherited page
 pages-homepages-built-in = Built-in layout
 pages-homepages-locale = Language
 pages-homepages-section = Section
-pages-homepages-page = Published page UUID
-pages-homepages-inheritance = Leave blank to inherit this channel’s default.
-pages-homepages-built-in-help = Leave blank to use the built-in layout.
-pages-homepages-invalid = Enter a valid page UUID, or leave the field blank.
 pages-homepages-save = Save assignment
 
 pages-web-routing-title = Web URLs
@@ -403,3 +399,16 @@ pages-web-routing-blog = Blog index URL segment
 pages-web-routing-forum = Forum index URL segment
 pages-web-routing-index-default = Standard index URL
 pages-web-routing-index-help = Enter one segment for the index address. Leave blank to inherit; post, topic and feed links do not change.
+
+pages-homepages-page = Published page
+pages-homepages-search = Search published pages
+pages-homepages-search-submit = Search
+pages-homepages-page-unavailable = Page no longer eligible
+pages-homepages-page-unconfirmed = Title unavailable
+pages-homepages-page-load-error = Published pages could not be loaded.
+pages-homepages-page-empty = No eligible published pages match this search.
+pages-homepages-page-previous = Previous
+pages-homepages-page-next = Next
+pages-homepages-page-selected = Selected
+pages-homepages-clear-override = Use channel default
+pages-homepages-clear-default = Use built-in layout

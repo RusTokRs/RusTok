@@ -147,3 +147,42 @@ export async function setHomepageWebRouting(input: HomepageWebRoutingWrite, opts
   );
   return scopedWorkspace(result.setPagesHomepageWebRouting, input);
 }
+
+export interface HomepagePageOption {
+  id: string;
+  title: string | null;
+  slug: string | null;
+}
+
+interface HomepagePageOptionsQuery {
+  channelId: string;
+  locale: string;
+  search?: string;
+  offset?: number;
+  includePageIds?: string[];
+}
+
+export async function getHomepagePageOptions(input: HomepagePageOptionsQuery, opts: GqlOpts) {
+  const result = await graphqlRequest<HomepagePageOptionsQuery, {
+    pagesHomepagePageOptions: {
+      options: HomepagePageOption[];
+      included: HomepagePageOption[];
+      nextOffset: number | null;
+    };
+  }>(
+    `query PagesHomepagePageOptions($channelId: UUID!, $locale: String!, $search: String, $offset: Int, $includePageIds: [UUID!]) {
+      pagesHomepagePageOptions(channelId: $channelId, locale: $locale, search: $search, offset: $offset, includePageIds: $includePageIds) {
+        options { id title slug }
+        included { id title slug }
+        nextOffset
+      }
+    }`,
+    input, undefined, opts.tenantSlug, access(opts)
+  );
+  const page = result.pagesHomepagePageOptions;
+  if (!page || !Array.isArray(page.options) || !Array.isArray(page.included) ||
+      (page.nextOffset !== null && (!Number.isInteger(page.nextOffset) || page.nextOffset <= (input.offset ?? 0)))) {
+    throw new Error('Invalid homepage page options projection.');
+  }
+  return page;
+}

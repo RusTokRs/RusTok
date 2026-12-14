@@ -6,7 +6,7 @@ mod asset_provider_adapter;
 mod builder_rollout_adapter;
 mod graphql_adapter;
 pub(crate) use graphql_adapter::{
-    fetch_homepage_channels, fetch_homepage_web_routing, fetch_homepage_workspace,
+    fetch_homepage_channels, fetch_homepage_page_options, fetch_homepage_web_routing, fetch_homepage_workspace,
     save_homepage_assignment, save_homepage_web_routing,
 };
 #[cfg(target_arch = "wasm32")]
