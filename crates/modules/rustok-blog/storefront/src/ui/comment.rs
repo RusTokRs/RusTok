@@ -3,7 +3,10 @@ use crate::{
     transport,
 };
 use leptos::prelude::*;
-use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_token};
+use rustok_auth_ui::{
+    model::ClientAuthScope,
+    ui::leptos::hooks::{use_auth, use_token},
+};
 use rustok_comments_storefront_support::CommentComposer;
 use rustok_reactions_storefront::ReactionBar;
 use rustok_ui_core::UiRouteContext;
@@ -15,6 +18,36 @@ pub fn BlogDiscussion(props: crate::model::BlogDiscussionProps) -> impl IntoView
     route.locale = props.ui_locale.clone();
     provide_context(route);
     let reaction = crate::core::discussion::reaction_subject(&props);
+    let locale = props.ui_locale.clone();
+    let auth = use_auth();
+    // Keep ambiguous command IDs for exact actor/payload retries, but never
+    // reuse a previous scope's Action, reply target, draft or result view.
+    let submission_identity =
+        RwSignal::new(crate::core::discussion::CommentSubmissionIdentity::default());
+    let props = StoredValue::new(props);
+    view! {
+        <section class="space-y-6">
+            {match reaction {
+                Ok(subject) => view! { <ReactionBar subject /> }.into_any(),
+                Err(_) => view! { <p role="status">{t(locale.as_deref(), "blog.reactions.invalid", "Reactions are unavailable for this article.")}</p> }.into_any(),
+            }}
+            <For
+                each=move || std::iter::once(auth.client_scope())
+                key=|scope| (scope.generation, scope.is_ready())
+                children=move |scope| view! {
+                    <BlogCommentThread props=props.get_value() scope submission_identity />
+                }
+            />
+        </section>
+    }
+}
+
+#[component]
+fn BlogCommentThread(
+    props: crate::model::BlogDiscussionProps,
+    scope: ClientAuthScope,
+    submission_identity: RwSignal<crate::core::discussion::CommentSubmissionIdentity>,
+) -> impl IntoView {
     let (parent, set_parent) = signal(None::<String>);
     let auth = use_auth();
     let token = use_token();
@@ -34,8 +67,8 @@ pub fn BlogDiscussion(props: crate::model::BlogDiscussionProps) -> impl IntoView
     let content_locale = props.content_locale.clone();
     let comments_available =
         crate::core::discussion::comments_view(&props.comments, props.comments_page).can_reply;
-    let (submission_identity, set_submission_identity) =
-        signal(crate::core::discussion::CommentSubmissionIdentity::default());
+    let auth_for_reply = auth.clone();
+    let auth_for_cancel = auth.clone();
     let submit = Action::new_local(move |content: &rustok_api::RichTextDocument| {
         let content = content.clone();
         let post_id = post_id.clone();
@@ -43,7 +76,8 @@ pub fn BlogDiscussion(props: crate::model::BlogDiscussionProps) -> impl IntoView
         let parent_comment_id = parent.try_get_untracked();
         let token = token.try_get_untracked().flatten();
         let auth = auth.clone();
-        let scope = auth.client_scope_untracked();
+        // Bind the command to the rendered scope, not whichever account
+        // happens to be current when a retained callback is dispatched.
         let actor = auth.user().try_get_untracked().flatten().map(|user| user.id);
         let tenant = auth.session().try_get_untracked().flatten().map(|session| session.tenant);
         let submit_error = submit_error.clone();
@@ -67,7 +101,7 @@ pub fn BlogDiscussion(props: crate::model::BlogDiscussionProps) -> impl IntoView
                 parent_comment_id.as_deref(),
                 &content,
             ).map_err(|_| journal_full)?;
-            if set_submission_identity.try_set(identity).is_some() {
+            if submission_identity.try_set(identity).is_some() {
                 return Err(submit_error);
             }
             let request = crate::core::discussion::prepare_comment(
@@ -82,7 +116,7 @@ pub fn BlogDiscussion(props: crate::model::BlogDiscussionProps) -> impl IntoView
                 // Failure or a retired scope does not establish rollback.
                 return Err(submit_error);
             }
-            if set_submission_identity.try_update(|identity| identity.acknowledge(&command_id)).is_none() {
+            if submission_identity.try_update(|identity| identity.acknowledge(&command_id)).is_none() {
                 return Err(submit_error);
             }
             if parent.try_get_untracked() == Some(parent_comment_id) {
@@ -102,25 +136,26 @@ pub fn BlogDiscussion(props: crate::model::BlogDiscussionProps) -> impl IntoView
         "Replying to a comment",
     );
     let on_reply = Callback::new(move |id: String| {
-        if submit.pending().try_get_untracked() == Some(false) {
+        if auth_for_reply.client_scope_untracked() == scope
+            && submit.pending().try_get_untracked() == Some(false)
+        {
             drop(set_parent.try_set(Some(id)));
         }
     });
     view! {
-        <section class="space-y-6">
-            {match reaction {
-                Ok(subject) => view! { <ReactionBar subject /> }.into_any(),
-                Err(_) => view! { <p role="status">{t(locale.as_deref(), "blog.reactions.invalid", "Reactions are unavailable for this article.")}</p> }.into_any(),
-            }}
+        <div class="space-y-6">
             {comments_available.then(|| view! {
                 <section id="comment-composer-box" class="space-y-3">
                     {move || parent.get().map(|_| {
                         let cancel_label = cancel_label.clone();
+                        let auth_for_cancel = auth_for_cancel.clone();
                         view! {
                         <div role="status" class="flex items-center gap-2">
                             <span>{reply_label.clone()}</span>
                             <Button size=Size::Sm variant=ButtonVariant::Outline disabled=Signal::derive(move || submit.pending().get()) on_click=Box::new(move || {
-                                if submit.pending().try_get_untracked() == Some(false) {
+                                if auth_for_cancel.client_scope_untracked() == scope
+                                    && submit.pending().try_get_untracked() == Some(false)
+                                {
                                     drop(set_parent.try_set(None));
                                 }
                             })>{cancel_label.clone()}</Button>
@@ -131,6 +166,6 @@ pub fn BlogDiscussion(props: crate::model::BlogDiscussionProps) -> impl IntoView
                 </section>
             })}
             <super::comments_list::PublicCommentsList comments=props.comments comments_page=props.comments_page on_reply=on_reply />
-        </section>
+        </div>
     }
 }

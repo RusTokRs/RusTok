@@ -14,9 +14,12 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []
-hydrate = ["leptos/hydrate"]
+hydrate = ["leptos/hydrate", "rustok-auth-ui/hydrate"]
 ssr = [
     "leptos/ssr",
+    "rustok-auth-ui/ssr",
+    "dep:rustok-customer",
+    "dep:rustok-order",
     "dep:leptos_axum",
     "dep:rustok-commerce",
     "dep:rustok-core",
@@ -26,6 +29,7 @@ ssr = [
 ]
 
 [dependencies]
+rustok-auth-ui.workspace = true
 rustok-ui-core.workspace = true
 rustok-ui-i18n.workspace = true
 rustok-ui-transport.workspace = true
@@ -35,6 +39,8 @@ leptos_axum = { workspace = true, optional = true }
 rustok-api.workspace = true
 rustok-commerce = { workspace = true, optional = true, features = ["server"] }
 rustok-core = { workspace = true, optional = true }
+rustok-customer = { workspace = true, optional = true, features = ["server"] }
+rustok-order = { workspace = true, optional = true, features = ["server"] }
 rustok-payment = { workspace = true, optional = true }
 rustok-product = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }
@@ -43,7 +49,7 @@ tracing.workspace = true
 uuid.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-web-sys = { version = "0.3", features = ["Location", "Window"] }
+web-sys = { version = "0.3", features = ["Clipboard", "Location", "Navigator", "Window"] }
 
 [lints]
 workspace = true

@@ -51,10 +51,14 @@ retried and no local aggregate is incremented.
 ## Authentication lifecycle
 
 Leptos reads the canonical reactive `AuthContext` session and user signals.
-Each credential/tenant/principal binding owns a keyed render scope. Its pending
-mutation continuation is cancelled with the Leptos scope, and a current-binding
-fence runs before writes and around the follow-up read. A late response cannot
-restore a previous actor's selected reactions after login, logout or a switch.
+Each credential/tenant/principal binding includes the canonical Auth generation
+and owns a keyed render scope. Unconfirmed or restricted browser projections do
+not become guest reads; detached browser owners refuse. Verified guest reads
+strip any actor state and cannot mutate. The owner is read directly (not through
+a cached Memo) before initial reads, writes, reloads and publication; disposed
+callbacks refuse. A late response cannot restore a previous actor's selections
+after login, logout, refresh or an A -> B -> A switch. Detached SSR can still
+render public aggregates.
 
 The Next Blog consumer uses the existing storefront host `useStorefrontAuth`
 binding and its synchronous fresh-snapshot fence. Request state is scoped to

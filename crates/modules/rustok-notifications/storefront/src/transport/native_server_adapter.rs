@@ -76,7 +76,11 @@ pub async fn apply_notification_group_state(
         .map_err(Into::into)
 }
 
-#[server(prefix = "/api/fn", endpoint = "notifications/storefront/unread-count")]
+#[server(
+    prefix = "/api/fn",
+    endpoint = "notifications/storefront/unread-count",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
+)]
 async fn notification_storefront_unread_count_native()
 -> Result<NotificationStorefrontUnreadCount, ServerFnError> {
     #[cfg(feature = "ssr")]
@@ -102,7 +106,8 @@ async fn notification_storefront_unread_count_native()
 
 #[server(
     prefix = "/api/fn",
-    endpoint = "notifications/storefront/group-summaries"
+    endpoint = "notifications/storefront/group-summaries",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
 )]
 async fn notification_storefront_group_summaries_native(
     request: NotificationStorefrontGroupSummaryRequest,
@@ -135,7 +140,11 @@ async fn notification_storefront_group_summaries_native(
     }
 }
 
-#[server(prefix = "/api/fn", endpoint = "notifications/storefront/group-items")]
+#[server(
+    prefix = "/api/fn",
+    endpoint = "notifications/storefront/group-items",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
+)]
 async fn notification_storefront_group_items_native(
     request: NotificationStorefrontGroupItemsRequest,
 ) -> Result<NotificationStorefrontGroupItemsPage, ServerFnError> {
@@ -173,7 +182,11 @@ async fn notification_storefront_group_items_native(
     }
 }
 
-#[server(prefix = "/api/fn", endpoint = "notifications/storefront/open")]
+#[server(
+    prefix = "/api/fn",
+    endpoint = "notifications/storefront/open",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
+)]
 async fn notification_storefront_open_native(
     request: NotificationStorefrontOpenRequest,
 ) -> Result<NotificationStorefrontOpenDecision, ServerFnError> {
@@ -218,7 +231,11 @@ async fn notification_storefront_open_native(
     }
 }
 
-#[server(prefix = "/api/fn", endpoint = "notifications/storefront/group-state")]
+#[server(
+    prefix = "/api/fn",
+    endpoint = "notifications/storefront/group-state",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
+)]
 async fn notification_storefront_group_state_native(
     command: NotificationStorefrontGroupStateCommand,
 ) -> Result<NotificationStorefrontGroupStatePage, ServerFnError> {

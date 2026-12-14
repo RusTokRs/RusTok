@@ -14,9 +14,8 @@ pub mod catalog_transport;
 pub mod core;
 pub mod facets;
 mod i18n;
-// Remaining lifecycle writes retain the crate-level in-memory identity contract.
-// Standalone SKU creation instead freezes its full request in core::write_journal;
-// this does not certify durable recovery for the remaining lifecycle writers.
+// Product document lifecycle writes retain the crate-level in-memory identity contract.
+// Standalone SKU and Media writes use core::write_journal for immutable caller recovery.
 pub(crate) mod lifecycle_retry_identity;
 pub mod model;
 #[path = "transport/product_schema_graphql.rs"]

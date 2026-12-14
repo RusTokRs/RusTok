@@ -25,9 +25,9 @@ mod variant_create_graphql;
 mod variant_create_native;
 pub(crate) mod write_journal;
 
-pub(crate) use retry::{
-    add_product_image, delete_product_image, reorder_product_images, update_product_image,
-};
+pub(crate) mod media_write;
+pub(crate) mod document_write;
+pub(crate) mod catalog_write;
 
 use crate::model::{
     BindCategoryAttributeDraft, BindSchemaAttributeDraft, CatalogCategoryDraft,

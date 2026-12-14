@@ -373,6 +373,8 @@ impl std::error::Error for OrderQueryTransportError {}
 
 pub(super) async fn fetch_storefront_order(
     order_id: String,
+    token: Option<String>,
+    tenant: Option<String>,
 ) -> Result<Option<StorefrontOrder>, OrderQueryTransportError> {
     let order_id = order_id.trim();
     if order_id.is_empty() {
@@ -382,15 +384,21 @@ pub(super) async fn fetch_storefront_order(
         return Ok(None);
     };
 
+    if token.as_deref().is_none_or(|value| value.trim().is_empty())
+        || tenant.as_deref().is_none_or(|value| value.trim().is_empty())
+    {
+        return Err(OrderQueryTransportError("Storefront order session unavailable".into()));
+    }
+
     let response: StorefrontOrderQueryResponse = execute(
         &graphql_url(),
         GraphqlRequest::new(STOREFRONT_ORDER_QUERY, Some(json!({ "id": uuid }))),
-        None,
-        configured_tenant_slug(),
+        token,
+        tenant,
         None,
     )
     .await
-    .map_err(|error| OrderQueryTransportError(error.to_string()))?;
+    .map_err(|_| OrderQueryTransportError("Storefront order request failed".into()))?;
 
     Ok(response.order.map(map_gql_order))
 }
@@ -399,6 +407,8 @@ pub(super) async fn fetch_storefront_orders(
     page: Option<u64>,
     per_page: Option<u64>,
     status: Option<String>,
+    token: Option<String>,
+    tenant: Option<String>,
 ) -> Result<StorefrontOrdersResponse, OrderQueryTransportError> {
     let mut vars = serde_json::Map::new();
     if let Some(p) = page {
@@ -414,18 +424,24 @@ pub(super) async fn fetch_storefront_orders(
         vars.insert("status".into(), json!(s));
     }
 
+    if token.as_deref().is_none_or(|value| value.trim().is_empty())
+        || tenant.as_deref().is_none_or(|value| value.trim().is_empty())
+    {
+        return Err(OrderQueryTransportError("Storefront order session unavailable".into()));
+    }
+
     let response: StorefrontOrdersQueryResponse = execute(
         &graphql_url(),
         GraphqlRequest::new(
             STOREFRONT_ORDERS_QUERY,
             Some(serde_json::Value::Object(vars)),
         ),
-        None,
-        configured_tenant_slug(),
+        token,
+        tenant,
         None,
     )
     .await
-    .map_err(|error| OrderQueryTransportError(error.to_string()))?;
+    .map_err(|_| OrderQueryTransportError("Storefront order request failed".into()))?;
 
     Ok(StorefrontOrdersResponse {
         items: response

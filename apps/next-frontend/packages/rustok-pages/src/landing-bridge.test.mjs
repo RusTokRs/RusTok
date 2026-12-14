@@ -134,3 +134,66 @@ for (const host of ['next', 'leptos']) {
     assert.deepEqual(navigations, ['/shop?tag=1']);
   });
 }
+
+test('leptos: cached cart observations cannot survive auth or page lifecycle changes', () => {
+  const counter = {
+    textContent: '',
+    attributes: {},
+    setAttribute(name, value) { this.attributes[name] = value; },
+  };
+  let requests = 0;
+  let ownerCount = null;
+  const window = {
+    listeners: {},
+    addEventListener(name, callback) { this.listeners[name] = callback; },
+    dispatchEvent(event) {
+      if (event.type === 'rustok:cart:request-count') {
+        requests++;
+        if (ownerCount !== null) {
+          this.listeners['rustok:cart:updated']({ detail: { count: ownerCount } });
+        }
+      }
+      return true;
+    },
+  };
+  const document = {
+    documentElement: {},
+    querySelectorAll() { return [counter]; },
+    addEventListener() {},
+  };
+  runInNewContext(rustBridge, {
+    window, document, URL, URLSearchParams,
+    MutationObserver: class { observe() {} },
+    CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options?.detail; } },
+  });
+  const publish = (count) => window.listeners['rustok:cart:updated']({ detail: { count } });
+  const confirmed = () => counter.attributes['data-fly-cart-count-status'] === 'confirmed';
+  assert.equal(counter.textContent, '—');
+  assert.equal(requests, 1);
+
+  for (const [name, event] of [
+    ['rustok:auth:scope-change', {}],
+    ['rustok:storefront:tenant-changed', {}],
+    ['storage', { key: 'rustok-auth-scope-change' }],
+    ['storage', { key: 'rustok-admin-tenant' }],
+    ['storage', { key: null }],
+    ['pagehide', {}],
+  ]) {
+    publish(7);
+    assert.equal(confirmed(), true);
+    window.listeners[name](event);
+    assert.equal(counter.textContent, '—', name);
+    assert.equal(confirmed(), false, name);
+  }
+  publish(9);
+  window.listeners.storage({ key: 'unrelated' });
+  assert.equal(counter.textContent, '9');
+  window.listeners.pageshow({});
+  assert.equal(counter.textContent, '—');
+  assert.equal(requests, 2);
+  ownerCount = 0;
+  window.listeners.focus({});
+  assert.equal(requests, 3);
+  assert.equal(counter.textContent, '0');
+  assert.equal(confirmed(), true);
+});

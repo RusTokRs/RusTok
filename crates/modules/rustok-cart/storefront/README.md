@@ -39,7 +39,10 @@ Leptos storefront UI package for the `rustok-cart` module.
 A retained Auth session without a usable bearer (including access expiry or
 required email verification) refuses Cart restoration and mutation. It is not
 a confirmed guest session and must not select the guest checkpoint.
-The source regression remains unrun.
+External Auth invalidation clears the old visible Cart/reference and inspection
+scope without releasing the in-flight operation reservation or deleting its
+uncertainty checkpoint. A same-owner identity notification closes the drawer;
+external invalidation still requires a full reload. Source regressions remain unrun.
 
 ## Documentation
 

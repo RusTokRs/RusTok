@@ -155,7 +155,7 @@ export function verify(s) {
   );
   has(
     'reference',
-    /live\.is_none\(\).*?Some\(job\.tenant_id\)/,
+    /live\.is_none\(\)[\s\S]*?tenant\(&stored\.caller, true\)\.ok\(\) == Some\(job\.tenant_id\)/,
     'worker must reject live relations and mismatched tenant context'
   );
   has(

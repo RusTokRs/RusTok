@@ -19,6 +19,17 @@ acknowledged command, the workspace reloads the affected Forum data.
   - **Slug Rename**: Safely rename topic routing slugs with redirect preservation (`ForumTopicSlugRename`).
 - **Fluid Frontend Architecture (FFA)**: Domain validation and command builders isolated in `src/core/` with zero UI framework dependencies.
 
+## Editor frame lifecycle
+
+Topic and reply editors invalidate the prior frame synchronously whenever the
+owner replaces a document (locale reload, save reconciliation, reply clear).
+A keyed frame remount removes its old document and undo history; queued callbacks
+from the old epoch cannot change the replacement. Topic updates retain newer
+richtext input already delivered during the save. Reply success clears only the
+submitted document. Unmount fences obsolete async completions. These are UI
+lifecycle checks, not transport authorization or a guarantee of delivery of
+frame messages that were still in flight at submit time.
+
 ## Known Limitations / Pending Implementation
 
 Topic editing separates the active content locale from a candidate locale. Switching reloads the requested translation only after a clean-draft check; fallback text and tag labels are never writable as the requested translation. Unchanged tag attachments are omitted from ordinary updates. A late rich-text frame update blocks a locale switch. Topic saves now carry the loaded exact localized source revision, without numeric conversion; conflicts preserve the draft. The topic editor lists saved reference metadata and allows selecting individual references for removal on save or undoing the selection before save. A selection blocks locale switching; untouched references stay owner-preserved. Saved reference previews load the exact historical title and plain text through the authenticated owner GraphQL query on each open, discard state on close, session/source changes, pending removal, writes or window blur, and reject mismatched responses. New quote composition, reply-editor revision fencing/removal, live revocation of already-open previews, localization of the new controls, category locale-switch parity, reply locale draft protection and mounted browser verification remain pending.

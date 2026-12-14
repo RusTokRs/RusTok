@@ -515,9 +515,9 @@ export function ProductEditorPage({
       );
     }
   }, [isNew, effectiveForm]);
-  const [images, setImages] = React.useState<ProductImage[]>(
-    initialProduct?.images || []
-  );
+  // Image mutations refresh the owner snapshot. Do not freeze that snapshot
+  // in local state: App Router refresh preserves the mounted component.
+  const images: ProductImage[] = initialProduct?.images ?? [];
 
   // Relations State
   const [relations, setRelations] = React.useState<ProductRelation[]>(
@@ -1919,6 +1919,7 @@ export function ProductEditorPage({
                 {/* Media Gallery */}
                 <ProductMediaCard
                   images={images}
+                  activeLocale={activeLocale}
                   onAddImage={
                     initialProduct?.id && onAddImage
                       ? (img) =>

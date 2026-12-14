@@ -97,16 +97,35 @@ for (const entry of readdirSync(repoPath(uiDir))) {
 }
 
 // 2. The mounted editor reports image, status, and variant failures.
-assertContains(
-  editor,
-  'Could not add the image: {err}',
-  `${editorPath}: a rejected image upload must reach the operator`
-);
-assertContains(
-  editor,
-  'Could not delete the image: {err}',
-  `${editorPath}: a rejected image deletion must reach the operator`
-);
+const mediaPanelPath = `${uiDir}/leptos.rs`;
+const mediaPanel = readRepo(mediaPanelPath);
+const mediaTransportPath = 'crates/modules/rustok-product/admin/src/transport/media_write.rs';
+const mediaTransport = readRepo(mediaTransportPath);
+assertContains(editor, '<ProductMediaPanel', `${editorPath}: the shared Media panel must stay mounted`);
+for (const marker of [
+  'media_write::prepare(&saved, request, scope.locale)',
+  'media_write::send(tok.clone(), ten.clone(), &pending).await',
+  'MediaWriteOutcome::Confirmed(settled)',
+  'MediaWriteOutcome::Rejected(settled, message)',
+  'MediaWriteOutcome::Unknown(message)',
+  'set_error.set(Some(message))',
+  'on_media_mutated.run(pending.scope.product_id)',
+  'write_journal::store(&pending, &settled)',
+  'auth_scope.try_get_untracked() != Some(stamp)',
+  'submit_media.run(None)'
+]) {
+  assertContains(mediaPanel, marker, `${mediaPanelPath}: Media writes must surface outcomes and keep explicit retry (${marker})`);
+}
+for (const marker of [
+  'write_journal::store(&ready, &pending)?',
+  'write_journal::verify(pending)?',
+  'let key = pending.intent.to_string()',
+  'Ok(false) =>',
+  'extensions.outcome.as_deref() == Some("rejected")',
+  'extensions.retryable == Some(false)'
+]) {
+  assertContains(mediaTransport, marker, `${mediaTransportPath}: immutable Media journal and owner evidence (${marker})`);
+}
 assertContains(
   editor,
   'status: Some(target_status.clone())',
@@ -117,6 +136,12 @@ assertContains(
   'attribute_values: if attribute_patches.is_empty()',
   `${editorPath}: typed values must be part of the same catalog save`
 );
+assertContains(editor, 'document_write::prepare(&saved, draft)', `${editorPath}: document Save must persist the immutable draft before owner IO`);
+assertContains(editor, 'send(pending, true)', `${editorPath}: explicit replay must use the saved document`);
+const documentTransport = readRepo('crates/modules/rustok-product/admin/src/transport/document_write.rs');
+for (const marker of ['write_journal::store(&ready, &pending)?', 'let key = pending.intent.to_string()', 'product_lifecycle_graphql::create_product(', 'product_lifecycle_graphql::update_product(']) {
+  assertContains(documentTransport, marker, `document recovery transport: missing ${marker}`);
+}
 const documentSave = editor.slice(
   editor.indexOf('let save_product ='),
   editor.indexOf('let save_variant =')
@@ -171,43 +196,32 @@ assert(
   `${editorPath}: every lifecycle failure path must set the editor error surface`
 );
 
-// 3. The mounted grid reports bulk and quick mutations.
-assertContains(
-  grid,
-  'The status was not changed for {failed} of {total} products: {err}',
-  `${gridPath}: bulk status failures must be reported with the affected count`
-);
-assertContains(
-  grid,
-  '{failed} of {total} products were not deleted: {err}',
-  `${gridPath}: bulk delete failures must be reported with the affected count`
-);
-assertContains(
-  grid,
-  'The product status was not changed: {err}',
-  `${gridPath}: a quick status change failure must reach the operator`
-);
-assertContains(
-  grid,
-  'The product was not deleted: {err}',
-  `${gridPath}: a quick delete failure must reach the operator`
-);
-assertCount(
-  grid,
-  'Failed to authenticate bootstrap',
-  2,
-  `${gridPath}: bulk operations must report a failed bootstrap instead of returning silently`
-);
-assertCount(
-  grid,
-  '<Show when=move || error_msg.get().is_some()>',
-  1,
-  `${gridPath}: the grid must keep exactly one error surface`
-);
-assert(
-  (grid.match(/set_error_msg\.set\(/g) ?? []).length >= 8,
-  `${gridPath}: bulk and quick failure paths must set the grid error surface`
-);
+// 3. The mounted grid journals bulk and quick mutations and reports each outcome.
+const catalogWrite = readRepo('crates/modules/rustok-product/admin/src/transport/catalog_write.rs');
+for (const marker of [
+  'catalog_write::prepare(&saved, operation, ids, scope.locale)',
+  'catalog_write::send_next(tok.clone(), ten.clone(), &pending).await',
+  'write_journal::store(&pending, &settled)',
+  'Confirmed: {confirmed}; rejected: {rejected}; pending: {pending}',
+  'on:click=retry_batch',
+  'catalog_write::editor_pending(&scope, id)'
+]) {
+  assertContains(grid, marker, `${gridPath}: catalog recovery missing ${marker}`);
+}
+for (const marker of [
+  'product_lifecycle_graphql::change_product_status(',
+  'product_lifecycle_graphql::delete_product(',
+  'let key = item.key.to_string()',
+  'Ok(false) => Ok(CatalogItemOutcome::Unknown',
+  'extensions.retryable == Some(false)'
+]) {
+  assertContains(catalogWrite, marker, `catalog owner gateway: missing ${marker}`);
+}
+assertAbsent(grid, 'catalog_transport::delete_product(', `${gridPath}: unjournaled delete`);
+assertAbsent(grid, 'catalog_transport::change_product_status(', `${gridPath}: unjournaled status`);
+assertCount(grid, '<Show when=move || error_msg.get().is_some()>', 1,
+  `${gridPath}: the grid must keep exactly one command error surface`);
+assertContains(editor, 'catalog_write::blocks_product(&scope)', `${editorPath}: pending catalog target must fence new editor writes`);
 
 // 4. The mounted surface composes every read and write through the canonical
 //    transport facade, and the typed attribute editor is mounted on the editor

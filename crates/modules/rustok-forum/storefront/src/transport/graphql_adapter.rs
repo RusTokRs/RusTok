@@ -11,7 +11,7 @@ use crate::model::{
     StorefrontForumQuoteTargetKind, bounded_forum_read_limit,
 };
 
-use super::StorefrontForumBulkReadResult;
+use super::{ForumAuth, StorefrontForumBulkReadResult};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ApiError {
@@ -238,11 +238,29 @@ fn configured_tenant_slug() -> Option<String> {
     })
 }
 
-async fn request_raw<V, T>(query: &str, variables: V) -> Result<T, GraphqlHttpError>
+async fn request_raw<V, T>(
+    scope: Option<ForumAuth>,
+    query: &str,
+    variables: V,
+) -> Result<T, GraphqlHttpError>
 where
     V: Serialize,
     T: for<'de> Deserialize<'de>,
 {
+    if let Some(scope) = scope {
+        let (token, tenant) = scope.credentials().map_err(|_| GraphqlHttpError::Unauthorized)?;
+        let response = rustok_graphql::execute_without_redirects_metadata(
+            &graphql_url(),
+            GraphqlRequest::new(query, Some(variables)),
+            token,
+            tenant.or_else(configured_tenant_slug),
+            None,
+        ).await;
+        if !scope.current() {
+            return Err(GraphqlHttpError::Unauthorized);
+        }
+        return response.map_err(|error| error.error);
+    }
     execute_graphql(
         &graphql_url(),
         GraphqlRequest::new(query, Some(variables)),
@@ -253,12 +271,16 @@ where
     .await
 }
 
-pub(super) async fn request<V, T>(query: &str, variables: V) -> Result<T, ApiError>
+pub(super) async fn request<V, T>(
+    scope: Option<ForumAuth>,
+    query: &str,
+    variables: V,
+) -> Result<T, ApiError>
 where
     V: Serialize,
     T: for<'de> Deserialize<'de>,
 {
-    request_raw(query, variables)
+    request_raw(scope, query, variables)
         .await
         .map_err(|error| ApiError::Graphql(error.to_string()))
 }
@@ -347,12 +369,14 @@ fn personalization_unavailable(error: &GraphqlHttpError) -> bool {
 }
 
 pub async fn fetch_storefront_forum_graphql(
+    scope: Option<ForumAuth>,
     selected_category_id: Option<String>,
     selected_topic_id: Option<String>,
     locale: Option<String>,
     selection: crate::model::ForumTopicSelection,
 ) -> Result<StorefrontForumData, ApiError> {
     let category_tree_response: StorefrontForumCategoryTreeResponse = request(
+        scope,
         STOREFRONT_FORUM_CATEGORY_TREE_QUERY,
         CategoryTreeVariables {
             tenant_id: None,
@@ -365,6 +389,7 @@ pub async fn fetch_storefront_forum_graphql(
 
     let mut selected_topic = if let Some(topic_id) = selected_topic_id.clone() {
         let response: StorefrontForumTopicResponse = request(
+            scope,
             STOREFRONT_FORUM_TOPIC_QUERY,
             TopicVariables {
                 tenant_id: None,
@@ -387,6 +412,7 @@ pub async fn fetch_storefront_forum_graphql(
         .or_else(|| categories.items.first().map(|item| item.id.clone()));
 
     let personalized = request_raw::<_, StorefrontForumUnreadTopicsResponse>(
+        scope,
         STOREFRONT_FORUM_UNREAD_TOPICS_QUERY,
         UnreadTopicsVariables {
             selection: selection.clone(),
@@ -402,6 +428,7 @@ pub async fn fetch_storefront_forum_graphql(
         Ok(response) => (response.forum_storefront_unread_topics, true),
         Err(error) if !selection.unread_only && personalization_unavailable(&error) => {
             let response: StorefrontForumAudienceTopicsResponse = request(
+                scope,
                 STOREFRONT_FORUM_AUDIENCE_TOPICS_QUERY,
                 TopicsVariables {
                     search: selection.search.clone(),
@@ -427,6 +454,7 @@ pub async fn fetch_storefront_forum_graphql(
         && let Some(topic_id) = resolved_topic_id.clone()
     {
         let response: StorefrontForumTopicResponse = request(
+            scope,
             STOREFRONT_FORUM_TOPIC_QUERY,
             TopicVariables {
                 tenant_id: None,
@@ -442,6 +470,7 @@ pub async fn fetch_storefront_forum_graphql(
         && let Some(topic_id) = resolved_topic_id.clone()
     {
         let response: StorefrontForumRepliesResponse = request(
+            scope,
             STOREFRONT_FORUM_REPLIES_QUERY,
             RepliesVariables {
                 tenant_id: None,
@@ -458,7 +487,7 @@ pub async fn fetch_storefront_forum_graphql(
     };
 
     let member_cards =
-        load_storefront_member_cards(&topics, selected_topic.as_ref(), &replies, locale).await?;
+        load_storefront_member_cards(scope, &topics, selected_topic.as_ref(), &replies, locale).await?;
 
     Ok(StorefrontForumData {
         topic_selection: selection,
@@ -479,6 +508,7 @@ pub async fn fetch_storefront_forum_graphql(
 /// storefront query or the public audience query. The page size stays omitted so the owner applies
 /// the tenant setting that produced the first page.
 pub async fn fetch_storefront_forum_topic_page_graphql(
+    scope: Option<ForumAuth>,
     selected_category_id: Option<String>,
     after: String,
     locale: Option<String>,
@@ -492,6 +522,7 @@ pub async fn fetch_storefront_forum_topic_page_graphql(
     }
     if read_state_available {
         let response: StorefrontForumUnreadTopicsResponse = request(
+            scope,
             STOREFRONT_FORUM_UNREAD_TOPICS_QUERY,
             UnreadTopicsVariables {
                 selection: selection.clone(),
@@ -506,6 +537,7 @@ pub async fn fetch_storefront_forum_topic_page_graphql(
         return Ok(response.forum_storefront_unread_topics);
     }
     let response: StorefrontForumAudienceTopicsResponse = request(
+        scope,
         STOREFRONT_FORUM_AUDIENCE_TOPICS_QUERY,
         TopicsVariables {
             search: selection.search.clone(),
@@ -524,11 +556,13 @@ pub async fn fetch_storefront_forum_topic_page_graphql(
 
 /// One more page of thread replies, on the same owner query as the first page.
 pub async fn fetch_storefront_forum_reply_page_graphql(
+    scope: Option<ForumAuth>,
     topic_id: String,
     after: String,
     locale: Option<String>,
 ) -> Result<ForumReplyPage, ApiError> {
     let response: StorefrontForumRepliesResponse = request(
+        scope,
         STOREFRONT_FORUM_REPLIES_QUERY,
         RepliesVariables {
             tenant_id: None,
@@ -543,6 +577,7 @@ pub async fn fetch_storefront_forum_reply_page_graphql(
 }
 
 async fn load_storefront_member_cards(
+    scope: Option<ForumAuth>,
     topics: &ForumTopicPage,
     selected_topic: Option<&ForumTopicDetail>,
     replies: &ForumReplyPage,
@@ -554,6 +589,7 @@ async fn load_storefront_member_cards(
     }
 
     match request_raw::<_, StorefrontForumMemberCardsResponse>(
+        scope,
         STOREFRONT_FORUM_MEMBER_CARDS_QUERY,
         MemberCardsVariables { user_ids, locale },
     )
@@ -593,10 +629,12 @@ fn storefront_author_ids(
 }
 
 pub async fn mark_storefront_topic_read_graphql(
+    scope: Option<ForumAuth>,
     topic_id: String,
     locale: Option<String>,
 ) -> Result<(), ApiError> {
     let response: MarkStorefrontForumTopicReadResponse = request(
+        scope,
         MARK_STOREFRONT_FORUM_TOPIC_READ_MUTATION,
         MarkTopicReadVariables {
             tenant_id: None,
@@ -620,6 +658,7 @@ pub async fn mark_storefront_category_read_graphql(
     locale: Option<String>,
 ) -> Result<StorefrontForumBulkReadResult, ApiError> {
     let response: MarkStorefrontForumCategoryReadResponse = request(
+        None,
         MARK_STOREFRONT_FORUM_CATEGORY_READ_MUTATION,
         MarkCategoryReadVariables {
             tenant_id: None,
@@ -641,6 +680,7 @@ pub async fn mark_all_storefront_topics_read_graphql(
     locale: Option<String>,
 ) -> Result<StorefrontForumBulkReadResult, ApiError> {
     let response: MarkAllStorefrontForumTopicsReadResponse = request(
+        None,
         MARK_ALL_STOREFRONT_FORUM_TOPICS_READ_MUTATION,
         MarkAllReadVariables {
             tenant_id: None,
@@ -753,6 +793,7 @@ pub async fn resolve_storefront_category_route_graphql(
     slug: String,
 ) -> Result<Option<StorefrontForumCategoryRouteResolution>, ApiError> {
     let response: StorefrontForumCategoryRouteResponse = request(
+        None,
         STOREFRONT_FORUM_CATEGORY_ROUTE_QUERY,
         StorefrontForumCategoryRouteVariables {
             tenant_id: None,
@@ -790,6 +831,7 @@ pub async fn resolve_storefront_topic_route_graphql(
     slug: String,
 ) -> Result<Option<StorefrontForumTopicRouteResolution>, ApiError> {
     let response: StorefrontForumTopicRouteResponse = request(
+        None,
         STOREFRONT_FORUM_TOPIC_ROUTE_QUERY,
         StorefrontForumTopicRouteVariables {
             tenant_id: None,
@@ -831,12 +873,14 @@ struct OwnerQuoteContentResponse {
 }
 
 pub async fn fetch_storefront_quote_content_graphql(
+    scope: Option<ForumAuth>,
     target_kind: StorefrontForumQuoteTargetKind,
     target_id: String,
     revision_id: i64,
     locale: String,
 ) -> Result<Option<StorefrontForumQuoteContent>, ApiError> {
     let response: QuoteContentResponse = request(
+        scope,
         STOREFRONT_FORUM_QUOTE_CONTENT_QUERY,
         QuoteContentVariables {
             tenant_id: None,
@@ -857,6 +901,7 @@ pub async fn fetch_storefront_quote_content_owner_graphql(
     locale: String,
 ) -> Result<Option<StorefrontForumQuoteContent>, ApiError> {
     let response: OwnerQuoteContentResponse = request(
+        None,
         STOREFRONT_FORUM_QUOTE_CONTENT_OWNER_QUERY,
         QuoteContentVariables {
             tenant_id: None,
@@ -900,6 +945,7 @@ pub async fn fetch_storefront_topic_current_revision_graphql(
     locale: Option<String>,
 ) -> Result<Option<String>, ApiError> {
     let response: StorefrontForumTopicCurrentRevisionResponse = request(
+        None,
         STOREFRONT_FORUM_TOPIC_CURRENT_REVISION_QUERY,
         StorefrontForumRevisionVariables {
             tenant_id: None,
@@ -916,6 +962,7 @@ pub async fn fetch_storefront_reply_current_revision_graphql(
     locale: Option<String>,
 ) -> Result<Option<String>, ApiError> {
     let response: StorefrontForumReplyCurrentRevisionResponse = request(
+        None,
         STOREFRONT_FORUM_REPLY_CURRENT_REVISION_QUERY,
         StorefrontForumRevisionVariables {
             tenant_id: None,
@@ -962,11 +1009,13 @@ struct ReportReplyResponse {
 }
 
 pub async fn report_storefront_topic_graphql(
+    scope: Option<ForumAuth>,
     topic_id: String,
     reason_code: String,
     locale: Option<String>,
 ) -> Result<String, ApiError> {
     let response: ReportTopicResponse = request(
+        scope,
         REPORT_STOREFRONT_FORUM_TOPIC_MUTATION,
         ReportTopicVariables {
             tenant_id: None,
@@ -980,11 +1029,13 @@ pub async fn report_storefront_topic_graphql(
 }
 
 pub async fn report_storefront_reply_graphql(
+    scope: Option<ForumAuth>,
     reply_id: String,
     reason_code: String,
     locale: Option<String>,
 ) -> Result<String, ApiError> {
     let response: ReportReplyResponse = request(
+        scope,
         REPORT_STOREFRONT_FORUM_REPLY_MUTATION,
         ReportReplyVariables {
             tenant_id: None,
@@ -1173,6 +1224,7 @@ mod unread_admission_tests {
     #[tokio::test]
     async fn a_public_cursor_cannot_silently_drop_unread_selection() {
         let result = fetch_storefront_forum_topic_page_graphql(
+            None,
             None,
             "public-cursor".into(),
             None,

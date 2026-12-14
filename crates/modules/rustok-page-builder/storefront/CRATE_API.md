@@ -73,7 +73,7 @@ Canonical public contract and domain architecture specification for `rustok-page
 
 ### Events / Outbox Side Effects
 - Storefront rendering is read-only and does not emit transactional outbox events.
-- Cart controls dispatch cancelable `rustok:cart:{open,close,toggle}` requests. The Cart consumer acknowledges a handled request with `preventDefault()`; without it, the bridge reports unavailable. `rustok:cart:updated` updates counters and `{status: "unknown"}` invalidates them; `rustok:cart:request-count` asks a mounted owner to republish after a late bridge installation. The purchase handoff is navigation, not a Cart add event.
+- Cart controls dispatch cancelable `rustok:cart:{open,close,toggle}` requests. The Cart consumer acknowledges a handled request with `preventDefault()`; without it, the bridge reports unavailable. `rustok:cart:updated` updates counters and `{status: "unknown"}` invalidates them; `rustok:cart:request-count` asks a mounted owner to republish after a late bridge installation or focus/pageshow. The Leptos bridge forgets its cached count on Auth/tenant events, relevant storage changes and pagehide; only a new owner observation restores a count. The purchase handoff is navigation, not a Cart add event.
 
 ### Errors / Failure Codes
 - `fly::FlyError`: Document parsing, validation, or sanitization failures.

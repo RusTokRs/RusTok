@@ -1,5 +1,6 @@
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustok_auth_ui::{model::ClientAuthScope, ui::leptos::AuthContext};
 #[cfg(target_arch = "wasm32")]
 use leptos::web_sys;
 use uuid::Uuid;
@@ -14,9 +15,8 @@ use crate::core::{
 };
 use crate::transport::{
     NativeNotificationStorefrontError, NotificationStorefrontTransportContext,
-    apply_notification_group_state, authorize_notification_open,
-    current_notification_storefront_transport_context, load_notification_group_items,
-    load_notification_group_summaries, load_notification_group_summaries_selected,
+    apply_notification_group_state_selected, authorize_notification_open_selected,
+    load_notification_group_items_selected, load_notification_group_summaries_selected,
     load_notification_unread_count_selected,
 };
 
@@ -26,18 +26,50 @@ const GROUP_ACTION_PAGE_SIZE: u16 = 64;
 
 #[component]
 pub fn NotificationsView() -> impl IntoView {
+    let auth = use_context::<AuthContext>();
+    move || {
+        let auth = auth.as_ref()?;
+        let scope = auth.client_scope();
+        if !scope.is_ready() || !auth.is_authenticated() {
+            return None;
+        }
+        Some(view! { <ScopedNotificationsView auth=auth.clone() scope=scope /> })
+    }
+}
+
+pub(super) fn notification_scope_is_current(
+    auth: StoredValue<AuthContext>,
+    scope: ClientAuthScope,
+) -> bool {
+    scope.is_ready()
+        && auth.try_get_value().is_some_and(|auth| {
+            auth.client_scope_untracked() == scope && auth.is_authenticated()
+        })
+}
+
+#[component]
+fn ScopedNotificationsView(auth: AuthContext, scope: ClientAuthScope) -> impl IntoView {
+    let transport_context =
+        NotificationStorefrontTransportContext::new(auth.get_token(), auth.get_tenant());
+    let auth = StoredValue::new(auth);
     let (refresh_nonce, set_refresh_nonce) = signal(0_u64);
     let (refresh_feedback, set_refresh_feedback) = signal(Option::<String>::None);
-    let transport_context = Memo::new(move |_| current_notification_storefront_transport_context());
-    Effect::new(move |_| {
-        transport_context.track();
-        set_refresh_feedback.set(None);
-    });
+    let context = StoredValue::new(transport_context);
     let bootstrap = Resource::new_blocking(
-        move || (refresh_nonce.get(), transport_context.get()),
-        move |(_, context)| async move { load_inbox_snapshot(context).await },
+        move || refresh_nonce.get(),
+        move |_| async move {
+            if !notification_scope_is_current(auth, scope) {
+                return Err(NativeNotificationStorefrontError(
+                    "Notification session unavailable".into(),
+                ));
+            }
+            load_inbox_snapshot(context.get_value(), auth, scope).await
+        },
     );
     let on_refresh = Callback::new(move |feedback: String| {
+        if !notification_scope_is_current(auth, scope) {
+            return;
+        }
         set_refresh_feedback.set(Some(feedback));
         set_refresh_nonce.update(|value| *value = (*value).saturating_add(1));
     });
@@ -54,10 +86,17 @@ pub fn NotificationsView() -> impl IntoView {
                     let on_refresh = on_refresh;
                     let initial_feedback = refresh_feedback.get();
                     Suspend::new(async move {
-                        match bootstrap.await {
+                        let result = bootstrap.await;
+                        if !notification_scope_is_current(auth, scope) {
+                            return ().into_any();
+                        }
+                        match result {
                             Ok(snapshot) => view! {
                                 <NotificationInboxWorkspace
                                     initial=snapshot
+                                    auth=auth
+                                    scope=scope
+                                    context=context
                                     initial_feedback=initial_feedback
                                     on_refresh=on_refresh
                                 />
@@ -96,6 +135,9 @@ pub fn NotificationUnreadBadge(unread_count: u64) -> impl IntoView {
 #[component]
 fn NotificationInboxWorkspace(
     initial: NotificationStorefrontInboxSnapshot,
+    auth: StoredValue<AuthContext>,
+    scope: ClientAuthScope,
+    context: StoredValue<NotificationStorefrontTransportContext>,
     initial_feedback: Option<String>,
     on_refresh: Callback<String>,
 ) -> impl IntoView {
@@ -113,8 +155,14 @@ fn NotificationInboxWorkspace(
     let (interaction_error, set_interaction_error) = signal(Option::<String>::None);
     let (interaction_feedback, set_interaction_feedback) = signal(initial_feedback);
 
+    // A retired workspace must not publish even if its provider is still alive.
+    let is_current = move || {
+        summary_busy.try_get_untracked().is_some()
+            && notification_scope_is_current(auth, scope)
+    };
+
     let load_more_groups = Callback::new(move |_: ()| {
-        if summary_busy.get() {
+        if !is_current() || summary_busy.get() {
             return;
         }
         let current = snapshot.get();
@@ -128,12 +176,21 @@ fn NotificationInboxWorkspace(
         set_summary_busy.set(true);
         set_summary_error.set(None);
         spawn_local(async move {
-            match load_notification_group_summaries(NotificationStorefrontGroupSummaryRequest {
-                cursor: Some(cursor),
-                limit: SUMMARY_PAGE_SIZE,
-            })
-            .await
-            {
+            if !is_current() {
+                return;
+            }
+            let result = load_notification_group_summaries_selected(
+                context.get_value(),
+                NotificationStorefrontGroupSummaryRequest {
+                    cursor: Some(cursor),
+                    limit: SUMMARY_PAGE_SIZE,
+                },
+            )
+            .await;
+            if !is_current() {
+                return;
+            }
+            match result {
                 Ok(page) => {
                     set_snapshot.update(|state| {
                         state.append_page(page);
@@ -146,6 +203,9 @@ fn NotificationInboxWorkspace(
     });
 
     let toggle_group = Callback::new(move |group_key: String| {
+        if !is_current() {
+            return;
+        }
         let request_nonce = items_request_nonce.get().saturating_add(1);
         set_items_request_nonce.set(request_nonce);
         if expanded_group.get().as_deref() == Some(group_key.as_str()) {
@@ -162,14 +222,17 @@ fn NotificationInboxWorkspace(
         set_items_busy.set(true);
         let requested_group = group_key.clone();
         spawn_local(async move {
-            let result = load_notification_group_items(NotificationStorefrontGroupItemsRequest {
+            if !is_current() {
+                return;
+            }
+            let result = load_notification_group_items_selected(context.get_value(), NotificationStorefrontGroupItemsRequest {
                 group_key: requested_group.clone(),
                 state: None,
                 cursor: None,
                 limit: ITEM_PAGE_SIZE,
             })
             .await;
-            if items_request_nonce.get() == request_nonce
+            if is_current() && items_request_nonce.get() == request_nonce
                 && expanded_group.get().as_deref() == Some(requested_group.as_str())
             {
                 match result {
@@ -184,7 +247,7 @@ fn NotificationInboxWorkspace(
     });
 
     let load_more_items = Callback::new(move |_: ()| {
-        if items_busy.get() {
+        if !is_current() || items_busy.get() {
             return;
         }
         let Some(current) = group_items.get() else {
@@ -203,14 +266,17 @@ fn NotificationInboxWorkspace(
         set_items_busy.set(true);
         set_items_error.set(None);
         spawn_local(async move {
-            let result = load_notification_group_items(NotificationStorefrontGroupItemsRequest {
+            if !is_current() {
+                return;
+            }
+            let result = load_notification_group_items_selected(context.get_value(), NotificationStorefrontGroupItemsRequest {
                 group_key: group_key.clone(),
                 state: None,
                 cursor: Some(cursor),
                 limit: ITEM_PAGE_SIZE,
             })
             .await;
-            if items_request_nonce.get() == request_nonce
+            if is_current() && items_request_nonce.get() == request_nonce
                 && expanded_group.get().as_deref() == Some(group_key.as_str())
             {
                 match result {
@@ -230,7 +296,7 @@ fn NotificationInboxWorkspace(
 
     let apply_group_action = Callback::new(
         move |(group_key, action): (String, NotificationStorefrontGroupStateAction)| {
-            if action_busy_group.get().is_some() {
+            if !is_current() || action_busy_group.get().is_some() {
                 return;
             }
             set_action_busy_group.set(Some(group_key.clone()));
@@ -238,15 +304,21 @@ fn NotificationInboxWorkspace(
             set_interaction_feedback.set(None);
             let idempotency_key = format!("notifications-storefront-ui-{}", Uuid::new_v4());
             spawn_local(async move {
-                match apply_notification_group_state(NotificationStorefrontGroupStateCommand {
+                if !is_current() {
+                    return;
+                }
+                let result = apply_notification_group_state_selected(context.get_value(), NotificationStorefrontGroupStateCommand {
                     group_key: group_key.clone(),
                     action,
                     cursor: None,
                     limit: GROUP_ACTION_PAGE_SIZE,
                     idempotency_key,
                 })
-                .await
-                {
+                .await;
+                if !is_current() {
+                    return;
+                }
+                match result {
                     Ok(page) => {
                         let continuation = if page.has_more {
                             " More matching items remain; repeat the action after refresh."
@@ -272,15 +344,24 @@ fn NotificationInboxWorkspace(
     );
 
     let open_notification = Callback::new(move |notification_id: String| {
-        if open_busy_item.get().is_some() {
+        if !is_current() || open_busy_item.get().is_some() {
             return;
         }
         set_open_busy_item.set(Some(notification_id.clone()));
         set_interaction_error.set(None);
         spawn_local(async move {
-            match authorize_notification_open(NotificationStorefrontOpenRequest { notification_id })
-                .await
-            {
+            if !is_current() {
+                return;
+            }
+            let result = authorize_notification_open_selected(
+                context.get_value(),
+                NotificationStorefrontOpenRequest { notification_id },
+            )
+            .await;
+            if !is_current() {
+                return;
+            }
+            match result {
                 Ok(NotificationStorefrontOpenDecision::Allowed { route }) => {
                     if let Err(error) = navigate_to_route(route.as_str()) {
                         set_interaction_error.set(Some(error.to_string()));
@@ -622,10 +703,17 @@ fn NotificationInboxLoadError(message: String) -> impl IntoView {
 
 async fn load_inbox_snapshot(
     context: NotificationStorefrontTransportContext,
+    auth: StoredValue<AuthContext>,
+    scope: ClientAuthScope,
 ) -> Result<NotificationStorefrontInboxSnapshot, NativeNotificationStorefrontError> {
     let unread = load_notification_unread_count_selected(context.clone())
         .await
         .map_err(|error| NativeNotificationStorefrontError(error.to_string()))?;
+    if !notification_scope_is_current(auth, scope) {
+        return Err(NativeNotificationStorefrontError(
+            "Notification session unavailable".into(),
+        ));
+    }
     let summaries = load_notification_group_summaries_selected(
         context,
         NotificationStorefrontGroupSummaryRequest {

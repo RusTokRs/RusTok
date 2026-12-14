@@ -94,6 +94,9 @@ pub(crate) enum RecoveryQueryKey {
     #[allow(dead_code)]
     VariantCreate,
     VariantMutation,
+    Media,
+    Document,
+    Catalog,
     AttributeDefinition,
 }
 
@@ -103,6 +106,9 @@ impl RecoveryQueryKey {
             Self::Axes => "axis_recovery",
             Self::VariantCreate => "variant_recovery",
             Self::VariantMutation => "variant_mutation_recovery",
+            Self::Media => "media_recovery",
+            Self::Document => "document_recovery",
+            Self::Catalog => "catalog_recovery",
             Self::AttributeDefinition => "attribute_recovery",
         }
     }

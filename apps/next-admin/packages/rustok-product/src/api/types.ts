@@ -212,6 +212,7 @@ export interface ProductImage {
   url: string;
   altText: string | null;
   position: number;
+  translations?: { locale: string; altText: string | null }[];
 }
 
 export interface ProductVariantPrice {

@@ -76,8 +76,22 @@ retries. Network payload claims are not a replacement for `TrustedMediaAuthority
   no mutable Media preflight; metadata changes do not create/remove hold identities.
 - Only a committed Product removal queue row authorizes automatic release. A worker
   additionally refuses live image IDs and mismatched stored tenant provenance.
+  If a successful release receipt is contradicted by exactly one current matching
+  hold, the worker persists a recovery generation in the queue's context JSON and
+  retries the committed removal with a new deterministic child key. The original
+  caller context is preserved; legacy queue rows start at generation zero.
+  Ambiguous release or lookup failures reuse the same generation. A mismatched
+  hold never authorizes key rotation. Both acknowledgement and retry use the
+  observed queue attempt and due time as a CAS fence; stale replicas cannot
+  discard newer recovery work. This does not resolve holds recreated after
+  the queue has already been acknowledged.
 - Diagnostic orphan observations never authorize release. In-flight retain, unknown
   commit, and a racing backfill can all legitimately produce conservative orphans.
+  Backfill rechecks each candidate's exact tenant-owned relation immediately before
+  retain, reports a disappeared candidate as failed, and logs coverage-write failures.
+  This reduces stale-page retains but does not create a distributed deletion fence.
+- Product detail, SEO (single and batch), storefront card selection, and image
+  mutations use the same ascending (position, image UUID) order, including legacy ties.
 
 ## Operator HTTP contract
 

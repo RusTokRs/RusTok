@@ -2,7 +2,7 @@ use leptos::ev::SubmitEvent;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos_ui_routing::{use_route_query_value, use_route_query_writer};
-use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
+use rustok_auth_ui::{model::ClientAuthScope, ui::leptos::AuthContext};
 use rustok_grid::{ColumnFilters, GridPagination, RowSelection};
 use rustok_grid_leptos::prelude::*;
 use rustok_ui_core::{AdminQueryKey, UiRouteContext};
@@ -38,12 +38,57 @@ where
 
 #[component]
 pub fn OrderAdmin() -> impl IntoView {
+    let auth = use_context::<AuthContext>();
+    move || {
+        let auth = auth.as_ref()?;
+        let scope = auth.client_scope();
+        if !scope.is_ready() || !auth.is_authenticated() {
+            return None;
+        }
+        Some(view! { <ScopedOrderAdmin auth=auth.clone() scope=scope /> })
+    }
+}
+
+fn scope_is_current(auth: StoredValue<AuthContext>, scope: ClientAuthScope) -> bool {
+    scope.is_ready()
+        && auth.try_get_value().is_some_and(|auth| {
+            auth.client_scope_untracked() == scope
+                && untrack(|| auth.is_authenticated())
+        })
+}
+
+async fn scoped_bootstrap(
+    auth: StoredValue<AuthContext>,
+    scope: ClientAuthScope,
+    token: Option<String>,
+    tenant: Option<String>,
+) -> Result<OrderAdminBootstrap, transport::ApiError> {
+    if !scope_is_current(auth, scope) {
+        return Err(transport::ApiError::Unauthorized);
+    }
+    let actor = auth.get_value().user().try_get_untracked().flatten()
+        .ok_or(transport::ApiError::Unauthorized)?;
+    let result = transport::fetch_bootstrap(token, tenant.clone()).await?;
+    if !scope_is_current(auth, scope)
+        || result.me.id != actor.id
+        || tenant.as_deref() != Some(result.current_tenant.slug.as_str())
+    {
+        return Err(transport::ApiError::Unauthorized);
+    }
+    Ok(result)
+}
+
+#[component]
+fn ScopedOrderAdmin(auth: AuthContext, scope: ClientAuthScope) -> impl IntoView {
+    let credentials = StoredValue::new((auth.get_token(), auth.get_tenant()));
+    let auth = StoredValue::new(auth);
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let ui_locale = route_context.locale.clone();
-    let selected_order_query = use_route_query_value(AdminQueryKey::OrderId.as_str());
+    let route_query = use_route_query_value(AdminQueryKey::OrderId.as_str());
+    let selected_order_query = Memo::new(move |_| {
+        route_query.get().map(|id| id.trim().to_owned()).filter(|id| !id.is_empty())
+    });
     let query_writer = use_route_query_writer();
-    let token = use_token();
-    let tenant = use_tenant();
 
     let (refresh_nonce, set_refresh_nonce) = signal(0_u64);
     let (selected_id, set_selected_id) = signal(Option::<String>::None);
@@ -57,6 +102,16 @@ pub fn OrderAdmin() -> impl IntoView {
     let (cancel_reason, set_cancel_reason) = signal(String::new());
     let (busy, set_busy) = signal(false);
     let (error, set_error) = signal(Option::<String>::None);
+    let route_generation = RwSignal::new(0_u64);
+    let last_query = RwSignal::new(None::<String>);
+    let last_attempt = RwSignal::new(None::<String>);
+    let is_current = move || {
+        busy.try_get_untracked().is_some() && scope_is_current(auth, scope)
+    };
+    let selection_is_current = move |generation: u64, id: &str| {
+        route_generation.try_get_untracked() == Some(generation)
+            && selected_order_query.try_get_untracked().flatten().as_deref() == Some(id)
+    };
 
     let columns = order_grid_columns(ui_locale.as_deref());
     let filters = RwSignal::new(ColumnFilters::new());
@@ -64,19 +119,31 @@ pub fn OrderAdmin() -> impl IntoView {
     let pagination = RwSignal::new(GridPagination::new(1, 10, 0));
 
     let bootstrap = loaded_resource(
-        move || (token.get(), tenant.get()),
-        move |(token_value, tenant_value)| async move {
-            transport::fetch_bootstrap(token_value, tenant_value).await
+        move || (),
+        move |_| async move {
+            if !is_current() {
+                return Err(transport::ApiError::Unauthorized);
+            }
+            let (token_value, tenant_value) = credentials.get_value();
+            scoped_bootstrap(auth, scope, token_value, tenant_value).await
         },
     );
 
     let orders = loaded_resource(
-        move || (token.get(), tenant.get(), refresh_nonce.get()),
-        move |(token_value, tenant_value, _)| async move {
-            let bootstrap =
-                transport::fetch_bootstrap(token_value.clone(), tenant_value.clone()).await?;
+        move || refresh_nonce.get(),
+        move |_| async move {
+            if !is_current() {
+                return Err(transport::ApiError::Unauthorized);
+            }
+            let (token_value, tenant_value) = credentials.get_value();
+            let bootstrap = scoped_bootstrap(
+                auth, scope, token_value.clone(), tenant_value.clone(),
+            ).await?;
+            if !is_current() {
+                return Err(transport::ApiError::Unauthorized);
+            }
             let request = order_list_request(String::new());
-            transport::fetch_orders(
+            let result = transport::fetch_orders(
                 token_value,
                 tenant_value,
                 bootstrap.current_tenant.id,
@@ -84,7 +151,11 @@ pub fn OrderAdmin() -> impl IntoView {
                 request.page,
                 request.per_page,
             )
-            .await
+            .await;
+            if !is_current() {
+                return Err(transport::ApiError::Unauthorized);
+            }
+            result
         },
     );
 
@@ -187,27 +258,46 @@ pub fn OrderAdmin() -> impl IntoView {
     let open_order_not_found_label = order_not_found_label.clone();
     let open_order_bootstrap = bootstrap;
     let open_order = Callback::new(move |order_id: String| {
+        if !is_current() || busy.get_untracked() {
+            return;
+        }
+        let generation = route_generation.get_untracked();
+        if !selection_is_current(generation, &order_id) {
+            return;
+        }
         let Some(OrderAdminBootstrap { current_tenant, .. }) =
             open_order_bootstrap.get_untracked().and_then(Result::ok)
         else {
             set_error.set(Some(open_bootstrap_loading_label.clone()));
             return;
         };
-        let token_value = token.get_untracked();
-        let tenant_value = tenant.get_untracked();
+        let (token_value, tenant_value) = credentials.get_value();
         let not_found_label = open_order_not_found_label.clone();
         let load_error_label = open_load_order_error_label.clone();
         set_busy.set(true);
         set_error.set(None);
         spawn_local(async move {
-            match transport::fetch_order_detail(
+            if !is_current() {
+                return;
+            }
+            if !selection_is_current(generation, &order_id) {
+                set_busy.set(false);
+                return;
+            }
+            let result = transport::fetch_order_detail(
                 token_value,
                 tenant_value,
                 current_tenant.id,
-                order_id,
-            )
-            .await
-            {
+                order_id.clone(),
+            ).await;
+            if !is_current() {
+                return;
+            }
+            if !selection_is_current(generation, &order_id) {
+                set_busy.set(false);
+                return;
+            }
+            match result {
                 Ok(Some(detail)) => apply_order_detail(
                     &detail,
                     set_selected_id,
@@ -259,6 +349,9 @@ pub fn OrderAdmin() -> impl IntoView {
     let mark_paid_bootstrap = bootstrap;
     let mark_paid_order = Callback::new(move |ev: SubmitEvent| {
         ev.prevent_default();
+        if !is_current() || busy.get_untracked() {
+            return;
+        }
         let Some(OrderAdminBootstrap { current_tenant, me }) =
             mark_paid_bootstrap.get_untracked().and_then(Result::ok)
         else {
@@ -269,6 +362,15 @@ pub fn OrderAdmin() -> impl IntoView {
             set_error.set(Some(mark_paid_action_requires_selection_label.clone()));
             return;
         };
+        let generation = route_generation.get_untracked();
+        if !selection_is_current(generation, &order_id)
+            || !selected.get_untracked().is_some_and(|detail| {
+                detail.order.id == order_id
+                    && order_action_eligibility(&detail.order.status).can_mark_paid
+            })
+        {
+            return;
+        }
         let mark_paid_command = match prepare_mark_paid_command(
             payment_id.get_untracked(),
             payment_method.get_untracked(),
@@ -280,8 +382,7 @@ pub fn OrderAdmin() -> impl IntoView {
                 return;
             }
         };
-        let token_value = token.get_untracked();
-        let tenant_value = tenant.get_untracked();
+        let (token_value, tenant_value) = credentials.get_value();
         let tenant_id = current_tenant.id.clone();
         let user_id = me.id.clone();
         let submit_error_label = mark_paid_submit_error_label.clone();
@@ -290,6 +391,13 @@ pub fn OrderAdmin() -> impl IntoView {
         set_busy.set(true);
         set_error.set(None);
         spawn_local(async move {
+            if !is_current() {
+                return;
+            }
+            if !selection_is_current(generation, &order_id) {
+                set_busy.set(false);
+                return;
+            }
             let result = transport::mark_order_paid(
                 token_value.clone(),
                 tenant_value.clone(),
@@ -302,6 +410,8 @@ pub fn OrderAdmin() -> impl IntoView {
             .await;
             handle_action_result(
                 result.map(|_| ()),
+                is_current,
+                move |id| selection_is_current(generation, id),
                 token_value,
                 tenant_value,
                 tenant_id,
@@ -334,6 +444,9 @@ pub fn OrderAdmin() -> impl IntoView {
     let ship_order_bootstrap = bootstrap;
     let ship_order = Callback::new(move |ev: SubmitEvent| {
         ev.prevent_default();
+        if !is_current() || busy.get_untracked() {
+            return;
+        }
         let Some(OrderAdminBootstrap { current_tenant, me }) =
             ship_order_bootstrap.get_untracked().and_then(Result::ok)
         else {
@@ -344,6 +457,15 @@ pub fn OrderAdmin() -> impl IntoView {
             set_error.set(Some(ship_action_requires_selection_label.clone()));
             return;
         };
+        let generation = route_generation.get_untracked();
+        if !selection_is_current(generation, &order_id)
+            || !selected.get_untracked().is_some_and(|detail| {
+                detail.order.id == order_id
+                    && order_action_eligibility(&detail.order.status).can_ship
+            })
+        {
+            return;
+        }
         let ship_command = match prepare_ship_order_command(
             tracking_number.get_untracked(),
             carrier.get_untracked(),
@@ -355,8 +477,7 @@ pub fn OrderAdmin() -> impl IntoView {
                 return;
             }
         };
-        let token_value = token.get_untracked();
-        let tenant_value = tenant.get_untracked();
+        let (token_value, tenant_value) = credentials.get_value();
         let tenant_id = current_tenant.id.clone();
         let user_id = me.id.clone();
         let submit_error_label = ship_submit_error_label.clone();
@@ -365,6 +486,13 @@ pub fn OrderAdmin() -> impl IntoView {
         set_busy.set(true);
         set_error.set(None);
         spawn_local(async move {
+            if !is_current() {
+                return;
+            }
+            if !selection_is_current(generation, &order_id) {
+                set_busy.set(false);
+                return;
+            }
             let result = transport::ship_order(
                 token_value.clone(),
                 tenant_value.clone(),
@@ -377,6 +505,8 @@ pub fn OrderAdmin() -> impl IntoView {
             .await;
             handle_action_result(
                 result.map(|_| ()),
+                is_current,
+                move |id| selection_is_current(generation, id),
                 token_value,
                 tenant_value,
                 tenant_id,
@@ -408,6 +538,9 @@ pub fn OrderAdmin() -> impl IntoView {
     let deliver_order_bootstrap = bootstrap;
     let deliver_order = Callback::new(move |ev: SubmitEvent| {
         ev.prevent_default();
+        if !is_current() || busy.get_untracked() {
+            return;
+        }
         let Some(OrderAdminBootstrap { current_tenant, me }) =
             deliver_order_bootstrap.get_untracked().and_then(Result::ok)
         else {
@@ -418,8 +551,16 @@ pub fn OrderAdmin() -> impl IntoView {
             set_error.set(Some(deliver_action_requires_selection_label.clone()));
             return;
         };
-        let token_value = token.get_untracked();
-        let tenant_value = tenant.get_untracked();
+        let generation = route_generation.get_untracked();
+        if !selection_is_current(generation, &order_id)
+            || !selected.get_untracked().is_some_and(|detail| {
+                detail.order.id == order_id
+                    && order_action_eligibility(&detail.order.status).can_deliver
+            })
+        {
+            return;
+        }
+        let (token_value, tenant_value) = credentials.get_value();
         let tenant_id = current_tenant.id.clone();
         let user_id = me.id.clone();
         let deliver_command =
@@ -436,6 +577,13 @@ pub fn OrderAdmin() -> impl IntoView {
         set_busy.set(true);
         set_error.set(None);
         spawn_local(async move {
+            if !is_current() {
+                return;
+            }
+            if !selection_is_current(generation, &order_id) {
+                set_busy.set(false);
+                return;
+            }
             let result = transport::deliver_order(
                 token_value.clone(),
                 tenant_value.clone(),
@@ -447,6 +595,8 @@ pub fn OrderAdmin() -> impl IntoView {
             .await;
             handle_action_result(
                 result.map(|_| ()),
+                is_current,
+                move |id| selection_is_current(generation, id),
                 token_value,
                 tenant_value,
                 tenant_id,
@@ -478,6 +628,9 @@ pub fn OrderAdmin() -> impl IntoView {
     let cancel_order_bootstrap = bootstrap;
     let cancel_order = Callback::new(move |ev: SubmitEvent| {
         ev.prevent_default();
+        if !is_current() || busy.get_untracked() {
+            return;
+        }
         let Some(OrderAdminBootstrap { current_tenant, me }) =
             cancel_order_bootstrap.get_untracked().and_then(Result::ok)
         else {
@@ -488,8 +641,16 @@ pub fn OrderAdmin() -> impl IntoView {
             set_error.set(Some(cancel_action_requires_selection_label.clone()));
             return;
         };
-        let token_value = token.get_untracked();
-        let tenant_value = tenant.get_untracked();
+        let generation = route_generation.get_untracked();
+        if !selection_is_current(generation, &order_id)
+            || !selected.get_untracked().is_some_and(|detail| {
+                detail.order.id == order_id
+                    && order_action_eligibility(&detail.order.status).can_cancel
+            })
+        {
+            return;
+        }
+        let (token_value, tenant_value) = credentials.get_value();
         let tenant_id = current_tenant.id.clone();
         let user_id = me.id.clone();
         let cancel_command = match prepare_cancel_order_command(cancel_reason.get_untracked()) {
@@ -505,6 +666,13 @@ pub fn OrderAdmin() -> impl IntoView {
         set_busy.set(true);
         set_error.set(None);
         spawn_local(async move {
+            if !is_current() {
+                return;
+            }
+            if !selection_is_current(generation, &order_id) {
+                set_busy.set(false);
+                return;
+            }
             let result = transport::cancel_order(
                 token_value.clone(),
                 tenant_value.clone(),
@@ -516,6 +684,8 @@ pub fn OrderAdmin() -> impl IntoView {
             .await;
             handle_action_result(
                 result.map(|_| ()),
+                is_current,
+                move |id| selection_is_current(generation, id),
                 token_value,
                 tenant_value,
                 tenant_id,
@@ -545,14 +715,15 @@ pub fn OrderAdmin() -> impl IntoView {
     let ui_locale_for_actions = ui_locale.clone();
     let initial_open_order = open_order;
     let effect_bootstrap = bootstrap;
-    Effect::new(move |_| match selected_order_query.get() {
-        Some(order_id) if !order_id.trim().is_empty() => {
-            if effect_bootstrap.get().and_then(Result::ok).is_none() {
-                return;
-            }
-            initial_open_order.run(order_id);
+    Effect::new(move |_| {
+        let query = selected_order_query.get();
+        if !is_current() {
+            return;
         }
-        _ => {
+        if last_query.get_untracked() != query {
+            last_query.set(query.clone());
+            route_generation.update(|value| *value = value.saturating_add(1));
+            last_attempt.set(None);
             clear_order_detail(
                 set_selected_id,
                 set_selected,
@@ -563,12 +734,26 @@ pub fn OrderAdmin() -> impl IntoView {
                 set_delivered_signature,
                 set_cancel_reason,
             );
+            set_error.set(None);
+        }
+        let pending = busy.get();
+        let ready = effect_bootstrap.get().and_then(Result::ok).is_some();
+        let attempted = last_attempt.get();
+        if pending || !ready || query == attempted {
+            return;
+        }
+        if let Some(order_id) = query {
+            last_attempt.set(Some(order_id.clone()));
+            initial_open_order.run(order_id);
         }
     });
 
     let filtered_orders_resource = orders;
     let loading_orders = orders;
     let filtered_orders = Memo::new(move |_| {
+        if !is_current() {
+            return Vec::new();
+        }
         let loaded_items = filtered_orders_resource
             .get()
             .and_then(Result::ok)
@@ -691,7 +876,9 @@ pub fn OrderAdmin() -> impl IntoView {
                             class="inline-flex items-center justify-center h-6 px-2.5 rounded-md text-[11px] font-medium bg-secondary text-secondary-foreground hover:bg-accent transition"
                             on:click=move |ev| {
                                 ev.stop_propagation();
-                                item_writer.push_value(AdminQueryKey::OrderId.as_str(), open_id.clone());
+                                if is_current() && !busy.get_untracked() {
+                                    item_writer.push_value(AdminQueryKey::OrderId.as_str(), open_id.clone());
+                                }
                             }
                         >
                             {btn_label}
@@ -706,7 +893,9 @@ pub fn OrderAdmin() -> impl IntoView {
     let on_row_click = {
         let click_writer = query_writer.clone();
         Callback::new(move |item: OrderListItem| {
-            click_writer.push_value(AdminQueryKey::OrderId.as_str(), item.id);
+            if is_current() && !busy.get_untracked() {
+                click_writer.push_value(AdminQueryKey::OrderId.as_str(), item.id);
+            }
         })
     };
 
@@ -749,7 +938,12 @@ pub fn OrderAdmin() -> impl IntoView {
                                 type="button"
                                 class="inline-flex rounded-lg border border-border px-3 py-1.5 text-xs font-medium text-foreground transition hover:bg-accent disabled:opacity-50"
                                 disabled=move || busy.get()
-                                on:click=move |_| set_refresh_nonce.update(|value| *value += 1)
+                                on:click=move |_| {
+                                    if is_current() && !busy.get_untracked() {
+                                        last_attempt.set(None);
+                                        set_refresh_nonce.update(|value| *value = value.saturating_add(1));
+                                    }
+                                }
                             >
                                 {refresh_label.clone()}
                             </button>
@@ -798,7 +992,9 @@ pub fn OrderAdmin() -> impl IntoView {
                     <Show when=move || error.get().is_some()>
                         <div class="rounded-2xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">{move || error.get().unwrap_or_default()}</div>
                     </Show>
-                    {move || selected.get().map(|detail| {
+                    {move || selected.get().filter(|detail| {
+                        is_current() && selected_order_query.get().as_deref() == Some(detail.order.id.as_str())
+                    }).map(|detail| {
                         let order = detail.order.clone();
                         let payment_collection = detail.payment_collection.clone();
                         let fulfillment = detail.fulfillment.clone();

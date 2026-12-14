@@ -195,6 +195,11 @@ pub(super) fn install(
                             controller.invalidate_external_auth();
                             drawer.set(false);
                         }
+                        Some((_, "identity")) => {
+                            // Our own account change does not permanently
+                            // refuse this owner, but its old drawer must close.
+                            drawer.set(false);
+                        }
                         Some(_) => {}
                         None => {
                             controller.invalidate_external_auth();

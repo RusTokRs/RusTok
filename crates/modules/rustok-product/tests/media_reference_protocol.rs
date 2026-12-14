@@ -25,6 +25,7 @@ use uuid::Uuid;
 struct References {
     holds: Mutex<BTreeMap<(Uuid, Uuid), Uuid>>,
     fail_release: AtomicBool,
+    remove_on_retain: Mutex<Option<(DatabaseConnection, product_image::Model)>>,
 }
 #[async_trait]
 impl ProductMediaReferencePort for References {
@@ -38,6 +39,16 @@ impl ProductMediaReferencePort for References {
             (Uuid::parse_str(&context.tenant_id).unwrap(), image_id),
             media_id,
         );
+        let removal = self.remove_on_retain.lock().unwrap().take();
+        if let Some((db, removed)) = removal {
+            let txn = db.begin().await.unwrap();
+            job(&removed, &context).insert(&txn).await.unwrap();
+            product_image::Entity::delete_by_id(removed.id)
+                .exec(&txn)
+                .await
+                .unwrap();
+            txn.commit().await.unwrap();
+        }
         Ok(())
     }
     async fn release(
@@ -370,7 +381,8 @@ async fn postgres_media_reference_transaction_and_backfill_protocol() {
     let result = tokio::spawn(async move {
         exercise(test_db.clone()).await;
         exercise_batch_race(test_db.clone(), false).await;
-        exercise_batch_race(test_db, true).await;
+        exercise_batch_race(test_db.clone(), true).await;
+        exercise_stale_backfill_page(test_db).await;
     })
     .await;
     db.close().await.unwrap();
@@ -517,4 +529,69 @@ async fn stale_failure_cannot_overwrite_a_newer_retry_schedule() {
     let db = rustok_test_utils::db::setup_test_db().await;
     create_protocol_schema(&db).await;
     exercise_batch_race(db, true).await;
+}
+
+/// The second candidate disappears while the first Media call is in flight.
+async fn exercise_stale_backfill_page(db: DatabaseConnection) {
+    let tenant = Uuid::new_v4();
+    let parent = Uuid::new_v4();
+    let ctx = context(tenant);
+    let insert = Query::insert()
+        .into_table(Alias::new("products"))
+        .columns([Alias::new("id"), Alias::new("tenant_id")])
+        .values_panic([parent.into(), tenant.into()])
+        .to_owned();
+    db.execute_raw(db.get_database_backend().build(&insert))
+        .await
+        .unwrap();
+    let first = product_image::ActiveModel {
+        id: Set(Uuid::from_u128(1)),
+        product_id: Set(parent),
+        media_id: Set(Uuid::new_v4()),
+        position: Set(0),
+    }
+    .insert(&db)
+    .await
+    .unwrap();
+    let second = product_image::ActiveModel {
+        id: Set(Uuid::from_u128(2)),
+        product_id: Set(parent),
+        media_id: Set(Uuid::new_v4()),
+        position: Set(1),
+    }
+    .insert(&db)
+    .await
+    .unwrap();
+    let references = Arc::new(References::default());
+    *references.remove_on_retain.lock().unwrap() = Some((db.clone(), second.clone()));
+    let service = CatalogService::new(db.clone(), mock_transactional_event_bus())
+        .with_media_reference_port(references.clone());
+
+    let page = service
+        .backfill_media_references(ctx.clone(), None, 100)
+        .await
+        .unwrap();
+    assert_eq!(page.examined, 2);
+    assert_eq!(page.retained, 1);
+    assert_eq!(page.failed, vec![second.id]);
+    assert_eq!(page.next_image_id, Some(second.id));
+    assert!(!page.legacy_images_remaining);
+    {
+        let holds = references.holds.lock().unwrap();
+        assert_eq!(holds.get(&(tenant, first.id)), Some(&first.media_id));
+        assert!(!holds.contains_key(&(tenant, second.id)));
+    }
+    assert!(product_media_release::Entity::find_by_id(second.id)
+        .one(&db)
+        .await
+        .unwrap()
+        .is_some());
+    assert_eq!(service.process_media_releases(100).await.unwrap().released, 1);
+}
+
+#[tokio::test]
+async fn backfill_does_not_retain_an_already_removed_page_candidate() {
+    let db = rustok_test_utils::db::setup_test_db().await;
+    create_protocol_schema(&db).await;
+    exercise_stale_backfill_page(db).await;
 }

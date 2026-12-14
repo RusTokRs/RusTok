@@ -61,6 +61,10 @@ assert.equal(contract.native_server.candidate_limit, 100);
 assert.equal(contract.native_server.candidate_permission, "forum_topics:list");
 assert.equal(contract.native_server.merge_permission, "forum_topics:manage");
 assert.equal(contract.native_server.auth_tenant_must_equal_routed_tenant, true);
+assert.equal(contract.native_server.expected_direct_session_lineage_required, true);
+assert.equal(contract.request_dto_policy.expected_session_id, "required_comparison_only");
+assert.deepEqual(contract.request_dto_policy.candidate_request_fields, ["locale", "expected_session_id"]);
+assert.deepEqual(contract.request_dto_policy.merge_request_fields, ["command", "expected_session_id"]);
 assert.equal(contract.request_dto_policy.access_token, false);
 assert.equal(contract.request_dto_policy.tenant_id, false);
 assert.equal(contract.request_dto_policy.actor_id, false);
@@ -106,6 +110,7 @@ includesAll(
     "UiTransportPath::NativeServer",
     "UiTransportPath::Graphql",
     "execute_selected_transport",
+    "token.as_deref().and_then(session_id_from_access_token)",
     "topic_merge_native_server_adapter::fetch_topic_merge_candidates_native",
     "topic_merge_native_server_adapter::merge_topic_native",
     "topic_merge_graphql_adapter::fetch_candidates",
@@ -124,13 +129,14 @@ includesAll(
   [
     '#[server(prefix = "/api/fn", endpoint = "forum/topic-merge-candidates")]',
     '#[server(prefix = "/api/fn", endpoint = "forum/topic-merge")]',
-    "fetch_topic_merge_candidates_native(\n    locale: String,",
-    "merge_topic_native(\n    command: ForumTopicMergeCommand,",
+    "fetch_topic_merge_candidates_native(\n    locale: String,\n    expected_session_id: Option<String>,",
+    "merge_topic_native(\n    command: ForumTopicMergeCommand,\n    expected_session_id: Option<String>,",
     "leptos_axum::extract::<rustok_api::AuthContext>()",
     "leptos_axum::extract::<rustok_api::TenantContext>()",
     // Tenant scope is enforced by the shared native-server guard, which compares the routed tenant
     // with the authenticated one and refuses a mismatch with "Forum admin tenant scope mismatch".
     "require_tenant_scope(&auth, &tenant)?",
+    "require_expected_session(&auth, expected_session_id.as_deref())?",
     "require_forum_module_enabled",
     // Module enablement lives once in the shared native-server guard the adapter calls.
     "require_forum_module_enabled(&host, tenant.id).await?",
@@ -159,6 +165,9 @@ includesAll(
     "pub(super) fn require_tenant_scope(",
     "auth.tenant_id == tenant.id",
     "Forum admin tenant scope mismatch",
+    "pub(super) fn require_expected_session(",
+    "canonical_session_id(expected)",
+    "auth.session_id.to_string() == expected",
     "pub(super) async fn require_forum_module_enabled(",
     'rustok_api::is_tenant_module_enabled(host.db(), tenant_id, "forum")',
   ],

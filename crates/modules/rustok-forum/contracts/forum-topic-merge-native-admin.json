@@ -33,6 +33,7 @@
     "candidate_permission": "forum_topics:list",
     "merge_permission": "forum_topics:manage",
     "auth_tenant_must_equal_routed_tenant": true,
+    "expected_direct_session_lineage_required": true,
     "candidate_limit": 100,
     "selected_solution_path_preserved": true
   },
@@ -43,8 +44,9 @@
     "permission_snapshot": false,
     "database_handle": false,
     "event_bus_handle": false,
-    "candidate_request_fields": ["locale"],
-    "merge_request_fields": ["command"]
+    "expected_session_id": "required_comparison_only",
+    "candidate_request_fields": ["locale", "expected_session_id"],
+    "merge_request_fields": ["command", "expected_session_id"]
   },
   "graphql_parity": {
     "adapter": "crates/modules/rustok-forum/admin/src/transport/topic_merge_graphql_adapter.rs",

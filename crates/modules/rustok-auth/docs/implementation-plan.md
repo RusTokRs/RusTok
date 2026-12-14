@@ -501,8 +501,31 @@ presentation; a same-target retry may settle that chain. Peers offer sign-in onl
 for matching tenant/chain and exact confirmed epoch, without verified guest access.
 In-document completion events follow local publication; a failed local publication
 fences its finished epoch if still current. Logout phase/admission source regressions
-are authored, unrun. Unbound simultaneous cold restoration, late noncooperating
-cookie delivery and mounted two-tab CSR/hydrate verification remain open.
+are authored, unrun. Concurrent cold restoration now has mount-only lock
+admission from a pinned tenant and original epoch. Same-cohort cold/refresh
+completion can advance the startup fence; identity changes, logout uncertainty
+and failed/malformed epochs cannot. Terminal starts seed a new cohort from the
+terminal stamp rather than the retired identity chain. A random discovery witness
+changes on unbound exchange; previously verified peers with a different witness
+must prove the exact expected session ID even with usable access. Normal browser
+refresh cannot discover an ambient identity. Canonical lineage and tenant are
+checked on the restored receipt. Cold admission regressions are authored, unrun.
+Account-switch source hardening retires the prior pair and retry target before
+explicit login/register, validates the new receipt, and checks the observed tenant
+even on an unbound Admin provider. A retired foreign logout target is discarded.
+Blog discussion scopes its action, reply target and composer subtree to the
+rendered Auth generation; ambiguous command IDs remain in the mount-local
+actor/payload journal. A failed-switch source regression is authored, unrun.
+Consumer source hardening now includes generation-keyed Reactions bindings with
+direct Auth owner admission and no unverified-to-guest downgrade; Cart retires
+private projections without discarding pending checkpoints or operation guards;
+Product fences quote display and late selection/add receipts with live owner
+generations; Fly's Leptos counter cache is cleared on Auth/tenant and browser
+lifecycle events. Source regressions for Reactions, Cart and Fly are authored,
+unrun. Full consumer isolation (including other Fly provider actions), mounted
+account switching and draft lifecycle verification remain open. Direct 401 remains distinct from verified native absence; late noncooperating
+cookie delivery, SSR navigation and mounted multi-tab CSR/hydrate verification
+remain open.
 Expected-lineage admission is source-wired for raw/cookie REST refresh/logout
 and GraphQL HTTP refresh. The strict optional non-nil canonical UUID header is
 checked before rotation/recovery/reuse revocation. Expected logout proves the

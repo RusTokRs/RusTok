@@ -28,7 +28,7 @@
 
 ### Input DTOs/Commands
 - `BlogView`: Entrypoint storefront view mounting blog listings or post detail view.
-- Comment submission command dispatched to Comments capability.
+- Comment submission command dispatched to Comments capability. Interactive comment Action, reply and draft state belong to the rendered Auth scope; a replacement generation remounts the thread while the actor/payload-keyed unresolved journal remains mount-local. Stale callbacks and receipts cannot publish into the new scope.
 
 ### Domain Invariants
 - Only published posts visible to the current channel are rendered.

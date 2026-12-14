@@ -91,6 +91,7 @@ pub fn RichTextEditorFrame(
     copy: RichTextFrameCopy,
     #[prop(default = Signal::derive(|| true))] spellcheck: Signal<bool>,
     #[prop(default = Signal::derive(|| false))] disabled: Signal<bool>,
+    #[prop(default = Signal::derive(|| 0_u64))] owner_epoch: Signal<u64>,
 ) -> impl IntoView {
     let iframe_ref = NodeRef::<html::Iframe>::new();
     let editor_error = RwSignal::new(None::<String>);
@@ -172,6 +173,8 @@ pub fn RichTextEditorFrame(
             )>,
         );
         let controlled_serialization_error = copy.serialization_error.clone();
+        // A parent may replace the logical document before this frame is disposed.
+        let mounted_epoch = owner_epoch.get_untracked();
 
         Effect::new(move |_| {
             let document = document.get();
@@ -222,6 +225,9 @@ pub fn RichTextEditorFrame(
             let serialization_error = copy.serialization_error.clone();
             let on_document_change =
                 Closure::<dyn FnMut(JsValue)>::new(move |document_json: JsValue| {
+                    if owner_epoch.try_get_untracked() != Some(mounted_epoch) {
+                        return;
+                    }
                     let Some(document_json) = document_json.as_string() else {
                         editor_error.set(Some(invalid_payload_error.clone()));
                         return;
@@ -237,6 +243,9 @@ pub fn RichTextEditorFrame(
             let on_error_frame_error = frame_error.clone();
             let on_error = Closure::<dyn FnMut(JsValue, JsValue)>::new(
                 move |code: JsValue, _message: JsValue| {
+                    if owner_epoch.try_get_untracked() != Some(mounted_epoch) {
+                        return;
+                    }
                     let code = code
                         .as_string()
                         .unwrap_or_else(|| "frame_error".to_string());
@@ -300,6 +309,7 @@ pub fn RichTextEditorFrame(
             frame_error,
             spellcheck,
             disabled,
+            owner_epoch,
         );
     }
 

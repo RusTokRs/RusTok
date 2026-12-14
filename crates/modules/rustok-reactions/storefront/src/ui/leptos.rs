@@ -8,22 +8,72 @@ use crate::i18n::t;
 use crate::model::{ReactionAction, ReactionSnapshotView, ReactionSubjectUiRef};
 use crate::transport;
 
+// The key includes the canonical generation, not just credential values:
+// A -> B -> A must retire the original callbacks even if values repeat.
+#[derive(Clone, Eq, PartialEq, Hash)]
+struct ReactionBinding {
+    generation: u64,
+    context: transport::ReactionStorefrontTransportContext,
+    actor: Option<String>,
+}
+
+fn reaction_binding(auth: Option<&AuthContext>) -> Option<ReactionBinding> {
+    let Some(auth) = auth else {
+        // A detached server render may show public aggregates, but a browser
+        // without its canonical Auth owner must not infer a guest identity.
+        return (!cfg!(target_arch = "wasm32")).then(|| ReactionBinding {
+            generation: 0,
+            context: transport::ReactionStorefrontTransportContext::from_auth(None),
+            actor: None,
+        });
+    };
+    let scope = auth.client_scope();
+    if !scope.is_ready() || auth.is_loading().try_get()? {
+        return None;
+    }
+    let session = auth.session().try_get()?;
+    let user = auth.user().try_get()?;
+    let mut context = transport::ReactionStorefrontTransportContext::from_auth(Some(auth));
+    // Never downgrade an expired, restricted or partially observed pair
+    // to guest just because its usable bearer is absent.
+    let actor = match (session, user) {
+        (Some(session), Some(user)) if context.access_token.as_ref() == Some(&session.token)
+            && context.tenant_slug.as_ref() == Some(&session.tenant) => Some(user.id),
+        (None, None) if context.access_token.is_none() => {
+            context.tenant_slug = rustok_auth_ui::ui::leptos::storage::get_tenant()
+                .or(context.tenant_slug);
+            None
+        }
+        _ => return None,
+    };
+    if cfg!(target_arch = "wasm32")
+        && context.tenant_slug.as_deref().is_none_or(|tenant| {
+            !rustok_auth_ui::ui::leptos::storage::matches_request_tenant(tenant)
+        })
+    {
+        return None;
+    }
+    if auth.client_scope() != scope {
+        return None;
+    }
+    Some(ReactionBinding { generation: scope.generation, context, actor })
+}
+
 #[component]
 pub fn ReactionBar(subject: ReactionSubjectUiRef) -> impl IntoView {
     let auth = use_context::<AuthContext>();
-    let scope = Memo::new(move |_| {
-        (
-            transport::ReactionStorefrontTransportContext::from_auth(auth.as_ref()),
-            auth.as_ref()
-                .and_then(|auth| auth.user().get())
-                .map(|user| user.id),
-        )
-    });
+    let auth_for_render = auth.clone();
     view! {
-        <For each=move || vec![scope.get()] key=|binding| binding.clone()
+        <For each=move || reaction_binding(auth_for_render.as_ref()).into_iter()
+            key=|binding| binding.clone()
             children=move |binding| {
-                let context = binding.0.clone();
-                let is_current = Callback::new(move |()| scope.get_untracked() == binding);
+                let context = binding.context.clone();
+                let auth = auth.clone();
+                // Read the owner again synchronously; a cached Memo is not
+                // the dispatch/admission fence.
+                let is_current = Callback::new(move |()| {
+                    reaction_binding(auth.as_ref()).as_ref() == Some(&binding)
+                });
                 view! { <ReactionSession subject=subject.clone() context is_current /> }
             } />
     }
@@ -61,6 +111,7 @@ fn ReactionSession(
     let like_label = t(locale.as_deref(), "reactions.like", "Like");
     let selected_label = t(locale.as_deref(), "reactions.selected", "Selected");
 
+    let authenticated = context.access_token.is_some();
     let resource_context = context.clone();
     let mutation_context = context;
     let resource_subject = subject.clone();
@@ -75,13 +126,26 @@ fn ReactionSession(
         move || resource_subject.clone(),
         move |subject| {
             let context = resource_context.clone();
-            async move { transport::load_reaction_snapshot(context, subject).await }
+            async move {
+                if is_current.try_run(()) != Some(true) {
+                    return Err(String::new());
+                }
+                let mut snapshot = transport::load_reaction_snapshot(context, subject).await?;
+                if is_current.try_run(()) != Some(true) {
+                    return Err(String::new());
+                }
+                // Public reads must never expose an ambient actor projection.
+                if !authenticated {
+                    snapshot.actor_state = None;
+                }
+                Ok(snapshot)
+            }
         },
     );
 
     let session_owner = Owner::current();
     let on_toggle = Callback::new(move |(reaction, action): (String, ReactionAction)| {
-        if mutation_busy.get_untracked() || !is_current.run(()) {
+        if !authenticated || is_current.try_run(()) != Some(true) || mutation_busy.try_get_untracked() != Some(false) {
             return;
         }
         let context = mutation_context.clone();
@@ -95,10 +159,10 @@ fn ReactionSession(
                 let result = crate::core::settle_reaction_mutation(
                     || transport::apply_reaction(write_context, write_subject, reaction, action),
                     || transport::load_reaction_snapshot(context, subject),
-                    || is_current.run(()),
+                    || is_current.try_run(()) == Some(true),
                 )
                 .await;
-                if !is_current.run(()) {
+                if is_current.try_run(()) != Some(true) {
                     return;
                 }
                 match result {
@@ -128,7 +192,7 @@ fn ReactionSession(
                 <span class="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
                     {label.clone()}
                 </span>
-                {move || mutation_error.get().then(|| view! {
+                {move || (is_current.try_run(()) == Some(true) && mutation_error.get()).then(|| view! {
                     <span class="text-xs text-destructive" role="status" aria-live="polite">
                         {update_error_label.clone()}
                     </span>
@@ -149,7 +213,7 @@ fn ReactionSession(
                     let on_toggle = on_toggle;
                     Suspend::new(async move {
                         let initial = snapshot_resource.await.map_err(|_| String::new());
-                        move || if !is_current.run(()) {
+                        move || if is_current.try_run(()) != Some(true) {
                             ().into_any()
                         } else { match settled_snapshot.get().unwrap_or_else(|| initial.clone()) {
                             Ok(snapshot) => view! {
@@ -225,4 +289,54 @@ fn ReactionButtons(
         </div>
     }
     .into_any()
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use rustok_auth_ui::{
+        model::{AuthSession, AuthUser},
+        ui::leptos::{ServerAuthSnapshot, provide_server_auth_snapshot},
+    };
+
+    #[test]
+    fn generation_is_part_of_reaction_binding_even_for_equal_credentials() {
+        let original = ReactionBinding {
+            generation: 1,
+            context: transport::ReactionStorefrontTransportContext::new(
+                Some("access".into()), Some("shop".into()),
+            ),
+            actor: Some("actor".into()),
+        };
+        let mut replacement = original.clone();
+        replacement.generation = 3;
+        assert!(original != replacement);
+    }
+
+    #[test]
+    fn restricted_or_disposed_auth_owner_cannot_load_guest_reactions() {
+        let owner = Owner::new();
+        let auth = owner.with(|| {
+            provide_server_auth_snapshot(ServerAuthSnapshot {
+                session: Some(AuthSession {
+                    token: "access".into(),
+                    expires_at: i64::MAX,
+                    tenant: "shop".into(),
+                }),
+                user: Some(AuthUser {
+                    id: "actor".into(),
+                    email: "actor@example.test".into(),
+                    name: None,
+                    role: "customer".into(),
+                    permissions: Vec::new(),
+                    email_verification_required: true,
+                }),
+            });
+            let auth = AuthContext::new();
+            assert!(reaction_binding(Some(&auth)).is_none());
+            auth
+        });
+        owner.cleanup();
+        assert!(reaction_binding(Some(&auth)).is_none());
+    }
 }

@@ -77,12 +77,22 @@ setter returns unit and throws; it cannot implement this error contract.
 The provider exposes a non-secret generation and marks it unavailable during
 transitions. Both CSR and hydrate use the same exclusive origin-wide Web Lock
 through admission, I/O and publication. The existing localStorage epoch
-changes at start and finish, and queued intents recheck it at lock admission.
+changes at start and finish, and queued user intents recheck the exact epoch at
+lock admission. Only the initially unbound mounted provider has cold-start
+admission; it pins the public tenant and original epoch at mount and may wait
+through a cooperating cold cohort or same-chain refresh. It performs its own
+server cookie exchange under the same lock, not a replay of a stale command.
 Auth providers subscribe to the existing custom event, storage, focus and
 pageshow notifications. Foreign epochs immediately invalidate usable projections.
 A successful same-lineage refresh may reconcile a previously verified pair; an
 identity change, logout, failed/abandoned transition or malformed epoch never
-adopts a foreign identity. Explicit sign-in or reload can establish a new scope. Shared
+adopts a foreign identity. Explicit sign-in or reload can establish a new scope.
+Explicit login/registration retires the previous user/session and logout recovery
+before its start notification; a failed switch remains unverified and cannot
+silently renew the former actor. Successful credential receipts must match the
+requested tenant and contain a canonical session ID and nonempty subject. A foreign
+invalidation retires the old logout retry. Even an unbound Admin provider checks
+its observed session tenant against the public tenant metadata. Shared
 memory contains one verified user/session pair tagged with the completed epoch;
 all readers refuse stale epochs synchronously. Authenticated native functions
 refuse absent credentials rather than falling back to ambient cookies, and
@@ -91,8 +101,12 @@ lineage. Failed logout retains provider signals only for explicit retry, not
 verified memory. The document lease still poisons an abandoned transition.
 No token, identity or proof enters localStorage. The existing epoch key carries
 an opaque random continuity nonce and pending/ready/blocked phase, plus
-logout-pending/logout-blocked/signed-out for explicit lineage-bound logout.
-Only a verified same-lineage refresh completion permits refresh reconciliation. A peer retains its old pair privately
+identity-pending, cold-pending/cold-guest and logout-pending/logout-blocked/signed-out.
+An unbound discovery also changes a random discovery witness, retained through
+subsequent bound refreshes. It does not assert identity continuity: a previously
+verified peer observing a changed witness must refresh with its exact expected
+session ID, even if its old access token is still usable. A logout hint also
+requires matching discovery witness. No identity or credential is persisted. A peer retains its old pair privately
 while unverified, then under the Web Lock rechecks tenant, subject, canonical session
 lineage and exact epoch. A still-usable bearer is revalidated by the owner without
 another cookie rotation; expired access uses expected-lineage refresh. A current-user
@@ -104,8 +118,16 @@ Pending/failed logout does not establish sign-in evidence. A later account chang
 or tenant mismatch retires that hint; a same-target logout retry preserves the
 presentation chain. The finish notification is dispatched in-document only after
 local publication; failed publication fences the finished stamp when still current.
-Unbound simultaneous cold restoration, late noncooperating cookie delivery and
-mounted multi-tab verification remain open.
+Concurrent cold restoration is source-wired for cooperating providers starting
+from the same admissible epoch (including an empty epoch and a newly seeded
+cohort after a terminal epoch). Explicit account changes, pending/uncertain
+logout, malformed epochs and failed transitions cannot extend that admission.
+The mount requires a canonical discovered session ID, matching tenant and
+nonempty subject; ordinary browser refresh without known lineage refuses.
+Native explicit cookie absence may establish guest independently; direct 401
+remains a denial, not a guest observation or permission to rebase another mount.
+Late noncooperating cookie delivery, mixed-version mounted browser behavior,
+SSR navigation, and runtime multi-tab convergence remain open.
 Backend authentication and authorization remain authoritative.
 
 Access-token request admission now uses the same safety window as restoration
@@ -134,8 +156,8 @@ and both asset features are built, the combined Storefront WASM profile installs
 the canonical provider under one explicit Leptos Owner and injects its context
 into both roots. The host disposes both consumers before that owner; no bearer
 or user crosses a JS event or shared browser storage. Single-island documents
-retain independent bundles. This does not solve unbound simultaneous cold restoration or
-arbitrary independent WASM instances. Compilation and mounted verification
+retain independent bundles. Cold-start admission coordinates cooperating browser
+providers but does not share credentials or ownership across arbitrary independent WASM instances. Compilation and mounted verification
 of the combined profile are unrun.
 
 Full host checks and mounted-provider verification remain open. Standalone state-machine tests do

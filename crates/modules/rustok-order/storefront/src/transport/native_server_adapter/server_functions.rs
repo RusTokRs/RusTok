@@ -48,24 +48,200 @@ pub async fn fetch_orders_server(
         })
 }
 
-#[server(prefix = "/api/fn", endpoint = "order/fetch-one")]
+#[server(
+    prefix = "/api/fn",
+    endpoint = "order/fetch-one",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
+)]
 async fn storefront_order_fetch_native(
     order_id: String,
 ) -> Result<Option<crate::model::StorefrontOrder>, ServerFnError> {
-    super::super::graphql_adapter::fetch_storefront_order(order_id)
-        .await
-        .map_err(|err| ServerFnError::new(err.to_string()))
+    #[cfg(feature = "ssr")]
+    {
+        use rustok_order::ReadOrderProjectionRequest;
+
+        let (reads, context, tenant, customer_id) = admitted_order_reads().await?;
+        let Ok(order_id) = Uuid::parse_str(order_id.trim()) else {
+            return Ok(None);
+        };
+        if order_id.is_nil() {
+            return Ok(None);
+        }
+        let order = match reads.read_order_projection(
+            context,
+            ReadOrderProjectionRequest {
+                order_id,
+                tenant_default_locale: Some(tenant.default_locale),
+            },
+        ).await {
+            Ok(order) => order,
+            Err(error) if error.code == "order.order_not_found" => return Ok(None),
+            Err(error) => return Err(order_read_error(error)),
+        };
+        if order.id != order_id || order.tenant_id != tenant.id
+            || order.customer_id != Some(customer_id)
+        {
+            return Ok(None);
+        }
+        Ok(Some(map_native_order(order)))
+    }
+    #[cfg(not(feature = "ssr"))]
+    {
+        let _ = order_id;
+        Err(ServerFnError::new("Storefront order service unavailable"))
+    }
 }
 
-#[server(prefix = "/api/fn", endpoint = "order/fetch-list")]
+#[server(
+    prefix = "/api/fn",
+    endpoint = "order/fetch-list",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
+)]
 async fn storefront_orders_fetch_native(
     page: Option<u64>,
     per_page: Option<u64>,
     status: Option<String>,
 ) -> Result<crate::model::StorefrontOrdersResponse, ServerFnError> {
-    super::super::graphql_adapter::fetch_storefront_orders(page, per_page, status)
-        .await
-        .map_err(|err| ServerFnError::new(err.to_string()))
+    #[cfg(feature = "ssr")]
+    {
+        use rustok_order::ListOrderProjectionsRequest;
+
+        let (reads, context, tenant, customer_id) = admitted_order_reads().await?;
+        let page = page.unwrap_or(1).max(1);
+        let per_page = per_page.unwrap_or(20).clamp(1, 100);
+        let result = reads.list_order_projections(
+            context,
+            ListOrderProjectionsRequest {
+                page,
+                per_page,
+                status,
+                customer_id: Some(customer_id),
+                tenant_default_locale: Some(tenant.default_locale),
+            },
+        ).await.map_err(order_read_error)?;
+        if result.items.iter().any(|order| {
+            order.tenant_id != tenant.id || order.customer_id != Some(customer_id)
+        }) {
+            return Err(ServerFnError::new("Storefront order service unavailable"));
+        }
+        Ok(crate::model::StorefrontOrdersResponse {
+            items: result.items.into_iter().map(map_native_order).collect(),
+            total: result.total,
+            page,
+            per_page,
+            has_next: page.saturating_mul(per_page) < result.total,
+        })
+    }
+    #[cfg(not(feature = "ssr"))]
+    {
+        let _ = (page, per_page, status);
+        Err(ServerFnError::new("Storefront order service unavailable"))
+    }
+}
+
+#[cfg(feature = "ssr")]
+async fn admitted_order_reads() -> Result<(
+    std::sync::Arc<dyn rustok_order::OrderReadPort>,
+    rustok_api::PortContext,
+    rustok_api::TenantContext,
+    Uuid,
+), ServerFnError> {
+    use rustok_api::{AuthContext, HostRuntimeContext, PortContext, RequestContext, TenantContext};
+    use rustok_commerce::graphql_runtime::CommerceOrderReadRuntime;
+    use rustok_customer::{CustomerUserProjectionRequest, in_process_customer_read_port};
+
+    let unavailable = || ServerFnError::new("Storefront order service unavailable");
+    let runtime = use_context::<HostRuntimeContext>().ok_or_else(unavailable)?;
+    let tenant = leptos_axum::extract::<TenantContext>().await.map_err(|_| unavailable())?;
+    let request = leptos_axum::extract::<RequestContext>().await.map_err(|_| unavailable())?;
+    let auth = leptos_axum::extract::<AuthContext>().await.map_err(|_| unavailable())?;
+    if !auth.is_human_user_principal() || auth.tenant_id != tenant.id
+        || request.tenant_id != tenant.id || auth.user_id.is_nil()
+    {
+        return Err(unavailable());
+    }
+    rustok_commerce::admit_storefront_buyer_request(runtime.db(), tenant.id, &request)
+        .await.map_err(order_read_error)?;
+    let reads = runtime.shared_get::<CommerceOrderReadRuntime>()
+        .ok_or_else(unavailable)?.order_read_port();
+    let mut context = PortContext::new(
+        tenant.id.to_string(),
+        auth.port_actor(),
+        request.locale.as_str(),
+        format!("storefront-order:{}", Uuid::new_v4()),
+    ).with_deadline(std::time::Duration::from_secs(2));
+    if let Some(channel) = request.channel_slug.as_deref() {
+        context = context.with_channel(channel);
+    }
+    let customer = in_process_customer_read_port(runtime.db_clone())
+        .read_customer_projection_by_user(
+            context.clone(),
+            CustomerUserProjectionRequest { user_id: auth.user_id },
+        ).await.map_err(order_read_error)?;
+    if customer.id.is_nil() {
+        return Err(unavailable());
+    }
+    Ok((reads, context, tenant, customer.id))
+}
+
+#[cfg(feature = "ssr")]
+fn order_read_error(error: rustok_api::PortError) -> ServerFnError {
+    tracing::warn!(
+        owner_error_kind = ?error.kind,
+        owner_code_length = error.code.len(),
+        retryable = error.retryable,
+        "storefront order owner read failed"
+    );
+    ServerFnError::new("Storefront order service unavailable")
+}
+
+#[cfg(feature = "ssr")]
+fn map_native_order(order: rustok_order::OrderResponse) -> crate::model::StorefrontOrder {
+    use crate::model::{StorefrontOrder, StorefrontOrderAdjustment, StorefrontOrderLineItem};
+    StorefrontOrder {
+        id: order.id.to_string(),
+        status: order.status,
+        currency_code: order.currency_code,
+        subtotal_amount: order.subtotal_amount.to_string(),
+        adjustment_total: order.adjustment_total.to_string(),
+        shipping_total: order.shipping_total.to_string(),
+        total_amount: order.total_amount.to_string(),
+        tax_total: order.tax_total.to_string(),
+        tax_included: order.tax_included,
+        metadata: order.metadata.to_string(),
+        payment_id: order.payment_id,
+        payment_method: order.payment_method,
+        tracking_number: order.tracking_number,
+        carrier: order.carrier,
+        cancellation_reason: order.cancellation_reason,
+        delivered_signature: order.delivered_signature,
+        created_at: order.created_at.to_rfc3339(),
+        updated_at: order.updated_at.to_rfc3339(),
+        confirmed_at: order.confirmed_at.map(|value| value.to_rfc3339()),
+        paid_at: order.paid_at.map(|value| value.to_rfc3339()),
+        shipped_at: order.shipped_at.map(|value| value.to_rfc3339()),
+        delivered_at: order.delivered_at.map(|value| value.to_rfc3339()),
+        cancelled_at: order.cancelled_at.map(|value| value.to_rfc3339()),
+        line_items: order.line_items.into_iter().map(|item| StorefrontOrderLineItem {
+            id: item.id.to_string(),
+            product_id: item.product_id.map(|value| value.to_string()),
+            variant_id: item.variant_id.map(|value| value.to_string()),
+            sku: item.sku,
+            title: item.title,
+            quantity: item.quantity,
+            unit_price: item.unit_price.to_string(),
+            total_price: item.total_price.to_string(),
+            currency_code: item.currency_code,
+        }).collect(),
+        adjustments: order.adjustments.into_iter().map(|item| StorefrontOrderAdjustment {
+            id: item.id.to_string(),
+            line_item_id: item.line_item_id.map(|value| value.to_string()),
+            source_type: item.source_type,
+            source_id: item.source_id,
+            amount: item.amount.to_string(),
+            currency_code: item.currency_code,
+        }).collect(),
+    }
 }
 
 #[server(prefix = "/api/fn", endpoint = "order/complete-checkout")]

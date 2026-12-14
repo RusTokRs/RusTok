@@ -3,6 +3,7 @@
 import {
   type ColumnDef,
   type PaginationState,
+  type ReactTable,
   type RowData,
   type StockFeatures
 } from '@tanstack/react-table';
@@ -60,6 +61,8 @@ export interface DataTableShellProps<TData extends RowData = any> {
   pagination?: React.ReactNode;
   /** Toolbar extras (bulk actions, "new" buttons) rendered inside the standard toolbar. */
   children?: React.ReactNode;
+  /** Toolbar actions depending on the live table selection. */
+  renderToolbar?: (table: ReactTable<StockFeatures, TData>) => React.ReactNode;
 }
 
 export function DataTableShell<TData extends RowData = any>({
@@ -79,7 +82,8 @@ export function DataTableShell<TData extends RowData = any>({
   skeletonColumns,
   skeletonRows = 5,
   pagination,
-  children
+  children,
+  renderToolbar
 }: DataTableShellProps<TData>) {
   const [pageSize] = useQueryState(
     'perPage',
@@ -125,7 +129,7 @@ export function DataTableShell<TData extends RowData = any>({
       ariaLabel={ariaLabel}
       emptyMessage={emptyMessage}
     >
-      <DataTableToolbar table={table}>{children}</DataTableToolbar>
+      <DataTableToolbar table={table}>{children}{renderToolbar?.(table)}</DataTableToolbar>
     </DataTable>
   );
 }

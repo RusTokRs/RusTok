@@ -42,7 +42,10 @@ the landing reports `cart_unavailable`. A Cart owner can broadcast `rustok:cart:
 non-negative safe-integer `count` (or `itemCount`), or `{status: "unknown"}` to invalidate a previous
 observation on a scope/restore change. Counts start unknown (`—`); on install the bridge asks the
 owner for its current observation with `rustok:cart:request-count`, and newly inserted landing
-bodies are synchronized. Neither an event nor an acknowledgement proves a cart mutation.
+bodies are synchronized. The Leptos bridge also retires cached counts on Auth
+or tenant notifications, relevant storage changes and pagehide; focus/pageshow
+reset to unknown and request a fresh owner observation. Without an owner they
+stay unknown. Neither an event nor an acknowledgement proves a cart mutation.
 
 ## Entry points
 

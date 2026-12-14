@@ -984,6 +984,46 @@ async fn test_create_product_populates_variant_translation_groups() {
 }
 
 #[tokio::test]
+async fn product_image_reads_share_the_same_tie_breaker_as_catalog_cards() {
+    let (db, service) = setup().await;
+    let tenant = Uuid::new_v4();
+    let product = service
+        .create_product(tenant, Uuid::new_v4(), create_test_product_input())
+        .await
+        .unwrap();
+    let first = Uuid::from_u128(1);
+    let second = Uuid::from_u128(2);
+    // Legacy equal positions, inserted in reverse UUID order.
+    for id in [second, first] {
+        entities::product_image::ActiveModel {
+            id: sea_orm::Set(id),
+            product_id: sea_orm::Set(product.id),
+            media_id: sea_orm::Set(Uuid::new_v4()),
+            position: sea_orm::Set(0),
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+    }
+    let detail = service.get_product(tenant, product.id).await.unwrap();
+    let single = service
+        .get_product_seo_projection(tenant, product.id, "en", "en")
+        .await
+        .unwrap()
+        .unwrap();
+    let batch = service
+        .get_product_seo_projections(tenant, &[product.id], "en", "en")
+        .await
+        .unwrap();
+    for images in [&detail.images, &single.images, &batch[0].images] {
+        assert_eq!(
+            images.iter().map(|image| image.id).collect::<Vec<_>>(),
+            vec![first, second]
+        );
+    }
+}
+
+#[tokio::test]
 async fn test_get_product_reads_image_translation_groups() {
     let (db, service) = setup().await;
     let tenant_id = Uuid::new_v4();
