@@ -78,6 +78,7 @@ mod m20261203_000051_create_product_index_refresh_causes;
 mod m20261208_000052_order_product_translation_change_commits;
 mod m20261208_000053_order_product_child_translation_change_commits;
 mod m20261208_000054_order_product_schema_translation_change_commits;
+mod m20261214_000055_add_variant_image_attachment;
 
 use rustok_core::MigrationDependencyDescriptor;
 use sea_orm_migration::MigrationTrait;
@@ -166,11 +167,16 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261208_000052_order_product_translation_change_commits::Migration),
         Box::new(m20261208_000053_order_product_child_translation_change_commits::Migration),
         Box::new(m20261208_000054_order_product_schema_translation_change_commits::Migration),
+        Box::new(m20261214_000055_add_variant_image_attachment::Migration),
     ]
 }
 
 pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
     vec![
+        MigrationDependencyDescriptor::new(
+            "m20261214_000055_add_variant_image_attachment",
+            vec!["m20261208_000054_order_product_schema_translation_change_commits"],
+        ),
         MigrationDependencyDescriptor::new(
             "m20261208_000054_order_product_schema_translation_change_commits",
             vec![

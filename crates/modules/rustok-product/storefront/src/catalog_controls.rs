@@ -32,7 +32,7 @@ impl CatalogListInput {
     }
 }
 
-fn normalize_currency_code(currency_code: Option<String>) -> Option<String> {
+pub(super) fn normalize_currency_code(currency_code: Option<String>) -> Option<String> {
     let currency_code = normalize_optional_ui_text(currency_code)?;
     let normalized = currency_code.to_ascii_uppercase();
     if normalized.len() == 3

@@ -29,9 +29,13 @@ For the formal public contract and architectural boundaries, see [CRATE_API.md](
   salted with `rustok-forms-ip-hash-v1:`), `user_agent`, `created_at`,
   `handled_at?`, `handled_by?`. Indexes: `(tenant, form, created)`,
   `(tenant, state, created)`, `(tenant, form, ip_hash, created)`.
-- **Email notification** — best-effort `TransactionalEmailSender::send_transactional`
-  after commit. Enabled by `FORMS_NOTIFY_TO` (recipient) with optional
-  `FORMS_NOTIFY_TEMPLATE` (template id, default `form_submission`).
+- **Email notification** — one best-effort call to the
+  [public Email port](../rustok-email/ports/README.md) after a non-spam
+  submission is committed. Requires a host-supplied `Arc<dyn EmailDeliveryPort>`
+  and `FORMS_NOTIFY_TO`; setting a recipient alone does not install or enable
+  SMTP. The template is selected by `FORMS_NOTIFY_TEMPLATE` (default
+  `form_submission`). Forms supplies the persisted tenant and submission ID,
+  a three-second port deadline, and a stable write key. Forms does not retry.
 - **Triage inbox** — admin routes and GraphQL for the module state machine:
   `new -> read|handled|spam`, `read -> handled|spam`, `spam|handled -> read`.
   `handled` records `handled_at`/`handled_by`. Permissions: `forms:read`,
@@ -52,7 +56,7 @@ GraphQL (tenant-scoped): `formSubmissions(filter)`, `updateFormSubmissionState(i
 
 | Variable | Meaning |
 | --- | --- |
-| `FORMS_NOTIFY_TO` | notification recipient; unset = inbox only |
+| `FORMS_NOTIFY_TO` | notification recipient; without this setting or a host-supplied port, inbox only |
 | `FORMS_NOTIFY_TEMPLATE` | template id (default `form_submission`) |
 
 ## Native installation

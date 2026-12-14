@@ -18,47 +18,26 @@ import { useStorefrontModuleEnabled } from "@/shared/lib/enabled-modules-context
 import {
   AlertCircle,
   ArrowLeft,
-  CreditCard,
-  HelpCircle,
   Loader2,
-  Lock,
   Package,
-  ShieldCheck,
-  Wallet,
 } from "lucide-react";
 import type {
-  CartDeliveryGroup,
-  StorefrontShippingSelectionInput,
   CompleteCheckoutResult,
   CompleteStorefrontCheckoutInput,
   CustomerShippingAddress,
 } from "../api/types";
 import { useCart } from "../context/cart-context";
-import { checkoutCartReferenceMatches } from "../core";
+import {
+  checkoutCartReferenceMatches,
+  checkoutDeliveryGroupKey,
+  checkoutDeliveryGroupsAddressable,
+  checkoutShippingSelections,
+  confirmedCheckoutShippingOption,
+  normalizeDeliveryCountry,
+} from "../core";
 
 function hasPositiveAmount(value: string): boolean {
   return /^\d+(?:\.\d+)?$/.test(value) && /[1-9]/.test(value);
-}
-
-function confirmedOption(group: CartDeliveryGroup) {
-  return group.availableShippingOptions.find(
-    (option) => option.active && option.id === group.selectedShippingOptionId,
-  );
-}
-
-function selectionFor(group: CartDeliveryGroup, optionId: string): StorefrontShippingSelectionInput {
-  return {
-    shippingProfileSlug: group.shippingProfileSlug,
-    sellerId: group.sellerId ?? null,
-    selectedShippingOptionId: optionId,
-  };
-}
-
-function ambiguousPlatformGroup(group: CartDeliveryGroup, groups: CartDeliveryGroup[]): boolean {
-  // The current public input interprets a missing seller as a wildcard.
-  return !group.sellerId && groups.some(
-    (other) => other !== group && other.shippingProfileSlug === group.shippingProfileSlug,
-  );
 }
 
 export interface CheckoutViewProps {
@@ -77,23 +56,22 @@ export function CheckoutView({
   const orderEnabled = useStorefrontModuleEnabled("order");
   const productEnabled = useStorefrontModuleEnabled("product");
   const paymentEnabled = useStorefrontModuleEnabled("payment");
-  const { enabled, cart, isLoading, isUpdating, actionError, openCart, checkoutIdentity, completeCheckout, selectShippingOption } = useCart();
+  const { enabled, cart, isLoading, isUpdating, actionError, openCart, checkoutIdentity, completeCheckout, selectShippingOption, changeDeliveryCountry } = useCart();
   const uncertain = !enabled || actionError === "auth" || actionError === "restore" || actionError === "unconfirmed";
   const cartReferenceMatches = checkoutCartReferenceMatches(expectedCartReference, cart?.id);
   const continueHref = productEnabled ? `/${encodeURIComponent(locale)}/products` : `/${encodeURIComponent(locale)}`;
 
-  const initialFormData = (): CustomerShippingAddress => ({
+  const initialFormData = (): Omit<CustomerShippingAddress, "countryCode"> => ({
     fullName: "",
     email: cart?.email || "",
     phone: "",
-    countryCode: cart?.countryCode || (isRu ? "RU" : "US"),
     city: "",
     streetAddress: "",
     postalCode: "",
-    paymentMethod: "card",
     notes: "",
   });
   const [formData, setFormData] = useState(initialFormData);
+  const [countryDraft, setCountryDraft] = useState<string | null>(null);
   const [formIdentity, setFormIdentity] = useState(checkoutIdentity);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -107,28 +85,37 @@ export function CheckoutView({
   if (formIdentity !== checkoutIdentity) {
     setFormIdentity(checkoutIdentity);
     setFormData(initialFormData());
+    setCountryDraft(null);
     setUnconfirmedInput(null);
     setCompletedOrder(null);
     setErrorMessage(null);
   }
 
   const deliveryGroups = cart?.deliveryGroups;
-  const shippingSelections = deliveryGroups?.flatMap((group) => {
-    const selected = confirmedOption(group);
-    return selected ? [selectionFor(group, selected.id)] : [];
-  });
-  const countryMatches = !cart?.countryCode || formData.countryCode === cart.countryCode;
-  const deliveryReady = countryMatches && deliveryGroups !== undefined &&
-    shippingSelections?.length === deliveryGroups.length &&
-    !deliveryGroups.some((group) => ambiguousPlatformGroup(group, deliveryGroups));
+  const requiresShipping = deliveryGroups === undefined || deliveryGroups.length > 0;
+  const groupsAddressable = !!deliveryGroups && checkoutDeliveryGroupsAddressable(deliveryGroups);
+  const shippingSelections = deliveryGroups ? checkoutShippingSelections(deliveryGroups) : null;
+  const countryInput = countryDraft ?? cart?.countryCode ?? "";
+  const countryCode = normalizeDeliveryCountry(countryInput);
+  const confirmedCountryCode = normalizeDeliveryCountry(cart?.countryCode ?? "");
+  const countryMatches = !requiresShipping || (countryCode !== null && countryCode === confirmedCountryCode);
+  const deliveryReady = countryMatches && !!deliveryGroups &&
+    shippingSelections !== null && shippingSelections.length === deliveryGroups.length;
   const currencyCode = cart?.currencyCode ?? "";
-  const deliveryMessage = !countryMatches ? "Update the cart delivery country before checking out."
-    : deliveryGroups === undefined ? "Delivery options could not be confirmed."
-      : "Choose a confirmed shipping method for each delivery group.";
-  const deliveryMessageRu = !countryMatches ? "Укажите страну доставки в корзине перед оформлением."
-    : deliveryGroups === undefined ? "Не удалось подтвердить варианты доставки."
-      : "Выберите подтверждённый способ доставки для каждой группы.";
-  const deliveryError = isRu ? deliveryMessageRu : deliveryMessage;
+  const deliveryError = !countryMatches ? checkoutText("deliveryCountryApplyHint")
+    : deliveryGroups && !groupsAddressable ? checkoutText("deliveryGroupsUnavailable")
+    : deliveryGroups === undefined
+      ? (isRu ? "Не удалось подтвердить варианты доставки." : "Delivery options could not be confirmed.")
+      : (isRu ? "Выберите подтверждённый способ доставки для каждой группы." : "Choose a confirmed shipping method for each delivery group.");
+
+  const applyCountry = async () => {
+    if (!countryCode || countryMatches || !cartReferenceMatches || uncertain || isLoading ||
+        isUpdating || submitting.current || unconfirmedInput) return;
+    setErrorMessage(null);
+    if (!(await changeDeliveryCountry(countryCode))) {
+      setErrorMessage(checkoutText("deliveryCountryUnconfirmed"));
+    }
+  };
 
   const handleInputChange = (
     e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>,
@@ -137,18 +124,12 @@ export function CheckoutView({
     setFormData((prev) => ({ ...prev, [name]: value }));
   };
 
-  const handleShippingOptionChange = async (index: number, optionId: string) => {
-    if (!cartReferenceMatches || uncertain || isLoading || isUpdating) return;
-    const group = deliveryGroups?.[index];
-    if (!deliveryGroups || !group || !countryMatches || ambiguousPlatformGroup(group, deliveryGroups) ||
-        !group.availableShippingOptions.some((option) => option.active && option.id === optionId)) return;
-    const selections = deliveryGroups.flatMap((current, i) => {
-      const id = i === index ? optionId : confirmedOption(current)?.id;
-      return id ? [selectionFor(current, id)] : [];
-    });
-    // The owner replaces the selection set. Keep the other confirmed choices; never
-    // assign a group another group's rate or overwrite an ambiguous seller scope.
-    if (deliveryGroups.some((current) => confirmedOption(current) && ambiguousPlatformGroup(current, deliveryGroups))) return;
+  const handleShippingOptionChange = async (groupKey: string, optionId: string) => {
+    if (!cartReferenceMatches || uncertain || isLoading || isUpdating || !deliveryGroups || !countryMatches ||
+        submitting.current || unconfirmedInput) return;
+    const selections = checkoutShippingSelections(deliveryGroups, { groupKey, optionId });
+    if (!selections) return;
+    // Full replacement: keep only currently available, confirmed selections in other groups.
     if (!(await selectShippingOption(undefined, selections))) {
       setErrorMessage(deliveryError);
     } else {
@@ -209,7 +190,7 @@ export function CheckoutView({
       );
       return;
     }
-    if (!formData.city.trim() || !formData.streetAddress.trim()) {
+    if (requiresShipping && (!formData.city.trim() || !formData.streetAddress.trim())) {
       setErrorMessage(
         isRu
           ? "Пожалуйста, заполните адрес доставки"
@@ -230,20 +211,19 @@ export function CheckoutView({
           email: formData.email.trim(),
           phone: formData.phone.trim(),
         },
-        shippingAddress: {
-          countryCode: formData.countryCode,
+        shippingAddress: requiresShipping ? {
+          countryCode: confirmedCountryCode ?? undefined,
           city: formData.city.trim(),
           streetAddress: formData.streetAddress.trim(),
           postalCode: formData.postalCode.trim(),
-        },
-        paymentMethod: formData.paymentMethod,
+        } : undefined,
         notes: formData.notes?.trim() || null,
       });
 
       const input = unconfirmedInput ?? {
         cartId: cart.id,
         shippingSelections: shippingSelections?.length ? shippingSelections : undefined,
-        countryCode: formData.countryCode,
+        countryCode: confirmedCountryCode ?? undefined,
         locale,
         createFulfillment: true,
         metadata: checkoutMetadata,
@@ -402,10 +382,7 @@ export function CheckoutView({
           </h1>
         </div>
 
-        <div className="flex items-center gap-2 rounded-xl border border-border/80 bg-secondary/50 px-3 py-1.5 text-xs text-muted-foreground">
-          <Lock className="h-3.5 w-3.5 text-emerald-500" />
-          <span>{isRu ? "Безопасное соединение SSL" : "Secure 256-bit SSL"}</span>
-        </div>
+
       </div>
 
       {errorMessage && (
@@ -443,6 +420,8 @@ export function CheckoutView({
                 <input
                   type="text"
                   name="fullName"
+                  autoComplete="name"
+                  maxLength={120}
                   required
                   placeholder={isRu ? "Иван Иванов" : "John Doe"}
                   value={formData.fullName}
@@ -459,6 +438,8 @@ export function CheckoutView({
                 <input
                   type="email"
                   name="email"
+                  autoComplete="email"
+                  maxLength={254}
                   required
                   placeholder="name@example.com"
                   value={formData.email}
@@ -475,6 +456,8 @@ export function CheckoutView({
                 <input
                   type="tel"
                   name="phone"
+                  autoComplete="tel"
+                  maxLength={64}
                   required
                   placeholder="+7 (999) 000-00-00"
                   value={formData.phone}
@@ -486,7 +469,7 @@ export function CheckoutView({
           </div>
 
           {/* Section 2: Delivery Address */}
-          <div className="rounded-3xl border border-border bg-card p-6 sm:p-8 shadow-xs">
+          {requiresShipping && <div className="rounded-3xl border border-border bg-card p-6 sm:p-8 shadow-xs">
             <div className="flex items-center gap-3 border-b border-border/60 pb-4">
               <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary">
                 2
@@ -498,31 +481,30 @@ export function CheckoutView({
 
             <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
-                <label className="mb-1.5 block text-xs font-semibold text-foreground">
-                  {isRu ? "Страна" : "Country"}
+                <label htmlFor="checkout-delivery-country" className="mb-1.5 block text-xs font-semibold text-foreground">
+                  {checkoutText("deliveryCountryCode")}
                 </label>
-                <select
-                  name="countryCode"
-                  value={formData.countryCode}
-                  onChange={handleInputChange}
-                  className="w-full rounded-xl border border-input bg-background px-3.5 py-2.5 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
-                >
-                  <option value="RU">
-                    {isRu ? "Россия (RU)" : "Russian Federation (RU)"}
-                  </option>
-                  <option value="BY">
-                    {isRu ? "Беларусь (BY)" : "Belarus (BY)"}
-                  </option>
-                  <option value="KZ">
-                    {isRu ? "Казахстан (KZ)" : "Kazakhstan (KZ)"}
-                  </option>
-                  <option value="US">
-                    {isRu ? "США (US)" : "United States (US)"}
-                  </option>
-                  <option value="DE">
-                    {isRu ? "Германия (DE)" : "Germany (DE)"}
-                  </option>
-                </select>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    id="checkout-delivery-country"
+                    name="countryCode"
+                    autoComplete="country"
+                    autoCapitalize="characters"
+                    maxLength={2}
+                    value={countryInput}
+                    onChange={(event) => setCountryDraft(event.target.value)}
+                    aria-describedby="checkout-delivery-country-hint"
+                    className="min-w-16 w-20 rounded-xl border border-input bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+                  />
+                  <button type="button" onClick={() => void applyCountry()}
+                    disabled={!countryCode || countryMatches || isUpdating}
+                    className="rounded-lg border border-border px-3 py-2 text-sm font-medium hover:bg-accent disabled:opacity-50">
+                    {checkoutText("deliveryCountryApply")}
+                  </button>
+                </div>
+                <p id="checkout-delivery-country-hint" className="mt-1 text-xs text-muted-foreground">
+                  {checkoutText("deliveryCountryApplyHint")}
+                </p>
               </div>
 
               <div>
@@ -533,6 +515,8 @@ export function CheckoutView({
                 <input
                   type="text"
                   name="city"
+                  autoComplete="address-level2"
+                  maxLength={100}
                   required
                   placeholder={isRu ? "Москва" : "New York"}
                   value={formData.city}
@@ -549,6 +533,8 @@ export function CheckoutView({
                 <input
                   type="text"
                   name="streetAddress"
+                  autoComplete="street-address"
+                  maxLength={200}
                   required
                   placeholder={
                     isRu
@@ -568,6 +554,8 @@ export function CheckoutView({
                 <input
                   type="text"
                   name="postalCode"
+                  autoComplete="postal-code"
+                  maxLength={24}
                   placeholder="101000"
                   value={formData.postalCode}
                   onChange={handleInputChange}
@@ -582,6 +570,8 @@ export function CheckoutView({
                 <input
                   type="text"
                   name="notes"
+                  autoComplete="off"
+                  maxLength={500}
                   placeholder={
                     isRu
                       ? "Код домофона, удобное время доставки"
@@ -593,7 +583,7 @@ export function CheckoutView({
                 />
               </div>
             </div>
-          </div>
+          </div>}
 
           {/* Section 3: Delivery Options */}
           <div className="rounded-3xl border border-border bg-card p-6 sm:p-8 shadow-xs">
@@ -612,26 +602,31 @@ export function CheckoutView({
                 <p className="text-sm text-muted-foreground">{isRu ? "Доставка не требуется." : "No shipping is required."}</p>
               )}
               {deliveryGroups?.map((group, index) => {
-                const selected = confirmedOption(group);
+                const selected = confirmedCheckoutShippingOption(group);
                 const options = group.availableShippingOptions.filter((option) => option.active);
-                const ambiguous = ambiguousPlatformGroup(group, deliveryGroups ?? []);
+                const groupKey = checkoutDeliveryGroupKey(group);
                 return (
-                  <fieldset key={JSON.stringify([group.shippingProfileSlug, group.sellerId])}
-                    disabled={!countryMatches || ambiguous || isSubmitting || isUpdating}
+                  <fieldset key={groupsAddressable ? groupKey : index}
+                    disabled={!countryMatches || !groupsAddressable || isSubmitting || isUpdating}
                     className="min-w-0 space-y-2 rounded-xl border border-border p-3 sm:p-4">
                     <legend className="px-1 text-sm font-semibold">
                       {isRu ? `Группа доставки ${index + 1}` : `Delivery group ${index + 1}`} · {group.shippingProfileSlug}
                     </legend>
-                    {(options.length === 0 || ambiguous) && (
-                      <p className="text-sm text-muted-foreground">
-                        {isRu ? "Нет доступного способа доставки для этой группы." : "No shipping option is available for this group."}
+                    {groupsAddressable && options.length > 0 && group.selectedShippingOptionId && !selected && (
+                      <p role="status" className="text-sm text-muted-foreground">
+                        {checkoutText("deliverySelectionExpired")}
                       </p>
                     )}
-                    {!ambiguous && options.map((option) => (
+                    {groupsAddressable && options.length === 0 && (
+                      <p className="text-sm text-muted-foreground">
+                        {checkoutText("deliveryNoOptions")}
+                      </p>
+                    )}
+                    {groupsAddressable && options.map((option) => (
                       <label key={option.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-3 text-sm">
                         <span className="flex min-w-0 items-center gap-2">
                           <input type="radio" name={`shippingOption-${index}`} checked={selected?.id === option.id}
-                            onChange={() => void handleShippingOptionChange(index, option.id)} />
+                            onChange={() => void handleShippingOptionChange(groupKey, option.id)} />
                           <span className="break-words">{option.name}</span>
                         </span>
                         <span className="font-semibold tabular-nums">{option.amount} {option.currencyCode}</span>
@@ -643,89 +638,12 @@ export function CheckoutView({
             </div>
           </div>
 
-          {/* Section 4: Payment Method */}
-          <div className="rounded-3xl border border-border bg-card p-6 sm:p-8 shadow-xs">
-            <div className="flex items-center gap-3 border-b border-border/60 pb-4">
-              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary">
-                4
-              </span>
-              <h2 className="text-lg font-bold text-foreground">
-                {isRu ? "Способ оплаты" : "Payment Method"}
-              </h2>
-            </div>
-
-            <div className="mt-6 space-y-3">
-              {[
-                {
-                  id: "card",
-                  title: isRu ? "Банковская карта онлайн" : "Credit or Debit Card",
-                  desc: isRu
-                    ? "Мир, Visa, Mastercard через защищенный платежный шлюз"
-                    : "Secure card processing via gateway",
-                  icon: CreditCard,
-                },
-                {
-                  id: "cod",
-                  title: isRu ? "Оплата при получении" : "Cash on Delivery (COD)",
-                  desc: isRu
-                    ? "Оплата наличными или картой курьеру при вручении"
-                    : "Pay with cash or card upon receiving order",
-                  icon: Wallet,
-                },
-                {
-                  id: "transfer",
-                  title: isRu ? "Банковский перевод / Счет" : "Bank Transfer",
-                  desc: isRu
-                    ? "Оплата по банковским реквизитам или счету"
-                    : "Invoice and bank wire transfer",
-                  icon: HelpCircle,
-                },
-              ].map((method) => {
-                const isSelected = formData.paymentMethod === method.id;
-                const Icon = method.icon;
-                return (
-                  <label
-                    key={method.id}
-                    onClick={() =>
-                      setFormData((prev) => ({
-                        ...prev,
-                        paymentMethod: method.id as "card" | "cod" | "transfer",
-                      }))
-                    }
-                    className={`flex items-start gap-3 p-4 rounded-2xl border transition cursor-pointer ${
-                      isSelected
-                        ? "border-primary bg-primary/5 ring-1 ring-primary"
-                        : "border-border bg-background/60 hover:bg-muted/40"
-                    }`}
-                  >
-                    <input
-                      type="radio"
-                      name="paymentMethod"
-                      checked={isSelected}
-                      onChange={() =>
-                        setFormData((prev) => ({
-                          ...prev,
-                          paymentMethod: method.id as "card" | "cod" | "transfer",
-                        }))
-                      }
-                      className="h-4 w-4 mt-1 text-primary focus:ring-primary"
-                    />
-                    <div className="flex-1">
-                      <div className="flex items-center gap-2">
-                        <Icon className="h-4 w-4 text-primary" />
-                        <span className="text-sm font-semibold text-foreground">
-                          {method.title}
-                        </span>
-                      </div>
-                      <p className="mt-0.5 text-xs text-muted-foreground">
-                        {method.desc}
-                      </p>
-                    </div>
-                  </label>
-                );
-              })}
-            </div>
-          </div>
+          {paymentEnabled && (
+            <section className="rounded-3xl border border-border bg-card p-6 sm:p-8">
+              <h2 className="text-lg font-bold text-foreground">{checkoutText("paymentSection")}</h2>
+              <p className="mt-2 text-sm text-muted-foreground">{checkoutText("paymentStatusNote")}</p>
+            </section>
+          )}
         </fieldset>
 
         {/* Right Column: Order Summary & Placement (4 cols) */}
@@ -821,25 +739,7 @@ export function CheckoutView({
               </button>
             </div>
 
-            {/* Trust Badges */}
-            <div className="mt-6 pt-4 border-t border-border/60 space-y-2 text-[11px] text-muted-foreground">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="h-4 w-4 text-emerald-500 shrink-0" />
-                <span>
-                  {isRu
-                    ? "Гарантия защиты покупателя и безопасной оплаты"
-                    : "100% Secure Checkout & Buyer Protection"}
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <Package className="h-4 w-4 text-primary shrink-0" />
-                <span>
-                  {isRu
-                    ? "Возврат или обмен товара в течение 14 дней"
-                    : "14-day easy returns and exchanges"}
-                </span>
-              </div>
-            </div>
+
           </div>
         </div>
       </form>

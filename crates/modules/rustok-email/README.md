@@ -27,7 +27,9 @@
 - `EmailConfig`
 - `PasswordResetEmail`
 - `PasswordResetEmailSender`
-- `EmailDeliveryPort`
+- [`EmailDeliveryPort`](ports/README.md), from `rustok-email-ports`. Template
+  delivery consumers use this port; the old `TransactionalEmailSender` API
+  is no longer exported.
 
 ## Known Limitations / Pending Implementation
 

@@ -27,14 +27,65 @@ wires Cart SSR and the optional buyer assets explicitly.
   search, filters, sorting, page and display currency without copying the previous
   product's SKU or quote selectors. The detail panel's Back to catalog link
   focuses the results on the same page without issuing a new query.
+  Detail breadcrumbs link to the localized home and clean Catalog route.
+  A primary category appears only if its exact ID resolves in the existing
+  Product catalog options. Its link carries only the category filter, while
+  the current entry uses the same localized title as the detail header.
+  When description and specifications are both present, the Product detail
+  adapter enhances their fragment anchors into a keyboard-operable tab list.
+  Description is the default; direct section fragments select the corresponding
+  panel, while ordinary tab activation never changes the URL or buyer state.
+  Both sections and their anchors remain accessible without JavaScript, and
+  a single available section is rendered by itself.
   Prices and compare-at labels come from Product's
   catalog snapshot, not from the buyer quote. The published Page Builder Product
   Showcase can open this route via the host's locale-aware `catalog:open` action.
   Product detail places the owner-ordered photo gallery beside the existing
   buyer panel on wide screens and stacks them on small screens. Thumbnail
   selection uses native labeled radios in both web hosts and does not depend
-  on buyer hydration or modify the Product/Cart request state. Page Builder
-  purchase links continue to use the existing SKU and quantity handoff.
+  on buyer hydration or modify the Product/Cart request state. The first photo
+  in Product's order loads eagerly; other main images are lazy. Full-size photo
+  links keep a direct safe media link as the no-JavaScript fallback. When the
+  standalone gallery asset is available, that control opens a viewport-sized
+  native dialog from the active SKU or thumbnail photo. Previous/next controls
+  and arrows wrap only within the dialog; Escape closes it and focus returns
+  to the opener. The dialog does not change buyer or thumbnail selection.
+  The Product detail asset is independent of Cart and the Product buyer WASM.
+  The copy action shares a same-origin Product identity link with an optional
+  exact SKU; pricing, quantity, search, Cart and other session selectors are
+  excluded. The original link is usable without the asset, and a read-only
+  copy field is provided if Clipboard access is unavailable. Variant
+  options are labeled controls backed by the Product owner's existing axis and
+  quote state. A swatch shows a thumbnail only when every SKU compatible with
+  the other selected options uses the same available Product photo attachment.
+  Missing photos and ambiguous combinations keep the text-only label.
+  The exact SKU availability badge reads the Product inventory snapshot before
+  any quote or Cart action. It distinguishes in-stock demand, out of stock,
+  backorderable demand and unavailable quantities without showing stock counts
+  or promising delivery. Invalid quantity input is treated as one only for the
+  badge; Cart still rechecks stock and validates the requested quantity.
+  The editable quantity field also has step buttons bounded to positive i32
+  values. An explicit increase from invalid input resets it to one; blocked
+  steps leave the current quantity and quote unchanged. Stock does not clamp
+  the shopper’s requested quantity.
+  A SKU can point to an attachment in that product’s gallery. The
+  initial SSR selection and later exact SKU changes select that photo (or the
+  product cover when none is assigned); shoppers can then browse thumbnails
+  independently. Page Builder purchase links continue to use the existing SKU
+  and quantity handoff.
+  The optional Product Relations storefront rail appears below detail only for
+  admitted related items. Native delivery uses the trusted Product storefront
+  scope, effective tenant/channel activation and the existing Media URL resolver.
+  A standalone GraphQL client fetches the same Product Relations projection.
+  Relation read failures or an empty result do not remove the Product detail.
+  The independent Same Brand rail uses one channel-scoped published Product
+  catalog page only when the current Product has a sole active primary Brand.
+  It excludes the current Product and duplicates, renders at most eight links,
+  and neither requests a display currency nor renders prices or buyer state.
+  The scoped buyer island updates these rails after explicit currency changes:
+  stale prices vanish immediately, links retain the new currency, and only
+  identity-matched quotes from the live Cart/auth scope can be displayed.
+  The original card order and images stay in place.
   The GraphQL adapter distinguishes a missing response field from an explicit null
   product. It decodes camelCase search options separately from the native payload.
   On wider screens, search and facets sit beside the results in a two-column layout;
@@ -135,9 +186,19 @@ Browser quote display, selection feedback and late add success are fenced by the
 verified quote context as well as input, auth, Cart policy and route changes;
 server admission remains independent. The host returns the effective selection URL, retaining the current Cart reference and
 the selected handle (including catalog auto-selection) rather than reusing a stale snapshot.
-  A confirmed add for the current buyer cycle opens the Cart owner's drawer
-  when mounted. A separate notice can reopen that drawer without another
-  mutation. An obsolete input, retired scope or unconfirmed response cannot
-  trigger it. Locked
-native/WASM builds and mounted capability, actor, navigation, in-flight and
-real-service evidence are still required before release. See the [shared storefront continuation](../../../../docs/modules/page-builder-backlog.md#storefront-and-identity-continuation-2026-11-13--open).
+A confirmed add for the current buyer cycle opens the Cart owner's drawer
+when mounted. A separate notice can reopen that drawer without another
+mutation. An obsolete input, retired scope or unconfirmed response cannot
+trigger it. This notice also offers Checkout while the Cart owner still
+confirms the exact Add receipt, active Cart and current Product SKU. The
+link uses the mounted Commerce route and performs no Cart write or
+automatic navigation.
+
+Locked native/WASM builds and mounted capability, actor, navigation,
+in-flight and real-service evidence are still required before release.
+See the [shared storefront continuation](../../../../docs/modules/page-builder-backlog.md#storefront-and-identity-continuation-2026-11-13--open).
+
+The Product page shows links to the description and specifications when both
+are present. These links and the full content work without hydration. Empty
+descriptions and specification rows are not rendered. The SKU gallery
+selection uses only the same deliverable photos shown by the gallery.

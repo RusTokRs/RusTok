@@ -22,6 +22,7 @@ export type {
   StorefrontProductAttributeValue,
   StorefrontProductDetail,
   StorefrontProductListItem,
+  StorefrontProductListPrice,
   StorefrontProductListResponse,
   StorefrontProductPrice,
   StorefrontProductPricing,
@@ -82,6 +83,8 @@ export { normalizeCatalogSort, parseCatalogPage } from "./catalog/pagination";
 
 export { CatalogSection } from "./components/catalog-section";
 export { ProductCard } from "./components/product-card";
+export { SameBrandProductsSection } from "./components/same-brand-products-section";
+export { ProductBreadcrumbs } from "./components/product-breadcrumbs";
 export {
   ProductDetailView,
   type ProductDetailViewProps,

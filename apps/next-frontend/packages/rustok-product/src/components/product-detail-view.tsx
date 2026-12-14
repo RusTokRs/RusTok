@@ -10,9 +10,10 @@
 
 "use client";
 
-import { useId, useMemo } from "react";
+import { useCallback, useId, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Package } from "lucide-react";
+import { ArrowLeft, ChevronLeft, ChevronRight, ExternalLink, Maximize2, Package, X } from "lucide-react";
+import { Button } from "@/shared/ui/base/button";
 import { useTranslations } from "@rustok/next-fluent/client";
 import {
   ProductBuyerPanel,
@@ -23,32 +24,54 @@ import {
   buildProductSpecifications,
 } from "../catalog/specifications";
 import { storefrontCatalogReturnHref } from "../catalog/pagination";
-import type { StorefrontProductImage } from "../api/types";
+import { storefrontProductTranslation } from "../catalog/localized-product";
+import { ProductShareLink } from "./product-share-link";
+import { ProductDetailSections } from "./product-detail-sections";
+import type { StorefrontProductImage, StorefrontProductVariant } from "../api/types";
 
 export type ProductDetailViewProps = ProductBuyerPanelProps;
 
+function isOriginalImageLink(url: string): boolean {
+  return (
+    url.startsWith("https://") ||
+    url.startsWith("http://") ||
+    (url.startsWith("/") &&
+      !url.startsWith("//") &&
+      !url.includes(String.fromCharCode(92)) &&
+      !/[\r\n\t]/.test(url))
+  );
+}
+
 function ProductGallery({
-  images,
+  images: ownerImages,
   title,
+  preferredImageId,
 }: {
   images: StorefrontProductImage[];
   title: string;
+  preferredImageId: string | null;
 }) {
   const t = useTranslations("Product");
   const group = useId();
-  const renderImage = (image: StorefrontProductImage, index: number) => (
-    // The Product owner resolves the source and alt text in the storefront locale.
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
-      src={image.url}
-      alt={image.altText?.trim() || (index === 0 ? title : t("galleryImage", { number: index + 1 }))}
-      loading={index === 0 ? "eager" : "lazy"}
-      className="h-full w-full object-contain"
-    />
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const triggerRef = useRef<HTMLAnchorElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const [lightboxImageId, setLightboxImageId] = useState<string | null>(null);
+  // Stable sorting preserves Product's attachment ordering when positions tie.
+  const images = useMemo(
+    () => ownerImages.filter((image) => image.url.trim()).sort((left, right) => left.position - right.position),
+    [ownerImages],
   );
+  // One Media asset can back more than one Product attachment (with different alt text).
+  const [manualImageId, setManualImageId] = useState<string | null>(null);
+  const activeIndex = Math.max(
+    0,
+    images.findIndex((image) => image.id === (manualImageId ?? preferredImageId)),
+  );
+  const active = images[activeIndex];
   const frame = "aspect-square min-w-0 items-center justify-center overflow-hidden rounded-xl border border-border bg-muted/30 p-4 sm:p-6";
 
-  if (images.length === 0) {
+  if (!active) {
     return (
       <div className={`flex flex-col gap-3 text-sm text-muted-foreground ${frame}`}>
         <Package aria-hidden="true" className="size-12" />
@@ -56,33 +79,184 @@ function ProductGallery({
       </div>
     );
   }
-  if (images.length === 1) {
-    return <div className={`flex ${frame}`}>{renderImage(images[0], 0)}</div>;
-  }
+
+  // The owner orders the published media, including the featured item first.
+  const move = (offset: number) => {
+    const target = (activeIndex + offset + images.length) % images.length;
+    setManualImageId(images[target].id);
+  };
+  const lightboxIndex = Math.max(
+    0,
+    images.findIndex((image) => image.id === lightboxImageId),
+  );
+  const lightboxImage = lightboxImageId === null ? null : images[lightboxIndex];
+  const moveLightbox = (offset: number) => {
+    const target = (lightboxIndex + offset + images.length) % images.length;
+    setLightboxImageId(images[target].id);
+  };
+  const imageAlt = (image: StorefrontProductImage, index: number) =>
+    image.altText?.trim() || (index === 0 ? title : t("galleryImage", { number: index + 1 }));
 
   return (
-    <fieldset className="grid min-w-0 grid-cols-4 gap-2 sm:grid-cols-6">
-      <legend className="sr-only">{t("galleryTitle")}</legend>
-      {images.map((image, index) => {
-        const id = `${group}-${index}`;
-        return (
-          <div key={id} className="contents">
-            <input id={id} className="peer sr-only" name={group} type="radio" defaultChecked={index === 0} />
-            <div className={`col-span-full row-start-1 hidden peer-checked:flex ${frame}`}>
-              {renderImage(image, index)}
-            </div>
-            <label
-              htmlFor={id}
-              className="flex aspect-square min-w-0 cursor-pointer items-center justify-center overflow-hidden rounded-lg border border-border bg-card p-1.5 hover:border-primary peer-checked:border-primary peer-checked:ring-1 peer-checked:ring-primary peer-focus-visible:ring-2 peer-focus-visible:ring-ring"
+    <section aria-label={t("galleryTitle")} className={images.length > 1 ? "grid min-w-0 gap-3 sm:grid-cols-[4.25rem_minmax(0,1fr)]" : "min-w-0"}>
+      <div className="relative min-w-0 sm:col-start-2">
+        <div className={`flex ${frame}`}>
+          {/* The Product owner resolves each image URL and localized alt text. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={active.url}
+            alt={imageAlt(active, activeIndex)}
+            loading="eager"
+            fetchPriority={activeIndex === 0 ? "high" : "auto"}
+            className="h-full w-full object-contain"
+          />
+        </div>
+        {isOriginalImageLink(active.url) && (
+          <Button asChild variant="outline" size="icon" className="absolute end-2 top-2">
+            <a
+              ref={triggerRef}
+              href={active.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={t("galleryEnlarge")}
+              aria-haspopup="dialog"
+              onClick={(event) => {
+                if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                const dialog = dialogRef.current;
+                if (!dialog || typeof dialog.showModal !== "function") return;
+                try {
+                  dialog.showModal();
+                } catch {
+                  // Modified clicks and browsers without modal support retain the original link.
+                  return;
+                }
+                event.preventDefault();
+                setLightboxImageId(active.id);
+                closeRef.current?.focus();
+              }}
             >
-              <span className="sr-only">{t("galleryImage", { number: index + 1 })}</span>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={image.url} alt="" loading="lazy" className="h-full w-full object-contain" />
-            </label>
+              <Maximize2 aria-hidden="true" />
+            </a>
+          </Button>
+        )}
+        {images.length > 1 && (
+          <div className="mt-2 flex items-center justify-center gap-3">
+            <Button type="button" variant="outline" size="icon" aria-label={t("galleryPrevious")} onClick={() => move(-1)}>
+              <ChevronLeft aria-hidden="true" className="rtl:rotate-180" />
+            </Button>
+            <span aria-live="polite" aria-atomic="true" className="min-w-14 text-center text-sm tabular-nums text-muted-foreground">
+              {activeIndex + 1} / {images.length}
+            </span>
+            <Button type="button" variant="outline" size="icon" aria-label={t("galleryNext")} onClick={() => move(1)}>
+              <ChevronRight aria-hidden="true" className="rtl:rotate-180" />
+            </Button>
           </div>
-        );
-      })}
-    </fieldset>
+        )}
+      </div>
+
+      {images.length > 1 && (
+        <fieldset className="min-w-0 sm:col-start-1 sm:row-start-1">
+          <legend className="sr-only">{t("galleryTitle")}</legend>
+          <div className="flex gap-2 overflow-auto p-1 sm:max-h-[min(55vw,28rem)] sm:flex-col">
+            {images.map((image, index) => {
+              const id = `${group}-${index}`;
+              return (
+                <div key={image.id} className="shrink-0">
+                  <input
+                    id={id}
+                    className="peer sr-only"
+                    name={group}
+                    type="radio"
+                    checked={activeIndex === index}
+                    onChange={() => setManualImageId(image.id)}
+                  />
+                  <label
+                    htmlFor={id}
+                    className="flex size-14 cursor-pointer items-center justify-center overflow-hidden rounded-lg border border-border bg-card p-1 hover:border-primary peer-checked:border-primary peer-checked:ring-1 peer-checked:ring-primary peer-focus-visible:ring-2 peer-focus-visible:ring-ring"
+                  >
+                    <span className="sr-only">
+                      {t("galleryImage", { number: index + 1 })}
+                      {image.altText?.trim() && `: ${image.altText.trim()}`}
+                    </span>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={image.url} alt="" loading="lazy" className="h-full w-full object-contain" />
+                  </label>
+                </div>
+              );
+            })}
+          </div>
+        </fieldset>
+      )}
+      <dialog
+        ref={dialogRef}
+        aria-labelledby={group + "-lightbox-title"}
+        className="fixed inset-0 m-0 h-dvh max-h-none w-dvw max-w-none overscroll-contain border-0 bg-background p-0 text-foreground backdrop:bg-black/80"
+        onClose={(event) => {
+          if (event.currentTarget.open) return;
+          setLightboxImageId(null);
+          triggerRef.current?.focus({ preventScroll: true });
+        }}
+        onKeyDown={(event) => {
+          if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey ||
+              images.length < 2 || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+          event.preventDefault();
+          const direction = window.getComputedStyle(event.currentTarget).direction === "rtl" ? -1 : 1;
+          moveLightbox((event.key === "ArrowRight" ? 1 : -1) * direction);
+        }}
+      >
+        <div className="flex h-full min-h-0 flex-col overscroll-contain">
+          <header className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-3">
+            <h2 id={group + "-lightbox-title"} className="min-w-0 truncate font-semibold">
+              {t("galleryTitle")}: {title}
+            </h2>
+            <Button
+              ref={closeRef}
+              type="button"
+              variant="outline"
+              size="icon"
+              aria-label={t("galleryClose")}
+              onClick={() => dialogRef.current?.close()}
+            >
+              <X aria-hidden="true" />
+            </Button>
+          </header>
+          {lightboxImage && (
+            <>
+              <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden p-3 sm:p-5">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={lightboxImage.url}
+                  alt={imageAlt(lightboxImage, lightboxIndex)}
+                  className="h-full w-full object-contain"
+                />
+              </div>
+              <footer className="flex shrink-0 flex-wrap items-center justify-center gap-2 border-t border-border px-3 py-3">
+                {images.length > 1 && (
+                  <Button type="button" variant="outline" size="icon" aria-label={t("galleryPrevious")} onClick={() => moveLightbox(-1)}>
+                    <ChevronLeft aria-hidden="true" className="rtl:rotate-180" />
+                  </Button>
+                )}
+                <span aria-live="polite" aria-atomic="true" className="px-2 text-sm tabular-nums text-muted-foreground">
+                  {t("galleryPosition", { number: lightboxIndex + 1, total: images.length })}
+                </span>
+                {images.length > 1 && (
+                  <Button type="button" variant="outline" size="icon" aria-label={t("galleryNext")} onClick={() => moveLightbox(1)}>
+                    <ChevronRight aria-hidden="true" className="rtl:rotate-180" />
+                  </Button>
+                )}
+                {isOriginalImageLink(lightboxImage.url) && (
+                  <Button asChild variant="outline" size="icon">
+                    <a href={lightboxImage.url} target="_blank" rel="noopener noreferrer" aria-label={t("galleryOpenImage")}>
+                      <ExternalLink aria-hidden="true" />
+                    </a>
+                  </Button>
+                )}
+              </footer>
+            </>
+          )}
+        </div>
+      </dialog>
+    </section>
   );
 }
 
@@ -92,6 +266,26 @@ export function ProductDetailView({
   ...buyerProps
 }: ProductDetailViewProps) {
   const t = useTranslations("Product");
+  const initialRoute = buyerProps.initialRoute;
+  const [observedVariant, setObservedVariant] = useState<{
+    product: typeof product;
+    route: typeof initialRoute;
+    variant: StorefrontProductVariant | null;
+  } | null>(null);
+  const onSelectedVariantChange = useCallback((variant: StorefrontProductVariant | null) => {
+    setObservedVariant({ product, route: initialRoute, variant });
+  }, [product, initialRoute]);
+  const selectedVariant =
+    observedVariant?.product === product && observedVariant.route === initialRoute
+      ? observedVariant.variant
+      : initialRoute?.selection.status === "selected"
+        ? initialRoute.selection.variant
+        : null;
+  const shareVariantId = selectedVariant &&
+    product.variants.some((variant) => variant.id === selectedVariant.id)
+      ? selectedVariant.id
+      : undefined;
+  const preferredImageId = selectedVariant?.imageId ?? null;
   const isBundle =
     product.productType?.toLowerCase() === "bundle" ||
     product.tags.some((tag) => tag.toLowerCase() === "bundle");
@@ -103,22 +297,25 @@ export function ProductDetailView({
     () => buildProductSpecifications(product, specificationLabels),
     [product, specificationLabels],
   );
-  const translation =
-    product.translations.find((value) => value.locale === locale) ??
-    product.translations[0];
+  const translation = storefrontProductTranslation(product, locale);
   const title = translation?.title || product.handle || t("untitled");
   const hasDescription = Boolean(translation?.description?.trim());
   const hasSpecs = specifications.length > 0;
+  const descriptionId = `product-description-${product.id}`;
+  const specsId = `product-specifications-${product.id}`;
+  const catalogReturnHref = storefrontCatalogReturnHref(locale, buyerProps.initialSearch);
 
   return (
     <article className="space-y-6 pb-12">
-      <Link
-        href={storefrontCatalogReturnHref(locale, buyerProps.initialSearch)}
-        className="inline-flex items-center gap-1.5 rounded text-sm font-medium text-muted-foreground transition hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-      >
-        <ArrowLeft aria-hidden="true" className="size-4 rtl:rotate-180" />
-        {t("backToCatalog")}
-      </Link>
+      {catalogReturnHref.includes("?") && (
+        <Link
+          href={catalogReturnHref}
+          className="inline-flex items-center gap-1.5 rounded text-sm font-medium text-muted-foreground transition hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+        >
+          <ArrowLeft aria-hidden="true" className="size-4 rtl:rotate-180" />
+          {t("backToCatalog")}
+        </Link>
+      )}
 
       <div className="grid min-w-0 gap-5 lg:grid-cols-2 lg:gap-x-8">
         <header className="min-w-0 space-y-2 lg:col-start-2 lg:row-start-1">
@@ -133,39 +330,60 @@ export function ProductDetailView({
             )}
           </div>
           <h1 className="break-words text-2xl font-bold text-foreground sm:text-3xl">{title}</h1>
+          <ProductShareLink
+            key={JSON.stringify([buyerProps.path, product.id, shareVariantId])}
+            path={buyerProps.path}
+            productId={product.id}
+            variantId={shareVariantId}
+          />
         </header>
         <div className="min-w-0 lg:col-start-1 lg:row-span-2 lg:row-start-1">
-          <ProductGallery key={product.id} images={product.images ?? []} title={title} />
+          <ProductGallery
+            key={JSON.stringify([product.id, selectedVariant?.id, preferredImageId])}
+            images={product.images ?? []}
+            title={title}
+            preferredImageId={preferredImageId}
+          />
         </div>
         <div className="min-w-0 space-y-3 self-start rounded-xl border border-border bg-card p-4 sm:p-6 lg:col-start-2 lg:row-start-2">
           <h2 className="text-lg font-semibold text-foreground">{t("purchaseTitle")}</h2>
-          <ProductBuyerPanel {...buyerProps} product={product} locale={locale} />
+          <ProductBuyerPanel
+            {...buyerProps}
+            product={product}
+            locale={locale}
+            onSelectedVariantChange={onSelectedVariantChange}
+          />
         </div>
       </div>
 
       {(hasDescription || hasSpecs || product.tags.length > 0) && (
         <div className="space-y-6 rounded-xl border border-border bg-card p-4 sm:p-6">
-          {hasDescription && (
-            <section className="space-y-3">
-              <h2 className="text-lg font-semibold text-foreground">{t("description")}</h2>
-              <p className="whitespace-pre-line break-words text-sm leading-7 text-muted-foreground">
-                {translation?.description}
-              </p>
-            </section>
-          )}
-          {hasSpecs && (
-            <section className="space-y-3">
-              <h2 className="text-lg font-semibold text-foreground">{specificationLabels.title}</h2>
-              <dl className="divide-y divide-border rounded-lg border border-border">
-                {specifications.map((row) => (
-                  <div key={row.code} className="grid min-w-0 gap-1 px-4 py-3 text-sm sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] sm:gap-4">
-                    <dt className="break-words font-medium text-foreground">{row.label}</dt>
-                    <dd className="break-words text-muted-foreground">{row.value}</dd>
-                  </div>
-                ))}
-              </dl>
-            </section>
-          )}
+          <ProductDetailSections
+            label={t("pageSections")}
+            description={hasDescription ? {
+              id: descriptionId,
+              title: t("description"),
+              content: (
+                <p className="whitespace-pre-line break-words text-sm leading-7 text-muted-foreground">
+                  {translation?.description}
+                </p>
+              ),
+            } : undefined}
+            specifications={hasSpecs ? {
+              id: specsId,
+              title: specificationLabels.title,
+              content: (
+                <dl className="divide-y divide-border rounded-lg border border-border">
+                  {specifications.map((row) => (
+                    <div key={row.code} className="grid min-w-0 gap-1 px-4 py-3 text-sm sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] sm:gap-4">
+                      <dt className="break-words font-medium text-foreground">{row.label}</dt>
+                      <dd className="break-words text-muted-foreground">{row.value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              ),
+            } : undefined}
+          />
           {product.tags.length > 0 && (
             <ul className="flex flex-wrap gap-2">
               {product.tags.map((tag, index) => (

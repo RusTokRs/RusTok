@@ -3,6 +3,7 @@ mod brand_media;
 mod marketplace_financial;
 mod mutations;
 mod product_catalog;
+mod product_media;
 #[path = "safe_query.rs"]
 mod query;
 mod types;

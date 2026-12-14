@@ -13,6 +13,105 @@
   shared table; rollback removes donor triggers even if the singleton table is absent;
 - `ProductModule`, `CatalogService`, module-owned admin UI package `rustok-product/admin` and module-owned storefront UI package `rustok-product/storefront`.
 
+## Product photo viewer
+
+The Product storefront owns the full-size photo viewer on both web hosts.
+Opening it starts at the displayed photo (whether selected manually or by
+SKU). Previous/next and keyboard navigation stay inside the viewer; they do
+not select a SKU, change the gallery selection, or write buyer state.
+Displaying a photo uses the existing Product-authorized Media delivery URL.
+The viewer does not require Cart, Pricing, SEO, or Page Builder to be enabled
+and does not create a separate image endpoint.
+
+## Checkout after adding a product
+
+When Cart confirms an addition for the current buyer and exact selected SKU,
+the Product storefront can link to checkout from that confirmation. It uses
+Cart's checkout URL for the confirmed active Cart, not an old URL reference
+or a quote identifier. The link disappears if the buyer or Cart scope changes,
+the add is uncertain, or Commerce checkout is unavailable. It does not add
+another line, change checkout state, place an order, or open payment.
+
+## Selected SKU availability
+
+The storefront shows availability only for the exact selected SKU, using
+Product's current inventory projection and backorder policy independently of
+the price quote. The indicator distinguishes sufficient stock, a shortfall
+under a restrictive policy, no stock, and an item available to order beyond
+physical stock. It does not disclose inventory counts, reserve inventory, or
+promise a delivery date. Cart still revalidates the selected quantity when
+adding a line.
+
+## Quantity controls
+
+The Product buyer accepts direct quantity entry or a one-unit step in either
+direction. Both use the same positive GraphQL Int bound and the same edit
+path as manual input, retiring an earlier quote without writing to Cart.
+Decrementing stops at one; incrementing an invalid input deliberately
+recovers to one. The stepper does not clamp to a stock snapshot: availability,
+backorder policy and Cart admission still decide what can be purchased.
+
+## Product detail sections
+
+When both the localized description and the public specifications exist,
+the Product storefront enhances their two linked sections into tabs.
+Without JavaScript both sections remain rendered with ordinary fragment
+links. The existing description and specification fragments still open
+the matching panel; using the tabs does not write the buyer URL or change
+the selected SKU, quote, quantity or Cart. A lone section remains a normal
+section; blank or non-public content does not create a tab.
+
+## Product detail breadcrumbs
+
+The Product storefront renders a locale-aware trail from Home and Catalog to
+the current item. The optional category link uses the Product's exact primary
+category only when its ID resolves to a public Catalog filter option. The
+owner-provided label stays one link, even if it already describes a category
+path. No category links are inferred from the referrer or from the buyer's
+filters. Breadcrumb destinations do not carry buyer or checkout context; the
+separate back-to-catalog control still handles discovery state.
+
+## Same Brand on product details
+
+The Product storefront may show up to eight other published catalog items
+for the viewed Product's single primary Brand, using the same tenant, locale
+and channel as the detail. The Brand must be active and both capabilities must
+be enabled. Membership uses existing Product brand assignments, not vendor
+text or purchase history. The optional rail suppresses prices and never copies
+buyer selectors into card links. A missing Brand, unavailable read, or empty
+result leaves the Product detail unchanged.
+
+## Variant image swatches
+
+On the storefront, an eligible option button can show a thumbnail from the
+Product gallery. The option uses an image only when every SKU compatible
+with the other selected options points to the same deliverable attachment.
+A missing or ambiguous assignment remains a text option. The thumbnail
+never substitutes the Product cover and does not change which combinations
+are available or how the buyer selects and prices a SKU.
+
+## Product share links
+
+The storefront shares Product identity, not the current browser address or
+buyer state. The link uses the current storefront locale and contains only the
+published Product identity and, if the option selection identifies one exact
+SKU, that variant's identity. An incomplete selection shares the Product alone.
+The link does not transmit quantity, currency, price-list selection, discovery
+filters, or Cart, checkout, payment and order references. Opening the link
+runs the normal owner and channel admission again; it neither imports the
+sender's quote nor writes to the recipient's Cart.
+
+## Public SEO cover
+
+The first Product gallery attachment (position, then attachment ID) is the
+cover for public route metadata and image sitemaps. Product resolves it through
+the shared Media public-image capability used by both storefronts. The result
+feeds Open Graph, Twitter and Product JSON-LD, keeping localized attachment alt
+text and Media dimensions and MIME type. A missing, refused, or unavailable cover
+does not emit a synthetic catalog URL. SEO still applies its existing explicit
+overrides and configured default social image. Authoring continues to receive
+the Media asset reference through the separate SEO descriptor contract.
+
 ## Product translation journal
 
 The nine active Product translation providers expose tenant-scoped commit

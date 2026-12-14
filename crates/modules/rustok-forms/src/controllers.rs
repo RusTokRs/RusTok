@@ -8,7 +8,7 @@ use rustok_api::{
     AuthContext, HostRuntimeContext, Permission, TenantContext, has_any_effective_permission,
 };
 use rustok_core::SecurityContext;
-use rustok_email::TransactionalEmailSender;
+use rustok_email_ports::EmailDeliveryPort;
 use rustok_web::{HttpError, HttpResult};
 use sea_orm::DatabaseConnection;
 use serde_json::{Map, Value};
@@ -30,7 +30,7 @@ pub struct FormsHttpRuntime {
 
 impl FormsHttpRuntime {
     fn from_host(runtime: &HostRuntimeContext) -> Self {
-        let sender = runtime.shared_get::<Arc<dyn TransactionalEmailSender>>();
+        let sender = runtime.shared_get::<Arc<dyn EmailDeliveryPort>>();
         Self {
             db: runtime.db_clone(),
             notify: notification_from_shared(sender),

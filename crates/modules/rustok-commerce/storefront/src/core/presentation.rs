@@ -12,9 +12,7 @@ use rustok_fulfillment_storefront::{
 use rustok_order_storefront::core::{
     OrderCheckoutActionLabels, OrderCheckoutResultData, OrderCheckoutResultLabels,
 };
-use rustok_payment_storefront::core::{
-    PaymentCollectionActionLabels, PaymentCollectionCardData, PaymentCollectionCardLabels,
-};
+use rustok_payment_storefront::core::PaymentCollectionActionLabels;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommerceStorefrontShellViewModel {
@@ -175,26 +173,12 @@ pub fn build_order_checkout_action_labels(locale: Option<&str>) -> OrderCheckout
     }
 }
 
-pub fn build_payment_collection_card_data(
-    payment_collection: StorefrontCheckoutPaymentCollection,
-) -> PaymentCollectionCardData {
-    PaymentCollectionCardData {
-        id: payment_collection.id,
-        status: payment_collection.status,
-    }
-}
-
-pub fn build_payment_collection_card_labels(locale: Option<&str>) -> PaymentCollectionCardLabels {
-    PaymentCollectionCardLabels {
-        badge: t(locale, "commerce.payment.badge", "payment collection"),
-        module_ownership: t(
-            locale,
-            "commerce.payment.moduleOwnership",
-            "Payment collection details stay in payment-owned UI; commerce only shows checkout orchestration handoff state.",
-        ),
-        empty_id: t(locale, "commerce.payment.emptyId", "not attached"),
-        empty_status: t(locale, "commerce.payment.emptyStatus", "pending"),
-    }
+pub fn checkout_payment_status(
+    payment_collection: Option<StorefrontCheckoutPaymentCollection>,
+) -> String {
+    payment_collection
+        .map(|payment| payment.status)
+        .unwrap_or_default()
 }
 
 pub fn build_order_checkout_result_data(
@@ -339,8 +323,8 @@ mod tests {
     }
 
     #[test]
-    fn payment_collection_card_data_and_labels_map_cleanly() {
-        let card = build_payment_collection_card_data(StorefrontCheckoutPaymentCollection {
+    fn checkout_payment_status_preserves_the_owner_value() {
+        let status = checkout_payment_status(Some(StorefrontCheckoutPaymentCollection {
             id: "pay-col-1".into(),
             status: "authorized".into(),
             currency_code: "USD".into(),
@@ -352,13 +336,9 @@ mod tests {
             payment_count: 1,
             created_at: "2026-10-19T00:00:00Z".into(),
             updated_at: "2026-10-19T00:00:00Z".into(),
-        });
-        assert_eq!(card.id, "pay-col-1");
-        assert_eq!(card.status, "authorized");
-
-        let labels = build_payment_collection_card_labels(Some("en"));
-        assert_eq!(labels.badge, "payment collection");
-        assert_eq!(labels.empty_id, "not attached");
+        }));
+        assert_eq!(status, "authorized");
+        assert!(checkout_payment_status(None).is_empty());
     }
 
     #[test]

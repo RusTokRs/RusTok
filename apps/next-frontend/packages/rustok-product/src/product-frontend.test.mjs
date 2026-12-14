@@ -27,6 +27,21 @@ import {
   formatSpecificationValue,
 } from "./catalog/specifications.ts";
 
+import { productShareUrl } from "./catalog/share.ts";
+
+test("Product share links carry only the public identity and an exact SKU", () => {
+  const origin = "https://store.example.com";
+  const productId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const variantId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const path = "/ru/products/cup?cart_id=private&currency=EUR&quantity=8&variant_id=old#details";
+  const base = origin + "/ru/products/cup?product_id=" + productId;
+  assert.equal(productShareUrl(origin, path, productId, variantId), base + "&variant_id=" + variantId);
+  assert.equal(productShareUrl(origin, path, productId, "invalid"), base);
+  assert.equal(productShareUrl(origin, path, productId), base);
+  assert.throws(() => productShareUrl(origin, "//another.example/products/cup", productId));
+  assert.throws(() => productShareUrl(origin, "https://user:private@store.example.com/cup", productId));
+});
+
 test("catalog page routes use whole GraphQL Int values and recover after pages disappear", () => {
   for (const invalid of [undefined, [], ["1", "3"], "", "0", "-2", "+2", " 2", "2\n", "2x", "2.0", "2147483648"])
     assert.equal(parseCatalogPage(invalid), 1);
@@ -112,6 +127,10 @@ test("explicit empty owner results still load successfully", async () => {
 test("specifications localizes boolean values and formats attributes correctly", () => {
   const enLabels = buildProductSpecificationLabels("en");
   const ruLabels = buildProductSpecificationLabels("ru");
+  const frLabels = buildProductSpecificationLabels("fr-FR");
+  assert.equal(frLabels.title, "Caractéristiques");
+  assert.equal(formatSpecificationValue({ valueType: "boolean" }, "true", frLabels), "Oui");
+
 
   assert.equal(formatSpecificationValue({ valueType: "boolean" }, "true", enLabels), "Yes");
   assert.equal(formatSpecificationValue({ valueType: "boolean" }, "false", enLabels), "No");

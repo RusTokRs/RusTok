@@ -2683,6 +2683,109 @@ fn media_image_input(media_id: Uuid) -> rustok_product::dto::AddProductImageInpu
 }
 
 #[tokio::test]
+async fn storefront_cover_follows_the_persisted_product_gallery_order() {
+    let (_db, service) = setup().await;
+    let media = std::sync::Arc::new(support::product_media::TestMediaReferencePort::default());
+    let service = service.with_media_reference_port(media);
+    let tenant = Uuid::new_v4();
+    let actor = Uuid::new_v4();
+    let product = service
+        .create_product(tenant, actor, create_test_product_input())
+        .await
+        .unwrap();
+    let original = service
+        .add_product_image(tenant, actor, product.id, media_image_input(Uuid::new_v4()))
+        .await
+        .unwrap();
+    let mut cover = media_image_input(Uuid::new_v4());
+    cover.position = Some(0);
+    cover.alt_text = Some("Cover photo".into());
+    cover.locale = Some("en".into());
+    let cover = service.add_product_image(tenant, actor, product.id, cover)
+        .await
+        .unwrap();
+    service.publish_product(tenant, actor, product.id).await.unwrap();
+
+    for [first, second] in [[&cover, &original], [&original, &cover]] {
+        let detail = service.get_published_product_by_id_with_locale_fallback(
+            tenant, product.id, "en", None, None,
+        ).await.unwrap().unwrap();
+        assert_eq!(
+            detail.images.iter().map(|image| (image.id, image.position)).collect::<Vec<_>>(),
+            vec![(first.id, 0), (second.id, 1)],
+        );
+        let list = service.list_published_products_with_query(
+            tenant, "en", None, None, Default::default(),
+        ).await.unwrap();
+        let card = list.items.iter().find(|item| item.id == product.id).unwrap();
+        let thumbnail = card.primary_image.as_ref().unwrap();
+        assert_eq!(thumbnail.media_id, first.media_id);
+        assert_eq!(thumbnail.alt_text, first.alt_text);
+        if first.id == cover.id {
+            service.reorder_product_images(tenant, actor, product.id, vec![original.id, cover.id])
+                .await
+                .unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn variant_photo_uses_only_its_product_gallery_and_is_cleared_on_removal() {
+    use rustok_product::dto::UpdateVariantInput;
+
+    let (_db, service) = setup().await;
+    let service = service.with_media_reference_port(std::sync::Arc::new(
+        support::product_media::TestMediaReferencePort::default(),
+    ));
+    let tenant = Uuid::new_v4();
+    let actor = Uuid::new_v4();
+    let product = service.create_product(tenant, actor, create_test_product_input()).await.unwrap();
+    let mut other_input = create_test_product_input();
+    other_input.variants[0].sku = Some("OTHER-GALLERY".into());
+    other_input.translations[0].handle = Some("other-gallery".into());
+    let other = service.create_product(tenant, actor, other_input).await.unwrap();
+    let matching = service.add_product_image(
+        tenant, actor, product.id, media_image_input(Uuid::new_v4()),
+    ).await.unwrap();
+    let foreign = service.add_product_image(
+        tenant, actor, other.id, media_image_input(Uuid::new_v4()),
+    ).await.unwrap();
+
+    let variant = &product.variants[0];
+    for invalid in [foreign.id, matching.media_id, Uuid::nil()] {
+        assert!(service.update_variant(tenant, actor, variant.id, UpdateVariantInput {
+            image_id: Patch::Set(invalid),
+            expected_revision: Some(variant.revision.clone()),
+            ..Default::default()
+        }).await.is_err());
+    }
+
+    let updated = service.update_variant(tenant, actor, variant.id, UpdateVariantInput {
+        image_id: Patch::Set(matching.id),
+        expected_revision: Some(variant.revision.clone()),
+        ..Default::default()
+    }).await.unwrap();
+    assert_eq!(updated.image_id, Some(matching.id));
+
+    let cleared = service.update_variant(tenant, actor, variant.id, UpdateVariantInput {
+        image_id: Patch::Clear,
+        expected_revision: Some(updated.revision),
+        ..Default::default()
+    }).await.unwrap();
+    assert_eq!(cleared.image_id, None);
+
+    service.update_variant(tenant, actor, variant.id, UpdateVariantInput {
+        image_id: Patch::Set(matching.id),
+        expected_revision: Some(cleared.revision),
+        ..Default::default()
+    }).await.unwrap();
+    service.delete_product_image(tenant, actor, product.id, matching.id).await.unwrap();
+    let detail = service.get_product(tenant, product.id).await.unwrap();
+    assert_eq!(detail.variants[0].image_id, None);
+    assert!(detail.images.is_empty());
+}
+
+#[tokio::test]
 async fn invalid_image_insertion_slot_never_retains_media() {
     use rustok_product::ProductCatalogCommandPort;
     use sea_orm::PaginatorTrait;

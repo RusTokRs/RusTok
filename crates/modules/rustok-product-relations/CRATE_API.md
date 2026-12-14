@@ -109,3 +109,36 @@ Deliberate public modules and exports:
 - `ProductRelationError::IncompleteReorder` and `DuplicateRelationInReorder` enforce complete group permutation.
 - `ProductRelationError::Conflict` signals concurrent race or duplicate association violation.
 - `ProductRelationError::NotFound` identifies missing relation records.
+
+## Storefront read projection
+
+`storefront::read_related_products` receives an admitted storefront context and
+the deployment-selected Product read port. The compatibility query only reads Related.
+`storefront::read_product_recommendations` reads Related and Accessory in a single
+two-second budget, with at most 12 candidates and eight public cards per group and
+up to four concurrent target reads shared by both groups. Each group keeps its
+own order. A target authored in both groups is read once. Product admits the source
+and each target; relation metadata, costs and unpublished records never enter
+this projection. A failed owner call propagates a typed error, not a fabricated
+or unscoped fallback. Commerce GraphQL exposes the projection as
+`storefrontProductRecommendations(productId:, locale:)` and keeps the Related-only
+`storefrontRelatedProducts(productId:, locale:)` without weakening the private
+administration query. Native SSR and GraphQL resolve an optional public image
+through the existing Product and Media presentation contract.
+
+The grouped recommendations query accepts optional `currencyCode`. When Pricing
+is enabled for the effective tenant and current channel, an explicit currency
+can add a `priceFrom` observation at quantity one. Only a complete set of the
+Product owner's sellable variants qualifies for a minimum, and the amount and
+compare-at values come from the same Pricing result. There is no fallback to
+legacy Product prices or another currency. Unknown prices leave otherwise
+visible cards in place.
+
+On the Product page, changing the display currency refreshes the optional
+recommendation price observation without resetting the selected SKU, quantity
+or Cart. Cards and their merchant-defined ordering remain intact; a quote in
+the old currency leaves the screen immediately. A response must match the
+current Product and currency selection before its amounts can be displayed.
+The selected currency is used in recommendation links; clearing it removes
+prices and the currency from those links. An inferred buyer currency is not an
+explicit recommendation-price selection.

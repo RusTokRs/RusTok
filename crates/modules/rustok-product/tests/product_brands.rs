@@ -194,6 +194,7 @@ async fn setup_database() -> TestResult<DatabaseConnection> {
             id TEXT PRIMARY KEY NOT NULL,
             product_id TEXT NOT NULL,
             tenant_id TEXT NOT NULL,
+            image_id TEXT,
             sku TEXT,
             barcode TEXT,
             shipping_profile_slug TEXT,

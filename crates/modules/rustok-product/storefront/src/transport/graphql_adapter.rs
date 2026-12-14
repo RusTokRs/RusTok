@@ -10,7 +10,9 @@ use rustok_graphql::{GraphqlRequest, execute as execute_graphql, graphql_url};
 use serde::{Deserialize, Serialize};
 
 const STOREFRONT_PRODUCTS_QUERY: &str = "query StorefrontProductCatalog($locale: String, $filter: StorefrontProductCatalogFilter) { storefrontProductCatalog(locale: $locale, filter: $filter) { total page perPage hasNext items { id status title handle sellerId vendor productType tags primaryImage { mediaId url altText position } priceFrom { currencyCode amount compareAtAmount onSale } createdAt publishedAt } } }";
-const STOREFRONT_PRODUCT_QUERY: &str = "query StorefrontCommerceProduct($locale: String, $id: UUID, $handle: String) { storefrontProduct(locale: $locale, id: $id, handle: $handle) { id status sellerId vendor productType tags publishedAt images { mediaId url altText position } translations { locale title handle description } variantAxes { id attributeId name position allowedValues { optionId value position } } variants { id title sku inventoryQuantity inventoryPolicy combinationIdentity axisValues { attributeId optionId } inStock prices { currencyCode amount compareAtAmount onSale } } attributes { code label valueType isLocalized values { text } } } }";
+const STOREFRONT_PRODUCT_QUERY: &str = "query StorefrontCommerceProduct($locale: String, $id: UUID, $handle: String) { storefrontProduct(locale: $locale, id: $id, handle: $handle) { id status primaryCategoryId sellerId vendor productType tags publishedAt brands { brandId isPrimary } images { id mediaId url altText position } translations { locale title handle description } variantAxes { id attributeId name position allowedValues { optionId value position } } variants { id imageId title sku inventoryQuantity inventoryPolicy combinationIdentity axisValues { attributeId optionId } inStock prices { currencyCode amount compareAtAmount onSale } } attributes { code label valueType isLocalized values { text } } } }";
+const STOREFRONT_SAME_BRAND_QUERY: &str = "query StorefrontSameBrand($locale: String, $filter: StorefrontProductCatalogFilter, $brandId: UUID!) { storefrontProductCatalog(locale: $locale, filter: $filter, brandId: $brandId) { items { id title status publishedAt primaryImage { mediaId url altText } } } }";
+const STOREFRONT_RECOMMENDATIONS_QUERY: &str = "query StorefrontProductRecommendations($productId: UUID!, $locale: String, $currencyCode: String) { storefrontProductRecommendations(productId: $productId, locale: $locale, currencyCode: $currencyCode) { related { ...RecommendationCard } accessories { ...RecommendationCard } } } fragment RecommendationCard on GqlStorefrontRelatedProduct { id title handle image { mediaId url altText position } priceFrom { currencyCode amount compareAtAmount onSale } }";
 const STOREFRONT_PRICING_PRODUCT_QUERY: &str = "query StorefrontProductPricing($locale: String, $id: UUID!, $currencyCode: String, $regionId: UUID, $priceListId: UUID, $channelId: UUID, $channelSlug: String, $quantity: Int) { storefrontPricingProduct(locale: $locale, id: $id, currencyCode: $currencyCode, regionId: $regionId, priceListId: $priceListId, channelId: $channelId, channelSlug: $channelSlug, quantity: $quantity) { resolutionContext { currencyCode regionId priceListId channelId channelSlug quantity } resolvedAt id variants { id title sku effectivePrice { source { priceId kind ruleKind adjustmentPercent } currencyCode amount compareAtAmount discountPercent onSale priceListId channelId channelSlug } } } }";
 const STOREFRONT_CATALOG_SEARCH_OPTIONS_QUERY: &str = "query StorefrontCatalogSearchOptions($locale: String!) { storefrontCatalogSearchOptions(locale: $locale) { categoryOptions { value label } attributeOptions { value label } } }";
 const STOREFRONT_CATALOG_FACETS_QUERY: &str = "query StorefrontCatalogFacets($locale: String, $filter: StorefrontProductCatalogFilter, $facetCodes: [String!]!) { storefrontProductCatalogFacets(locale: $locale, filter: $filter, facetCodes: $facetCodes) { code label valueType isLocalized isEnumerable isTruncated totalProducts values { value label count } } }";
@@ -34,7 +36,57 @@ struct StorefrontProductResponse {
         rename = "storefrontProduct",
         deserialize_with = "Deserialize::deserialize"
     )]
-    storefront_product: Option<ProductDetail>,
+    storefront_product: Option<GraphqlProductWithBrand>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GraphqlProductWithBrand {
+    #[serde(flatten)]
+    detail: ProductDetail,
+    #[serde(default)]
+    brands: Vec<GraphqlProductBrandLink>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GraphqlProductBrandLink {
+    brand_id: String,
+    is_primary: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SameBrandResponse {
+    storefront_product_catalog: SameBrandPage,
+}
+
+#[derive(Debug, Deserialize)]
+struct SameBrandPage {
+    items: Vec<SameBrandRow>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SameBrandRow {
+    #[serde(flatten)]
+    card: crate::model::SameBrandCard,
+    status: String,
+    #[serde(rename = "publishedAt")]
+    published_at: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct StorefrontRecommendationsResponse {
+    #[serde(rename = "storefrontProductRecommendations")]
+    products: rustok_product_relations_storefront::ProductRecommendations,
+}
+
+#[derive(Debug, Serialize)]
+struct StorefrontRecommendationsVariables {
+    #[serde(rename = "productId")]
+    product_id: uuid::Uuid,
+    locale: Option<String>,
+    #[serde(rename = "currencyCode", skip_serializing_if = "Option::is_none")]
+    currency_code: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -216,13 +268,70 @@ pub(super) async fn fetch_product_detail(
     id: Option<uuid::Uuid>,
     handle: Option<String>,
     locale: Option<String>,
+    currency_code: Option<String>,
+    omit_same_brand: bool,
 ) -> Result<Option<ProductDetail>, ApiError> {
     let response: StorefrontProductResponse = request(
         STOREFRONT_PRODUCT_QUERY,
-        StorefrontProductVariables { locale, id, handle },
+        StorefrontProductVariables { locale: locale.clone(), id, handle },
     )
     .await?;
-    Ok(response.storefront_product)
+    let Some(GraphqlProductWithBrand { detail: mut product, brands }) =
+        response.storefront_product else { return Ok(None); };
+    if let Ok(product_id) = uuid::Uuid::parse_str(&product.id)
+        && !product_id.is_nil()
+        && id.is_none_or(|expected| expected == product_id)
+    {
+        let brand_id = (!omit_same_brand).then(|| crate::core::sole_primary_brand(
+            brands.into_iter().map(|link| (link.is_primary, uuid::Uuid::parse_str(&link.brand_id).ok())),
+        )).flatten();
+        let recommendations_locale = locale.clone();
+        let recommendations_currency = currency_code.clone();
+        let recommendations = async move {
+            request::<_, StorefrontRecommendationsResponse>(
+                STOREFRONT_RECOMMENDATIONS_QUERY,
+                StorefrontRecommendationsVariables {
+                    product_id,
+                    locale: recommendations_locale,
+                    currency_code: recommendations_currency,
+                },
+            ).await
+        };
+        // Both optional reads fail independently. Work is bounded to the
+        // current Product and one page from the guarded public catalog.
+        let same_brand = async move {
+            let Some(brand_id) = brand_id else { return Vec::new(); };
+            let result = request::<_, SameBrandResponse>(
+                STOREFRONT_SAME_BRAND_QUERY,
+                serde_json::json!({
+                    "locale": locale,
+                    "brandId": brand_id,
+                    "filter": { "page": 1, "perPage": crate::core::SAME_BRAND_PAGE_SIZE }
+                }),
+            ).await;
+            let Ok(result) = result else { return Vec::new(); };
+            crate::core::same_brand_cards(
+                product_id,
+                result.storefront_product_catalog.items.into_iter()
+                    .take(crate::core::SAME_BRAND_PAGE_SIZE as usize)
+                    .filter(|row| row.status.eq_ignore_ascii_case("active")
+                        && row.published_at.as_deref().is_some_and(|date| !date.trim().is_empty()))
+                    .map(|row| row.card),
+            )
+        };
+        let (related, same_brand) = futures_util::future::join(recommendations, same_brand).await;
+        product.same_brand = same_brand;
+        if let Ok(mut related) = related {
+            for card in related.products.related.iter_mut().chain(&mut related.products.accessories) {
+                card.price_from = card.price_from.take().filter(|price| {
+                    currency_code.as_deref() == Some(price.currency_code.as_str())
+                });
+            }
+            product.related_products = related.products.related;
+            product.accessories = related.products.accessories;
+        }
+    }
+    Ok(Some(product))
 }
 
 pub(super) async fn fetch_buyer_quote(

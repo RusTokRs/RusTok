@@ -6,7 +6,7 @@ use rustok_pricing_storefront::{
     parse_pricing_route_quantity, parse_resolution_quantity, pricing_context_matches_request,
 };
 use rustok_ui_core::normalize_ui_text;
-use rustok_ui_core::{UiRouteContext, apply_ui_query_pairs, encode_ui_query_pairs};
+use rustok_ui_core::{UiBreadcrumb, UiRouteContext, apply_ui_query_pairs, encode_ui_query_pairs};
 
 use rustok_grid::facet_panel::{FacetPanel, count_label as grid_count_label};
 use rustok_grid::{FacetDomain, FacetValue, GridFacet};
@@ -244,7 +244,7 @@ pub struct SelectedProductViewModel {
     pub metadata_items: Vec<String>,
     pub seller_boundary: String,
     pub title: String,
-    pub description: String,
+    pub description: Option<String>,
     /// Header of the specifications block ("Specifications").
     pub attributes_label: String,
     /// Storefront-safe specifications: already localized by the Product owner, so the view only
@@ -264,8 +264,49 @@ pub struct SelectedProductAttributeViewModel {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SelectedProductImageViewModel {
     pub url: String,
+    pub enlarge_href: Option<String>,
     pub alt_text: String,
     pub is_primary: bool,
+}
+
+fn ordered_product_images(product: &ProductDetail) -> Vec<&crate::model::ProductImage> {
+    let mut images = product
+        .images
+        .iter()
+        .filter(|image| !image.url.trim().is_empty())
+        .collect::<Vec<_>>();
+    // Stable ties retain Product's upstream attachment order, not Media identity.
+    images.sort_by_key(|image| image.position);
+    images
+}
+
+pub(super) fn variant_gallery_index(product: &ProductDetail, variant: Option<&crate::model::ProductVariant>) -> usize {
+    let Some(image_id) = variant.and_then(|variant| variant.image_id.as_deref()) else {
+        return 0;
+    };
+    ordered_product_images(product)
+        .iter()
+        .position(|image| image.id.as_deref() == Some(image_id))
+        .unwrap_or(0)
+}
+
+pub(super) fn gallery_radio_id(product_id: &str, index: usize) -> String {
+    format!("product-gallery-{product_id}-{index}")
+}
+
+// An image source is not automatically safe to expose as a navigation target.
+fn gallery_enlarge_href(source: &str) -> Option<String> {
+    let source = source.trim();
+    if source.chars().any(|ch| ch.is_control() || ch == '\\') {
+        return None;
+    }
+    let root_relative = source.starts_with('/') && !source.starts_with("//");
+    let web_url = ["https://", "http://"].into_iter().any(|scheme| {
+        source.strip_prefix(scheme).is_some_and(|rest| {
+            rest.split(['/', '?', '#']).next().is_some_and(|host| !host.is_empty())
+        })
+    });
+    (root_relative || web_url).then(|| source.to_owned())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -351,6 +392,63 @@ pub fn build_selected_product_empty_view_model(
     }
 }
 
+fn product_breadcrumb_route(route: &UiRouteContext) -> UiRouteContext {
+    UiRouteContext {
+        locale: route.locale.as_deref().and_then(rustok_ui_i18n::normalize_locale_tag),
+        route_segment: Some(resolve_route_segment(route.route_segment.as_deref())),
+        ..Default::default()
+    }
+}
+
+pub(super) fn product_category_breadcrumb(
+    route: &UiRouteContext,
+    primary_category_id: uuid::Uuid,
+    category_options: &[crate::model::ProductCatalogSearchOption],
+) -> Option<UiBreadcrumb> {
+    if primary_category_id.is_nil() {
+        return None;
+    }
+    let mut matches = category_options.iter().filter(|option| {
+        uuid::Uuid::parse_str(&option.value).ok() == Some(primary_category_id)
+    });
+    let category = matches.next()?;
+    let label = category.label.trim();
+    if matches.next().is_some() || label.is_empty() {
+        return None;
+    }
+    let route = product_breadcrumb_route(route);
+    let catalog = route.module_route_base(route.route_segment.as_deref().unwrap_or("products"));
+    Some(UiBreadcrumb {
+        label: label.to_owned(),
+        href: Some(apply_ui_query_pairs(&catalog, &[("category_id", Some(primary_category_id.to_string()))])),
+        is_current: false,
+    })
+}
+
+pub(super) fn build_product_breadcrumbs(
+    route: &UiRouteContext,
+    category: Option<UiBreadcrumb>,
+    title: String,
+) -> Vec<UiBreadcrumb> {
+    let route = product_breadcrumb_route(route);
+    let locale = route.locale.as_deref();
+    let mut crumbs = vec![
+        UiBreadcrumb {
+            label: t(locale, "product.selected.breadcrumbHome", "Home"),
+            href: Some(locale.map_or_else(|| "/".to_owned(), |locale| format!("/{locale}"))),
+            is_current: false,
+        },
+        UiBreadcrumb {
+            label: t(locale, "product.selected.breadcrumbCatalog", "Catalog"),
+            href: Some(route.module_route_base(route.route_segment.as_deref().unwrap_or("products"))),
+            is_current: false,
+        },
+    ];
+    crumbs.extend(category);
+    crumbs.push(UiBreadcrumb { label: title, href: None, is_current: true });
+    crumbs
+}
+
 pub fn build_selected_product_view_model(
     product: &ProductDetail,
     locale: Option<&str>,
@@ -360,14 +458,9 @@ pub fn build_selected_product_view_model(
         .map(|item| item.title.clone())
         .unwrap_or_else(|| t(locale, "product.selected.untitled", "Untitled product"));
     let description = translation
-        .and_then(|item| item.description.clone())
-        .unwrap_or_else(|| {
-            t(
-                locale,
-                "product.selected.noDescription",
-                "No localized merchandising copy yet.",
-            )
-        });
+        .and_then(|item| item.description.as_deref())
+        .filter(|text| !text.trim().is_empty())
+        .map(str::to_owned);
     let product_type = product
         .product_type
         .clone()
@@ -389,14 +482,11 @@ pub fn build_selected_product_view_model(
     let attributes = product
         .attributes
         .iter()
-        .map(|attribute| SelectedProductAttributeViewModel {
-            code: attribute.code.clone(),
-            label: attribute.label.clone(),
-            values: attribute
-                .values
-                .iter()
+        .filter_map(|attribute| {
+            let values = attribute.values.iter()
+                .filter(|value| !value.text.trim().is_empty())
                 .map(|value| {
-                    if attribute.value_type.eq_ignore_ascii_case("boolean") {
+                    if attribute.value_type.trim().eq_ignore_ascii_case("boolean") {
                         match value.text.trim().to_ascii_lowercase().as_str() {
                             "true" => t(locale, "product.selected.attributeYes", "Yes"),
                             "false" => t(locale, "product.selected.attributeNo", "No"),
@@ -406,15 +496,24 @@ pub fn build_selected_product_view_model(
                         value.text.clone()
                     }
                 })
-                .collect(),
+                .collect::<Vec<_>>();
+            (!values.is_empty()).then(|| SelectedProductAttributeViewModel {
+                code: attribute.code.clone(),
+                label: if attribute.label.trim().is_empty() {
+                    attribute.code.clone()
+                } else {
+                    attribute.label.trim().to_owned()
+                },
+                values,
+            })
         })
         .collect::<Vec<_>>();
-    let gallery = product
-        .images
-        .iter()
+    let gallery = ordered_product_images(product)
+        .into_iter()
         .enumerate()
         .map(|(index, image)| SelectedProductImageViewModel {
             url: image.url.clone(),
+            enlarge_href: gallery_enlarge_href(&image.url),
             alt_text: image
                 .alt_text
                 .clone()
@@ -855,6 +954,71 @@ pub fn format_product_list_price_from(
     )
 }
 
+#[cfg(target_arch = "wasm32")]
+pub(super) fn reprice_recommendation_cards(
+    seed: &rustok_product_relations_storefront::ProductRecommendations,
+    fresh: Option<&rustok_product_relations_storefront::ProductRecommendations>,
+    currency: Option<&str>,
+) -> rustok_product_relations_storefront::ProductRecommendations {
+    use rustok_product_relations_storefront::{ProductRecommendations, RelatedProduct};
+    let group = |seed: &[RelatedProduct], fresh: Option<&[RelatedProduct]>| {
+        seed.iter().filter_map(|item| {
+            let verified = match fresh {
+                Some(fresh) => Some(fresh.iter().find(|product| product.id == item.id)?),
+                None => None,
+            };
+            let mut card = item.clone();
+            card.price_from = verified
+                .and_then(|product| product.price_from.as_ref())
+                .filter(|price| Some(price.currency_code.as_str()) == currency)
+                .cloned();
+            Some(card)
+        }).collect()
+    };
+    ProductRecommendations {
+        related: group(&seed.related, fresh.map(|result| result.related.as_slice())),
+        accessories: group(&seed.accessories, fresh.map(|result| result.accessories.as_slice())),
+    }
+}
+
+pub(super) const SAME_BRAND_PAGE_SIZE: u64 = 9;
+
+pub(super) fn sole_primary_brand(
+    links: impl IntoIterator<Item = (bool, Option<uuid::Uuid>)>,
+) -> Option<uuid::Uuid> {
+    let mut primary = links.into_iter().filter(|(primary, _)| *primary);
+    let (_, id) = primary.next()?;
+    if primary.next().is_some() {
+        return None;
+    }
+    id.filter(|id| !id.is_nil())
+}
+
+pub(super) fn same_brand_cards(
+    current_product: uuid::Uuid,
+    candidates: impl IntoIterator<Item = crate::model::SameBrandCard>,
+) -> Vec<crate::model::SameBrandCard> {
+    let mut seen = std::collections::BTreeSet::from([current_product]);
+    candidates.into_iter()
+        .filter(|item| !item.id.is_nil() && !item.title.trim().is_empty() && seen.insert(item.id))
+        .take((SAME_BRAND_PAGE_SIZE - 1) as usize)
+        .collect()
+}
+
+pub(super) fn related_product_links(
+    route_base: &str,
+    currency: Option<String>,
+    products: Vec<rustok_product_relations_storefront::RelatedProduct>,
+) -> Vec<rustok_product_relations_storefront::RelatedProductLink> {
+    products.into_iter().map(|product| {
+        let href = apply_ui_query_pairs(
+            route_base,
+            &[("product_id", Some(product.id.to_string())), ("currency", currency.clone())],
+        );
+        rustok_product_relations_storefront::RelatedProductLink { product, href }
+    }).collect()
+}
+
 pub fn build_catalog_rail_view_model(
     module_route_base: &str,
     items: &[crate::model::ProductListItem],
@@ -886,6 +1050,7 @@ pub fn build_catalog_rail_view_model(
             image_url: product
                 .primary_image
                 .as_ref()
+                .filter(|image| !image.url.trim().is_empty())
                 .map(|image| image.url.clone()),
             image_alt: product
                 .primary_image
@@ -970,6 +1135,68 @@ mod tests {
         PricingResolutionContext, ProductAttribute, ProductAttributeValue, ProductDetail,
         ProductImage, ProductPrice, ProductTranslation, ProductVariant,
     };
+
+    #[test]
+    fn product_breadcrumbs_use_only_the_exact_admitted_primary_category() {
+        use crate::model::ProductCatalogSearchOption;
+
+        let primary = uuid::Uuid::from_u128(1);
+        let filtered = uuid::Uuid::from_u128(2);
+        let route = UiRouteContext {
+            locale: Some("ru".into()),
+            route_segment: Some("products".into()),
+            query: [
+                ("category_id".into(), filtered.to_string()),
+                ("currency".into(), "RUB".into()),
+                ("cart_id".into(), "legacy-session".into()),
+            ].into(),
+            ..Default::default()
+        };
+        let admitted = ProductCatalogSearchOption {
+            value: primary.to_string(),
+            label: "Одежда › Обувь".into(),
+        };
+        assert!(product_category_breadcrumb(&route, primary, &[]).is_none());
+        assert!(product_category_breadcrumb(&route, primary, &[admitted.clone(), admitted.clone()]).is_none());
+
+        let category = product_category_breadcrumb(
+            &route,
+            primary,
+            &[
+                ProductCatalogSearchOption { value: filtered.to_string(), label: "Текущий фильтр".into() },
+                admitted,
+            ],
+        );
+        let crumbs = build_product_breadcrumbs(&route, category, "Ботинки".into());
+        assert_eq!(crumbs.len(), 4);
+        assert_eq!(crumbs[0].href.as_deref(), Some("/ru"));
+        assert_eq!(crumbs[1].href.as_deref(), Some("/ru/modules/products"));
+        assert_eq!(crumbs[2].label, "Одежда › Обувь");
+        assert_eq!(crumbs[2].href, Some(format!("/ru/modules/products?category_id={primary}")));
+        assert_eq!(crumbs[3].label, "Ботинки");
+        assert_eq!(crumbs[3].href, None);
+        assert!(crumbs[3].is_current);
+    }
+
+    #[test]
+    fn same_brand_requires_one_primary_and_an_independent_bounded_rail() {
+        let id = uuid::Uuid::from_u128;
+        assert_eq!(sole_primary_brand([(false, Some(id(9))), (true, Some(id(2)))]), Some(id(2)));
+        assert_eq!(sole_primary_brand([(true, Some(id(2))), (true, Some(id(2)))]), None);
+        assert_eq!(sole_primary_brand([(true, Some(uuid::Uuid::nil()))]), None);
+        assert_eq!(sole_primary_brand([(true, None), (false, Some(id(2)))]), None);
+
+        let products = [1, 2, 2, 0, 3, 4, 5, 6, 7, 8, 9, 10].map(|number| crate::model::SameBrandCard {
+            id: id(number),
+            title: format!("Product {number}"),
+            primary_image: None,
+        });
+        let cards = same_brand_cards(id(1), products);
+        assert_eq!(
+            cards.iter().map(|card| card.id).collect::<Vec<_>>(),
+            (2..=9).map(id).collect::<Vec<_>>(),
+        );
+    }
 
     #[test]
     fn quote_observation_cannot_downgrade_to_inspection_or_change_currency_or_quantity() {
@@ -1330,6 +1557,7 @@ mod tests {
             title: "Trail boot".to_string(),
             handle: "trail-boot".to_string(),
             primary_image: Some(crate::model::ProductImage {
+                id: None,
                 media_id: "00000000-0000-0000-0000-000000000001".to_string(),
                 url: "/api/v1/media/00000000-0000-0000-0000-000000000001".to_string(),
                 alt_text: Some("Trail boot side view".to_string()),
@@ -1479,7 +1707,11 @@ mod tests {
 
     #[test]
     fn selected_product_view_model_is_built_without_ui_runtime() {
-        let product = ProductDetail {
+        let mut product = ProductDetail {
+            primary_category_id: None,
+            same_brand: Vec::new(),
+            related_products: Vec::new(),
+            accessories: Vec::new(),
             // Attributes are owner-formatted; the view model only phrases the boolean pair.
             id: "product-1".to_string(),
             status: "published".to_string(),
@@ -1490,12 +1722,14 @@ mod tests {
             published_at: Some("2026-05-29T00:00:00Z".to_string()),
             images: vec![
                 ProductImage {
+                    id: None,
                     media_id: "8b5d3d0e-6f4f-4d63-9d80-1f2c3a4b5c6d".to_string(),
                     url: "/api/v1/media/8b5d3d0e-6f4f-4d63-9d80-1f2c3a4b5c6d".to_string(),
                     alt_text: Some("Trail boot side view".to_string()),
                     position: 0,
                 },
                 ProductImage {
+                    id: None,
                     media_id: "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d".to_string(),
                     url: "/api/v1/media/1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d".to_string(),
                     alt_text: None,
@@ -1510,6 +1744,7 @@ mod tests {
             }],
             variant_axes: Vec::new(),
             variants: vec![ProductVariant {
+                image_id: None,
                 id: "variant-1".to_string(),
                 title: "Default".to_string(),
                 sku: Some("BOOT-1".to_string()),
@@ -1564,6 +1799,10 @@ mod tests {
             view_model.gallery[0].alt_text,
             "Trail boot side view".to_string()
         );
+        assert_eq!(
+            view_model.gallery[0].enlarge_href.as_deref(),
+            Some(view_model.gallery[0].url.as_str())
+        );
         assert!(view_model.gallery[0].is_primary);
         assert!(!view_model.gallery[1].is_primary);
         assert_eq!(view_model.gallery[1].alt_text, "Trail boot 2".to_string());
@@ -1577,7 +1816,7 @@ mod tests {
             ],
         );
         assert_eq!(view_model.title, "Trail boot");
-        assert_eq!(view_model.description, "Ready for mud");
+        assert_eq!(view_model.description.as_deref(), Some("Ready for mud"));
         assert_eq!(view_model.seller_boundary, "seller id: seller-1");
         assert_eq!(view_model.attributes_label, "Specifications");
         assert_eq!(view_model.attributes.len(), 2);
@@ -1593,11 +1832,31 @@ mod tests {
             vec!["Yes".to_string()],
             "boolean values must be localized for the storefront",
         );
+
+        // A missing Media response must not shift the radio for a usable SKU photo.
+        product.images[1].id = Some("assigned-photo".into());
+        product.variants[0].image_id = Some("assigned-photo".into());
+        product.images.insert(0, ProductImage {
+            id: Some("unavailable-photo".into()),
+            media_id: "unavailable".into(),
+            url: String::new(),
+            alt_text: None,
+            position: 0,
+        });
+        assert_eq!(variant_gallery_index(&product, product.variants.first()), 1);
+        assert_eq!(build_selected_product_view_model(&product, Some("en")).gallery.len(), 2);
+
+        product.images[2].url.clear();
+        assert_eq!(variant_gallery_index(&product, product.variants.first()), 0);
     }
 
     #[test]
     fn storefront_attributes_are_dropped_when_the_owner_sent_none() {
         let mut product = ProductDetail {
+            primary_category_id: None,
+            same_brand: Vec::new(),
+            related_products: Vec::new(),
+            accessories: Vec::new(),
             id: "product-2".to_string(),
             status: "published".to_string(),
             seller_id: None,
@@ -1613,12 +1872,13 @@ mod tests {
         };
         let view_model = build_selected_product_view_model(&product, Some("ru"));
         assert!(view_model.attributes.is_empty());
+        assert!(view_model.description.is_none());
 
         // A hidden definition never reaches the contract, but a boolean the owner did send is
         // phrased in the requested locale.
         product.attributes = vec![ProductAttribute {
             code: "waterproof".to_string(),
-            label: "Waterproof".to_string(),
+            label: " ".to_string(),
             value_type: "boolean".to_string(),
             is_localized: false,
             values: vec![
@@ -1628,10 +1888,12 @@ mod tests {
                 ProductAttributeValue {
                     text: "true".to_string(),
                 },
+                ProductAttributeValue { text: " ".into() },
             ],
         }];
         let view_model = build_selected_product_view_model(&product, Some("ru"));
         assert_eq!(view_model.attributes_label, "Характеристики");
+        assert_eq!(view_model.attributes[0].label, "waterproof");
         assert_eq!(
             view_model.attributes[0].values,
             vec!["Нет".to_string(), "Да".to_string()],
@@ -1668,4 +1930,14 @@ mod tests {
             "Failed to load storefront product data: product transport fallback failed: native_server=server function unavailable; graphql=network unavailable"
         );
     }
+    #[test]
+    fn gallery_links_only_allow_root_relative_or_web_sources() {
+        for source in ["/api/media/example", "https://cdn.example/image.webp", "http://localhost/photo"] {
+            assert_eq!(gallery_enlarge_href(source).as_deref(), Some(source));
+        }
+        for source in ["", "//external.example/image", "javascript:alert(1)", "https://", "data:image/png;base64,abc"] {
+            assert_eq!(gallery_enlarge_href(source), None);
+        }
+    }
+
 }

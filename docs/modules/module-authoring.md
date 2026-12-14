@@ -33,6 +33,12 @@ a new package.
 | Data, objects, cache and jobs | Owner storage and migrations, approved cache operations and bound jobs where provided. | Granted data and object operations only for that scope. No ambient SQL, cache client or general job registration. | Provider-owned resources and declared operations. A worker needs separate lifecycle evidence. |
 | UI and APIs | Selected packages and mounted owner transports. | Admitted artifact descriptors rendered by supported hosts. WIT cannot install Rust or React code. | Independently verify client routes and actions against the selected backend. |
 
+For a trusted native module's own permissions, see
+[the RBAC declaration and decision port](../../crates/modules/rustok-rbac/ports/README.md).
+Declare names from the module registration hook and consume the host's native
+decision handle during an authenticated request. Do not add an entry to the
+platform permission enum or pass a caller-supplied tenant, user, or role.
+
 For current guest routes see [host composition](../../apps/server/src/services/artifact_runtime.rs).
 Rhai has its own executor and policy. Check those grants separately. Do not
 infer guest support from a native trait, a successful build or a feature name.

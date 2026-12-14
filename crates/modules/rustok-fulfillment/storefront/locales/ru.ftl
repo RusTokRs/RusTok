@@ -11,3 +11,12 @@ fulfillment-shipping-subtitle = Выберите вариант доставки
 fulfillment-shipping-title = Варианты доставки
 
 fulfillment-shipping-handoff = Параметры доставки и детали выполнения заказа остаются в интерфейсе модуля доставки.
+
+fulfillment-shipping-groupsUnavailable = Не удалось подтвердить группы доставки. Обновите страницу оформления перед выбором.
+fulfillment-shipping-selectionExpired = Прежний способ доставки больше недоступен. Выберите другой.
+fulfillment-shipping-noOptions = Для этой группы нет доступных способов доставки.
+fulfillment-shipping-clear = Отменить выбор способа доставки
+
+fulfillment-delivery-countryCode = Страна доставки (две буквы)
+fulfillment-delivery-countryApply = Обновить доставку
+fulfillment-delivery-countryHint = Например, RU. При смене страны выбранные тарифы доставки сбрасываются.

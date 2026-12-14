@@ -90,6 +90,7 @@ pub struct StorefrontShippingSelectionUpdateInput {
 #[derive(Clone, Debug)]
 pub struct StorefrontShippingSelectionCommand {
     pub cart_id: Uuid,
+    pub delivery_country: Option<String>,
     pub shipping_selections: Vec<StorefrontShippingSelectionUpdateInput>,
 }
 
@@ -379,8 +380,43 @@ pub async fn select_storefront_shipping_option(
     let storefront_customer_id =
         resolve_storefront_customer_id(runtime.db_clone(), tenant.id, auth.0).await?;
     ensure_storefront_cart_access(&cart, storefront_customer_id)?;
-    let shipping_selections = command
-        .shipping_selections
+    let country_changed = command.delivery_country.is_some();
+    let (region_id, country_code, locale_code, supplied_rates) =
+        if let Some(country) = command.delivery_country {
+            let country = country.trim().to_ascii_uppercase();
+            if country.len() != 2 || !country.bytes().all(|byte| byte.is_ascii_uppercase()) {
+                return Err(StorefrontCheckoutRuntimeError::new("Invalid delivery country"));
+            }
+            let storefront = crate::StoreContextService::new(
+                runtime.db_clone(),
+                Arc::new(rustok_region::RegionService::new(runtime.db_clone())),
+            )
+            .resolve_context(
+                tenant.id,
+                crate::dto::ResolveStoreContextInput {
+                    region_id: None,
+                    country_code: Some(country.clone()),
+                    locale: cart.locale_code.clone().or_else(|| Some(request.locale.clone())),
+                    currency_code: Some(cart.currency_code.clone()),
+                },
+            )
+            .await
+            .map_err(|_| StorefrontCheckoutRuntimeError::new("Delivery country could not be applied"))?;
+            (
+                storefront.region.map(|region| region.id),
+                Some(country),
+                Some(storefront.locale),
+                Vec::new(),
+            )
+        } else {
+            (
+                cart.region_id,
+                cart.country_code.clone(),
+                cart.locale_code.clone(),
+                command.shipping_selections,
+            )
+        };
+    let shipping_selections = supplied_rates
         .into_iter()
         .map(|selection| rustok_cart::CartShippingSelectionInput {
             shipping_profile_slug: selection.shipping_profile_slug,
@@ -391,9 +427,9 @@ pub async fn select_storefront_shipping_option(
         .collect::<Vec<_>>();
     let input = rustok_cart::UpdateCartContextInput {
         email: cart.email.clone(),
-        region_id: cart.region_id,
-        country_code: cart.country_code.clone(),
-        locale_code: cart.locale_code.clone(),
+        region_id,
+        country_code,
+        locale_code,
         selected_shipping_option_id: None,
         shipping_selections: Some(shipping_selections),
     };
@@ -431,14 +467,18 @@ pub async fn select_storefront_shipping_option(
         runtime.event_bus(),
         runtime.product_catalog_read_runtime(),
     );
+    let expected_country = input.country_code.clone();
     let command =
         crate::prepare_storefront_cart_context(pricing.as_ref(), context.clone(), &cart, input)
             .await
             .map_err(port_runtime_error)?;
-    cart_storefront_port
+    let updated = cart_storefront_port
         .update_storefront_context(context, command)
         .await
         .map_err(runtime_error)?;
+    if updated.id != cart.id || (country_changed && updated.country_code != expected_country) {
+        return Err(StorefrontCheckoutRuntimeError::new("Delivery context is unconfirmed"));
+    }
     Ok(())
 }
 

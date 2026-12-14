@@ -69,6 +69,7 @@ pub fn build_select_shipping_option_request(
                 available_shipping_option_ids: group
                     .available_shipping_options
                     .into_iter()
+                    .filter(|option| option.active)
                     .map(|option| option.id)
                     .collect(),
             })

@@ -122,13 +122,13 @@ async fn storefront_catalog_list_native(
             public_channel_slug.clone(),
         );
         context.traceparent = traceparent;
-        let products = native_server_adapter::product_read_call(
+        let mut products = native_server_adapter::product_read_call(
             &scope,
             list_runtime.list_filtered_published_products(
                 context,
                 rustok_product::FilteredPublishedProductsRequest {
                     brand_id: None,
-                    locale: Some(requested_locale),
+                    locale: Some(requested_locale.clone()),
                     fallback_locale: Some(scope.tenant.default_locale.clone()),
                     public_channel_slug,
                     query: list_query,
@@ -138,6 +138,12 @@ async fn storefront_catalog_list_native(
         .await
         .map_err(native_server_adapter::map_product_port_error)?;
 
+        native_server_adapter::resolve_image_urls(
+            &scope, &requested_locale,
+            products.items.iter_mut().filter_map(|item| {
+                item.primary_image.as_mut().map(|image| (image.media_id, &mut image.url))
+            }),
+        ).await;
         Ok(map_product_list(products))
     }
     #[cfg(not(feature = "ssr"))]
@@ -164,6 +170,7 @@ pub(crate) fn map_owner_product_image(
     value: rustok_product::StorefrontProductListImage,
 ) -> ProductImage {
     ProductImage {
+        id: None,
         media_id: value.media_id.to_string(),
         url: value.url,
         alt_text: value.alt_text,

@@ -87,3 +87,19 @@ Both storefronts render the published landing and nothing else, and both receive
 - **Every page view costs one GraphQL request.** The Next storefront keeps no cache of its own; the server answers the landing part of that request from the Pages cache. The page record (status, translation, channel list) is read from the database on every request.
 - **Mounted acceptance remains open.** `npm --prefix apps/next-frontend run test:e2e:fly` exercises the shipped browser assets and real React bridge, Product buyer and Cart components with fake router/translation/GraphQL boundaries, not a deployed Next host, live Product/Pricing services, or full accessibility/CSP/navigation behavior. It requires Playwright's Chromium (`npm --prefix apps/next-frontend run test:e2e:install`) or `PLAYWRIGHT_CHROMIUM_EXECUTABLE`. The Leptos Cart event consumer and the Leptos Product buyer's host-capability guard remain unwired.
 
+
+
+### Open an exact Product from a landing
+
+Use **Emit event** with `product:open` and Payload/input JSON, for example:
+
+```json
+{"productId":"11111111-1111-4111-8111-111111111111","variantId":"22222222-2222-4222-8222-222222222222"}
+```
+
+Both IDs must be non-nil UUIDs; omit `variantId` to open the product without a
+pinned SKU. Next.js and Leptos preserve the host locale and use Product's
+published read by ID, so translated handles do not affect this link. Product
+still checks tenant, channel, publication and whether the variant belongs to
+the product. The action does not accept URLs, pricing or quantities, does not
+need Cart, and is hidden and ignored when Product is disabled.

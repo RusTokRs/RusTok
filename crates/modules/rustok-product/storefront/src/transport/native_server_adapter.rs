@@ -76,8 +76,10 @@ pub async fn fetch_product_detail(
     product_id: Option<uuid::Uuid>,
     handle: Option<String>,
     locale: Option<String>,
+    currency_code: Option<String>,
+    omit_same_brand: bool,
 ) -> Result<Option<ProductDetail>, ApiError> {
-    storefront_product_detail_native(product_id, handle, locale)
+    storefront_product_detail_native(product_id, handle, locale, currency_code, omit_same_brand)
         .await
         .map_err(ApiError::from)
 }
@@ -122,6 +124,10 @@ fn map_product_attributes(
 pub(super) fn map_product_detail(value: rustok_product::dto::ProductResponse) -> ProductDetail {
     let attributes = map_product_attributes(value.storefront_attributes);
     ProductDetail {
+        same_brand: Vec::new(),
+        primary_category_id: value.primary_category_id,
+        related_products: Vec::new(),
+        accessories: Vec::new(),
         id: value.id.to_string(),
         status: value.status.to_string(),
         seller_id: value.seller_id,
@@ -133,6 +139,7 @@ pub(super) fn map_product_detail(value: rustok_product::dto::ProductResponse) ->
             .images
             .into_iter()
             .map(|image| ProductImage {
+                id: Some(image.id.to_string()),
                 media_id: image.media_id.to_string(),
                 url: image.url,
                 alt_text: image.alt_text,
@@ -172,6 +179,7 @@ pub(super) fn map_product_detail(value: rustok_product::dto::ProductResponse) ->
             .variants
             .into_iter()
             .map(|item| ProductVariant {
+                image_id: item.image_id.map(|id| id.to_string()),
                 id: item.id.to_string(),
                 title: item.title,
                 sku: item.sku,
@@ -428,6 +436,50 @@ pub(super) fn product_read_context(
     context
 }
 
+/// Enrich the scoped Product snapshot with Media delivery URLs. Keep the
+/// Product request budget, limit parallel provider calls and never send a
+/// storage key or the old synthetic URL to the browser.
+#[cfg(feature = "ssr")]
+pub(super) async fn resolve_image_urls<'a>(
+    scope: &ProductBuyerScope,
+    locale: &str,
+    images: impl IntoIterator<Item = (uuid::Uuid, &'a mut String)>,
+) {
+    use rustok_product::media_presentation::{
+        MediaPublicImageProvider, resolve_product_image_url,
+    };
+
+    let provider = scope.host.shared_get::<MediaPublicImageProvider>();
+    let context = product_read_context(scope, locale.to_owned(), scope.request.channel_slug.clone());
+    let mut targets = Vec::new();
+    let mut requests = Vec::new();
+    for (media_id, url) in images {
+        requests.push((media_id, std::mem::take(url)));
+        targets.push(url);
+    }
+    let mut pending = requests.into_iter().enumerate();
+    let mut jobs = tokio::task::JoinSet::new();
+    loop {
+        while jobs.len() < 16 {
+            let Some((index, (media_id, url))) = pending.next() else { break; };
+            let provider = provider.clone();
+            let context = context.clone();
+            jobs.spawn(async move {
+                let resolved = resolve_product_image_url(provider.as_ref(), context, media_id, &url).await;
+                (index, resolved)
+            });
+        }
+        match tokio::time::timeout_at(scope.deadline, jobs.join_next()).await {
+            Ok(Some(Ok((index, Some(url))))) => *targets[index] = url,
+            Ok(Some(Ok((_, None)))) => {}
+            Ok(Some(Err(error))) => {
+                tracing::debug!(cancelled = error.is_cancelled(), "Product image lookup did not complete");
+            }
+            _ => break,
+        }
+    }
+}
+
 /// Admission, schema, projection and quote reads share one request budget, including remote
 /// selected providers. Dropping a timed-out future does not certify database cancellation.
 #[cfg(feature = "ssr")]
@@ -477,11 +529,223 @@ pub(super) fn map_product_port_error(error: rustok_api::PortError) -> ServerFnEr
     map_product_internal_error()
 }
 
+#[cfg(feature = "ssr")]
+async fn read_recommendations_for_detail(
+    scope: &ProductBuyerScope,
+    product_id: uuid::Uuid,
+    locale: &str,
+    currency_code: Option<String>,
+) -> rustok_product_relations_storefront::ProductRecommendations {
+    use rustok_product_relations::storefront::ProductRecommendations;
+    use rustok_product_relations_storefront::{RecommendationPrice, RelatedProduct, RelatedProductImage};
+
+    let result = tokio::time::timeout_at(scope.deadline, async {
+        use rustok_api::module_policy::SharedModuleEffectivePolicyReader;
+
+        let Some(reader) = scope.host.shared_get::<SharedModuleEffectivePolicyReader>() else {
+            return (ProductRecommendations::default(), false);
+        };
+        let Ok(policy) = reader.0.resolve(scope.tenant.id).await else {
+            return (ProductRecommendations::default(), false);
+        };
+        const REQUIRED_MODULES: [&str; 2] = ["product", "product_relations"];
+        if !REQUIRED_MODULES.into_iter().all(|slug| {
+            policy.decisions.iter().any(|decision| decision.module_slug == slug && decision.enabled)
+        }) {
+            return (ProductRecommendations::default(), false);
+        }
+        if let Some(channel_id) = scope.request.channel_id {
+            let channels = rustok_channel::ChannelService::new(scope.host.db_clone());
+            for slug in REQUIRED_MODULES {
+                if !channels.is_module_enabled_for_tenant(scope.tenant.id, channel_id, slug)
+                    .await
+                    .unwrap_or(false)
+                {
+                    return (ProductRecommendations::default(), false);
+                }
+            }
+        }
+        let pricing_enabled = policy.decisions.iter().any(|decision| {
+            decision.module_slug == "pricing" && decision.enabled
+        });
+        let products = match rustok_product_relations::storefront::read_product_recommendations(
+            scope.host.db_clone(),
+            product_read_port(scope),
+            product_read_context(scope, locale.to_owned(), scope.request.channel_slug.clone()),
+            product_id,
+            scope.tenant.default_locale.clone(),
+        ).await {
+            Ok(products) => products,
+            Err(error) => {
+                tracing::debug!(kind = ?error.kind, "Related products projection unavailable");
+                ProductRecommendations::default()
+            }
+        };
+        (products, pricing_enabled)
+    }).await;
+    let (mut recommendations, pricing_enabled) = result.unwrap_or_default();
+    let currency_code = crate::catalog_controls::normalize_currency_code(currency_code);
+    let pricing_cards = (pricing_enabled && currency_code.is_some()
+        && !(recommendations.related.is_empty() && recommendations.accessories.is_empty()))
+        .then(|| ProductRecommendations {
+            related: recommendations.related.clone(),
+            accessories: recommendations.accessories.clone(),
+        });
+    let price_lookup = async {
+        let mut cards = pricing_cards?;
+        let (Some(currency_code), Some(channel_id), Some(channel_slug)) = (
+            currency_code,
+            scope.request.channel_id.filter(|id| !id.is_nil()),
+            scope.request.channel_slug.as_deref().filter(|slug| !slug.trim().is_empty()),
+        ) else { return None; };
+        let channels = rustok_channel::ChannelService::new(scope.host.db_clone());
+        if !channels.is_module_enabled_for_tenant(scope.tenant.id, channel_id, "pricing")
+            .await.ok()?
+        {
+            return None;
+        }
+        let pricing = rustok_pricing::in_process_pricing_read_port(
+            scope.host.db_clone(),
+            scope.events.clone(),
+            product_read_runtime(scope),
+        );
+        rustok_product_relations::storefront::attach_effective_recommendation_prices(
+            &mut cards,
+            pricing.as_ref(),
+            product_read_context(scope, locale.to_owned(), Some(channel_slug.to_owned())),
+            currency_code,
+            channel_id,
+        ).await.ok()?;
+        Some(cards)
+    };
+    let (_, priced_cards) = tokio::join!(
+        resolve_image_urls(
+            scope,
+            locale,
+            recommendations.related.iter_mut().chain(&mut recommendations.accessories).filter_map(|product| {
+                product.image.as_mut().map(|image| (image.media_id, &mut image.url))
+            }),
+        ),
+        tokio::time::timeout_at(scope.deadline, price_lookup),
+    );
+    let prices: std::collections::HashMap<_, _> = priced_cards.ok().flatten()
+        .into_iter()
+        .flat_map(|cards| cards.related.into_iter().chain(cards.accessories))
+        .filter_map(|card| card.price_from.map(|price| (card.id, price)))
+        .collect();
+    let map_card = |product: rustok_product_relations::storefront::RelatedProduct| RelatedProduct {
+        id: product.id,
+        title: product.title,
+        handle: product.handle,
+        price_from: prices.get(&product.id).map(|price| RecommendationPrice {
+            currency_code: price.currency_code.clone(),
+            amount: price.amount.to_string(),
+            compare_at_amount: price.compare_at_amount.map(|amount| amount.to_string()),
+            on_sale: price.on_sale,
+        }),
+        image: product.image.filter(|image| !image.url.is_empty()).map(|image| RelatedProductImage {
+            media_id: image.media_id,
+            url: image.url,
+            alt_text: image.alt_text,
+            position: image.position,
+        }),
+    };
+    rustok_product_relations_storefront::ProductRecommendations {
+        related: recommendations.related.into_iter().map(map_card).collect(),
+        accessories: recommendations.accessories.into_iter().map(map_card).collect(),
+    }
+}
+
+#[cfg(feature = "ssr")]
+async fn read_same_brand_for_detail(
+    scope: &ProductBuyerScope,
+    product_id: uuid::Uuid,
+    brand_id: Option<uuid::Uuid>,
+    locale: &str,
+) -> Vec<crate::model::SameBrandCard> {
+    use crate::core::{SAME_BRAND_PAGE_SIZE, same_brand_cards};
+    use crate::model::{SameBrandCard, SameBrandImage};
+    use rustok_api::module_policy::SharedModuleEffectivePolicyReader;
+    use rustok_brand::BrandReadPort;
+    use rustok_product::StorefrontProductListQuery;
+
+    let Some(brand_id) = brand_id else { return Vec::new(); };
+    let mut cards = tokio::time::timeout_at(scope.deadline, async {
+        let reader = scope.host.shared_get::<SharedModuleEffectivePolicyReader>()?;
+        let policy = reader.0.resolve(scope.tenant.id).await.ok()?;
+        const REQUIRED_MODULES: [&str; 2] = ["product", "brand"];
+        if !REQUIRED_MODULES.into_iter().all(|slug| {
+            policy.decisions.iter().any(|decision| decision.module_slug == slug && decision.enabled)
+        }) {
+            return None;
+        }
+
+        match (scope.request.channel_id, scope.request.channel_slug.as_deref()) {
+            (Some(channel_id), Some(channel_slug)) if !channel_id.is_nil() && !channel_slug.trim().is_empty() => {
+                let channels = rustok_channel::ChannelService::new(scope.host.db_clone());
+                for slug in REQUIRED_MODULES {
+                    if !channels.is_module_enabled_for_tenant(scope.tenant.id, channel_id, slug)
+                        .await.ok()?
+                    {
+                        return None;
+                    }
+                }
+            }
+            (None, None) => {}
+            // Never treat an incomplete trusted channel selector as an unscoped Brand read.
+            _ => return None,
+        }
+
+        let brand_owner = rustok_brand::BrandService::new(scope.host.db_clone());
+        let active_ids = BrandReadPort::validate_brand_ids(&brand_owner, scope.tenant.id, &[brand_id])
+            .await
+            .ok()?;
+        if active_ids.as_slice() != &[brand_id] {
+            return None;
+        }
+        let runtime = scope.host.shared_get::<rustok_product::ProductStorefrontCatalogListRuntime>()?;
+        let public_channel_slug = scope.request.channel_slug.clone();
+        let list = runtime.list_filtered_published_products(
+            product_read_context(scope, locale.to_owned(), public_channel_slug.clone()),
+            rustok_product::FilteredPublishedProductsRequest {
+                brand_id: Some(brand_id),
+                locale: Some(locale.to_owned()),
+                fallback_locale: Some(scope.tenant.default_locale.clone()),
+                public_channel_slug,
+                query: StorefrontProductListQuery::default().with_pagination(1, SAME_BRAND_PAGE_SIZE),
+            },
+        ).await.ok()?;
+        if list.applied_brand_id != Some(brand_id) {
+            return None;
+        }
+        Some(same_brand_cards(
+            product_id,
+            list.items.into_iter().take(SAME_BRAND_PAGE_SIZE as usize)
+                .filter(|item| item.status == rustok_product::dto::ProductStatus::Active && item.published_at.is_some())
+                .map(|item| SameBrandCard {
+                    id: item.id,
+                    title: item.title,
+                    primary_image: item.primary_image.map(|image| SameBrandImage {
+                        media_id: image.media_id,
+                        url: image.url,
+                        alt_text: image.alt_text,
+                    }),
+                }),
+        ))
+    }).await.ok().flatten().unwrap_or_default();
+    resolve_image_urls(scope, locale, cards.iter_mut().filter_map(|card| {
+        card.primary_image.as_mut().map(|image| (image.media_id, &mut image.url))
+    })).await;
+    cards
+}
+
 #[server(prefix = "/api/fn", endpoint = "product/storefront-data", client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient)]
 async fn storefront_product_detail_native(
     product_id: Option<uuid::Uuid>,
     handle: Option<String>,
     locale: Option<String>,
+    currency_code: Option<String>,
+    #[server(default)] omit_same_brand: bool,
 ) -> Result<Option<ProductDetail>, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
@@ -497,25 +761,42 @@ async fn storefront_product_detail_native(
         };
         let scope = product_buyer_scope("storefront_product_detail").await?;
         let locale = scope.locale(locale.as_deref());
-        product_read_call(
+        let product = product_read_call(
             &scope,
             product_read_port(&scope).read_storefront_product_projection(
                 product_read_context(&scope, locale.clone(), scope.request.channel_slug.clone()),
                 rustok_product::StorefrontProductProjectionRequest {
                     subject,
-                    locale: Some(locale),
+                    locale: Some(locale.clone()),
                     fallback_locale: Some(scope.tenant.default_locale.clone()),
                     public_channel_slug: scope.request.channel_slug.clone(),
                 },
             ),
         )
         .await
-        .map_err(map_product_port_error)
-        .map(|product| product.map(map_product_detail))
+        .map_err(map_product_port_error)?;
+        let Some(mut product) = product else { return Ok(None); };
+        let product_id = product.id;
+        let brand_id = (!omit_same_brand).then(|| crate::core::sole_primary_brand(
+            product.brands.iter().map(|link| (link.is_primary, Some(link.brand_id))),
+        )).flatten();
+        let (_, recommendations, same_brand) = tokio::join!(
+            resolve_image_urls(
+                &scope, &locale,
+                product.images.iter_mut().map(|image| (image.media_id, &mut image.url)),
+            ),
+            read_recommendations_for_detail(&scope, product_id, &locale, currency_code),
+            read_same_brand_for_detail(&scope, product_id, brand_id, &locale),
+        );
+        let mut detail = map_product_detail(product);
+        detail.same_brand = same_brand;
+        detail.related_products = recommendations.related;
+        detail.accessories = recommendations.accessories;
+        Ok(Some(detail))
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (product_id, handle, locale);
+        let _ = (product_id, handle, locale, currency_code, omit_same_brand);
         Err(ServerFnError::new(
             "Native product details require the SSR server",
         ))

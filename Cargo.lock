@@ -14427,6 +14427,7 @@ dependencies = [
  "lettre",
  "rustok-api",
  "rustok-core",
+ "rustok-email-ports",
  "sea-orm-migration",
  "serde",
  "serde_json",
@@ -14452,6 +14453,16 @@ dependencies = [
  "rustok-ui-i18n",
  "rustok-ui-leptos",
  "rustok-ui-transport",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "rustok-email-ports"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "rustok-api",
  "serde",
  "serde_json",
 ]
@@ -14583,7 +14594,7 @@ dependencies = [
  "rustok-api",
  "rustok-channel",
  "rustok-core",
- "rustok-email",
+ "rustok-email-ports",
  "rustok-test-utils",
  "rustok-web",
  "sea-orm",
@@ -15915,6 +15926,7 @@ dependencies = [
  "rustok-auth",
  "rustok-core",
  "rustok-email",
+ "rustok-email-ports",
  "rustok-events-module",
  "sea-orm",
  "sea-orm-migration",
@@ -16496,6 +16508,7 @@ dependencies = [
  "rustok-core",
  "rustok-events",
  "rustok-events-module",
+ "rustok-media-ports",
  "rustok-outbox",
  "rustok-outbox-storage",
  "rustok-pricing-ports",
@@ -16643,6 +16656,7 @@ dependencies = [
  "rustok-events",
  "rustok-outbox",
  "rustok-outbox-storage",
+ "rustok-pricing",
  "rustok-product",
  "sea-orm",
  "sea-orm-migration",
@@ -16678,14 +16692,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustok-product-relations-storefront"
+version = "0.1.0"
+dependencies = [
+ "leptos",
+ "rustok-ui-i18n",
+ "rustok-ui-leptos",
+ "serde",
+ "uuid",
+]
+
+[[package]]
 name = "rustok-product-storefront"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "leptos",
  "leptos-ui-routing",
  "leptos_axum",
  "rustok-api",
  "rustok-auth-ui",
+ "rustok-brand",
  "rustok-cart-storefront",
  "rustok-channel",
  "rustok-core",
@@ -16694,6 +16721,8 @@ dependencies = [
  "rustok-pricing",
  "rustok-pricing-storefront",
  "rustok-product",
+ "rustok-product-relations",
+ "rustok-product-relations-storefront",
  "rustok-ui",
  "rustok-ui-core",
  "rustok-ui-i18n",
@@ -17379,6 +17408,7 @@ dependencies = [
  "rustok-distribution",
  "rustok-docs",
  "rustok-email",
+ "rustok-email-ports",
  "rustok-events",
  "rustok-events-module",
  "rustok-finance",
@@ -17427,6 +17457,7 @@ dependencies = [
  "rustok-product-relations",
  "rustok-profiles",
  "rustok-rbac",
+ "rustok-rbac-ports",
  "rustok-reactions",
  "rustok-region",
  "rustok-runtime",

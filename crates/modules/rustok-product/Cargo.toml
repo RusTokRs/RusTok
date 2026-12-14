@@ -31,6 +31,7 @@ server = [
     "dep:rust_decimal",
     "dep:rustok-channel-ports",
     "dep:rustok-events",
+    "dep:rustok-media-ports",
     "dep:rustok-search-ports",
     "dep:rustok-outbox-storage",
     "dep:rustok-pricing-ports",
@@ -58,6 +59,7 @@ workspace = true
 
 [dependencies]
 rustok-channel-ports = { workspace = true, optional = true }
+rustok-media-ports = { workspace = true, optional = true }
 rustok-product-ports = { workspace = true, optional = true }
 rustok-pricing-ports = { workspace = true, optional = true }
 rustok-taxonomy-ports = { workspace = true, optional = true }

@@ -9,6 +9,8 @@
  */
 
 import type { Metadata } from "next";
+import { Suspense } from "react";
+import { RelatedProductsSection } from "@rustok/product-relations-frontend";
 import { locales } from "@/i18n-config";
 import { cookies } from "next/headers";
 import { ADMIN_TOKEN_KEY } from "@rustok/ui-auth/browser";
@@ -19,6 +21,8 @@ import { getStorefrontTenantSlug } from "@/shared/api/modules";
 import { buildSeoMetadata } from "@/shared/seo/metadata";
 import { resolveSeoPageContextForRoute } from "@/shared/seo/runtime";
 import {
+  SameBrandProductsSection,
+  ProductBreadcrumbs,
   fetchStorefrontProduct,
   fetchStorefrontProductPricing,
   assertBuyerQuote,
@@ -147,6 +151,7 @@ export default async function ProductDetailPage({
   return (
     <main className="min-h-screen bg-background">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-10">
+        <ProductBreadcrumbs product={product} locale={locale} tenantSlug={tenantSlug} />
         <ProductRouteClient
           key={JSON.stringify([tenantSlug, buyerPath, product.id, originalSearch.toString()])}
           product={product}
@@ -166,6 +171,25 @@ export default async function ProductDetailPage({
           initialRoute={buyerRoute}
           initialError={buyerError}
           initialQuote={pricingData}
+          recommendations={
+            <div className="space-y-6">
+              <Suspense fallback={null}>
+                <RelatedProductsSection
+                  productId={product.id}
+                  locale={locale}
+                  tenantSlug={tenantSlug}
+                  routeCurrency={query.currency}
+                />
+              </Suspense>
+              <Suspense fallback={null}>
+                <SameBrandProductsSection
+                  product={product}
+                  locale={locale}
+                  tenantSlug={tenantSlug}
+                />
+              </Suspense>
+            </div>
+          }
         />
       </div>
     </main>

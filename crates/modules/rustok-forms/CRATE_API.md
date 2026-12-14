@@ -11,7 +11,7 @@
 ## Domain Collaborations
 - Form submission intake, abuse controls, and lead triage inbox for content surfaces.
 - Receives submissions from pages created with page-builder via public endpoints `POST /api/forms/{form_id}/submit` and `POST /api/forms/{form_id}/submit/form`.
-- Optional transactional email notification via `rustok-email` (`TransactionalEmailSender`).
+- Optional transactional email notification via `rustok-email-ports` (`EmailDeliveryPort`). The host supplies the provider; Forms does not link or instantiate the Email engine.
 ## Public surface
 
 ### Module Entry Points
@@ -55,7 +55,7 @@
 
 ### Events / Outbox Side Effects
 - Intake writes the submission to owner storage. The historical `forms.submission.received` v1 wire contract remains in Events for previously accepted deliveries.
-- Best-effort transactional email notification dispatched post-commit when configured (`FORMS_NOTIFY_TO`).
+- One post-commit, best-effort transactional email call for a non-spam submission when both the host port and `FORMS_NOTIFY_TO` are present. The write key is derived from the stored submission ID and the deadline is three seconds. An unsuccessful attempt does not undo intake and is not retried here.
 
 ### Errors / Failure Codes
 - `FormsError::NotFound`: submission not found for tenant.

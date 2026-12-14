@@ -8,17 +8,20 @@
 import {
   useEffect,
   useInsertionEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
+import Link from "next/link";
 import { useTranslations } from "@rustok/next-fluent";
 import {
   pricingContextQuery,
   type StorefrontPricingQuery,
 } from "@rustok/pricing-frontend";
-import { pricingExpectationFromCart, useCart } from "@rustok/cart-frontend";
+import { checkoutCartHref, pricingExpectationFromCart, useCart } from "@rustok/cart-frontend";
+import { useStorefrontModuleEnabled } from "@/shared/lib/enabled-modules-context";
 import { Button } from "@/shared/ui/base/button";
 import { Input, NativeSelect, Label } from "@rustok/ui-controls";
 import {
@@ -27,6 +30,7 @@ import {
 } from "../api/products";
 import type {
   StorefrontProductDetail,
+  StorefrontProductVariant,
   StorefrontProductPricingDetail,
 } from "../api/types";
 import {
@@ -38,6 +42,8 @@ import {
   buyerHistoryTarget,
   buyerLiveSearch,
   buyerQuoteKey,
+  buyerQuantityStep,
+  buyerSkuAvailability,
   buyerInputInScope,
   createBuyerInput,
   updateBuyerInput,
@@ -61,6 +67,8 @@ export interface ProductBuyerPanelProps {
   initialError?: BuyerErrorCode | null;
   initialQuote?: StorefrontProductPricingDetail | null;
   localePaths?: Readonly<Record<string, string>>;
+  onExplicitCurrencyChange?: (currencyCode: string | null) => void;
+  onSelectedVariantChange?: (variant: StorefrontProductVariant | null) => void;
 }
 
 export function ProductBuyerPanel(props: ProductBuyerPanelProps) {
@@ -102,10 +110,14 @@ function ProductBuyerInteraction({
   initialRoute,
   initialQuote = null,
   localePaths = {},
+  onSelectedVariantChange,
+  onExplicitCurrencyChange,
 }: ProductBuyerPanelProps & { initialRoute: BuyerRoute }) {
   const messages = useTranslations("Product");
   const cartMessages = useTranslations("Cart");
   const cartState = useCart();
+  const cartModuleEnabled = useStorefrontModuleEnabled("cart");
+  const checkoutModuleEnabled = useStorefrontModuleEnabled("commerce");
   const pathname = usePathname();
   const search = useSearchParams()?.toString();
   const cartCanStartPurchase =
@@ -124,6 +136,10 @@ function ProductBuyerInteraction({
   );
   const input = buyerInputInScope(storedInput, scope, initialRoute);
   const { selection, request, quantityText } = input;
+  const selectedVariant = selection.status === "selected" ? selection.variant : null;
+  useLayoutEffect(() => {
+    onSelectedVariantChange?.(selectedVariant);
+  }, [onSelectedVariantChange, selectedVariant]);
   const axes = useMemo(
     () => buyerAxisViews(product, selection.values),
     [product, selection.values],
@@ -138,6 +154,17 @@ function ProductBuyerInteraction({
         .quantity,
     [product, selection, quantityText, request],
   );
+  const decreaseQuantity = buyerQuantityStep(quantityText, -1);
+  const increaseQuantity = buyerQuantityStep(quantityText, 1);
+  function stepQuantity(direction: -1 | 1) {
+    if (cartState.isUpdating) return;
+    setInput((previous) => {
+      const current = buyerInputInScope(previous, scope, initialRoute);
+      const next = buyerQuantityStep(current.quantityText, direction);
+      return next === null ? previous : updateBuyerInput(current, { quantityText: next });
+    });
+  }
+  const availability = buyerSkuAvailability(selectedVariant, quantity);
   const query = useMemo<StorefrontPricingQuery>(
     () => ({ ...request, quantity: quantity ?? undefined }),
     [request, quantity],
@@ -199,6 +226,10 @@ function ProductBuyerInteraction({
     && !cartState.actionError
     && cartState.cart?.id === added.cartId
     && cartState.cart.lineItems.some((line) => line.variantId === added.variantId);
+  const confirmedCheckoutHref =
+    addConfirmed && cartModuleEnabled && checkoutModuleEnabled && cartState.cart
+      ? checkoutCartHref(locale, cartState.cart)
+      : null;
   const [read, setRead] = useState<{
     scope: typeof quoteScope;
     key: string;
@@ -435,6 +466,12 @@ function ProductBuyerInteraction({
     }
   }
 
+  const availabilityMessages = {
+    inStock: "availabilityInStock",
+    toOrder: "availabilityToOrder",
+    outOfStock: "availabilityOutOfStock",
+    quantityUnavailable: "availabilityQuantityUnavailable",
+  } as const;
   const statuses = {
     invalidQuantity: "buyerInvalidQuantity",
     chooseAxes: "buyerChooseAxes",
@@ -456,57 +493,119 @@ function ProductBuyerInteraction({
   } as const;
 
   return (
-    <section
-      className="space-y-5 border-t border-border pt-5"
-      aria-busy={status === "pending"}
-    >
-      {axes.map((axis) => (
-        <div key={axis.attributeId} className="space-y-2">
-          <Label
-            htmlFor={`axis-${axis.attributeId}`}
-            className="text-sm font-medium"
-          >
-            {axis.name}
-          </Label>
-          <NativeSelect
-            id={`axis-${axis.attributeId}`}
-            name={`axis.${axis.attributeId}`}
-            value={selection.values[axis.attributeId] ?? ""}
-            disabled={cartState.isUpdating}
-            onChange={(event) =>
-              setInput(
-                updateBuyerInput(input, {
-                  selection: pickBuyerAxis(
-                    product,
-                    selection.values,
-                    axis.attributeId,
-                    event.target.value,
-                  ),
-                }),
-              )
-            }
-          >
-            <option value="">{messages("buyerNotSelected")}</option>
-            {axis.options.map((value) => (
-              <option
-                key={value.optionId}
-                value={value.optionId}
-                disabled={value.disabled}
+    <section className="space-y-5 border-t border-border pt-5">
+      {axes.map((axis) => {
+        const chooseAxisValue = (value: string) =>
+          setInput(
+            updateBuyerInput(input, {
+              selection: pickBuyerAxis(product, selection.values, axis.attributeId, value),
+            }),
+          );
+
+        if (axis.options.length > 12) {
+          return (
+            <div key={axis.attributeId} className="space-y-2">
+              <Label
+                htmlFor={`axis-${axis.attributeId}`}
+                className="text-sm font-medium"
               >
-                {value.value}
-              </option>
-            ))}
-          </NativeSelect>
+                {axis.name}
+              </Label>
+              <NativeSelect
+                id={`axis-${axis.attributeId}`}
+                name={`axis.${axis.attributeId}`}
+                value={selection.values[axis.attributeId] ?? ""}
+                disabled={cartState.isUpdating}
+                onChange={(event) => chooseAxisValue(event.target.value)}
+              >
+                <option value="">{messages("buyerNotSelected")}</option>
+                {axis.options.map((value) => (
+                  <option
+                    key={value.optionId}
+                    value={value.optionId}
+                    disabled={value.disabled}
+                  >
+                    {value.value}
+                  </option>
+                ))}
+              </NativeSelect>
+            </div>
+          );
+        }
+
+        const currentValue = selection.values[axis.attributeId] ?? "";
+        const choices = [
+          {
+            optionId: "",
+            value: messages("buyerNotSelected"),
+            disabled: false,
+            thumbnailUrl: null,
+          },
+          ...axis.options,
+        ];
+        return (
+          <fieldset key={axis.attributeId} disabled={cartState.isUpdating} className="min-w-0">
+            <legend className="mb-2 text-sm font-medium">{axis.name}</legend>
+            <div className="flex flex-wrap gap-2">
+              {choices.map((choice) => {
+                const id = `axis-${axis.attributeId}-${choice.optionId || "clear"}`;
+                return (
+                  <div key={choice.optionId} className="min-w-0">
+                    <input
+                      id={id}
+                      className="peer sr-only"
+                      name={`axis.${axis.attributeId}`}
+                      type="radio"
+                      value={choice.optionId}
+                      checked={currentValue === choice.optionId}
+                      disabled={choice.disabled}
+                      onChange={() => chooseAxisValue(choice.optionId)}
+                    />
+                    <Label
+                      htmlFor={id}
+                      className="inline-flex min-h-9 max-w-full cursor-pointer items-center gap-2 break-words rounded-md border border-border px-3 py-1.5 hover:border-primary peer-checked:border-primary peer-checked:bg-primary/10 peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-disabled:cursor-not-allowed peer-disabled:opacity-50"
+                    >
+                      {choice.thumbnailUrl && (
+                        // Product owns and resolves this attachment URL, including tenant CDNs.
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={choice.thumbnailUrl}
+                          alt=""
+                          loading="lazy"
+                          width={32}
+                          height={32}
+                          className="size-8 shrink-0 rounded object-contain"
+                        />
+                      )}
+                      <span className="min-w-0 break-words">{choice.value}</span>
+                    </Label>
+                  </div>
+                );
+              })}
+            </div>
+          </fieldset>
+        );
+      })}
+      <div className={availability ? "flex flex-wrap items-center gap-x-3 gap-y-2" : "sr-only"}>
+        {selectedVariant && (
+          <p className="text-sm">
+            {messages("sku")}:{" "}
+            <span className="font-mono">
+              {selectedVariant.sku || selectedVariant.id}
+            </span>
+          </p>
+        )}
+        <div role="status" aria-atomic="true">
+          {availability && (
+            <span className={"inline-flex max-w-full rounded-full px-2.5 py-1 text-xs font-medium " +
+              (availability === "inStock" ? "bg-primary/10 text-primary" :
+                availability === "toOrder" ? "bg-secondary text-secondary-foreground" :
+                  "bg-destructive/10 text-destructive")}>
+              {messages(availabilityMessages[availability])}
+            </span>
+          )}
         </div>
-      ))}
-      {selection.variant && (
-        <p className="text-sm">
-          {messages("sku")}:{" "}
-          <span className="font-mono">
-            {selection.variant.sku || selection.variant.id}
-          </span>
-        </p>
-      )}
+      </div>
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="space-y-2">
           <Label
@@ -519,18 +618,20 @@ function ProductBuyerInteraction({
             id="product-buyer-currency"
             value={request.currencyCode ?? ""}
             disabled={cartState.isUpdating}
-            onChange={(event) =>
+            onChange={(event) => {
+              const currencyCode = event.target.value || undefined;
+              onExplicitCurrencyChange?.(currencyCode ?? null);
               setInput(
                 updateBuyerInput(input, {
                   request: {
                     ...request,
-                    currencyCode: event.target.value || undefined,
+                    currencyCode,
                     regionId: null,
                     priceListId: null,
                   },
                 }),
-              )
-            }
+              );
+            }}
           >
             <option value="">{messages("buyerNotSelected")}</option>
             {[
@@ -552,23 +653,51 @@ function ProductBuyerInteraction({
           >
             {messages("quantity")}
           </Label>
-          <Input
-            id="product-buyer-quantity"
-            type="text"
-            inputMode="numeric"
-            value={quantityText}
-            disabled={cartState.isUpdating}
-            onChange={(event) =>
-              setInput(
-                updateBuyerInput(input, { quantityText: event.target.value }),
-              )
-            }
-            aria-invalid={view.quantity === null}
-            aria-describedby="product-buyer-status"
-          />
+          <div className="grid min-w-0 max-w-52 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-1">
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              className="size-11 text-lg"
+              aria-label={messages("quantityDecrease")}
+              aria-controls="product-buyer-quantity"
+              disabled={cartState.isUpdating || decreaseQuantity === null}
+              onClick={() => stepQuantity(-1)}
+            >
+              <span aria-hidden="true">−</span>
+            </Button>
+            <Input
+              id="product-buyer-quantity"
+              type="text"
+              inputMode="numeric"
+              value={quantityText}
+              disabled={cartState.isUpdating}
+              onChange={(event) => {
+                const quantityText = event.currentTarget.value;
+                setInput((previous) =>
+                  updateBuyerInput(buyerInputInScope(previous, scope, initialRoute), { quantityText }),
+                );
+              }}
+              aria-invalid={view.quantity === null}
+              aria-describedby="product-buyer-status"
+              className="h-11 text-center tabular-nums"
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              className="size-11 text-lg"
+              aria-label={messages("quantityIncrease")}
+              aria-controls="product-buyer-quantity"
+              disabled={cartState.isUpdating || increaseQuantity === null}
+              onClick={() => stepQuantity(1)}
+            >
+              <span aria-hidden="true">+</span>
+            </Button>
+          </div>
         </div>
       </div>
-      <div aria-live="polite" aria-atomic="true" className="space-y-2">
+      <div aria-live="polite" aria-atomic="true" aria-busy={status === "pending"} className="space-y-2">
         {view.price && (
           <div className="flex flex-wrap items-baseline gap-3">
             <p className="text-3xl font-bold">
@@ -624,6 +753,13 @@ function ProductBuyerInteraction({
           <Button variant="outline" aria-haspopup="dialog" onClick={cartState.openCart}>
             {cartMessages("open")}
           </Button>
+          {confirmedCheckoutHref && (
+            <Button asChild>
+              <Link href={confirmedCheckoutHref} prefetch={false}>
+                {cartMessages("proceedToCheckout")}
+              </Link>
+            </Button>
+          )}
         </div>
       )}
       <div className="flex flex-wrap gap-2">

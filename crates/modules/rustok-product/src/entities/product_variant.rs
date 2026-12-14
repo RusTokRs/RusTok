@@ -8,6 +8,8 @@ pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
     pub product_id: Uuid,
+    #[serde(default)]
+    pub image_id: Option<Uuid>,
     pub tenant_id: Uuid,
     pub sku: Option<String>,
     pub barcode: Option<String>,

@@ -607,6 +607,7 @@ mod tests {
             id: Uuid::from_u128(3),
             product_id: Uuid::from_u128(1),
             tenant_id: Uuid::from_u128(2),
+            image_id: None,
             sku: None,
             barcode: None,
             shipping_profile_slug: None,

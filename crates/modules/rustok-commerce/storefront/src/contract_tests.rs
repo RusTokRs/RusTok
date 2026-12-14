@@ -3,7 +3,7 @@ use crate::core::{
     build_fulfillment_delivery_groups, build_fulfillment_shipping_selection_labels,
     build_order_checkout_action_labels, build_order_checkout_result_data,
     build_order_checkout_result_labels, build_payment_collection_action_labels,
-    build_payment_collection_card_data, build_payment_collection_card_labels,
+    checkout_payment_status,
     build_select_shipping_option_request, build_storefront_context_view_model,
     build_storefront_route_state, build_storefront_shell_view_model, error_with_context,
 };
@@ -214,7 +214,7 @@ fn presentation_models_and_labels_mapping() {
     let order_actions = build_order_checkout_action_labels(Some("en"));
     assert_eq!(order_actions.complete, "Complete checkout");
 
-    let card = build_payment_collection_card_data(StorefrontCheckoutPaymentCollection {
+    let status = checkout_payment_status(Some(StorefrontCheckoutPaymentCollection {
         id: "pay-1".to_string(),
         status: "authorized".to_string(),
         currency_code: "USD".to_string(),
@@ -226,13 +226,9 @@ fn presentation_models_and_labels_mapping() {
         payment_count: 1,
         created_at: "2026-11-06T00:00:00Z".to_string(),
         updated_at: "2026-11-06T00:00:00Z".to_string(),
-    });
-    assert_eq!(card.id, "pay-1");
-    assert_eq!(card.status, "authorized");
-
-    let card_labels = build_payment_collection_card_labels(Some("en"));
-    assert_eq!(card_labels.badge, "payment collection");
-    assert_eq!(card_labels.empty_id, "not attached");
+    }));
+    assert_eq!(status, "authorized");
+    assert!(checkout_payment_status(None).is_empty());
 
     let result = build_order_checkout_result_data(StorefrontCheckoutCompletion {
         order_id: "order-999".to_string(),

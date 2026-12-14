@@ -1,0 +1,24 @@
+[package]
+name = "rustok-product-relations-storefront"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Inline Product Relations presentation for the Leptos storefront"
+repository.workspace = true
+readme = "README.md"
+
+[features]
+default = []
+ssr = ["leptos/ssr", "rustok-ui-leptos/ssr"]
+hydrate = ["leptos/hydrate", "rustok-ui-leptos/hydrate"]
+
+[dependencies]
+leptos.workspace = true
+rustok-ui-i18n.workspace = true
+rustok-ui-leptos = { workspace = true, default-features = false }
+serde = { workspace = true, features = ["derive"] }
+uuid.workspace = true
+
+[lints]
+workspace = true

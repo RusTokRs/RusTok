@@ -34,6 +34,30 @@ pub struct CompleteCheckoutRequest {
     pub cart_id: String,
     pub idempotency_key: String,
     pub metadata: CheckoutCompletionCommandMetadata,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<crate::checkout_details::CheckoutDetails>,
+}
+
+impl CompleteCheckoutRequest {
+    pub(super) fn owner_metadata(&self) -> Result<serde_json::Value, CheckoutCompletionTransportError> {
+        let mut metadata = serde_json::json!({
+            "source_module": self.metadata.source_module,
+            "source_surface": self.metadata.source_surface,
+            "command": self.metadata.command,
+            "owner_module": self.metadata.owner_module,
+            "create_fulfillment": self.metadata.create_fulfillment,
+        });
+        if let Some(details) = &self.details {
+            let invalid = || CheckoutCompletionTransportError::Validation("Checkout details are invalid".into());
+            let details = details.normalized().ok_or_else(invalid)?;
+            if let serde_json::Value::Object(fields) = serde_json::to_value(details).map_err(|_| invalid())? {
+                for (key, value) in fields {
+                    metadata[key] = value;
+                }
+            }
+        }
+        Ok(metadata)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,6 +181,7 @@ pub fn build_complete_checkout_request(cart_id: String) -> CompleteCheckoutReque
         cart_id: normalize_required_ui_text(cart_id),
         idempotency_key: format!("storefront-checkout:{}", uuid::Uuid::new_v4()),
         metadata: CheckoutCompletionCommandMetadata::storefront_complete(),
+        details: None,
     }
 }
 

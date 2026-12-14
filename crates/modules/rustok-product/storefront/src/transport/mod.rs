@@ -73,6 +73,7 @@ pub async fn fetch_products(
             };
             let native_handle = handle.clone();
             let native_locale = request.locale.clone();
+            let native_currency = request.currency_code.clone();
             execute_selected_transport(
                 "product",
                 selected_transport_path(),
@@ -81,10 +82,12 @@ pub async fn fetch_products(
                         product_id,
                         native_handle,
                         native_locale,
+                        native_currency,
+                        false,
                     )
                 },
                 move || async move {
-                    graphql_adapter::fetch_product_detail(product_id, handle, request.locale)
+                    graphql_adapter::fetch_product_detail(product_id, handle, request.locale, request.currency_code, false)
                         .await
                         .map_err(|error| preview_context.map_error(error))
                 },
@@ -106,6 +109,36 @@ pub async fn fetch_products(
     Ok(StorefrontProductsData {
         products,
         selected_product,
+    })
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(super) async fn refresh_recommendation_prices(
+    product_id: uuid::Uuid,
+    locale: Option<String>,
+    currency: Option<String>,
+) -> TransportResult<rustok_product_relations_storefront::ProductRecommendations> {
+    let native_locale = locale.clone();
+    let native_currency = currency.clone();
+    let detail = execute_selected_transport(
+        "product",
+        selected_transport_path(),
+        move || native_server_adapter::fetch_product_detail(
+            Some(product_id), None, native_locale, native_currency, true,
+        ),
+        move || graphql_adapter::fetch_product_detail(
+            Some(product_id), None, locale, currency, true,
+        ),
+    ).await?;
+    let Some(product) = detail else {
+        return Ok(rustok_product_relations_storefront::ProductRecommendations::default());
+    };
+    if product.id != product_id.to_string() {
+        return Err(storefront_identity_error("Product recommendation response identity mismatch"));
+    }
+    Ok(rustok_product_relations_storefront::ProductRecommendations {
+        related: product.related_products,
+        accessories: product.accessories,
     })
 }
 

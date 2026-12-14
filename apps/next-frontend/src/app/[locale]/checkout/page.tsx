@@ -35,8 +35,8 @@ export async function generateMetadata({
     locale,
     title: isRu ? "Оформление заказа | RusToK" : "Checkout | RusToK",
     description: isRu
-      ? "Оформление заказа с выбором адреса доставки, способа доставки и оплаты"
-      : "Secure checkout flow with shipping address, delivery options, and payment selection",
+      ? "Проверьте данные заказа, укажите адрес и выберите способ доставки."
+      : "Review your order, enter your address, and choose delivery.",
     path,
     context: seoResolution.context,
     noindex: true,

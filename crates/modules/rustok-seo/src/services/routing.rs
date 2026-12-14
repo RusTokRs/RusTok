@@ -5,6 +5,7 @@ use rustok_api::TenantContext;
 use rustok_content::resolve_by_locale_with_fallback;
 use rustok_seo_targets::{
     SeoRouteMatchRecord, SeoTargetCapabilityKind, SeoTargetRouteResolveRequest, SeoTargetSlug,
+    builtin_slug,
 };
 
 use crate::dto::{
@@ -15,6 +16,7 @@ use crate::dto::{
 use crate::{SeoError, SeoResult};
 
 use super::robots::{apply_robots, build_document, merge_open_graph, robots_from_directives};
+use super::sitemaps::{PublicOrigin, sitemap_public_url};
 use super::templates::render_generated_record;
 use super::{LoadedMeta, SeoService, TargetState};
 
@@ -42,8 +44,20 @@ impl SeoService {
 
         let locale = super::normalize_effective_locale(locale, tenant.default_locale.as_str())?;
         let route = super::normalize_route(route)?;
-        self.resolve_page_context_inner(tenant, locale.as_str(), route.as_str(), channel_slug)
-            .await
+        let mut context = self
+            .resolve_page_context_inner(tenant, locale.as_str(), route.as_str(), channel_slug)
+            .await?;
+        if let Some(context) = context.as_mut()
+            && context
+                .route
+                .target_kind
+                .as_ref()
+                .is_some_and(|kind| kind.as_str() == builtin_slug::PRODUCT)
+            && let Ok(origin) = PublicOrigin::resolve(tenant)
+        {
+            absolutize_social_images(&mut context.document, origin.as_str());
+        }
+        Ok(context)
     }
 
     async fn resolve_page_context_inner(
@@ -726,6 +740,62 @@ pub(super) fn resolve_open_graph_text(
         SeoFieldSource::Fallback
     };
     (og_title, og_description, explicit_og_image, og_source)
+}
+
+// Use the same trusted tenant origin as sitemap images, not the request
+// Host header or the operator's (potentially cross-site) canonical page URL.
+fn absolutize_social_images(document: &mut SeoDocument, origin: &str) {
+    let open_graph_images = document
+        .open_graph
+        .iter_mut()
+        .flat_map(|graph| &mut graph.images);
+    let twitter_images = document.twitter.iter_mut().flat_map(|card| &mut card.images);
+    for image in open_graph_images.chain(twitter_images) {
+        if image.url.starts_with('/') && !image.url.starts_with("//") && !image.url.contains('\\') {
+            image.url = sitemap_public_url(origin, &image.url);
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn product_social_images_use_trusted_origin_without_rewriting_cdn_urls() {
+    let images = [
+        "/api/media/public/images/id/checksum",
+        "https://cdn.example.com/cover.webp",
+    ]
+    .into_iter()
+    .map(|url| SeoImageAsset {
+        url: url.into(),
+        alt: Some("Product cover".into()),
+        width: None,
+        height: None,
+        mime_type: None,
+    })
+    .collect::<Vec<_>>();
+    let mut document = SeoDocument {
+        open_graph: Some(SeoOpenGraph {
+            images: images.clone(),
+            ..Default::default()
+        }),
+        twitter: Some(crate::dto::SeoTwitterCard {
+            images,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    absolutize_social_images(&mut document, "https://store.example.com");
+    for images in [
+        document.open_graph.unwrap().images,
+        document.twitter.unwrap().images,
+    ] {
+        assert_eq!(
+            images[0].url,
+            "https://store.example.com/api/media/public/images/id/checksum"
+        );
+        assert_eq!(images[0].alt.as_deref(), Some("Product cover"));
+        assert_eq!(images[1].url, "https://cdn.example.com/cover.webp");
+    }
 }
 
 fn apply_open_graph_settings(

@@ -46,3 +46,19 @@ order-receipt-status = Статус заказа
 order-receipt-total = Сумма заказа
 order-receipt-track = Открыть заказ
 order-receipt-catalog = Продолжить покупки
+
+order-checkout-contact = Контактные данные
+order-checkout-name = Имя и фамилия
+order-checkout-email = Электронная почта
+order-checkout-phone = Номер телефона
+order-checkout-address = Адрес доставки
+order-checkout-city = Город
+order-checkout-street = Улица, дом, квартира
+order-checkout-postal = Почтовый индекс
+order-checkout-notes = Комментарий к заказу
+order-checkout-retry = Повторить ту же отправку
+
+order-details-contact = Контакты покупателя
+order-details-delivery = Доставка
+order-details-carrier = Перевозчик
+order-details-note = Комментарий к заказу

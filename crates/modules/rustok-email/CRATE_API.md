@@ -8,11 +8,11 @@
 - **Email Service & Transport**:
   - `EmailService` (`Disabled`, `Smtp`) providing transactional and template-based email delivery.
   - `EmailConfig` and `SmtpConfig` parsed from environment or configuration profiles.
-  - `SmtpEmailSender` and `TransactionalEmailSender` traits.
+  - `SmtpEmailSender` and the narrow `PasswordResetEmailSender` trait.
 - **Template Rendering**:
   - `EmailTemplateProvider` leveraging Tera for localized HTML and plain text email rendering.
   - `RenderedEmail` containing subject, HTML body, and optional plain text content.
-- **Ports & Transports**:
+- **Public delivery contract** (import from [`rustok-email-ports`](ports/README.md), not this crate):
   - `EmailDeliveryPort` (`send_transactional_email`)
   - `require_email_delivery_policy` enforcing write semantics, deadlines, and idempotency keys.
   - `EmailDeliveryRequest`, `EmailDeliveryReceipt`, `EmailProviderMode`.

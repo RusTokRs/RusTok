@@ -23,3 +23,14 @@ actions or a second list from the same module fail registration.
 This collects declarations only. A declaration is not a tenant grant, and
 this package does not connect these keys to v1 or to artifact release grants.
 The default consumer feature set still does not depend on Core.
+
+
+## Native decisions
+
+The composed server supplies a `NativePermissionDecisionHandle` in typed host
+runtime data. Native modules give it only a `NativePermissionKey`. Use it
+while executing an authenticated direct request; a background worker, service
+credential or delegated user cannot acquire a native grant through this port.
+An undeclared or disabled module never authorizes a grant. The handle reports a
+point-in-time observation, not a commit-time write fence. Denial or unavailable
+authority must never fall back to a legacy or wildcard check.

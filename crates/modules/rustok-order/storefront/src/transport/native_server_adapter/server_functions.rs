@@ -1,6 +1,6 @@
 use leptos::prelude::*;
 #[cfg(feature = "ssr")]
-use serde_json::{Value, json};
+use serde_json::Value;
 #[cfg(feature = "ssr")]
 use uuid::Uuid;
 
@@ -301,7 +301,9 @@ async fn storefront_order_complete_checkout_native(
         if idempotency_key.is_empty() || idempotency_key.len() > 191 {
             return Err(ServerFnError::new("Checkout request is invalid"));
         }
-        let metadata = request.metadata;
+        let metadata = request.owner_metadata()
+            .map_err(|_| ServerFnError::new("Checkout details are invalid"))?;
+        let create_fulfillment = request.metadata.create_fulfillment;
         let correlation_id = Uuid::new_v4();
 
         let completion =
@@ -315,14 +317,8 @@ async fn storefront_order_complete_checkout_native(
                 idempotency_key,
                 StorefrontCheckoutCompletionCommand {
                     cart_id,
-                    create_fulfillment: metadata.create_fulfillment,
-                    metadata: json!({
-                        "source_module": metadata.source_module,
-                        "source_surface": metadata.source_surface,
-                        "command": metadata.command,
-                        "owner_module": metadata.owner_module,
-                        "create_fulfillment": metadata.create_fulfillment,
-                    }),
+                    create_fulfillment,
+                    metadata,
                 },
             )
             .await

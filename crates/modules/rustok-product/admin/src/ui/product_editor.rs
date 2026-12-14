@@ -5,7 +5,9 @@ use leptos::task::spawn_local;
 use leptos_router::hooks::use_navigate;
 use leptos_ui_routing::mounted_href;
 use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
+use rustok_ui::SelectOption;
 use rustok_ui_core::UiRouteContext;
+use rustok_ui_leptos::{Label, Select};
 
 use super::leptos::{ProductAttributeValuesSection, ProductMediaPanel, ProductVariantsPanel};
 use super::variant_axes::ProductVariantAxesSection;
@@ -107,6 +109,7 @@ pub fn ProductEditorPage(
 
     // Simple Product Specific
     let (sku, set_sku) = signal(String::new());
+    let (variant_image_id, set_variant_image_id) = signal(String::new());
     let (barcode, set_barcode) = signal(String::new());
     let (variant_shipping_profile_slug, set_variant_shipping_profile_slug) = signal(String::new());
     let (inventory_quantity, set_inventory_quantity) = signal(0_i32);
@@ -488,6 +491,7 @@ pub fn ProductEditorPage(
                 set_clear_primary_price.set(false);
                 if let Some(variant) = detail.variants.first() {
                     set_sku.set(variant.sku.clone().unwrap_or_default());
+                    set_variant_image_id.set(variant.image_id.clone().unwrap_or_default());
                     set_barcode.set(variant.barcode.clone().unwrap_or_default());
                     set_variant_shipping_profile_slug
                         .set(variant.shipping_profile_slug.clone().unwrap_or_default());
@@ -598,6 +602,7 @@ pub fn ProductEditorPage(
             if let Some(variant) = variant {
                 set_variant_target_id.set(Some(variant.id.clone()));
                 set_sku.set(variant.sku.clone().unwrap_or_default());
+                set_variant_image_id.set(variant.image_id.clone().unwrap_or_default());
                 set_barcode.set(variant.barcode.clone().unwrap_or_default());
                 set_variant_shipping_profile_slug
                     .set(variant.shipping_profile_slug.clone().unwrap_or_default());
@@ -616,6 +621,7 @@ pub fn ProductEditorPage(
             } else {
                 set_variant_target_id.set(None);
                 set_sku.set(String::new());
+                set_variant_image_id.set(String::new());
                 set_barcode.set(String::new());
                 set_variant_shipping_profile_slug.set(String::new());
                 set_inventory_quantity.set(0);
@@ -789,6 +795,9 @@ pub fn ProductEditorPage(
         if is_busy.get_untracked() || product_write_blocked() {
             return;
         }
+        if draft.image_id.is_changed() && media_refresh_required.get_untracked() {
+            return;
+        }
         if !inventory_quantity_valid.get_untracked() {
             set_error_msg.set(Some(
                 "Inventory must be a non-negative 32-bit integer".into(),
@@ -957,6 +966,7 @@ pub fn ProductEditorPage(
                 set_tags.set(Vec::new());
                 set_active_kind.set(start_type);
                 set_sku.set(String::new());
+                set_variant_image_id.set(String::new());
                 set_barcode.set(String::new());
                 set_variant_shipping_profile_slug.set(String::new());
                 set_currency_code.set("USD".into());
@@ -1175,11 +1185,12 @@ pub fn ProductEditorPage(
         let Some(target_id) = variant_target_id.get_untracked() else {
             return;
         };
-        let Some(target_variant) = loaded_product.get_untracked().and_then(|product| {
+        let Some((target_variant, gallery)) = loaded_product.get_untracked().and_then(|product| {
             product
                 .variants
                 .into_iter()
                 .find(|variant| variant.id == target_id)
+                .map(|variant| (variant, product.images))
         }) else {
             set_error_msg.set(Some(
                 "The displayed variant is no longer available. Reload the editor.".to_string(),
@@ -1206,6 +1217,18 @@ pub fn ProductEditorPage(
             inventory_policy.get_untracked(),
             clear_primary_price.get_untracked(),
         );
+        let Some(draft) = draft.with_image_selection(
+            &target_variant,
+            variant_image_id.get_untracked(),
+            &gallery,
+        ) else {
+            set_error_msg.set(Some(if is_ru {
+                "Выбранное фото больше не прикреплено к товару. Обновите галерею."
+            } else {
+                "The selected photo is no longer attached to this product. Refresh the gallery."
+            }.to_string()));
+            return;
+        };
         if !inventory_quantity_valid.get_untracked() {
             set_error_msg.set(Some(
                 "Inventory must be a non-negative 32-bit integer.".to_string(),
@@ -1223,6 +1246,29 @@ pub fn ProductEditorPage(
         set_error_msg.set(None);
         set_success_msg.set(None);
     };
+
+    let variant_image_options = Signal::derive(move || {
+        let cover_label = if is_ru { "Обложка товара (по умолчанию)" } else { "Product cover (default)" };
+        let mut options = vec![SelectOption::new("", cover_label)];
+        let current = variant_image_id.get();
+        if let Some(product) = loaded_product.get() {
+            let mut images = product.images;
+            images.sort_by_key(|image| image.position);
+            options.extend(images.into_iter().enumerate().map(|(index, image)| {
+                let fallback = if is_ru { "Фото" } else { "Photo" };
+                let label = image.alt_text.as_deref().filter(|text| !text.trim().is_empty()).unwrap_or(fallback);
+                SelectOption::new(image.id, format!("{} · {label}", index + 1))
+            }));
+        }
+        if !current.is_empty() && !options.iter().any(|option| option.value == current) {
+            options.push(SelectOption { value: current, label: if is_ru { "Фото недоступно" } else { "Photo unavailable" }.to_owned(), disabled: true });
+        }
+        options
+    });
+    let variant_image_preview = Signal::derive(move || {
+        let id = variant_image_id.get();
+        loaded_product.get().and_then(|product| product.images.into_iter().find(|image| image.id == id))
+    });
 
     let page_title = if is_editing {
         if is_ru {
@@ -1682,6 +1728,20 @@ pub fn ProductEditorPage(
                                     }>
                                     {if is_ru { "Очистить основную цену" } else { "Clear primary price" }}
                                 </button>
+                            </div>
+                        })}
+                        {is_editing.then(|| view! {
+                            <div class="grid gap-2">
+                                <Label r#for="product-variant-image">{if is_ru { "Фото варианта" } else { "Variant photo" }}</Label>
+                                <div class="flex min-w-0 items-center gap-3">
+                                    {move || variant_image_preview.get().map(|image| view! {
+                                        <img src=image.url alt=image.alt_text.unwrap_or_default() class="size-12 shrink-0 rounded border border-border object-contain" />
+                                    })}
+                                    <Select id="product-variant-image" class="min-w-0"
+                                        options=variant_image_options value=variant_image_id set_value=set_variant_image_id
+                                        disabled=Signal::derive(move || peer_write_conflict.get() || is_busy.get() || media_refresh_required.get() || document_locked.get() || media_locked.get() || axes_locked.get() || variant_locked.get() || variant_mutation_locked.get() || variant_target_id.get().is_none()) />
+                                </div>
+                                <p class="text-xs text-muted-foreground">{if is_ru { "Выберите фото из галереи этого товара и сохраните только этот вариант." } else { "Choose a photo from this product’s gallery, then save only this variant." }}</p>
                             </div>
                         })}
                         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { readOrderMetadata } from './api/order-metadata.ts';
 import {
   fetchGuestRecentOrders,
 } from './api/order.ts';
@@ -51,3 +52,32 @@ test('fetchGuestRecentOrders filters out null responses', async () => {
   assert.equal(orders[0].status, 'PAID');
 });
 
+
+
+test('order metadata reads checkout details without treating contacts as a destination', () => {
+  const details = readOrderMetadata(JSON.stringify({
+    customer: { fullName: ' Buyer ', email: 'buyer@example.test', phone: 42 },
+    phone: 'legacy phone',
+    shippingAddress: null,
+    notes: ' Order note ',
+  }));
+  assert.deepEqual(details.customer, {
+    fullName: 'Buyer', email: 'buyer@example.test', phone: 'legacy phone',
+  });
+  assert.equal(Object.values(details.shippingAddress).some(Boolean), false);
+  assert.equal(details.notes, 'Order note');
+  assert.equal(readOrderMetadata('[]'), null);
+  assert.equal(readOrderMetadata('{'), null);
+});
+
+test('order destination prefers canonical fields with per-field legacy fallback', () => {
+  const details = readOrderMetadata(JSON.stringify({
+    shippingAddress: { streetAddress: 'Current street', city: ' ', postalCode: '1234', countryCode: 'US' },
+    streetAddress: 'Legacy street',
+    city: 'Legacy city',
+    notes: 'Current note',
+  }));
+  assert.deepEqual(details.shippingAddress, {
+    streetAddress: 'Current street', city: 'Legacy city', postalCode: '1234', countryCode: 'US',
+  });
+});

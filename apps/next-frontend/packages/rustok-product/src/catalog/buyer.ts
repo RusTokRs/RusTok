@@ -285,6 +285,14 @@ export function buyerQuantity(text: string): number | null {
   }
 }
 
+/** An invalid manual value may only recover via +. Blocked steps are not edits. */
+export function buyerQuantityStep(text: string, direction: -1 | 1): string | null {
+  const current = buyerQuantity(text);
+  if (current === null) return direction === 1 ? "1" : null;
+  const next = String(current + direction);
+  return buyerQuantity(next) === null ? null : next;
+}
+
 export function buyerHasStock(
   variant: StorefrontProductVariant | null,
   quantity: number | null,
@@ -296,6 +304,20 @@ export function buyerHasStock(
     (variant.inventoryPolicy === "continue" ||
       (variant.inventoryQuantity ?? 0) >= quantity)
   );
+}
+
+/** Product's early availability indication is independent of any Pricing or Cart observation. */
+export function buyerSkuAvailability(
+  variant: StorefrontProductVariant | null,
+  requestedQuantity: number | null,
+): "outOfStock" | "inStock" | "toOrder" | "quantityUnavailable" | null {
+  if (!variant) return null;
+  const inventory = variant.inventoryQuantity ?? 0;
+  if (!variant.inStock || (variant.inventoryPolicy !== "continue" && inventory <= 0)) {
+    return "outOfStock";
+  }
+  if ((requestedQuantity ?? 1) <= inventory) return "inStock";
+  return variant.inventoryPolicy === "continue" ? "toOrder" : "quantityUnavailable";
 }
 
 /** Complete UUID correlation makes an omitted/foreign SKU a refusal, not an unpriced result. */
@@ -565,13 +587,21 @@ export function buyerAxisViews(
   product: StorefrontProductDetail,
   values: BuyerAxes,
 ) {
+  const galleryUrls = new Map<string, string>();
+  for (const image of product.images ?? []) {
+    const url = typeof image.url === "string" ? image.url.trim() : "";
+    if (url) galleryUrls.set(image.id, url);
+  }
+
   return [...product.variantAxes]
     .sort(
       (a, b) =>
         a.position - b.position || a.attributeId.localeCompare(b.attributeId),
     )
     .map((axis) => {
-      const available = new Set<string>();
+      // Map presence is the established tuple-availability result; a null value
+      // means at least one compatible SKU has no common attachment to show.
+      const available = new Map<string, string | null>();
       for (const variant of product.variants) {
         if (
           variant.axisValues.every(
@@ -584,7 +614,14 @@ export function buyerAxisViews(
           const option = variant.axisValues.find(
             (assignment) => assignment.attributeId === axis.attributeId,
           );
-          if (option) available.add(option.optionId);
+          if (option) {
+            const candidate = variant.imageId ?? null;
+            const previous = available.get(option.optionId);
+            available.set(
+              option.optionId,
+              previous === undefined || previous === candidate ? candidate : null,
+            );
+          }
         }
       }
       return {
@@ -594,10 +631,14 @@ export function buyerAxisViews(
             (a, b) =>
               a.position - b.position || a.optionId.localeCompare(b.optionId),
           )
-          .map((option) => ({
-            ...option,
-            disabled: !available.has(option.optionId),
-          })),
+          .map((option) => {
+            const attachment = available.get(option.optionId);
+            return {
+              ...option,
+              disabled: attachment === undefined,
+              thumbnailUrl: attachment ? galleryUrls.get(attachment) ?? null : null,
+            };
+          }),
       };
     });
 }

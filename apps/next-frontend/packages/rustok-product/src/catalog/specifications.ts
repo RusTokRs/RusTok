@@ -40,10 +40,15 @@ export type ProductSpecificationRow = {
 export function buildProductSpecificationLabels(
   locale?: string | null,
 ): ProductSpecificationLabels {
-  const isRu = (locale ?? "").trim().toLowerCase().startsWith("ru");
-  return isRu
-    ? { title: "Характеристики", yes: "Да", no: "Нет" }
-    : { title: "Specifications", yes: "Yes", no: "No" };
+  const language = (locale ?? "").trim().toLowerCase().split(/[-_]/)[0];
+  switch (language) {
+    case "ru":
+      return { title: "Характеристики", yes: "Да", no: "Нет" };
+    case "fr":
+      return { title: "Caractéristiques", yes: "Oui", no: "Non" };
+    default:
+      return { title: "Specifications", yes: "Yes", no: "No" };
+  }
 }
 
 /**

@@ -22,6 +22,9 @@ const cartCore = loadTypeScriptCore(
     "cartReferenceFromSearch",
     "checkoutCartReferenceMatches",
     "checkoutCartHref",
+    "normalizeDeliveryCountry",
+    "checkoutDeliveryGroupKey",
+    "checkoutShippingSelections",
     "adoptBuyerCart",
     "validCartBuyerSelection",
     "validCartPricingExpectation",
@@ -44,6 +47,33 @@ test("checkout navigation binds the active owner reference, not foreign or malfo
   assert.equal(cartCore.checkoutCartReferenceMatches([id(1), id(1)], id(1)), false);
   assert.equal(cartCore.checkoutCartReferenceMatches(id(1), undefined), false);
   assert.equal(cartCore.checkoutCartReferenceMatches("invalid", id(1)), false);
+});
+
+test("the country edit accepts only a normalized two-letter code", () => {
+  assert.equal(cartCore.normalizeDeliveryCountry(" us "), "US");
+  for (const invalid of ["", "USA", "R1", "ß", "🇷🇺", "U S"]) {
+    assert.equal(cartCore.normalizeDeliveryCountry(invalid), null);
+  }
+});
+
+test("shipping is selected by exact profile and seller and stale rates are not resubmitted", () => {
+  const rate = (id, active) => ({ id, active });
+  const groups = [
+    { shippingProfileSlug: "standard", sellerId: null, selectedShippingOptionId: "old",
+      availableShippingOptions: [rate("old", false), rate("platform-new", true)] },
+    { shippingProfileSlug: "standard", sellerId: "seller-1", selectedShippingOptionId: "seller-old",
+      availableShippingOptions: [rate("seller-old", true), rate("seller-new", true)] },
+  ];
+  assert.deepEqual(cartCore.checkoutShippingSelections(groups), [{
+    shippingProfileSlug: "standard", sellerId: "seller-1", selectedShippingOptionId: "seller-old",
+  }]);
+  const groupKey = cartCore.checkoutDeliveryGroupKey(groups[0]);
+  assert.deepEqual(cartCore.checkoutShippingSelections([...groups].reverse(), { groupKey, optionId: "platform-new" }), [
+    { shippingProfileSlug: "standard", sellerId: "seller-1", selectedShippingOptionId: "seller-old" },
+    { shippingProfileSlug: "standard", sellerId: null, selectedShippingOptionId: "platform-new" },
+  ]);
+  assert.equal(cartCore.checkoutShippingSelections(groups, { groupKey, optionId: "old" }), null);
+  assert.equal(cartCore.checkoutShippingSelections([...groups, groups[0]]), null);
 });
 
 const context = {

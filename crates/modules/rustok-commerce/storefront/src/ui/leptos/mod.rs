@@ -1,15 +1,17 @@
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos_ui_routing::read_route_query_value;
-use rustok_fulfillment_storefront::core::SelectShippingOptionRequest as FulfillmentSelectShippingOptionRequest;
-use rustok_fulfillment_storefront::{
-    FulfillmentShippingHandoffNotice, FulfillmentShippingSelectionPanel,
+use rustok_fulfillment_storefront::core::{
+    SelectShippingOptionRequest as FulfillmentSelectShippingOptionRequest,
+    confirmed_shipping_option, delivery_groups_addressable,
 };
+use rustok_fulfillment_storefront::{FulfillmentDeliveryCountry, FulfillmentShippingSelectionPanel};
+use rustok_order_storefront::checkout_details::CheckoutDetailsDraft;
 use rustok_order_storefront::transport::CompleteCheckoutRequest;
-use rustok_order_storefront::{OrderCheckoutCompleteButton, OrderCheckoutReceipt};
+use rustok_order_storefront::{OrderCheckoutCompleteButton, OrderCheckoutDetailsFields, OrderCheckoutReceipt};
 use rustok_payment_storefront::transport::PaymentCollectionCreateRequest;
 use rustok_payment_storefront::{
-    PaymentCheckoutReceiptStatus, PaymentCollectionActionButton, PaymentCollectionCard,
+    PaymentCheckoutReceiptStatus, PaymentCheckoutStatusCard, PaymentCollectionActionButton,
 };
 use rustok_ui_core::{UiEnabledModules, UiRouteContext};
 
@@ -43,7 +45,9 @@ pub fn CommerceView() -> impl IntoView {
     let (completion, set_completion) = signal(Option::<StorefrontCheckoutCompletion>::None);
     // The Order button can remount when Commerce refreshes its read-side workspace.
     // Keep the submitted Order request, including its key, at the route owner.
-    let checkout_attempt = StoredValue::new(Option::<CompleteCheckoutRequest>::None);
+    let checkout_attempt = RwSignal::new(None::<CompleteCheckoutRequest>);
+    let checkout_draft = RwSignal::new(CheckoutDetailsDraft::default());
+    let checkout_retry = Signal::derive(move || checkout_attempt.get().is_some());
 
     let resource = Resource::new_blocking(
         move || {
@@ -64,7 +68,7 @@ pub fn CommerceView() -> impl IntoView {
     let on_create_payment_collection = {
         let action_error_label = action_error_label.clone();
         Callback::new(move |request: PaymentCollectionCreateRequest| {
-            if action_busy.get_untracked() {
+            if !payment_enabled || action_busy.get_untracked() || checkout_attempt.get_untracked().is_some() {
                 return;
             }
             let action_error_label = action_error_label.clone();
@@ -91,7 +95,7 @@ pub fn CommerceView() -> impl IntoView {
                 crate::model::StorefrontCheckoutCart,
                 FulfillmentSelectShippingOptionRequest,
             )| {
-                if action_busy.get_untracked() {
+                if action_busy.get_untracked() || checkout_attempt.get_untracked().is_some() {
                     return;
                 }
                 let action_error_label = action_error_label.clone();
@@ -121,6 +125,43 @@ pub fn CommerceView() -> impl IntoView {
         )
     };
 
+    let on_change_delivery_country = {
+        let unconfirmed = t(
+            selected_locale.as_deref(),
+            "commerce-checkout-deliveryCountryUnconfirmed",
+            "The new delivery country has not been confirmed. Check the updated cart before trying again.",
+        );
+        let pending_order = t(
+            selected_locale.as_deref(),
+            "commerce-checkout-unconfirmed",
+            "The order result is unconfirmed. Check your orders or retry this same checkout.",
+        );
+        Callback::new(move |(cart_id, country, tenant): (String, String, Option<String>)| {
+            if action_busy.get_untracked() || completion.get_untracked().is_some() {
+                return;
+            }
+            if checkout_attempt.get_untracked().is_some() {
+                set_action_error.set(Some(pending_order.clone()));
+                return;
+            }
+            let unconfirmed = unconfirmed.clone();
+            set_action_busy.set(true);
+            set_action_error.set(None);
+            spawn_local(async move {
+                let result = rustok_fulfillment_storefront::transport::change_delivery_country(
+                    cart_id, country, tenant,
+                ).await;
+                if result.is_err() {
+                    set_action_error.set(Some(unconfirmed));
+                }
+                // Read the persisted country, totals and applicable rates; do not paint a
+                // successful client selection or retry a command based on its local input.
+                set_refresh_nonce.update(|value| *value += 1);
+                set_action_busy.set(false);
+            });
+        })
+    };
+
     let on_complete_checkout = {
         let unconfirmed = t(
             selected_locale_for_checkout.as_deref(),
@@ -131,13 +172,14 @@ pub fn CommerceView() -> impl IntoView {
             if action_busy.get_untracked() || completion.get_untracked().is_some() {
                 return;
             }
-            let request = match checkout_attempt.get_value() {
+            let request = match checkout_attempt.get_untracked() {
                 Some(previous) if previous.cart_id == request.cart_id => previous,
                 Some(_) => return,
-                None => {
-                    checkout_attempt.set_value(Some(request.clone()));
+                None if request.details.is_some() => {
+                    checkout_attempt.set(Some(request.clone()));
                     request
                 }
+                None => return,
             };
             let unconfirmed = unconfirmed.clone();
             set_action_busy.set(true);
@@ -201,8 +243,11 @@ pub fn CommerceView() -> impl IntoView {
                                             <CommerceShowcase
                                                 data
                                                 busy=action_busy
+                                                checkout_draft
+                                                checkout_retry
                                                 on_create_payment_collection
                                                 on_select_shipping_option
+                                                on_change_delivery_country
                                                 on_complete_checkout
                                             />
                                         }.into_any(),
@@ -222,11 +267,14 @@ pub fn CommerceView() -> impl IntoView {
 fn CommerceShowcase(
     data: StorefrontCommerceData,
     busy: ReadSignal<bool>,
+    checkout_draft: RwSignal<CheckoutDetailsDraft>,
+    checkout_retry: Signal<bool>,
     on_create_payment_collection: Callback<PaymentCollectionCreateRequest>,
     on_select_shipping_option: Callback<(
         crate::model::StorefrontCheckoutCart,
         FulfillmentSelectShippingOptionRequest,
     )>,
+    on_change_delivery_country: Callback<(String, String, Option<String>)>,
     on_complete_checkout: Callback<CompleteCheckoutRequest>,
 ) -> impl IntoView {
     view! {
@@ -235,10 +283,14 @@ fn CommerceShowcase(
             <div class="space-y-6">
                 <CheckoutWorkspace
                     selected_cart_id=data.selected_cart_id
+                    tenant_slug=data.tenant_slug
                     checkout=data.checkout
                     busy
+                    checkout_draft
+                    checkout_retry
                     on_create_payment_collection
                     on_select_shipping_option
+                    on_change_delivery_country
                     on_complete_checkout
                 />
                 <SurfaceRail />
@@ -281,18 +333,24 @@ fn ContextCard(data: StorefrontCommerceData) -> impl IntoView {
 #[component]
 fn CheckoutWorkspace(
     selected_cart_id: Option<String>,
+    tenant_slug: Option<String>,
     checkout: Option<StorefrontCheckoutWorkspace>,
     busy: ReadSignal<bool>,
+    checkout_draft: RwSignal<CheckoutDetailsDraft>,
+    checkout_retry: Signal<bool>,
     on_create_payment_collection: Callback<PaymentCollectionCreateRequest>,
     on_select_shipping_option: Callback<(
         crate::model::StorefrontCheckoutCart,
         FulfillmentSelectShippingOptionRequest,
     )>,
+    on_change_delivery_country: Callback<(String, String, Option<String>)>,
     on_complete_checkout: Callback<CompleteCheckoutRequest>,
 ) -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let locale = route_context.locale.clone();
     let cart_base_href = route_context.module_route_base("cart");
+    let payment_enabled = use_context::<UiEnabledModules>()
+        .is_some_and(|modules| modules.0.contains("payment"));
 
     match selected_cart_id {
         None => view! {
@@ -314,12 +372,16 @@ fn CheckoutWorkspace(
             let cart_href = format!("{cart_base_href}?cart_id={cart_id}");
             match checkout.and_then(|workspace| workspace.cart.map(|cart| (cart, workspace.payment_collection))) {
                 Some((cart, payment_collection)) => {
-                    let delivery_ready = cart.delivery_groups.iter().all(|group| {
-                        group.selected_shipping_option_id.as_ref().is_some_and(|id| {
-                            group.available_shipping_options.iter().any(|option| option.active && &option.id == id)
-                        })
-                    });
+                    let delivery_groups = core::build_fulfillment_delivery_groups(cart.delivery_groups.clone());
+                    let delivery_ready = delivery_groups_addressable(&delivery_groups)
+                        && delivery_groups.iter().all(|group| confirmed_shipping_option(group).is_some());
                     let checkout_ready = cart.status == "active" && cart.line_item_count > 0 && delivery_ready;
+                    let requires_shipping = !delivery_groups.is_empty();
+                    let country = cart.country_code.clone();
+                    let checkout_details = Signal::derive(move || {
+                        checkout_draft.with(|draft| draft.prepare(country.as_deref(), requires_shipping))
+                    });
+                    let checkout_locked = Signal::derive(move || busy.get() || checkout_retry.get());
                     let shipping = if delivery_ready {
                         format!("{} {}", cart.shipping_total, cart.currency_code)
                     } else {
@@ -344,11 +406,21 @@ fn CheckoutWorkspace(
                                 {t(locale.as_deref(), "commerce.checkout.subtitle", "This workspace keeps only the aggregate steps that still span cart, payment, order, and fulfillment boundaries.")}
                             </p>
                         </div>
-                        <FulfillmentShippingHandoffNotice
-                            message=t(locale.as_deref(), "commerce.delivery.moduleOwnership", "Shipping options and fulfillment details stay in fulfillment-owned UI; commerce only triggers cross-module checkout orchestration.")
-                        />
+                        {(cart.status == "active" && cart.line_item_count > 0).then(|| view! {
+                            <FulfillmentDeliveryCountry
+                                current_country=cart.country_code.clone()
+                                busy
+                                on_change_country={
+                                    let id = cart.id.clone();
+                                    let tenant = tenant_slug.clone();
+                                    Callback::new(move |country| {
+                                        on_change_delivery_country.run((id.clone(), country, tenant.clone()))
+                                    })
+                                }
+                            />
+                        })}
                         <FulfillmentShippingSelectionPanel
-                            delivery_groups=core::build_fulfillment_delivery_groups(cart.delivery_groups.clone())
+                            delivery_groups
                             labels=core::build_fulfillment_shipping_selection_labels(locale.as_deref())
                             busy
                             on_select_shipping_option={
@@ -356,6 +428,9 @@ fn CheckoutWorkspace(
                                 Callback::new(move |request| on_select_shipping_option.run((cart.clone(), request)))
                             }
                         />
+                        {(cart.status == "active" && cart.line_item_count > 0).then(|| view! {
+                            <OrderCheckoutDetailsFields draft=checkout_draft requires_shipping disabled=checkout_locked />
+                        })}
                         <dl class="mt-6 space-y-2 rounded-xl border border-border bg-card p-4 text-sm tabular-nums">
                             <div class="flex justify-between gap-3">
                                 <dt>{t(locale.as_deref(), "commerce-checkout-ownerSubtotal", "Subtotal")}</dt>
@@ -386,26 +461,32 @@ fn CheckoutWorkspace(
                                 {t(locale.as_deref(), "commerce.checkout.openCart", "Open cart workspace")}
                             </a>
                             {checkout_ready.then(|| view! {
-                                <PaymentCollectionActionButton
-                                    cart_id=cart.id.clone()
-                                    busy
-                                    labels=core::build_payment_collection_action_labels(locale.as_deref())
-                                    on_create_payment_collection
-                                />
+                                {payment_enabled.then(|| view! {
+                                    <PaymentCollectionActionButton
+                                        cart_id=cart.id.clone()
+                                        busy
+                                        labels=core::build_payment_collection_action_labels(locale.as_deref())
+                                        on_create_payment_collection
+                                    />
+                                })}
                                 <OrderCheckoutCompleteButton
                                     cart_id=cart.id.clone()
                                     busy
                                     labels=core::build_order_checkout_action_labels(locale.as_deref())
+                                    details=checkout_details
+                                    retry=checkout_retry
                                     on_complete_checkout
                                 />
                             })}
                         </div>
-                        <div class="mt-6">
-                            <PaymentCollectionCard
-                                payment_collection=payment_collection.map(core::build_payment_collection_card_data)
-                                labels=core::build_payment_collection_card_labels(locale.as_deref())
-                            />
-                        </div>
+                        {payment_enabled.then(|| view! {
+                            <div class="mt-6">
+                                <PaymentCheckoutStatusCard
+                                    status=core::checkout_payment_status(payment_collection)
+                                    explain=true
+                                />
+                            </div>
+                        })}
                     </article>
                 }.into_any()
                 },

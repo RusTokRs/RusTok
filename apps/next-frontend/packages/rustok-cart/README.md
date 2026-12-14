@@ -12,6 +12,17 @@ Frontend module package for the Storefront Shopping Cart in RusToK Next.js.
   last unit is an explicit Remove action rather than a decrement.
 - **`CartTrigger`**: Floating or inline control with a confirmed, pending or unknown count; it is disabled when the capability is off.
 - **`CheckoutView`**: Does not present or start checkout while Cart is disabled, restoring, updating or unconfirmed. It does not fence or cancel a checkout already transmitted; see its remaining limitations below.
+  Checkout does not collect payment details or send a fabricated method in metadata.
+  If Payment is enabled, the receipt reports the owner's payment state without
+  claiming an external card charge or a store return policy.
+- Changing the delivery country is explicit. Cart resolves the country and region in
+  its existing currency, clears the old delivery rates, and returns the updated owner
+  snapshot before checkout can use the new country. It does not switch currency for the cart.
+- Delivery choices use the exact shipping profile and seller. A platform group and seller group
+  can share the same profile. Changing a rate preserves other confirmed active rates, not an
+  expired selection or an ambiguous duplicate group.
+- Checkout requires contact details, but only asks for a street address when the confirmed Cart
+  has delivery groups. Digital-only orders do not send an empty shipping address.
 - The drawer hands off the confirmed Cart ID to checkout. Next.js verifies the reference against the
   active Cart before exposing delivery or order actions. A different Cart is not silently substituted;
   the customer can reopen their current Cart and proceed again.

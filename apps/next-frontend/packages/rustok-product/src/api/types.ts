@@ -72,6 +72,8 @@ export type StorefrontVariantAxisValue = {
 
 export type StorefrontProductVariant = {
   id: string;
+  /** Product image attachment ID (not Media asset ID). */
+  imageId: string | null;
   title: string;
   sku: string | null;
   inventoryQuantity?: number | null;
@@ -128,6 +130,7 @@ export type StorefrontProductListResponse = {
 };
 
 export type StorefrontProductImage = {
+  id: string;
   mediaId: string;
   url: string;
   altText?: string | null;
@@ -164,6 +167,8 @@ export type StorefrontProductDetail = {
   productType?: string | null;
   tags: string[];
   publishedAt?: string | null;
+  primaryCategoryId?: string | null;
+  brands?: Array<{ brandId: string; isPrimary: boolean }>;
   images: StorefrontProductImage[];
   translations: StorefrontProductTranslation[];
   variantAxes: StorefrontVariantAxis[];

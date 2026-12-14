@@ -97,6 +97,87 @@ pub(crate) fn product_catalog_port_error(
     })
 }
 
+/// Brand-filtered catalog reads must prove that the current tenant can use
+/// Brand and that this exact owner row is still active. Membership itself
+/// remains the selected Product catalog provider's responsibility.
+async fn admit_storefront_catalog_brand(
+    ctx: &Context<'_>,
+    tenant: &TenantContext,
+    request: Option<&RequestContext>,
+    brand_id: Uuid,
+    port_context: &PortContext,
+) -> Result<()> {
+    use rustok_brand::{BrandReadPort, BrandService};
+
+    const OPERATION: &str = "storefront_product_catalog_brand";
+    require_module_enabled(ctx, "brand").await?;
+    let db = ctx.data::<DatabaseConnection>()?;
+    if let Some(request) = request {
+        if request.tenant_id != tenant.id
+            || request.channel_id.is_some() != request.channel_slug.is_some()
+            || request.channel_id.is_some_and(|id| id.is_nil())
+            || request.channel_slug.as_deref().is_some_and(|slug| slug.trim().is_empty())
+        {
+            return Err(product_catalog_port_error(
+                port_context,
+                PortError::forbidden(
+                    "product.brand_channel_scope_invalid",
+                    "Invalid channel scope",
+                ),
+                OPERATION,
+            ));
+        }
+        for slug in [PRODUCT_MODULE_SLUG, "brand"] {
+            let enabled = crate::storefront_channel::is_module_enabled_for_request_channel(
+                db, request, slug,
+            )
+            .await
+            .map_err(|_| {
+                product_catalog_port_error(
+                    port_context,
+                    PortError::unavailable(
+                        "product.brand_channel_unavailable",
+                        "Channel policy is unavailable",
+                    ),
+                    OPERATION,
+                )
+            })?;
+            if !enabled {
+                return Err(async_graphql::Error::new(
+                    "Brand catalog is not enabled for the current channel",
+                )
+                .extend_with(|_, ext| ext.set("code", "MODULE_NOT_ENABLED")));
+            }
+        }
+    }
+    if brand_id.is_nil() {
+        return Err(product_catalog_port_error(
+            port_context,
+            PortError::validation("product.invalid_brand_id", "Brand ID cannot be nil"),
+            OPERATION,
+        ));
+    }
+
+    let active = BrandReadPort::validate_brand_ids(
+        &BrandService::new(db.clone()),
+        tenant.id,
+        &[brand_id],
+    )
+        .await
+        .map_err(|_| {
+            product_catalog_port_error(
+                port_context,
+                PortError::unavailable("product.brand_unavailable", "Brand catalog is unavailable"),
+                OPERATION,
+            )
+        })?;
+    if active.as_slice() != &[brand_id] {
+        return Err(async_graphql::Error::new("Brand is not available in this storefront")
+            .extend_with(|_, ext| ext.set("code", "BRAND_NOT_FOUND")));
+    }
+    Ok(())
+}
+
 async fn read_product_brand_links(
     ctx: &Context<'_>,
     tenant: &TenantContext,
@@ -363,6 +444,136 @@ pub(super) fn storefront_catalog_locale(
     )
 }
 
+/// A curated, public Product card, not an administrative relation record.
+#[derive(SimpleObject)]
+#[graphql(name = "GqlStorefrontRelatedProduct")]
+struct GqlStorefrontRelatedProduct {
+    id: Uuid,
+    title: String,
+    handle: String,
+    image: Option<super::GqlProductListImage>,
+    price_from: Option<super::GqlProductListPrice>,
+}
+
+#[derive(Default, SimpleObject)]
+struct GqlStorefrontProductRecommendations {
+    related: Vec<GqlStorefrontRelatedProduct>,
+    accessories: Vec<GqlStorefrontRelatedProduct>,
+}
+
+impl From<rustok_product_relations::storefront::RelatedProduct> for GqlStorefrontRelatedProduct {
+    fn from(product: rustok_product_relations::storefront::RelatedProduct) -> Self {
+        Self {
+            id: product.id,
+            title: product.title,
+            handle: product.handle,
+            image: product.image.map(Into::into),
+            price_from: product.price_from.map(Into::into),
+        }
+    }
+}
+
+async fn load_storefront_recommendations(
+    ctx: &Context<'_>,
+    product_id: Uuid,
+    locale: Option<String>,
+    include_accessories: bool,
+    currency_code: Option<String>,
+) -> Result<GqlStorefrontProductRecommendations> {
+    use rustok_api::graphql::require_modules_enabled;
+
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+    let tenant = ctx.data::<TenantContext>()?;
+    let db = ctx.data::<DatabaseConnection>()?;
+    let request = ctx.data_opt::<RequestContext>();
+    let locale = storefront_catalog_locale(ctx, locale.as_deref(), tenant);
+
+    tokio::time::timeout_at(deadline, async {
+        require_modules_enabled(ctx, &[PRODUCT_MODULE_SLUG, "product_relations"]).await?;
+        require_storefront_channel_enabled(ctx).await?;
+        if let Some(request) = request {
+            if request.tenant_id != tenant.id {
+                return Err(async_graphql::Error::new("Invalid storefront scope"));
+            }
+            for slug in [PRODUCT_MODULE_SLUG, "product_relations"] {
+                let enabled = crate::storefront_channel::is_module_enabled_for_request_channel(
+                    db, request, slug,
+                ).await.map_err(|_| async_graphql::Error::new("Related products are temporarily unavailable"))?;
+                if !enabled {
+                    return Ok(GqlStorefrontProductRecommendations::default());
+                }
+            }
+        }
+        let events = ctx.data::<TransactionalEventBus>()?;
+        let catalog = crate::graphql_runtime::product_catalog_read_runtime_for_current_graphql_scope(
+            db.clone(), events.clone(),
+        );
+        let mut context = PortContext::new(
+            tenant.id.to_string(),
+            PortActor::service("commerce-storefront-product-relations"),
+            locale,
+            product_catalog_correlation_id(request),
+        ).with_deadline(deadline.saturating_duration_since(tokio::time::Instant::now()));
+        context.channel = request.and_then(crate::storefront_channel::public_channel_slug_from_request);
+        use rustok_product_relations::storefront::{
+            attach_effective_recommendation_prices, read_product_recommendations, read_related_products,
+        };
+        let err = |error| product_catalog_port_error(&context, error, "storefront_product_recommendations");
+        if include_accessories {
+            let mut results = read_product_recommendations(
+                db.clone(), catalog.read_port(), context.clone(), product_id, tenant.default_locale.clone(),
+            ).await.map_err(err)?;
+            if let (Some(currency), Some(request)) = (currency_code, request)
+                && let Some(channel_id) = request.channel_id.filter(|id| !id.is_nil())
+                && context.channel.is_some()
+                && (!results.related.is_empty() || !results.accessories.is_empty())
+            {
+                let price_deadline = deadline
+                    .checked_sub(std::time::Duration::from_millis(30))
+                    .unwrap_or_else(tokio::time::Instant::now)
+                    .min(tokio::time::Instant::now() + std::time::Duration::from_millis(550));
+                if price_deadline > tokio::time::Instant::now() {
+                    let pricing_result = tokio::time::timeout_at(price_deadline, async {
+                        if require_module_enabled(ctx, "pricing").await.is_err()
+                            || !crate::storefront_channel::is_module_enabled_for_request_channel(
+                                db, request, "pricing",
+                            ).await.unwrap_or(false)
+                        {
+                            return;
+                        }
+                        let pricing = rustok_pricing::in_process_pricing_read_port(
+                            db.clone(), events.clone(), catalog.clone(),
+                        );
+                        let price_context = context.clone().with_deadline(
+                            price_deadline.saturating_duration_since(tokio::time::Instant::now()),
+                        );
+                        if let Err(error) = attach_effective_recommendation_prices(
+                            &mut results, pricing.as_ref(), price_context, currency, channel_id,
+                        ).await {
+                            tracing::debug!(kind = ?error.kind, "Optional recommendation prices unavailable");
+                        }
+                    }).await;
+                    if pricing_result.is_err() {
+                        tracing::debug!("Optional recommendation price read exceeded its budget");
+                    }
+                }
+            }
+            Ok(GqlStorefrontProductRecommendations {
+                related: results.related.into_iter().map(Into::into).collect(),
+                accessories: results.accessories.into_iter().map(Into::into).collect(),
+            })
+        } else {
+            let related = read_related_products(
+                db.clone(), catalog.read_port(), context.clone(), product_id, tenant.default_locale.clone(),
+            ).await.map_err(err)?;
+            Ok(GqlStorefrontProductRecommendations {
+                related: related.into_iter().map(Into::into).collect(),
+                accessories: Vec::new(),
+            })
+        }
+    }).await.map_err(|_| async_graphql::Error::new("Related products are temporarily unavailable"))?
+}
+
 #[derive(Default)]
 pub struct ProductCatalogQuery;
 
@@ -413,8 +624,9 @@ impl ProductCatalogQuery {
         tokio::time::timeout_at(deadline, async {
             require_module_enabled(ctx, PRODUCT_MODULE_SLUG).await?;
             require_storefront_channel_enabled(ctx).await?;
-            if brand_id.is_some() {
-                require_module_enabled(ctx, "brand").await?;
+            if let Some(brand_id) = brand_id {
+                admit_storefront_catalog_brand(ctx, tenant, request_context, brand_id, &port_context)
+                    .await?;
             }
             Ok::<(), async_graphql::Error>(())
         })
@@ -778,6 +990,28 @@ impl ProductCatalogQuery {
                 })
                 .collect(),
         })
+    }
+
+    /// Ordered, visible targets of the public Product's Related group.
+    async fn storefront_related_products(
+        &self,
+        ctx: &Context<'_>,
+        product_id: Uuid,
+        locale: Option<String>,
+    ) -> Result<Vec<GqlStorefrontRelatedProduct>> {
+        load_storefront_recommendations(ctx, product_id, locale, false, None)
+            .await.map(|result| result.related)
+    }
+
+    /// Separate merchant-curated Related and Accessory groups.
+    async fn storefront_product_recommendations(
+        &self,
+        ctx: &Context<'_>,
+        product_id: Uuid,
+        locale: Option<String>,
+        currency_code: Option<String>,
+    ) -> Result<GqlStorefrontProductRecommendations> {
+        load_storefront_recommendations(ctx, product_id, locale, true, currency_code).await
     }
 
     async fn product_relations(

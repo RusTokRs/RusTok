@@ -26,3 +26,31 @@ Product Relation mutations currently complete in the owner transaction with a du
 
 For the formal Rust API contract and guarantees, see [`CRATE_API.md`](CRATE_API.md).
 For detailed architecture and implementation notes, see [`docs/`](docs/).
+
+### Storefront related products
+
+The Product detail embeds this module’s storefront presentation on Next.js and
+Leptos. It shows the directed **Accessory** and **Related** groups authored in Product Relations,
+each in its own saved order. Only Product-authorized public records for the current
+tenant, locale and channel qualify. The block does not depend on Cart and is
+hidden when the module is disabled or there are no visible links.
+
+The manifest classifies the standalone routes as admin-only. The storefront
+surface is an inline Product-detail slot, not a standalone public route.
+
+The grouped recommendations query accepts optional `currencyCode`. When Pricing
+is enabled for the effective tenant and current channel, an explicit currency
+can add a `priceFrom` observation at quantity one. Only a complete set of the
+Product owner's sellable variants qualifies for a minimum, and the amount and
+compare-at values come from the same Pricing result. There is no fallback to
+legacy Product prices or another currency. Unknown prices leave otherwise
+visible cards in place.
+
+On the Product page, changing the display currency refreshes the optional
+recommendation price observation without resetting the selected SKU, quantity
+or Cart. Cards and their merchant-defined ordering remain intact; a quote in
+the old currency leaves the screen immediately. A response must match the
+current Product and currency selection before its amounts can be displayed.
+The selected currency is used in recommendation links; clearing it removes
+prices and the currency from those links. An inferred buyer currency is not an
+explicit recommendation-price selection.

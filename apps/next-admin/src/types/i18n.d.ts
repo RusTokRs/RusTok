@@ -1892,6 +1892,22 @@ export type AppMessageKey =
   | 'product.combinations.use'
   | 'product-combinations-writeUnavailable'
   | 'product.combinations.writeUnavailable'
+  | 'product-mediaGallery-attachAsCover'
+  | 'product.mediaGallery.attachAsCover'
+  | 'product-mediaGallery-cover'
+  | 'product.mediaGallery.cover'
+  | 'product-mediaGallery-hint'
+  | 'product.mediaGallery.hint'
+  | 'product-mediaGallery-makeCover'
+  | 'product.mediaGallery.makeCover'
+  | 'product-mediaGallery-variantImage'
+  | 'product.mediaGallery.variantImage'
+  | 'product-mediaGallery-variantImageOption'
+  | 'product.mediaGallery.variantImageOption'
+  | 'product-mediaGallery-variantImageUnavailable'
+  | 'product.mediaGallery.variantImageUnavailable'
+  | 'product-mediaGallery-variantUseCover'
+  | 'product.mediaGallery.variantUseCover'
   | 'product-variantCreate-addPrice'
   | 'product.variantCreate.addPrice'
   | 'product-variantCreate-amount'
@@ -5386,6 +5402,22 @@ export interface AppMessageArgs {
   'product.combinations.use'?: Record<string, never>;
   'product-combinations-writeUnavailable'?: Record<string, never>;
   'product.combinations.writeUnavailable'?: Record<string, never>;
+  'product-mediaGallery-attachAsCover'?: Record<string, never>;
+  'product.mediaGallery.attachAsCover'?: Record<string, never>;
+  'product-mediaGallery-cover'?: Record<string, never>;
+  'product.mediaGallery.cover'?: Record<string, never>;
+  'product-mediaGallery-hint'?: Record<string, never>;
+  'product.mediaGallery.hint'?: Record<string, never>;
+  'product-mediaGallery-makeCover'?: Record<string, never>;
+  'product.mediaGallery.makeCover'?: Record<string, never>;
+  'product-mediaGallery-variantImage'?: Record<string, never>;
+  'product.mediaGallery.variantImage'?: Record<string, never>;
+  'product-mediaGallery-variantImageOption': { 'number': string | number | Date };
+  'product.mediaGallery.variantImageOption': { 'number': string | number | Date };
+  'product-mediaGallery-variantImageUnavailable'?: Record<string, never>;
+  'product.mediaGallery.variantImageUnavailable'?: Record<string, never>;
+  'product-mediaGallery-variantUseCover'?: Record<string, never>;
+  'product.mediaGallery.variantUseCover'?: Record<string, never>;
   'product-variantCreate-addPrice'?: Record<string, never>;
   'product.variantCreate.addPrice'?: Record<string, never>;
   'product-variantCreate-amount'?: Record<string, never>;
@@ -8881,6 +8913,22 @@ export interface AppMessages {
   'product.combinations.use': Record<string, never>;
   'product-combinations-writeUnavailable': Record<string, never>;
   'product.combinations.writeUnavailable': Record<string, never>;
+  'product-mediaGallery-attachAsCover': Record<string, never>;
+  'product.mediaGallery.attachAsCover': Record<string, never>;
+  'product-mediaGallery-cover': Record<string, never>;
+  'product.mediaGallery.cover': Record<string, never>;
+  'product-mediaGallery-hint': Record<string, never>;
+  'product.mediaGallery.hint': Record<string, never>;
+  'product-mediaGallery-makeCover': Record<string, never>;
+  'product.mediaGallery.makeCover': Record<string, never>;
+  'product-mediaGallery-variantImage': Record<string, never>;
+  'product.mediaGallery.variantImage': Record<string, never>;
+  'product-mediaGallery-variantImageOption': { 'number': string | number | Date };
+  'product.mediaGallery.variantImageOption': { 'number': string | number | Date };
+  'product-mediaGallery-variantImageUnavailable': Record<string, never>;
+  'product.mediaGallery.variantImageUnavailable': Record<string, never>;
+  'product-mediaGallery-variantUseCover': Record<string, never>;
+  'product.mediaGallery.variantUseCover': Record<string, never>;
   'product-variantCreate-addPrice': Record<string, never>;
   'product.variantCreate.addPrice': Record<string, never>;
   'product-variantCreate-amount': Record<string, never>;

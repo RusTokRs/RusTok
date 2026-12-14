@@ -15,7 +15,8 @@ use crate::model::{ProductDetail, ProductList};
 use crate::transport;
 use leptos::prelude::*;
 use leptos_ui_routing::read_route_query_value;
-use rustok_ui_core::{UiRouteContext, apply_ui_query_pairs};
+use rustok_ui::{ButtonVariant, Size, button_classes};
+use rustok_ui_core::{UiBreadcrumb, UiRouteContext, apply_ui_query_pairs};
 use rustok_ui_leptos::{Card, CardContent};
 
 #[component]
@@ -123,6 +124,7 @@ pub fn ProductView() -> impl IntoView {
     let back_to_catalog = t(route_input.locale.as_deref(), "product-list-backToCatalog", "Back to catalog");
     let fetch_request = build_fetch_request(&route_input);
 
+    let breadcrumb_route = StoredValue::new(route_context.clone());
     let page = parse_catalog_page(route_context.query_value("page"));
     let resource = Resource::new_blocking(
         move || (fetch_request.clone(), catalog_input.clone(), page),
@@ -147,13 +149,28 @@ pub fn ProductView() -> impl IntoView {
                             // The catalog column reports the list failure once.
                             return ().into_any();
                         };
+                        let has_product = data.selected_product.as_ref().is_ok_and(|product| product.is_some());
+                        let primary = data.selected_product.as_ref().ok()
+                            .and_then(|product| product.as_ref())
+                            .and_then(|product| product.primary_category_id);
+                        let category = if let Some(primary) = primary {
+                            catalog_options_resource.await.ok().and_then(|options| {
+                                breadcrumb_route.with_value(|route| crate::core::product_category_breadcrumb(
+                                    route, primary, &options.category_options,
+                                ))
+                            })
+                        } else {
+                            None
+                        };
                         view! {
                             <div id="product-details" class="mt-6 scroll-mt-24 space-y-3">
-                                <a href="#product-results" class="inline-flex rounded text-sm font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-                                    {back_to_catalog}
-                                </a>
+                                {has_product.then(|| view! {
+                                    <a href="#product-results" class="inline-flex rounded text-sm font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+                                        {back_to_catalog}
+                                    </a>
+                                })}
                                 {match data.selected_product {
-                                    Ok(product) => view! { <SelectedProductCard product /> }.into_any(),
+                                    Ok(product) => view! { <SelectedProductCard product category /> }.into_any(),
                                     Err(error) => view! { <ProductTransportErrorMessage context=load_error error /> }.into_any(),
                                 }}
                             </div>
@@ -412,10 +429,10 @@ fn ProductTransportErrorMessage(
 }
 
 #[component]
-fn SelectedProductCard(product: Option<ProductDetail>) -> impl IntoView {
+fn SelectedProductCard(product: Option<ProductDetail>, category: Option<UiBreadcrumb>) -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let locale = route_context.locale.clone();
-    let Some(product) = product else {
+    let Some(mut product) = product else {
         let view_model = build_selected_product_empty_view_model(locale.as_deref());
         return view! {
             <article class="rounded-3xl border border-dashed border-border p-8">
@@ -430,7 +447,25 @@ fn SelectedProductCard(product: Option<ProductDetail>) -> impl IntoView {
         .into_any();
     };
 
+    let related_base = route_context.module_route_base(
+        &resolve_route_segment(route_context.route_segment.as_deref()),
+    );
+    let same_brand = std::mem::take(&mut product.same_brand);
+    let brand_base = related_base.clone();
+    let related_currency = crate::core::buyer::route_input(&route_context)
+        .ok()
+        .and_then(|input| input.currency_code);
+    let recommendations = rustok_product_relations_storefront::ProductRecommendations {
+        related: std::mem::take(&mut product.related_products),
+        accessories: std::mem::take(&mut product.accessories),
+    };
+    let recommendation_seed = (!recommendations.related.is_empty() || !recommendations.accessories.is_empty())
+        .then(|| serde_json::to_string(&recommendations).ok())
+        .flatten();
+    let has_recommendations = !recommendations.related.is_empty() || !recommendations.accessories.is_empty();
     let view_model = build_selected_product_view_model(&product, locale.as_deref());
+    let breadcrumbs = crate::core::build_product_breadcrumbs(&route_context, category, view_model.title.clone());
+    let breadcrumb_label = t(locale.as_deref(), "product.selected.breadcrumbLabel", "Breadcrumb");
     #[cfg(feature = "ssr")]
     let tenant = use_context::<rustok_api::TenantContext>().map(|tenant| tenant.slug);
     #[cfg(not(feature = "ssr"))]
@@ -448,7 +483,20 @@ fn SelectedProductCard(product: Option<ProductDetail>) -> impl IntoView {
             .iter()
             .any(|t| t.eq_ignore_ascii_case("bundle"));
 
-    let gallery_id = format!("product-gallery-{}", product.id);
+    let gallery_product_id = product.id.clone();
+    let initial_input = crate::core::buyer::route_input(&route_context).ok()
+        .and_then(|input| crate::core::buyer::build_input(&product, &route_context, &input).ok());
+    let initial_availability = initial_input.as_ref()
+        .and_then(|input| crate::core::buyer::selected_availability(&product, input));
+    let initial_photo = initial_input.as_ref()
+        .map(|input| crate::core::variant_gallery_index(
+            &product, crate::core::buyer::selected_variant(&product, &input.values),
+        )).unwrap_or(0);
+    let share_variant = initial_input.as_ref()
+        .and_then(|input| crate::core::buyer::share_variant_id(&product, &input.values));
+    let share_href = crate::core::buyer::public_product_share_href(
+        &related_base, &product.id, share_variant,
+    );
     let bundle_label = crate::i18n::t(locale.as_deref(), "product.selected.bundle", "Bundle");
     let purchase_label = crate::i18n::t(
         locale.as_deref(),
@@ -461,8 +509,16 @@ fn SelectedProductCard(product: Option<ProductDetail>) -> impl IntoView {
         "Product description",
     );
 
+    let about_label = t(locale.as_deref(), "product.selected.sections", "On this product page");
+    let description_id = format!("product-description-{}", product.id);
+    let specs_id = format!("product-specifications-{}", product.id);
+    let has_description = view_model.description.is_some();
+    let has_specs = !view_model.attributes.is_empty();
+    let has_tabs = has_description && has_specs;
+
     view! {
-        <article class="min-w-0 space-y-6 rounded-xl border border-border bg-background p-4 sm:p-6">
+        <article data-product-detail-id=product.id.clone() class="min-w-0 space-y-6 rounded-xl border border-border bg-background p-4 sm:p-6">
+            <ProductBreadcrumbs label=breadcrumb_label crumbs=breadcrumbs />
             <div class="grid min-w-0 gap-5 lg:grid-cols-2 lg:gap-x-8">
                 <header class="min-w-0 space-y-2 lg:col-start-2 lg:row-start-1">
                     <div class="flex flex-wrap items-center gap-2 text-xs font-medium text-muted-foreground">
@@ -477,9 +533,10 @@ fn SelectedProductCard(product: Option<ProductDetail>) -> impl IntoView {
                     </div>
                     <h3 class="break-words text-2xl font-bold text-foreground sm:text-3xl">{view_model.title}</h3>
                     <p class="break-words text-xs font-medium text-muted-foreground">{view_model.seller_boundary}</p>
+                    {share_href.map(|href| view! { <ProductShare href locale=locale.clone() /> })}
                 </header>
                 <div class="min-w-0 lg:col-start-1 lg:row-span-2 lg:row-start-1">
-                    <ProductGallery images=view_model.gallery group=gallery_id locale=locale.clone() />
+                    <ProductGallery images=view_model.gallery product_id=gallery_product_id selected=initial_photo locale=locale.clone() />
                 </div>
                 <div class="min-w-0 space-y-3 self-start rounded-xl border border-border bg-card p-4 sm:p-6 lg:col-start-2 lg:row-start-2">
                     <h4 class="text-lg font-semibold text-foreground">{purchase_label}</h4>
@@ -491,6 +548,10 @@ fn SelectedProductCard(product: Option<ProductDetail>) -> impl IntoView {
                             let labels = crate::core::buyer::labels(loc);
                             let href = crate::core::buyer::reset_href(&route_context);
                             view! {
+                                <super::buyer::ProductAvailability
+                                    availability=Signal::derive(move || initial_availability.clone())
+                                    locale=locale.clone()
+                                />
                                 <rustok_ui_leptos::Alert>{msg}</rustok_ui_leptos::Alert>
                                 <a class="text-sm underline" href=href>{labels.reset}</a>
                             }.into_any()
@@ -499,85 +560,369 @@ fn SelectedProductCard(product: Option<ProductDetail>) -> impl IntoView {
                 </div>
             </div>
 
-            <div class="space-y-6 rounded-xl border border-border bg-card p-4 sm:p-6">
-                <section class="space-y-3">
-                    <h4 class="text-lg font-semibold text-foreground">{description_label}</h4>
-                    <p class="whitespace-pre-line break-words text-sm leading-7 text-muted-foreground">{view_model.description}</p>
-                </section>
-                {(!view_model.attributes.is_empty()).then(|| view! {
-                    <section class="space-y-3">
-                        <h4 class="text-lg font-semibold text-foreground">{view_model.attributes_label}</h4>
-                        <dl class="divide-y divide-border rounded-lg border border-border">
-                            {view_model.attributes.into_iter().map(|attribute| view! {
-                                <div class="grid min-w-0 gap-1 px-4 py-3 text-sm sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] sm:gap-4">
-                                    <dt class="break-words font-medium text-foreground">{attribute.label}</dt>
-                                    <dd class="break-words text-muted-foreground">{attribute.values.join(" · ")}</dd>
-                                </div>
-                            }).collect_view()}
-                        </dl>
-                    </section>
-                })}
-            </div>
+            {(has_description || has_specs).then(|| view! {
+                <div
+                    data-product-detail-tabs=has_tabs.then_some("true")
+                    class="space-y-6 rounded-xl border border-border bg-card p-4 sm:p-6"
+                >
+                    {has_tabs.then(|| view! {
+                        <ProductInformationTabs
+                            label=about_label
+                            description_id=description_id.clone()
+                            description_label=description_label.clone()
+                            specs_id=specs_id.clone()
+                            specs_label=view_model.attributes_label.clone()
+                        />
+                    })}
+                    {view_model.description.map(|description| view! {
+                        <section id=description_id data-product-detail-tab-panel=has_tabs.then_some("true") class="scroll-mt-24 space-y-3">
+                            <h4 class="text-lg font-semibold text-foreground">{description_label}</h4>
+                            <p class="whitespace-pre-line break-words text-sm leading-7 text-muted-foreground">{description}</p>
+                        </section>
+                    })}
+                    {has_specs.then(|| view! {
+                        <section id=specs_id data-product-detail-tab-panel=has_tabs.then_some("true") class="scroll-mt-24 space-y-3">
+                            <h4 class="text-lg font-semibold text-foreground">{view_model.attributes_label}</h4>
+                            <dl class="divide-y divide-border rounded-lg border border-border">
+                                {view_model.attributes.into_iter().map(|attribute| view! {
+                                    <div class="grid min-w-0 gap-1 px-4 py-3 text-sm sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] sm:gap-4">
+                                        <dt class="break-words font-medium text-foreground">{attribute.label}</dt>
+                                        <dd class="break-words text-muted-foreground">{attribute.values.join(" · ")}</dd>
+                                    </div>
+                                }).collect_view()}
+                            </dl>
+                        </section>
+                    })}
+                </div>
+            })}
+            {has_recommendations.then(|| view! {
+                <div data-product-recommendations-seed=recommendation_seed class="space-y-6">
+                    {super::recommendations::rails(related_base, locale.clone(), related_currency, recommendations)}
+                </div>
+            })}
+            {(!same_brand.is_empty()).then(|| view! {
+                <SameBrandRail cards=same_brand route_base=brand_base locale=locale.clone() />
+            })}
         </article>
     }.into_any()
 }
 
 #[component]
+fn ProductInformationTabs(
+    label: String,
+    description_id: String,
+    description_label: String,
+    specs_id: String,
+    specs_label: String,
+) -> impl IntoView {
+    use rustok_ui::{Orientation, tabs_list_classes, tabs_trigger_classes};
+
+    let list_class = tabs_list_classes(
+        Orientation::Horizontal,
+        Some("h-auto! max-w-full flex-wrap justify-start! gap-1"),
+    );
+    let tab_class = tabs_trigger_classes(
+        false,
+        false,
+        Some("min-w-0 max-w-full whitespace-normal! aria-selected:bg-background aria-selected:font-semibold aria-selected:text-foreground aria-selected:shadow-xs"),
+    );
+    view! {
+        <nav aria-label=label data-product-detail-tab-list="true" class=list_class>
+            <a
+                id=format!("{description_id}-tab")
+                href=format!("#{description_id}")
+                data-product-detail-tab=description_id
+                class=tab_class.clone()
+            >{description_label}</a>
+            <a id=format!("{specs_id}-tab") href=format!("#{specs_id}") data-product-detail-tab=specs_id class=tab_class>
+                {specs_label}
+            </a>
+        </nav>
+    }
+}
+
+#[component]
+fn ProductBreadcrumbs(label: String, crumbs: Vec<UiBreadcrumb>) -> impl IntoView {
+    use rustok_ui_leptos::{Icon, IconName};
+
+    view! {
+        <nav aria-label=label>
+            <ol class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
+                {crumbs.into_iter().enumerate().map(|(index, crumb)| view! {
+                    <li class="flex min-w-0 max-w-full items-center gap-2">
+                        {(index > 0).then(|| view! {
+                            <Icon name=IconName::ChevronRight size=14 class="shrink-0 rtl:rotate-180" />
+                        })}
+                        {match crumb.href {
+                            Some(href) => view! {
+                                <a href=href class="min-w-0 break-words rounded underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+                                    {crumb.label}
+                                </a>
+                            }.into_any(),
+                            None => view! {
+                                <span aria-current=crumb.is_current.then_some("page") class="min-w-0 break-words font-medium text-foreground">
+                                    {crumb.label}
+                                </span>
+                            }.into_any(),
+                        }}
+                    </li>
+                }).collect_view()}
+            </ol>
+        </nav>
+    }
+}
+
+#[component]
+fn SameBrandRail(
+    cards: Vec<crate::model::SameBrandCard>,
+    route_base: String,
+    locale: Option<String>,
+) -> impl IntoView {
+    let title = t(locale.as_deref(), "product.selected.sameBrand", "Same Brand");
+    view! {
+        <section aria-label=title.clone() class="min-w-0 space-y-4 border-t border-border pt-6">
+            <h4 class="text-xl font-semibold text-foreground">{title}</h4>
+            <ul role="list" class="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">
+                {cards.into_iter().map(|card| {
+                    let href = apply_ui_query_pairs(&route_base, &[("product_id", Some(card.id.to_string()))]);
+                    view! {
+                        <li class="min-w-0">
+                            <Card class="h-full gap-0! overflow-hidden py-0!">
+                                <a href=href class="group block h-full rounded-xl focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring">
+                                    <div class="flex aspect-square items-center justify-center overflow-hidden bg-muted/30 p-3 sm:p-5">
+                                        {if let Some(image) = card.primary_image.filter(|image| !image.url.trim().is_empty()) {
+                                            view! { <img src=image.url alt=image.alt_text.unwrap_or_default() loading="lazy" class="h-full w-full object-contain" /> }.into_any()
+                                        } else {
+                                            view! { <rustok_ui_leptos::Icon name=rustok_ui_leptos::IconName::Package class="size-10 text-muted-foreground" /> }.into_any()
+                                        }}
+                                    </div>
+                                    <CardContent class="px-3! py-3">
+                                        <p class="break-words text-sm font-semibold text-foreground group-hover:underline">{card.title}</p>
+                                    </CardContent>
+                                </a>
+                            </Card>
+                        </li>
+                    }
+                }).collect_view()}
+            </ul>
+        </section>
+    }
+}
+
+#[component]
+fn ProductShare(href: String, locale: Option<String>) -> impl IntoView {
+    use rustok_ui_leptos::{Button, Icon, IconName, Input};
+
+    let locale = locale.as_deref();
+    let open = t(locale, "product.selected.shareOpen", "Open product link");
+    let copy = t(locale, "product.selected.shareCopy", "Copy product link");
+    let copied = t(locale, "product.selected.shareCopied", "Product link copied.");
+    let manual = t(locale, "product.selected.shareManual", "Couldn’t copy automatically. Copy the link below.");
+    let field = t(locale, "product.selected.shareField", "Product link");
+
+    view! {
+        <div
+            data-product-share="true"
+            data-product-share-href=href.clone()
+            data-product-share-generation="0"
+            data-product-share-copied=copied
+            data-product-share-manual-message=manual
+            class="min-w-0"
+        >
+            <span data-product-share-direct-shell="true">
+                <a
+                    data-product-share-direct="true"
+                    href=href
+                    class=button_classes(ButtonVariant::Outline, Size::Sm, None)
+                >{open}</a>
+            </span>
+            <span hidden data-product-share-copy-shell="true">
+                <Button variant=ButtonVariant::Outline size=Size::Sm attr:data-product-share-copy="true">
+                    <Icon name=IconName::Copy />
+                    {copy}
+                </Button>
+            </span>
+            <p data-product-share-status="true" role="status" aria-atomic="true" class="text-sm text-muted-foreground"></p>
+            <div hidden data-product-share-fallback="true">
+                <Input
+                    aria_label=field
+                    size=Size::Sm
+                    class="mt-1 max-w-full font-mono"
+                    attr:readonly=true
+                    attr:data-product-share-input="true"
+                />
+            </div>
+        </div>
+    }
+}
+
+#[component]
 fn ProductGallery(
     images: Vec<crate::core::SelectedProductImageViewModel>,
-    group: String,
+    product_id: String,
+    selected: usize,
     locale: Option<String>,
 ) -> impl IntoView {
     const FRAME: &str = "aspect-square min-w-0 items-center justify-center overflow-hidden rounded-xl border border-border bg-muted/30 p-4 sm:p-6";
     let locale = locale.as_deref();
+    let enlarge_label = t(locale, "product.selected.galleryEnlarge", "Open full-size photo (new tab)");
     if images.is_empty() {
         let empty = crate::i18n::t(locale, "product.selected.galleryEmpty", "No product photo");
         return view! {
             <div class=format!("flex flex-col gap-3 text-sm text-muted-foreground {FRAME}")>
-                <svg aria-hidden="true" class="size-12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-                    <rect x="3" y="4" width="18" height="16" rx="2" />
-                    <path d="m3 16 5-5 4 4 3-3 6 6" />
-                </svg>
+                <rustok_ui_leptos::Icon name=rustok_ui_leptos::IconName::Package class="size-12" />
                 <span>{empty}</span>
             </div>
         }.into_any();
     }
-    if images.len() == 1 {
-        let image = &images[0];
-        let (url, alt) = (image.url.clone(), image.alt_text.clone());
+    let can_enlarge = images.iter().any(|image| image.enlarge_href.is_some());
+    let dialog_id = format!("product-photo-dialog-{product_id}");
+    let open_label = t(locale, "product.selected.galleryOpen", "Enlarge photo");
+    let count = images.len();
+    let dialog_locale = locale.map(str::to_owned);
+    if let [image] = images.as_slice() {
+        let position = gallery_position(locale, 1, count);
         return view! {
-            <div class=format!("flex {FRAME}")>
-                <img src=url alt=alt class="h-full w-full object-contain" />
+            <div data-product-gallery=can_enlarge.then_some("true") data-product-gallery-label=open_label>
+                <ProductGalleryImage image=image.clone() frame=format!("flex {FRAME}") eager=true enlarge_label position />
+                {can_enlarge.then(|| view! {
+                    <ProductGalleryDialog id=dialog_id locale=dialog_locale multiple=false />
+                })}
             </div>
         }.into_any();
     }
 
     let title = crate::i18n::t(locale, "product.selected.galleryTitle", "Product photos");
     let image_label = crate::i18n::t(locale, "product.selected.galleryImage", "Image");
+    let group = format!("product-gallery-{product_id}");
     // Native radios work in the SSR host before any buyer assets load. Each radio,
     // full image and thumbnail label are siblings so the peer selectors stay local.
     view! {
+        <div data-product-gallery=can_enlarge.then_some("true") data-product-gallery-label=open_label>
         <fieldset class="grid min-w-0 grid-cols-4 gap-2 sm:grid-cols-6">
             <legend class="sr-only">{title}</legend>
             {images.into_iter().enumerate().map(|(index, image)| {
-                let id = format!("{group}-{index}");
-                let label = format!("{image_label} {}", index + 1);
-                let loading = if index == 0 { "eager" } else { "lazy" };
+                let id = crate::core::gallery_radio_id(&product_id, index);
+                let label = format!("{image_label} {}: {}", index + 1, image.alt_text);
+                let thumb_url = image.url.clone();
+                let featured = selected == index;
+                let enlarge_label = enlarge_label.clone();
+                let position = gallery_position(locale, index + 1, count);
                 view! {
                     <div class="contents">
-                        <input id=id.clone() name=group.clone() type="radio" class="peer sr-only" checked=index == 0 />
-                        <div class=format!("col-span-full row-start-1 hidden peer-checked:flex {FRAME}")>
-                            <img src=image.url.clone() alt=image.alt_text loading=loading class="h-full w-full object-contain" />
-                        </div>
+                        <input id=id.clone() name=group.clone() type="radio" class="peer sr-only" checked=featured />
+                        <ProductGalleryImage image frame=format!("col-span-full row-start-1 hidden peer-checked:flex {FRAME}") eager=featured enlarge_label position />
                         <label for=id class="flex aspect-square min-w-0 cursor-pointer items-center justify-center overflow-hidden rounded-lg border border-border bg-card p-1.5 hover:border-primary peer-checked:border-primary peer-checked:ring-1 peer-checked:ring-primary peer-focus-visible:ring-2 peer-focus-visible:ring-ring">
                             <span class="sr-only">{label}</span>
-                            <img src=image.url alt="" loading="lazy" class="h-full w-full object-contain" />
+                            <img src=thumb_url alt="" loading="lazy" class="h-full w-full object-contain" />
                         </label>
                     </div>
                 }
             }).collect_view()}
         </fieldset>
+        {can_enlarge.then(|| view! {
+            <ProductGalleryDialog id=dialog_id locale=dialog_locale multiple=true />
+        })}
+        </div>
     }.into_any()
+}
+
+#[component]
+fn ProductGalleryImage(
+    image: crate::core::SelectedProductImageViewModel,
+    frame: String,
+    eager: bool,
+    enlarge_label: String,
+    position: String,
+) -> impl IntoView {
+    view! {
+        <figure data-product-gallery-frame="true" data-product-gallery-position=position class=format!("relative {frame}")>
+            <img
+                src=image.url
+                alt=image.alt_text
+                loading=if eager { "eager" } else { "lazy" }
+                attr:fetchpriority=if eager { "high" } else { "auto" }
+                class="h-full w-full object-contain"
+            />
+            {image.enlarge_href.map(|href| view! {
+                <a
+                    data-product-gallery-open="true"
+                    href=href
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label=enlarge_label.clone()
+                    title=enlarge_label
+                    class=button_classes(ButtonVariant::Outline, Size::Sm, Some("absolute end-3 bottom-3"))
+                >
+                    <rustok_ui_leptos::Icon name=rustok_ui_leptos::IconName::Search />
+                </a>
+            })}
+        </figure>
+    }
+}
+
+fn gallery_position(locale: Option<&str>, index: usize, count: usize) -> String {
+    let mut args = rustok_ui_i18n::FluentArgs::new();
+    args.set("index", index.to_string());
+    args.set("count", count.to_string());
+    crate::i18n::format(
+        locale,
+        "product-selected-galleryPosition",
+        Some(&args),
+        &format!("Photo {index} of {count}"),
+    )
+}
+
+#[component]
+fn ProductGalleryDialog(id: String, locale: Option<String>, multiple: bool) -> impl IntoView {
+    use rustok_ui_leptos::{Button, Icon, IconName};
+
+    let locale = locale.as_deref();
+    let title = t(locale, "product.selected.galleryTitle", "Product photos");
+    let title_id = format!("{id}-title");
+    let close = t(locale, "product.selected.galleryClose", "Close photo viewer");
+    let previous = t(locale, "product.selected.galleryPrevious", "Previous photo");
+    let next = t(locale, "product.selected.galleryNext", "Next photo");
+    let original = t(locale, "product.selected.galleryOriginal", "Open original in new tab");
+    view! {
+        <dialog
+            id=id
+            data-product-gallery-lightbox="true"
+            aria-labelledby=title_id.clone()
+            class="fixed inset-0 m-0 h-dvh max-h-none w-dvw max-w-none overflow-hidden overscroll-contain border-0 bg-background p-0 text-foreground backdrop:bg-black/80 [&:not([open])]:hidden"
+        >
+            <div class="flex h-full min-h-0 flex-col gap-2">
+                <header class="flex min-w-0 items-center justify-between gap-2 border-b border-border px-3 py-2 sm:px-5">
+                    <h2 id=title_id class="min-w-0 truncate font-semibold">{title}</h2>
+                    <Button variant=ButtonVariant::Outline size=Size::Sm aria_label=close attr:data-lightbox-close="true">
+                        <Icon name=IconName::X size=20 />
+                    </Button>
+                </header>
+                <div class="flex min-h-0 flex-1 items-center justify-center overflow-hidden px-2 sm:px-4">
+                    <img data-lightbox-image="true" alt="" class="h-full w-full object-contain" />
+                </div>
+                <footer class="flex shrink-0 flex-wrap items-center justify-center gap-2 border-t border-border px-3 py-2">
+                    {multiple.then(|| view! {
+                        <Button variant=ButtonVariant::Outline size=Size::Sm aria_label=previous attr:data-lightbox-prev="true">
+                            <Icon name=IconName::ChevronLeft size=20 class="rtl:rotate-180" />
+                        </Button>
+                    })}
+                    <p data-lightbox-position="true" role="status" aria-live="polite" aria-atomic="true" class="min-w-24 text-center text-sm tabular-nums text-muted-foreground"></p>
+                    {multiple.then(|| view! {
+                        <Button variant=ButtonVariant::Outline size=Size::Sm aria_label=next attr:data-lightbox-next="true">
+                            <Icon name=IconName::ChevronRight size=20 class="rtl:rotate-180" />
+                        </Button>
+                    })}
+                    <span hidden>
+                        <a data-lightbox-original="true" target="_blank" rel="noopener noreferrer"
+                            class=button_classes(ButtonVariant::Ghost, Size::Sm, None)>
+                            {original}
+                        </a>
+                    </span>
+                </footer>
+            </div>
+        </dialog>
+    }
 }
 
 #[component]

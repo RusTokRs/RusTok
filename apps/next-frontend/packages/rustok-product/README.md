@@ -28,7 +28,32 @@ Next.js storefront client package for the `rustok-product` module (`crates/modul
   After the Cart owner confirms the add, the drawer opens. The separate success
   notice and reopen control are scoped to the same buyer selection, Cart owner,
   and confirmed cart, and do not reuse the add button as a success indicator.
-- SEO-ready metadata generation and responsive media gallery with aspect-ratio containment.
+- Product detail copies a same-origin link to the exact Product and, if selected, its exact
+  current SKU. The share link includes no buyer session, Cart, Pricing, or other route state.
+  A read-only selected field is provided when clipboard access is unavailable.
+- The optional same-brand rail reads one channel-scoped catalog page for the admitted Product's
+  single primary Brand attachment. The public catalog admits active brands and the rail displays
+  up to eight other published unique products. It does not use vendor text, prices, or buyer URL context.
+- Product detail breadcrumbs use clean localized Home and Catalog routes, plus the Product
+  owner's primary Category only when the live catalog options supply its exact label. Missing
+  taxonomy leaves the basic trail intact; the separate catalog return keeps discovery filters.
+- A confirmed add retains the Cart drawer and offers a Checkout link beside Open cart while
+  the same SKU, buyer, Cart owner and active nonempty Cart are still confirmed and Commerce
+  and Cart remain enabled. The link is Cart-owned and pins only its ID; it never starts checkout.
+- Quantity entry supports typing and explicit minus/plus controls with the same Product quote
+  revision path. Both use the existing request bounds rather than local inventory limits; minus
+  never changes invalid input, while plus recovers it to one.
+- Exact selected SKUs show a quantity-aware availability badge directly from Product, before
+  Pricing or Cart resolves. The badge gives no stock counts or delivery promises and does not
+  replace the buyer's separate purchase checks.
+- SEO-ready metadata and a responsive media gallery. Featured Product media starts selected;
+  equal positions retain the owner's attachment order. Thumbnail radios and previous/next
+  controls navigate the same gallery. A shared button opens a native, viewport-sized modal with independent image navigation, Escape dismissal, and an original-resolution link. The same original link remains the fallback when a modal cannot open.
+- The buyer displays short option axes as keyboard-native text swatches, with the shared native
+  select retained for longer lists. A choice shows a 32px attachment thumbnail beside its text
+  only when all compatible SKU tuples share that exact deliverable Product attachment. Disabled,
+  missing, conflicting or undeliverable attachments remain text-only; the product cover is not
+  substituted. This visual preview does not change SKU selection or quote behavior.
 - Catalog cards link to the pinned Product identity and carry the explicit display
   currency into the buyer route. They do not copy a SKU or quote selectors from
   another product, and the prices on the grid remain catalog snapshots.
@@ -65,3 +90,12 @@ npm --prefix apps/next-frontend run typecheck
 buyer, Cart provider and Page Builder bridge with fake routing, translations and GraphQL. It does
 not replace mounted-host, live Pricing/Cart or deployed checkout verification.
 
+The Product page shows links to the description and specifications when both
+are present. These links and the full content work without hydration. Empty
+descriptions and specification rows are not rendered. The SKU gallery
+selection uses only the same deliverable photos shown by the gallery.
+
+When both description and specifications contain content, Product detail progressively
+enhances its existing fragment links into accessible tabs. SSR keeps both sections and
+matching external fragments still reveal their panels after hydration. Tab interaction
+stays local and does not change the buyer URL; a lone section remains standalone.

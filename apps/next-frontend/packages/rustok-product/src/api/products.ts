@@ -101,7 +101,10 @@ const STOREFRONT_PRODUCT_QUERY = `
       productType
       tags
       publishedAt
+      primaryCategoryId
+      brands { brandId isPrimary }
       images {
+        id
         mediaId
         url
         altText
@@ -119,6 +122,7 @@ const STOREFRONT_PRODUCT_QUERY = `
       }
       variants {
         id
+        imageId
         title
         sku
         combinationIdentity

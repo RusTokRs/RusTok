@@ -4,6 +4,7 @@
 
 ### Components
 - `ProductView`: root storefront component rendering product details, variants, media gallery, and purchase actions.
+- `PRODUCT_DETAIL_BOOTSTRAP` (SSR): Product-owned static browser adapter for the photo viewer, identity-only copy action, and Product information tab enhancement; the host loads it only on admitted Product documents that render at least one of these surfaces.
 - `CatalogFacetFilters`: dynamic facet filtering panel for catalog browsing.
 
 ### Data Models & Queries

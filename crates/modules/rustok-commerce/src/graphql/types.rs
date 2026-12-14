@@ -151,6 +151,7 @@ pub struct GqlVariantAxisValue {
 #[derive(SimpleObject)]
 pub struct GqlVariant {
     pub id: Uuid,
+    pub image_id: Option<Uuid>,
     pub revision: String,
     pub weight: Option<String>,
     pub weight_unit: Option<String>,
@@ -183,9 +184,11 @@ pub struct GqlPrice {
 }
 
 #[derive(SimpleObject)]
+#[graphql(complex)]
 pub struct GqlProductImage {
     pub id: Uuid,
     pub media_id: Uuid,
+    #[graphql(skip)]
     pub url: String,
     pub alt_text: Option<String>,
     pub position: i32,
@@ -200,8 +203,10 @@ pub struct GqlProductImageTranslation {
 
 /// Storefront catalog-card image summary owned by the Product module.
 #[derive(SimpleObject)]
+#[graphql(complex)]
 pub struct GqlProductListImage {
     pub media_id: Uuid,
+    #[graphql(skip)]
     pub url: String,
     pub alt_text: Option<String>,
     pub position: i32,
@@ -1514,6 +1519,8 @@ pub(crate) fn graphql_patch<T>(value: MaybeUndefined<T>) -> rustok_api::Patch<T>
 
 #[derive(InputObject)]
 pub struct UpdateVariantInput {
+    /// A Product gallery attachment ID. Omitted keeps the selection; null uses the product cover.
+    pub image_id: MaybeUndefined<Uuid>,
     /// Omitted keeps the current value; null clears it.
     pub sku: MaybeUndefined<String>,
     pub barcode: MaybeUndefined<String>,
@@ -2329,6 +2336,7 @@ impl From<dto::VariantResponse> for GqlVariant {
     fn from(variant: dto::VariantResponse) -> Self {
         Self {
             id: variant.id,
+            image_id: variant.image_id,
             revision: variant.revision,
             weight: variant.weight.map(|value| value.to_string()),
             weight_unit: variant.weight_unit,

@@ -40,11 +40,19 @@ Leptos storefront UI package for the `rustok-commerce` module.
 - See [CRATE_API.md](CRATE_API.md) for full contract specification.
 - See [platform docs](../../../../docs/index.md).
 
+The checkout embeds the Order-owned contact and address form. Contact details
+are required; the address is required only if the confirmed Cart has delivery
+groups. Drafts are kept in the current mounted checkout, not browser storage.
+
 The Leptos checkout route retains the first Order command for the current cart
 across workspace refreshes. A retry after an unconfirmed reply reuses its
 idempotency key while that route remains mounted. Reload or unmount recovery
 remains with the checkout owner; an unconfirmed reply is not a cancellation.
 
 After Order returns a confirmed result, Commerce composes the module-owned
-Order receipt and, when enabled, the Payment status. The result does not depend
-on another read of the now-closed cart and does not trigger a new payment.
+Order receipt and, when enabled, the Payment status. The receipt does not
+depend on a fresh read of the closed cart or trigger a new payment.
+
+Before completion, the checkout embeds the Payment-owned status card and
+collection action only when Payment is enabled. It shows the owner's state,
+not internal identifiers or payment methods that the storefront cannot execute.

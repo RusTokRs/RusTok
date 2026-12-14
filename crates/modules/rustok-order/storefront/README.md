@@ -56,7 +56,21 @@ Tracking numbers and carriers come from the owner; unrecorded delivery
 information is not estimated or synthesized. Displayed amounts remain the
 owner's exact decimal strings.
 
+Order detail separates the buyer contact, destination and order note. Only
+recorded fields are shown: a contact or note alone does not imply shipping.
+Checkout metadata is preferred per field; older flat fields are still read.
+
 Customer history requests 30 orders per page from the owner. Previous/Next use
 the current page and the owner's `has_next`; selecting a different status
 starts at page one. Only the current Auth scope and matching page/filter
 response may populate the list.
+
+
+### Checkout details
+
+The Order storefront owns the buyer contact and delivery-address fields embedded
+in Commerce checkout. It validates and forwards the customer, optional destination,
+and notes as order command metadata on both supported transports. Address fields
+are required only when the Cart has delivery groups. The host does not store the
+draft; the mounted checkout keeps it in memory and freezes the first submitted
+request for an explicit retry.

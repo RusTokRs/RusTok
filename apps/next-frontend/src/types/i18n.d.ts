@@ -294,6 +294,20 @@ export type AppMessageKey =
   | 'Checkout.contactSection'
   | 'Checkout-country'
   | 'Checkout.country'
+  | 'Checkout-deliveryCountryApply'
+  | 'Checkout.deliveryCountryApply'
+  | 'Checkout-deliveryCountryApplyHint'
+  | 'Checkout.deliveryCountryApplyHint'
+  | 'Checkout-deliveryCountryCode'
+  | 'Checkout.deliveryCountryCode'
+  | 'Checkout-deliveryCountryUnconfirmed'
+  | 'Checkout.deliveryCountryUnconfirmed'
+  | 'Checkout-deliveryGroupsUnavailable'
+  | 'Checkout.deliveryGroupsUnavailable'
+  | 'Checkout-deliveryNoOptions'
+  | 'Checkout.deliveryNoOptions'
+  | 'Checkout-deliverySelectionExpired'
+  | 'Checkout.deliverySelectionExpired'
   | 'Checkout-discount'
   | 'Checkout.discount'
   | 'Checkout-email'
@@ -322,20 +336,10 @@ export type AppMessageKey =
   | 'Checkout.orderSummary'
   | 'Checkout-orderTotal'
   | 'Checkout.orderTotal'
-  | 'Checkout-paymentCard'
-  | 'Checkout.paymentCard'
-  | 'Checkout-paymentCardDesc'
-  | 'Checkout.paymentCardDesc'
-  | 'Checkout-paymentCod'
-  | 'Checkout.paymentCod'
-  | 'Checkout-paymentCodDesc'
-  | 'Checkout.paymentCodDesc'
   | 'Checkout-paymentSection'
   | 'Checkout.paymentSection'
-  | 'Checkout-paymentTransfer'
-  | 'Checkout.paymentTransfer'
-  | 'Checkout-paymentTransferDesc'
-  | 'Checkout.paymentTransferDesc'
+  | 'Checkout-paymentStatusNote'
+  | 'Checkout.paymentStatusNote'
   | 'Checkout-phone'
   | 'Checkout.phone'
   | 'Checkout-placeOrder'
@@ -754,6 +758,8 @@ export type AppMessageKey =
   | 'PageBuilder.cartUnavailable'
   | 'PageBuilder-catalogHandoffError'
   | 'PageBuilder.catalogHandoffError'
+  | 'PageBuilder-productHandoffError'
+  | 'PageBuilder.productHandoffError'
   | 'Pricing-badge'
   | 'Pricing.badge'
   | 'Pricing-clearSelection'
@@ -782,8 +788,22 @@ export type AppMessageKey =
   | 'Product.addedToCart'
   | 'Product-addToCart'
   | 'Product.addToCart'
+  | 'Product-availabilityInStock'
+  | 'Product.availabilityInStock'
+  | 'Product-availabilityOutOfStock'
+  | 'Product.availabilityOutOfStock'
+  | 'Product-availabilityQuantityUnavailable'
+  | 'Product.availabilityQuantityUnavailable'
+  | 'Product-availabilityToOrder'
+  | 'Product.availabilityToOrder'
   | 'Product-backToCatalog'
   | 'Product.backToCatalog'
+  | 'Product-breadcrumbCatalog'
+  | 'Product.breadcrumbCatalog'
+  | 'Product-breadcrumbHome'
+  | 'Product.breadcrumbHome'
+  | 'Product-breadcrumbLabel'
+  | 'Product.breadcrumbLabel'
   | 'Product-bundleBadge'
   | 'Product.bundleBadge'
   | 'Product-bundleIncludes'
@@ -846,22 +866,56 @@ export type AppMessageKey =
   | 'Product.description'
   | 'Product-details'
   | 'Product.details'
+  | 'Product-galleryClose'
+  | 'Product.galleryClose'
   | 'Product-galleryEmpty'
   | 'Product.galleryEmpty'
+  | 'Product-galleryEnlarge'
+  | 'Product.galleryEnlarge'
   | 'Product-galleryImage'
   | 'Product.galleryImage'
+  | 'Product-galleryNext'
+  | 'Product.galleryNext'
+  | 'Product-galleryOpenImage'
+  | 'Product.galleryOpenImage'
+  | 'Product-galleryPosition'
+  | 'Product.galleryPosition'
+  | 'Product-galleryPrevious'
+  | 'Product.galleryPrevious'
   | 'Product-galleryTitle'
   | 'Product.galleryTitle'
+  | 'Product-pageSections'
+  | 'Product.pageSections'
   | 'Product-pricingUnavailable'
   | 'Product.pricingUnavailable'
   | 'Product-pricingUnpriced'
   | 'Product.pricingUnpriced'
+  | 'Product-productAccessories'
+  | 'Product.productAccessories'
   | 'Product-purchaseTitle'
   | 'Product.purchaseTitle'
   | 'Product-quantity'
   | 'Product.quantity'
+  | 'Product-quantityDecrease'
+  | 'Product.quantityDecrease'
+  | 'Product-quantityIncrease'
+  | 'Product.quantityIncrease'
+  | 'Product-relatedProducts'
+  | 'Product.relatedProducts'
+  | 'Product-sameBrandProducts'
+  | 'Product.sameBrandProducts'
   | 'Product-selectVariant'
   | 'Product.selectVariant'
+  | 'Product-shareCopied'
+  | 'Product.shareCopied'
+  | 'Product-shareCopy'
+  | 'Product.shareCopy'
+  | 'Product-shareLabel'
+  | 'Product.shareLabel'
+  | 'Product-shareManual'
+  | 'Product.shareManual'
+  | 'Product-shareUnavailable'
+  | 'Product.shareUnavailable'
   | 'Product-shipping'
   | 'Product.shipping'
   | 'Product-sku'
@@ -1282,6 +1336,20 @@ export interface AppMessageArgs {
   'Checkout.contactSection'?: Record<string, never>;
   'Checkout-country'?: Record<string, never>;
   'Checkout.country'?: Record<string, never>;
+  'Checkout-deliveryCountryApply'?: Record<string, never>;
+  'Checkout.deliveryCountryApply'?: Record<string, never>;
+  'Checkout-deliveryCountryApplyHint'?: Record<string, never>;
+  'Checkout.deliveryCountryApplyHint'?: Record<string, never>;
+  'Checkout-deliveryCountryCode'?: Record<string, never>;
+  'Checkout.deliveryCountryCode'?: Record<string, never>;
+  'Checkout-deliveryCountryUnconfirmed'?: Record<string, never>;
+  'Checkout.deliveryCountryUnconfirmed'?: Record<string, never>;
+  'Checkout-deliveryGroupsUnavailable'?: Record<string, never>;
+  'Checkout.deliveryGroupsUnavailable'?: Record<string, never>;
+  'Checkout-deliveryNoOptions'?: Record<string, never>;
+  'Checkout.deliveryNoOptions'?: Record<string, never>;
+  'Checkout-deliverySelectionExpired'?: Record<string, never>;
+  'Checkout.deliverySelectionExpired'?: Record<string, never>;
   'Checkout-discount'?: Record<string, never>;
   'Checkout.discount'?: Record<string, never>;
   'Checkout-email'?: Record<string, never>;
@@ -1310,20 +1378,10 @@ export interface AppMessageArgs {
   'Checkout.orderSummary'?: Record<string, never>;
   'Checkout-orderTotal'?: Record<string, never>;
   'Checkout.orderTotal'?: Record<string, never>;
-  'Checkout-paymentCard'?: Record<string, never>;
-  'Checkout.paymentCard'?: Record<string, never>;
-  'Checkout-paymentCardDesc'?: Record<string, never>;
-  'Checkout.paymentCardDesc'?: Record<string, never>;
-  'Checkout-paymentCod'?: Record<string, never>;
-  'Checkout.paymentCod'?: Record<string, never>;
-  'Checkout-paymentCodDesc'?: Record<string, never>;
-  'Checkout.paymentCodDesc'?: Record<string, never>;
   'Checkout-paymentSection'?: Record<string, never>;
   'Checkout.paymentSection'?: Record<string, never>;
-  'Checkout-paymentTransfer'?: Record<string, never>;
-  'Checkout.paymentTransfer'?: Record<string, never>;
-  'Checkout-paymentTransferDesc'?: Record<string, never>;
-  'Checkout.paymentTransferDesc'?: Record<string, never>;
+  'Checkout-paymentStatusNote'?: Record<string, never>;
+  'Checkout.paymentStatusNote'?: Record<string, never>;
   'Checkout-phone'?: Record<string, never>;
   'Checkout.phone'?: Record<string, never>;
   'Checkout-placeOrder'?: Record<string, never>;
@@ -1742,6 +1800,8 @@ export interface AppMessageArgs {
   'PageBuilder.cartUnavailable'?: Record<string, never>;
   'PageBuilder-catalogHandoffError'?: Record<string, never>;
   'PageBuilder.catalogHandoffError'?: Record<string, never>;
+  'PageBuilder-productHandoffError'?: Record<string, never>;
+  'PageBuilder.productHandoffError'?: Record<string, never>;
   'Pricing-badge'?: Record<string, never>;
   'Pricing.badge'?: Record<string, never>;
   'Pricing-clearSelection'?: Record<string, never>;
@@ -1770,8 +1830,22 @@ export interface AppMessageArgs {
   'Product.addedToCart'?: Record<string, never>;
   'Product-addToCart'?: Record<string, never>;
   'Product.addToCart'?: Record<string, never>;
+  'Product-availabilityInStock'?: Record<string, never>;
+  'Product.availabilityInStock'?: Record<string, never>;
+  'Product-availabilityOutOfStock'?: Record<string, never>;
+  'Product.availabilityOutOfStock'?: Record<string, never>;
+  'Product-availabilityQuantityUnavailable'?: Record<string, never>;
+  'Product.availabilityQuantityUnavailable'?: Record<string, never>;
+  'Product-availabilityToOrder'?: Record<string, never>;
+  'Product.availabilityToOrder'?: Record<string, never>;
   'Product-backToCatalog'?: Record<string, never>;
   'Product.backToCatalog'?: Record<string, never>;
+  'Product-breadcrumbCatalog'?: Record<string, never>;
+  'Product.breadcrumbCatalog'?: Record<string, never>;
+  'Product-breadcrumbHome'?: Record<string, never>;
+  'Product.breadcrumbHome'?: Record<string, never>;
+  'Product-breadcrumbLabel'?: Record<string, never>;
+  'Product.breadcrumbLabel'?: Record<string, never>;
   'Product-bundleBadge'?: Record<string, never>;
   'Product.bundleBadge'?: Record<string, never>;
   'Product-bundleIncludes'?: Record<string, never>;
@@ -1834,22 +1908,56 @@ export interface AppMessageArgs {
   'Product.description'?: Record<string, never>;
   'Product-details'?: Record<string, never>;
   'Product.details'?: Record<string, never>;
+  'Product-galleryClose'?: Record<string, never>;
+  'Product.galleryClose'?: Record<string, never>;
   'Product-galleryEmpty'?: Record<string, never>;
   'Product.galleryEmpty'?: Record<string, never>;
+  'Product-galleryEnlarge'?: Record<string, never>;
+  'Product.galleryEnlarge'?: Record<string, never>;
   'Product-galleryImage': { 'number': string | number | Date };
   'Product.galleryImage': { 'number': string | number | Date };
+  'Product-galleryNext'?: Record<string, never>;
+  'Product.galleryNext'?: Record<string, never>;
+  'Product-galleryOpenImage'?: Record<string, never>;
+  'Product.galleryOpenImage'?: Record<string, never>;
+  'Product-galleryPosition': { 'number': string | number | Date; 'total': string | number | Date };
+  'Product.galleryPosition': { 'number': string | number | Date; 'total': string | number | Date };
+  'Product-galleryPrevious'?: Record<string, never>;
+  'Product.galleryPrevious'?: Record<string, never>;
   'Product-galleryTitle'?: Record<string, never>;
   'Product.galleryTitle'?: Record<string, never>;
+  'Product-pageSections'?: Record<string, never>;
+  'Product.pageSections'?: Record<string, never>;
   'Product-pricingUnavailable'?: Record<string, never>;
   'Product.pricingUnavailable'?: Record<string, never>;
   'Product-pricingUnpriced'?: Record<string, never>;
   'Product.pricingUnpriced'?: Record<string, never>;
+  'Product-productAccessories'?: Record<string, never>;
+  'Product.productAccessories'?: Record<string, never>;
   'Product-purchaseTitle'?: Record<string, never>;
   'Product.purchaseTitle'?: Record<string, never>;
   'Product-quantity'?: Record<string, never>;
   'Product.quantity'?: Record<string, never>;
+  'Product-quantityDecrease'?: Record<string, never>;
+  'Product.quantityDecrease'?: Record<string, never>;
+  'Product-quantityIncrease'?: Record<string, never>;
+  'Product.quantityIncrease'?: Record<string, never>;
+  'Product-relatedProducts'?: Record<string, never>;
+  'Product.relatedProducts'?: Record<string, never>;
+  'Product-sameBrandProducts'?: Record<string, never>;
+  'Product.sameBrandProducts'?: Record<string, never>;
   'Product-selectVariant'?: Record<string, never>;
   'Product.selectVariant'?: Record<string, never>;
+  'Product-shareCopied'?: Record<string, never>;
+  'Product.shareCopied'?: Record<string, never>;
+  'Product-shareCopy'?: Record<string, never>;
+  'Product.shareCopy'?: Record<string, never>;
+  'Product-shareLabel'?: Record<string, never>;
+  'Product.shareLabel'?: Record<string, never>;
+  'Product-shareManual'?: Record<string, never>;
+  'Product.shareManual'?: Record<string, never>;
+  'Product-shareUnavailable'?: Record<string, never>;
+  'Product.shareUnavailable'?: Record<string, never>;
   'Product-shipping'?: Record<string, never>;
   'Product.shipping'?: Record<string, never>;
   'Product-sku'?: Record<string, never>;
@@ -2271,6 +2379,20 @@ export interface AppMessages {
   'Checkout.contactSection': Record<string, never>;
   'Checkout-country': Record<string, never>;
   'Checkout.country': Record<string, never>;
+  'Checkout-deliveryCountryApply': Record<string, never>;
+  'Checkout.deliveryCountryApply': Record<string, never>;
+  'Checkout-deliveryCountryApplyHint': Record<string, never>;
+  'Checkout.deliveryCountryApplyHint': Record<string, never>;
+  'Checkout-deliveryCountryCode': Record<string, never>;
+  'Checkout.deliveryCountryCode': Record<string, never>;
+  'Checkout-deliveryCountryUnconfirmed': Record<string, never>;
+  'Checkout.deliveryCountryUnconfirmed': Record<string, never>;
+  'Checkout-deliveryGroupsUnavailable': Record<string, never>;
+  'Checkout.deliveryGroupsUnavailable': Record<string, never>;
+  'Checkout-deliveryNoOptions': Record<string, never>;
+  'Checkout.deliveryNoOptions': Record<string, never>;
+  'Checkout-deliverySelectionExpired': Record<string, never>;
+  'Checkout.deliverySelectionExpired': Record<string, never>;
   'Checkout-discount': Record<string, never>;
   'Checkout.discount': Record<string, never>;
   'Checkout-email': Record<string, never>;
@@ -2299,20 +2421,10 @@ export interface AppMessages {
   'Checkout.orderSummary': Record<string, never>;
   'Checkout-orderTotal': Record<string, never>;
   'Checkout.orderTotal': Record<string, never>;
-  'Checkout-paymentCard': Record<string, never>;
-  'Checkout.paymentCard': Record<string, never>;
-  'Checkout-paymentCardDesc': Record<string, never>;
-  'Checkout.paymentCardDesc': Record<string, never>;
-  'Checkout-paymentCod': Record<string, never>;
-  'Checkout.paymentCod': Record<string, never>;
-  'Checkout-paymentCodDesc': Record<string, never>;
-  'Checkout.paymentCodDesc': Record<string, never>;
   'Checkout-paymentSection': Record<string, never>;
   'Checkout.paymentSection': Record<string, never>;
-  'Checkout-paymentTransfer': Record<string, never>;
-  'Checkout.paymentTransfer': Record<string, never>;
-  'Checkout-paymentTransferDesc': Record<string, never>;
-  'Checkout.paymentTransferDesc': Record<string, never>;
+  'Checkout-paymentStatusNote': Record<string, never>;
+  'Checkout.paymentStatusNote': Record<string, never>;
   'Checkout-phone': Record<string, never>;
   'Checkout.phone': Record<string, never>;
   'Checkout-placeOrder': Record<string, never>;
@@ -2731,6 +2843,8 @@ export interface AppMessages {
   'PageBuilder.cartUnavailable': Record<string, never>;
   'PageBuilder-catalogHandoffError': Record<string, never>;
   'PageBuilder.catalogHandoffError': Record<string, never>;
+  'PageBuilder-productHandoffError': Record<string, never>;
+  'PageBuilder.productHandoffError': Record<string, never>;
   'Pricing-badge': Record<string, never>;
   'Pricing.badge': Record<string, never>;
   'Pricing-clearSelection': Record<string, never>;
@@ -2759,8 +2873,22 @@ export interface AppMessages {
   'Product.addedToCart': Record<string, never>;
   'Product-addToCart': Record<string, never>;
   'Product.addToCart': Record<string, never>;
+  'Product-availabilityInStock': Record<string, never>;
+  'Product.availabilityInStock': Record<string, never>;
+  'Product-availabilityOutOfStock': Record<string, never>;
+  'Product.availabilityOutOfStock': Record<string, never>;
+  'Product-availabilityQuantityUnavailable': Record<string, never>;
+  'Product.availabilityQuantityUnavailable': Record<string, never>;
+  'Product-availabilityToOrder': Record<string, never>;
+  'Product.availabilityToOrder': Record<string, never>;
   'Product-backToCatalog': Record<string, never>;
   'Product.backToCatalog': Record<string, never>;
+  'Product-breadcrumbCatalog': Record<string, never>;
+  'Product.breadcrumbCatalog': Record<string, never>;
+  'Product-breadcrumbHome': Record<string, never>;
+  'Product.breadcrumbHome': Record<string, never>;
+  'Product-breadcrumbLabel': Record<string, never>;
+  'Product.breadcrumbLabel': Record<string, never>;
   'Product-bundleBadge': Record<string, never>;
   'Product.bundleBadge': Record<string, never>;
   'Product-bundleIncludes': Record<string, never>;
@@ -2823,22 +2951,56 @@ export interface AppMessages {
   'Product.description': Record<string, never>;
   'Product-details': Record<string, never>;
   'Product.details': Record<string, never>;
+  'Product-galleryClose': Record<string, never>;
+  'Product.galleryClose': Record<string, never>;
   'Product-galleryEmpty': Record<string, never>;
   'Product.galleryEmpty': Record<string, never>;
+  'Product-galleryEnlarge': Record<string, never>;
+  'Product.galleryEnlarge': Record<string, never>;
   'Product-galleryImage': { 'number': string | number | Date };
   'Product.galleryImage': { 'number': string | number | Date };
+  'Product-galleryNext': Record<string, never>;
+  'Product.galleryNext': Record<string, never>;
+  'Product-galleryOpenImage': Record<string, never>;
+  'Product.galleryOpenImage': Record<string, never>;
+  'Product-galleryPosition': { 'number': string | number | Date; 'total': string | number | Date };
+  'Product.galleryPosition': { 'number': string | number | Date; 'total': string | number | Date };
+  'Product-galleryPrevious': Record<string, never>;
+  'Product.galleryPrevious': Record<string, never>;
   'Product-galleryTitle': Record<string, never>;
   'Product.galleryTitle': Record<string, never>;
+  'Product-pageSections': Record<string, never>;
+  'Product.pageSections': Record<string, never>;
   'Product-pricingUnavailable': Record<string, never>;
   'Product.pricingUnavailable': Record<string, never>;
   'Product-pricingUnpriced': Record<string, never>;
   'Product.pricingUnpriced': Record<string, never>;
+  'Product-productAccessories': Record<string, never>;
+  'Product.productAccessories': Record<string, never>;
   'Product-purchaseTitle': Record<string, never>;
   'Product.purchaseTitle': Record<string, never>;
   'Product-quantity': Record<string, never>;
   'Product.quantity': Record<string, never>;
+  'Product-quantityDecrease': Record<string, never>;
+  'Product.quantityDecrease': Record<string, never>;
+  'Product-quantityIncrease': Record<string, never>;
+  'Product.quantityIncrease': Record<string, never>;
+  'Product-relatedProducts': Record<string, never>;
+  'Product.relatedProducts': Record<string, never>;
+  'Product-sameBrandProducts': Record<string, never>;
+  'Product.sameBrandProducts': Record<string, never>;
   'Product-selectVariant': Record<string, never>;
   'Product.selectVariant': Record<string, never>;
+  'Product-shareCopied': Record<string, never>;
+  'Product.shareCopied': Record<string, never>;
+  'Product-shareCopy': Record<string, never>;
+  'Product.shareCopy': Record<string, never>;
+  'Product-shareLabel': Record<string, never>;
+  'Product.shareLabel': Record<string, never>;
+  'Product-shareManual': Record<string, never>;
+  'Product.shareManual': Record<string, never>;
+  'Product-shareUnavailable': Record<string, never>;
+  'Product.shareUnavailable': Record<string, never>;
   'Product-shipping': Record<string, never>;
   'Product.shipping': Record<string, never>;
   'Product-sku': Record<string, never>;

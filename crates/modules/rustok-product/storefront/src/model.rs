@@ -89,6 +89,8 @@ pub struct ProductListItem {
 /// Catalog-card media summary resolved by the Product owner.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ProductImage {
+    #[serde(default)]
+    pub id: Option<String>,
     #[serde(rename = "mediaId")]
     pub media_id: String,
     pub url: String,
@@ -110,8 +112,33 @@ pub struct ProductListPrice {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SameBrandImage {
+    pub media_id: uuid::Uuid,
+    pub url: String,
+    pub alt_text: Option<String>,
+}
+
+/// Public Product discovery card; this rail has no price or buyer state.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SameBrandCard {
+    pub id: uuid::Uuid,
+    pub title: String,
+    pub primary_image: Option<SameBrandImage>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ProductDetail {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub same_brand: Vec<SameBrandCard>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub related_products: Vec<rustok_product_relations_storefront::RelatedProduct>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accessories: Vec<rustok_product_relations_storefront::RelatedProduct>,
     pub id: String,
+    #[serde(rename = "primaryCategoryId", default, skip_serializing_if = "Option::is_none")]
+    pub primary_category_id: Option<uuid::Uuid>,
     pub status: String,
     #[serde(rename = "sellerId", default)]
     pub seller_id: Option<String>,
@@ -216,6 +243,8 @@ pub struct ProductTranslation {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ProductVariant {
     pub id: String,
+    #[serde(rename = "imageId", default)]
+    pub image_id: Option<String>,
     pub title: String,
     pub sku: Option<String>,
     #[serde(rename = "inventoryQuantity")]

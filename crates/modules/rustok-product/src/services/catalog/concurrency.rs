@@ -297,6 +297,7 @@ mod tests {
             id: uuid::Uuid::from_u128(1),
             tenant_id: uuid::Uuid::from_u128(2),
             product_id: uuid::Uuid::from_u128(3),
+            image_id: None,
             sku: Some("SKU-1".to_owned()),
             barcode: None,
             ean: None,

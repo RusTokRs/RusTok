@@ -12,7 +12,7 @@
     ", [data-fly-island='cart_count'], [data-fly-host-product-disabled], [data-fly-host-cart-disabled]";
 
   function requiresProduct(name) {
-    return name === "catalog:open" || purchaseActions.has(name);
+    return name === "catalog:open" || name === "product:open" || purchaseActions.has(name);
   }
 
   function requiresCart(name) {
@@ -67,7 +67,7 @@
       for (var k = 0; errors && k < errors.length; k++) {
         var code = errors[k].getAttribute("data-fly-bridge-error");
         if ((!cartEnabled && (code === "cart_unavailable" || code === "buyer_handoff_invalid")) ||
-            (!productEnabled && (code === "buyer_handoff_invalid" || code === "catalog_handoff_invalid"))) {
+            (!productEnabled && (code === "buyer_handoff_invalid" || code === "catalog_handoff_invalid" || code === "product_handoff_invalid"))) {
           errors[k].hidden = true;
         }
       }
@@ -179,6 +179,20 @@
       !/^0{8}(?:-0{4}){3}-0{12}$/.test(value);
   }
 
+  // Keep this payload in lockstep with the Next bridge. Neither author IDs nor
+  // other event keys can choose a route, submit a purchase or add pricing state.
+  function productActionQuery(payload) {
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+    if (!Object.hasOwn(payload, "productId") || !isNonNilUuid(payload.productId) ||
+        Object.keys(payload).some((key) => key !== "productId" && key !== "variantId")) return null;
+    var query = new URLSearchParams({ product_id: payload.productId.toLowerCase() });
+    if (Object.hasOwn(payload, "variantId")) {
+      if (!isNonNilUuid(payload.variantId)) return null;
+      query.set("variant_id", payload.variantId.toLowerCase());
+    }
+    return query;
+  }
+
   // Only the host may choose a route. Mirror the Next bridge's public filter allowlist.
   function catalogActionQuery(payload) {
     if (payload == null) return new URLSearchParams();
@@ -284,15 +298,16 @@
       }
       reportError(root, null);
       window.location.assign(buyerHref);
-    } else if (name === "catalog:open") {
+    } else if (name === "catalog:open" || name === "product:open") {
       // Only the host-rendered sibling may supply the route; never read an authored payload
       // or a matching marker within the landing's HTML.
       var marker = root.parentElement?.querySelector(":scope > [data-fly-host-catalog-href]");
       var catalogHref = marker?.getAttribute("data-fly-host-catalog-href");
       if (!catalogHref) return;
-      var query = catalogActionQuery(detail.payload);
+      var isProduct = name === "product:open";
+      var query = isProduct ? productActionQuery(detail.payload) : catalogActionQuery(detail.payload);
       if (!query) {
-        reportError(root, "catalog_handoff_invalid");
+        reportError(root, isProduct ? "product_handoff_invalid" : "catalog_handoff_invalid");
         return;
       }
       reportError(root, null);
