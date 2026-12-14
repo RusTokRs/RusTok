@@ -24,6 +24,6 @@ jobs:
         with:
           toolchain: "1.100.1"
       - name: Pricing error policy tests
-        run: cargo test --locked --config 'profile.dev.package."*".opt-level=0' -p rustok-pricing --lib error::tests
+        run: cargo test --locked --config 'profile.dev.package."*".opt-level=0' -p rustok-pricing --features rustok-api/server --lib error::tests
       - name: Pricing public owner port regressions
-        run: cargo test --locked --config 'profile.dev.package."*".opt-level=0' -p rustok-pricing --lib tests::ports::canonical_port
+        run: cargo test --locked --config 'profile.dev.package."*".opt-level=0' -p rustok-pricing --features rustok-api/server --lib tests::ports::canonical_port
