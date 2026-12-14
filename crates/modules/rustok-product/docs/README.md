@@ -23,6 +23,16 @@ Displaying a photo uses the existing Product-authorized Media delivery URL.
 The viewer does not require Cart, Pricing, SEO, or Page Builder to be enabled
 and does not create a separate image endpoint.
 
+## Selected SKU availability
+
+The storefront shows availability only for the exact selected SKU, using
+Product's current inventory projection and backorder policy independently of
+the price quote. The indicator distinguishes sufficient stock, a shortfall
+under a restrictive policy, no stock, and an item available to order beyond
+physical stock. It does not disclose inventory counts, reserve inventory, or
+promise a delivery date. Cart still revalidates the selected quantity when
+adding a line.
+
 ## Product detail sections
 
 When both the localized description and the public specifications exist,

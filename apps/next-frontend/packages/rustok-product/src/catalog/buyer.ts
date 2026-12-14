@@ -298,6 +298,20 @@ export function buyerHasStock(
   );
 }
 
+/** Product's early availability indication is independent of any Pricing or Cart observation. */
+export function buyerSkuAvailability(
+  variant: StorefrontProductVariant | null,
+  requestedQuantity: number | null,
+): "outOfStock" | "inStock" | "toOrder" | "quantityUnavailable" | null {
+  if (!variant) return null;
+  const inventory = variant.inventoryQuantity ?? 0;
+  if (!variant.inStock || (variant.inventoryPolicy !== "continue" && inventory <= 0)) {
+    return "outOfStock";
+  }
+  if ((requestedQuantity ?? 1) <= inventory) return "inStock";
+  return variant.inventoryPolicy === "continue" ? "toOrder" : "quantityUnavailable";
+}
+
 /** Complete UUID correlation makes an omitted/foreign SKU a refusal, not an unpriced result. */
 export function assertBuyerQuote(
   product: StorefrontProductDetail,

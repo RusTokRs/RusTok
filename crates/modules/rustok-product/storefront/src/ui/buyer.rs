@@ -2,8 +2,8 @@
 
 use crate::core::buyer::{self, BuyerInput, BuyerQuoteCycle, ProductBuyerSnapshot};
 use leptos::prelude::*;
-use rustok_ui::{ButtonVariant, SelectOption, Size};
-use rustok_ui_leptos::{Alert, Button, Input, Label, Select};
+use rustok_ui::{BadgeVariant, ButtonVariant, SelectOption, Size};
+use rustok_ui_leptos::{Alert, Badge, Button, Input, Label, Select};
 
 #[component]
 pub(super) fn ProductBuyerIsland(snapshot: ProductBuyerSnapshot) -> impl IntoView {
@@ -11,8 +11,14 @@ pub(super) fn ProductBuyerIsland(snapshot: ProductBuyerSnapshot) -> impl IntoVie
     let encoded = match buyer::encode_snapshot(&snapshot) {
         Ok(encoded) => encoded,
         Err(error) => {
-            return view! { <Alert>{buyer::error_message(error, locale.as_deref())}</Alert> }
-                .into_any();
+            let availability = buyer::build_input(&snapshot.product, &snapshot.route, &snapshot.input)
+                .ok()
+                .and_then(|input| buyer::selected_availability(&snapshot.product, &input));
+            let message = buyer::error_message(error, locale.as_deref());
+            return view! {
+                <ProductAvailability availability=Signal::derive(move || availability.clone()) locale />
+                <Alert>{message}</Alert>
+            }.into_any();
         }
     };
     let tenant_slug = snapshot.tenant_slug.clone();
@@ -49,6 +55,12 @@ pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl In
     let buyer_axes = Memo::new(move |_| {
         snapshot.with_value(|snapshot| buyer::axis_views(&snapshot.product, &selected_axes.get()))
     });
+    let availability = Memo::new(move |_| {
+        snapshot.with_value(|snapshot| {
+            input.with(|input| buyer::selected_availability(&snapshot.product, input))
+        })
+    });
+    let availability_locale = snapshot.with_value(|snapshot| snapshot.route.locale.clone());
     let buyer_section = NodeRef::<leptos::html::Section>::new();
     #[cfg(target_arch = "wasm32")]
     {
@@ -313,6 +325,7 @@ pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl In
         });
     };
     view! {
+        <ProductAvailability availability=availability locale=availability_locale />
         <section node_ref=buyer_section class="mt-6 space-y-4 border-t border-border pt-5" data-product-buyer="true" aria-busy=move || quote.get().is_none() || cart.busy.try_get().unwrap_or(true)>
             {move || (!interactive.get()).then(|| view! { <Alert>{labels.get_value().javascript}</Alert> })}
             <div class="space-y-3">
@@ -342,7 +355,6 @@ pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl In
                 {move || Suspend::new(async move {
                     quote.await;
                     view! { <div aria-live="polite" aria-atomic="true" class="space-y-2">
-                    {move || view_model.get().selected_sku.map(|sku| view! { <p class="text-sm">{labels.get_value().sku}": "<span class="font-mono">{sku}</span></p> })}
                     {move || view_model.get().price.map(|price| view! { <p class="text-2xl font-semibold">{price}</p> })}
                     <p id="product-buyer-status" class="text-sm text-muted-foreground">{move || view_model.get().status}</p>
                     {move || view_model.get().observed_at.map(|time| view! { <p class="text-xs text-muted-foreground">{labels.get_value().observation}" "<time datetime=time.clone()>{time.clone()}</time></p> })}
@@ -407,6 +419,36 @@ pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl In
             </div>
         </section>
     }.into_any()
+}
+
+#[component]
+pub(super) fn ProductAvailability(
+    #[prop(into)] availability: Signal<Option<buyer::SelectedAvailability>>,
+    locale: Option<String>,
+) -> impl IntoView {
+    let sku_label = buyer::labels(locale.as_deref()).sku;
+    view! {
+        <div role="status" aria-atomic="true">
+            {move || availability.get().map(|selection| {
+                let variant = match selection.availability {
+                    buyer::Availability::InStock => BadgeVariant::Success,
+                    buyer::Availability::OutOfStock => BadgeVariant::Destructive,
+                    buyer::Availability::AvailableToOrder => BadgeVariant::Info,
+                    buyer::Availability::QuantityUnavailable => BadgeVariant::Warning,
+                };
+                let sku_label = sku_label.clone();
+                let label = selection.availability.label(locale.as_deref());
+                view! {
+                    <div class="flex flex-wrap items-center gap-2">
+                        {selection.sku.map(|sku| view! {
+                            <p class="text-sm">{sku_label}": "<span class="font-mono">{sku}</span></p>
+                        })}
+                        <Badge variant=variant size=Size::Sm>{label}</Badge>
+                    </div>
+                }
+            })}
+        </div>
+    }
 }
 
 #[component]

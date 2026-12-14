@@ -486,6 +486,8 @@ fn SelectedProductCard(product: Option<ProductDetail>, category: Option<UiBreadc
     let gallery_product_id = product.id.clone();
     let initial_input = crate::core::buyer::route_input(&route_context).ok()
         .and_then(|input| crate::core::buyer::build_input(&product, &route_context, &input).ok());
+    let initial_availability = initial_input.as_ref()
+        .and_then(|input| crate::core::buyer::selected_availability(&product, input));
     let initial_photo = initial_input.as_ref()
         .map(|input| crate::core::variant_gallery_index(
             &product, crate::core::buyer::selected_variant(&product, &input.values),
@@ -546,6 +548,10 @@ fn SelectedProductCard(product: Option<ProductDetail>, category: Option<UiBreadc
                             let labels = crate::core::buyer::labels(loc);
                             let href = crate::core::buyer::reset_href(&route_context);
                             view! {
+                                <super::buyer::ProductAvailability
+                                    availability=Signal::derive(move || initial_availability.clone())
+                                    locale=locale.clone()
+                                />
                                 <rustok_ui_leptos::Alert>{msg}</rustok_ui_leptos::Alert>
                                 <a class="text-sm underline" href=href>{labels.reset}</a>
                             }.into_any()

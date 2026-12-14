@@ -80,7 +80,6 @@ pub struct BuyerAxisView {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BuyerView {
     pub currencies: Vec<String>,
-    pub selected_sku: Option<String>,
     pub price: Option<String>,
     pub observed_at: Option<String>,
     pub status: String,
@@ -493,6 +492,62 @@ pub fn observe_quote(
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Availability {
+    InStock,
+    OutOfStock,
+    AvailableToOrder,
+    QuantityUnavailable,
+}
+
+impl Availability {
+    pub(crate) fn label(self, locale: Option<&str>) -> String {
+        let (key, fallback) = match self {
+            Self::InStock => ("product.buyer.availabilityInStock", "In stock"),
+            Self::OutOfStock => ("product.buyer.availabilityOutOfStock", "Out of stock"),
+            Self::AvailableToOrder => ("product.buyer.availabilityToOrder", "Available to order"),
+            Self::QuantityUnavailable => (
+                "product.buyer.availabilityQuantityUnavailable",
+                "Requested quantity unavailable",
+            ),
+        };
+        t(locale, key, fallback)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SelectedAvailability {
+    pub sku: Option<String>,
+    pub availability: Availability,
+}
+
+/// A display-only snapshot, independent of Pricing and the Cart purchase gate.
+pub(crate) fn selected_availability(
+    product: &ProductDetail,
+    input: &BuyerInput,
+) -> Option<SelectedAvailability> {
+    let variant = selected_variant(product, &input.values)?;
+    let quantity = parse_pricing_route_quantity(Some(&input.quantity_text))
+        .ok()
+        .flatten()
+        .unwrap_or(1);
+    let physical_stock = variant.inventory_quantity;
+    let may_backorder = variant.inventory_policy == "continue";
+    let availability = if !variant.in_stock || (!may_backorder && physical_stock <= 0) {
+        Availability::OutOfStock
+    } else if quantity <= physical_stock {
+        Availability::InStock
+    } else if may_backorder {
+        Availability::AvailableToOrder
+    } else {
+        Availability::QuantityUnavailable
+    };
+    Some(SelectedAvailability {
+        sku: variant.sku.clone(),
+        availability,
+    })
+}
+
 pub fn build_view(
     product: &ProductDetail,
     input: &BuyerInput,
@@ -561,7 +616,6 @@ pub fn build_view(
     }
     BuyerView {
         currencies,
-        selected_sku: variant.and_then(|variant| variant.sku.clone()),
         price: price.map(|price| {
             super::format_product_price(
                 locale,
@@ -1001,7 +1055,44 @@ mod tests {
     }
 
     #[test]
-    fn buyer_view_never_exposes_variant_id_as_a_missing_sku() {
+    fn availability_uses_exact_selection_and_quantity_without_a_quote() {
+        let mut product = product();
+        let route = UiRouteContext {
+            query: BTreeMap::from([("variant_id".into(), id(3))]),
+            ..Default::default()
+        };
+        let mut input = build_input(&product, &route, &route_input(&route).unwrap()).unwrap();
+        assert!(input.request.currency_code.is_none());
+        let availability = |product: &ProductDetail, input: &BuyerInput| {
+            selected_availability(product, input).map(|view| view.availability)
+        };
+
+        input.quantity_text = "4".into();
+        assert_eq!(availability(&product, &input), Some(Availability::InStock));
+        input.quantity_text = "5".into();
+        assert_eq!(availability(&product, &input), Some(Availability::QuantityUnavailable));
+
+        product.variants[0].inventory_policy = "continue".into();
+        assert_eq!(availability(&product, &input), Some(Availability::AvailableToOrder));
+        product.variants[0].inventory_quantity = 0;
+        assert_eq!(availability(&product, &input), Some(Availability::AvailableToOrder));
+        product.variants[0].in_stock = false;
+        assert_eq!(availability(&product, &input), Some(Availability::OutOfStock));
+
+        product.variants[0].in_stock = true;
+        product.variants[0].inventory_policy = "deny".into();
+        assert_eq!(availability(&product, &input), Some(Availability::OutOfStock));
+        product.variants[0].inventory_quantity = 1;
+        input.quantity_text = "invalid".into();
+        assert_eq!(availability(&product, &input), Some(Availability::InStock));
+        assert!(quote_request(&product, &input).is_err());
+
+        input.values.remove(&id(20));
+        assert_eq!(availability(&product, &input), None);
+    }
+
+    #[test]
+    fn availability_never_exposes_variant_id_as_a_missing_sku() {
         let mut product = product();
         let input = BuyerInput {
             values: BTreeMap::from([(id(10), id(11)), (id(20), id(21))]),
@@ -1019,23 +1110,12 @@ mod tests {
             },
         };
 
-        let view = build_view(
-            &product,
-            &input,
-            BuyerQuoteCycle::default(),
-            None,
-            Some("en"),
-        );
-        assert_eq!(view.selected_sku, None);
+        assert_eq!(selected_availability(&product, &input).unwrap().sku, None);
 
         product.variants[0].sku = Some("SKU-003".into());
-        let view = build_view(
-            &product,
-            &input,
-            BuyerQuoteCycle::default(),
-            None,
-            Some("en"),
+        assert_eq!(
+            selected_availability(&product, &input).unwrap().sku.as_deref(),
+            Some("SKU-003"),
         );
-        assert_eq!(view.selected_sku.as_deref(), Some("SKU-003"));
     }
 }

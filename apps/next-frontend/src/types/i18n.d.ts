@@ -788,6 +788,14 @@ export type AppMessageKey =
   | 'Product.addedToCart'
   | 'Product-addToCart'
   | 'Product.addToCart'
+  | 'Product-availabilityInStock'
+  | 'Product.availabilityInStock'
+  | 'Product-availabilityOutOfStock'
+  | 'Product.availabilityOutOfStock'
+  | 'Product-availabilityQuantityUnavailable'
+  | 'Product.availabilityQuantityUnavailable'
+  | 'Product-availabilityToOrder'
+  | 'Product.availabilityToOrder'
   | 'Product-backToCatalog'
   | 'Product.backToCatalog'
   | 'Product-breadcrumbCatalog'
@@ -1818,6 +1826,14 @@ export interface AppMessageArgs {
   'Product.addedToCart'?: Record<string, never>;
   'Product-addToCart'?: Record<string, never>;
   'Product.addToCart'?: Record<string, never>;
+  'Product-availabilityInStock'?: Record<string, never>;
+  'Product.availabilityInStock'?: Record<string, never>;
+  'Product-availabilityOutOfStock'?: Record<string, never>;
+  'Product.availabilityOutOfStock'?: Record<string, never>;
+  'Product-availabilityQuantityUnavailable'?: Record<string, never>;
+  'Product.availabilityQuantityUnavailable'?: Record<string, never>;
+  'Product-availabilityToOrder'?: Record<string, never>;
+  'Product.availabilityToOrder'?: Record<string, never>;
   'Product-backToCatalog'?: Record<string, never>;
   'Product.backToCatalog'?: Record<string, never>;
   'Product-breadcrumbCatalog'?: Record<string, never>;
@@ -2849,6 +2865,14 @@ export interface AppMessages {
   'Product.addedToCart': Record<string, never>;
   'Product-addToCart': Record<string, never>;
   'Product.addToCart': Record<string, never>;
+  'Product-availabilityInStock': Record<string, never>;
+  'Product.availabilityInStock': Record<string, never>;
+  'Product-availabilityOutOfStock': Record<string, never>;
+  'Product.availabilityOutOfStock': Record<string, never>;
+  'Product-availabilityQuantityUnavailable': Record<string, never>;
+  'Product.availabilityQuantityUnavailable': Record<string, never>;
+  'Product-availabilityToOrder': Record<string, never>;
+  'Product.availabilityToOrder': Record<string, never>;
   'Product-backToCatalog': Record<string, never>;
   'Product.backToCatalog': Record<string, never>;
   'Product-breadcrumbCatalog': Record<string, never>;

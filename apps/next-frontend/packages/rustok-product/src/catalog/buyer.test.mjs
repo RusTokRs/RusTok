@@ -31,6 +31,7 @@ const buyer = loadTypeScriptCore(
     "parseBuyerRoute",
     "buyerAxisViews",
     "buyerQuantity",
+    "buyerSkuAvailability",
     "buyerHref",
     "buyerHistoryTarget",
     "buyerLiveSearch",
@@ -165,6 +166,19 @@ test("variant swatches use one exact deliverable attachment shared by all compat
     assert.equal(choice(11).disabled, false);
     assert.equal(choice(11, { [id(20)]: id(21) }).thumbnailUrl, "/media/blue.jpg");
   }
+});
+
+test("early availability uses only the selected SKU and the positive requested quantity", () => {
+  const availability = buyer.buyerSkuAvailability;
+  const sku = variant(3, 11, 21);
+  assert.equal(availability(null, 1), null);
+  assert.equal(availability({ ...sku, inStock: false, inventoryPolicy: "continue" }, 1), "outOfStock");
+  assert.equal(availability({ ...sku, inventoryQuantity: 0 }, 1), "outOfStock");
+  assert.equal(availability(sku, buyer.buyerQuantity("invalid")), "inStock");
+  assert.equal(availability(sku, 8), "inStock");
+  assert.equal(availability(sku, 9), "quantityUnavailable");
+  assert.equal(availability({ ...sku, inventoryPolicy: "continue" }, 9), "toOrder");
+  assert.equal(availability({ ...sku, inventoryPolicy: "continue", inventoryQuantity: 0 }, 1), "toOrder");
 });
 
 test("projection refuses malformed tuples, duplicate UUIDs, unknown policies and oversized catalogs", () => {

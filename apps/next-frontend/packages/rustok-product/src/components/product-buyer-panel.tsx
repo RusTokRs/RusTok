@@ -40,6 +40,7 @@ import {
   buyerHistoryTarget,
   buyerLiveSearch,
   buyerQuoteKey,
+  buyerSkuAvailability,
   buyerInputInScope,
   createBuyerInput,
   updateBuyerInput,
@@ -148,6 +149,7 @@ function ProductBuyerInteraction({
         .quantity,
     [product, selection, quantityText, request],
   );
+  const availability = buyerSkuAvailability(selectedVariant, quantity);
   const query = useMemo<StorefrontPricingQuery>(
     () => ({ ...request, quantity: quantity ?? undefined }),
     [request, quantity],
@@ -445,6 +447,12 @@ function ProductBuyerInteraction({
     }
   }
 
+  const availabilityMessages = {
+    inStock: "availabilityInStock",
+    toOrder: "availabilityToOrder",
+    outOfStock: "availabilityOutOfStock",
+    quantityUnavailable: "availabilityQuantityUnavailable",
+  } as const;
   const statuses = {
     invalidQuantity: "buyerInvalidQuantity",
     chooseAxes: "buyerChooseAxes",
@@ -466,10 +474,7 @@ function ProductBuyerInteraction({
   } as const;
 
   return (
-    <section
-      className="space-y-5 border-t border-border pt-5"
-      aria-busy={status === "pending"}
-    >
+    <section className="space-y-5 border-t border-border pt-5">
       {axes.map((axis) => {
         const chooseAxisValue = (value: string) =>
           setInput(
@@ -562,14 +567,26 @@ function ProductBuyerInteraction({
           </fieldset>
         );
       })}
-      {selection.variant && (
-        <p className="text-sm">
-          {messages("sku")}:{" "}
-          <span className="font-mono">
-            {selection.variant.sku || selection.variant.id}
-          </span>
-        </p>
-      )}
+      <div className={availability ? "flex flex-wrap items-center gap-x-3 gap-y-2" : "sr-only"}>
+        {selectedVariant && (
+          <p className="text-sm">
+            {messages("sku")}:{" "}
+            <span className="font-mono">
+              {selectedVariant.sku || selectedVariant.id}
+            </span>
+          </p>
+        )}
+        <div role="status" aria-atomic="true">
+          {availability && (
+            <span className={"inline-flex max-w-full rounded-full px-2.5 py-1 text-xs font-medium " +
+              (availability === "inStock" ? "bg-primary/10 text-primary" :
+                availability === "toOrder" ? "bg-secondary text-secondary-foreground" :
+                  "bg-destructive/10 text-destructive")}>
+              {messages(availabilityMessages[availability])}
+            </span>
+          )}
+        </div>
+      </div>
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="space-y-2">
           <Label
@@ -633,7 +650,7 @@ function ProductBuyerInteraction({
           />
         </div>
       </div>
-      <div aria-live="polite" aria-atomic="true" className="space-y-2">
+      <div aria-live="polite" aria-atomic="true" aria-busy={status === "pending"} className="space-y-2">
         {view.price && (
           <div className="flex flex-wrap items-baseline gap-3">
             <p className="text-3xl font-bold">

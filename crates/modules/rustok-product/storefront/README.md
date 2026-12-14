@@ -58,7 +58,13 @@ wires Cart SSR and the optional buyer assets explicitly.
   options are labeled controls backed by the Product owner's existing axis and
   quote state. A swatch shows a thumbnail only when every SKU compatible with
   the other selected options uses the same available Product photo attachment.
-  Missing photos and ambiguous combinations keep the text-only label. A SKU can point to an attachment in that product’s gallery. The
+  Missing photos and ambiguous combinations keep the text-only label.
+  The exact SKU availability badge reads the Product inventory snapshot before
+  any quote or Cart action. It distinguishes in-stock demand, out of stock,
+  backorderable demand and unavailable quantities without showing stock counts
+  or promising delivery. Invalid quantity input is treated as one only for the
+  badge; Cart still rechecks stock and validates the requested quantity.
+  A SKU can point to an attachment in that product’s gallery. The
   initial SSR selection and later exact SKU changes select that photo (or the
   product cover when none is assigned); shoppers can then browse thumbnails
   independently. Page Builder purchase links continue to use the existing SKU

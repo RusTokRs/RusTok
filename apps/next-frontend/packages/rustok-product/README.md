@@ -37,6 +37,9 @@ Next.js storefront client package for the `rustok-product` module (`crates/modul
 - Product detail breadcrumbs use clean localized Home and Catalog routes, plus the Product
   owner's primary Category only when the live catalog options supply its exact label. Missing
   taxonomy leaves the basic trail intact; the separate catalog return keeps discovery filters.
+- Exact selected SKUs show a quantity-aware availability badge directly from Product, before
+  Pricing or Cart resolves. The badge gives no stock counts or delivery promises and does not
+  replace the buyer's separate purchase checks.
 - SEO-ready metadata and a responsive media gallery. Featured Product media starts selected;
   equal positions retain the owner's attachment order. Thumbnail radios and previous/next
   controls navigate the same gallery. A shared button opens a native, viewport-sized modal with independent image navigation, Escape dismissal, and an original-resolution link. The same original link remains the fallback when a modal cannot open.
