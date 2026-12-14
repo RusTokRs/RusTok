@@ -125,6 +125,7 @@ pub(super) fn map_product_detail(value: rustok_product::dto::ProductResponse) ->
     let attributes = map_product_attributes(value.storefront_attributes);
     ProductDetail {
         same_brand: Vec::new(),
+        primary_category_id: value.primary_category_id,
         related_products: Vec::new(),
         accessories: Vec::new(),
         id: value.id.to_string(),

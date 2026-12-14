@@ -23,6 +23,16 @@ Displaying a photo uses the existing Product-authorized Media delivery URL.
 The viewer does not require Cart, Pricing, SEO, or Page Builder to be enabled
 and does not create a separate image endpoint.
 
+## Product detail breadcrumbs
+
+The Product storefront renders a locale-aware trail from Home and Catalog to
+the current item. The optional category link uses the Product's exact primary
+category only when its ID resolves to a public Catalog filter option. The
+owner-provided label stays one link, even if it already describes a category
+path. No category links are inferred from the referrer or from the buyer's
+filters. Breadcrumb destinations do not carry buyer or checkout context; the
+separate back-to-catalog control still handles discovery state.
+
 ## Same Brand on product details
 
 The Product storefront may show up to eight other published catalog items

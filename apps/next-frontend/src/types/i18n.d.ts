@@ -790,6 +790,12 @@ export type AppMessageKey =
   | 'Product.addToCart'
   | 'Product-backToCatalog'
   | 'Product.backToCatalog'
+  | 'Product-breadcrumbCatalog'
+  | 'Product.breadcrumbCatalog'
+  | 'Product-breadcrumbHome'
+  | 'Product.breadcrumbHome'
+  | 'Product-breadcrumbLabel'
+  | 'Product.breadcrumbLabel'
   | 'Product-bundleBadge'
   | 'Product.bundleBadge'
   | 'Product-bundleIncludes'
@@ -1814,6 +1820,12 @@ export interface AppMessageArgs {
   'Product.addToCart'?: Record<string, never>;
   'Product-backToCatalog'?: Record<string, never>;
   'Product.backToCatalog'?: Record<string, never>;
+  'Product-breadcrumbCatalog'?: Record<string, never>;
+  'Product.breadcrumbCatalog'?: Record<string, never>;
+  'Product-breadcrumbHome'?: Record<string, never>;
+  'Product.breadcrumbHome'?: Record<string, never>;
+  'Product-breadcrumbLabel'?: Record<string, never>;
+  'Product.breadcrumbLabel'?: Record<string, never>;
   'Product-bundleBadge'?: Record<string, never>;
   'Product.bundleBadge'?: Record<string, never>;
   'Product-bundleIncludes'?: Record<string, never>;
@@ -2839,6 +2851,12 @@ export interface AppMessages {
   'Product.addToCart': Record<string, never>;
   'Product-backToCatalog': Record<string, never>;
   'Product.backToCatalog': Record<string, never>;
+  'Product-breadcrumbCatalog': Record<string, never>;
+  'Product.breadcrumbCatalog': Record<string, never>;
+  'Product-breadcrumbHome': Record<string, never>;
+  'Product.breadcrumbHome': Record<string, never>;
+  'Product-breadcrumbLabel': Record<string, never>;
+  'Product.breadcrumbLabel': Record<string, never>;
   'Product-bundleBadge': Record<string, never>;
   'Product.bundleBadge': Record<string, never>;
   'Product-bundleIncludes': Record<string, never>;

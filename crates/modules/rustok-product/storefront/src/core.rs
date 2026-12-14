@@ -6,7 +6,7 @@ use rustok_pricing_storefront::{
     parse_pricing_route_quantity, parse_resolution_quantity, pricing_context_matches_request,
 };
 use rustok_ui_core::normalize_ui_text;
-use rustok_ui_core::{UiRouteContext, apply_ui_query_pairs, encode_ui_query_pairs};
+use rustok_ui_core::{UiBreadcrumb, UiRouteContext, apply_ui_query_pairs, encode_ui_query_pairs};
 
 use rustok_grid::facet_panel::{FacetPanel, count_label as grid_count_label};
 use rustok_grid::{FacetDomain, FacetValue, GridFacet};
@@ -390,6 +390,63 @@ pub fn build_selected_product_empty_view_model(
             "Publish a product from the product admin package or open one with `?handle=`.",
         ),
     }
+}
+
+fn product_breadcrumb_route(route: &UiRouteContext) -> UiRouteContext {
+    UiRouteContext {
+        locale: route.locale.as_deref().and_then(rustok_ui_i18n::normalize_locale_tag),
+        route_segment: Some(resolve_route_segment(route.route_segment.as_deref())),
+        ..Default::default()
+    }
+}
+
+pub(super) fn product_category_breadcrumb(
+    route: &UiRouteContext,
+    primary_category_id: uuid::Uuid,
+    category_options: &[crate::model::ProductCatalogSearchOption],
+) -> Option<UiBreadcrumb> {
+    if primary_category_id.is_nil() {
+        return None;
+    }
+    let mut matches = category_options.iter().filter(|option| {
+        uuid::Uuid::parse_str(&option.value).ok() == Some(primary_category_id)
+    });
+    let category = matches.next()?;
+    let label = category.label.trim();
+    if matches.next().is_some() || label.is_empty() {
+        return None;
+    }
+    let route = product_breadcrumb_route(route);
+    let catalog = route.module_route_base(route.route_segment.as_deref().unwrap_or("products"));
+    Some(UiBreadcrumb {
+        label: label.to_owned(),
+        href: Some(apply_ui_query_pairs(&catalog, &[("category_id", Some(primary_category_id.to_string()))])),
+        is_current: false,
+    })
+}
+
+pub(super) fn build_product_breadcrumbs(
+    route: &UiRouteContext,
+    category: Option<UiBreadcrumb>,
+    title: String,
+) -> Vec<UiBreadcrumb> {
+    let route = product_breadcrumb_route(route);
+    let locale = route.locale.as_deref();
+    let mut crumbs = vec![
+        UiBreadcrumb {
+            label: t(locale, "product.selected.breadcrumbHome", "Home"),
+            href: Some(locale.map_or_else(|| "/".to_owned(), |locale| format!("/{locale}"))),
+            is_current: false,
+        },
+        UiBreadcrumb {
+            label: t(locale, "product.selected.breadcrumbCatalog", "Catalog"),
+            href: Some(route.module_route_base(route.route_segment.as_deref().unwrap_or("products"))),
+            is_current: false,
+        },
+    ];
+    crumbs.extend(category);
+    crumbs.push(UiBreadcrumb { label: title, href: None, is_current: true });
+    crumbs
 }
 
 pub fn build_selected_product_view_model(
@@ -1080,6 +1137,48 @@ mod tests {
     };
 
     #[test]
+    fn product_breadcrumbs_use_only_the_exact_admitted_primary_category() {
+        use crate::model::ProductCatalogSearchOption;
+
+        let primary = uuid::Uuid::from_u128(1);
+        let filtered = uuid::Uuid::from_u128(2);
+        let route = UiRouteContext {
+            locale: Some("ru".into()),
+            route_segment: Some("products".into()),
+            query: [
+                ("category_id".into(), filtered.to_string()),
+                ("currency".into(), "RUB".into()),
+                ("cart_id".into(), "legacy-session".into()),
+            ].into(),
+            ..Default::default()
+        };
+        let admitted = ProductCatalogSearchOption {
+            value: primary.to_string(),
+            label: "Одежда › Обувь".into(),
+        };
+        assert!(product_category_breadcrumb(&route, primary, &[]).is_none());
+        assert!(product_category_breadcrumb(&route, primary, &[admitted.clone(), admitted.clone()]).is_none());
+
+        let category = product_category_breadcrumb(
+            &route,
+            primary,
+            &[
+                ProductCatalogSearchOption { value: filtered.to_string(), label: "Текущий фильтр".into() },
+                admitted,
+            ],
+        );
+        let crumbs = build_product_breadcrumbs(&route, category, "Ботинки".into());
+        assert_eq!(crumbs.len(), 4);
+        assert_eq!(crumbs[0].href.as_deref(), Some("/ru"));
+        assert_eq!(crumbs[1].href.as_deref(), Some("/ru/modules/products"));
+        assert_eq!(crumbs[2].label, "Одежда › Обувь");
+        assert_eq!(crumbs[2].href, Some(format!("/ru/modules/products?category_id={primary}")));
+        assert_eq!(crumbs[3].label, "Ботинки");
+        assert_eq!(crumbs[3].href, None);
+        assert!(crumbs[3].is_current);
+    }
+
+    #[test]
     fn same_brand_requires_one_primary_and_an_independent_bounded_rail() {
         let id = uuid::Uuid::from_u128;
         assert_eq!(sole_primary_brand([(false, Some(id(9))), (true, Some(id(2)))]), Some(id(2)));
@@ -1609,6 +1708,7 @@ mod tests {
     #[test]
     fn selected_product_view_model_is_built_without_ui_runtime() {
         let mut product = ProductDetail {
+            primary_category_id: None,
             same_brand: Vec::new(),
             related_products: Vec::new(),
             accessories: Vec::new(),
@@ -1753,6 +1853,7 @@ mod tests {
     #[test]
     fn storefront_attributes_are_dropped_when_the_owner_sent_none() {
         let mut product = ProductDetail {
+            primary_category_id: None,
             same_brand: Vec::new(),
             related_products: Vec::new(),
             accessories: Vec::new(),

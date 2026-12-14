@@ -22,6 +22,7 @@ import { buildSeoMetadata } from "@/shared/seo/metadata";
 import { resolveSeoPageContextForRoute } from "@/shared/seo/runtime";
 import {
   SameBrandProductsSection,
+  ProductBreadcrumbs,
   fetchStorefrontProduct,
   fetchStorefrontProductPricing,
   assertBuyerQuote,
@@ -150,6 +151,7 @@ export default async function ProductDetailPage({
   return (
     <main className="min-h-screen bg-background">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-10">
+        <ProductBreadcrumbs product={product} locale={locale} tenantSlug={tenantSlug} />
         <ProductRouteClient
           key={JSON.stringify([tenantSlug, buyerPath, product.id, originalSearch.toString()])}
           product={product}

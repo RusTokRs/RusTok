@@ -167,6 +167,7 @@ export type StorefrontProductDetail = {
   productType?: string | null;
   tags: string[];
   publishedAt?: string | null;
+  primaryCategoryId?: string | null;
   brands?: Array<{ brandId: string; isPrimary: boolean }>;
   images: StorefrontProductImage[];
   translations: StorefrontProductTranslation[];

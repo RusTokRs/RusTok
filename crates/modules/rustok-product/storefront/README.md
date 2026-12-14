@@ -27,6 +27,10 @@ wires Cart SSR and the optional buyer assets explicitly.
   search, filters, sorting, page and display currency without copying the previous
   product's SKU or quote selectors. The detail panel's Back to catalog link
   focuses the results on the same page without issuing a new query.
+  Detail breadcrumbs link to the localized home and clean Catalog route.
+  A primary category appears only if its exact ID resolves in the existing
+  Product catalog options. Its link carries only the category filter, while
+  the current entry uses the same localized title as the detail header.
   Prices and compare-at labels come from Product's
   catalog snapshot, not from the buyer quote. The published Page Builder Product
   Showcase can open this route via the host's locale-aware `catalog:open` action.

@@ -16,7 +16,7 @@ use crate::transport;
 use leptos::prelude::*;
 use leptos_ui_routing::read_route_query_value;
 use rustok_ui::{ButtonVariant, Size, button_classes};
-use rustok_ui_core::{UiRouteContext, apply_ui_query_pairs};
+use rustok_ui_core::{UiBreadcrumb, UiRouteContext, apply_ui_query_pairs};
 use rustok_ui_leptos::{Card, CardContent};
 
 #[component]
@@ -124,6 +124,7 @@ pub fn ProductView() -> impl IntoView {
     let back_to_catalog = t(route_input.locale.as_deref(), "product-list-backToCatalog", "Back to catalog");
     let fetch_request = build_fetch_request(&route_input);
 
+    let breadcrumb_route = StoredValue::new(route_context.clone());
     let page = parse_catalog_page(route_context.query_value("page"));
     let resource = Resource::new_blocking(
         move || (fetch_request.clone(), catalog_input.clone(), page),
@@ -148,13 +149,28 @@ pub fn ProductView() -> impl IntoView {
                             // The catalog column reports the list failure once.
                             return ().into_any();
                         };
+                        let has_product = data.selected_product.as_ref().is_ok_and(|product| product.is_some());
+                        let primary = data.selected_product.as_ref().ok()
+                            .and_then(|product| product.as_ref())
+                            .and_then(|product| product.primary_category_id);
+                        let category = if let Some(primary) = primary {
+                            catalog_options_resource.await.ok().and_then(|options| {
+                                breadcrumb_route.with_value(|route| crate::core::product_category_breadcrumb(
+                                    route, primary, &options.category_options,
+                                ))
+                            })
+                        } else {
+                            None
+                        };
                         view! {
                             <div id="product-details" class="mt-6 scroll-mt-24 space-y-3">
-                                <a href="#product-results" class="inline-flex rounded text-sm font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-                                    {back_to_catalog}
-                                </a>
+                                {has_product.then(|| view! {
+                                    <a href="#product-results" class="inline-flex rounded text-sm font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+                                        {back_to_catalog}
+                                    </a>
+                                })}
                                 {match data.selected_product {
-                                    Ok(product) => view! { <SelectedProductCard product /> }.into_any(),
+                                    Ok(product) => view! { <SelectedProductCard product category /> }.into_any(),
                                     Err(error) => view! { <ProductTransportErrorMessage context=load_error error /> }.into_any(),
                                 }}
                             </div>
@@ -413,7 +429,7 @@ fn ProductTransportErrorMessage(
 }
 
 #[component]
-fn SelectedProductCard(product: Option<ProductDetail>) -> impl IntoView {
+fn SelectedProductCard(product: Option<ProductDetail>, category: Option<UiBreadcrumb>) -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let locale = route_context.locale.clone();
     let Some(mut product) = product else {
@@ -448,6 +464,8 @@ fn SelectedProductCard(product: Option<ProductDetail>) -> impl IntoView {
         .flatten();
     let has_recommendations = !recommendations.related.is_empty() || !recommendations.accessories.is_empty();
     let view_model = build_selected_product_view_model(&product, locale.as_deref());
+    let breadcrumbs = crate::core::build_product_breadcrumbs(&route_context, category, view_model.title.clone());
+    let breadcrumb_label = t(locale.as_deref(), "product.selected.breadcrumbLabel", "Breadcrumb");
     #[cfg(feature = "ssr")]
     let tenant = use_context::<rustok_api::TenantContext>().map(|tenant| tenant.slug);
     #[cfg(not(feature = "ssr"))]
@@ -497,6 +515,7 @@ fn SelectedProductCard(product: Option<ProductDetail>) -> impl IntoView {
 
     view! {
         <article data-product-detail-id=product.id.clone() class="min-w-0 space-y-6 rounded-xl border border-border bg-background p-4 sm:p-6">
+            <ProductBreadcrumbs label=breadcrumb_label crumbs=breadcrumbs />
             <div class="grid min-w-0 gap-5 lg:grid-cols-2 lg:gap-x-8">
                 <header class="min-w-0 space-y-2 lg:col-start-2 lg:row-start-1">
                     <div class="flex flex-wrap items-center gap-2 text-xs font-medium text-muted-foreground">
@@ -577,6 +596,37 @@ fn SelectedProductCard(product: Option<ProductDetail>) -> impl IntoView {
             })}
         </article>
     }.into_any()
+}
+
+#[component]
+fn ProductBreadcrumbs(label: String, crumbs: Vec<UiBreadcrumb>) -> impl IntoView {
+    use rustok_ui_leptos::{Icon, IconName};
+
+    view! {
+        <nav aria-label=label>
+            <ol class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
+                {crumbs.into_iter().enumerate().map(|(index, crumb)| view! {
+                    <li class="flex min-w-0 max-w-full items-center gap-2">
+                        {(index > 0).then(|| view! {
+                            <Icon name=IconName::ChevronRight size=14 class="shrink-0 rtl:rotate-180" />
+                        })}
+                        {match crumb.href {
+                            Some(href) => view! {
+                                <a href=href class="min-w-0 break-words rounded underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+                                    {crumb.label}
+                                </a>
+                            }.into_any(),
+                            None => view! {
+                                <span aria-current=crumb.is_current.then_some("page") class="min-w-0 break-words font-medium text-foreground">
+                                    {crumb.label}
+                                </span>
+                            }.into_any(),
+                        }}
+                    </li>
+                }).collect_view()}
+            </ol>
+        </nav>
+    }
 }
 
 #[component]

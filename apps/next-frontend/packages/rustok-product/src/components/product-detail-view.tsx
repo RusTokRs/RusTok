@@ -24,6 +24,7 @@ import {
   buildProductSpecifications,
 } from "../catalog/specifications";
 import { storefrontCatalogReturnHref } from "../catalog/pagination";
+import { storefrontProductTranslation } from "../catalog/localized-product";
 import { ProductShareLink } from "./product-share-link";
 import type { StorefrontProductImage, StorefrontProductVariant } from "../api/types";
 
@@ -295,24 +296,25 @@ export function ProductDetailView({
     () => buildProductSpecifications(product, specificationLabels),
     [product, specificationLabels],
   );
-  const translation =
-    product.translations.find((value) => value.locale === locale) ??
-    product.translations[0];
+  const translation = storefrontProductTranslation(product, locale);
   const title = translation?.title || product.handle || t("untitled");
   const hasDescription = Boolean(translation?.description?.trim());
   const hasSpecs = specifications.length > 0;
   const descriptionId = `product-description-${product.id}`;
   const specsId = `product-specifications-${product.id}`;
+  const catalogReturnHref = storefrontCatalogReturnHref(locale, buyerProps.initialSearch);
 
   return (
     <article className="space-y-6 pb-12">
-      <Link
-        href={storefrontCatalogReturnHref(locale, buyerProps.initialSearch)}
-        className="inline-flex items-center gap-1.5 rounded text-sm font-medium text-muted-foreground transition hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-      >
-        <ArrowLeft aria-hidden="true" className="size-4 rtl:rotate-180" />
-        {t("backToCatalog")}
-      </Link>
+      {catalogReturnHref.includes("?") && (
+        <Link
+          href={catalogReturnHref}
+          className="inline-flex items-center gap-1.5 rounded text-sm font-medium text-muted-foreground transition hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+        >
+          <ArrowLeft aria-hidden="true" className="size-4 rtl:rotate-180" />
+          {t("backToCatalog")}
+        </Link>
+      )}
 
       <div className="grid min-w-0 gap-5 lg:grid-cols-2 lg:gap-x-8">
         <header className="min-w-0 space-y-2 lg:col-start-2 lg:row-start-1">

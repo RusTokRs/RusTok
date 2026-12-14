@@ -115,3 +115,6 @@ product-selected-shareCopied = Ссылка на товар скопирован
 product-selected-shareManual = Не удалось скопировать автоматически. Скопируйте ссылку ниже.
 product-selected-shareField = Ссылка на товар
 product-selected-sameBrand = Товары этого бренда
+product-selected-breadcrumbLabel = Навигационная цепочка
+product-selected-breadcrumbHome = Главная
+product-selected-breadcrumbCatalog = Каталог
