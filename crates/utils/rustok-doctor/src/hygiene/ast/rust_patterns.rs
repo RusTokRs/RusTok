@@ -138,6 +138,22 @@ impl RustPatternVisitor<'_> {
                 break;
             }
         }
+
+        let start = line.min(self.source_lines.len());
+        let end = (line + 3).min(self.source_lines.len());
+        for source_line in &self.source_lines[start..end] {
+            let trimmed = source_line.trim();
+            if source_line.contains("SAFETY:") {
+                return true;
+            }
+            if !trimmed.is_empty()
+                && !trimmed.starts_with("//")
+                && !trimmed.starts_with("/*")
+                && !trimmed.starts_with('*')
+            {
+                break;
+            }
+        }
         false
     }
 }
@@ -233,7 +249,9 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
             );
         }
 
-        if matches!(method.as_str(), "get_unchecked_mut" | "map_unchecked_mut") {
+        if matches!(method.as_str(), "get_unchecked_mut" | "map_unchecked_mut")
+            && receiver_mentions_pin(&item.receiver)
+        {
             self.add(
                 item.span().start().line,
                 RUST_PIN_UNSAFE_PROJECTION,
@@ -301,8 +319,10 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 );
             }
 
-            if last.as_deref() == Some("new_unchecked")
-                && path.segments.iter().any(|segment| segment.ident == "Pin")
+            if matches!(
+                last.as_deref(),
+                Some("new_unchecked" | "get_unchecked_mut" | "map_unchecked_mut")
+            ) && path.segments.iter().any(|segment| segment.ident == "Pin")
             {
                 self.add(
                     item.span().start().line,
@@ -491,6 +511,30 @@ fn expr_identity(expression: &Expr) -> Option<String> {
             expr_identity(&call.receiver)
         }
         _ => None,
+    }
+}
+
+fn receiver_mentions_pin(expression: &Expr) -> bool {
+    match strip_parens(expression) {
+        Expr::Path(path) => path.path.segments.iter().any(|segment| {
+            let name = segment.ident.to_string().to_ascii_lowercase();
+            name == "pin" || name == "pinned" || name.starts_with("pin_") || name.ends_with("_pin")
+        }),
+        Expr::Field(field) => {
+            let member = match &field.member {
+                Member::Named(ident) => ident.to_string().to_ascii_lowercase(),
+                Member::Unnamed(_) => String::new(),
+            };
+            member == "pin" || member == "pinned" || receiver_mentions_pin(&field.base)
+        }
+        Expr::Reference(reference) => receiver_mentions_pin(&reference.expr),
+        Expr::Unary(unary) => receiver_mentions_pin(&unary.expr),
+        Expr::MethodCall(call) => receiver_mentions_pin(&call.receiver),
+        Expr::Call(call) => match call.func.as_ref() {
+            Expr::Path(function) => function.path.segments.iter().any(|segment| segment.ident == "Pin"),
+            _ => false,
+        },
+        _ => false,
     }
 }
 

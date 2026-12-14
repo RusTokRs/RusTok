@@ -1547,6 +1547,7 @@ fn run() {
     let initialized = unsafe { maybe_uninit.assume_init() };
     let zero: u32 = unsafe { std::mem::zeroed() };
     let pinned = unsafe { std::pin::Pin::new_unchecked(&mut value) };
+    let projected = unsafe { pinned.as_mut().get_unchecked_mut() };
     let ordinary = u32::from_le_bytes([0, 0, 0, 1]);
 }
 "#;
@@ -1578,7 +1579,7 @@ fn run() {
             .iter()
             .filter(|finding| finding.pattern_id == "P-RUST-PIN-UNSAFE-PROJECTION")
             .count(),
-        1
+        2
     );
 
     let unsafe_blocks: Vec<_> = findings
@@ -1593,6 +1594,39 @@ fn run() {
             .filter(|finding| finding.pattern_id.starts_with("P-RUST-"))
             .all(|finding| finding.evidence == rustok_doctor::Evidence::Ast
                 && finding.confidence == rustok_doctor::Confidence::Heuristic)
+    );
+}
+
+#[test]
+fn ast_rust_engineering_does_not_treat_slice_get_unchecked_mut_as_pin_projection() {
+    let source = r#"
+fn run(slice: &mut [u8]) {
+    let _ = unsafe { slice.get_unchecked_mut(0) };
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/slice.rs"), source);
+    assert!(
+        findings
+            .iter()
+            .all(|finding| finding.pattern_id != "P-RUST-PIN-UNSAFE-PROJECTION")
+    );
+}
+
+#[test]
+fn ast_rust_engineering_accepts_safety_comments_inside_unsafe_blocks() {
+    let source = r#"
+fn run(pointer: *const u32) -> u32 {
+    unsafe {
+        // SAFETY: caller guarantees a valid, aligned pointer to one u32.
+        *pointer
+    }
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/documented_unsafe.rs"), source);
+    assert!(
+        findings
+            .iter()
+            .all(|finding| finding.pattern_id != "P-RUST-UNSAFE-BLOCK-INVARIANT")
     );
 }
 
