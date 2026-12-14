@@ -15,8 +15,10 @@
   - `CampaignService`: Campaign creation, content assembly, scheduling, dispatch, cancellation, and metrics.
   - `NewsletterCampaignPort`: Source-only campaign scheduling and management.
     All operations take the tenant from trusted `PortContext`, not a separate
-    parameter. The adapter validates the tenant UUID; it is not a caller
-    authorization boundary and is not registered in the host.
+    parameter. The adapter requires a valid user and an effective Newsletter
+    grant: CREATE for draft creation, UPDATE for schedule/cancel, READ for
+    content. The host still needs to verify the tenant-bound principal and
+    supply current grants before dispatch. No host binding exists yet.
 - **Content Aggregation**:
   - `ContentProviderRegistry` / `NewsletterContentProvider`: Dynamic digest content aggregator for Blog, Forum, and Products.
 

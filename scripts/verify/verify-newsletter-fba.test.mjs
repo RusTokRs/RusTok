@@ -47,6 +47,8 @@ for (const [label, mutate, expected] of [
     /Newsletter campaign registry does not match the owner port surface/],
   ['unproven readiness', ({ registry }) => { registry.status = 'boundary_ready'; },
     /Newsletter campaign registry must remain source-only/],
+  ['unproven full context policy', ({ registry }) => { registry.runtime_evidence.port_context_policy = 'enforced'; },
+    /Newsletter campaign registry must remain source-only/],
   ['unproven fallback profile', (fixture) => { fixture.manifest += 'fallback_profiles = ["embedded_disabled_noop"]\n'; },
     /Newsletter campaign registry must remain source-only/],
 ]) {

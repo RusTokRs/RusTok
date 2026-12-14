@@ -93,7 +93,7 @@ This follows the same pattern as `rustok-notifications-api` / `rustok-notificati
 
 **`NewsletterCampaignPort`** — typed port for campaign operations:
 - `create_campaign()`, `schedule_campaign()`, `cancel_campaign()`, `fetch_campaign_content()`
-- The tenant comes from trusted `PortContext`. The adapter is not host-registered and does not authorize callers.
+- The tenant comes from trusted `PortContext`. The adapter checks Newsletter grants for a trusted user and is not registered in the host.
 
 ## State Machines
 

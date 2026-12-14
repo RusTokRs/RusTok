@@ -24,7 +24,7 @@
   "runtime_evidence": {
     "status": "not_executed",
     "host_registration": "not_wired",
-    "port_context_policy": "not_enforced"
+    "port_context_policy": "tenant_and_user_permissions_only"
   },
   "evidence": {
     "local_plan": "crates/modules/rustok-newsletter/docs/implementation-plan.md",

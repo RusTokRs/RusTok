@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use rustok_api::{PortContext, PortError};
+use rustok_api::{Permission, PortActorKind, PortContext, PortError, has_effective_permission};
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
@@ -54,8 +54,9 @@ pub trait NewsletterSubscriberPort: Send + Sync {
 
 /// Typed port for campaign operations.
 ///
-/// The tenant comes only from the trusted host context. The host must
-/// authorize the caller before dispatch; this adapter only validates tenant scope.
+/// The host must construct the context from an authenticated, tenant-bound
+/// user and current effective grants. The adapter checks those grants for
+/// each operation. Caller-supplied claims and service actors are not supported.
 #[async_trait]
 pub trait NewsletterCampaignPort: Send + Sync {
     /// Create a new draft campaign.
@@ -242,7 +243,7 @@ impl NewsletterCampaignPort for CampaignPortImpl {
         subject: String,
         content_sources: Vec<ContentSourceSlug>,
     ) -> Result<Uuid, PortError> {
-        let tenant_id = campaign_tenant(&context)?;
+        let tenant_id = admit_campaign(&context, Permission::NEWSLETTER_CREATE)?;
         let service = CampaignService::new(self.db.clone());
         let input = CreateCampaignInput {
             title,
@@ -267,7 +268,7 @@ impl NewsletterCampaignPort for CampaignPortImpl {
         campaign_id: Uuid,
         scheduled_at: chrono::DateTime<chrono::Utc>,
     ) -> Result<(), PortError> {
-        let tenant_id = campaign_tenant(&context)?;
+        let tenant_id = admit_campaign(&context, Permission::NEWSLETTER_UPDATE)?;
         if campaign_id.is_nil() {
             return Err(PortError::validation(
                 "newsletter.invalid_id",
@@ -288,7 +289,7 @@ impl NewsletterCampaignPort for CampaignPortImpl {
         context: PortContext,
         campaign_id: Uuid,
     ) -> Result<(), PortError> {
-        let tenant_id = campaign_tenant(&context)?;
+        let tenant_id = admit_campaign(&context, Permission::NEWSLETTER_UPDATE)?;
         if campaign_id.is_nil() {
             return Err(PortError::validation(
                 "newsletter.invalid_id",
@@ -308,7 +309,7 @@ impl NewsletterCampaignPort for CampaignPortImpl {
         context: PortContext,
         campaign_id: Uuid,
     ) -> Result<Vec<NewsletterContentItem>, PortError> {
-        let tenant_id = campaign_tenant(&context)?;
+        let tenant_id = admit_campaign(&context, Permission::NEWSLETTER_READ)?;
         if campaign_id.is_nil() {
             return Err(PortError::validation(
                 "newsletter.invalid_id",
@@ -350,8 +351,8 @@ impl NewsletterCampaignPort for CampaignPortImpl {
     }
 }
 
-fn campaign_tenant(context: &PortContext) -> Result<Uuid, PortError> {
-    Uuid::parse_str(&context.tenant_id)
+fn admit_campaign(context: &PortContext, required: Permission) -> Result<Uuid, PortError> {
+    let tenant_id = Uuid::parse_str(&context.tenant_id)
         .ok()
         .filter(|tenant_id| !tenant_id.is_nil())
         .ok_or_else(|| {
@@ -359,7 +360,23 @@ fn campaign_tenant(context: &PortContext) -> Result<Uuid, PortError> {
                 "newsletter.invalid_tenant_id",
                 "Port context tenant must be a non-nil UUID",
             )
-        })
+        })?;
+    let valid_user = context.actor.kind == PortActorKind::User
+        && Uuid::parse_str(&context.actor.id).is_ok_and(|id| !id.is_nil());
+    let granted = valid_user
+        && context
+            .claims
+            .iter()
+            .filter_map(|claim| claim.parse::<Permission>().ok())
+            .any(|grant| has_effective_permission(&[grant], &required));
+
+    if !granted {
+        return Err(PortError::forbidden(
+            "newsletter.campaign_permission_denied",
+            "Campaign access requires an authenticated user with the required permission",
+        ));
+    }
+    Ok(tenant_id)
 }
 
 fn map_newsletter_error(error: crate::NewsletterError) -> PortError {
@@ -423,14 +440,22 @@ mod campaign_port_tests {
     use rustok_api::{PortActor, PortErrorKind};
 
     fn context(tenant_id: impl Into<String>) -> PortContext {
-        PortContext::new(tenant_id, PortActor::system(), "en", "newsletter-test")
+        PortContext::new(
+            tenant_id,
+            PortActor::user(Uuid::new_v4().to_string()),
+            "en",
+            "newsletter-test",
+        )
     }
 
     #[test]
     fn campaign_tenant_is_derived_from_context() {
         let tenant_id = Uuid::new_v4();
         assert_eq!(
-            campaign_tenant(&context(tenant_id.to_string())),
+            admit_campaign(
+                &context(tenant_id.to_string()).with_claim(Permission::NEWSLETTER_READ.to_string()),
+                Permission::NEWSLETTER_READ,
+            ),
             Ok(tenant_id)
         );
     }
@@ -460,6 +485,80 @@ mod campaign_port_tests {
                 assert_eq!(error.code, "newsletter.invalid_tenant_id");
                 assert!(!error.retryable);
             }
+        }
+    }
+
+    async fn operation_codes(port: &CampaignPortImpl, context: PortContext) -> [String; 4] {
+        let campaign_id = Uuid::nil();
+        [
+            port.create_campaign(context.clone(), "".into(), "Subject".into(), vec![])
+                .await
+                .unwrap_err()
+                .code,
+            port.schedule_campaign(context.clone(), campaign_id, chrono::Utc::now())
+                .await
+                .unwrap_err()
+                .code,
+            port.cancel_campaign(context.clone(), campaign_id)
+                .await
+                .unwrap_err()
+                .code,
+            port.fetch_campaign_content(context, campaign_id)
+                .await
+                .unwrap_err()
+                .code,
+        ]
+    }
+
+    #[tokio::test]
+    async fn campaign_operations_require_matching_effective_grants() {
+        const DENIED: &str = "newsletter.campaign_permission_denied";
+        const INVALID: &str = "newsletter.invalid_id";
+        const INVALID_DRAFT: &str = "newsletter.validation";
+        let port = CampaignPortImpl::new(DatabaseConnection::default());
+        let context = context(Uuid::new_v4().to_string()).with_claim("unknown-claim");
+        assert_eq!(operation_codes(&port, context.clone()).await, [DENIED; 4]);
+
+        for (permission, expected) in [
+            (
+                Permission::NEWSLETTER_CREATE,
+                [INVALID_DRAFT, DENIED, DENIED, DENIED],
+            ),
+            (
+                Permission::NEWSLETTER_UPDATE,
+                [DENIED, INVALID, INVALID, DENIED],
+            ),
+            (
+                Permission::NEWSLETTER_READ,
+                [DENIED, DENIED, DENIED, INVALID],
+            ),
+            (Permission::NEWSLETTER_LIST, [DENIED; 4]),
+            (
+                Permission::NEWSLETTER_MANAGE,
+                [INVALID_DRAFT, INVALID, INVALID, INVALID],
+            ),
+        ] {
+            let context = context.clone().with_claim(permission.to_string());
+            assert_eq!(operation_codes(&port, context).await, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn campaign_operations_deny_invalid_or_non_user_actors_even_with_manage() {
+        let port = CampaignPortImpl::new(DatabaseConnection::default());
+        for actor in [
+            PortActor::user("invalid-user"),
+            PortActor::user(Uuid::nil().to_string()),
+            PortActor::service(Uuid::new_v4().to_string()),
+            PortActor::system(),
+        ] {
+            let mut context = context(Uuid::new_v4().to_string())
+                .with_claim(Permission::NEWSLETTER_MANAGE.to_string());
+            context.actor = actor;
+            assert_eq!(
+                operation_codes(&port, context).await,
+                ["newsletter.campaign_permission_denied"; 4],
+            );
         }
     }
 }

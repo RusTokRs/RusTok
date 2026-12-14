@@ -28,7 +28,7 @@ export function verifyNewsletterFba({ root = new URL('../../', import.meta.url) 
   if (registry.status !== 'in_progress' || !provider.includes('status = "in_progress"') ||
       registry.runtime_evidence?.status !== 'not_executed' ||
       registry.runtime_evidence?.host_registration !== 'not_wired' ||
-      registry.runtime_evidence?.port_context_policy !== 'not_enforced' ||
+      registry.runtime_evidence?.port_context_policy !== 'tenant_and_user_permissions_only' ||
       !Array.isArray(registry.consumers) || registry.consumers.length ||
       /^[ \t]*(runtime_profile|fallback_profiles|degraded_modes)\s*=/m.test(provider)) {
     throw new Error('Newsletter campaign registry must remain source-only');
