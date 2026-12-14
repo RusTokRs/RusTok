@@ -38,6 +38,13 @@
 - Structured data parsing errors provide human-readable JSON diagnostics.
 - Network and GraphQL transport failures are represented via `rustok_graphql::GraphqlHttpError`.
 
+## Client lifecycle
+
+- Every metadata read, save, revision publish and AI generation captures the current Auth-owner generation and a unique operation identity.
+- Async continuations are polled only while the panel owner remains mounted and the captured Auth generation is still authenticated.
+- Target, locale, tenant and Auth changes invalidate previous operations and clear the prior entity draft before a new read begins.
+- Editable fields remain disabled while an operation is in flight; late completions cannot overwrite a newer entity or account's panel state.
+
 ## Public surface
 
 ### Components
