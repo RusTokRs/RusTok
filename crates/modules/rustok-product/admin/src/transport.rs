@@ -24,6 +24,7 @@ mod variant_create_graphql;
 #[cfg(any(feature = "ssr", feature = "hydrate"))]
 mod variant_create_native;
 pub(crate) mod write_journal;
+pub(crate) mod peer_write;
 
 pub(crate) mod media_write;
 pub(crate) mod document_write;

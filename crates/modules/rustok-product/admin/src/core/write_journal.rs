@@ -60,9 +60,9 @@ pub(crate) trait JournalScope:
     fn for_locale(&self, locale: String) -> Self;
     /// Dictionary scopes additionally fence the raw URL identity, without changing envelopes.
     #[allow(dead_code)]
-    fn attribute_document_id(&self) -> Option<&str> {
-        None
-    }
+    fn attribute_document_id(&self) -> Option<&str> { None }
+    fn product_id(&self) -> Option<&str> { None }
+    fn peer_identity(&self, _product_id: &str) -> Option<(String, String)> { None }
 }
 
 impl JournalScope for ProductWriteScope {
@@ -76,10 +76,12 @@ impl JournalScope for ProductWriteScope {
         ProductWriteScope::storage_key::<S>(self)
     }
     fn for_locale(&self, locale: String) -> Self {
-        Self {
-            locale,
-            ..self.clone()
-        }
+        Self { locale, ..self.clone() }
+    }
+    fn product_id(&self) -> Option<&str> { Some(self.product_id.as_str()) }
+    fn peer_identity(&self, product_id: &str) -> Option<(String, String)> {
+        (self.product_id == product_id && valid_uuid(product_id))
+            .then(|| (self.tenant_id.clone(), self.actor_id.clone()))
     }
 }
 
@@ -129,6 +131,12 @@ pub(crate) trait JournalState: Clone + PartialEq + Serialize + DeserializeOwned 
     }
     /// Same-generation transitions only: ready -> pending -> exact terminal decision.
     fn can_follow(&self, next: &Self) -> bool;
+    fn is_confirmed(&self) -> bool { false }
+    fn confirmed_product_ids(&self, scope: &Self::Scope) -> Vec<String> {
+        if self.is_confirmed() {
+            scope.product_id().map(str::to_owned).into_iter().collect()
+        } else { Vec::new() }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]

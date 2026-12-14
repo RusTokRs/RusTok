@@ -731,3 +731,53 @@ test('a fresh editor intent cannot write over a pending sibling in another tab',
   assert.equal(calls, 0);
   assert.equal(second.read(), null);
 });
+
+
+test('only a confirmed Product journal receipt broadcasts a peer-write fence', async () => {
+  const oldWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const oldChannel = Object.getOwnPropertyDescriptor(globalThis, 'BroadcastChannel');
+  const messages = [];
+  class FakeBroadcastChannel {
+    constructor(name) { assert.equal(name, 'rustok:product-writes:v1'); }
+    postMessage(message) { messages.push(message); }
+    close() {}
+  }
+  const scope = {
+    tenantId: '11111111-1111-1111-1111-111111111111',
+    actorId: '22222222-2222-2222-2222-222222222222'
+  };
+  const productId = '33333333-3333-3333-3333-333333333333';
+  const intent = 'd698ac66-3906-42e7-9b7c-885f58ba341c';
+  const storage = state();
+  try {
+    Object.defineProperty(globalThis, 'BroadcastChannel', { configurable: true, value: FakeBroadcastChannel });
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { __rustokProductWriteTabId: '44444444-4444-4444-8444-444444444444' }
+    });
+    const first = new ProductWriteAttempt(memoryJournal(productId, storage, scope, intent));
+    await first.execute('status', {
+      scope, id: productId, status: 'ACTIVE', revision: 7
+    }, async () => unknown);
+    assert.equal(messages.length, 0);
+    const restored = new ProductWriteAttempt(memoryJournal(productId, storage, scope, intent));
+    await restored.resume({
+      status: async () => ({
+        status: 'confirmed',
+        value: { id: productId, revision: 8 }
+      })
+    });
+    assert.deepEqual(messages, [{
+      kind: 'confirmed-write',
+      tenantId: scope.tenantId,
+      actorId: scope.actorId,
+      productId,
+      senderId: '44444444-4444-4444-8444-444444444444'
+    }]);
+  } finally {
+    if (oldWindow) Object.defineProperty(globalThis, 'window', oldWindow);
+    else delete globalThis.window;
+    if (oldChannel) Object.defineProperty(globalThis, 'BroadcastChannel', oldChannel);
+    else delete globalThis.BroadcastChannel;
+  }
+});
