@@ -94,10 +94,12 @@ wires Cart SSR and the optional buyer assets explicitly.
   owner-supported date orders using links that preserve filters and currency and
   return to the first page without hydration. Facet failures leave the already loaded
   category options usable. An admitted category route uses the same options
-  resource to show its localized heading, all-categories link, verified parent,
-  and direct structural children. Category navigation resets to page one and
-  retains only an explicit display currency; the catalog list continues to
-  resolve descendant products and filters through the Product owner.
+  resource to show its localized heading, breadcrumbs through the verified full
+  ancestor chain, and direct structural children. If an ancestor is missing,
+  ambiguous or cyclic, breadcrumbs keep only all categories and the verified
+  current category, and subcategory links are hidden. Navigation resets to page one and retains only an explicit
+  display currency; the catalog still resolves descendants and filters through
+  the Product owner.
   The hosted document may provide a decoration slot for this verified category
   only after the Product list succeeds; it never owns the category heading,
   results, filters, or routes. The rail passes the URL page

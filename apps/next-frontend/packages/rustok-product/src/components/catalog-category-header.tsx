@@ -12,22 +12,11 @@ import type { ReactNode } from "react";
 import Link from "@/shared/locale/shopper-navigation";
 import { ChevronRight } from "lucide-react";
 import { forLocale } from "@rustok/next-fluent/server";
-import { parsePricingUuid } from "@rustok/pricing-frontend/core";
 import { localizedPath } from "@/shared/seo/site";
 import { Button } from "@/shared/ui/base/button";
 import type { ProductCatalogCategoryOption } from "../api/types";
 import { storefrontCatalogContext } from "../catalog/pagination";
-
-function categoryUuid(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  try {
-    return parsePricingUuid(value);
-  } catch {
-    return null;
-  }
-}
-
-type Category = { id: string; label: string; parentId: string | null };
+import { catalogCategoryNavigation } from "../catalog/shop-categories";
 
 export async function CatalogCategoryHeader({
   locale, categoryId, categoryOptions, currencyCode, decoration,
@@ -39,29 +28,8 @@ export async function CatalogCategoryHeader({
   decoration?: ReactNode;
 }) {
   const t = await forLocale(locale, "Catalog");
-  const requested = categoryUuid(categoryId);
-  const categories = new Map<string, Category | null>();
-  if (requested) {
-    for (const option of categoryOptions ?? []) {
-      const id = categoryUuid(option?.value);
-      if (!id) continue;
-      const name = typeof option.name === "string" ? option.name.trim() : "";
-      const label = name || (typeof option.label === "string" ? option.label.trim() : "");
-      // Duplicate IDs and missing labels cannot establish a navigation target.
-      categories.set(id, !label || categories.has(id)
-        ? null
-        : { id, label, parentId: categoryUuid(option.parentId) });
-    }
-  }
-  const current = requested ? categories.get(requested) : null;
-  const parent = current?.parentId && current.parentId !== current.id
-    ? categories.get(current.parentId)
-    : null;
-  const children = current
-    ? Array.from(categories.values()).filter((category): category is Category =>
-        !!category && category.id !== current.id && category.id !== parent?.id &&
-        category.parentId === current.id)
-    : [];
+  const { current, ancestors, children } = catalogCategoryNavigation(categoryOptions ?? [], categoryId)
+    ?? { current: null, ancestors: [], children: [] };
 
   function href(id?: string) {
     // Category browsing starts a fresh result set. Currency is storefront context;
@@ -80,14 +48,18 @@ export async function CatalogCategoryHeader({
           <nav aria-label={t("categoryNavigation")} className="text-sm text-muted-foreground">
             <ol className="flex min-w-0 list-none flex-wrap items-center gap-x-2 gap-y-1">
               <li className="min-w-0">
-                <Link href={href()} className="break-words hover:underline">{t("allCategories")}</Link>
+                <Link href={href()} prefetch={false} className="break-words hover:underline">{t("allCategories")}</Link>
               </li>
-              {parent && (
-                <li className="flex min-w-0 items-center gap-2">
+              {ancestors.map((ancestor) => (
+                <li key={ancestor.id} className="flex min-w-0 items-center gap-2">
                   <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 rtl:rotate-180" />
-                  <Link href={href(parent.id)} className="min-w-0 break-words hover:underline">{parent.label}</Link>
+                  <Link href={href(ancestor.id)} prefetch={false} className="min-w-0 break-words hover:underline">{ancestor.label}</Link>
                 </li>
-              )}
+              ))}
+              <li className="flex min-w-0 items-center gap-2">
+                <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 rtl:rotate-180" />
+                <span aria-current="page" className="min-w-0 break-words font-medium text-foreground">{current.label}</span>
+              </li>
             </ol>
           </nav>
         )}
@@ -104,7 +76,7 @@ export async function CatalogCategoryHeader({
               {children.map((child) => (
                 <li key={child.id} className="min-w-0">
                   <Button asChild variant="outline" className="h-auto min-h-11 w-full justify-start whitespace-normal break-words text-start">
-                    <Link href={href(child.id)}>{child.label}</Link>
+                    <Link href={href(child.id)} prefetch={false}>{child.label}</Link>
                   </Button>
                 </li>
               ))}

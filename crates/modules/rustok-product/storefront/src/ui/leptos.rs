@@ -371,12 +371,6 @@ fn CatalogCategoryHeader(
     navigation: CatalogCategoryNavigation,
     #[prop(optional_no_strip)] decoration: Option<AnyView>,
 ) -> impl IntoView {
-    let all_label = navigation.all_categories.label;
-    let parent = navigation.parent.map(|parent| view! {
-        <li>
-            <a href=parent.href class=button_classes(ButtonVariant::Ghost, Size::Sm, None)>{parent.label}</a>
-        </li>
-    });
     let child_links = (!navigation.children.is_empty()).then(|| view! {
         <nav aria-label=navigation.child_label.clone() class="space-y-2">
             <p class="text-sm font-medium text-foreground">{navigation.child_label}</p>
@@ -393,14 +387,7 @@ fn CatalogCategoryHeader(
     });
     view! {
         <div class="space-y-3">
-            <nav aria-label=all_label.clone()>
-                <ul class="flex flex-wrap gap-2">
-                    <li>
-                        <a href=navigation.all_categories.href class=button_classes(ButtonVariant::Ghost, Size::Sm, None)>{all_label}</a>
-                    </li>
-                    {parent}
-                </ul>
-            </nav>
+            <ProductBreadcrumbs label=navigation.breadcrumb_label crumbs=navigation.breadcrumbs />
             <h2 class="text-3xl font-semibold text-card-foreground">{navigation.title}</h2>
             {child_links}
             {decoration}

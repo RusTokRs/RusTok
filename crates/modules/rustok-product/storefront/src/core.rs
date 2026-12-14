@@ -429,8 +429,8 @@ pub(super) fn product_category_breadcrumb(
 
 pub(crate) struct CatalogCategoryNavigation {
     pub title: String,
-    pub all_categories: UiBreadcrumb,
-    pub parent: Option<UiBreadcrumb>,
+    pub breadcrumb_label: String,
+    pub breadcrumbs: Vec<UiBreadcrumb>,
     pub child_label: String,
     pub children: Vec<UiBreadcrumb>,
 }
@@ -529,9 +529,12 @@ fn catalog_category_href(catalog_base: &str, id: Option<uuid::Uuid>, currency: O
     ])
 }
 
+type IndexedCatalogCategories<'a> =
+    std::collections::HashMap<uuid::Uuid, Option<&'a ProductCatalogCategoryOption>>;
+
 fn indexed_catalog_categories(
     options: &[ProductCatalogCategoryOption],
-) -> std::collections::HashMap<uuid::Uuid, Option<&ProductCatalogCategoryOption>> {
+) -> IndexedCatalogCategories<'_> {
     let mut indexed = std::collections::HashMap::new();
     for option in options {
         if let Some(id) = catalog_category_option_id(&option.value) {
@@ -539,6 +542,28 @@ fn indexed_catalog_categories(
         }
     }
     indexed
+}
+
+/// Verify the full chain or return no path at all. Walking owner IDs
+/// (not display paths) preserves order and rejects orphaned or cyclic data.
+fn verified_category_ancestors<'a>(
+    id: uuid::Uuid,
+    category: &'a ProductCatalogCategoryOption,
+    indexed: &IndexedCatalogCategories<'a>,
+) -> Option<Vec<(uuid::Uuid, &'a str)>> {
+    let mut ancestors = Vec::new();
+    let mut current = category;
+    let mut visited = std::collections::HashSet::from([id]);
+    while let Some(parent_id) = current.parent_id.as_deref() {
+        let parent_id = catalog_category_option_id(parent_id)?;
+        if !visited.insert(parent_id) { return None; }
+        current = indexed.get(&parent_id).copied().flatten()?;
+        let label = catalog_category_option_name(current);
+        if label.is_empty() { return None; }
+        ancestors.push((parent_id, label));
+    }
+    ancestors.reverse();
+    Some(ancestors)
 }
 
 /// Resolve a dedicated arrivals slot only against the admitted structural
@@ -550,18 +575,10 @@ pub(crate) fn shop_arrivals_category_link(
 ) -> Option<ShopCategoryLink> {
     let id = catalog_category_option_id(category_id)?;
     let indexed = indexed_catalog_categories(categories);
-    let verified = |id| indexed.get(&id).copied().flatten();
-    let category = verified(id)?;
+    let category = indexed.get(&id).copied().flatten()?;
     let label = catalog_category_option_name(category);
-    let mut current = category;
-    let mut visited = std::collections::HashSet::from([id]);
     if label.is_empty() { return None; }
-    while let Some(parent_id) = current.parent_id.as_deref() {
-        let parent_id = catalog_category_option_id(parent_id)?;
-        if !visited.insert(parent_id) { return None; }
-        current = verified(parent_id)?;
-        if catalog_category_option_name(current).is_empty() { return None; }
-    }
+    verified_category_ancestors(id, category, &indexed)?;
     Some(ShopCategoryLink {
         label: label.to_owned(),
         href: catalog_category_href(catalog_href, Some(id), None),
@@ -593,24 +610,40 @@ pub(crate) fn build_catalog_category_navigation(
             is_current: false,
         })
     };
-    let parent = category.parent_id.as_deref().and_then(parse_id)
-        .filter(|id| *id != category_id)
-        .and_then(|id| link(id, verified(id)?));
-    let children = options.iter().filter_map(|option| {
-        let id = parse_id(&option.value)?;
-        (id != category_id && option.parent_id.as_deref().and_then(parse_id) == Some(category_id))
-            .then_some(())?;
-        link(id, verified(id)?)
-    }).collect();
+    let mut breadcrumbs = vec![UiBreadcrumb {
+        label: t(locale, "product-list-allCategories", "All categories"),
+        href: Some(href(None)),
+        is_current: false,
+    }];
+    let ancestors = verified_category_ancestors(category_id, category, &indexed);
+    let safe_hierarchy = ancestors.is_some();
+    if let Some(ancestors) = ancestors {
+        breadcrumbs.extend(ancestors.into_iter().map(|(id, label)| UiBreadcrumb {
+            label: label.to_owned(),
+            href: Some(href(Some(id))),
+            is_current: false,
+        }));
+    }
+    breadcrumbs.push(UiBreadcrumb {
+        label: title.clone(),
+        href: None,
+        is_current: true,
+    });
+    let children = if safe_hierarchy {
+        options.iter().filter_map(|option| {
+            let id = parse_id(&option.value)?;
+            (id != category_id && option.parent_id.as_deref().and_then(parse_id) == Some(category_id))
+                .then_some(())?;
+            link(id, verified(id)?)
+        }).collect()
+    } else {
+        Vec::new()
+    };
 
     Some(CatalogCategoryNavigation {
         title,
-        all_categories: UiBreadcrumb {
-            label: t(locale, "product-list-allCategories", "All categories"),
-            href: Some(href(None)),
-            is_current: false,
-        },
-        parent,
+        breadcrumb_label: t(locale, "product.selected.breadcrumbLabel", "Breadcrumb"),
+        breadcrumbs,
         child_label: t(locale, "product-list-subcategories", "Subcategories"),
         children,
     })
@@ -1442,8 +1475,11 @@ mod tests {
             base, &id(2).to_string(), Some("RUB"), Some("ru"), &options,
         ).unwrap();
         assert_eq!(navigation.title, "Обувь");
-        assert_eq!(navigation.all_categories.href.as_deref(), Some("/ru/modules/products?currency=RUB"));
-        assert_eq!(navigation.parent.unwrap().label, "Одежда");
+        assert_eq!(navigation.breadcrumbs[0].href.as_deref(), Some("/ru/modules/products?currency=RUB"));
+        assert_eq!(navigation.breadcrumbs[1].label, "Одежда");
+        assert_eq!(navigation.breadcrumbs[2].label, "Обувь");
+        assert!(navigation.breadcrumbs[2].is_current);
+        assert_eq!(navigation.breadcrumbs[2].href, None);
         assert_eq!(navigation.children.len(), 1);
         assert_eq!(navigation.children[0].label, "Ботинки");
         assert_eq!(
@@ -1453,6 +1489,52 @@ mod tests {
         assert!(build_catalog_category_navigation(
             base, &id(8).to_string(), None, None, &options,
         ).is_none());
+    }
+
+    #[test]
+    fn category_breadcrumb_orders_full_ancestry_and_hides_the_entire_broken_chain() {
+        let id = |value| uuid::Uuid::from_u128(value).to_string();
+        let row = |own, parent, name: &str| ProductCatalogCategoryOption {
+            image_url: None,
+            value: id(own),
+            parent_id: parent,
+            name: name.into(),
+            label: name.into(),
+        };
+        let root = row(1, None, "Root");
+        let ancestor = row(2, Some(id(1)), "Ancestor");
+        let parent = row(3, Some(id(2)), "Parent");
+        let current = row(4, Some(id(3)), "Current");
+        let base = "/modules/products";
+        let full = [parent.clone(), root.clone(), current.clone(), ancestor.clone()];
+        let nav = build_catalog_category_navigation(base, &id(4), Some("EUR"), None, &full).unwrap();
+        assert_eq!(nav.breadcrumbs.iter().map(|entry| entry.label.as_str()).collect::<Vec<_>>(),
+            ["All categories", "Root", "Ancestor", "Parent", "Current"]);
+        for (index, category) in (1..=3).enumerate() {
+            assert_eq!(nav.breadcrumbs[index + 1].href,
+                Some(format!("{base}?category_id={}&currency=EUR", id(category))));
+        }
+
+        let cyclic_root = row(1, Some(id(4)), "Root");
+        let malformed_root = row(1, Some("invalid".into()), "Root");
+        let blank_root = row(1, None, "");
+        let broken = [
+            vec![parent.clone(), current.clone(), ancestor.clone()],
+            vec![parent.clone(), current.clone(), ancestor.clone(), root.clone(), root.clone()],
+            vec![parent.clone(), current.clone(), ancestor.clone(), cyclic_root],
+            vec![parent.clone(), current.clone(), ancestor.clone(), malformed_root],
+            vec![parent, current, ancestor, blank_root],
+        ];
+        for mut options in broken {
+            options.push(row(5, Some(id(4)), "Child"));
+            let nav = build_catalog_category_navigation(base, &id(4), None, None, &options).unwrap();
+            assert_eq!(nav.breadcrumbs.len(), 2);
+            assert_eq!(nav.breadcrumbs[1].label, "Current");
+            assert!(nav.breadcrumbs[1].is_current);
+            assert!(nav.breadcrumbs[1].href.is_none());
+            assert!(nav.children.is_empty());
+            assert!(shop_arrivals_category_link(base, &id(4), &options).is_none());
+        }
     }
 
     #[test]

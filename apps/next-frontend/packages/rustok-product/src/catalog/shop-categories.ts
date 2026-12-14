@@ -36,14 +36,14 @@ function categoryId(raw: unknown): string | null {
 }
 
 function categoryRows(options: ProductCatalogCategoryOption[]) {
-  const rows = new Map<string, { label: string; parent: string | null; imageUrl: string | null } | null>();
+  const rows = new Map<string, { label: string; parent: string | null | undefined; imageUrl: string | null } | null>();
   for (const option of options) {
     const id = categoryId(option?.value);
     if (!id) continue;
-    const parent = categoryId(option.parentId);
+    const parent = option.parentId === null ? null : categoryId(option.parentId) ?? undefined;
     const name = typeof option.name === "string" ? option.name.trim() : "";
     const label = name || (typeof option.label === "string" ? option.label.trim() : "");
-    if (rows.has(id) || !label || (option.parentId !== null && (!parent || parent === id))) {
+    if (rows.has(id) || !label) {
       rows.set(id, null);
       continue;
     }
@@ -58,22 +58,48 @@ function categoryLink(catalogHref: string, id: string, label: string): ShopCateg
   return { id, label, href: catalogHref + "?" + new URLSearchParams({ category_id: id }) };
 }
 
+type CategoryRows = ReturnType<typeof categoryRows>;
+
+function walkCategoryAncestors(rows: CategoryRows, id: string) {
+  const visited = new Set([id]);
+  const ancestors: { id: string; label: string }[] = [];
+  const row = rows.get(id);
+  if (!row) return { ancestors: null, visited };
+  let parent = row.parent;
+  while (parent !== null) {
+    if (parent === undefined || visited.has(parent)) return { ancestors: null, visited };
+    visited.add(parent);
+    const ancestor = rows.get(parent);
+    if (!ancestor) return { ancestors: null, visited };
+    ancestors.push({ id: parent, label: ancestor.label });
+    parent = ancestor.parent;
+  }
+  return { ancestors: ancestors.reverse(), visited };
+}
+
+/** Resolve catalog navigation from the already admitted category directory. */
+export function catalogCategoryNavigation(options: ProductCatalogCategoryOption[], requestedId: unknown) {
+  const id = categoryId(requestedId);
+  if (!id) return null;
+  const rows = categoryRows(options);
+  const row = rows.get(id);
+  if (!row) return null;
+  const { ancestors, visited } = walkCategoryAncestors(rows, id);
+  const children: { id: string; label: string }[] = [];
+  if (!ancestors) return { current: { id, label: row.label }, ancestors: [], children };
+  for (const [childId, child] of rows) {
+    if (child?.parent === id && !visited.has(childId)) children.push({ id: childId, label: child.label });
+  }
+  return { current: { id, label: row.label }, ancestors, children };
+}
+
 /** Resolve an exact canonical category from the complete admitted directory. */
 export function findShopCategoryLink(catalogHref: string, options: ProductCatalogCategoryOption[], requestedId: string): ShopCategoryLink | null {
   const id = categoryId(requestedId);
   if (!id) return null;
   const rows = categoryRows(options);
   const row = rows.get(id);
-  if (!row) return null;
-  const visited = new Set([id]);
-  let parent = row.parent;
-  while (parent !== null) {
-    if (visited.has(parent)) return null;
-    visited.add(parent);
-    const ancestor = rows.get(parent);
-    if (!ancestor) return null;
-    parent = ancestor.parent;
-  }
+  if (!row || !walkCategoryAncestors(rows, id).ancestors) return null;
   return categoryLink(catalogHref, id, row.label);
 }
 
