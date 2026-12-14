@@ -419,6 +419,16 @@ export function verifyEcommerceFbaRegistries({
     fail('commerce FBA registry must list every ecommerce provider');
   }
   if (!commerceManifest.includes('[fba.consumer]')) fail('commerce manifest lacks [fba.consumer]');
+  const consumerId = 'commerce.checkout_orchestration';
+  if (commerceRegistry.contract_id !== consumerId || Object.hasOwn(commerceRegistry, 'contract_version')) {
+    fail('commerce consumer registry contract identity drift');
+  }
+  const consumerManifest = commerceManifest.split('[fba.consumer]')[1]?.split(/^\[/m)[0] ?? '';
+  const consumerIds = [...consumerManifest.matchAll(/^[ \t]*contract_id\s*=\s*"([^"]+)"[ \t]*(?:#[^\n]*)?$/gm)];
+  if (consumerIds.length !== 1 || consumerIds[0][1] !== consumerId ||
+      /^[ \t]*contract_version\s*=/m.test(consumerManifest)) {
+    fail('commerce manifest consumer contract identity drift');
+  }
   if (!commerceManifest.includes('registry = "contracts/commerce-fba-registry.json"')) {
     fail('commerce manifest consumer registry path drift');
   }

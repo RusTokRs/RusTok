@@ -556,7 +556,7 @@ Last reviewed: 2026-09-25
 - FFA status: `in_progress`
 - FBA status: `boundary_ready`
 - Structural shape: `core_transport_ui`
-- Consumer registry: `crates/modules/rustok-commerce/contracts/commerce-fba-registry.json`
+- Checkout orchestration consumer contract: `commerce.checkout_orchestration` in `crates/modules/rustok-commerce/contracts/commerce-fba-registry.json`.
 - Provider registries:
   - `crates/modules/rustok-payment/contracts/payment-fba-registry.json`
   - `crates/modules/rustok-fulfillment/contracts/fulfillment-fba-registry.json`

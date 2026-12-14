@@ -16,7 +16,7 @@ pub struct CommerceFbaRegistry {
     pub module: String,
     pub role: String,
     pub status: String,
-    pub contract_version: String,
+    pub contract_id: String,
     pub providers: Vec<CommerceFbaProviderDependency>,
     pub evidence: CommerceFbaEvidence,
     pub rollout: CommerceFbaRollout,
@@ -129,6 +129,7 @@ mod tests {
         assert_eq!(registry.schema_version, 1);
         assert_eq!(registry.module, "commerce");
         assert_eq!(registry.role, "orchestrator_consumer");
+        assert_eq!(registry.contract_id, "commerce.checkout_orchestration");
         assert_eq!(registry.rollout.boundary_status, "consumer_metadata_locked");
         assert!(registry.providers.iter().any(|provider| {
             provider.module == "payment"
@@ -153,6 +154,16 @@ mod tests {
             registry.evidence.runtime_invocation_trace,
             "crates/modules/rustok-commerce/contracts/evidence/commerce-domain-provider-invocation-trace.json"
         );
+    }
+
+    #[test]
+    fn retired_consumer_identity_is_not_a_deserialization_alias() {
+        let mut registry: serde_json::Value =
+            serde_json::from_str(COMMERCE_FBA_REGISTRY_JSON).expect("embedded registry is JSON");
+        let fields = registry.as_object_mut().expect("registry is an object");
+        let id = fields.remove("contract_id").expect("current consumer ID");
+        fields.insert("contract_version".into(), id);
+        assert!(serde_json::from_value::<CommerceFbaRegistry>(registry).is_err());
     }
 
     #[test]
