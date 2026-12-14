@@ -186,12 +186,17 @@ Browser quote display, selection feedback and late add success are fenced by the
 verified quote context as well as input, auth, Cart policy and route changes;
 server admission remains independent. The host returns the effective selection URL, retaining the current Cart reference and
 the selected handle (including catalog auto-selection) rather than reusing a stale snapshot.
-  A confirmed add for the current buyer cycle opens the Cart owner's drawer
-  when mounted. A separate notice can reopen that drawer without another
-  mutation. An obsolete input, retired scope or unconfirmed response cannot
-  trigger it. Locked
-native/WASM builds and mounted capability, actor, navigation, in-flight and
-real-service evidence are still required before release. See the [shared storefront continuation](../../../../docs/modules/page-builder-backlog.md#storefront-and-identity-continuation-2026-11-13--open).
+A confirmed add for the current buyer cycle opens the Cart owner's drawer
+when mounted. A separate notice can reopen that drawer without another
+mutation. An obsolete input, retired scope or unconfirmed response cannot
+trigger it. This notice also offers Checkout while the Cart owner still
+confirms the exact Add receipt, active Cart and current Product SKU. The
+link uses the mounted Commerce route and performs no Cart write or
+automatic navigation.
+
+Locked native/WASM builds and mounted capability, actor, navigation,
+in-flight and real-service evidence are still required before release.
+See the [shared storefront continuation](../../../../docs/modules/page-builder-backlog.md#storefront-and-identity-continuation-2026-11-13--open).
 
 The Product page shows links to the description and specifications when both
 are present. These links and the full content work without hydration. Empty

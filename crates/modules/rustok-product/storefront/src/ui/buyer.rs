@@ -2,7 +2,7 @@
 
 use crate::core::buyer::{self, BuyerInput, BuyerQuoteCycle, ProductBuyerSnapshot, QuantityStep};
 use leptos::prelude::*;
-use rustok_ui::{BadgeVariant, ButtonVariant, SelectOption, Size};
+use rustok_ui::{BadgeVariant, ButtonVariant, SelectOption, Size, button_classes};
 use rustok_ui_leptos::{Alert, Badge, Button, Input, Label, Select};
 
 #[component]
@@ -303,7 +303,19 @@ pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl In
             || !cart.can_write()
             || !view_model.get().can_purchase
     });
-    let added_cycle = RwSignal::new(None::<BuyerQuoteCycle>);
+    let added = RwSignal::new(None::<(BuyerQuoteCycle, rustok_cart_storefront::BuyerCartAddReceipt)>);
+    let checkout_href = move || {
+        let (submitted_cycle, receipt) = added.try_get()??;
+        if cycle.try_get() != Some(submitted_cycle) {
+            return None;
+        }
+        snapshot.with_value(|snapshot| {
+            input.with(|input| {
+                let variant = buyer::selected_variant(&snapshot.product, &input.values)?;
+                cart.confirmed_checkout_href(&receipt, &snapshot.product.id, &variant.id)
+            })
+        })
+    };
     let add = move || {
         if purchase_disabled.get_untracked() {
             return;
@@ -327,19 +339,20 @@ pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl In
             {
                 return;
             }
-            let _ = added_cycle.try_set(None);
-            if cart
+            let _ = added.try_set(None);
+            let receipt = cart
                 .add_variant(
                     request.product_id,
                     request.variant_id,
                     context,
                     request.locale,
                 )
-                .await
+                .await;
+            if let Some(receipt) = receipt
                 && cycle.try_get_untracked() == Some(submitted_cycle)
                 && cart.quote_context_ready_untracked()
             {
-                if added_cycle.try_set(Some(submitted_cycle)).is_none() {
+                if added.try_set(Some((submitted_cycle, receipt))).is_none() {
                     cart.open_confirmed_drawer();
                 }
             }
@@ -404,14 +417,14 @@ pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl In
             </Suspense>
             {move || {
                 let session = cart.session.get();
-                let added = session.phase == rustok_cart_storefront::core::BuyerCartPhase::Added;
-                if added && added_cycle.get() != Some(cycle.get()) {
+                let is_added = session.phase == rustok_cart_storefront::core::BuyerCartPhase::Added;
+                if is_added && added.with(|receipt| receipt.as_ref().map(|(cycle, _)| *cycle)) != Some(cycle.get()) {
                     return None;
                 }
                 let notice = session.notice(
                     snapshot.with_value(|snapshot| snapshot.route.locale.clone()).as_deref()
                 )?;
-                Some(if added {
+                Some(if is_added {
                     view! {
                         <div class="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-muted/40 p-3">
                             <p role="status" class="text-sm font-medium text-foreground">{notice}</p>
@@ -420,6 +433,20 @@ pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl In
                                     on_click=Box::new(move || { cart.open_confirmed_drawer(); })>
                                     {labels.get_value().open_cart}
                                 </Button>
+                            })}
+                            {move || checkout_href().map(|href| {
+                                let displayed_href = href.clone();
+                                view! {
+                                    <a
+                                        href=href
+                                        class=button_classes(ButtonVariant::Default, Size::Md, None)
+                                        on:click=move |event| {
+                                            if untrack(checkout_href).as_deref() != Some(displayed_href.as_str()) {
+                                                event.prevent_default();
+                                            }
+                                        }
+                                    >{labels.get_value().checkout}</a>
+                                }
                             })}
                         </div>
                     }.into_any()

@@ -917,6 +917,7 @@ pub struct BuyerLabels {
     pub selection_link: String,
     pub inspect_cart: String,
     pub open_cart: String,
+    pub checkout: String,
     pub reset_cart: String,
     pub observation: String,
     pub javascript: String,
@@ -940,6 +941,7 @@ pub fn labels(locale: Option<&str>) -> BuyerLabels {
         selection_link: text("selectionLink", "Link to this selection"),
         inspect_cart: text("inspectCart", "Inspect cart"),
         open_cart: text("openCart", "Open shopping cart"),
+        checkout: text("checkout", "Checkout"),
         reset_cart: text(
             "resetCart",
             "Reset cart reference (does not delete the cart)",

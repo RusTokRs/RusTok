@@ -15,4 +15,4 @@ pub use ui::leptos::{CartHeaderTrigger, CartView};
 #[cfg(test)]
 mod contract_tests;
 
-pub use ui::buyer::{BuyerCartController, CartCapability, use_buyer_cart};
+pub use ui::buyer::{BuyerCartAddReceipt, BuyerCartController, CartCapability, use_buyer_cart};

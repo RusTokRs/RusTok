@@ -23,6 +23,15 @@ Displaying a photo uses the existing Product-authorized Media delivery URL.
 The viewer does not require Cart, Pricing, SEO, or Page Builder to be enabled
 and does not create a separate image endpoint.
 
+## Checkout after adding a product
+
+When Cart confirms an addition for the current buyer and exact selected SKU,
+the Product storefront can link to checkout from that confirmation. It uses
+Cart's checkout URL for the confirmed active Cart, not an old URL reference
+or a quote identifier. The link disappears if the buyer or Cart scope changes,
+the add is uncertain, or Commerce checkout is unavailable. It does not add
+another line, change checkout state, place an order, or open payment.
+
 ## Selected SKU availability
 
 The storefront shows availability only for the exact selected SKU, using

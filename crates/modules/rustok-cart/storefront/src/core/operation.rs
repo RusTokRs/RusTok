@@ -14,6 +14,10 @@ impl CartOperationState {
         self.poisoned || self.active.is_some()
     }
 
+    pub(crate) fn is_latest_settled(self, id: u64) -> bool {
+        id != 0 && self.last_id == id && !self.is_busy()
+    }
+
     pub(crate) fn begin(&mut self) -> Option<u64> {
         if self.is_busy() {
             return None;
@@ -63,6 +67,21 @@ mod tests {
         assert_eq!(state.begin(), None);
         assert!(state.finish(second));
         assert!(!state.is_busy());
+    }
+
+    #[test]
+    fn only_the_latest_successfully_released_operation_can_acknowledge_a_handoff() {
+        let mut state = CartOperationState::default();
+        assert!(!state.is_latest_settled(0));
+        let first = state.begin().unwrap();
+        assert!(!state.is_latest_settled(first));
+        assert!(state.finish(first));
+        assert!(state.is_latest_settled(first));
+        let second = state.begin().unwrap();
+        assert!(!state.is_latest_settled(first));
+        state.abandon(second);
+        assert!(!state.finish(second));
+        assert!(!state.is_latest_settled(second));
     }
 
     #[test]

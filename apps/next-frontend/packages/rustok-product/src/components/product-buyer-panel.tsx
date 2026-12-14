@@ -14,12 +14,14 @@ import {
   useState,
 } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
+import Link from "next/link";
 import { useTranslations } from "@rustok/next-fluent";
 import {
   pricingContextQuery,
   type StorefrontPricingQuery,
 } from "@rustok/pricing-frontend";
-import { pricingExpectationFromCart, useCart } from "@rustok/cart-frontend";
+import { checkoutCartHref, pricingExpectationFromCart, useCart } from "@rustok/cart-frontend";
+import { useStorefrontModuleEnabled } from "@/shared/lib/enabled-modules-context";
 import { Button } from "@/shared/ui/base/button";
 import { Input, NativeSelect, Label } from "@rustok/ui-controls";
 import {
@@ -114,6 +116,8 @@ function ProductBuyerInteraction({
   const messages = useTranslations("Product");
   const cartMessages = useTranslations("Cart");
   const cartState = useCart();
+  const cartModuleEnabled = useStorefrontModuleEnabled("cart");
+  const checkoutModuleEnabled = useStorefrontModuleEnabled("commerce");
   const pathname = usePathname();
   const search = useSearchParams()?.toString();
   const cartCanStartPurchase =
@@ -222,6 +226,10 @@ function ProductBuyerInteraction({
     && !cartState.actionError
     && cartState.cart?.id === added.cartId
     && cartState.cart.lineItems.some((line) => line.variantId === added.variantId);
+  const confirmedCheckoutHref =
+    addConfirmed && cartModuleEnabled && checkoutModuleEnabled && cartState.cart
+      ? checkoutCartHref(locale, cartState.cart)
+      : null;
   const [read, setRead] = useState<{
     scope: typeof quoteScope;
     key: string;
@@ -745,6 +753,13 @@ function ProductBuyerInteraction({
           <Button variant="outline" aria-haspopup="dialog" onClick={cartState.openCart}>
             {cartMessages("open")}
           </Button>
+          {confirmedCheckoutHref && (
+            <Button asChild>
+              <Link href={confirmedCheckoutHref} prefetch={false}>
+                {cartMessages("proceedToCheckout")}
+              </Link>
+            </Button>
+          )}
         </div>
       )}
       <div className="flex flex-wrap gap-2">

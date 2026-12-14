@@ -243,6 +243,16 @@ struct BuyerSku {
     variant_id: String,
 }
 
+/// Opaque acknowledgment of one settled Add in the mounted Cart owner.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BuyerCartAddReceipt {
+    operation_id: u64,
+    generation: u64,
+    cart_id: String,
+    product_id: String,
+    variant_id: String,
+}
+
 #[derive(Clone, Copy)]
 pub struct BuyerCartController {
     pub session: Signal<BuyerCartSession>,
@@ -270,12 +280,49 @@ pub struct BuyerCartController {
     persist_reference: Callback<Option<String>, bool>,
     persist_selection: Callback<String, Option<String>>,
     open_drawer: Option<Callback<(), bool>>,
+    checkout_route: Option<StoredValue<Option<String>>>,
+    last_add: RwSignal<Option<BuyerCartAddReceipt>>,
 }
 
 impl BuyerCartController {
     pub(super) fn with_drawer_opener(mut self, open: Callback<(), bool>) -> Self {
         self.open_drawer = Some(open);
         self
+    }
+
+    pub(super) fn with_checkout_route(mut self, route: StoredValue<Option<String>>) -> Self {
+        self.checkout_route = Some(route);
+        self
+    }
+
+    /// Build a read-only navigation handoff only for the latest settled Add
+    /// and the same active Cart, Product and exact SKU in the mounted scope.
+    pub fn confirmed_checkout_href(
+        &self,
+        receipt: &BuyerCartAddReceipt,
+        product_id: &str,
+        variant_id: &str,
+    ) -> Option<String> {
+        let route = self.checkout_route?.try_get_value()??;
+        if self.busy.try_get() != Some(false)
+            || !self.context_ready()
+            || self.last_add.try_get()?.as_ref() != Some(receipt)
+            || self.generation() != receipt.generation
+            || !self.operation.try_get().is_some_and(|operation| operation.is_latest_settled(receipt.operation_id))
+            || receipt.product_id != product_id
+            || receipt.variant_id != variant_id
+            || self.reference.try_get()?.as_deref() != Some(receipt.cart_id.as_str())
+        {
+            return None;
+        }
+        let session = self.session.try_get()?;
+        if session.phase != BuyerCartPhase::Added
+            || session.cart_id.as_deref() != Some(receipt.cart_id.as_str())
+            || session.confirmed_item_count().is_none_or(|count| count == 0)
+        {
+            return None;
+        }
+        crate::core::checkout_href(&route, session.cart.as_ref()?)
     }
 
     pub fn can_open_confirmed_drawer(&self) -> bool {
@@ -433,6 +480,7 @@ impl BuyerCartController {
     fn clear_retired_projection(&self, phase: BuyerCartPhase) {
         let _ = self.bound_scope.try_set(None);
         let _ = self.inspection_scope.try_set(None);
+        let _ = self.last_add.try_set(None);
         let _ = self.reference.try_set(None);
         let _ = self.state.try_set(BuyerCartSession {
             cart_id: None,
@@ -512,6 +560,8 @@ impl BuyerCartController {
             guard.finish();
             return None;
         }
+        // No previous success may surface again after another owner operation starts.
+        let _ = self.last_add.try_set(None);
         Some((scope, generation, guard))
     }
     fn finish_and_retry(&self, guard: CartOperationGuard) {
@@ -670,23 +720,23 @@ impl BuyerCartController {
         }
         self.finish_and_retry(guard);
     }
+    /// Add once through the existing Cart owner and return its settled
+    /// acknowledgment for optional read-only checkout navigation.
     pub async fn add_variant(
         &self,
         product_id: String,
         variant_id: String,
         context: PricingResolutionContext,
         locale: Option<String>,
-    ) -> bool {
-        let Some((scope, generation, guard)) = self.begin_operation(true) else {
-            return false;
-        };
+    ) -> Option<BuyerCartAddReceipt> {
+        let (scope, generation, guard) = self.begin_operation(true)?;
         let result = self
             .start_add(
                 &scope,
                 generation,
                 BuyerSku {
-                    product_id,
-                    variant_id,
+                    product_id: product_id.clone(),
+                    variant_id: variant_id.clone(),
                 },
                 context,
                 locale,
@@ -696,16 +746,34 @@ impl BuyerCartController {
             // The original pending marker remains. A completed old operation can release only
             // its own guard, never a newer operation's lock or a disposed owner's signals.
             self.finish_and_retry(guard);
-            return false;
+            return None;
         }
-        let succeeded = match result {
-            Ok(()) => true,
+        let receipt = match result {
+            Ok(cart_id) => Some(BuyerCartAddReceipt {
+                operation_id: guard.id,
+                generation,
+                cart_id,
+                product_id,
+                variant_id,
+            }),
             Err(error) => {
                 self.state.update(|session| session.fail(error));
-                false
+                None
             }
         };
-        guard.finish() && succeeded
+        if !guard.finish() || !self.current_generation(&scope, generation) {
+            return None;
+        }
+        let receipt = receipt?;
+        if !self.operation.try_get_untracked().is_some_and(|operation| {
+            operation.is_latest_settled(receipt.operation_id)
+        }) {
+            return None;
+        }
+        if self.last_add.try_set(Some(receipt.clone())).is_some() {
+            return None;
+        }
+        Some(receipt)
     }
 
     async fn start_add(
@@ -715,7 +783,7 @@ impl BuyerCartController {
         sku: BuyerSku,
         context: PricingResolutionContext,
         locale: Option<String>,
-    ) -> Result<(), BuyerCartError> {
+    ) -> Result<String, BuyerCartError> {
         if self.checkpoint(scope)?.mutation_pending {
             return Err(BuyerCartError::Unconfirmed);
         }
@@ -857,7 +925,7 @@ impl BuyerCartController {
         sku: BuyerSku,
         context: PricingResolutionContext,
         locale: Option<String>,
-    ) -> Result<(), BuyerCartError> {
+    ) -> Result<String, BuyerCartError> {
         if let BuyerCartPlan::Create(request) = plan {
             if !self.current_generation(scope, generation) {
                 return Err(BuyerCartError::Restore);
@@ -904,7 +972,7 @@ impl BuyerCartController {
         let cart = crate::transport::add_variant(request)
             .await
             .map_err(|_| BuyerCartError::Unconfirmed)?;
-        let mut added = BuyerCartSession::restoring(Some(expected_id));
+        let mut added = BuyerCartSession::restoring(Some(expected_id.clone()));
         added
             .adopt(cart, true)
             .map_err(|_| BuyerCartError::Unconfirmed)?;
@@ -922,7 +990,7 @@ impl BuyerCartController {
             return Err(BuyerCartError::Unconfirmed);
         }
         self.state.set(added);
-        saved.map_err(|_| BuyerCartError::Unconfirmed)
+        saved.map(|_| expected_id).map_err(|_| BuyerCartError::Unconfirmed)
     }
 }
 
@@ -1026,6 +1094,8 @@ pub fn use_buyer_cart(
         persist_reference,
         persist_selection,
         open_drawer: None,
+        checkout_route: None,
+        last_add: RwSignal::new(None),
     };
     Effect::new(move |_| {
         let scope = controller.scope.get();
