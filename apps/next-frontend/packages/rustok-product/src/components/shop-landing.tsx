@@ -11,12 +11,16 @@
 import type { ReactNode } from "react";
 import Link from "@/shared/locale/shopper-navigation";
 import { forLocale } from "@rustok/next-fluent/server";
-import { localizedPath } from "@/shared/seo/site";
+import { Input } from "@rustok/ui-controls";
+import { Search } from "lucide-react";
 import { Button } from "@/shared/ui/base/button";
 
 /** Commerce overview heading and catalog navigation remain owner content. */
-export async function ShopLanding({ locale, decoration, languages = [], explicitLanguageNavigation = false }: {
+export async function ShopLanding({
+  locale, catalogHref, decoration, languages = [], explicitLanguageNavigation = false,
+}: {
   locale: string;
+  catalogHref: string;
   decoration?: ReactNode;
   languages?: readonly { locale: string; href: string }[];
   explicitLanguageNavigation?: boolean;
@@ -52,8 +56,28 @@ export async function ShopLanding({ locale, decoration, languages = [], explicit
           </ul>
         </nav>
       )}
-      <Button asChild>
-        <Link href={localizedPath(locale, "/products")}>{storefront("primaryCta")}</Link>
+      <form
+        method="get"
+        action={catalogHref}
+        role="search"
+        aria-label={catalog("searchSubmit")}
+        className="flex max-w-2xl flex-col gap-2 sm:flex-row"
+      >
+        <Input
+          type="search"
+          name="search"
+          required
+          aria-label={catalog("searchPlaceholder")}
+          placeholder={catalog("searchPlaceholder")}
+          className="min-h-11 w-full min-w-0 bg-background"
+        />
+        <Button type="submit" size="lg" className="min-h-11">
+          <Search aria-hidden="true" className="size-4" />
+          {catalog("searchSubmit")}
+        </Button>
+      </form>
+      <Button asChild variant="outline">
+        <Link href={catalogHref}>{storefront("primaryCta")}</Link>
       </Button>
       {decoration}
     </section>

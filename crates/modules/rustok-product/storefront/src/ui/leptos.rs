@@ -18,7 +18,7 @@ use leptos::prelude::*;
 use leptos_ui_routing::read_route_query_value;
 use rustok_ui::{ButtonVariant, Size, button_classes};
 use rustok_ui_core::{UiBreadcrumb, UiRouteContext, apply_ui_query_pairs};
-use rustok_ui_leptos::{Card, CardContent, Icon, IconName};
+use rustok_ui_leptos::{Button, Card, CardContent, Icon, IconName, Input};
 
 /// Optional document-host decoration, called only for a verified category
 /// after the Product listing succeeds. It never owns Product data or controls.
@@ -1257,6 +1257,24 @@ fn ShopPreviewError(
     }
 }
 
+/// A plain Product catalog GET, independent of the Shop landing artifact.
+#[component]
+pub fn ShopCatalogSearch(locale: String, catalog_href: String) -> impl IntoView {
+    let labels = build_catalog_search_labels(Some(&locale));
+    let submit = t(Some(&locale), "product-shop-search-submit", "Search catalog");
+    view! {
+        <form method="get" action=catalog_href role="search" aria-label=submit.clone()
+            class="flex max-w-2xl flex-col gap-2 sm:flex-row">
+            <Input r#type="search" name="search" required=true aria_label=labels.search_label
+                placeholder=labels.search_placeholder class="min-h-11 w-full min-w-0 bg-background" />
+            <Button r#type="submit" size=Size::Lg class="min-h-11">
+                <Icon name=IconName::Search />
+                {submit}
+            </Button>
+        </form>
+    }
+}
+
 /// Small Product-owned landing preview, without catalog filters, paging
 /// or the catalog route's selected-product detail/quote reads.
 #[component]
@@ -1401,5 +1419,27 @@ pub fn ShopNewProducts(
                 }
             })}
         </Suspense>
+    }
+}
+
+#[cfg(all(test, feature = "ssr"))]
+mod shop_catalog_search_tests {
+    use super::*;
+
+    #[test]
+    fn shop_search_renders_a_native_catalog_get_form_for_both_locale_paths() {
+        for path in ["/ru/modules/products", "/modules/products"] {
+            let html = Owner::new().with(|| {
+                view! {
+                    <ShopCatalogSearch locale="ru".to_string() catalog_href=path.to_string() />
+                }.to_html()
+            });
+            assert!(html.contains("method=\"get\""), "{html}");
+            assert!(html.contains(&format!("action=\"{path}\"")), "{html}");
+            assert!(html.contains("role=\"search\""), "{html}");
+            assert_eq!(html.matches("name=\"search\"").count(), 1, "{html}");
+            assert!(html.contains("type=\"search\""), "{html}");
+            assert!(html.contains("type=\"submit\""), "{html}");
+        }
     }
 }

@@ -18,6 +18,7 @@ import {
 } from "@rustok/product-frontend";
 import { getStorefrontTenantSlug } from "@/shared/api/modules";
 import { buildRequestSeoMetadata } from "@/shared/seo/request-site.server";
+import { localizedPath } from "@/shared/seo/site";
 import { resolveSeoPageContextForRoute } from "@/shared/seo/runtime";
 import { readStorefrontLocaleMode } from "@/shared/locale/read-storefront-mode";
 import { cleanStorefrontHref, storefrontLanguageHref } from "@/shared/locale/public-path";
@@ -60,11 +61,17 @@ export async function renderShop(locale: string, segment: string) {
   const publicHref = localeMode === "shopper" ? cleanStorefrontHref(route.href, locale) : route.href;
   if (segment !== route.canonical) redirect(publicHref);
   const catalog = { locale, tenantSlug, retryHref: publicHref };
+  // Native GET forms cannot use the shopper Link adapter to rewrite their action.
+  const explicitCatalogHref = localizedPath(locale, "/products");
+  const catalogHref = localeMode === "shopper"
+    ? cleanStorefrontHref(explicitCatalogHref, locale)
+    : explicitCatalogHref;
 
   return (
     <main className="rustok-page-wrapper min-h-screen bg-background">
       <ShopLanding
         locale={locale}
+        catalogHref={catalogHref}
         languages={Array.from(route.routes, ([language, path]) => ({
           locale: language,
           href: localeMode

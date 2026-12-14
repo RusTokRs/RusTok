@@ -223,9 +223,15 @@ fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl In
                     }
                     None => fallback(),
                 });
+                let catalog_tools = Some(view! {
+                    <rustok_product_storefront::ShopCatalogSearch
+                        locale=locale.clone() catalog_href=catalog_href.clone()
+                    />
+                }.into_any());
                 view! {
                     <main>
-                        <rustok_commerce_storefront::ShopHome locale=locale.clone() catalog_href decoration />
+                        <rustok_commerce_storefront::ShopHome locale=locale.clone()
+                            catalog_href catalog_tools decoration />
                     </main>
                 }.into_any()
             }

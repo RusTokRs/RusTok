@@ -134,4 +134,5 @@ product-shop-retry = Повторить
 product-shop-loading = Загрузка каталога…
 
 product-shop-new-products = Новинки
+product-shop-search-submit = Искать в каталоге
 product-shop-view-all-products = Смотреть весь каталог

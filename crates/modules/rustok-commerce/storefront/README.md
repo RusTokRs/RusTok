@@ -25,7 +25,8 @@ Leptos storefront UI package for the `rustok-commerce` module.
   without duplicating Product ownership or changing checkout. The host admits it
   only with Commerce and Product enabled for the active tenant and channel.
   A visible Pages Shop assignment replaces the default Product merchandising
-  blocks while leaving the catalog link available; a publication read failure
+  blocks while leaving the catalog link and the optional host-provided Product
+  search form available; a publication read failure
   shows a retry instead of quietly replacing a possibly assigned landing. Each enabled site language has a
   canonical `/{locale}/{segment}` from Commerce settings. The default-language
   bare address and the built-in `shop` paths temporarily redirect there; shop

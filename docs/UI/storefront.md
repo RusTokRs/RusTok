@@ -80,6 +80,9 @@ category-filtered catalog, whose results include descendants; product links
 keep their existing detail routes. A nonempty New arrivals preview adds a
 direct link to the full catalog, newest publication first. The catalog action
 and language switching remain available independently of the landing content.
+The Shop search sends only the Product catalog's `search` query with a normal
+GET form, using the active storefront URL locale policy. It works without
+hydration and above built-in and published layouts.
 
 Both storefronts reuse the Product-owned card presentation and request-scoped
 catalog admission. They do not synthesize promotions, prices, stock or products.
