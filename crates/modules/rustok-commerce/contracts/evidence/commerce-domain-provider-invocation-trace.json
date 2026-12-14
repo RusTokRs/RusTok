@@ -180,7 +180,7 @@
       "consumer_module": "cart",
       "provider_registry": "crates/modules/rustok-tax/contracts/tax-fba-registry.json",
       "runtime_contract_smoke": "crates/modules/rustok-tax/contracts/evidence/tax-runtime-contract-smoke.json",
-      "contract_id": "tax.calculation.v1",
+      "contract_id": "tax.calculation",
       "ports": ["TaxCalculationPort"],
       "operations": ["calculate_tax"],
       "fallback_profiles": ["embedded_native"],

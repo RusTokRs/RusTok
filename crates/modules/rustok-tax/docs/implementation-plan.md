@@ -31,7 +31,7 @@ envelopes, provider behavior, and validation order remain unchanged.
 - FFA status: `not_started`
 - FBA status: `boundary_ready`
 - Structural shape: `no_ui_boundary`
-- FBA provider contract: `TaxCalculationPort` / `tax.calculation.v1` in
+- FBA provider contract: `TaxCalculationPort` / `tax.calculation` in
   `crates/modules/rustok-tax/contracts/tax-fba-registry.json`.
 - Static and executable no-compile evidence:
   `crates/modules/rustok-tax/contracts/evidence/tax-contract-test-static-matrix.json`

@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { currentEcommerceContractId, matchesEcommerceProviderContract } from './lib/ecommerce-fba-contract.mjs';
 
 const defaultRoot = new URL('../../', import.meta.url);
 
@@ -41,7 +42,7 @@ export function verifyTaxFba({ root = defaultRoot } = {}) {
   if (registry.module !== 'tax') fail('tax registry module drift');
   if (registry.role !== 'provider') fail('tax registry role must be provider');
   if (!['in_progress', 'boundary_ready'].includes(registry.status)) fail('tax registry status must be boundary_ready');
-  if (registry.contract_version !== 'tax.calculation.v1') fail('tax contract version drift');
+  if (!matchesEcommerceProviderContract('tax', registry)) fail('tax contract identity drift');
   if (!Array.isArray(registry.ports) || registry.ports.length !== 1) fail('tax registry must expose one port');
 
   const [port] = registry.ports;
@@ -54,7 +55,10 @@ export function verifyTaxFba({ root = defaultRoot } = {}) {
 
   if (!manifest.includes('[fba.provider]')) fail('tax manifest lacks provider metadata');
   if (!manifest.includes('registry = "contracts/tax-fba-registry.json"')) fail('tax manifest registry drift');
-  if (!manifest.includes('contract_version = "tax.calculation.v1"')) fail('tax manifest contract version drift');
+  const provider = manifest.split('[fba.provider]')[1]?.split(/^\[/m)[0] ?? '';
+  const identities = [...provider.matchAll(/^[ \t]*contract_id\s*=\s*"([^"]+)"[ \t]*(?:#[^\n]*)?$/gm)];
+  if (identities.length !== 1 || identities[0][1] !== currentEcommerceContractId('tax') ||
+      /^[ \t]*contract_version\s*=/m.test(provider)) fail('tax manifest contract identity drift');
   if (!cargo.includes('rustok-api.workspace = true')) fail('tax Cargo.toml lacks rustok-api dependency');
   if (!libSource.includes('pub mod ports;') || !libSource.includes('pub use ports::TaxCalculationPort;')) {
     fail('tax lib.rs must export the port module and root trait contract');
@@ -88,7 +92,7 @@ export function verifyTaxFba({ root = defaultRoot } = {}) {
   if (evidence.status !== 'static_matrix_locked') fail('tax evidence status drift');
   if (evidence.generated_from !== registryPath) fail('tax evidence source drift');
   if (evidence.runner !== 'scripts/verify/verify-tax-fba.mjs') fail('tax evidence runner drift');
-  if (evidence.contract_version !== registry.contract_version) fail('tax evidence contract version drift');
+  if (!matchesEcommerceProviderContract('tax', registry, evidence)) fail('tax evidence contract identity drift');
   if (!sameSet(evidence.profiles, registry.contract_tests.profiles)) fail('tax evidence profile drift');
   const registryCase = registry.contract_tests.cases.find((entry) => entry.operation === 'calculate_tax');
   const evidenceCase = evidence.cases.find((entry) => entry.operation === 'calculate_tax');
@@ -102,7 +106,7 @@ export function verifyTaxFba({ root = defaultRoot } = {}) {
   if (runtimeSmoke.generated_from !== registryPath) fail('tax runtime smoke source drift');
   if (runtimeSmoke.runner !== registry.evidence.runtime_contract_smoke_runner) fail('tax runtime smoke runner drift');
   if (runtimeSmoke.status !== 'executable_no_compile') fail('tax runtime smoke status drift');
-  if (runtimeSmoke.contract_version !== registry.contract_version) fail('tax runtime smoke contract version drift');
+  if (!matchesEcommerceProviderContract('tax', registry, runtimeSmoke)) fail('tax runtime smoke contract identity drift');
   if (!sameSet(runtimeSmoke.fallback_profiles, registry.contract_tests.fallback_smoke.profiles)) {
     fail('tax runtime smoke fallback profile drift');
   }

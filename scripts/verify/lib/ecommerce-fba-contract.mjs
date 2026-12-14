@@ -6,6 +6,7 @@ const currentIds = new Map([
   ['inventory', 'inventory.reservation'],
   ['pricing', 'pricing.read_projection'],
   ['product', productCatalogContractId],
+  ['tax', 'tax.calculation'],
 ]);
 
 export function currentEcommerceContractId(module) {

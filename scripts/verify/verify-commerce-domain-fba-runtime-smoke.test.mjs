@@ -108,13 +108,16 @@ fs.writeFileSync(
 );
 expectFailure(missingLookupHelper, /commerce fba\.rs missing typed lookup helper/);
 
-const identitySurfaces = ['product', 'pricing', 'customer', 'inventory', 'cart'].flatMap((module) => [
+const identitySurfaces = ['product', 'pricing', 'customer', 'inventory', 'cart', 'tax'].flatMap((module) => [
   [`crates/modules/rustok-${module}/contracts/${module}-fba-registry.json`,
     (value) => value, `${module} runtime smoke contract identity drift`],
   [`crates/modules/rustok-${module}/contracts/evidence/${module}-runtime-contract-smoke.json`,
     (value) => value, `${module} runtime smoke contract identity drift`],
-  ['crates/modules/rustok-commerce/contracts/commerce-fba-registry.json',
-    (value) => value.providers.find((entry) => entry.module === module), `${module} commerce registry contract identity drift`],
+  // Tax is a Cart dependency, not a direct Commerce provider.
+  ...(module === 'tax' ? [] : [[
+    'crates/modules/rustok-commerce/contracts/commerce-fba-registry.json',
+    (value) => value.providers.find((entry) => entry.module === module), `${module} commerce registry contract identity drift`,
+  ]]),
   ['crates/modules/rustok-commerce/contracts/evidence/commerce-domain-provider-invocation-trace.json',
     (value) => value.modules.find((entry) => entry.provider_module === module), `${module} invocation trace contract identity drift`],
 ]);
