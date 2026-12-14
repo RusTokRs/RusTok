@@ -11,7 +11,7 @@ if [[ ! "$RUSTOK_MIGRATION_SMOKE_ADMIN_URL" =~ ^postgres(ql)?://[^/?#[:space:]@]
   echo "M7 evidence requires an explicit disposable 127.0.0.1 PostgreSQL URL ending in /postgres" >&2
   exit 2
 fi
-unset DATABASE_URL RUSTOK_PRODUCT_TEST_STOREFRONT_PROBE
+unset DATABASE_URL RUSTOK_PRODUCT_TEST_STOREFRONT_PROBE RUSTOK_INDEX_PLAN_EVIDENCE
 
 if (( $# != 1 && $# != 4 )); then
   echo "usage: $0 EVIDENCE_DIR [HOST_TEST_BIN PRODUCT_TEST_BIN TAXONOMY_BIN]" >&2
@@ -111,6 +111,13 @@ if (packet["profile"], packet["units"], packet["roots"], packet["page_size"],
         packet["pool_connections_max"], packet["requested_locale"], packet["fallback_locale"],
         packet["p99"]) != ("index_query_port_postgres_reads", "microseconds", 64, 12, 4, "fr", "en-US", None):
     sys.exit("unexpected materialized read fixture")
+planning = packet["planning"]
+if [observation["query"] for observation in planning] != ["ordinary", "localized_fallback"]:
+    sys.exit("unexpected planning observations")
+for observation in planning:
+    elapsed = observation["elapsed_ns"]
+    if observation["plan_builds"] != 3 or len(elapsed) != 3 or any(type(ns) is not int or ns < 0 for ns in elapsed):
+        sys.exit(f"invalid root plan evidence: {observation}")
 expected = set(itertools.product(("ordinary", "localized_fallback"), (1, 8), (1, 2, 3)))
 for profile in packet["profiles"]:
     key = (profile["query"], profile["clients"], profile["repetition"])
@@ -168,6 +175,9 @@ require_line 'test query_graph_direct_http::mounted_native_and_graphql_catalog_u
 # The fixture exposes its live mounted router through the existing optional probe hook.
 export RUSTOK_PRODUCT_TEST_STOREFRONT_PROBE="$root/scripts/ci/probe-m7-direct-baseline.py"
 export M7_DIRECT_BASELINE_OUTPUT="$scratch/bounded-first-page.json"
+if (( $# == 1 )); then
+  export RUSTOK_INDEX_PLAN_EVIDENCE=1
+fi
 "$product" postgres_imports_versioned_flex_schemas_across_databases \
   --ignored --exact --nocapture --test-threads=1 2>&1 | tee "$evidence_dir/separate-owners.log"
 require_line 'PRODUCT_STOREFRONT_DIRECT_TYPED_REFERENCE_OK' "$evidence_dir/separate-owners.log"
@@ -180,6 +190,9 @@ require_line 'Mounted storefront list filters verified with Taxonomy available=t
 require_line 'Mounted storefront list filters verified with Taxonomy available=false' "$evidence_dir/separate-owners.log"
 require_line 'Mounted storefront facets verified with Taxonomy available=true' "$evidence_dir/separate-owners.log"
 require_line 'Mounted storefront facets verified with Taxonomy available=false' "$evidence_dir/separate-owners.log"
+if (( $# == 1 )); then
+  require_line 'M91_DIRECT_PLAN_EVIDENCE plans=0 control=1' "$evidence_dir/separate-owners.log"
+fi
 test -s "$M7_DIRECT_BASELINE_OUTPUT"
 mv -- "$M7_DIRECT_BASELINE_OUTPUT" "$evidence_dir/bounded-first-page.json"
 echo "M7 Direct reference profile: all required checks observed"
