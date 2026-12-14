@@ -67,6 +67,12 @@ This source is not yet validated by locked native/WASM or mounted-service tests.
 server receipts, a cross-tab lock, proof of cancellation or an exactly-once protocol.
 
 
+The mounted Cart drawer keeps confirmed line items separate from the pinned
+order summary. It displays the owner's decimal strings without re-rounding and
+requires an explicit Remove action for a line with one unit. The drawer keeps
+its full-cart link; it does not take over checkout orchestration or retry
+an unconfirmed command.
+
 ## Known Limitations / Pending Implementation
 
 - Product step-8 Cart add now passes the Inventory owner explicitly into the shared Commerce

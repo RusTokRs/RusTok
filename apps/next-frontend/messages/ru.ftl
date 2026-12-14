@@ -138,6 +138,11 @@ Cart-forgetWarning = Сброс удаляет только локальные �
 Cart-remove = Удалить
 Cart-unitPrice = Цена за ед.
 Cart-open = Открыть корзину покупок
+Cart-close = Закрыть корзину
+Cart-quantity = Количество
+Cart-decrease = Уменьшить количество
+Cart-increase = Увеличить количество
+Cart-noReference = Корзина ещё не выбрана.
 
 Checkout-title = Оформление заказа
 Checkout-subtitle = Укажите данные для доставки и оплаты, чтобы завершить заказ

@@ -7,6 +7,9 @@ Frontend module package for the Storefront Shopping Cart in RusToK Next.js.
 `@rustok/cart-frontend` provides client-side cart management and presentation components:
 - **`CartProvider` & `useCart()`**: Reactive Cart observation, tenant/actor-scoped local references and GraphQL mutations. The host's Cart capability and auth readiness/refusal participate in the committed asynchronous scope fence, including when the same actor returns after an interruption. Unmount invalidates captured actions; it does not cancel a transmitted request.
 - **`CartDrawer`**: Shows confirmed line items, a pending state during reads/writes, or an explicit disabled/restore/unconfirmed/auth error with inspection and local reset where available; it never presents an unknown Cart as empty or stale totals as current while a mutation is pending.
+  The browser modal keeps the cart items and the pinned order summary separate.
+  It displays the owner's decimal strings without re-rounding, and removing the
+  last unit is an explicit Remove action rather than a decrement.
 - **`CartTrigger`**: Floating or inline control with a confirmed, pending or unknown count; it is disabled when the capability is off.
 - **`CheckoutView`**: Does not present or start checkout while Cart is disabled, restoring, updating or unconfirmed. It does not fence or cancel a checkout already transmitted; see its remaining limitations below.
 

@@ -137,6 +137,11 @@ Cart-forgetWarning = Forgetting only clears local state; it does not undo or can
 Cart-remove = Remove
 Cart-unitPrice = Price per unit
 Cart-open = Open shopping cart
+Cart-close = Close cart
+Cart-quantity = Quantity
+Cart-decrease = Decrease quantity
+Cart-increase = Increase quantity
+Cart-noReference = No cart is selected yet.
 
 Checkout-title = Checkout
 Checkout-subtitle = Enter your shipping and payment details to complete the order

@@ -137,6 +137,11 @@ Cart-forgetWarning = Cette action efface uniquement les données locales. Elle n
 Cart-remove = Retirer
 Cart-unitPrice = Prix unitaire
 Cart-open = Ouvrir le panier
+Cart-close = Fermer le panier
+Cart-quantity = Quantité
+Cart-decrease = Diminuer la quantité
+Cart-increase = Augmenter la quantité
+Cart-noReference = Aucun panier n’est encore sélectionné.
 
 Checkout-title = Finaliser la commande
 Checkout-subtitle = Renseignez vos coordonnées et les informations de livraison et de paiement

@@ -55,6 +55,7 @@ cart-drawer-subtotal = Subtotal
 cart-drawer-discount = Discount
 cart-drawer-shipping = Shipping
 cart-drawer-total = Total
+cart-drawer-unitPrice = Price per unit
 cart-trigger-label = Cart
 cart-drawer-noReference = No cart is selected yet.
 cart-drawer-viewCart = View cart

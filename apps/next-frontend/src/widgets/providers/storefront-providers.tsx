@@ -39,7 +39,10 @@ function CartSession({
       {isCartEnabled && (
         <>
           <CartTrigger locale={locale} />
-          <CartDrawer locale={locale} />
+          <CartDrawer
+            locale={locale}
+            catalogHref={enabledModules.includes("product") ? `/${locale}/products` : undefined}
+          />
         </>
       )}
     </CartProvider>
