@@ -30,6 +30,54 @@ registered under this profile; unrelated full-distribution providers are not.
 The CLI validates the same signed base identity before installation. Signing a
 composition does not force its modules on for every tenant.
 
+## Stage a signed native update
+
+`rustok-cli install update-stage --root /absolute/instance --database-secret-ref env:UPDATE_DB`
+queues replacement preparation only. Provision
+`RUSTOK_INSTALL_PREPARED_UPDATE_CONFIG` as a bounded absolute JSON file with
+`controller_endpoint`, `preparation`, `recovery_backup` and `tools`. Set
+the separate trusted key `RUSTOK_INSTALL_UPDATE_SUPERVISOR_PUBLIC_KEY`
+from host provisioning, not from the signed approval. The installer controller uses the existing
+`RUSTOK_INSTALL_CONTROLLER_*` mTLS credentials. The signed document,
+expected current rollout, admitted candidate, instance marker, and measured
+PostgreSQL primary must all match. The candidate image must already be in
+the instance's digest-addressed deployment cache. The command neither
+stops the current process nor runs migrations, seeds, or acknowledges
+activation. Its receipt is a preparation receipt, not an update result.
+
+Once the candidate is Prepared, run
+`install update-drain-plan --root /absolute/instance --database-secret-ref env:UPDATE_DB --rollout-id <id>`
+with the still-current preparation and host config to obtain the exact
+plan digest and both artifact identities. This read cannot stop a process.
+
+`install update-maintenance --root /absolute/instance --database-secret-ref env:UPDATE_DB`
+registers a separate signed maintenance decision for that exact plan. The
+host provisions an absolute `RUSTOK_INSTALL_UPDATE_MAINTENANCE_CONFIG` JSON
+file with `controller_endpoint`, `maintenance`, `recovery_backup` and
+`tools`, plus the independent
+`RUSTOK_INSTALL_MAINTENANCE_SUPERVISOR_PUBLIC_KEY`. The existing opt-in
+supervisor uses its distinct drain-only certificate to pick up a live
+decision. The command receipt is not evidence of a clean exit. An expired,
+unclaimed decision cannot be dispatched; reconcile rather than reissuing
+the same rollout's stop decision.
+
+Once the exact clean exit is recorded,
+`install update-launch-plan --root /absolute/instance --database-secret-ref env:UPDATE_DB --rollout-id <id>`
+reads a launch plan, including the exit evidence digest, for the independent
+launch signer. This uses the same still-current preparation trust as the
+drain plan and cannot start a process.
+
+`install update-launch --root /absolute/instance --database-secret-ref env:UPDATE_DB`
+registers a separately signed `rustok.core_update_launch` decision. Provision
+an absolute `RUSTOK_INSTALL_UPDATE_LAUNCH_CONFIG` JSON file containing
+`controller_endpoint`, `launch_file`, `schema_evidence`, `recovery_evidence`
+and `tools`. Its separate trust anchor is
+`RUSTOK_INSTALL_LAUNCH_SUPERVISOR_PUBLIC_KEY`. The two evidence files must
+hash to their respective digests in the signed document. The command prints
+only the bounded JSON handoff: publish it atomically to the opted-in
+supervisor's local handoff path. Registering a launch does not acknowledge
+boot, admit workers or mark the replacement Active.
+
 ## Commands
 
 Every `install plan`, `install preflight`, and `install apply` invocation

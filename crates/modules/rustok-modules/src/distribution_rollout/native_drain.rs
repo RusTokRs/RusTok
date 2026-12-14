@@ -3,6 +3,7 @@
 use super::*;
 
 const NATIVE_DRAIN_DISPATCH_SECONDS: i64 = 15;
+const NATIVE_DRAIN_DECISION_SECONDS: i64 = 300;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModuleStaticNativeDrainClaimCommand {
@@ -55,6 +56,7 @@ pub struct ModuleStaticNativeDrainAuthorizationCommand {
     pub node_id: String,
     pub expected_plan_digest: String,
     pub maintenance_evidence_digest: String,
+    pub expires_at: DateTime<Utc>,
     pub context: ModuleCommandContext,
 }
 
@@ -81,6 +83,10 @@ pub struct ModuleStaticNativePredecessorDrainReceipt {
     pub node_id: String,
     pub idempotency_key: Uuid,
     pub evidence_digest: String,
+}
+
+impl ModuleStaticNativeDrainAuthorizationCommand {
+    pub const MAX_LIFETIME_SECONDS: i64 = NATIVE_DRAIN_DECISION_SECONDS;
 }
 
 impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
@@ -127,6 +133,14 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         }
         if native_predecessor_drain_recorded(&tx, command.rollout_id).await? {
             return Err(ModuleStaticDistributionRolloutError::InvalidTransition);
+        }
+        let now = rollout_lease_database_now(&tx).await?;
+        if command.expires_at <= now
+            || command.expires_at - now > chrono::Duration::seconds(NATIVE_DRAIN_DECISION_SECONDS)
+        {
+            return Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+                "native maintenance decision is expired or unbounded".into(),
+            ));
         }
         persist_authorization(&tx, &command).await?;
         tx.commit().await.map_err(store_error)?;
@@ -397,10 +411,19 @@ async fn claim_native_drain_with_heads(
         }
         Some(_) => return Ok(None),
         None => {
+            // Legacy authorizations without a decision deadline are never
+            // dispatched. Already-issued windows and clean-exit records are
+            // retained; there is no second dispatch after expiry.
+            let Some(decision_deadline) =
+                grant.decision_expires_at.filter(|deadline| *deadline > now)
+            else {
+                return Ok(None);
+            };
             let expiry = now
                 .checked_add_signed(chrono::Duration::seconds(NATIVE_DRAIN_DISPATCH_SECONDS))
                 .ok_or(ModuleStaticDistributionRolloutError::LeaseOverflow)?
-                .min(active_expiry);
+                .min(active_expiry)
+                .min(decision_deadline);
             persist_dispatch(tx, rollout_id, command, expiry).await?;
             expiry
         }
@@ -479,6 +502,7 @@ struct DrainAuthorization {
     node_id: String,
     trace_id: String,
     correlation_id: Uuid,
+    decision_expires_at: Option<DateTime<Utc>>,
     dispatch: Option<NativeDrainDispatch>,
 }
 
@@ -490,7 +514,7 @@ async fn load_authorization(
     tx.query_one_raw(Statement::from_sql_and_values(
         backend.db_backend(),
         format!("SELECT idempotency_key, plan_digest, request_digest, node_id, trace_id, correlation_id,
-            dispatch_key, dispatch_actor_id, dispatch_expires_at FROM module_static_native_drain_authorizations WHERE rollout_id = {}", backend.placeholder(1)),
+            decision_expires_at, dispatch_key, dispatch_actor_id, dispatch_expires_at FROM module_static_native_drain_authorizations WHERE rollout_id = {}", backend.placeholder(1)),
         vec![backend.uuid_value(rollout_id)],
     )).await.map_err(store_error)?.map(|row| {
         Ok(DrainAuthorization {
@@ -500,6 +524,7 @@ async fn load_authorization(
             node_id: row.try_get("", "node_id").map_err(store_error)?,
             trace_id: row.try_get("", "trace_id").map_err(store_error)?,
             correlation_id: uuid_from_row(&row, "correlation_id", backend).map_err(store_error)?,
+            decision_expires_at: backend.optional_datetime_from_row(&row, "decision_expires_at").map_err(store_error)?,
             dispatch: match optional_uuid_from_row(&row, "dispatch_key", backend)? {
                 None => None,
                 Some(key) => Some(NativeDrainDispatch {
@@ -527,7 +552,7 @@ async fn persist_authorization(
         };
     }
     let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
-    let values = (1..=9)
+    let values = (1..=10)
         .map(|n| backend.placeholder(n))
         .collect::<Vec<_>>()
         .join(", ");
@@ -537,7 +562,7 @@ async fn persist_authorization(
             format!(
                 "INSERT INTO module_static_native_drain_authorizations (
             rollout_id, node_id, plan_digest, maintenance_evidence_digest, request_digest,
-            idempotency_key, actor_id, trace_id, correlation_id, role
+            idempotency_key, actor_id, trace_id, correlation_id, decision_expires_at, role
             ) VALUES ({values}, 'monolith') ON CONFLICT DO NOTHING"
             ),
             vec![
@@ -550,6 +575,7 @@ async fn persist_authorization(
                 backend.uuid_value(command.context.actor_id),
                 command.context.trace_id.clone().into(),
                 backend.uuid_value(command.context.correlation_id),
+                backend.datetime_value(command.expires_at),
             ],
         ))
         .await

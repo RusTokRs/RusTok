@@ -162,8 +162,9 @@ the drain-only client credentials under
 as the normal controller configuration. It uses the same controller endpoint
 but must not reuse the execution certificate.
 
-The supervisor polls for an already approved owner decision for its exact
-running predecessor. One dispatch key may be replayed within the original
+While its existing child serves, the opt-in supervisor keeps polling the
+preparation-only port for the next image. It separately polls for an already
+approved, time-bounded owner decision for its exact running predecessor. One dispatch key may be replayed within the original
 15-second maximum, without extending the window. It rechecks the assignment,
 actual local health and controller authorization before removing ingress.
 A missing, expired or unavailable dispatch leaves the process serving under its
@@ -184,8 +185,8 @@ the same launch fence. The PID receipt proves signed PostgreSQL/owner boot,
 not HTTP readiness. Its guard can send one separately authorized worker
 decision to that PID over the private pipe; the reply confirms consumption,
 not startup. The application can then report live and ready on the explicit
-loopback port. The stock daemon does not orchestrate these calls yet, and
-no public traffic is admitted during this stage.
+loopback port. The opt-in paused successor handoff can supervise the boot, but the stock
+daemon does not orchestrate the later worker, traffic or Active transitions.
 
 On Linux, the ignored agent test
 `planned_stop_records_the_real_exit_without_failure_and_quarantines_uncertain_write`
@@ -225,6 +226,49 @@ The installer-persistence test
 `RUSTOK_NATIVE_AGENT_TEST_TLS_DIR` (including the execution certificate) to
 exercise the positive report against the real owner with a verified test
 HTTP child. It leaves the rollout at Activating, without an installer receipt.
+
+## Paused successor handoff
+
+For the existing `native_first_install` supervisor, explicitly enable
+`maintenance_drain` and provision its distinct drain credential. The
+optional `successor` object in the same config takes `handoff_file`,
+`signed_evidence_file`, `operations_release_id`, `loopback_port` and
+`environment` (the dedicated successor runtime allowlist). Set
+`RUSTOK_ARTIFACT_NODE_AGENT_LAUNCH_PUBLIC_KEY` independently. Use absolute
+paths and atomically publish the JSON returned by `install update-launch`
+only after the old exit has been acknowledged. The saved file is a hint:
+it must match the exact clean receipt retained by this running supervisor,
+both signed evidence hashes, the node and the tool release. Only the
+execution mTLS identity can claim the separately authorized launch.
+
+The supervisor waits up to five minutes after the confirmed exit for a usable
+handoff and owner dispatch. A missing, stale or mismatched handoff does not
+launch a process. A valid handoff permits one boot attempt under the
+existing exclusive fence;
+uncertain boot does not allow another attempt. This mode retains the exact
+paused child for up to five minutes, until shutdown or a child failure,
+and does not send worker or traffic admission. On timeout it requests a
+clean drain; it does not bind ingress or report Active. There is no
+automatic crash/restart resumption of this handoff.
+
+## Successor serving lease
+
+The supervisor API can keep the exact IPv4 loopback ingress listener after
+the temporary publication ends. The caller must explicitly supply the key
+of a separately approved serving lease after the original ingress receipt.
+The same execution mTLS principal reads that grant, and the existing child
+must acknowledge the exact handoff over its private pipe before the
+listener's deadline changes. Reads of the same generation never extend it.
+Only a successful next-generation renewal based on fresh `/health` and
+`/health/ready` measurements through the same bridge can extend it. Failure
+to confirm current authority or meet the deadline closes the listener and
+its connections. Stock update orchestration, production evidence, public
+routing and the `Active` transition are not wired by this API.
+
+The Linux test `successor_bridge_retains_listener_and_withdraws_on_serving_lease_loss`
+uses a verified local test child, a test-owned Modules port and disposable
+execution mTLS credentials in `RUSTOK_NATIVE_AGENT_TEST_TLS_DIR`. It needs
+no real database or instance credentials.
 
 ## Dynamic sandbox mode
 

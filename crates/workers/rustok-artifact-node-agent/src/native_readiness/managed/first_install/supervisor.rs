@@ -8,9 +8,9 @@ use rustok_modules::ModuleStaticNativePredecessorDrainReceipt;
 #[cfg(test)]
 use std::path::PathBuf;
 use std::{future::Future, net::Ipv4Addr};
+use tokio::net::TcpListener;
 #[cfg(test)]
-use tokio::net::TcpStream;
-use tokio::{net::TcpListener, time::timeout};
+use tokio::{net::TcpStream, time::timeout};
 const HEALTH_INTERVAL: Duration = Duration::from_secs(2);
 
 /// Exact clean exit of the supervised predecessor. Keep the OS evidence
@@ -305,6 +305,22 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use tonic::transport::{Certificate, Endpoint, Identity, server::TcpIncoming};
 
+    // Test-only executable implementing the paused pipe boundary with a
+    // real PID. Signature/owner checks in the real server are covered by
+    // the separate PostgreSQL successor boot probe.
+    use sha2::Digest;
+
+    const PAUSED_CHILD: &[u8] = br#"#!/bin/sh
+set -eu
+[ "$1" = native-managed-update ]
+IFS= read -r image < "$RUSTOK_CORE_UPDATE_LAUNCH_FILE"
+printf '{"rollout_id":"%s","node_id":"%s","dispatch_key":"%s","signed_evidence_digest":"%s","artifact_digest":"%s","process_id":%s}\n' \
+ "$RUSTOK_CORE_UPDATE_ROLLOUT_ID" "$RUSTOK_ARTIFACT_NODE_ID" "$RUSTOK_CORE_UPDATE_DISPATCH_KEY" "$RUSTOK_CORE_UPDATE_EVIDENCE_DIGEST" "$image" "$$"
+if IFS= read -r unexpected; then
+    exit 5
+fi
+"#;
+
     struct Owner {
         healthy: ModuleStaticDistributionAssignmentWorkItem,
         active: ModuleStaticDistributionAssignmentWorkItem,
@@ -519,8 +535,12 @@ mod tests {
             let root = fixtures.join(format!("planned-{reject_first}"));
             std::fs::create_dir(&root).unwrap();
             let snapshot = snapshot(&root);
-            let run = root.join("run-fixture");
-            std::fs::create_dir(&run).unwrap();
+            let layout = rustok_runtime::inspect_instance_layout(
+                root.join("instance").display().to_string(),
+                &root,
+            )
+            .unwrap();
+            let run = layout.run();
             let mut fence = FirstInstallFence::acquire(&run).unwrap();
             let node = Uuid::new_v4();
             let mut healthy = crate::native_preparer::test_work(node, b"old");
@@ -537,7 +557,7 @@ mod tests {
             active.assignment.phase = ModuleReconciliationPhase::Active;
             active.assignment.observation_revision = 3;
             active.expected_observation_revision = 3;
-            let mut next = crate::native_preparer::test_work(node, b"replacement");
+            let mut next = crate::native_preparer::test_work(node, PAUSED_CHILD);
             next.rollout.rollout_revision = 2;
             next.rollout.predecessor_rollout_id = Some(active.rollout.rollout_id);
             next.assignment.phase = ModuleReconciliationPhase::Prepared;
@@ -737,6 +757,85 @@ mod tests {
                         .await
                         .unwrap();
                     assert!(offer.is_live());
+
+                    let artifact = &offer.work().candidate_artifact_digest;
+                    let staged = layout.deployment_cache_entry(artifact).unwrap();
+                    std::fs::create_dir_all(staged.parent().unwrap()).unwrap();
+                    std::fs::write(&staged, PAUSED_CHILD).unwrap();
+                    rustok_runtime::materialize_role(
+                        &layout,
+                        rustok_runtime::RoleMaterializationRequest {
+                            operation_id: receipt.rollout_id,
+                            role: "monolith".into(),
+                            bundle_digest: offer.work().candidate.bundle_root_digest.clone(),
+                            artifact_digest: artifact.clone(),
+                        },
+                    )
+                    .unwrap();
+                    let launch_file = root.join("launch-fixture");
+                    let proof = format!("{artifact}\n");
+                    std::fs::write(&launch_file, &proof).unwrap();
+                    let runtime = std::collections::BTreeMap::from([
+                        (
+                            "DATABASE_URL".into(),
+                            "postgres://fixture@127.0.0.1:1/unused".into(),
+                        ),
+                        ("RUSTOK_ENV".into(), "test".into()),
+                        ("RUSTOK_CONFIG_DIR".into(), root.display().to_string()),
+                        (
+                            "RUSTOK_JWT_KEYRING_FILE".into(),
+                            launch_file.display().to_string(),
+                        ),
+                        (
+                            "RUSTOK_MODULES_MANIFEST".into(),
+                            launch_file.display().to_string(),
+                        ),
+                    ]);
+                    let operations_release_id = Uuid::new_v4();
+                    let config = crate::NativeSuccessorBootConfig {
+                        signed_evidence_file: &launch_file,
+                        supervisor_public_key: "fixture",
+                        operations_release_id,
+                        runtime_environment: &runtime,
+                        loopback_port: port,
+                    };
+                    let handoff = rustok_runtime::NativeUpdateLaunchHandoff {
+                        rollout_id: receipt.rollout_id,
+                        predecessor_rollout_id: receipt.predecessor_rollout_id,
+                        node_id: node,
+                        operations_release_id,
+                        drain_evidence_digest: receipt.evidence_digest.clone(),
+                        signed_evidence_digest: signed,
+                        launch_file_digest: format!(
+                            "sha256:{}",
+                            hex::encode(sha2::Sha256::digest(&proof))
+                        ),
+                        expires_unix_ms: (chrono::Utc::now() + chrono::Duration::seconds(10))
+                            .timestamp_millis(),
+                    };
+                    config.validate_handoff(&receipt, &handoff).unwrap();
+                    let mut wrong = handoff.clone();
+                    wrong.predecessor_rollout_id = Uuid::new_v4();
+                    assert!(config.validate_handoff(&receipt, &wrong).is_err());
+                    let mut expired = handoff;
+                    expired.expires_unix_ms = chrono::Utc::now().timestamp_millis();
+                    assert!(config.validate_handoff(&receipt, &expired).is_err());
+                    let boot = observer
+                        .start_managed_successor(offer, &layout, config)
+                        .await
+                        .unwrap();
+                    assert_ne!(boot.receipt().process_id, pid);
+                    assert_eq!(boot.receipt().rollout_id, receipt.rollout_id);
+                    assert!(layout.run().join(FENCE_FILE).exists());
+                    assert!(
+                        TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+                            .await
+                            .is_err()
+                    );
+                    boot.supervise_paused(std::future::ready(()), Duration::from_secs(1))
+                        .await
+                        .unwrap();
+                    assert!(!layout.run().join(FENCE_FILE).exists());
                     assert_eq!(owner.reports.lock().unwrap().len(), 1);
                 }
                 PlannedDrainOutcome::Unacknowledged { mut plan, .. } => {

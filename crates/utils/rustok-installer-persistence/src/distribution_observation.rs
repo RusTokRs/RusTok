@@ -35,7 +35,7 @@ pub struct InstallerOperationsTools {
 }
 
 impl InstallerOperationsTools {
-    fn verify(&self, now: DateTime<Utc>) -> Result<(), InstallExecutionError> {
+    pub(crate) fn verify(&self, now: DateTime<Utc>) -> Result<(), InstallExecutionError> {
         let verified = self
             .release
             .verify(&self.trusted_signer_public_key, now)

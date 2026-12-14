@@ -141,6 +141,30 @@ complete an explicit RBAC recovery separately; seeding never upgrades it.
 
 ### Signed evidence for a native successor
 
+Before a successor can be prepared, `CoreUpdatePreparation::stage` verifies a
+distinct `rustok.core_update_preparation` signature with the host-provisioned
+trust anchor. It checks the existing instance marker and the signed primary
+PostgreSQL identity, admitted bundle, staged monolith hash, recovery archive
+and rehearsal attestation, and live operations controller. Modules rechecks
+the owner revisions, signed predecessor and live local lease before writing
+one idempotent Preparing rollout. The observed release remains unchanged.
+This decision grants no maintenance, migration, launch, or serving authority.
+
+After the candidate reaches Prepared, the operator can inspect the
+credential-free exact drain plan via the same host provisioning. A separate
+`rustok.core_update_maintenance` approval signs the plan digest, both
+process artifact identities, target, instance, recovery evidence, operator
+and a bounded window. The Modules owner rechecks the exact plan and its
+database-clock expiry. A drain-only agent may claim one stop window capped
+by the maintenance deadline and the predecessor's live lease. A database
+constraint also prevents an older controller from writing a longer window.
+Legacy undispatched approvals are marked expired without changing their
+history and cannot be newly dispatched. Apply Modules migration
+`m20261214_000333_native_drain_decision_expiry` before using this command on
+an existing installation; authorization never applies schema itself.
+Recording the exact, already-dispatched clean exit remains possible after
+the window. The installer never reports it from the approval receipt.
+
 `CoreUpdateLaunch::verify_for_launch` accepts only the distinct
 `rustok.core_update_launch` contract, signed by the independently configured
 supervisor. It compares the current Modules plan and recorded stop with the
@@ -149,5 +173,12 @@ identity and signed operations-tool release. Signed schema/recovery evidence
 is mandatory. It produces only the command for a separately authorized
 Modules transaction. The dedicated paused successor host rechecks it against
 the measured PostgreSQL and live owner dispatch, then acknowledges its boot
-without starting workers or HTTP. The stock installer does not yet issue and
-orchestrate it. First-install evidence cannot stand in for it.
+without starting workers or HTTP. The separate update CLI authorizes this
+decision through Modules after checking the clean-exit record, stage,
+schema and recovery evidence, and live operations tools. It returns an
+exact local handoff, not a worker or traffic lease. The opted-in agent can
+use it to start one paused successor. The full update cutover and Active
+transition remain unwired. A signed first-install `install apply` cannot update an
+installed database: it stops before schema, session or rollout writes, even
+when the original evidence is still valid. The stock fixture exercises that
+refusal while the existing rollout remains Active and serving.

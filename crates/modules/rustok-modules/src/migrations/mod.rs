@@ -158,6 +158,7 @@ mod m20261214_000329_native_traffic_authorizations;
 mod m20261214_000330_native_ingress_authorizations;
 mod m20261214_000331_native_ingress_observations;
 mod m20261214_000332_native_serving_leases;
+mod m20261214_000333_native_drain_decision_expiry;
 
 use sea_orm_migration::prelude::MigrationTrait;
 
@@ -323,6 +324,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261214_000330_native_ingress_authorizations::Migration),
         Box::new(m20261214_000331_native_ingress_observations::Migration),
         Box::new(m20261214_000332_native_serving_leases::Migration),
+        Box::new(m20261214_000333_native_drain_decision_expiry::Migration),
     ]
 }
 

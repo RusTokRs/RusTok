@@ -36,7 +36,8 @@ tenant, locale and channel qualify. The block does not depend on Cart and is
 hidden when the module is disabled or there are no visible links.
 
 The manifest classifies the standalone routes as admin-only. The storefront
-surface is an inline Product-detail slot, not a standalone public route.
+surface is an inline Product-detail slot, declared as `storefront_support`
+rather than a standalone public route.
 
 The grouped recommendations query accepts optional `currencyCode`. When Pricing
 is enabled for the effective tenant and current channel, an explicit currency

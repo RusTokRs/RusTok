@@ -37,16 +37,20 @@ pub(super) async fn run(
             _ = &mut shutdown => break,
             _ = timer.tick() => {}
         }
-        match preparer.prepare_next().await {
-            Ok(Some(receipt)) if receipt.phase == ModuleReconciliationPhase::Failed => {
-                tracing::warn!("owner recorded the native preparation failure");
-            }
-            Ok(Some(_)) => tracing::info!("owner recorded native role preparation"),
-            Ok(None) => {}
-            Err(error) => tracing::warn!(%error, "native preparation was not acknowledged"),
-        }
+        report_preparation_pass(&mut preparer).await;
     }
     Ok(())
+}
+
+async fn report_preparation_pass(preparer: &mut NativeRolePreparer) {
+    match preparer.prepare_next().await {
+        Ok(Some(receipt)) if receipt.phase == ModuleReconciliationPhase::Failed => {
+            tracing::warn!("owner recorded the native preparation failure");
+        }
+        Ok(Some(_)) => tracing::info!("owner recorded native role preparation"),
+        Ok(None) => {}
+        Err(error) => tracing::warn!(%error, "native preparation was not acknowledged"),
+    }
 }
 
 fn init_tracing() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -77,6 +81,8 @@ pub(super) async fn run_local_first_install() -> Result<(), Box<dyn std::error::
         ingress_port: u16,
         #[serde(default)]
         maintenance_drain: bool,
+        #[serde(default)]
+        successor: Option<LocalSuccessorConfig>,
         environment: BTreeMap<String, String>,
     }
 
@@ -103,6 +109,17 @@ pub(super) async fn run_local_first_install() -> Result<(), Box<dyn std::error::
     if first.child_port == 0 || first.ingress_port == 0 || first.child_port == first.ingress_port {
         return Err("native first install needs two distinct nonzero loopback ports".into());
     }
+    let successor = match first.successor {
+        Some(config) if first.maintenance_drain => {
+            let key = std::env::var("RUSTOK_ARTIFACT_NODE_AGENT_LAUNCH_PUBLIC_KEY")?;
+            config.validate(&key)?;
+            Some((config, key))
+        }
+        Some(_) => {
+            return Err("a successor handoff requires explicit maintenance drain opt-in".into());
+        }
+        None => None,
+    };
     let config = NativeRolePreparerConfig::from_environment()?;
     let layout = resolve_instance_layout_from_environment()?;
     let tls = MutualTlsClientConfig::from_env_prefix(CONTROLLER_TLS_PREFIX)?;
@@ -162,7 +179,7 @@ pub(super) async fn run_local_first_install() -> Result<(), Box<dyn std::error::
         core.drain().await?;
         return Err("managed Core never reached Healthy".into());
     }
-    core.supervise_local_ingress(
+    let mut terminal = core.supervise_local_ingress(
         &mut observer,
         ingress,
         async { (&mut shutdown).await },
@@ -170,18 +187,181 @@ pub(super) async fn run_local_first_install() -> Result<(), Box<dyn std::error::
             let Some(drain_tls) = drain_tls else {
                 return std::future::pending().await;
             };
-            loop {
-                match NativeDrainReporter::connect(
-                    config.controller_endpoint.clone(), drain_tls.tls_config(), config.node_id,
-                ).await {
-                    Ok(reporter) => return reporter.wait_for_dispatch(receipt.rollout_id, config.poll_interval).await,
-                    Err(error) => tracing::warn!(%error, "native drain supervisor could not connect; retaining ingress"),
+            // The retained child remains Active while the same node prepares
+            // its next image. This connection only claims byte preparation;
+            // a separate drain certificate and owner decision still gate stop.
+            let preparation = async {
+                loop {
+                    report_preparation_pass(&mut preparer).await;
+                    tokio::time::sleep(config.poll_interval).await;
                 }
-                tokio::time::sleep(config.poll_interval).await;
+            };
+            let stop = async {
+                loop {
+                    match NativeDrainReporter::connect(
+                        config.controller_endpoint.clone(), drain_tls.tls_config(), config.node_id,
+                    ).await {
+                        Ok(reporter) => return reporter.wait_for_dispatch(receipt.rollout_id, config.poll_interval).await,
+                        Err(error) => tracing::warn!(%error, "native drain supervisor could not connect; retaining ingress"),
+                    }
+                    tokio::time::sleep(config.poll_interval).await;
+                }
+            };
+            tokio::pin!(preparation, stop);
+            tokio::select! {
+                biased;
+                plan = &mut stop => plan,
+                _ = &mut preparation => std::future::pending().await,
             }
         },
     )
-    .await?
-    .into_service_result()?;
+    .await?;
+    let stop = match terminal.planned_drain.take() {
+        Some(rustok_artifact_node_agent::PlannedDrainOutcome::Recorded(receipt)) => Some(receipt),
+        other => {
+            // Do not erase an unacknowledged stop or release its fence.
+            terminal.planned_drain = other;
+            None
+        }
+    };
+    terminal.into_service_result()?;
+    if let (Some(stopped), Some((successor, key))) = (stop, successor) {
+        run_paused_successor(
+            &mut observer,
+            &layout,
+            &successor,
+            &key,
+            stopped,
+            config.poll_interval,
+            async { (&mut shutdown).await },
+        )
+        .await?;
+    }
     Ok(())
+}
+
+#[cfg(any(target_os = "linux", windows))]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LocalSuccessorConfig {
+    handoff_file: std::path::PathBuf,
+    signed_evidence_file: std::path::PathBuf,
+    operations_release_id: uuid::Uuid,
+    loopback_port: u16,
+    environment: std::collections::BTreeMap<String, String>,
+}
+
+#[cfg(any(target_os = "linux", windows))]
+impl LocalSuccessorConfig {
+    fn boot_config<'a>(
+        &'a self,
+        key: &'a str,
+    ) -> rustok_artifact_node_agent::NativeSuccessorBootConfig<'a> {
+        rustok_artifact_node_agent::NativeSuccessorBootConfig {
+            signed_evidence_file: &self.signed_evidence_file,
+            supervisor_public_key: key,
+            operations_release_id: self.operations_release_id,
+            runtime_environment: &self.environment,
+            loopback_port: self.loopback_port,
+        }
+    }
+
+    fn validate(&self, key: &str) -> Result<(), String> {
+        if !self.handoff_file.is_absolute() || self.handoff_file == self.signed_evidence_file {
+            return Err("successor handoff requires its own absolute delivery path".into());
+        }
+        self.boot_config(key).validate_settings()
+    }
+}
+
+#[cfg(any(target_os = "linux", windows))]
+async fn run_paused_successor(
+    observer: &mut rustok_artifact_node_agent::NativeReadinessObserver,
+    layout: &rustok_runtime::InstanceLayout,
+    config: &LocalSuccessorConfig,
+    key: &str,
+    stopped: rustok_modules::ModuleStaticNativePredecessorDrainReceipt,
+    poll_interval: std::time::Duration,
+    shutdown: impl std::future::Future<Output = ()>,
+) -> Result<(), String> {
+    use std::time::Duration;
+    use tokio::time::{Instant, sleep, timeout_at};
+
+    tokio::pin!(shutdown);
+    const HANDOFF_LIMIT: Duration = Duration::from_secs(300);
+    const PAUSED_LIMIT: Duration = Duration::from_secs(300);
+    let deadline = Instant::now() + HANDOFF_LIMIT;
+    let handoff = tokio::select! {
+        biased;
+        _ = &mut shutdown => return Ok(()),
+        result = timeout_at(deadline, async {
+            loop {
+                if let Some(handoff) = read_local_launch_handoff(&config.handoff_file).await? {
+                    return Ok::<_, String>(handoff);
+                }
+                sleep(poll_interval).await;
+            }
+        }) => result.map_err(|_| "no signed successor handoff after the confirmed stop")??,
+    };
+
+    // Only transport retries are repeated, always with this same dispatch key.
+    // After receiving a grant we try the boot once, never restart it here.
+    let dispatch = uuid::Uuid::new_v4();
+    let grant = tokio::select! {
+        biased;
+        _ = &mut shutdown => return Ok(()),
+        result = timeout_at(deadline, async {
+            loop {
+                config.boot_config(key).validate_handoff(&stopped, &handoff)?;
+                match observer.claim_successor_launch(&stopped, &handoff.signed_evidence_digest, dispatch).await {
+                    Ok(Some(grant)) => return Ok::<_, String>(grant),
+                    Ok(None) => {}
+                    Err(error) => tracing::warn!(%error, "paused successor launch dispatch not acknowledged"),
+                }
+                sleep(poll_interval).await;
+            }
+        }) => result.map_err(|_| "no usable owner successor launch dispatch")??,
+    };
+    let boot = tokio::select! {
+        biased;
+        _ = &mut shutdown => return Ok(()),
+        result = observer.start_managed_successor(grant, layout, config.boot_config(key)) => result?,
+    };
+    tracing::info!(rollout_id = %boot.receipt().rollout_id, pid = boot.receipt().process_id,
+        "successor boot recorded; workers and traffic have not been admitted");
+    boot.supervise_paused(shutdown, PAUSED_LIMIT).await
+}
+
+#[cfg(any(target_os = "linux", windows))]
+async fn read_local_launch_handoff(
+    path: &std::path::Path,
+) -> Result<Option<rustok_runtime::NativeUpdateLaunchHandoff>, String> {
+    use std::io::Read;
+    let path = path.to_owned();
+    tokio::task::spawn_blocking(move || {
+        const MAX_BYTES: u64 = 8192;
+        let invalid = || "successor delivery must be a bounded regular JSON file".to_string();
+        let meta = match std::fs::symlink_metadata(&path) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err(invalid()),
+        };
+        if !path.is_absolute() || !meta.is_file() || meta.len() > MAX_BYTES {
+            return Err(invalid());
+        }
+        let mut bytes = Vec::new();
+        std::fs::File::open(path)
+            .map_err(|_| invalid())?
+            .take(MAX_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| invalid())?;
+        if bytes.len() as u64 > MAX_BYTES {
+            return Err(invalid());
+        }
+        serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|_| invalid())
+    })
+    .await
+    .map_err(|_| "successor handoff read did not complete".to_string())?
 }

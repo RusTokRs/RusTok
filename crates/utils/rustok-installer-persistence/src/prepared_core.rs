@@ -43,7 +43,7 @@ use crate::{
 
 pub const CORE_INSTALL_PREPARATION_CONTRACT: &str = "rustok.core_install_preparation";
 pub const CORE_UPDATE_LAUNCH_CONTRACT: &str = "rustok.core_update_launch";
-const TARGET_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const TARGET_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// PostgreSQL catalog/endpoint identity measured by the independent supervisor.
 /// No credential or connection URI is accepted in this structure.
@@ -286,7 +286,7 @@ impl CoreUpdateLaunch {
     }
 }
 
-fn verify_core_supervisor_evidence(
+pub(crate) fn verify_core_supervisor_evidence(
     payload: &impl Serialize,
     key: &str,
     proof: &str,
@@ -903,7 +903,13 @@ async fn inspect_target(
         error("cannot read the prepared PostgreSQL identity with the configured credentials")
     })?
     .ok_or_else(|| {
-        error("Core install requires an empty prepared primary database before migration")
+        if empty {
+            error(
+                "Signed first-install apply requires an empty prepared PostgreSQL primary; it cannot update an existing installation",
+            )
+        } else {
+            error("Core target identity requires a prepared PostgreSQL primary")
+        }
     })?;
     let invalid = |_| error("Core target identity requires an exact PostgreSQL TCP endpoint");
     Ok(CoreInstallTarget {
@@ -931,7 +937,7 @@ fn valid_reference(value: &str, max: usize) -> bool {
         && !value.chars().any(char::is_control)
 }
 
-fn valid_digest(value: &str) -> bool {
+pub(crate) fn valid_digest(value: &str) -> bool {
     value.strip_prefix("sha256:").is_some_and(|hex| {
         hex.len() == 64
             && hex

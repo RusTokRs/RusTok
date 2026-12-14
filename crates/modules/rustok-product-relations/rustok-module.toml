@@ -26,3 +26,12 @@ nav_order = 16
 default_locale = "en"
 supported_locales = ["en", "ru"]
 leptos_locales_path = "admin/locales"
+
+# Product detail embeds this package; it does not own a storefront route.
+[provides.storefront_support]
+leptos_crate = "rustok-product-relations-storefront"
+
+[provides.storefront_support.i18n]
+default_locale = "en"
+supported_locales = ["en", "ru"]
+leptos_locales_path = "storefront/locales"

@@ -5,6 +5,7 @@ use std::{net::Ipv4Addr, path::PathBuf, time::Duration};
 use tokio::{
     io::copy_bidirectional,
     net::{TcpListener, TcpStream},
+    sync::watch,
     task::{JoinHandle, JoinSet},
     time::{Instant, sleep_until, timeout},
 };
@@ -14,7 +15,10 @@ const IO_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Owns the real local ingress. Dropping the guard withdraws the listener
 /// and all in-flight connections instead of leaving a detached forwarder.
-pub(super) struct LocalIngress(JoinHandle<()>);
+pub(super) struct LocalIngress {
+    task: JoinHandle<()>,
+    deadline: watch::Sender<Option<Instant>>,
+}
 
 impl LocalIngress {
     pub(super) fn start(
@@ -24,15 +28,26 @@ impl LocalIngress {
         port: u16,
         deadline: Option<Instant>,
     ) -> Self {
-        Self(tokio::spawn(async move {
+        let (deadline, mut window) = watch::channel(deadline);
+        let task = tokio::spawn(async move {
             let mut connections = JoinSet::new();
             loop {
+                let until = *window.borrow_and_update();
+                if until.is_some_and(|until| Instant::now() >= until) {
+                    break;
+                }
                 tokio::select! {
                     biased;
-                    _ = async { if let Some(deadline) = deadline { sleep_until(deadline).await } else { std::future::pending::<()>().await } } => break,
+                    changed = window.changed() => {
+                        if changed.is_err() { break; }
+                    }
+                    _ = async { if let Some(until) = until { sleep_until(until).await } else { std::future::pending::<()>().await } } => {}
                     _ = connections.join_next(), if !connections.is_empty() => {}
                     accepted = listener.accept(), if connections.len() < INGRESS_LIMIT => {
                         let Ok((mut client, _)) = accepted else { break; };
+                        if window.borrow().is_some_and(|until| Instant::now() >= until) {
+                            break;
+                        }
                         let executable = executable.clone();
                         connections.spawn(async move {
                             let verify = || async {
@@ -54,16 +69,37 @@ impl LocalIngress {
                     }
                 }
             }
-        }))
+        });
+        Self { task, deadline }
+    }
+
+    /// Change a still-live bounded window without replacing the listener or
+    /// the connections it owns. Unbounded first-install ingress is unchanged.
+    /// The supervisor must prove the owner transition before calling this.
+    pub(super) fn replace_live_deadline(&mut self, next: Instant) -> Result<(), String> {
+        if !self.task.is_finished()
+            && self.deadline.send_if_modified(|current| {
+                let now = Instant::now();
+                if !current.is_some_and(|until| now < until) || now >= next {
+                    return false;
+                }
+                *current = Some(next);
+                true
+            })
+        {
+            Ok(())
+        } else {
+            Err("successor ingress window is no longer live".into())
+        }
     }
 
     pub(super) fn is_finished(&self) -> bool {
-        self.0.is_finished()
+        self.task.is_finished()
     }
 
     pub(super) async fn close(&mut self) {
-        self.0.abort();
-        if let Err(error) = (&mut self.0).await
+        self.task.abort();
+        if let Err(error) = (&mut self.task).await
             && !error.is_cancelled()
         {
             tracing::warn!("local Core ingress task did not exit normally");
@@ -73,8 +109,24 @@ impl LocalIngress {
 
 impl Drop for LocalIngress {
     fn drop(&mut self) {
-        self.0.abort();
+        self.task.abort();
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn expired_ingress_window_cannot_be_replaced_even_before_the_task_wakes() {
+    let (deadline, _window) = watch::channel(Some(Instant::now() - Duration::from_millis(1)));
+    let mut bridge = LocalIngress {
+        task: tokio::spawn(std::future::pending()),
+        deadline,
+    };
+    assert!(
+        bridge
+            .replace_live_deadline(Instant::now() + Duration::from_secs(1))
+            .is_err()
+    );
+    bridge.close().await;
 }
 
 #[cfg(all(test, target_os = "linux"))]

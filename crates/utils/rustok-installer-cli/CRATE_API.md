@@ -47,7 +47,23 @@
    - Options: Same as `install plan` plus `--lock-owner`, `--lock-ttl-secs`, `--pg-admin-url`.
    - Behavior: Executes the complete installer state machine through `rustok-installer`. Dry-run mode evaluates and returns preflight report without state mutations.
 
-6. **`install status`:**
+6. **`install update-stage`:**
+   - Options: An absolute installed `--root` and a local `--database-secret-ref`.
+   - Behavior: Uses host-provisioned trust, operations tools and an independently signed
+     update preparation to queue the exact candidate. The receipt is Preparing,
+     never an activation, migration or stop authorization.
+
+7. **`install update-drain-plan` / `install update-maintenance`:**
+   - Inspect the current exact drain plan without mutation, or register one
+     independently signed, time-bounded maintenance decision. The CLI does
+     not stop the process and cannot acknowledge its exit.
+
+8. **`install update-launch-plan` / `install update-launch`:**
+   - After the exact stop is recorded, inspect the launch plan or submit a
+     separate signed launch decision. Launch prints a local JSON handoff for
+     the supervisor; it does not grant worker admission.
+
+9. **`install status`:**
    - Behavior: Reads and displays the latest durable installer session from persistence.
 
 ### Error Taxonomy
@@ -59,7 +75,7 @@
 
 ## 4. Usage Patterns & Invariants
 
-- **Bootstrap Isolation:** Plan, preflight, and apply declare explicit targets:
+- **Bootstrap Isolation:** Plan, preflight, apply, and native update commands declare explicit targets:
   stock CLI dispatch must not initialize the ambient runtime for them. Apply
   admits and opens only the plan's target through installer ports; status
   continues to read from the selected runtime database.

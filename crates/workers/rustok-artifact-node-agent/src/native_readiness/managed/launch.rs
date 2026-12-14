@@ -3,7 +3,8 @@
 use std::{collections::BTreeMap, path::Path, process::Stdio, time::Duration};
 
 use rustok_artifact_node_transport::proto::{
-    ClaimSuccessorIngressRequest, ClaimSuccessorLaunchRequest, RecordSuccessorIngressRequest,
+    ClaimSuccessorIngressRequest, ClaimSuccessorLaunchRequest, ReadSuccessorServingRequest,
+    RecordSuccessorIngressRequest, RenewSuccessorServingRequest, SuccessorServingResponse,
     claim_successor_ingress_response, claim_successor_launch_response,
 };
 use rustok_modules::{
@@ -20,8 +21,8 @@ use rustok_runtime::{
     MANAGED_CORE_UPDATE_EVIDENCE_ENV, MANAGED_CORE_UPDATE_LAUNCH_FILE_ENV,
     MANAGED_CORE_UPDATE_OPS_ENV, MANAGED_CORE_UPDATE_ROLLOUT_ENV, MANAGED_CORE_UPDATE_SIGNER_ENV,
     MANAGED_UPDATE_WORKER_FRAME_MAX, ManagedUpdateServingAdmission, ManagedUpdateTrafficAdmission,
-    ManagedUpdateWorkerAdmission, NativeRoleProbeSnapshot, RoleMaterializationRequest,
-    snapshot_native_role_for_probe,
+    ManagedUpdateWorkerAdmission, NativeRoleProbeSnapshot, NativeUpdateLaunchHandoff,
+    RoleMaterializationRequest, snapshot_native_role_for_probe,
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
@@ -31,12 +32,17 @@ use tokio::{
 use uuid::Uuid;
 
 use super::super::{
-    NativeReadinessObserver, NativeServingStatus, decode_aggregate_readiness, exact_listener,
-    loopback_reply,
+    ListeningSocket, NativeReadinessObserver, NativeServingStatus, decode_aggregate_readiness,
+    exact_listener, loopback_reply,
 };
 use super::{first_install::FirstInstallFence, ingress::LocalIngress};
 use crate::native_lease::{REVISION, RPC_TIMEOUT, rpc_error, validate_protocol};
 use sha2::{Digest, Sha256};
+
+const INGRESS_RECHECK: Duration = Duration::from_millis(200);
+const INGRESS_IO_BUDGET: Duration = Duration::from_millis(750);
+const INGRESS_DEADLINE_MARGIN: Duration = Duration::from_millis(500);
+const SERVING_RENEW_BEFORE: Duration = Duration::from_secs(2);
 
 /// Exact launch preparation held by the executor that accepted the owner's
 /// dispatch. It cannot be constructed out of a stop receipt or initial install.
@@ -94,6 +100,59 @@ pub struct NativeSuccessorBootConfig<'a> {
     /// Explicit runtime inputs; do not inherit the agent environment.
     pub runtime_environment: &'a BTreeMap<String, String>,
     pub loopback_port: u16,
+}
+
+impl NativeSuccessorBootConfig<'_> {
+    pub fn validate_settings(&self) -> Result<(), String> {
+        if !self.signed_evidence_file.is_absolute()
+            || self.supervisor_public_key.is_empty()
+            || self.operations_release_id.is_nil()
+            || self.loopback_port == 0
+        {
+            return Err("managed successor boot requires explicit signed deployment inputs".into());
+        }
+        validate_successor_environment(self.runtime_environment)
+    }
+
+    /// Check an operator-provisioned file against the confirmed stop before
+    /// asking the owner for any dispatch. The owner and child independently
+    /// verify the signed evidence; this local handoff alone is not authority.
+    pub fn validate_handoff(
+        &self,
+        stopped: &ModuleStaticNativePredecessorDrainReceipt,
+        handoff: &NativeUpdateLaunchHandoff,
+    ) -> Result<(), String> {
+        self.validate_settings()?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
+            .ok_or("cannot read the successor handoff clock")?;
+        if handoff.rollout_id != stopped.rollout_id
+            || handoff.predecessor_rollout_id != stopped.predecessor_rollout_id
+            || handoff.node_id.to_string() != stopped.node_id
+            || handoff.drain_evidence_digest != stopped.evidence_digest
+            || handoff.operations_release_id != self.operations_release_id
+            || handoff.expires_unix_ms <= now
+            || !valid_digest(&handoff.signed_evidence_digest)
+            || !valid_digest(&handoff.launch_file_digest)
+        {
+            return Err(
+                "successor handoff does not match the exact clean exit or has expired".into(),
+            );
+        }
+        if !std::fs::symlink_metadata(self.signed_evidence_file)
+            .is_ok_and(|meta| meta.is_file() && meta.len() <= 64 * 1024)
+            || rustok_runtime::verify_native_artifact_digest(
+                self.signed_evidence_file,
+                &handoff.launch_file_digest,
+            )
+            .is_err()
+        {
+            return Err("successor launch file does not match the authorized handoff".into());
+        }
+        Ok(())
+    }
 }
 
 /// Paused real server process holding the same exclusive local launch fence
@@ -349,6 +408,32 @@ impl ManagedSuccessorBoot {
         publication_key: Uuid,
         shutdown: impl std::future::Future<Output = ()>,
     ) -> Result<(), String> {
+        self.supervise_renewable_ingress_bridge(
+            observer,
+            listener,
+            publication_key,
+            |_| std::future::pending(),
+            shutdown,
+        )
+        .await
+    }
+
+    /// Retain one loopback listener across the independent serving handoff.
+    /// The trusted caller may supply the key of an already owner-authorized
+    /// lease after seeing the exact live ingress receipt. A receipt alone
+    /// cannot open a serving lease. This never reports Active.
+    pub async fn supervise_renewable_ingress_bridge<F, Offer>(
+        &mut self,
+        observer: &mut NativeReadinessObserver,
+        listener: tokio::net::TcpListener,
+        publication_key: Uuid,
+        offer_serving_key: F,
+        shutdown: impl std::future::Future<Output = ()>,
+    ) -> Result<(), String>
+    where
+        F: FnOnce(ModuleStaticNativeIngressObservationReceipt) -> Offer,
+        Offer: std::future::Future<Output = Result<Uuid, String>>,
+    {
         use std::net::{IpAddr, Ipv4Addr};
         use tokio::time::{sleep, sleep_until};
         let worker_key = self
@@ -387,12 +472,7 @@ impl ManagedSuccessorBoot {
         {
             return Err("successor ingress targets a different process or port".into());
         }
-        let deadline = work
-            .remaining_window()
-            .and_then(|budget| budget.checked_sub(Duration::from_millis(500)))
-            .and_then(|budget| sent.checked_add(budget))
-            .filter(|deadline| *deadline > Instant::now())
-            .ok_or("successor ingress has no live window")?;
+        let mut deadline = ingress_deadline(sent, work.remaining_window())?;
         if exact_listener(&mut self.child, &self.snapshot, self.loopback_port).await?
             != original_socket
             || Instant::now() >= deadline
@@ -410,63 +490,183 @@ impl ManagedSuccessorBoot {
             let observation = tokio::select! {
                 biased;
                 _ = &mut shutdown => return Ok(()),
-                measurement = timeout_at(deadline.min(Instant::now() + Duration::from_millis(750)), async {
-                    let (serving_digest, ready_digest, readiness_status) = observe_ingress_http(
-                        &self.http, work.ingress_port,
-                    ).await?;
-                    if ingress.is_finished()
-                        || exact_listener(&mut self.child, &self.snapshot, self.loopback_port).await? != original_socket
-                    {
-                        return Err("successor listener changed during ingress observation".into());
-                    }
-                    Ok::<_, String>(ModuleStaticNativeIngressObservation {
-                        rollout_id: work.boot.rollout_id, publication_key, dispatch_key,
-                        process_id: work.boot.process_id, ingress_port: work.ingress_port,
-                        backend_port: work.backend_port, checked_at: chrono::Utc::now(),
-                        serving_body_digest: serving_digest, readiness_body_digest: ready_digest, readiness_status,
-                    })
-                }) => measurement.map_err(|_| "successor ingress expired before observation")??,
+                measurement = timeout_at(
+                    deadline.min(Instant::now() + INGRESS_IO_BUDGET),
+                    self.measure_ingress(&work, &ingress, original_socket),
+                ) => measurement.map_err(|_| "successor ingress expired before observation")??,
             };
-            tokio::select! {
+            let receipt = tokio::select! {
                 biased;
                 _ = &mut shutdown => return Ok(()),
-                receipt = timeout_at(deadline.min(Instant::now() + Duration::from_millis(750)), observer.record_successor_ingress(&work, observation)) => {
-                    receipt.map_err(|_| "successor ingress expired before evidence acknowledgement")??;
-                }
+                receipt = timeout_at(
+                    deadline.min(Instant::now() + INGRESS_IO_BUDGET),
+                    observer.record_successor_ingress(&work, observation),
+                ) => receipt.map_err(|_| "successor ingress expired before evidence acknowledgement")??,
+            };
+            if Instant::now() >= deadline || ingress.is_finished() {
+                return Err("successor ingress expired before its serving offer".into());
             }
+            let offer = offer_serving_key(receipt);
+            tokio::pin!(offer);
+            let mut lease: Option<ModuleStaticNativeServingLease> = None;
+
             loop {
-                tokio::select! {
+                let key = tokio::select! {
                     biased;
                     _ = &mut shutdown => return Ok(()),
                     _ = sleep_until(deadline) => return Ok(()),
-                    _ = sleep(Duration::from_millis(200)) => {}
-                }
+                    key = &mut offer, if lease.is_none() => Some(key?),
+                    _ = sleep(INGRESS_RECHECK) => None,
+                };
                 if ingress.is_finished() {
                     return Err("successor ingress forwarder stopped".into());
                 }
-                let checked = tokio::select! {
+
+                if let Some(key) = key {
+                    let adopted = tokio::select! {
+                        biased;
+                        _ = &mut shutdown => return Ok(()),
+                        result = timeout_at(deadline, async {
+                            let sent = Instant::now();
+                            let granted = timeout(INGRESS_IO_BUDGET, observer.read_successor_serving(&work, key))
+                                .await.map_err(|_| "successor serving offer could not be confirmed in time")??;
+                            if granted.generation != 1 {
+                                return Err("successor serving handoff requires the original generation".into());
+                            }
+                            let until = ingress_deadline(sent, granted.remaining_window())?;
+                            timeout_at(until, async {
+                                self.confirm_serving_handoff(&granted).await?;
+                                self.check_ingress_listener(&ingress, original_socket).await
+                            }).await.map_err(|_| "successor serving lease expired during the application handoff")??;
+                            Ok::<_, String>((granted, until))
+                        }) => result.map_err(|_| "temporary bridge expired during serving handoff")??,
+                    };
+                    // Only an exact application acknowledgement can transfer the
+                    // still-live bridge to an independently confirmed owner lease.
+                    ingress.replace_live_deadline(adopted.1)?;
+                    deadline = adopted.1;
+                    lease = Some(adopted.0);
+                    continue;
+                }
+
+                let update = tokio::select! {
                     biased;
                     _ = &mut shutdown => return Ok(()),
-                    _ = sleep_until(deadline) => return Ok(()),
-                    result = timeout(Duration::from_millis(750), async {
-                        let current = observer.claim_successor_ingress(self.receipt.rollout_id, publication_key, dispatch_key)
-                            .await?.ok_or("owner withdrew successor ingress")?;
-                        let mut expected = work.clone();
-                        expected.issued_at = current.issued_at;
-                        if current != expected || current.remaining_window().is_none() {
-                            return Err("successor ingress scope or deadline changed".into());
+                    result = timeout_at(deadline.min(Instant::now() + INGRESS_IO_BUDGET), async {
+                        self.check_ingress_listener(&ingress, original_socket).await?;
+                        let sent = Instant::now();
+                        if let Some(current) = lease.as_ref() {
+                            let observed = observer.read_successor_serving(&work, current.lease_key).await?;
+                            let bounded = checked_serving_deadline(current, &observed, sent, Some(deadline))?;
+                            if bounded < deadline {
+                                ingress.replace_live_deadline(bounded)?;
+                                deadline = bounded;
+                            }
+                            if bounded.saturating_duration_since(Instant::now()) > SERVING_RENEW_BEFORE {
+                                return Ok::<_, String>(None);
+                            }
+                            let (renewed, until) = timeout_at(bounded, async {
+                                let proof = self.measure_ingress(&work, &ingress, original_socket).await?;
+                                let sent = Instant::now();
+                                let next = observer.renew_successor_serving(&work, &observed, proof).await?;
+                                self.check_ingress_listener(&ingress, original_socket).await?;
+                                let until = checked_serving_deadline(&observed, &next, sent, None)?;
+                                Ok::<_, String>((next, until))
+                            }).await.map_err(|_| "successor serving lease expired before renewal")??;
+                            Ok(Some((Some(renewed), until)))
+                        } else {
+                            let current = observer.claim_successor_ingress(self.receipt.rollout_id, publication_key, dispatch_key)
+                                .await?.ok_or("owner withdrew successor ingress")?;
+                            let mut expected = work.clone();
+                            expected.issued_at = current.issued_at;
+                            if current != expected {
+                                return Err("successor ingress scope or deadline changed".into());
+                            }
+                            self.check_ingress_listener(&ingress, original_socket).await?;
+                            let until = ingress_deadline(sent, current.remaining_window())?;
+                            if until < deadline {
+                                Ok(Some((None, until)))
+                            } else {
+                                Ok(None)
+                            }
                         }
-                        if exact_listener(&mut self.child, &self.snapshot, self.loopback_port).await? != original_socket {
-                            return Err("successor replaced its exact listener".into());
-                        }
-                        Ok::<(), String>(())
-                    }) => result,
+                    }) => result.map_err(|_| "successor ingress revalidation timed out")??,
                 };
-                checked.map_err(|_| "successor ingress revalidation timed out")??;
+                if let Some((updated_lease, until)) = update {
+                    ingress.replace_live_deadline(until)?;
+                    deadline = until;
+                    lease = updated_lease;
+                }
             }
         }.await;
         ingress.close().await;
         running
+    }
+
+    async fn check_ingress_listener(
+        &mut self,
+        ingress: &LocalIngress,
+        original_socket: ListeningSocket,
+    ) -> Result<(), String> {
+        if ingress.is_finished()
+            || exact_listener(&mut self.child, &self.snapshot, self.loopback_port).await?
+                != original_socket
+        {
+            return Err("successor ingress or its exact backend listener stopped".into());
+        }
+        Ok(())
+    }
+
+    async fn measure_ingress(
+        &mut self,
+        work: &ModuleStaticNativeIngressWorkItem,
+        ingress: &LocalIngress,
+        original_socket: ListeningSocket,
+    ) -> Result<ModuleStaticNativeIngressObservation, String> {
+        self.check_ingress_listener(ingress, original_socket)
+            .await?;
+        let (serving_body_digest, readiness_body_digest, readiness_status) =
+            observe_ingress_http(&self.http, work.ingress_port).await?;
+        self.check_ingress_listener(ingress, original_socket)
+            .await?;
+        Ok(ModuleStaticNativeIngressObservation {
+            rollout_id: work.boot.rollout_id,
+            publication_key: work.publication_key,
+            dispatch_key: work.dispatch_key,
+            process_id: work.boot.process_id,
+            ingress_port: work.ingress_port,
+            backend_port: work.backend_port,
+            checked_at: chrono::Utc::now(),
+            serving_body_digest,
+            readiness_body_digest,
+            readiness_status,
+        })
+    }
+
+    /// Own the paused PID until deliberate shutdown, without emitting a
+    /// worker, traffic or serving admission. A surprise exit is fenced; a
+    /// supervised shutdown can release the local fence only after clean EOF.
+    pub async fn supervise_paused(
+        mut self,
+        shutdown: impl std::future::Future<Output = ()>,
+        max_wait: Duration,
+    ) -> Result<(), String> {
+        let expired = tokio::select! {
+            biased;
+            _ = shutdown => false,
+            status = self.child.wait() => return match status {
+                Ok(_) => Err("paused successor exited without a supervised drain".into()),
+                Err(_) => Err("could not confirm the status of the paused successor".into()),
+            },
+            _ = tokio::time::sleep(max_wait) => true,
+        };
+        self.drain().await?;
+        if expired {
+            return Err(
+                "paused successor drained without worker admission before its wait limit".into(),
+            );
+        }
+        Ok(())
     }
 
     pub async fn drain(mut self) -> Result<(), String> {
@@ -489,6 +689,38 @@ impl ManagedSuccessorBoot {
 
 /// The business-gated /health route and the diagnostic /health/ready route
 /// are deliberately distinct. The latter alone can succeed with traffic off.
+/// The owner replies with a clock sample and an expiry, not a duration
+/// starting on receipt. Subtract time in flight and a scheduling margin.
+fn ingress_deadline(sent: Instant, window: Option<Duration>) -> Result<Instant, String> {
+    window
+        .and_then(|budget| budget.checked_sub(INGRESS_DEADLINE_MARGIN))
+        .and_then(|budget| sent.checked_add(budget))
+        .filter(|deadline| *deadline > Instant::now())
+        .ok_or_else(|| "successor ingress has no live window".into())
+}
+
+fn checked_serving_deadline(
+    prior: &ModuleStaticNativeServingLease,
+    reply: &ModuleStaticNativeServingLease,
+    sent: Instant,
+    read_bound: Option<Instant>,
+) -> Result<Instant, String> {
+    let until = ingress_deadline(sent, reply.remaining_window())?;
+    match read_bound {
+        Some(bound)
+            if reply.generation == prior.generation && reply.expires_at == prior.expires_at =>
+        {
+            Ok(until.min(bound))
+        }
+        None if prior.generation.checked_add(1) == Some(reply.generation)
+            && reply.expires_at > prior.expires_at =>
+        {
+            Ok(until)
+        }
+        _ => Err("successor serving generation or expiry changed without an exact renewal".into()),
+    }
+}
+
 async fn observe_ingress_http(
     http: &reqwest::Client,
     port: u16,
@@ -533,7 +765,67 @@ fn validate_ingress_http(
     }
 }
 
+fn exact_serving_reply(
+    response: SuccessorServingResponse,
+    work: &ModuleStaticNativeIngressWorkItem,
+    key: Uuid,
+) -> Result<ModuleStaticNativeServingLease, String> {
+    validate_protocol(response.protocol_revision)?;
+    let lease: ModuleStaticNativeServingLease = serde_json::from_slice(&response.lease_json)
+        .map_err(|_| "invalid native successor serving lease")?;
+    let mut expected = work.clone();
+    // This is a clock sample taken when the original bridge was loaded,
+    // not a field in the immutable bridge identity.
+    expected.issued_at = lease.bridge.issued_at;
+    if lease.lease_key != key || lease.bridge != expected || lease.generation == 0 {
+        return Err("successor serving lease does not match the exact observed bridge".into());
+    }
+    Ok(lease)
+}
+
 impl NativeReadinessObserver {
+    async fn read_successor_serving(
+        &mut self,
+        work: &ModuleStaticNativeIngressWorkItem,
+        key: Uuid,
+    ) -> Result<ModuleStaticNativeServingLease, String> {
+        if key.is_nil() {
+            return Err("successor serving offer has no valid lease key".into());
+        }
+        let response = self
+            .controller
+            .read_successor_serving(ReadSuccessorServingRequest {
+                protocol_revision: REVISION,
+                rollout_id: work.boot.rollout_id.to_string(),
+                lease_key: key.to_string(),
+            })
+            .await
+            .map_err(rpc_error)?
+            .into_inner();
+        exact_serving_reply(response, work, key)
+    }
+
+    async fn renew_successor_serving(
+        &mut self,
+        work: &ModuleStaticNativeIngressWorkItem,
+        lease: &ModuleStaticNativeServingLease,
+        observation: ModuleStaticNativeIngressObservation,
+    ) -> Result<ModuleStaticNativeServingLease, String> {
+        let response = self
+            .controller
+            .renew_successor_serving(RenewSuccessorServingRequest {
+                protocol_revision: REVISION,
+                lease_key: lease.lease_key.to_string(),
+                expected_generation: lease.generation,
+                observation_json: serde_json::to_vec(&observation)
+                    .map_err(|_| "could not encode renewed successor ingress evidence")?,
+            })
+            .await
+            .map_err(rpc_error)?
+            .into_inner();
+        exact_serving_reply(response, work, lease.lease_key)
+    }
+
     async fn record_successor_ingress(
         &mut self,
         work: &ModuleStaticNativeIngressWorkItem,
@@ -614,16 +906,12 @@ impl NativeReadinessObserver {
         layout: &InstanceLayout,
         config: NativeSuccessorBootConfig<'_>,
     ) -> Result<ManagedSuccessorBoot, String> {
-        if !config.signed_evidence_file.is_absolute()
-            || !std::fs::symlink_metadata(config.signed_evidence_file)
-                .is_ok_and(|meta| meta.is_file())
-            || config.supervisor_public_key.is_empty()
-            || config.operations_release_id.is_nil()
-            || config.loopback_port == 0
+        config.validate_settings()?;
+        if !std::fs::symlink_metadata(config.signed_evidence_file)
+            .is_ok_and(|meta| meta.is_file() && meta.len() <= 64 * 1024)
         {
-            return Err("managed successor boot requires explicit signed deployment inputs".into());
+            return Err("managed successor boot requires bounded signed launch evidence".into());
         }
-        validate_successor_environment(config.runtime_environment)?;
         let mut fence = FirstInstallFence::acquire(&layout.run())?;
         let snapshot = grant.verify_staged_image(layout).await?;
         self.revalidate_successor_launch(&mut grant).await?;
@@ -1089,3 +1377,6 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod serving_tests;

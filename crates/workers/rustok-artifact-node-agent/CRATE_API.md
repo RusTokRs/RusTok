@@ -63,7 +63,15 @@ The agent operates under strict architectural isolation boundaries:
   Only a distinct IPv4 loopback entry is supported here. The agent checks
   both GET /health and GET /health/ready through that entry and records
   the evidence through the exact execution identity. It does not send an
-  Active report or bind to a public interface.
+  Active report or bind to a public interface. The guarded
+  `confirm_serving_handoff` sends an independently granted lease to the
+  same application PID once. `supervise_renewable_ingress_bridge` accepts
+  an explicit serving key after the ingress receipt, verifies it over the
+  execution mTLS connection and changes the existing listener's deadline
+  only after the exact child acknowledges it. It checks owner state and
+  renews with fresh business and readiness measurements through that same
+  listener. An expired, revoked, or otherwise unverified bridge closes
+  without rebinding. Stock orchestration still does not drive this handoff.
 - `NativeCandidatePreflight` (Linux and Windows): A point-in-time result for the verified diagnostic child, returned only after cleanup and a final lease renewal. It is separate from serving readiness and never changes slot, worker, or owner state.
 - `NodeWatchdog`: Active health monitor observing candidate execution windows and triggering recovery on failure.
 - `WatchdogConfig`, `WatchdogStatus`, `WatchdogRecoveryReceipt`: Configuration and outcome receipts for watchdog monitoring.

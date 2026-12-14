@@ -2,6 +2,22 @@
 use std::io::{self, BufRead};
 use uuid::Uuid;
 
+/// Local delivery hint emitted by the operator CLI after the owner records a
+/// launch decision. It is not authority to spawn a process: the retained
+/// supervisor must match its clean-exit receipt and claim via execution mTLS.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeUpdateLaunchHandoff {
+    pub rollout_id: Uuid,
+    pub predecessor_rollout_id: Uuid,
+    pub node_id: Uuid,
+    pub operations_release_id: Uuid,
+    pub drain_evidence_digest: String,
+    pub signed_evidence_digest: String,
+    pub launch_file_digest: String,
+    pub expires_unix_ms: i64,
+}
+
 pub const MANAGED_UPDATE_WORKER_FRAME_MAX: usize = 512;
 const PREFIX: u8 = b'U';
 const TRAFFIC_PREFIX: u8 = b'V';

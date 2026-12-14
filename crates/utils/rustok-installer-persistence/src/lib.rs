@@ -8,6 +8,9 @@ mod distribution_observation;
 pub mod entities;
 mod persistence;
 mod prepared_core;
+mod prepared_update;
+mod update_maintenance;
+mod update_launch;
 mod seaorm_ports;
 
 pub use distribution_observation::{
@@ -24,9 +27,19 @@ pub use prepared_core::{
     CoreInstallTarget, CoreUpdateLaunch, CoreUpdateLaunchPayload, CoreUpdateLaunchTrust,
     PreparedCoreFiles, CORE_UPDATE_LAUNCH_CONTRACT,
 };
+pub use prepared_update::{
+    CORE_UPDATE_PREPARATION_CONTRACT, CoreUpdateDrainPlan, CoreUpdatePreparation, CoreUpdatePreparationPayload,
+    CoreUpdateHost,
+};
 pub use seaorm_ports::{
     SeaOrmInstallerApplyPorts, SeaOrmInstallerBootstrapPorts, SeaOrmInstallerPorts,
     verify_installer_identity,
+};
+
+pub use update_launch::{CoreUpdateLaunchPlanView, authorize_core_update_launch_file};
+pub use update_maintenance::{
+    CORE_UPDATE_MAINTENANCE_CONTRACT, CoreUpdateMaintenance, CoreUpdateMaintenancePayload,
+    CoreUpdateMaintenanceReceipt,
 };
 
 #[cfg(test)]

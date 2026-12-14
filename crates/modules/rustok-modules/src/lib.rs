@@ -510,6 +510,7 @@ pub use distribution_rollout::{
     ModuleStaticNativeIngressObservationReceipt,
     ModuleStaticNativeServingAuthorizationCommand, ModuleStaticNativeServingRenewCommand,
     ModuleStaticNativeServingLease, ModuleStaticNativeServingReadCommand, verify_native_serving_lease,
+    ModuleStaticNativeUpdateStage,
     ObservedStaticDistributionRollout,
     SeaOrmModuleStaticDistributionAgentService, SeaOrmModuleStaticDistributionRolloutService,
     module_static_distribution_topology_digest,

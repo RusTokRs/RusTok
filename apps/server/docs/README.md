@@ -3599,5 +3599,9 @@ consumption, business routes keep their regular authorization and are opened
 only for the original monotonic window. The host checks the current owner
 state within that window; expiry, revocation or unavailable validation closes
 business routes without disabling health diagnostics. EOF closes the gate
-and shuts down. There is still no external ingress, Active acknowledgement
-or stock update orchestration in this mode.
+and shuts down. While the temporary gate remains live, a separate private
+handoff may name an independently issued serving lease. The app verifies
+its exact PID, database, backend and worker/traffic keys, then carries the
+local gate forward only on newer live owner generations. An expired or
+withdrawn gate cannot reopen. There is still no external ingress, Active
+acknowledgement or stock update orchestration in this mode.

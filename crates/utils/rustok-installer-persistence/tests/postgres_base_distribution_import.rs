@@ -370,9 +370,11 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target() -> Result
             let owner = ModuleControlPlane::new(target_db.clone());
             let password = format!("Pilot-Aa1!{}", Uuid::new_v4());
             let root = layout.root().to_owned();
+            let fixture_db = target_db.clone();
             native.verify_supervised(owner.static_distribution_agent(), layout, &env, tools.agent, |ingress| async move {
-                let child = Command::new(cli)
-                    .env_clear()
+                use sea_orm::{ConnectionTrait, DbBackend, Statement};
+                let mut command = Command::new(cli);
+                command.env_clear()
                     .env("RUSTOK_PILOT_TARGET_DSN", db_url)
                     .env("RUSTOK_PILOT_ADMIN_PASSWORD", &password)
                     .env("RUSTOK_INSTALL_PREPARED_CORE_CONFIG", config_path)
@@ -390,9 +392,8 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target() -> Result
                         "--admin-password-ref", "env:RUSTOK_PILOT_ADMIN_PASSWORD", "--root"])
                     .arg(&root)
                     .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped())
-                    .kill_on_drop(true)
-                    .spawn()?;
-                let output = timeout(StdDuration::from_secs(65), child.wait_with_output()).await??;
+                    .kill_on_drop(true);
+                let output = timeout(StdDuration::from_secs(65), command.output()).await??;
                 if !output.status.success() {
                     return Err(format!("stock install apply did not finish: {}", String::from_utf8_lossy(&output.stderr)).into());
                 }
@@ -400,9 +401,42 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target() -> Result
                 assert!(stdout.starts_with("Installer apply completed\n"));
                 let result: serde_json::Value = serde_json::from_str(stdout.split_once('\n').ok_or("apply JSON missing")?.1)?;
                 assert_eq!(result["status"], "completed");
-                    assert!(result["deployment_receipt"].is_object());
+                assert!(result["deployment_receipt"].is_object());
                 native_handoff::Fixture::verify_local_http(ingress).await?;
-                native_handoff::Fixture::verify_installed_admin(ingress, &password, digital_case).await?;
+                native_handoff::Fixture::verify_installed_login(ingress, &password).await
+                    .map_err(|error| format!("initial Active installation: {error}"))?;
+
+                // The stock CLI accepts first-install authority only. Attempt
+                // another apply while the incumbent is still serving: never
+                // use a fresh-install replay as permission for an update.
+                let owner = ModuleControlPlane::new(fixture_db.clone())
+                    .static_distribution_rollout(FixtureAuthority(actor), MonolithFixtureTopology);
+                let installed = owner.state().await?;
+                assert!(installed.converged_id().is_some());
+                let snapshot = || async {
+                    let row = fixture_db.query_one_raw(Statement::from_string(
+                        DbBackend::Postgres,
+                        "SELECT
+                           (SELECT count(*) FROM public.install_sessions) AS sessions,
+                           (SELECT count(*) FROM public.seaql_migrations) AS migrations",
+                    )).await?.ok_or("missing installer snapshot")?;
+                    Ok::<_, Box<dyn Error>>((row.try_get::<i64>("", "sessions")?,
+                        row.try_get::<i64>("", "migrations")?))
+                };
+                let before = snapshot().await?;
+                let refused = timeout(StdDuration::from_secs(15), command.output()).await??;
+                assert!(!refused.status.success(), "first-install evidence replaced a live installation");
+                assert!(refused.stdout.is_empty(), "failed apply emitted an installation receipt");
+                let diagnostic = String::from_utf8_lossy(&refused.stderr);
+                assert!(diagnostic.contains("it cannot update an existing installation"), "{diagnostic}");
+                assert_eq!(owner.state().await?, installed);
+                assert_eq!(snapshot().await?, before);
+                native_handoff::Fixture::verify_local_http(ingress).await?;
+                native_handoff::Fixture::verify_installed_login(ingress, &password).await
+                    .map_err(|error| format!("after the refused apply: {error}"))?;
+                println!("PASS: repeat stock apply refused before writes; existing Active rollout still serves");
+                native_handoff::Fixture::verify_installed_admin(ingress, &password, digital_case).await
+                    .map_err(|error| format!("Active module catalog: {error}"))?;
                 Ok(())
             }).await?;
             for table in [

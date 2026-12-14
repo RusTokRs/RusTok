@@ -1894,24 +1894,30 @@ backend preflight.
   The host authorizer must verify separately persisted maintenance evidence
   and operator authority and defaults to deny. Invalidation advanced by
   the owner security epoch preempts stale decisions. A stale authorization
-  cannot be overwritten in the same rollout. The production evidence
-  provider remains unwired. The controller-to-agent stop delivery is
-  implemented: a drain-only supervisor can obtain one short, non-renewable
-  dispatch for its exact running predecessor. The opt-in agent revalidates
+  cannot be overwritten in the same rollout. The operator CLI can read
+  the exact Prepared plan or submit a distinct signed maintenance approval
+  tied to recovery evidence and the target host. A drain-only supervisor
+  can obtain one short, non-renewable dispatch for its exact running
+  predecessor within that decision and the predecessor lease. Legacy
+  undispatched grants with no deadline are inert. The approval receipt does
+  not mean the process has exited. The opt-in agent revalidates
   it immediately before withdrawing ingress. A missing or expired dispatch
   leaves the old process serving. Successor launch now has a separate
   operator-side Modules decision and a signed `rustok.core_update_launch`
   document binding the exact stop, target executable, PostgreSQL identity,
   instance, schema/recovery evidence and operations tools. The execution-only
   controller RPC dispatches that already authorized launch once and only
-  inside its bounded window. The agent library checks the exact stop, evidence
-  and artifact, then revalidates without renewal. The dedicated successor
-  host checks its signature, exact executable, instance and PostgreSQL and
+  inside its bounded window. The update CLI now emits a bounded JSON handoff
+  for the opted-in supervisor. The same supervisor matches it to its retained
+  confirmed exit, checks the evidence file and artifact, then revalidates
+  without renewal and holds the exact successor PID paused. It sends no
+  worker or traffic admission and cannot declare the replacement Active.
+  The dedicated successor host checks its signature, exact executable, instance and PostgreSQL and
   consumes the live dispatch once for its PID. The supervisor can retain
   this paused process behind the same local fence. Its private boot receipt
   is not health evidence. Migration 000327 adds the boot receipt columns
-  without rewriting the already published launch migration 000326. The stock
-  update path has a separate Modules worker decision bound to the confirmed
+  without rewriting the already published launch migration 000326. Modules
+  has a separate worker decision bound to the confirmed
   PID, exact launch and current epoch. The owner consumes it once, without
   changing assignment or traffic state. The private supervisor pipe now
   delivers that decision to the confirmed PID and returns its consumption
@@ -1935,10 +1941,28 @@ backend preflight.
   independent sustained serving authorization with bounded five-second
   windows. Only the original execution principal can renew a still-live
   generation with a fresh measurement, and neither the temporary ingress
-  nor the local traffic decision gains any renewed permissions. The
-  supervisor and application do not switch to this lease yet; that handoff,
-  the production evidence provider, public ingress, Active and stock
+  nor the local traffic decision gains any renewed permissions. The same
+  application PID can hand off from the still-live local gate to the exact
+  owner lease over its private pipe and follow newer owner generations.
+  The agent supervisor API can transfer the existing IPv4 loopback bridge
+  only after it independently reads the exact lease through execution mTLS
+  and the same child acknowledges it. It renews only through fresh business
+  and readiness measurements on that bridge, never from a read or replay.
+  A lost or expired lease closes the listener and its connections without a
+  new bind. Production evidence, public ingress, Active and stock daemon
   orchestration remain open.
+  The signed first-install `install apply` route remains fresh-target-only.
+  It checks the prepared PostgreSQL primary before starting an installer
+  session or applying schema and must reject an installed target, not use
+  fresh-install authority to cut over a live release. The separate CLI
+  `install update-stage` binds a signed request and stages an admitted
+  replacement only while the exact observed monolith is still Active under
+  its current lease. Its receipt is Preparing, with no changes to the
+  observed release, schema, process, or traffic. The rest of the stock
+  update path still must invoke the independent owner/supervisor gates.
+  A Digital Case pilot must verify the old installation keeps serving if
+  update admission fails and that the new exact process serves the same
+  database before a successful update receipt is eligible.
   Implemented `WaveRolloutCoordinator` in `crates/modules/rustok-modules/src/wave_rollout.rs` (dual pre-staging
   barrier across all nodes before mutation, sequential canary/wave mutation, untouched cohort capacity
   retention, and bounded wave rollback). Status correction (2026-10-21):

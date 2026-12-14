@@ -23,7 +23,8 @@ use rustok_installer::{
     redact_install_plan,
 };
 use rustok_installer_persistence::{
-    CoreInstallPreparation, InstallerDeployment, InstallerOperationsTools, InstallerPersistenceService,
+    authorize_core_update_launch_file, CoreInstallPreparation, CoreUpdatePreparation, CoreUpdateHost, CoreUpdateMaintenance, InstallerDeployment,
+    InstallerOperationsTools, InstallerPersistenceService,
     PreparedCoreFiles, SeaOrmInstallerApplyPorts,
     SeaOrmInstallerBootstrapPorts, SeaOrmInstallerPorts,
 };
@@ -85,8 +86,21 @@ struct PreparedCoreConfig {
 }
 
 fn load_prepared_core_config(path: &Path) -> CliCoreResult<PreparedCoreConfig> {
+    load_provisioned_json(path, "RUSTOK_INSTALL_PREPARED_CORE_CONFIG")
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PreparedCoreUpdateConfig {
+    controller_endpoint: String,
+    preparation: CoreUpdatePreparation,
+    tools: InstallerOperationsTools,
+    recovery_backup: std::path::PathBuf,
+}
+
+fn load_provisioned_json<T: serde::de::DeserializeOwned>(path: &Path, name: &str) -> CliCoreResult<T> {
     const MAX_CONFIG_BYTES: u64 = 128 * 1024;
-    let invalid = || failed("RUSTOK_INSTALL_PREPARED_CORE_CONFIG must be a bounded absolute regular JSON file");
+    let invalid = || failed(format!("{name} must be a bounded absolute regular JSON file"));
     if !path.is_absolute() {
         return Err(invalid());
     }
@@ -104,6 +118,156 @@ fn load_prepared_core_config(path: &Path) -> CliCoreResult<PreparedCoreConfig> {
         return Err(invalid());
     }
     serde_json::from_slice(&bytes).map_err(|_| invalid())
+}
+
+fn update_target_options(
+    args: &serde_json::Value,
+    inspect: bool,
+) -> CliCoreResult<(String, SecretRef)> {
+    let options = &args["options"];
+    let root = option(options, "root").ok_or_else(|| input("native update requires --root"))?;
+    if !Path::new(&root).is_absolute() {
+        return Err(input("native update requires an absolute --root"));
+    }
+    if options.as_object().is_some_and(|fields| {
+        fields.keys().any(|name| !matches!(name.as_str(), "root" | "database_secret_ref")
+            && !(inspect && name == "rollout_id"))
+    }) {
+        return Err(input("unsupported native update option"));
+    }
+    let reference = option(options, "database_secret_ref")
+        .ok_or_else(|| input("native update requires --database-secret-ref"))?;
+    Ok((root, SecretRef::parse_cli_value(&reference).map_err(input)?))
+}
+
+fn update_database_url(reference: SecretRef) -> CliCoreResult<String> {
+    rustok_installer::resolve_local_secret_value(
+        &SecretValue::Reference { reference }, "native update database URL",
+    ).map_err(failed)
+}
+
+fn update_controller(endpoint: String) -> CliCoreResult<GrpcInstallerController> {
+    let tls = MutualTlsClientConfig::from_env_prefix("RUSTOK_INSTALL_CONTROLLER").map_err(failed)?;
+    GrpcInstallerController::new(endpoint, &tls).map_err(failed)
+}
+
+enum UpdatePreparationCommand {
+    Stage,
+    DrainPlan,
+    LaunchPlan,
+}
+
+async fn install_update_preparation_command(
+    args: &serde_json::Value,
+    command: UpdatePreparationCommand,
+) -> CliCoreResult<CommandOutcome> {
+    let inspect = !matches!(command, UpdatePreparationCommand::Stage);
+    let (root, database_ref) = update_target_options(args, inspect)?;
+    let rollout = if inspect {
+        Some(option(&args["options"], "rollout_id")
+            .and_then(|value| Uuid::parse_str(&value).ok()).filter(|id| !id.is_nil())
+            .ok_or_else(|| input("native update plan inspection requires a valid --rollout-id"))?)
+    } else {
+        None
+    };
+    let path = std::env::var_os("RUSTOK_INSTALL_PREPARED_UPDATE_CONFIG")
+        .ok_or_else(|| failed("no independently provisioned RUSTOK_INSTALL_PREPARED_UPDATE_CONFIG"))?;
+    let config: PreparedCoreUpdateConfig =
+        load_provisioned_json(Path::new(&path), "RUSTOK_INSTALL_PREPARED_UPDATE_CONFIG")?;
+    let supervisor_public_key = std::env::var("RUSTOK_INSTALL_UPDATE_SUPERVISOR_PUBLIC_KEY")
+        .map_err(|_| failed("no independently provisioned RUSTOK_INSTALL_UPDATE_SUPERVISOR_PUBLIC_KEY"))?;
+    let database_url = update_database_url(database_ref)?;
+    let host = CoreUpdateHost {
+        supervisor_public_key: &supervisor_public_key,
+        instance_root: Path::new(&root),
+        recovery_file: config.recovery_backup,
+        tools: config.tools,
+        controller: update_controller(config.controller_endpoint)?,
+    };
+    if let Some(rollout_id) = rollout {
+        return match command {
+            UpdatePreparationCommand::DrainPlan => {
+                let plan = config.preparation.inspect_drain_plan(host, &database_url, rollout_id)
+                    .await.map_err(failed)?;
+                Ok(CommandOutcome::success("Native drain plan inspected; no stop authorized")
+                    .with_data(serde_json::to_value(plan).map_err(failed)?))
+            }
+            UpdatePreparationCommand::LaunchPlan => {
+                let plan = config.preparation.inspect_launch_plan(host, &database_url, rollout_id)
+                    .await.map_err(failed)?;
+                Ok(CommandOutcome::success("Native launch plan inspected; no start authorized")
+                    .with_data(serde_json::to_value(plan).map_err(failed)?))
+            }
+            UpdatePreparationCommand::Stage => Err(input("staging does not accept a rollout ID")),
+        };
+    }
+    let receipt = config.preparation.stage(host, &database_url).await.map_err(failed)?;
+    Ok(CommandOutcome::success("Native update queued for preparation only")
+        .with_data(serde_json::to_value(receipt).map_err(failed)?))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CoreUpdateMaintenanceConfig {
+    controller_endpoint: String,
+    maintenance: CoreUpdateMaintenance,
+    tools: InstallerOperationsTools,
+    recovery_backup: std::path::PathBuf,
+}
+
+async fn install_update_maintenance_command(args: &serde_json::Value) -> CliCoreResult<CommandOutcome> {
+    let (root, database_ref) = update_target_options(args, false)?;
+    let path = std::env::var_os("RUSTOK_INSTALL_UPDATE_MAINTENANCE_CONFIG")
+        .ok_or_else(|| failed("no independently provisioned RUSTOK_INSTALL_UPDATE_MAINTENANCE_CONFIG"))?;
+    let config: CoreUpdateMaintenanceConfig =
+        load_provisioned_json(Path::new(&path), "RUSTOK_INSTALL_UPDATE_MAINTENANCE_CONFIG")?;
+    let supervisor_public_key = std::env::var("RUSTOK_INSTALL_MAINTENANCE_SUPERVISOR_PUBLIC_KEY")
+        .map_err(|_| failed("no independently provisioned RUSTOK_INSTALL_MAINTENANCE_SUPERVISOR_PUBLIC_KEY"))?;
+    let database_url = update_database_url(database_ref)?;
+    let receipt = config.maintenance.authorize(CoreUpdateHost {
+        supervisor_public_key: &supervisor_public_key,
+        instance_root: Path::new(&root),
+        recovery_file: config.recovery_backup,
+        tools: config.tools,
+        controller: update_controller(config.controller_endpoint)?,
+    }, &database_url).await.map_err(failed)?;
+    Ok(CommandOutcome::success("Native maintenance authorized; process stop not yet observed")
+        .with_data(serde_json::to_value(receipt).map_err(failed)?))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CoreUpdateLaunchConfig {
+    controller_endpoint: String,
+    launch_file: std::path::PathBuf,
+    schema_evidence: std::path::PathBuf,
+    recovery_evidence: std::path::PathBuf,
+    tools: InstallerOperationsTools,
+}
+
+async fn install_update_launch_command(args: &serde_json::Value) -> CliCoreResult<CommandOutcome> {
+    let (root, database_ref) = update_target_options(args, false)?;
+    let path = std::env::var_os("RUSTOK_INSTALL_UPDATE_LAUNCH_CONFIG")
+        .ok_or_else(|| failed("no independently provisioned RUSTOK_INSTALL_UPDATE_LAUNCH_CONFIG"))?;
+    let config: CoreUpdateLaunchConfig =
+        load_provisioned_json(Path::new(&path), "RUSTOK_INSTALL_UPDATE_LAUNCH_CONFIG")?;
+    let supervisor_public_key = std::env::var("RUSTOK_INSTALL_LAUNCH_SUPERVISOR_PUBLIC_KEY")
+        .map_err(|_| failed("no independently provisioned RUSTOK_INSTALL_LAUNCH_SUPERVISOR_PUBLIC_KEY"))?;
+    let database_url = update_database_url(database_ref)?;
+    let handoff = authorize_core_update_launch_file(
+        CoreUpdateHost {
+            supervisor_public_key: &supervisor_public_key,
+            instance_root: Path::new(&root),
+            recovery_file: config.recovery_evidence,
+            tools: config.tools,
+            controller: update_controller(config.controller_endpoint)?,
+        },
+        &database_url,
+        &config.launch_file,
+        &config.schema_evidence,
+    ).await.map_err(failed)?;
+    // A pure JSON provisioning handoff, not a declaration of readiness.
+    Ok(CommandOutcome::success("").with_data(serde_json::to_value(handoff).map_err(failed)?))
 }
 
 impl std::fmt::Debug for InstallerCommandProvider {
@@ -150,6 +314,23 @@ impl CommandProvider for InstallerCommandProvider {
             .with_dry_run(),
             CommandDescriptor::new(
                 "install",
+                "update-stage",
+                "Queue one independently authorized update for preparation only",
+            ).with_explicit_target(),
+            CommandDescriptor::new(
+                "install", "update-drain-plan", "Read the exact prepared monolith drain plan",
+            ).with_explicit_target(),
+            CommandDescriptor::new(
+                "install", "update-maintenance", "Register one independently signed predecessor stop window",
+            ).with_explicit_target(),
+            CommandDescriptor::new(
+                "install", "update-launch-plan", "Read the exact successor plan after the recorded stop",
+            ).with_explicit_target(),
+            CommandDescriptor::new(
+                "install", "update-launch", "Authorize one signed paused successor boot and emit its local handoff",
+            ).with_explicit_target(),
+            CommandDescriptor::new(
+                "install",
                 "status",
                 "Read the latest durable installer session",
             ),
@@ -167,6 +348,11 @@ impl CommandProvider for InstallerCommandProvider {
                     .install_apply_command(&request.args, request.dry_run)
                     .await;
             }
+            ("install", "update-stage") => return install_update_preparation_command(&request.args, UpdatePreparationCommand::Stage).await,
+            ("install", "update-drain-plan") => return install_update_preparation_command(&request.args, UpdatePreparationCommand::DrainPlan).await,
+            ("install", "update-maintenance") => return install_update_maintenance_command(&request.args).await,
+            ("install", "update-launch-plan") => return install_update_preparation_command(&request.args, UpdatePreparationCommand::LaunchPlan).await,
+            ("install", "update-launch") => return install_update_launch_command(&request.args).await,
             ("install", "status") => return self.install_status_command().await,
             ("starter", "import") => {
                 return self
