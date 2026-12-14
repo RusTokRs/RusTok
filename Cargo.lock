@@ -16679,6 +16679,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustok-product-relations-storefront"
+version = "0.1.0"
+dependencies = [
+ "leptos",
+ "rustok-ui-i18n",
+ "rustok-ui-leptos",
+ "serde",
+ "uuid",
+]
+
+[[package]]
 name = "rustok-product-storefront"
 version = "0.1.0"
 dependencies = [
@@ -16695,6 +16706,8 @@ dependencies = [
  "rustok-pricing",
  "rustok-pricing-storefront",
  "rustok-product",
+ "rustok-product-relations",
+ "rustok-product-relations-storefront",
  "rustok-ui",
  "rustok-ui-core",
  "rustok-ui-i18n",

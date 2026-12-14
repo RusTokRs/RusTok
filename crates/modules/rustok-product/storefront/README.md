@@ -42,6 +42,11 @@ wires Cart SSR and the optional buyer assets explicitly.
   product cover when none is assigned); shoppers can then browse thumbnails
   independently. Page Builder purchase links continue to use the existing SKU
   and quantity handoff.
+  The optional Product Relations storefront rail appears below detail only for
+  admitted related items. Native delivery uses the trusted Product storefront
+  scope, effective tenant/channel activation and the existing Media URL resolver.
+  A standalone GraphQL client fetches the same Product Relations projection.
+  Relation read failures or an empty result do not remove the Product detail.
   The GraphQL adapter distinguishes a missing response field from an explicit null
   product. It decodes camelCase search options separately from the native payload.
   On wider screens, search and facets sit beside the results in a two-column layout;

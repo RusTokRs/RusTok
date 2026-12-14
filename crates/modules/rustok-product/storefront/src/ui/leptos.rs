@@ -416,7 +416,7 @@ fn ProductTransportErrorMessage(
 fn SelectedProductCard(product: Option<ProductDetail>) -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let locale = route_context.locale.clone();
-    let Some(product) = product else {
+    let Some(mut product) = product else {
         let view_model = build_selected_product_empty_view_model(locale.as_deref());
         return view! {
             <article class="rounded-3xl border border-dashed border-border p-8">
@@ -431,6 +431,11 @@ fn SelectedProductCard(product: Option<ProductDetail>) -> impl IntoView {
         .into_any();
     };
 
+    let related_links = crate::core::related_product_links(
+        &route_context.module_route_base(&resolve_route_segment(route_context.route_segment.as_deref())),
+        crate::core::buyer::route_input(&route_context).ok().and_then(|input| input.currency_code),
+        std::mem::take(&mut product.related_products),
+    );
     let view_model = build_selected_product_view_model(&product, locale.as_deref());
     #[cfg(feature = "ssr")]
     let tenant = use_context::<rustok_api::TenantContext>().map(|tenant| tenant.slug);
@@ -546,6 +551,7 @@ fn SelectedProductCard(product: Option<ProductDetail>) -> impl IntoView {
                     })}
                 </div>
             })}
+            <rustok_product_relations_storefront::RelatedProducts items=related_links locale=locale.clone() />
         </article>
     }.into_any()
 }

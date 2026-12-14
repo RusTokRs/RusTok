@@ -102,6 +102,7 @@ members = [
     "crates/modules/rustok-cache/admin",
     "crates/modules/rustok-cache/ports",
     "crates/modules/rustok-product-relations/admin",
+    "crates/modules/rustok-product-relations/storefront",
     "crates/modules/rustok-product-bundles/admin",
     "crates/modules/rustok-party/admin",
     "crates/modules/rustok-deal/admin",
@@ -396,6 +397,7 @@ rustok-product = { path = "crates/modules/rustok-product" }
 rustok-product-ports = { path = "crates/modules/rustok-product/ports" }
 rustok-product-relations = { path = "crates/modules/rustok-product-relations" }
 rustok-product-relations-admin = { path = "crates/modules/rustok-product-relations/admin" }
+rustok-product-relations-storefront = { path = "crates/modules/rustok-product-relations/storefront", default-features = false }
 rustok-brand = { path = "crates/modules/rustok-brand" }
 rustok-brand-admin = { path = "crates/modules/rustok-brand/admin" }
 rustok-product-bundles = { path = "crates/modules/rustok-product-bundles" }

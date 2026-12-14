@@ -874,6 +874,8 @@ export type AppMessageKey =
   | 'Product.purchaseTitle'
   | 'Product-quantity'
   | 'Product.quantity'
+  | 'Product-relatedProducts'
+  | 'Product.relatedProducts'
   | 'Product-selectVariant'
   | 'Product.selectVariant'
   | 'Product-shipping'
@@ -1876,6 +1878,8 @@ export interface AppMessageArgs {
   'Product.purchaseTitle'?: Record<string, never>;
   'Product-quantity'?: Record<string, never>;
   'Product.quantity'?: Record<string, never>;
+  'Product-relatedProducts'?: Record<string, never>;
+  'Product.relatedProducts'?: Record<string, never>;
   'Product-selectVariant'?: Record<string, never>;
   'Product.selectVariant'?: Record<string, never>;
   'Product-shipping'?: Record<string, never>;
@@ -2879,6 +2883,8 @@ export interface AppMessages {
   'Product.purchaseTitle': Record<string, never>;
   'Product-quantity': Record<string, never>;
   'Product.quantity': Record<string, never>;
+  'Product-relatedProducts': Record<string, never>;
+  'Product.relatedProducts': Record<string, never>;
   'Product-selectVariant': Record<string, never>;
   'Product.selectVariant': Record<string, never>;
   'Product-shipping': Record<string, never>;

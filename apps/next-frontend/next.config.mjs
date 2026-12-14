@@ -14,6 +14,7 @@ const nextConfig = {
     "@rustok/cart-frontend",
     "@rustok/comments-frontend",
     "@rustok/product-frontend",
+    "@rustok/product-relations-frontend",
     "@rustok/ui-grid",
     "@rustok/ui-controls",
     "@rustok/richtext",

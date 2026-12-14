@@ -897,6 +897,20 @@ pub fn format_product_list_price_from(
     )
 }
 
+pub(super) fn related_product_links(
+    route_base: &str,
+    currency: Option<String>,
+    products: Vec<rustok_product_relations_storefront::RelatedProduct>,
+) -> Vec<rustok_product_relations_storefront::RelatedProductLink> {
+    products.into_iter().map(|product| {
+        let href = apply_ui_query_pairs(
+            route_base,
+            &[("product_id", Some(product.id.to_string())), ("currency", currency.clone())],
+        );
+        rustok_product_relations_storefront::RelatedProductLink { product, href }
+    }).collect()
+}
+
 pub fn build_catalog_rail_view_model(
     module_route_base: &str,
     items: &[crate::model::ProductListItem],
@@ -1524,6 +1538,7 @@ mod tests {
     #[test]
     fn selected_product_view_model_is_built_without_ui_runtime() {
         let mut product = ProductDetail {
+            related_products: Vec::new(),
             // Attributes are owner-formatted; the view model only phrases the boolean pair.
             id: "product-1".to_string(),
             status: "published".to_string(),
@@ -1665,6 +1680,7 @@ mod tests {
     #[test]
     fn storefront_attributes_are_dropped_when_the_owner_sent_none() {
         let mut product = ProductDetail {
+            related_products: Vec::new(),
             id: "product-2".to_string(),
             status: "published".to_string(),
             seller_id: None,

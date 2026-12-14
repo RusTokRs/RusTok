@@ -105,6 +105,7 @@ Product-shipping = Доставка и возврат
 Product-bundleIncludes = Состав этого комплекта
 Product-backToCatalog = Назад в каталог
 Product-galleryTitle = Фотографии товара
+Product-relatedProducts = Сопутствующие товары
 Product-galleryImage = Фото { $number }
 Product-galleryOpenImage = Открыть полноразмерное фото в новой вкладке
 Product-galleryPrevious = Предыдущее фото

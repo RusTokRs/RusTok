@@ -50,6 +50,7 @@
     "@rustok/pages-frontend": "file:./packages/rustok-pages",
     "@rustok/pricing-frontend": "file:./packages/rustok-pricing",
     "@rustok/product-frontend": "file:./packages/rustok-product",
+    "@rustok/product-relations-frontend": "file:./packages/rustok-product-relations",
     "@rustok/profiles-frontend": "file:./packages/rustok-profiles",
     "@rustok/search-frontend": "file:./packages/search",
     "@rustok/seo-frontend": "file:./packages/rustok-seo",

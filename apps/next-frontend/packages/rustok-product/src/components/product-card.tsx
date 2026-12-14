@@ -16,20 +16,25 @@ import { storefrontProductHref } from "../api/products";
 import type { CatalogQuery } from "../catalog/pagination";
 
 interface ProductCardProps {
-  product: StorefrontProductListItem;
+  product: Pick<StorefrontProductListItem, "id" | "title" | "handle" | "primaryImage"> &
+    Partial<Pick<StorefrontProductListItem, "vendor" | "productType" | "tags" | "priceFrom">>;
+  showPrice?: boolean;
   locale: string;
   currencyCode?: string;
   catalogQuery?: CatalogQuery;
 }
 
-export async function ProductCard({ product, locale, currencyCode, catalogQuery }: ProductCardProps) {
+export async function ProductCard({
+  product, locale, currencyCode, catalogQuery, showPrice = true,
+}: ProductCardProps) {
   const t = await forLocale(locale, "Catalog");
   const productText = await forLocale(locale, "Product");
+  const tags = product.tags ?? [];
   const isBundle =
     product.productType?.toLowerCase() === "bundle" ||
-    product.tags.some((tag) => tag.toLowerCase() === "bundle");
+    tags.some((tag) => tag.toLowerCase() === "bundle");
   const productUrl = storefrontProductHref(locale, product.handle, product.id, currencyCode, catalogQuery);
-  const price = product.priceFrom;
+  const price = showPrice ? product.priceFrom : null;
 
   return (
     <article className="relative h-full min-w-0 overflow-hidden rounded-lg border border-border bg-card transition-colors hover:border-primary/50 focus-within:border-primary">
@@ -72,29 +77,31 @@ export async function ProductCard({ product, locale, currencyCode, catalogQuery 
           <h3 className="line-clamp-2 break-words text-sm font-semibold text-foreground group-hover:underline group-focus-visible:underline">
             {product.title}
           </h3>
-          {product.tags.length > 0 && (
+          {tags.length > 0 && (
             <p className="truncate text-xs text-muted-foreground">
-              {product.tags.slice(0, 3).map((tag) => `#${tag}`).join(" ")}
+              {tags.slice(0, 3).map((tag) => `#${tag}`).join(" ")}
             </p>
           )}
-          <div className="mt-auto flex flex-wrap items-baseline gap-x-2 pt-2">
-            {price ? (
-              <>
-                <span className="break-words text-sm font-bold tabular-nums text-foreground">
-                  {t("fromPrice")} {price.amount} {price.currencyCode}
-                </span>
-                {price.onSale && price.compareAtAmount && (
-                  <del className="text-xs tabular-nums text-muted-foreground">
-                    {price.compareAtAmount} {price.currencyCode}
-                  </del>
-                )}
-              </>
-            ) : (
-              <p className="text-xs text-muted-foreground">
-                {productText("pricingUnpriced")}
-              </p>
-            )}
-          </div>
+          {showPrice && (
+            <div className="mt-auto flex flex-wrap items-baseline gap-x-2 pt-2">
+              {price ? (
+                <>
+                  <span className="break-words text-sm font-bold tabular-nums text-foreground">
+                    {t("fromPrice")} {price.amount} {price.currencyCode}
+                  </span>
+                  {price.onSale && price.compareAtAmount && (
+                    <del className="text-xs tabular-nums text-muted-foreground">
+                      {price.compareAtAmount} {price.currencyCode}
+                    </del>
+                  )}
+                </>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  {productText("pricingUnpriced")}
+                </p>
+              )}
+            </div>
+          )}
         </div>
       </Link>
     </article>

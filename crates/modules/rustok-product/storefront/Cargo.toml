@@ -17,12 +17,14 @@ workspace = true
 
 [features]
 default = []
-hydrate = ["rustok-auth-ui/hydrate", "leptos/hydrate", "rustok-cart-storefront/hydrate", "rustok-pricing-storefront/hydrate", "rustok-ui-leptos/hydrate"]
+hydrate = ["rustok-auth-ui/hydrate", "leptos/hydrate", "rustok-cart-storefront/hydrate", "rustok-pricing-storefront/hydrate", "rustok-ui-leptos/hydrate", "rustok-product-relations-storefront/hydrate"]
 ssr = [
   "rustok-auth-ui/ssr",
   "leptos/ssr",
   "rustok-pricing-storefront/ssr",
   "rustok-ui-leptos/ssr",
+  "rustok-product-relations-storefront/ssr",
+  "dep:rustok-product-relations",
   "dep:leptos_axum",
   "dep:rustok-channel",
   "dep:rustok-product",
@@ -49,6 +51,8 @@ rustok-api = { workspace = true, default-features = false }
 rustok-ui-i18n.workspace = true
 rustok-ui-transport.workspace = true
 rustok-channel = { workspace = true, optional = true }
+rustok-product-relations = { workspace = true, optional = true }
+rustok-product-relations-storefront = { workspace = true, default-features = false }
 rustok-product = { workspace = true, optional = true }
 rustok-pricing = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }

@@ -9,6 +9,8 @@
  */
 
 import type { Metadata } from "next";
+import { Suspense } from "react";
+import { RelatedProductsSection } from "@rustok/product-relations-frontend";
 import { locales } from "@/i18n-config";
 import { cookies } from "next/headers";
 import { ADMIN_TOKEN_KEY } from "@rustok/ui-auth/browser";
@@ -167,6 +169,14 @@ export default async function ProductDetailPage({
           initialError={buyerError}
           initialQuote={pricingData}
         />
+        <Suspense fallback={null}>
+          <RelatedProductsSection
+            productId={product.id}
+            locale={locale}
+            tenantSlug={tenantSlug}
+            currencyCode={buyerRoute?.pricing.currencyCode}
+          />
+        </Suspense>
       </div>
     </main>
   );

@@ -105,6 +105,7 @@ Product-shipping = Livraison et retours
 Product-bundleIncludes = Articles inclus dans ce lot
 Product-backToCatalog = Retour au catalogue
 Product-galleryTitle = Photos du produit
+Product-relatedProducts = Produits associés
 Product-galleryImage = Image { $number }
 Product-galleryOpenImage = Ouvrir la photo en taille réelle dans un nouvel onglet
 Product-galleryPrevious = Photo précédente

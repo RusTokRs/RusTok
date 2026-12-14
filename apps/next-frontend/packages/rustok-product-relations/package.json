@@ -1,0 +1,16 @@
+{
+  "name": "@rustok/product-relations-frontend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.tsx",
+  "types": "./src/index.tsx",
+  "license": "BUSL-1.1",
+  "dependencies": {
+    "@rustok/next-fluent": "github:RusTokRs/next-fluent#14f870bb900069762054dc882427c654a69822be",
+    "@rustok/product-frontend": "file:../rustok-product"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0"
+  }
+}
