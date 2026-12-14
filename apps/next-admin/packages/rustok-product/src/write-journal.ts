@@ -4,6 +4,7 @@
  * See the LICENSE file in the project root for full license terms.
  */
 import { catalogBlocksProduct, withProductWriteLock } from './catalog-batch.ts';
+import { publishProductPeerWrite } from './peer-write.ts';
 import type {
   ProductWriteRequests,
   ProductWriteScope,
@@ -783,6 +784,13 @@ export class ProductWriteJournal {
     // Read-after-write detects an unsuccessful storage adapter before owner IO.
     if (this.driver.read() !== text)
       throw new Error(PRODUCT_RECOVERY_UNAVAILABLE);
+    if (
+      this.resourceKind !== 'attribute_definition' &&
+      canonical.phase === 'settled' &&
+      canonical.outcome.status === 'confirmed'
+    ) {
+      publishProductPeerWrite(this.scope, canonical.outcome.value.id);
+    }
     return canonical;
   }
 
