@@ -6,10 +6,12 @@ use rustok_fulfillment_storefront::{
     FulfillmentShippingHandoffNotice, FulfillmentShippingSelectionPanel,
 };
 use rustok_order_storefront::transport::CompleteCheckoutRequest;
-use rustok_order_storefront::{OrderCheckoutCompleteButton, OrderCheckoutResultCard};
+use rustok_order_storefront::{OrderCheckoutCompleteButton, OrderCheckoutReceipt};
 use rustok_payment_storefront::transport::PaymentCollectionCreateRequest;
-use rustok_payment_storefront::{PaymentCollectionActionButton, PaymentCollectionCard};
-use rustok_ui_core::UiRouteContext;
+use rustok_payment_storefront::{
+    PaymentCheckoutReceiptStatus, PaymentCollectionActionButton, PaymentCollectionCard,
+};
+use rustok_ui_core::{UiEnabledModules, UiRouteContext};
 
 use crate::i18n::t;
 use crate::model::{
@@ -21,6 +23,7 @@ use crate::{core, transport};
 pub fn CommerceView() -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let selected_locale = route_context.locale.clone();
+    let payment_enabled = use_context::<UiEnabledModules>().is_some_and(|modules| modules.0.contains("payment"));
     let selected_locale_for_checkout = selected_locale.clone();
     let route_state = core::build_storefront_route_state(read_route_query_value(
         &route_context,
@@ -141,11 +144,10 @@ pub fn CommerceView() -> impl IntoView {
             set_action_error.set(None);
             spawn_local(async move {
                 match transport::complete_storefront_checkout(request).await {
-                    Ok(result) => {
+                    Ok(result) if !result.order_id.trim().is_empty() => {
                         set_completion.set(Some(result));
-                        set_refresh_nonce.update(|value| *value += 1);
                     }
-                    Err(_) => set_action_error.set(Some(unconfirmed)),
+                    Ok(_) | Err(_) => set_action_error.set(Some(unconfirmed)),
                 }
                 set_action_busy.set(false);
             });
@@ -169,29 +171,48 @@ pub fn CommerceView() -> impl IntoView {
                         }
                     })
                 }}
-                <Suspense fallback=|| view! { <div class="space-y-4"><div class="h-48 animate-pulse rounded-3xl bg-muted"></div><div class="grid gap-3 md:grid-cols-2"><div class="h-48 animate-pulse rounded-2xl bg-muted"></div><div class="h-48 animate-pulse rounded-2xl bg-muted"></div></div></div> }>
-                    {move || {
-                        let resource = resource;
-                        let load_error = load_error.clone();
-                        let on_create_payment_collection = on_create_payment_collection;
-                        let on_complete_checkout = on_complete_checkout;
-                        Suspend::new(async move {
-                            match resource.await {
-                                Ok(data) => view! {
-                                    <CommerceShowcase
-                                        data
-                                        busy=action_busy
-                                        completion
-                                        on_create_payment_collection
-                                        on_select_shipping_option
-                                        on_complete_checkout
-                                    />
-                                }.into_any(),
-                                Err(err) => view! { <div class="rounded-2xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">{format!("{}: {err}", load_error)}</div> }.into_any(),
-                            }
-                        })
-                    }}
-                </Suspense>
+                {move || {
+                    if let Some(result) = completion.get() {
+                        return view! {
+                            <div class="mx-auto max-w-3xl space-y-4">
+                                <OrderCheckoutReceipt
+                                    order_id=result.order_id
+                                    order_status=result.order_status
+                                    total_amount=result.total_amount
+                                    currency_code=result.currency_code
+                                />
+                                {payment_enabled.then(|| view! {
+                                    <PaymentCheckoutReceiptStatus status=result.payment_collection_status />
+                                })}
+                            </div>
+                        }.into_any();
+                    }
+                    let load_error = load_error.clone();
+                    view! {
+                        <Suspense fallback=|| view! { <div class="space-y-4"><div class="h-48 animate-pulse rounded-3xl bg-muted"></div><div class="grid gap-3 md:grid-cols-2"><div class="h-48 animate-pulse rounded-2xl bg-muted"></div><div class="h-48 animate-pulse rounded-2xl bg-muted"></div></div></div> }>
+                            {move || {
+                                let resource = resource;
+                                let load_error = load_error.clone();
+                                let on_create_payment_collection = on_create_payment_collection;
+                                let on_complete_checkout = on_complete_checkout;
+                                Suspend::new(async move {
+                                    match resource.await {
+                                        Ok(data) => view! {
+                                            <CommerceShowcase
+                                                data
+                                                busy=action_busy
+                                                on_create_payment_collection
+                                                on_select_shipping_option
+                                                on_complete_checkout
+                                            />
+                                        }.into_any(),
+                                        Err(err) => view! { <div class="rounded-2xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">{format!("{}: {err}", load_error)}</div> }.into_any(),
+                                    }
+                                })
+                            }}
+                        </Suspense>
+                    }.into_any()
+                }}
             </div>
         </section>
     }
@@ -201,7 +222,6 @@ pub fn CommerceView() -> impl IntoView {
 fn CommerceShowcase(
     data: StorefrontCommerceData,
     busy: ReadSignal<bool>,
-    completion: ReadSignal<Option<StorefrontCheckoutCompletion>>,
     on_create_payment_collection: Callback<PaymentCollectionCreateRequest>,
     on_select_shipping_option: Callback<(
         crate::model::StorefrontCheckoutCart,
@@ -217,7 +237,6 @@ fn CommerceShowcase(
                     selected_cart_id=data.selected_cart_id
                     checkout=data.checkout
                     busy
-                    completion
                     on_create_payment_collection
                     on_select_shipping_option
                     on_complete_checkout
@@ -264,7 +283,6 @@ fn CheckoutWorkspace(
     selected_cart_id: Option<String>,
     checkout: Option<StorefrontCheckoutWorkspace>,
     busy: ReadSignal<bool>,
-    completion: ReadSignal<Option<StorefrontCheckoutCompletion>>,
     on_create_payment_collection: Callback<PaymentCollectionCreateRequest>,
     on_select_shipping_option: Callback<(
         crate::model::StorefrontCheckoutCart,
@@ -326,14 +344,6 @@ fn CheckoutWorkspace(
                                 {t(locale.as_deref(), "commerce.checkout.subtitle", "This workspace keeps only the aggregate steps that still span cart, payment, order, and fulfillment boundaries.")}
                             </p>
                         </div>
-                        {
-                            let completion_locale = locale.clone();
-                            move || {
-                                completion.get().map(|result| {
-                                    view! { <OrderCheckoutResultCard result=core::build_order_checkout_result_data(result) labels=core::build_order_checkout_result_labels(completion_locale.as_deref()) /> }
-                                })
-                            }
-                        }
                         <FulfillmentShippingHandoffNotice
                             message=t(locale.as_deref(), "commerce.delivery.moduleOwnership", "Shipping options and fulfillment details stay in fulfillment-owned UI; commerce only triggers cross-module checkout orchestration.")
                         />

@@ -13,10 +13,11 @@
 import { useRef, useState } from "react";
 import Link from "next/link";
 import { useTranslations } from "@rustok/next-fluent";
+import { CheckoutReceipt } from "@rustok/order-frontend";
+import { useStorefrontModuleEnabled } from "@/shared/lib/enabled-modules-context";
 import {
   AlertCircle,
   ArrowLeft,
-  CheckCircle2,
   CreditCard,
   HelpCircle,
   Loader2,
@@ -69,6 +70,10 @@ export function CheckoutView({
 }: CheckoutViewProps) {
   const isRu = locale.toLowerCase().startsWith("ru");
   const messages = useTranslations("Cart");
+  const checkoutText = useTranslations("Checkout");
+  const orderEnabled = useStorefrontModuleEnabled("order");
+  const productEnabled = useStorefrontModuleEnabled("product");
+  const paymentEnabled = useStorefrontModuleEnabled("payment");
   const { enabled, cart, isLoading, isUpdating, actionError, openCart, checkoutIdentity, completeCheckout, selectShippingOption } = useCart();
   const uncertain = !enabled || actionError === "auth" || actionError === "restore" || actionError === "unconfirmed";
 
@@ -268,106 +273,35 @@ export function CheckoutView({
     }
   };
 
-  // 1. Success confirmation screen
+  // A completed Order response confirms creation, not a payment capture or email delivery.
   if (completedOrder) {
-    const order = completedOrder.order;
-    return (
-      <div className="mx-auto max-w-3xl px-4 py-16 sm:px-6">
-        <div className="overflow-hidden rounded-3xl border border-border bg-card p-8 shadow-sm text-center">
-          <div className="mx-auto mb-6 flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-500/10 text-emerald-500">
-            <CheckCircle2 className="h-10 w-10" />
-          </div>
-
-          <span className="inline-flex items-center rounded-full bg-emerald-500/10 px-3 py-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-            {isRu ? "Заказ успешно оформлен" : "Order Placed Successfully"}
-          </span>
-
-          <h1 className="mt-4 text-3xl font-extrabold tracking-tight text-foreground sm:text-4xl">
-            {isRu ? "Спасибо за покупку!" : "Thank You for Your Order!"}
-          </h1>
-
-          <p className="mt-2 text-sm text-muted-foreground">
-            {isRu
-              ? `Мы отправили подтверждение на адрес ${formData.email}. Наш менеджер свяжется с вами для уточнения деталей.`
-              : `A confirmation email has been sent to ${formData.email}. We will update you with delivery progress.`}
-          </p>
-
-          <div className="mt-8 rounded-2xl border border-border/80 bg-background/50 p-6 text-left">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-              {isRu ? "Информация о заказе" : "Order Details"}
-            </h3>
-
-            <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 text-sm">
-              <div>
-                <span className="text-xs text-muted-foreground block">
-                  {isRu ? "Номер заказа" : "Order ID"}
-                </span>
-                <span className="font-mono font-semibold text-foreground">
-                  {order.id}
-                </span>
-              </div>
-
-              <div>
-                <span className="text-xs text-muted-foreground block">
-                  {isRu ? "Статус заказа" : "Status"}
-                </span>
-                <span className="inline-flex items-center rounded-md bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
-                  {order.status}
-                </span>
-              </div>
-
-              <div>
-                <span className="text-xs text-muted-foreground block">
-                  {isRu ? "Получатель" : "Customer"}
-                </span>
-                <span className="font-medium text-foreground">
-                  {formData.fullName} ({formData.phone})
-                </span>
-              </div>
-
-              <div>
-                <span className="text-xs text-muted-foreground block">
-                  {isRu ? "Адрес доставки" : "Shipping Destination"}
-                </span>
-                <span className="font-medium text-foreground">
-                  {formData.city}, {formData.streetAddress}
-                  {formData.postalCode ? `, ${formData.postalCode}` : ""}
-                </span>
-              </div>
-
-              <div className="sm:col-span-2 border-t border-border pt-3 flex justify-between items-center font-bold">
-                <span>{isRu ? "Итого к оплате" : "Total Amount"}</span>
-                <span className="text-base text-primary">
-                  {order.totalAmount}{" "}
-                  {order.currencyCode}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-3">
-            <Link
-              href={`/${locale}/orders/${order.id}`}
-              className="w-full sm:w-auto inline-flex h-11 items-center justify-center rounded-xl bg-primary px-6 text-sm font-semibold text-primary-foreground hover:bg-primary/90 transition shadow-xs"
-            >
-              {isRu ? "Отследить заказ" : "Track Order Status"}
-            </Link>
-            <Link
-              href={`/${locale}/products`}
-              className="w-full sm:w-auto inline-flex h-11 items-center justify-center rounded-xl border border-border px-6 text-sm font-semibold text-foreground hover:bg-muted transition"
-            >
-              {isRu ? "Продолжить покупки" : "Continue Shopping"}
-            </Link>
-            <Link
-              href={`/${locale}`}
-              className="w-full sm:w-auto inline-flex h-11 items-center justify-center rounded-xl border border-border px-6 text-sm font-semibold text-foreground hover:bg-muted transition"
-            >
-              {isRu ? "На главную" : "Back to Home"}
-            </Link>
-          </div>
-        </div>
-      </div>
-    );
+    const { order, paymentCollection } = completedOrder;
+    const paymentKey = (() => {
+      switch (paymentCollection?.status) {
+        case "pending": return "receiptPaymentPending";
+        case "authorized": return "receiptPaymentAuthorized";
+        case "captured": return "receiptPaymentCaptured";
+        case "cancelled": return "receiptPaymentCancelled";
+        default: return "receiptPaymentUnknown";
+      }
+    })();
+    const links = [
+      ...(orderEnabled ? [{ href: `/${locale}/orders/${encodeURIComponent(order.id)}`, label: checkoutText("receiptTrack") }] : []),
+      ...(productEnabled ? [{ href: `/${locale}/products`, label: messages("continueShopping") }] : []),
+      { href: `/${locale}`, label: checkoutText("receiptHome") },
+    ];
+    return <CheckoutReceipt
+      order={order}
+      paymentStatus={paymentEnabled ? checkoutText(paymentKey) : undefined}
+      labels={{
+        title: checkoutText("receiptTitle"),
+        orderId: checkoutText("receiptOrderId"),
+        orderStatus: checkoutText("receiptOrderStatus"),
+        total: checkoutText("receiptTotal"),
+        paymentStatus: checkoutText("receiptPaymentStatus"),
+      }}
+      links={links}
+    />;
   }
 
   // 2. A failed restore or unconfirmed mutation is not an empty/checkout-ready cart.

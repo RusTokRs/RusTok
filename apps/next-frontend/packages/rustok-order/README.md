@@ -35,3 +35,8 @@ export default function AccountOrdersPage({ locale, authToken }) {
   return <OrdersHistoryView locale={locale} authToken={authToken} />;
 }
 ```
+
+`CheckoutReceipt` displays the confirmed Order ID, status and exact total after
+checkout. The composition caller supplies the observed Payment status and
+available navigation links; the receipt never claims that mail was delivered
+or that order creation captured payment.

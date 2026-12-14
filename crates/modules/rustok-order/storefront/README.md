@@ -46,3 +46,7 @@ switch/browser verification.
 
 - [CRATE_API.md](CRATE_API.md)
 - See the platform documentation map in [`../../../docs/index.md`](../../../../docs/index.md).
+
+`OrderCheckoutReceipt` presents the Order owner's confirmed ID, status and
+total. The order lookup link needs an enabled Order module and an authenticated
+session. Delivery estimates are not displayed without owner data.

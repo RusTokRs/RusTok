@@ -44,3 +44,7 @@ The Leptos checkout route retains the first Order command for the current cart
 across workspace refreshes. A retry after an unconfirmed reply reuses its
 idempotency key while that route remains mounted. Reload or unmount recovery
 remains with the checkout owner; an unconfirmed reply is not a cancellation.
+
+After Order returns a confirmed result, Commerce composes the module-owned
+Order receipt and, when enabled, the Payment status. The result does not depend
+on another read of the now-closed cart and does not trigger a new payment.

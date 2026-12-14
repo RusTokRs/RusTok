@@ -340,6 +340,30 @@ export type AppMessageKey =
   | 'Checkout.postalCode'
   | 'Checkout-processing'
   | 'Checkout.processing'
+  | 'Checkout-receiptHome'
+  | 'Checkout.receiptHome'
+  | 'Checkout-receiptOrderId'
+  | 'Checkout.receiptOrderId'
+  | 'Checkout-receiptOrderStatus'
+  | 'Checkout.receiptOrderStatus'
+  | 'Checkout-receiptPaymentAuthorized'
+  | 'Checkout.receiptPaymentAuthorized'
+  | 'Checkout-receiptPaymentCancelled'
+  | 'Checkout.receiptPaymentCancelled'
+  | 'Checkout-receiptPaymentCaptured'
+  | 'Checkout.receiptPaymentCaptured'
+  | 'Checkout-receiptPaymentPending'
+  | 'Checkout.receiptPaymentPending'
+  | 'Checkout-receiptPaymentStatus'
+  | 'Checkout.receiptPaymentStatus'
+  | 'Checkout-receiptPaymentUnknown'
+  | 'Checkout.receiptPaymentUnknown'
+  | 'Checkout-receiptTitle'
+  | 'Checkout.receiptTitle'
+  | 'Checkout-receiptTotal'
+  | 'Checkout.receiptTotal'
+  | 'Checkout-receiptTrack'
+  | 'Checkout.receiptTrack'
   | 'Checkout-secure'
   | 'Checkout.secure'
   | 'Checkout-shipping'
@@ -1298,6 +1322,30 @@ export interface AppMessageArgs {
   'Checkout.postalCode'?: Record<string, never>;
   'Checkout-processing'?: Record<string, never>;
   'Checkout.processing'?: Record<string, never>;
+  'Checkout-receiptHome'?: Record<string, never>;
+  'Checkout.receiptHome'?: Record<string, never>;
+  'Checkout-receiptOrderId'?: Record<string, never>;
+  'Checkout.receiptOrderId'?: Record<string, never>;
+  'Checkout-receiptOrderStatus'?: Record<string, never>;
+  'Checkout.receiptOrderStatus'?: Record<string, never>;
+  'Checkout-receiptPaymentAuthorized'?: Record<string, never>;
+  'Checkout.receiptPaymentAuthorized'?: Record<string, never>;
+  'Checkout-receiptPaymentCancelled'?: Record<string, never>;
+  'Checkout.receiptPaymentCancelled'?: Record<string, never>;
+  'Checkout-receiptPaymentCaptured'?: Record<string, never>;
+  'Checkout.receiptPaymentCaptured'?: Record<string, never>;
+  'Checkout-receiptPaymentPending'?: Record<string, never>;
+  'Checkout.receiptPaymentPending'?: Record<string, never>;
+  'Checkout-receiptPaymentStatus'?: Record<string, never>;
+  'Checkout.receiptPaymentStatus'?: Record<string, never>;
+  'Checkout-receiptPaymentUnknown'?: Record<string, never>;
+  'Checkout.receiptPaymentUnknown'?: Record<string, never>;
+  'Checkout-receiptTitle'?: Record<string, never>;
+  'Checkout.receiptTitle'?: Record<string, never>;
+  'Checkout-receiptTotal'?: Record<string, never>;
+  'Checkout.receiptTotal'?: Record<string, never>;
+  'Checkout-receiptTrack'?: Record<string, never>;
+  'Checkout.receiptTrack'?: Record<string, never>;
   'Checkout-secure'?: Record<string, never>;
   'Checkout.secure'?: Record<string, never>;
   'Checkout-shipping'?: Record<string, never>;
@@ -2257,6 +2305,30 @@ export interface AppMessages {
   'Checkout.postalCode': Record<string, never>;
   'Checkout-processing': Record<string, never>;
   'Checkout.processing': Record<string, never>;
+  'Checkout-receiptHome': Record<string, never>;
+  'Checkout.receiptHome': Record<string, never>;
+  'Checkout-receiptOrderId': Record<string, never>;
+  'Checkout.receiptOrderId': Record<string, never>;
+  'Checkout-receiptOrderStatus': Record<string, never>;
+  'Checkout.receiptOrderStatus': Record<string, never>;
+  'Checkout-receiptPaymentAuthorized': Record<string, never>;
+  'Checkout.receiptPaymentAuthorized': Record<string, never>;
+  'Checkout-receiptPaymentCancelled': Record<string, never>;
+  'Checkout.receiptPaymentCancelled': Record<string, never>;
+  'Checkout-receiptPaymentCaptured': Record<string, never>;
+  'Checkout.receiptPaymentCaptured': Record<string, never>;
+  'Checkout-receiptPaymentPending': Record<string, never>;
+  'Checkout.receiptPaymentPending': Record<string, never>;
+  'Checkout-receiptPaymentStatus': Record<string, never>;
+  'Checkout.receiptPaymentStatus': Record<string, never>;
+  'Checkout-receiptPaymentUnknown': Record<string, never>;
+  'Checkout.receiptPaymentUnknown': Record<string, never>;
+  'Checkout-receiptTitle': Record<string, never>;
+  'Checkout.receiptTitle': Record<string, never>;
+  'Checkout-receiptTotal': Record<string, never>;
+  'Checkout.receiptTotal': Record<string, never>;
+  'Checkout-receiptTrack': Record<string, never>;
+  'Checkout.receiptTrack': Record<string, never>;
   'Checkout-secure': Record<string, never>;
   'Checkout.secure': Record<string, never>;
   'Checkout-shipping': Record<string, never>;

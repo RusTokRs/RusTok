@@ -58,6 +58,28 @@ pub fn PaymentCollectionCard(
     }
 }
 
+/// Show the Payment owner's collection status as observed by checkout.
+#[component]
+pub fn PaymentCheckoutReceiptStatus(status: String) -> impl IntoView {
+    let route = use_context::<UiRouteContext>().unwrap_or_default();
+    let locale = route.locale.as_deref();
+    let label = t(locale, "payment-receipt-status", "Payment status");
+    let (key, fallback) = match status.as_str() {
+        "pending" => ("payment-receipt-pending", "Awaiting payment"),
+        "authorized" => ("payment-receipt-authorized", "Payment authorized, not captured"),
+        "captured" => ("payment-receipt-captured", "Payment captured"),
+        "cancelled" => ("payment-receipt-cancelled", "Payment cancelled"),
+        _ => ("payment-receipt-unknown", "Payment status not confirmed"),
+    };
+    let value = t(locale, key, fallback);
+    view! {
+        <article class="rounded-2xl border border-border bg-card p-5 sm:p-6">
+            <h3 class="text-sm text-muted-foreground">{label}</h3>
+            <p class="mt-1 font-semibold text-foreground">{value}</p>
+        </article>
+    }
+}
+
 #[component]
 pub fn PaymentCollectionActionButton(
     cart_id: String,

@@ -1,6 +1,6 @@
 use leptos::prelude::*;
 use rustok_auth_ui::{model::ClientAuthScope, ui::leptos::AuthContext};
-use rustok_ui_core::UiRouteContext;
+use rustok_ui_core::{UiEnabledModules, UiRouteContext, encode_ui_query_pairs};
 
 use crate::core::{
     OrderCheckoutActionLabels, OrderCheckoutResultData, OrderCheckoutResultLabels,
@@ -669,23 +669,68 @@ pub fn OrderCheckoutResultCard(
                 </div>
             </div>
 
-            <div class="mt-6 grid gap-4 sm:grid-cols-2">
-                <div class="rounded-2xl border border-border/70 bg-background/50 p-4">
-                    <div class="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                        {view_model.order_status_label}
-                    </div>
-                    <div class="mt-2 text-base font-bold text-foreground break-all">
-                        {view_model.order_status}
-                    </div>
+        </article>
+    }
+}
+
+/// Receipt facts from the completed Order response. This does not infer a delivery date,
+/// send mail, or report payment capture.
+#[component]
+pub fn OrderCheckoutReceipt(
+    order_id: String,
+    order_status: String,
+    total_amount: String,
+    currency_code: String,
+) -> impl IntoView {
+    let route = use_context::<UiRouteContext>().unwrap_or_default();
+    let locale = route.locale.as_deref();
+    let status = localize_status(locale, &order_status);
+    let modules = use_context::<UiEnabledModules>();
+    let auth = use_context::<AuthContext>();
+    let order_href = (modules.as_ref().is_some_and(|modules| modules.0.contains("order"))
+        && auth.is_some_and(|auth| auth.is_authenticated()))
+        .then(|| format!(
+            "{}?{}",
+            route.module_route_base("orders"),
+            encode_ui_query_pairs(&[("order_id", order_id.as_str())]),
+        ));
+    let catalog_href = modules
+        .is_some_and(|modules| modules.0.contains("product"))
+        .then(|| route.module_route_base("products"));
+    let title = t(locale, "order-receipt-title", "Order created");
+    let number_label = t(locale, "order-receipt-number", "Order number");
+    let status_label = t(locale, "order-receipt-status", "Order status");
+    let total_label = t(locale, "order-receipt-total", "Order total");
+    let order_link = t(locale, "order-receipt-track", "View order");
+    let catalog_link = t(locale, "order-receipt-catalog", "Continue shopping");
+    view! {
+        <article class="rounded-2xl border border-border bg-card p-5 sm:p-8">
+            <header class="border-b border-border pb-5">
+                <h3 class="text-2xl font-bold text-foreground">
+                    {title}
+                </h3>
+            </header>
+            <dl class="mt-5 grid gap-5 sm:grid-cols-2">
+                <div class="min-w-0">
+                    <dt class="text-sm text-muted-foreground">{number_label}</dt>
+                    <dd class="break-all font-mono text-sm text-foreground">{order_id}</dd>
                 </div>
-                <div class="rounded-2xl border border-border/70 bg-background/50 p-4">
-                    <div class="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                        "Fulfillment & Delivery"
-                    </div>
-                    <div class="mt-2 text-sm text-foreground">
-                        "Standard Express Logistics (1–3 business days)"
-                    </div>
+                <div>
+                    <dt class="text-sm text-muted-foreground">{status_label}</dt>
+                    <dd class="text-foreground">{status}</dd>
                 </div>
+                <div>
+                    <dt class="text-sm text-muted-foreground">{total_label}</dt>
+                    <dd class="font-semibold tabular-nums text-foreground">{total_amount}" "{currency_code}</dd>
+                </div>
+            </dl>
+            <div class="mt-6 flex flex-wrap gap-3 border-t border-border pt-5">
+                {order_href.map(|href| view! {
+                    <a class="inline-flex min-h-11 items-center rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90" href=href>{order_link}</a>
+                })}
+                {catalog_href.map(|href| view! {
+                    <a class="inline-flex min-h-11 items-center rounded-lg border border-border px-4 text-sm font-semibold text-foreground hover:bg-accent" href=href>{catalog_link}</a>
+                })}
             </div>
         </article>
     }
