@@ -644,6 +644,26 @@ async fn run_storefront_population_checks() -> Result<(), Box<dyn std::error::Er
         assert_eq!(color.value_type, "select");
         assert!(!color.is_localized);
 
+        let tag = Uuid::from_u128(0x10000000_0000_0000_0000_000000000587);
+        db.execute_unprepared(&format!(
+            "INSERT INTO taxonomy_terms (id, tenant_id, kind, scope_type, scope_value, canonical_key) \
+             VALUES ('{tag}', '{TENANT_A}', 'tag', 'module', 'product', 'facet-exact-tag'); \
+             INSERT INTO product_tags (tenant_id, product_id, term_id) VALUES \
+             ('{TENANT_A}', '{visible}', '{tag}'), \
+             ('{TENANT_A}', '{other_channel}', '{tag}'), \
+             ('{TENANT_A}', '{draft}', '{tag}');",
+            visible = product(1),
+            other_channel = product(5),
+            draft = product(7),
+        )).await?;
+        let tagged = storefront_facets(
+            &db, "en-US", Some("en-US"), None,
+            &StorefrontProductListQuery::default().with_tag_id(Some(tag)),
+            &["color"],
+        ).await?;
+        assert_eq!(facet(&tagged, "color").total_products, 1);
+        assert_eq!(buckets(facet(&tagged, "color")), vec![(RED.to_string(), 1)]);
+
         let waterproof = facet(&facets, "waterproof");
         assert_eq!(waterproof.total_products, 3);
         assert_eq!(

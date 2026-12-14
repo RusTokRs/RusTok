@@ -38,6 +38,14 @@ owner read. Disabled, foreign, inactive, missing, and unavailable Brands yield
 `null` without interrupting Product detail. A channel must enable both Product
 and Brand. The field exposes no Brand metadata or media.
 
+## Exact storefront tag filter
+
+`storefrontProductCatalog` and `storefrontProductCatalogFacets` accept
+`filter: { tagId: UUID }`. The Product owner matches the exact tag attachment
+within the current tenant and normal storefront visibility. The filter
+intersects with category, text and attribute filters. It is not a tag-name
+search and does not yet create storefront tag links.
+
 ## Purpose
 
 `rustok-commerce` is the `Ecommerce` umbrella/root module for RusToK's commerce family.

@@ -334,6 +334,8 @@ fn bundle_query_error(
 pub struct StorefrontProductCatalogFilter {
     pub search: Option<String>,
     pub category_id: Option<Uuid>,
+    /// Exact Product tag attachment, not a label or search term.
+    pub tag_id: Option<Uuid>,
     pub sort_by: Option<String>,
     pub sort_direction: Option<String>,
     /// Typed EAV filters, `code=value` entries; omitted means "no attribute filter".
@@ -705,6 +707,7 @@ impl ProductCatalogQuery {
             filter.attribute_filters,
         )
         .map_err(|error| map_product_service_error(error, "storefront_product_catalog_input"))?
+        .with_tag_id(filter.tag_id)
         .with_pagination(page, per_page)
         .with_currency_code(filter.currency_code)
         .map_err(|error| map_product_service_error(error, "storefront_product_catalog_input"))?;
@@ -816,7 +819,8 @@ impl ProductCatalogQuery {
         )
         .map_err(|error| {
             map_product_service_error(error, "storefront_product_catalog_facets_input")
-        })?;
+        })?
+        .with_tag_id(filter.tag_id);
 
         let port_context = PortContext::new(
             tenant.id.to_string(),

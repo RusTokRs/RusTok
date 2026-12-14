@@ -132,6 +132,52 @@ async fn product_tags_are_synced_into_product_tags_without_metadata_mirror() {
 }
 
 #[tokio::test]
+async fn storefront_catalog_matches_exact_tag_attachment_before_paging() {
+    use rustok_product::StorefrontProductListQuery;
+
+    let (db, service) = setup().await;
+    let tenant = Uuid::new_v4();
+    let actor = Uuid::new_v4();
+    let tagged = service
+        .create_product(tenant, actor, create_test_product_input(&["sale"]))
+        .await.unwrap();
+    let unrelated = service
+        .create_product(tenant, actor, create_test_product_input(&["sale preview"]))
+        .await.unwrap();
+    for id in [tagged.id, unrelated.id] {
+        service.publish_product(tenant, actor, id).await.unwrap();
+    }
+    let tag = product_tag::Entity::find()
+        .filter(product_tag::Column::TenantId.eq(tenant))
+        .filter(product_tag::Column::ProductId.eq(tagged.id))
+        .one(&db).await.unwrap().unwrap().term_id;
+    let filter = StorefrontProductListQuery::default().with_tag_id(Some(tag));
+    let page = service.list_published_products_with_query(
+        tenant, "en", None, None, filter.clone().with_pagination(1, 1),
+    ).await.unwrap();
+    assert_eq!(page.applied_tag_id, Some(tag));
+    assert_eq!(page.total, 1);
+    assert_eq!(page.items.iter().map(|item| item.id).collect::<Vec<_>>(), [tagged.id]);
+    assert!(!page.has_next);
+    let empty = service.list_published_products_with_query(
+        tenant, "en", None, None, filter.clone().with_pagination(2, 1),
+    ).await.unwrap();
+    assert_eq!(empty.applied_tag_id, Some(tag));
+    assert_eq!(empty.total, 1);
+    assert!(empty.items.is_empty());
+    let foreign = service.list_published_products_with_query(
+        Uuid::new_v4(), "en", None, None, filter.clone(),
+    ).await.unwrap();
+    assert_eq!(foreign.total, 0);
+    assert!(matches!(
+        service.list_published_products_with_query(
+            tenant, "en", None, None, filter.with_tag_id(Some(Uuid::nil())),
+        ).await,
+        Err(CommerceError::Validation(_)),
+    ));
+}
+
+#[tokio::test]
 async fn product_tag_sync_reuses_existing_global_taxonomy_term() {
     let (db, service) = setup().await;
     let tenant_id = Uuid::new_v4();

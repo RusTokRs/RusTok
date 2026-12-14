@@ -241,6 +241,7 @@ impl CatalogService {
             ));
         }
         types::validate_storefront_product_search(list_query.search.as_deref())?;
+        super::tags::validate_storefront_product_tag(list_query.tag_id)?;
         let offset = catalog_page_offset(page, per_page)?;
         if brand_id.is_some_and(|id| id.is_nil()) {
             return Err(CommerceError::Validation(
@@ -272,6 +273,9 @@ impl CatalogService {
                     .and_where(Column::BrandId.eq(brand_id))
                     .to_owned();
                 query = query.filter(entities::product::Column::Id.in_subquery(members));
+            }
+            if let Some(tag_id) = list_query.tag_id {
+                query = query.filter(super::tags::storefront_product_tag_condition(tenant_id, tag_id));
             }
             if let Some(category_id) = list_query.category_id {
                 // A storefront category filter selects the category and its live
@@ -476,6 +480,7 @@ impl CatalogService {
 
         Ok(StorefrontProductList {
             applied_brand_id: brand_id,
+            applied_tag_id: list_query.tag_id,
             items,
             total,
             page,

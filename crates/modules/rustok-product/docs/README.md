@@ -259,6 +259,11 @@ characters before writing.
 - Canonical vocabulary and attach semantics for product tags live in
   `rustok-taxonomy` + `product_tags`, and the public contract uses a first-class
   `tags` field instead of legacy `metadata.tags`.
+  For catalog reads, `StorefrontProductListQuery.tag_id` matches an exact
+  Product tag attachment within the current tenant, never a translated label.
+  It intersects publication, channel and other catalog filters before paging
+  and affects facet counts. Empty pages still attest the applied tag; the
+  non-serving Index shadow rejects tag filters rather than approximating them.
 - Shipping profile for product and variant now has a first-class typed surface in
   product DTO (`shipping_profile_slug`) and typed persistence in
   `products.shipping_profile_slug` / `product_variants.shipping_profile_slug`; metadata-backed

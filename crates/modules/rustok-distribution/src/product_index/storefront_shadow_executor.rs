@@ -368,6 +368,7 @@ impl ProductStorefrontIndexShadowExecutor {
             }
         }
         super::storefront_shadow::reject_owner_title_search(query.search.as_deref())?;
+        super::storefront_shadow::reject_owner_tag_filter(query.tag_id)?;
         let tenant_id = Uuid::parse_str(context.tenant_id.as_str())
             .map_err(|_| ProductStorefrontIndexShadowProjectionError::InvalidTenant)?;
         let has_owner_predicates =
@@ -537,6 +538,7 @@ mod tests {
     fn comparison_requires_identity_order_count_and_page_boundary() {
         let authoritative = StorefrontProductList {
             applied_brand_id: None,
+            applied_tag_id: None,
             items: Vec::new(),
             total: 0,
             page: 1,
@@ -592,6 +594,7 @@ mod tests {
     fn shadow_execution_retains_public_projection_and_tag_hydration_layers() {
         let authoritative = StorefrontProductList {
             applied_brand_id: None,
+            applied_tag_id: None,
             items: Vec::new(),
             total: 0,
             page: 1,

@@ -3,7 +3,7 @@
 //! Facets are computed by the owner so that a consumer never reads Product attribute tables and
 //! never re-implements filter semantics. Every bucket count uses exactly the same product filter
 //! set as the storefront list (tenant, active and published products, channel visibility,
-//! category, search) plus every *other* attribute filter of the current selection. A facet's own
+//! category, exact tag, search) plus every *other* attribute filter of the current selection. A facet's own
 //! filter is excluded, which is the standard "OR within one attribute, AND between attributes"
 //! drill-down behaviour.
 //!
@@ -130,6 +130,7 @@ impl super::CatalogService {
     ) -> CommerceResult<Vec<StorefrontCatalogFacet>> {
         let fallback_locale = fallback_locale.unwrap_or(PLATFORM_FALLBACK_LOCALE);
         super::types::validate_storefront_product_search(list_query.search.as_deref())?;
+        super::tags::validate_storefront_product_tag(list_query.tag_id)?;
         load_catalog_facets(
             self,
             context,
@@ -143,6 +144,7 @@ impl super::CatalogService {
                 search: list_query.search.as_deref(),
                 vendor: None,
                 category_id: list_query.category_id,
+                tag_id: list_query.tag_id,
                 attribute_filters: list_query.attribute_filters.as_slice(),
             },
             facet_codes,
@@ -183,6 +185,7 @@ impl super::CatalogService {
                 search: list_query.search.as_deref(),
                 vendor: vendor.map(str::trim).filter(|value| !value.is_empty()),
                 category_id: list_query.category_id,
+                tag_id: None,
                 attribute_filters: list_query.attribute_filters.as_slice(),
             },
             facet_codes,
@@ -212,6 +215,7 @@ pub(super) struct CatalogFacetFilters<'a> {
     pub search: Option<&'a str>,
     pub vendor: Option<&'a str>,
     pub category_id: Option<Uuid>,
+    pub tag_id: Option<Uuid>,
     pub attribute_filters: &'a [ProductAttributeFilter],
 }
 
@@ -747,6 +751,9 @@ fn facet_products_condition(
     category_subtree: Option<&[Uuid]>,
 ) -> Condition {
     let mut condition = facet_scope_condition(backend, tenant_id, scope);
+    if let Some(tag_id) = filters.tag_id {
+        condition = condition.add(super::tags::storefront_product_tag_condition(tenant_id, tag_id));
+    }
     if let Some(subtree) = category_subtree {
         if subtree.is_empty() {
             // Unknown or deleted category: the filter matches no products.

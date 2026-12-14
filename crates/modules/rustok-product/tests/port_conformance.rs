@@ -208,6 +208,7 @@ impl ProductCatalogReadPort for MockProductCatalogReadPort {
         let product = self.product();
         Ok(StorefrontProductList {
             applied_brand_id: None,
+            applied_tag_id: None,
             items: vec![StorefrontProductListItem {
                 id: product.id,
                 status: product.status,

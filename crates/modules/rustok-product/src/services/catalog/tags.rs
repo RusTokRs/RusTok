@@ -16,11 +16,36 @@ use uuid::Uuid;
 
 use crate::{
     entities,
-    error::CommerceResult,
+    error::{CommerceError, CommerceResult},
     ports::{AsTaxonomyConnection, NoopProductTaxonomyPort, TaxonomyConnection},
 };
 
 use crate::entities::product_tag;
+
+pub(super) fn validate_storefront_product_tag(tag_id: Option<Uuid>) -> CommerceResult<()> {
+    if tag_id.is_some_and(|id| id.is_nil()) {
+        return Err(CommerceError::Validation("tag ID cannot be nil".to_owned()));
+    }
+    Ok(())
+}
+
+/// Match the exact owner relation before counting or paginating. Localized
+/// names are presentation only and never decide membership.
+pub(super) fn storefront_product_tag_condition(
+    tenant_id: Uuid,
+    tag_id: Uuid,
+) -> sea_orm::Condition {
+    use product_tag::{Column, Entity};
+    use sea_orm::sea_query::Query;
+
+    let product_ids = Query::select()
+        .column(Column::ProductId)
+        .from(Entity)
+        .and_where(Column::TenantId.eq(tenant_id))
+        .and_where(Column::TermId.eq(tag_id))
+        .to_owned();
+    sea_orm::Condition::all().add(entities::product::Column::Id.in_subquery(product_ids))
+}
 
 impl CatalogService {
     pub(crate) async fn load_product_tag_map(

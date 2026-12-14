@@ -163,6 +163,9 @@ pub struct StorefrontProductList {
     /// Echo of the applied owner scope, including on empty pages.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub applied_brand_id: Option<Uuid>,
+    /// Echo of the exact Product tag relation filter, even on empty pages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applied_tag_id: Option<Uuid>,
     pub items: Vec<StorefrontProductListItem>,
     pub total: u64,
     pub page: u64,
@@ -310,6 +313,9 @@ pub struct ProductAttributeFilter {
 pub struct StorefrontProductListQuery {
     pub search: Option<String>,
     pub category_id: Option<Uuid>,
+    /// Exact tenant-local term identity in the Product-owned tag relation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag_id: Option<Uuid>,
     pub sort_by: StorefrontProductSortBy,
     pub sort_direction: StorefrontProductSortDirection,
     pub attribute_filters: Vec<ProductAttributeFilter>,
@@ -323,6 +329,7 @@ impl Default for StorefrontProductListQuery {
         Self {
             search: None,
             category_id: None,
+            tag_id: None,
             sort_by: StorefrontProductSortBy::default(),
             sort_direction: StorefrontProductSortDirection::default(),
             attribute_filters: Vec::new(),
@@ -334,6 +341,11 @@ impl Default for StorefrontProductListQuery {
 }
 
 impl StorefrontProductListQuery {
+    pub fn with_tag_id(mut self, tag_id: Option<Uuid>) -> Self {
+        self.tag_id = tag_id;
+        self
+    }
+
     pub fn with_pagination(mut self, page: u64, per_page: u64) -> Self {
         self.page = page;
         self.per_page = per_page;
