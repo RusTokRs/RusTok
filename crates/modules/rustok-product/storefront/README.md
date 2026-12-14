@@ -37,7 +37,9 @@ wires Cart SSR and the optional buyer assets explicitly.
   product. It decodes camelCase search options separately from the native payload.
   On wider screens, search and facets sit beside the results in a two-column layout;
   on phones, the same panel precedes the grid. Resetting filters returns to the first
-  page and keeps the display currency. Facet failures leave the already loaded
+  page and keeps the display currency. The results toolbar exposes the four
+  owner-supported date orders using links that preserve filters and currency and
+  return to the first page without hydration. Facet failures leave the already loaded
   category options usable. The rail passes the URL page
   to both native and GraphQL list reads (12 rows per page), while facet counts ignore pagination.
   Page links preserve the query. An empty later page links back to page one.

@@ -16,7 +16,12 @@ import type {
   ProductCatalogSearchOption,
   StorefrontProductListItem,
 } from "../api/types";
-import { catalogPageHref, catalogPageTargets, resetCatalogFilters } from "../catalog/pagination";
+import {
+  catalogPageHref,
+  catalogPageTargets,
+  catalogSortOptions,
+  resetCatalogFilters,
+} from "../catalog/pagination";
 import { ProductCard } from "./product-card";
 import { ProductFilters } from "./product-filters";
 
@@ -77,6 +82,9 @@ export async function ProductGrid({
     || currentAttributeFilters.length > 0
     || currentSortBy !== "published_at"
     || currentSortDirection !== "desc";
+  const activeSort = catalogSortOptions.find(
+    ({ by, direction }) => by === currentSortBy && direction === currentSortDirection,
+  ) ?? catalogSortOptions[0];
   const pageLinkClass = "inline-flex h-9 w-9 items-center justify-center rounded-xl border border-border bg-card text-foreground transition hover:bg-accent";
 
   return (
@@ -96,6 +104,46 @@ export async function ProductGrid({
       )}
 
       <div className="min-w-0 space-y-4">
+        {pagination && (
+          <div className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-border bg-card px-4 py-3">
+            {products.length > 0 && (
+              <p className="pt-1 text-sm text-muted-foreground">
+                {t("pageStatus", {
+                  first: (currentPage - 1) * perPage + 1,
+                  last: (currentPage - 1) * perPage + products.length,
+                  total,
+                })}
+              </p>
+            )}
+            <details key={activeSort.label} className="ms-auto min-w-0 text-sm">
+              <summary className="cursor-pointer rounded px-2 py-1 font-medium hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring">
+                {t("sortBy")}: {t(activeSort.label)}
+              </summary>
+              <ul className="mt-1 space-y-1 rounded-lg border border-border bg-background p-1">
+                {catalogSortOptions.map((option) => (
+                  <li key={option.label}>
+                    {option === activeSort ? (
+                      <span aria-current="true" className="block rounded bg-accent px-2 py-1 font-medium">
+                        {t(option.label)}
+                      </span>
+                    ) : (
+                      <Link
+                        href={catalogPageHref(pagination.path, {
+                          ...pagination.query,
+                          sort_by: option.by,
+                          sort_direction: option.direction,
+                        }, 1)}
+                        className="block rounded px-2 py-1 hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+                      >
+                        {t(option.label)}
+                      </Link>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          </div>
+        )}
         {products.length === 0 ? (
           <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-card/40 py-16 text-center">
             <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-muted/60 text-muted-foreground">
@@ -119,15 +167,6 @@ export async function ProductGrid({
           </div>
         ) : (
           <>
-            {pagination && (
-              <p className="rounded-lg border border-border bg-card px-4 py-3 text-sm text-muted-foreground">
-                {t("pageStatus", {
-                  first: (currentPage - 1) * perPage + 1,
-                  last: (currentPage - 1) * perPage + products.length,
-                  total,
-                })}
-              </p>
-            )}
             <ul className="grid list-none grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4">
               {products.map((product) => (
                 <li key={product.id} className="min-w-0">

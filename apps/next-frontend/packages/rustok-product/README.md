@@ -37,6 +37,8 @@ Next.js storefront client package for the `rustok-product` module (`crates/modul
   as an embedded preview does not produce links to another route's pagination.
   The full catalog shows the result range even on a single page. Resetting filters
   clears paging and discovery controls without removing the display currency.
+  The results toolbar offers all four owner-supported date orders; selecting one
+  keeps the filters and currency in the URL and returns to the first page.
 
 ## Verification
 

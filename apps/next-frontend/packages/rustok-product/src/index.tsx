@@ -78,7 +78,7 @@ export {
   loadStorefrontCatalog,
 } from "./api/products";
 
-export { parseCatalogPage } from "./catalog/pagination";
+export { normalizeCatalogSort, parseCatalogPage } from "./catalog/pagination";
 
 export { CatalogSection } from "./components/catalog-section";
 export { ProductCard } from "./components/product-card";

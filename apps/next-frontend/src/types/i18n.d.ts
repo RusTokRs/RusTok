@@ -266,6 +266,8 @@ export type AppMessageKey =
   | 'Catalog.sortBy'
   | 'Catalog-sortCreated'
   | 'Catalog.sortCreated'
+  | 'Catalog-sortCreatedOldest'
+  | 'Catalog.sortCreatedOldest'
   | 'Catalog-sortNewest'
   | 'Catalog.sortNewest'
   | 'Catalog-sortOldest'
@@ -1248,6 +1250,8 @@ export interface AppMessageArgs {
   'Catalog.sortBy'?: Record<string, never>;
   'Catalog-sortCreated'?: Record<string, never>;
   'Catalog.sortCreated'?: Record<string, never>;
+  'Catalog-sortCreatedOldest'?: Record<string, never>;
+  'Catalog.sortCreatedOldest'?: Record<string, never>;
   'Catalog-sortNewest'?: Record<string, never>;
   'Catalog.sortNewest'?: Record<string, never>;
   'Catalog-sortOldest'?: Record<string, never>;
@@ -2231,6 +2235,8 @@ export interface AppMessages {
   'Catalog.sortBy': Record<string, never>;
   'Catalog-sortCreated': Record<string, never>;
   'Catalog.sortCreated': Record<string, never>;
+  'Catalog-sortCreatedOldest': Record<string, never>;
+  'Catalog.sortCreatedOldest': Record<string, never>;
   'Catalog-sortNewest': Record<string, never>;
   'Catalog.sortNewest': Record<string, never>;
   'Catalog-sortOldest': Record<string, never>;

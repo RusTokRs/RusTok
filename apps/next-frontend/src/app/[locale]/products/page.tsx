@@ -18,6 +18,7 @@ import {
   buildCatalogFacetCodes,
   fetchStorefrontCatalogFacets,
   loadStorefrontCatalog,
+  normalizeCatalogSort,
   parseAttributeFilters,
   parseCatalogPage,
   ProductGrid,
@@ -62,10 +63,7 @@ export default async function ProductsCatalogPage({
   const search = typeof query.search === "string" ? query.search : undefined;
   const categoryId =
     typeof query.category_id === "string" ? query.category_id : undefined;
-  const sortBy =
-    typeof query.sort_by === "string" ? query.sort_by : "published_at";
-  const sortDirection =
-    typeof query.sort_direction === "string" ? query.sort_direction : "desc";
+  const { sortBy, sortDirection } = normalizeCatalogSort(query.sort_by, query.sort_direction);
   const page = parseCatalogPage(query.page);
   const perPage = 12;
   const currencyCode =

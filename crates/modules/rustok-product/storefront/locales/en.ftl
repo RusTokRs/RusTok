@@ -25,12 +25,11 @@ product-list-open = Open
 product-list-searchLabel = Search catalog
 product-list-searchPlaceholder = Search published products
 product-list-searchSubmit = Apply
-product-list-sortAscending = Oldest first
 product-list-sortByLabel = Sort by
-product-list-sortCreatedAt = Creation date
-product-list-sortDescending = Newest first
-product-list-sortDirectionLabel = Direction
-product-list-sortPublishedAt = Publication date
+product-list-sortPublishedNewest = Publication date: newest first
+product-list-sortPublishedOldest = Publication date: oldest first
+product-list-sortCreatedNewest = Creation date: newest first
+product-list-sortCreatedOldest = Creation date: oldest first
 product-list-title = Published products
 # plural-exempt: adjectival 'N total' is invariant in English
 product-list-total = { $count } total

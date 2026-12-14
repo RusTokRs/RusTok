@@ -20,6 +20,22 @@ export function parseCatalogPage(value: string | string[] | undefined): number {
     : 1;
 }
 
+// Match the Product owner's four date orderings. Treat each invalid URL value
+// as absent, rather than turning the whole catalog into a transport error.
+export function normalizeCatalogSort(by: unknown, direction: unknown) {
+  return {
+    sortBy: typeof by === "string" && by.trim() === "created_at" ? "created_at" : "published_at",
+    sortDirection: typeof direction === "string" && direction.trim() === "asc" ? "asc" : "desc",
+  };
+}
+
+export const catalogSortOptions = [
+  { by: "published_at", direction: "desc", label: "sortNewest" },
+  { by: "published_at", direction: "asc", label: "sortOldest" },
+  { by: "created_at", direction: "desc", label: "sortCreated" },
+  { by: "created_at", direction: "asc", label: "sortCreatedOldest" },
+] as const;
+
 type CatalogQuery = Record<string, string | string[] | undefined>;
 
 function catalogQueryParams(query: CatalogQuery | URLSearchParams): URLSearchParams {

@@ -1,6 +1,6 @@
 use crate::catalog_controls::{
     build_catalog_facet_labels, build_catalog_list_input, build_catalog_search_labels,
-    serialize_attribute_filters,
+    normalize_sort_by, normalize_sort_direction, serialize_attribute_filters,
 };
 use crate::core::{
     CatalogFacetFiltersViewModel, build_catalog_facet_codes,
@@ -105,12 +105,6 @@ pub fn ProductView() -> impl IntoView {
     let attribute_filters_label = control_labels.attribute_filters_label;
     let attribute_filters_placeholder = control_labels.attribute_filters_placeholder;
     let attribute_filters_help = control_labels.attribute_filters_help;
-    let sort_by_label = control_labels.sort_by_label;
-    let sort_by_published_at = control_labels.sort_by_published_at;
-    let sort_by_created_at = control_labels.sort_by_created_at;
-    let sort_direction_label = control_labels.sort_direction_label;
-    let sort_direction_desc = control_labels.sort_direction_desc;
-    let sort_direction_asc = control_labels.sort_direction_asc;
     let submit_label = control_labels.submit;
     let category_fallback_value = current_category_id.clone();
     let category_fallback_label = all_categories.clone();
@@ -236,32 +230,8 @@ pub fn ProductView() -> impl IntoView {
                             />
                             <p class="text-xs text-muted-foreground">{attribute_filters_help}</p>
                         </div>
-                        <div class="min-w-0 space-y-2">
-                            <label for="product-catalog-sort-by" class="text-sm font-medium text-foreground">
-                                {sort_by_label}
-                            </label>
-                            <select
-                                id="product-catalog-sort-by"
-                                name="sort_by"
-                                class="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground outline-none transition focus:border-ring focus:ring-2 focus:ring-ring/20"
-                            >
-                                <option value="published_at" selected=current_sort_by == "published_at">{sort_by_published_at}</option>
-                                <option value="created_at" selected=current_sort_by == "created_at">{sort_by_created_at}</option>
-                            </select>
-                        </div>
-                        <div class="min-w-0 space-y-2">
-                            <label for="product-catalog-sort-direction" class="text-sm font-medium text-foreground">
-                                {sort_direction_label}
-                            </label>
-                            <select
-                                id="product-catalog-sort-direction"
-                                name="sort_direction"
-                                class="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground outline-none transition focus:border-ring focus:ring-2 focus:ring-ring/20"
-                            >
-                                <option value="desc" selected=current_sort_direction == "desc">{sort_direction_desc}</option>
-                                <option value="asc" selected=current_sort_direction == "asc">{sort_direction_asc}</option>
-                            </select>
-                        </div>
+                        <input type="hidden" name="sort_by" value=current_sort_by />
+                        <input type="hidden" name="sort_direction" value=current_sort_direction />
                         {currency.map(|value| view! { <input type="hidden" name="currency" value=value /> })}
                         {region_id.map(|value| view! { <input type="hidden" name="region_id" value=value /> })}
                         {price_list_id.map(|value| view! { <input type="hidden" name="price_list_id" value=value /> })}
@@ -606,6 +576,54 @@ fn ProductGallery(
 }
 
 #[component]
+fn CatalogSortMenu(route_context: UiRouteContext, catalog_base: String) -> impl IntoView {
+    let locale = route_context.locale.as_deref();
+    let by = normalize_sort_by(read_route_query_value(&route_context, "sort_by"));
+    let direction =
+        normalize_sort_direction(read_route_query_value(&route_context, "sort_direction"));
+    let active = (
+        by.as_deref().unwrap_or("published_at"),
+        direction.as_deref().unwrap_or("desc"),
+    );
+    let page_one = catalog_page_href(&route_context, &catalog_base, 1);
+    let options = [
+        ("published_at", "desc", "product-list-sortPublishedNewest", "Publication date: newest first"),
+        ("published_at", "asc", "product-list-sortPublishedOldest", "Publication date: oldest first"),
+        ("created_at", "desc", "product-list-sortCreatedNewest", "Creation date: newest first"),
+        ("created_at", "asc", "product-list-sortCreatedOldest", "Creation date: oldest first"),
+    ].map(|(by, direction, key, fallback)| (by, direction, t(locale, key, fallback)));
+    let sort_label = t(locale, "product-list-sortByLabel", "Sort by");
+    let active_index = options.iter()
+        .position(|(by, direction, _)| (*by, *direction) == active)
+        .unwrap_or(0);
+    let active_label = options[active_index].2.clone();
+
+    view! {
+        <details class="ms-auto min-w-0 text-sm">
+            <summary class="cursor-pointer rounded px-2 py-1 font-medium hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring">
+                {sort_label}": "{active_label}
+            </summary>
+            <ul class="mt-1 space-y-1 rounded-lg border border-border bg-background p-1">
+                {options.into_iter().enumerate().map(|(index, (by, direction, label))| {
+                    let choice = if index == active_index {
+                        view! { <span aria-current="true" class="block rounded bg-accent px-2 py-1 font-medium">{label}</span> }.into_any()
+                    } else {
+                        let href = apply_ui_query_pairs(
+                            &page_one,
+                            &[("sort_by", Some(by.to_owned())), ("sort_direction", Some(direction.to_owned()))],
+                        );
+                        view! {
+                            <a href=href class="block rounded px-2 py-1 hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring">{label}</a>
+                        }.into_any()
+                    };
+                    view! { <li>{choice}</li> }
+                }).collect_view()}
+            </ul>
+        </details>
+    }
+}
+
+#[component]
 fn CatalogRail(catalog: ProductList) -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let locale = route_context.locale.clone();
@@ -631,6 +649,18 @@ fn CatalogRail(catalog: ProductList) -> impl IntoView {
     let next = next.map(|target| catalog_page_href(&route_context, &module_route_base, target));
     let pagination = catalog_pagination_labels(locale.as_deref());
 
+    let results_title = view_model.title;
+    let total_label = view_model.total_label;
+    let toolbar = view! {
+        <div class="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-border bg-card px-4 py-3">
+            <div class="flex flex-wrap items-baseline gap-x-2 pt-1">
+                <h3 class="text-sm font-semibold text-card-foreground">{results_title}</h3>
+                <span class="text-sm text-muted-foreground">{total_label}</span>
+            </div>
+            <CatalogSortMenu route_context=route_context.clone() catalog_base=module_route_base />
+        </div>
+    };
+
     if view_model.show_empty_state {
         let empty_message = if previous.is_some() {
             pagination.empty_page
@@ -638,10 +668,13 @@ fn CatalogRail(catalog: ProductList) -> impl IntoView {
             view_model.empty_message
         };
         return view! {
-            <article class="space-y-2 rounded-3xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
-                <p>{empty_message}</p>
-                {previous.map(|href| view! { <a class="underline" href=href>{pagination.first_page}</a> })}
-            </article>
+            <div class="space-y-4">
+                {toolbar}
+                <article class="space-y-2 rounded-3xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
+                    <p>{empty_message}</p>
+                    {previous.map(|href| view! { <a class="underline" href=href>{pagination.first_page}</a> })}
+                </article>
+            </div>
         }.into_any();
     }
 
@@ -663,12 +696,7 @@ fn CatalogRail(catalog: ProductList) -> impl IntoView {
 
     view! {
         <div class="space-y-4">
-            <div class="flex flex-wrap items-baseline justify-between gap-2 rounded-lg border border-border bg-card px-4 py-3">
-                <h3 class="text-sm font-semibold text-card-foreground">{view_model.title.clone()}</h3>
-                <span class="text-sm text-muted-foreground">
-                    {view_model.total_label.clone()}
-                </span>
-            </div>
+            {toolbar}
             <ul role="list" class="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4">
                 {view_model.items.into_iter().map(|product| {
                     let href = format!("{}#product-details", apply_ui_query_pairs(&product.href, &catalog_query));

@@ -159,35 +159,6 @@ export function ProductFilters({
             </NativeSelect>
           </div>
 
-          {/* Sort By Selector */}
-          <div className="min-w-0">
-            <NativeSelect
-              aria-label={t("sortBy")}
-              value={`${currentSortBy}:${currentSortDirection}`}
-              onChange={(e) => {
-                const [by, dir] = e.target.value.split(":");
-                const params = new URLSearchParams(searchParams.toString());
-                params.set("sort_by", by);
-                params.set("sort_direction", dir);
-                params.delete("page");
-                startTransition(() => {
-                  router.push(`/${locale}/products?${params.toString()}`);
-                });
-              }}
-              className="h-10 min-w-0"
-            >
-              <option value="published_at:desc">
-                {t("sortNewest")}
-              </option>
-              <option value="published_at:asc">
-                {t("sortOldest")}
-              </option>
-              <option value="created_at:desc">
-                {t("sortCreated")}
-              </option>
-            </NativeSelect>
-          </div>
-
           {/* Reset Filters */}
           {hasActiveFilters && (
             <button
