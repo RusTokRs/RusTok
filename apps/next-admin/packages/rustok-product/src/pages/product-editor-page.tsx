@@ -269,11 +269,15 @@ export function ProductEditorPage({
     ? requestedLocale
     : languageSelection?.defaultLocale ?? '';
   const [isSaving, setIsSaving] = React.useState(false);
-  const [peerWriteConflict, setPeerWriteConflict] = React.useState(false);
+  const peerWriteIdentity = JSON.stringify([
+    writeScope.tenantId, writeScope.actorId, isNew ? null : initialProduct?.id ?? null
+  ]);
+  const [peerWriteConflictIdentity, setPeerWriteConflictIdentity] = React.useState<string | null>(null);
+  const peerWriteConflict = peerWriteConflictIdentity === peerWriteIdentity;
   React.useEffect(() => {
     if (isNew || recoveryOnly || variantRecoveryOnly || !initialProduct?.id) return;
-    return subscribeProductPeerWrites(writeScope, initialProduct.id, () => setPeerWriteConflict(true));
-  }, [isNew, recoveryOnly, variantRecoveryOnly, initialProduct?.id, writeScope.tenantId, writeScope.actorId]);
+    return subscribeProductPeerWrites(writeScope, initialProduct.id, () => setPeerWriteConflictIdentity(peerWriteIdentity));
+  }, [isNew, recoveryOnly, variantRecoveryOnly, initialProduct?.id, writeScope.tenantId, writeScope.actorId, peerWriteIdentity]);
   const writeAttempt = React.useRef<ProductWriteAttempt | null>(null);
   const variantWriteAttempt = React.useRef<ProductWriteAttempt | null>(null);
   const [variantRecoveryReady, setVariantRecoveryReady] = React.useState(false);
@@ -1485,7 +1489,7 @@ export function ProductEditorPage({
             <button
               type='button'
               className='ml-3 underline'
-              disabled={isSaving || !recoveryReady}
+              disabled={isSaving || !recoveryReady || peerWriteConflict}
               onClick={handleFreshDocument}
             >
               {settledWrite.operation === 'delete' &&

@@ -34,7 +34,7 @@ export function isProductPeerWriteMessage(value: unknown): value is ProductPeerW
 
 function tabId(): string | null {
   if (typeof window === 'undefined') return null;
-  const host = window as Window & Record<string, unknown>;
+  const host = window as unknown as Record<string, unknown>;
   const existing = host[TAB_ID_PROPERTY];
   if (existing !== undefined) return typeof existing === 'string' && UUID.test(existing) ? existing : null;
   try {

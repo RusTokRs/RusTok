@@ -183,6 +183,7 @@ mod tests {
         assert!(restored.state.blocks_new_write(true));
         assert!(restored.fresh("en".into()).is_err());
         let terminal = restored.settle_document(Some(id())).unwrap();
+        assert_eq!(terminal.state.confirmed_product_ids(&terminal.scope), vec![id()]);
         assert!(terminal.state.blocks_new_write(true));
         assert_eq!(terminal.state.confirmed_id(), Some(id().as_str()));
         let fresh = terminal.fresh("en".into()).unwrap();

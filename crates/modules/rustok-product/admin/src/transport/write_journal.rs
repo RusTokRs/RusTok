@@ -213,10 +213,10 @@ pub(crate) fn store<S: JournalState>(
     if read::<S>(&expected.scope)? != *expected {
         return Err(WriteJournalError::Changed);
     }
-    let previously_confirmed = expected.state.confirmed_product_ids(&expected.scope);
-    let newly_confirmed = next.state.confirmed_product_ids(&next.scope);
     #[cfg(target_arch = "wasm32")]
     {
+        let previously_confirmed = expected.state.confirmed_product_ids(&expected.scope);
+        let newly_confirmed = next.state.confirmed_product_ids(&next.scope);
         let encoded = next.encode()?;
         storage()?
             .set_item(&expected.scope.storage_key::<S>(), &encoded)

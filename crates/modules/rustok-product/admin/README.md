@@ -278,7 +278,14 @@ while Media recovery is unresolved or storage evidence is unavailable. The
 response is fenced by its original auth generation and pending record before
 browser settlement; the owner transport no longer changes browser storage after
 IO. Confirmed recovery without a Product projection requests a new Product GET.
-This is per-tab recovery, not cross-tab or cross-client serialization.
+The journals remain per-tab recovery records, but every newly confirmed Product
+write now emits a strict same-origin BroadcastChannel peer notice shared with
+Next.js. An already-open editor for the same tenant/actor/Product fences new writes
+and requires a reload to rebase. The notice contains identity metadata only; it
+does not carry a request, receipt or credentials and is not a lock. Product
+document writes remain protected by the owner's expected-revision compare-and-swap
+if a notice is missed or BroadcastChannel is unavailable. Other origins/devices,
+other actors and unjournaled owner operations are outside this advisory protocol.
 Rust regressions are authored; compilation, browser and owner receipt replay
 checks have not been executed.
 

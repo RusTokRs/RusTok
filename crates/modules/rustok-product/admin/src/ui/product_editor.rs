@@ -1276,7 +1276,7 @@ pub fn ProductEditorPage(
                     <button
                         type="button"
                         class="h-9 px-4 rounded-xl bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary/90 transition shadow-sm disabled:opacity-50"
-                        disabled=move || is_busy.get() || document_locked.get() || media_locked.get() || axes_locked.get() || variant_locked.get() || (is_editing && loaded_product.get().is_none())
+                        disabled=move || peer_write_conflict.get() || is_busy.get() || document_locked.get() || media_locked.get() || axes_locked.get() || variant_locked.get() || (is_editing && loaded_product.get().is_none())
                         on:click=move |_| save_product_cb_active(if is_editing { None } else { Some("ACTIVE") })
                     >
                         {if is_editing {
@@ -1636,7 +1636,7 @@ pub fn ProductEditorPage(
                                 update_request=variant_update_request
                                 delete_request=variant_delete_request
                                 can_delete_variants=true
-                                blocked=Signal::derive(move || document_locked.get() || media_locked.get() || axes_locked.get() || variant_locked.get() || variant_mutation_locked.get() || loaded_product.get().and_then(|product| product.primary_category_id).unwrap_or_default() != primary_category_id.get())
+                                blocked=Signal::derive(move || peer_write_conflict.get() || document_locked.get() || media_locked.get() || axes_locked.get() || variant_locked.get() || variant_mutation_locked.get() || loaded_product.get().and_then(|product| product.primary_category_id).unwrap_or_default() != primary_category_id.get())
                             />
                         }} }
                     })}

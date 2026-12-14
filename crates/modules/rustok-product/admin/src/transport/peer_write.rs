@@ -10,8 +10,11 @@
 use crate::core::write_journal::valid_uuid;
 use serde::{Deserialize, Serialize};
 
+#[cfg(target_arch = "wasm32")]
 const CHANNEL: &str = "rustok:product-writes:v1";
+#[cfg(target_arch = "wasm32")]
 const TAB_ID_PROPERTY: &str = "__rustokProductWriteTabId";
+#[cfg(target_arch = "wasm32")]
 const MAX_MESSAGE_BYTES: usize = 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -79,6 +82,7 @@ impl ProductPeerWriteChannel {
     }
 }
 
+#[allow(dead_code)]
 pub(crate) fn publish_confirmed_write(tenant_id: &str, actor_id: &str, product_id: &str) -> bool {
     #[cfg(target_arch = "wasm32")]
     { browser::publish_confirmed_write(tenant_id, actor_id, product_id) }
