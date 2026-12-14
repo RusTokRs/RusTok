@@ -916,6 +916,10 @@ export type AppMessageKey =
   | 'Product.galleryPrevious'
   | 'Product-galleryTitle'
   | 'Product.galleryTitle'
+  | 'Product-galleryZoom'
+  | 'Product.galleryZoom'
+  | 'Product-galleryZoomViewport'
+  | 'Product.galleryZoomViewport'
   | 'Product-pageSections'
   | 'Product.pageSections'
   | 'Product-pricingUnavailable'
@@ -1994,6 +1998,10 @@ export interface AppMessageArgs {
   'Product.galleryPrevious'?: Record<string, never>;
   'Product-galleryTitle'?: Record<string, never>;
   'Product.galleryTitle'?: Record<string, never>;
+  'Product-galleryZoom'?: Record<string, never>;
+  'Product.galleryZoom'?: Record<string, never>;
+  'Product-galleryZoomViewport'?: Record<string, never>;
+  'Product.galleryZoomViewport'?: Record<string, never>;
   'Product-pageSections'?: Record<string, never>;
   'Product.pageSections'?: Record<string, never>;
   'Product-pricingUnavailable'?: Record<string, never>;
@@ -3073,6 +3081,10 @@ export interface AppMessages {
   'Product.galleryPrevious': Record<string, never>;
   'Product-galleryTitle': Record<string, never>;
   'Product.galleryTitle': Record<string, never>;
+  'Product-galleryZoom': Record<string, never>;
+  'Product.galleryZoom': Record<string, never>;
+  'Product-galleryZoomViewport': Record<string, never>;
+  'Product.galleryZoomViewport': Record<string, never>;
   'Product-pageSections': Record<string, never>;
   'Product.pageSections': Record<string, never>;
   'Product-pricingUnavailable': Record<string, never>;

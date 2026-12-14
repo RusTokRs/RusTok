@@ -1,0 +1,4 @@
+/* The fullscreen Product photo dialog pans inside its own viewport. */
+html:has(dialog[data-product-photo-dialog][open]) {
+  overflow: hidden;
+}

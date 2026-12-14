@@ -9,14 +9,39 @@ function enhance(root) {
 
     const frames = Array.from(root.querySelectorAll("[data-product-gallery-frame]"));
     const image = dialog.querySelector("[data-lightbox-image]");
+    const viewport = dialog.querySelector("[data-lightbox-viewport]");
+    const zoomButton = dialog.querySelector("[data-lightbox-zoom]");
     const status = dialog.querySelector("[data-lightbox-position]");
     const close = dialog.querySelector("[data-lightbox-close]");
     const original = dialog.querySelector("[data-lightbox-original]");
     const originalShell = original?.parentElement;
-    if (!frames.length || !image || !status || !close) return null;
+    if (!frames.length || !image || !viewport || !zoomButton || !status || !close) return null;
 
     let selected = 0;
     let opener = null;
+    let zoomed = false;
+
+    function setZoom(value) {
+        zoomed = value;
+        viewport.dataset.zoomed = String(value);
+        zoomButton.setAttribute("aria-pressed", String(value));
+        viewport.tabIndex = value ? 0 : -1;
+        if (value) {
+            viewport.setAttribute("role", "region");
+            viewport.setAttribute("aria-label", image.dataset.lightboxPanLabel || "");
+            // Center the doubled canvas. An RTL scrollport grows toward the left.
+            const direction = getComputedStyle(viewport).direction === "rtl" ? -1 : 1;
+            viewport.scrollLeft = direction * (viewport.scrollWidth - viewport.clientWidth) / 2;
+            viewport.scrollTop = (viewport.scrollHeight - viewport.clientHeight) / 2;
+        } else {
+            viewport.removeAttribute("role");
+            viewport.removeAttribute("aria-label");
+            viewport.scrollLeft = 0;
+            viewport.scrollTop = 0;
+            if (dialog.open && document.activeElement === viewport) zoomButton.focus({ preventScroll: true });
+        }
+    }
+
     function select(index) {
         const next = (index + frames.length) % frames.length;
         const frame = frames[next];
@@ -24,6 +49,7 @@ function enhance(root) {
         const src = photo?.getAttribute("src");
         if (!src) return false;
 
+        setZoom(false);
         image.alt = photo.alt;
         image.setAttribute("src", src);
         status.textContent = frame.dataset.productGalleryPosition ?? "";
@@ -54,14 +80,17 @@ function enhance(root) {
 
     dialog.addEventListener("click", (event) => {
         const button = event.target instanceof Element
-            ? event.target.closest("[data-lightbox-close], [data-lightbox-prev], [data-lightbox-next]")
+            ? event.target.closest("[data-lightbox-close], [data-lightbox-prev], [data-lightbox-next], [data-lightbox-zoom]")
             : null;
         if (!button || !dialog.contains(button)) return;
         if (button.hasAttribute("data-lightbox-close")) dialog.close();
         if (button.hasAttribute("data-lightbox-prev")) select(selected - 1);
         if (button.hasAttribute("data-lightbox-next")) select(selected + 1);
+        if (button === zoomButton) setZoom(!zoomed);
     });
     dialog.addEventListener("keydown", (event) => {
+        // Keep native keyboard panning when the zoomable scrollport holds focus.
+        if (zoomed && viewport.contains(event.target)) return;
         if (frames.length < 2 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
             || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
         event.preventDefault();
@@ -69,7 +98,27 @@ function enhance(root) {
         const forward = (event.key === "ArrowRight") !== rtl;
         select(selected + (forward ? 1 : -1));
     });
+    function syncSelectedPhoto(event) {
+        // Manual gallery selection and the existing SKU owner both use the
+        // same native radio. This does not dispatch buyer/Cart mutations.
+        const radio = event.target;
+        if (!dialog.open || !(radio instanceof HTMLInputElement)
+            || radio.type !== "radio" || !radio.checked) return;
+        const next = frames.indexOf(radio.nextElementSibling);
+        if (next >= 0 && (next !== selected || zoomed)) select(next);
+    }
+    // The SKU owner can click an already checked radio; that still resets zoom.
+    root.addEventListener("click", syncSelectedPhoto);
+    root.addEventListener("change", syncSelectedPhoto);
+    if (frames.length === 1) {
+        const singlePhotoSku = new MutationObserver(() => {
+            if (dialog.open && zoomed) setZoom(false);
+        });
+        singlePhotoSku.observe(root, { attributes: true, attributeFilter: ["data-product-gallery-sku"] });
+    }
+
     dialog.addEventListener("close", () => {
+        setZoom(false);
         if (opener?.isConnected && opener.getClientRects().length) {
             opener.focus({ preventScroll: true });
         } else {

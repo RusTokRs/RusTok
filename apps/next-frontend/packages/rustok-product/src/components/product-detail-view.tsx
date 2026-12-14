@@ -15,6 +15,7 @@ import Link from "@/shared/locale/shopper-navigation";
 import { ArrowLeft, ChevronLeft, ChevronRight, ExternalLink, Maximize2, Package, X } from "lucide-react";
 import { Button } from "@/shared/ui/base/button";
 import { useTranslations } from "@rustok/next-fluent/client";
+import "./product-gallery.css";
 import {
   ProductBuyerPanel,
   type ProductBuyerPanelProps,
@@ -57,6 +58,15 @@ function ProductGallery({
   const triggerRef = useRef<HTMLAnchorElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const [lightboxImageId, setLightboxImageId] = useState<string | null>(null);
+  const [zoomedPhoto, setZoomedPhoto] = useState<{ id: string; url: string } | null>(null);
+  const photoViewport = useRef<HTMLDivElement>(null);
+  const setPhotoViewport = useCallback((viewport: HTMLDivElement | null) => {
+    photoViewport.current = viewport;
+    if (viewport?.dataset.zoomed === "true") {
+      viewport.scrollLeft = (viewport.scrollWidth - viewport.clientWidth) / 2;
+      viewport.scrollTop = (viewport.scrollHeight - viewport.clientHeight) / 2;
+    }
+  }, []);
   // Stable sorting preserves Product's attachment ordering when positions tie.
   const images = useMemo(
     () => ownerImages.filter((image) => image.url.trim()).sort((left, right) => left.position - right.position),
@@ -90,8 +100,11 @@ function ProductGallery({
     images.findIndex((image) => image.id === lightboxImageId),
   );
   const lightboxImage = lightboxImageId === null ? null : images[lightboxIndex];
+  const isZoomed = Boolean(lightboxImage && zoomedPhoto?.id === lightboxImage.id &&
+    zoomedPhoto?.url === lightboxImage.url);
   const moveLightbox = (offset: number) => {
     const target = (lightboxIndex + offset + images.length) % images.length;
+    setZoomedPhoto(null);
     setLightboxImageId(images[target].id);
   };
   const imageAlt = (image: StorefrontProductImage, index: number) =>
@@ -131,6 +144,7 @@ function ProductGallery({
                   return;
                 }
                 event.preventDefault();
+                setZoomedPhoto(null);
                 setLightboxImageId(active.id);
                 closeRef.current?.focus();
               }}
@@ -189,16 +203,19 @@ function ProductGallery({
       )}
       <dialog
         ref={dialogRef}
+        data-product-photo-dialog=""
         aria-labelledby={group + "-lightbox-title"}
-        className="fixed inset-0 m-0 h-dvh max-h-none w-dvw max-w-none overscroll-contain border-0 bg-background p-0 text-foreground backdrop:bg-black/80"
+        className="fixed inset-0 m-0 h-dvh max-h-none w-dvw max-w-none overflow-hidden overscroll-none border-0 bg-background p-0 text-foreground backdrop:bg-black/80"
         onClose={(event) => {
           if (event.currentTarget.open) return;
+          setZoomedPhoto(null);
           setLightboxImageId(null);
           triggerRef.current?.focus({ preventScroll: true });
         }}
         onKeyDown={(event) => {
-          if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey ||
+          if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
               images.length < 2 || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+          if (isZoomed && event.target instanceof Node && photoViewport.current?.contains(event.target)) return;
           event.preventDefault();
           const direction = window.getComputedStyle(event.currentTarget).direction === "rtl" ? -1 : 1;
           moveLightbox((event.key === "ArrowRight" ? 1 : -1) * direction);
@@ -222,13 +239,27 @@ function ProductGallery({
           </header>
           {lightboxImage && (
             <>
-              <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden p-3 sm:p-5">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={lightboxImage.url}
-                  alt={imageAlt(lightboxImage, lightboxIndex)}
-                  className="h-full w-full object-contain"
-                />
+              <div
+                key={JSON.stringify([lightboxImage.id, lightboxImage.url, isZoomed])}
+                id={group + "-photo-viewport"}
+                ref={setPhotoViewport}
+                data-zoomed={isZoomed}
+                dir="ltr"
+                tabIndex={isZoomed ? 0 : undefined}
+                role={isZoomed ? "region" : undefined}
+                aria-label={isZoomed ? t("galleryZoomViewport") : undefined}
+                className={`min-h-0 flex-1 overscroll-contain ${isZoomed
+                  ? "overflow-auto focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
+                  : "overflow-hidden"}`}
+              >
+                <div className={isZoomed ? "h-[200%] w-[200%] p-6 sm:p-10" : "h-full w-full p-3 sm:p-5"}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={lightboxImage.url}
+                    alt={imageAlt(lightboxImage, lightboxIndex)}
+                    className="h-full w-full object-contain"
+                  />
+                </div>
               </div>
               <footer className="flex shrink-0 flex-wrap items-center justify-center gap-2 border-t border-border px-3 py-3">
                 {images.length > 1 && (
@@ -244,6 +275,15 @@ function ProductGallery({
                     <ChevronRight aria-hidden="true" className="rtl:rotate-180" />
                   </Button>
                 )}
+                <Button
+                  type="button"
+                  variant={isZoomed ? "secondary" : "outline"}
+                  aria-pressed={isZoomed}
+                  aria-controls={group + "-photo-viewport"}
+                  onClick={() => setZoomedPhoto(isZoomed ? null : { id: lightboxImage.id, url: lightboxImage.url })}
+                >
+                  {t("galleryZoom")}
+                </Button>
                 {isOriginalImageLink(lightboxImage.url) && (
                   <Button asChild variant="outline" size="icon">
                     <a href={lightboxImage.url} target="_blank" rel="noopener noreferrer" aria-label={t("galleryOpenImage")}>

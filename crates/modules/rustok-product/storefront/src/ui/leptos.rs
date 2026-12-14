@@ -993,26 +993,44 @@ fn ProductGalleryDialog(id: String, locale: Option<String>, multiple: bool) -> i
     let locale = locale.as_deref();
     let title = t(locale, "product.selected.galleryTitle", "Product photos");
     let title_id = format!("{id}-title");
+    let viewport_id = format!("{id}-viewport");
     let close = t(locale, "product.selected.galleryClose", "Close photo viewer");
     let previous = t(locale, "product.selected.galleryPrevious", "Previous photo");
     let next = t(locale, "product.selected.galleryNext", "Next photo");
     let original = t(locale, "product.selected.galleryOriginal", "Open original in new tab");
+    let zoom = t(locale, "product-selected-galleryZoom", "2× zoom");
+    let pan = t(locale, "product-selected-galleryPan", "Zoomed photo. Use the arrow keys to pan.");
     view! {
         <dialog
             id=id
             data-product-gallery-lightbox="true"
             aria-labelledby=title_id.clone()
-            class="fixed inset-0 m-0 h-dvh max-h-none w-dvw max-w-none overflow-hidden overscroll-contain border-0 bg-background p-0 text-foreground backdrop:bg-black/80 [&:not([open])]:hidden"
+            class="fixed inset-0 m-0 h-dvh max-h-none w-dvw max-w-none overflow-hidden overscroll-none border-0 bg-background p-0 text-foreground backdrop:bg-black/80 [&:not([open])]:hidden"
         >
             <div class="flex h-full min-h-0 flex-col gap-2">
                 <header class="flex min-w-0 items-center justify-between gap-2 border-b border-border px-3 py-2 sm:px-5">
                     <h2 id=title_id class="min-w-0 truncate font-semibold">{title}</h2>
-                    <Button variant=ButtonVariant::Outline size=Size::Sm aria_label=close attr:data-lightbox-close="true">
-                        <Icon name=IconName::X size=20 />
-                    </Button>
+                    <div class="flex shrink-0 items-center gap-2">
+                        <Button variant=ButtonVariant::Outline size=Size::Sm
+                            attr:data-lightbox-zoom="true" attr:aria-pressed="false" attr:aria-controls=viewport_id.clone()>
+                            {zoom}
+                        </Button>
+                        <Button variant=ButtonVariant::Outline size=Size::Sm aria_label=close attr:data-lightbox-close="true">
+                            <Icon name=IconName::X size=20 />
+                        </Button>
+                    </div>
                 </header>
-                <div class="flex min-h-0 flex-1 items-center justify-center overflow-hidden px-2 sm:px-4">
-                    <img data-lightbox-image="true" alt="" class="h-full w-full object-contain" />
+                <div class="min-h-0 flex-1 px-2 sm:px-4">
+                    <div
+                        id=viewport_id
+                        data-lightbox-viewport="true"
+                        attr:data-zoomed="false"
+                        tabindex="-1"
+                        class="group relative h-full w-full overflow-hidden overscroll-none data-[zoomed=true]:overflow-auto focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
+                    >
+                        <img data-lightbox-image="true" data-lightbox-pan-label=pan alt=""
+                            class="block h-full w-full max-w-none object-contain group-data-[zoomed=true]:h-[200%] group-data-[zoomed=true]:w-[200%]" />
+                    </div>
                 </div>
                 <footer class="flex shrink-0 flex-wrap items-center justify-center gap-2 border-t border-border px-3 py-2">
                     {multiple.then(|| view! {

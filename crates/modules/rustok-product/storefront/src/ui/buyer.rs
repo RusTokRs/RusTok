@@ -88,6 +88,21 @@ pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl In
                         .and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok())
                     {
                         radio.click();
+                    } else if let Some(section) = buyer_section.get_untracked() {
+                        // A single-photo gallery has no radio to emit the usual
+                        // gallery change. Signal only the matching Product mount.
+                        if let Ok(Some(article)) = section.closest("[data-product-detail-id]") {
+                            if article.get_attribute("data-product-detail-id").as_deref()
+                                == Some(snapshot.product.id.as_str())
+                            {
+                                if let Ok(Some(gallery)) = article.query_selector("[data-product-gallery]") {
+                                    let _ = gallery.set_attribute(
+                                        "data-product-gallery-sku",
+                                        selected.as_deref().unwrap_or(""),
+                                    );
+                                }
+                            }
+                        }
                     }
                 });
             }
