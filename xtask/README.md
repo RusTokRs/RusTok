@@ -486,6 +486,49 @@ cargo xtask install-dev
 
 Use `--no-bootstrap` to only prepare env files, or `--dry-run` to inspect the actions without writing files or running migrations.
 
+## Review retired AI integration settings
+
+`cargo xtask ai-cutover-preview <source.toml> <target.toml> <tenant-snapshot.json>`
+reads three local files and prints a review-only JSON report. It does not
+connect to a database, edit files, migrate tenant settings, or approve a
+release. The source is the exact old composition; the target is the proposed
+composition with the old pairs removed and the same AI defaults declared in
+`settings.integration_defaults`. See the
+[cutover checklist](../docs/modules/module-presets-plan.md#87-cutover-checklist-for-each-pair)
+for the required review and recovery gates.
+
+Supply a consistent, authorized read-only snapshot of the affected tenants.
+Use the exact source file SHA-256 (including line endings), the Modules
+lifecycle revisions and the raw stored enablement intent, not effective
+availability. `ai_revision` is the AI settings/lifecycle revision (zero when
+there is no revision). Use `ai_settings: null` if there is no AI settings
+row. Include every retired row; do not omit its `enabled` field when it is
+null. An omitted row carries no explicit tenant choice. Keep the export
+private; the report does not echo unrelated settings.
+
+```json
+{
+  "source_manifest_sha256": "sha256:<digest of source.toml>",
+  "tenants": [
+    {
+      "tenant_id": "4ad22d55-6cbc-42e3-a6a7-a98ace83d61c",
+      "ai_revision": 4,
+      "ai_settings": {"media_images": "inherit"},
+      "retired_rows": [
+        {"slug": "ai_media_connector", "revision": 2, "enabled": null, "settings": {}}
+      ]
+    }
+  ]
+}
+```
+
+The preview distinguishes explicit on, explicit off, and inheritance. It
+fails if a profile default changes, an ordinary module still depends on a
+retired pair, or a row is stale relative to the supplied source, ambiguous,
+or in conflict with existing AI settings. A successful report pins the
+three input digests and captured revisions for review. It cannot prove the
+export is complete or still current, and there is no apply command.
+
 ## Module Coverage
 
 `xtask` does not auto-discover platform modules from `crates/`. The source of truth is the `[modules]` table in `modules.toml`.
