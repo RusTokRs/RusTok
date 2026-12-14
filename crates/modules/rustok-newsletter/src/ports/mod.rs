@@ -3,7 +3,10 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use rustok_api::{Permission, PortActorKind, PortContext, PortError, has_effective_permission};
+use rustok_api::{
+    HostRuntimeContext, Permission, PortActorKind, PortContext, PortError,
+    has_effective_permission, module_policy::SharedModuleEffectivePolicyReader,
+};
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
@@ -209,28 +212,55 @@ impl NewsletterSubscriberPort for SubscriberPortImpl {
     }
 }
 
-/// Port implementation for campaign operations.
-pub struct CampaignPortImpl {
+/// Resolve the embedded port after the host applies the module's typed extensions.
+pub fn campaign_port_from_host(
+    host: &HostRuntimeContext,
+) -> Option<Arc<dyn NewsletterCampaignPort>> {
+    let factory = host.shared_get::<NewsletterCampaignFactory>()?;
+    (factory.0)(host)
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct NewsletterCampaignFactory(
+    pub fn(&HostRuntimeContext) -> Option<Arc<dyn NewsletterCampaignPort>>,
+);
+
+pub(crate) fn embedded_campaign_port(
+    host: &HostRuntimeContext,
+) -> Option<Arc<dyn NewsletterCampaignPort>> {
+    Some(Arc::new(CampaignPortImpl {
+        db: host.db_clone(),
+        policy: host.shared_get::<SharedModuleEffectivePolicyReader>()?,
+        content_registry: host.shared_get::<Arc<ContentProviderRegistry>>(),
+    }))
+}
+
+struct CampaignPortImpl {
     db: DatabaseConnection,
+    policy: SharedModuleEffectivePolicyReader,
     content_registry: Option<Arc<ContentProviderRegistry>>,
 }
 
 impl CampaignPortImpl {
-    pub fn new(db: DatabaseConnection) -> Self {
-        Self {
-            db,
-            content_registry: None,
+    async fn admit(&self, context: &PortContext, required: Permission) -> Result<Uuid, PortError> {
+        let tenant_id = admit_campaign(context, required)?;
+        let policy = self.policy.0.resolve(tenant_id).await.map_err(|_| {
+            PortError::unavailable(
+                "newsletter.policy_unavailable",
+                "Module policy is unavailable",
+            )
+        })?;
+        if !policy
+            .decisions
+            .iter()
+            .any(|decision| decision.module_slug == "newsletter" && decision.enabled)
+        {
+            return Err(PortError::forbidden(
+                "newsletter.module_disabled",
+                "Newsletter is not enabled for this tenant",
+            ));
         }
-    }
-
-    pub fn with_content_registry(
-        db: DatabaseConnection,
-        content_registry: Arc<ContentProviderRegistry>,
-    ) -> Self {
-        Self {
-            db,
-            content_registry: Some(content_registry),
-        }
+        Ok(tenant_id)
     }
 }
 
@@ -243,7 +273,7 @@ impl NewsletterCampaignPort for CampaignPortImpl {
         subject: String,
         content_sources: Vec<ContentSourceSlug>,
     ) -> Result<Uuid, PortError> {
-        let tenant_id = admit_campaign(&context, Permission::NEWSLETTER_CREATE)?;
+        let tenant_id = self.admit(&context, Permission::NEWSLETTER_CREATE).await?;
         let service = CampaignService::new(self.db.clone());
         let input = CreateCampaignInput {
             title,
@@ -268,7 +298,7 @@ impl NewsletterCampaignPort for CampaignPortImpl {
         campaign_id: Uuid,
         scheduled_at: chrono::DateTime<chrono::Utc>,
     ) -> Result<(), PortError> {
-        let tenant_id = admit_campaign(&context, Permission::NEWSLETTER_UPDATE)?;
+        let tenant_id = self.admit(&context, Permission::NEWSLETTER_UPDATE).await?;
         if campaign_id.is_nil() {
             return Err(PortError::validation(
                 "newsletter.invalid_id",
@@ -289,7 +319,7 @@ impl NewsletterCampaignPort for CampaignPortImpl {
         context: PortContext,
         campaign_id: Uuid,
     ) -> Result<(), PortError> {
-        let tenant_id = admit_campaign(&context, Permission::NEWSLETTER_UPDATE)?;
+        let tenant_id = self.admit(&context, Permission::NEWSLETTER_UPDATE).await?;
         if campaign_id.is_nil() {
             return Err(PortError::validation(
                 "newsletter.invalid_id",
@@ -309,7 +339,7 @@ impl NewsletterCampaignPort for CampaignPortImpl {
         context: PortContext,
         campaign_id: Uuid,
     ) -> Result<Vec<NewsletterContentItem>, PortError> {
-        let tenant_id = admit_campaign(&context, Permission::NEWSLETTER_READ)?;
+        let tenant_id = self.admit(&context, Permission::NEWSLETTER_READ).await?;
         if campaign_id.is_nil() {
             return Err(PortError::validation(
                 "newsletter.invalid_id",
@@ -317,7 +347,10 @@ impl NewsletterCampaignPort for CampaignPortImpl {
             ));
         }
         let Some(registry) = &self.content_registry else {
-            return Ok(Vec::new());
+            return Err(PortError::unavailable(
+                "newsletter.content_registry_unavailable",
+                "Newsletter content providers are not configured",
+            ));
         };
 
         let service = CampaignService::new(self.db.clone());
@@ -437,7 +470,59 @@ fn map_newsletter_error(error: crate::NewsletterError) -> PortError {
 #[cfg(test)]
 mod campaign_port_tests {
     use super::*;
-    use rustok_api::{PortActor, PortErrorKind};
+    use rustok_api::{
+        PortActor, PortErrorKind,
+        module_policy::{
+            ModuleEffectivePolicyDecisionView, ModuleEffectivePolicyReader,
+            ModuleEffectivePolicyReaderError, ModuleEffectivePolicySelectionSource,
+            ModuleEffectivePolicyView,
+        },
+    };
+
+    struct TestPolicy {
+        blocked: Option<Uuid>,
+        unavailable: bool,
+    }
+
+    #[async_trait]
+    impl ModuleEffectivePolicyReader for TestPolicy {
+        async fn resolve(
+            &self,
+            tenant_id: Uuid,
+        ) -> Result<ModuleEffectivePolicyView, ModuleEffectivePolicyReaderError> {
+            if self.unavailable {
+                return Err(ModuleEffectivePolicyReaderError::Unavailable);
+            }
+            Ok(ModuleEffectivePolicyView {
+                policy_revision: "test".into(),
+                decisions: vec![ModuleEffectivePolicyDecisionView {
+                    module_slug: "newsletter".into(),
+                    enabled: self.blocked != Some(tenant_id),
+                    selection_source: ModuleEffectivePolicySelectionSource::TenantOverride,
+                    policy_revision: "test".into(),
+                    denial_reasons: vec![],
+                }],
+            })
+        }
+    }
+
+    fn host(db: DatabaseConnection) -> HostRuntimeContext {
+        rustok_core::ModuleRegistry::new()
+            .register(crate::NewsletterModule::new())
+            .build_runtime_extensions()
+            .unwrap()
+            .apply_to_host_runtime(HostRuntimeContext::new(db))
+    }
+
+    fn test_port() -> Arc<dyn NewsletterCampaignPort> {
+        campaign_port_from_host(&host(DatabaseConnection::default()).with_shared_value(
+            SharedModuleEffectivePolicyReader(Arc::new(TestPolicy {
+                blocked: None,
+                unavailable: false,
+            })),
+        ))
+        .unwrap()
+    }
 
     fn context(tenant_id: impl Into<String>) -> PortContext {
         PortContext::new(
@@ -462,7 +547,7 @@ mod campaign_port_tests {
 
     #[tokio::test]
     async fn campaign_operations_reject_invalid_context_before_using_services() {
-        let port = CampaignPortImpl::new(DatabaseConnection::default());
+        let port = test_port();
         let campaign_id = Uuid::new_v4();
         for tenant_id in ["", "invalid-tenant", "00000000-0000-0000-0000-000000000000"] {
             let context = context(tenant_id);
@@ -488,7 +573,10 @@ mod campaign_port_tests {
         }
     }
 
-    async fn operation_codes(port: &CampaignPortImpl, context: PortContext) -> [String; 4] {
+    async fn operation_codes(
+        port: &dyn NewsletterCampaignPort,
+        context: PortContext,
+    ) -> [String; 4] {
         let campaign_id = Uuid::nil();
         [
             port.create_campaign(context.clone(), "".into(), "Subject".into(), vec![])
@@ -515,9 +603,12 @@ mod campaign_port_tests {
         const DENIED: &str = "newsletter.campaign_permission_denied";
         const INVALID: &str = "newsletter.invalid_id";
         const INVALID_DRAFT: &str = "newsletter.validation";
-        let port = CampaignPortImpl::new(DatabaseConnection::default());
+        let port = test_port();
         let context = context(Uuid::new_v4().to_string()).with_claim("unknown-claim");
-        assert_eq!(operation_codes(&port, context.clone()).await, [DENIED; 4]);
+        assert_eq!(
+            operation_codes(port.as_ref(), context.clone()).await,
+            [DENIED; 4]
+        );
 
         for (permission, expected) in [
             (
@@ -539,13 +630,13 @@ mod campaign_port_tests {
             ),
         ] {
             let context = context.clone().with_claim(permission.to_string());
-            assert_eq!(operation_codes(&port, context).await, expected);
+            assert_eq!(operation_codes(port.as_ref(), context).await, expected);
         }
     }
 
     #[tokio::test]
     async fn campaign_operations_deny_invalid_or_non_user_actors_even_with_manage() {
-        let port = CampaignPortImpl::new(DatabaseConnection::default());
+        let port = test_port();
         for actor in [
             PortActor::user("invalid-user"),
             PortActor::user(Uuid::nil().to_string()),
@@ -556,9 +647,149 @@ mod campaign_port_tests {
                 .with_claim(Permission::NEWSLETTER_MANAGE.to_string());
             context.actor = actor;
             assert_eq!(
-                operation_codes(&port, context).await,
+                operation_codes(port.as_ref(), context).await,
                 ["newsletter.campaign_permission_denied"; 4],
             );
         }
+    }
+
+    #[tokio::test]
+    async fn host_campaign_port_requires_owner_and_policy() {
+        let host_without_owner = HostRuntimeContext::new(DatabaseConnection::default())
+            .with_shared_value(SharedModuleEffectivePolicyReader(Arc::new(TestPolicy {
+                blocked: None,
+                unavailable: false,
+            })));
+        assert!(campaign_port_from_host(&host_without_owner).is_none());
+        let host_without_policy = host(DatabaseConnection::default());
+        assert!(campaign_port_from_host(&host_without_policy).is_none());
+
+        let host = host_without_policy.with_shared_value(SharedModuleEffectivePolicyReader(
+            Arc::new(TestPolicy {
+                blocked: None,
+                unavailable: true,
+            }),
+        ));
+        let port = campaign_port_from_host(&host).unwrap();
+        let ctx = context(Uuid::new_v4().to_string())
+            .with_claim(Permission::NEWSLETTER_MANAGE.to_string());
+        assert_eq!(
+            operation_codes(port.as_ref(), ctx).await,
+            ["newsletter.policy_unavailable"; 4],
+        );
+    }
+
+    struct TestContent {
+        tenant: Uuid,
+    }
+
+    #[async_trait]
+    impl crate::NewsletterContentProvider for TestContent {
+        fn source_slug(&self) -> ContentSourceSlug {
+            ContentSourceSlug::new("fixture").unwrap()
+        }
+
+        async fn fetch_content(
+            &self,
+            request: crate::ContentFetchRequest,
+        ) -> Result<Vec<NewsletterContentItem>, crate::NewsletterApiError> {
+            assert_eq!(request.tenant_id, self.tenant);
+            Ok(vec![NewsletterContentItem {
+                source_id: Uuid::new_v4(),
+                source_slug: request.source_slug,
+                title: "Fixture article".into(),
+                summary: None,
+                url: None,
+                image_url: None,
+                published_at: chrono::Utc::now(),
+                locale: "en".into(),
+                metadata: None,
+            }])
+        }
+
+        async fn has_content(&self, tenant_id: Uuid) -> bool {
+            tenant_id == self.tenant
+        }
+    }
+
+    #[tokio::test]
+    async fn host_campaign_port_preserves_tenant_and_fails_closed() {
+        use sea_orm_migration::{MigrationTrait, SchemaManager};
+
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        crate::migrations::CreateNewsletterTables
+            .up(&SchemaManager::new(&db))
+            .await
+            .unwrap();
+        let tenant = Uuid::new_v4();
+        let blocked = Uuid::new_v4();
+        let runtime = host(db.clone()).with_shared_value(SharedModuleEffectivePolicyReader(
+            Arc::new(TestPolicy {
+                blocked: Some(blocked),
+                unavailable: false,
+            }),
+        ));
+        let port = campaign_port_from_host(&runtime).unwrap();
+        let operator = |tenant_id: Uuid| {
+            context(tenant_id.to_string()).with_claim(Permission::NEWSLETTER_MANAGE.to_string())
+        };
+        assert_eq!(
+            operation_codes(port.as_ref(), operator(blocked)).await,
+            ["newsletter.module_disabled"; 4],
+        );
+
+        let id = port
+            .create_campaign(
+                operator(tenant),
+                "Draft".into(),
+                "Subject".into(),
+                vec![ContentSourceSlug::new("fixture").unwrap()],
+            )
+            .await
+            .unwrap();
+        let foreign = port
+            .cancel_campaign(operator(Uuid::new_v4()), id)
+            .await
+            .unwrap_err();
+        assert_eq!(foreign.kind, PortErrorKind::NotFound);
+        let content = port
+            .fetch_campaign_content(operator(tenant), id)
+            .await
+            .unwrap_err();
+        assert_eq!(content.code, "newsletter.content_registry_unavailable");
+
+        let mut providers = ContentProviderRegistry::new();
+        providers.register(Arc::new(TestContent { tenant }));
+        let port =
+            campaign_port_from_host(&runtime.with_shared_value(Arc::new(providers))).unwrap();
+        let items = port
+            .fetch_campaign_content(operator(tenant), id)
+            .await
+            .unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].title, "Fixture article");
+        let foreign_read = port
+            .fetch_campaign_content(operator(Uuid::new_v4()), id)
+            .await
+            .unwrap_err();
+        assert_eq!(foreign_read.kind, PortErrorKind::NotFound);
+
+        port.schedule_campaign(
+            operator(tenant),
+            id,
+            chrono::Utc::now() + chrono::Duration::hours(1),
+        )
+        .await
+        .unwrap();
+        let service = CampaignService::new(db);
+        assert_eq!(
+            service.get(tenant, id).await.unwrap().status,
+            crate::CampaignStatus::Scheduled
+        );
+        port.cancel_campaign(operator(tenant), id).await.unwrap();
+        assert_eq!(
+            service.get(tenant, id).await.unwrap().status,
+            crate::CampaignStatus::Cancelled
+        );
     }
 }

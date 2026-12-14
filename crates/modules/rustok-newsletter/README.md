@@ -22,9 +22,11 @@ Newsletter is a standalone bounded context, not a sub-feature of any source modu
 ### Cross-Module Integration
 
 The owner crate exposes `NewsletterCampaignPort`, `NewsletterSubscriberPort`
-and `NewsletterContentProvider`. The campaign port is source-only and is not
-registered in host composition. See the [campaign registry](contracts/newsletter-fba-registry.json)
-for what is declared and what still needs verification.
+and `NewsletterContentProvider`. Resolve the embedded campaign port with
+`campaign_port_from_host` after the host applies module extensions. The port
+requires the effective module-policy reader and trusted tenant-bound user
+grants. Campaign content also requires a configured provider registry. See the
+[campaign registry](contracts/newsletter-fba-registry.json) for verification scope.
 
 ## Module Layout
 

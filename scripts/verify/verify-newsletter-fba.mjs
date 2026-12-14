@@ -26,16 +26,22 @@ export function verifyNewsletterFba({ root = new URL('../../', import.meta.url) 
     throw new Error('Newsletter manifest must resolve one current campaign contract');
   }
   if (registry.status !== 'in_progress' || !provider.includes('status = "in_progress"') ||
-      registry.runtime_evidence?.status !== 'not_executed' ||
-      registry.runtime_evidence?.host_registration !== 'not_wired' ||
-      registry.runtime_evidence?.port_context_policy !== 'tenant_and_user_permissions_only' ||
+      registry.runtime_evidence?.status !== 'embedded_host_tested' ||
+      registry.runtime_evidence?.host_registration !== 'module_runtime_extension' ||
+      registry.runtime_evidence?.port_context_policy !== 'tenant_user_permissions_and_module_policy' ||
       !Array.isArray(registry.consumers) || registry.consumers.length ||
       /^[ \t]*(runtime_profile|fallback_profiles|degraded_modes)\s*=/m.test(provider)) {
-    throw new Error('Newsletter campaign registry must remain source-only');
+    throw new Error('Newsletter campaign registry must not claim production readiness');
   }
   const source = maskRustNonCode(read('src/ports/mod.rs'));
   const trait = /pub trait NewsletterCampaignPort\b[^{}]*\{([^{}]+)\}/.exec(source)?.[1] ?? '';
   const operations = [...trait.matchAll(/\basync\s+fn\s+(\w+)\s*\(/g)].map(([, name]) => name);
+  const module = maskRustNonCode(read('src/module.rs'));
+  if (!/extensions\s*\.\s*insert\s*\(\s*crate::ports::NewsletterCampaignFactory\s*\(/.test(module) ||
+      !/pub fn campaign_port_from_host\s*\(/.test(source) ||
+      !source.includes('shared_get::<SharedModuleEffectivePolicyReader>()?')) {
+    throw new Error('Newsletter campaign host registration drift');
+  }
   const [port] = registry.ports ?? [];
   if (registry.ports?.length !== 1 || !port || port.name !== portName ||
       port.owner !== 'newsletter' || port.source !== portSource ||
@@ -50,7 +56,7 @@ export function verifyNewsletterFba({ root = new URL('../../', import.meta.url) 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   try {
     verifyNewsletterFba();
-    console.log('Newsletter campaign metadata and owner port source verified (no runtime evidence)');
+    console.log('Newsletter campaign metadata and embedded host binding source verified');
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

@@ -22,8 +22,10 @@ function withFixture(mutate, check) {
   };
   try {
     const fixture = { registry: JSON.parse(read(registryPath)), manifest: read(manifestPath) };
+    fixture.module = read('src/module.rs');
     mutate(fixture);
     for (const path of ['src/ports/mod.rs', 'src/lib.rs']) write(path, read(path));
+    write('src/module.rs', fixture.module);
     write(registryPath, JSON.stringify(fixture.registry));
     write(manifestPath, fixture.manifest);
     check(() => verifyNewsletterFba({ root: pathToFileURL(root + sep) }));
@@ -32,7 +34,7 @@ function withFixture(mutate, check) {
   }
 }
 
-test('Newsletter advertises the current campaign source contract only', () => {
+test('Newsletter advertises the current embedded campaign contract only', () => {
   withFixture(() => {}, (verify) => assert.doesNotThrow(verify));
 });
 
@@ -45,12 +47,14 @@ for (const [label, mutate, expected] of [
     /Newsletter manifest must resolve one current campaign contract/],
   ['invented operation', ({ registry }) => { registry.ports[0].operations.push('send_campaign'); },
     /Newsletter campaign registry does not match the owner port surface/],
+  ['missing host registration', (fixture) => { fixture.module = fixture.module.replace('crate::ports::NewsletterCampaignFactory(', 'other_factory('); },
+    /Newsletter campaign host registration drift/],
   ['unproven readiness', ({ registry }) => { registry.status = 'boundary_ready'; },
-    /Newsletter campaign registry must remain source-only/],
+    /Newsletter campaign registry must not claim production readiness/],
   ['unproven full context policy', ({ registry }) => { registry.runtime_evidence.port_context_policy = 'enforced'; },
-    /Newsletter campaign registry must remain source-only/],
+    /Newsletter campaign registry must not claim production readiness/],
   ['unproven fallback profile', (fixture) => { fixture.manifest += 'fallback_profiles = ["embedded_disabled_noop"]\n'; },
-    /Newsletter campaign registry must remain source-only/],
+    /Newsletter campaign registry must not claim production readiness/],
 ]) {
   test(`Newsletter rejects ${label}`, () => {
     withFixture(mutate, (verify) => assert.throws(verify, expected));

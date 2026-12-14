@@ -20,7 +20,7 @@ The `rustok-newsletter` module provides subscriber lists, preference management,
 
 | Dimension | Status |
 |---|---|
-| FBA readiness | `in_progress` — source only; the campaign port is not host-registered |
+| FBA readiness | `in_progress` — embedded host binding tested; no production or remote evidence |
 | Canonical domain contract | ✅ Defined |
 | Request context | ✅ `PortContext` from `rustok-api` |
 | Data ownership | ✅ 3 tables owned |
@@ -36,8 +36,17 @@ IDs before invoking a service. It expects an authenticated user with an
 effective Newsletter grant from the host: CREATE for draft creation, UPDATE for
 schedule/cancel, READ for content. The platform MANAGE grant covers those
 operations. Service and system actors are not admitted by this adapter.
-Host registration, verification of tenant-bound grants at dispatch, and full
-deadline/idempotency semantics are not established. No fallback provider exists.
+The module publishes a factory through `ModuleRuntimeExtensions`; no host
+special case or new transport is needed. `campaign_port_from_host` fails to
+resolve without the owner or the policy reader. Every admitted operation checks
+the tenant's current module-policy decision before calling the owner service.
+Content reads fail explicitly if the host has no content registry.
+
+Tests through the registered port use SQLite, a policy fixture and a content
+provider fixture. No installed deployment, live grant issuance or remote
+profile was verified. Consumers must supply trusted tenant-bound grants;
+full deadline/idempotency semantics are not established. No fallback provider
+exists.
 
 ## Release and Data Rollback Readiness
 

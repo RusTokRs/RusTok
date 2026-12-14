@@ -3,7 +3,7 @@
 ## Public surface
 
 - Modules: `domain`, `dto`, `entities`, `error`, `graphql`, `migrations`, `model`, `module`, `ports`, `provider`, `services`.
-- Types: `NewsletterModule`, `SubscriberService`, `CampaignService`, `SubscriberPortImpl`, `CampaignPortImpl`, `ContentProviderRegistry`, `NewsletterError`, `NewsletterResult<T>`.
+- Types: `NewsletterModule`, `SubscriberService`, `CampaignService`, `SubscriberPortImpl`, `ContentProviderRegistry`, `NewsletterError`, `NewsletterResult<T>`.
 - Core DTOs & Models: `SubscriberStatus`, `CampaignStatus`, `SubscribeInput`, `CreateCampaignInput`, `ScheduleCampaignInput`, `NewsletterContentItem`, `ContentFetchRequest`.
 
 ## Platform Capability Bindings
@@ -13,12 +13,15 @@
   - `NewsletterSubscriberPort`: Neutral port for subscribing, unsubscribing, and status inspection.
 - **Campaign Lifecycle & Delivery**:
   - `CampaignService`: Campaign creation, content assembly, scheduling, dispatch, cancellation, and metrics.
-  - `NewsletterCampaignPort`: Source-only campaign scheduling and management.
+  - `NewsletterCampaignPort`: Embedded campaign scheduling and management.
     All operations take the tenant from trusted `PortContext`, not a separate
     parameter. The adapter requires a valid user and an effective Newsletter
     grant: CREATE for draft creation, UPDATE for schedule/cancel, READ for
     content. The host still needs to verify the tenant-bound principal and
-    supply current grants before dispatch. No host binding exists yet.
+    supply current grants before dispatch. Resolve through `campaign_port_from_host`:
+    it requires the Newsletter runtime extension and the host's effective
+    module-policy reader. A disabled tenant is denied before service access.
+    Content reads require `Arc<ContentProviderRegistry>` in the host runtime.
 - **Content Aggregation**:
   - `ContentProviderRegistry` / `NewsletterContentProvider`: Dynamic digest content aggregator for Blog, Forum, and Products.
 

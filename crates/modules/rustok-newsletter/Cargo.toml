@@ -47,6 +47,7 @@ utoipa = { workspace = true, features = ["uuid", "chrono"] }
 uuid.workspace = true
 
 [dev-dependencies]
+rustok-core = { workspace = true, features = ["server"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [package.metadata.cargo-udeps.ignore]

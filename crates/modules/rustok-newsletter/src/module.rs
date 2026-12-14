@@ -1,5 +1,7 @@
 use async_trait::async_trait;
-use rustok_core::module::{HealthStatus, MigrationSource, ModuleKind, RusToKModule};
+use rustok_core::module::{
+    HealthStatus, MigrationSource, ModuleKind, ModuleRuntimeExtensions, RusToKModule,
+};
 use sea_orm_migration::MigrationTrait;
 
 use crate::migrations;
@@ -44,6 +46,16 @@ impl RusToKModule for NewsletterModule {
 
     fn dependencies(&self) -> &[&'static str] {
         &["email"]
+    }
+
+    fn register_runtime_extensions(
+        &self,
+        extensions: &mut ModuleRuntimeExtensions,
+    ) -> rustok_core::Result<()> {
+        extensions.insert(crate::ports::NewsletterCampaignFactory(
+            crate::ports::embedded_campaign_port,
+        ));
+        Ok(())
     }
 
     async fn health(&self) -> HealthStatus {
