@@ -91,6 +91,7 @@ Catalog-nextPage = Page suivante
 Catalog-pageStatus = Produits { $first } à { $last } sur { $total }
 PageBuilder-buyerHandoffError = Ce lien d’achat est incomplet ou invalide. Contactez la boutique ou ouvrez la fiche produit.
 PageBuilder-catalogHandoffError = Ce lien vers le catalogue contient des filtres non valides.
+PageBuilder-productHandoffError = Ce lien contient un identifiant de produit ou de variante non valide.
 PageBuilder-cartUnavailable = Le panier n’est pas disponible sur cette vitrine.
 Product-addToCart = Ajouter au panier
 Product-addedToCart = Ajouté au panier !

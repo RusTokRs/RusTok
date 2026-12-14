@@ -19,12 +19,17 @@ export interface FlyActionDetail {
   input?: Record<string, unknown>;
 }
 
-export type LandingBridgeError = "buyer_handoff_invalid" | "catalog_handoff_invalid" | "cart_unavailable";
+export type LandingBridgeError =
+  | "buyer_handoff_invalid"
+  | "catalog_handoff_invalid"
+  | "product_handoff_invalid"
+  | "cart_unavailable";
 
 export interface LandingBridgeHandlers {
   isProductEnabled(): boolean;
   isCartEnabled(): boolean;
   openCatalog(query: URLSearchParams): void;
+  openProduct(productId: string, query: URLSearchParams): void;
   openCart(): void;
   closeCart(): void;
   toggleCart(): void;
@@ -60,6 +65,21 @@ function isNonNilUuid(value: unknown): value is string {
   return typeof value === "string" &&
     /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value) &&
     !/^0{8}(?:-0{4}){3}-0{12}$/.test(value);
+}
+
+/** Author input identifies a Product and optionally a SKU; it never supplies a URL. */
+function productActionSelection(payload: unknown): { productId: string; query: URLSearchParams } | null {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+  const data = payload as Record<string, unknown>;
+  if (!Object.hasOwn(data, "productId") || !isNonNilUuid(data.productId) ||
+      Object.keys(data).some((key) => key !== "productId" && key !== "variantId")) return null;
+  const productId = data.productId.toLowerCase();
+  const query = new URLSearchParams({ product_id: productId });
+  if (Object.hasOwn(data, "variantId")) {
+    if (!isNonNilUuid(data.variantId)) return null;
+    query.set("variant_id", data.variantId.toLowerCase());
+  }
+  return { productId, query };
 }
 
 /** Project only public Product filters onto a catalog route chosen by the host. */
@@ -147,7 +167,7 @@ export const LANDING_CONTROL_SELECTOR =
   `[data-fly-action], ${CART_TRIGGER_SELECTOR}, [data-fly-island='cart_count'], [data-fly-host-product-disabled], [data-fly-host-cart-disabled]`;
 
 function requiresProduct(event: string): boolean {
-  return event === "catalog:open" || PURCHASE_ACTIONS.has(event);
+  return event === "catalog:open" || event === "product:open" || PURCHASE_ACTIONS.has(event);
 }
 
 function requiresCart(event: string): boolean {
@@ -223,6 +243,14 @@ export function installLandingBridge(root: HTMLElement, handlers: LandingBridgeH
       }
       handlers.clearError();
       handlers.openCatalog(query);
+    } else if (eventName === "product:open") {
+      const selection = productActionSelection(detail.payload);
+      if (!selection) {
+        handlers.reportError("product_handoff_invalid");
+        return;
+      }
+      handlers.clearError();
+      handlers.openProduct(selection.productId, selection.query);
     } else if (eventName === "cart:open" || eventName === "open_cart") {
       handlers.openCart();
     } else if (eventName === "cart:close" || eventName === "close_cart") {

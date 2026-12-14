@@ -758,6 +758,8 @@ export type AppMessageKey =
   | 'PageBuilder.cartUnavailable'
   | 'PageBuilder-catalogHandoffError'
   | 'PageBuilder.catalogHandoffError'
+  | 'PageBuilder-productHandoffError'
+  | 'PageBuilder.productHandoffError'
   | 'Pricing-badge'
   | 'Pricing.badge'
   | 'Pricing-clearSelection'
@@ -1756,6 +1758,8 @@ export interface AppMessageArgs {
   'PageBuilder.cartUnavailable'?: Record<string, never>;
   'PageBuilder-catalogHandoffError'?: Record<string, never>;
   'PageBuilder.catalogHandoffError'?: Record<string, never>;
+  'PageBuilder-productHandoffError'?: Record<string, never>;
+  'PageBuilder.productHandoffError'?: Record<string, never>;
   'Pricing-badge'?: Record<string, never>;
   'Pricing.badge'?: Record<string, never>;
   'Pricing-clearSelection'?: Record<string, never>;
@@ -2755,6 +2759,8 @@ export interface AppMessages {
   'PageBuilder.cartUnavailable': Record<string, never>;
   'PageBuilder-catalogHandoffError': Record<string, never>;
   'PageBuilder.catalogHandoffError': Record<string, never>;
+  'PageBuilder-productHandoffError': Record<string, never>;
+  'PageBuilder.productHandoffError': Record<string, never>;
   'Pricing-badge': Record<string, never>;
   'Pricing.badge': Record<string, never>;
   'Pricing-clearSelection': Record<string, never>;

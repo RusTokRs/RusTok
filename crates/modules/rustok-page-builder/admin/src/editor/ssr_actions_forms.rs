@@ -432,6 +432,9 @@ pub fn SsrActionsFormsPanel(runtime: AdminEditorRuntime) -> impl IntoView {
                         <p class="text-xs text-muted-foreground">
                             "For the " <code>"catalog:open"</code> " event, leave the payload empty to open the full catalog. Set " <code>"categoryId"</code> " (category UUID), " <code>"search"</code> " (product title), or both to prefilter it."
                         </p>
+                        <p class="text-xs text-muted-foreground">
+                            "Use " <code>"product:open"</code> " with " <code>"productId"</code> " (Product UUID) and optionally " <code>"variantId"</code> " (SKU UUID) to open a product without adding it to Cart."
+                        </p>
                         <div class="grid grid-cols-2 gap-2">
                             <input name="target_id" value=action_values.target_id placeholder="Target component id (toggle/scroll/animate)" class="rounded border border-input bg-background px-2 py-1 text-xs"/>
                             <select name="animation" class="rounded border border-input bg-background px-2 py-1 text-xs">

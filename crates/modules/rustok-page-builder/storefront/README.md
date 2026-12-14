@@ -96,3 +96,19 @@ stay unknown. Neither an event nor an acknowledgement proves a cart mutation.
 See the [Page Builder documentation](../docs/README.md) and the [module UI guide](../../../../docs/UI/module-package-implementation.md).
 
 For the formal Rust API contract and guarantees, see [`CRATE_API.md`](CRATE_API.md).
+
+
+### Open an exact Product from a landing
+
+Use **Emit event** with `product:open` and Payload/input JSON, for example:
+
+```json
+{"productId":"11111111-1111-4111-8111-111111111111","variantId":"22222222-2222-4222-8222-222222222222"}
+```
+
+Both IDs must be non-nil UUIDs; omit `variantId` to open the product without a
+pinned SKU. Next.js and Leptos preserve the host locale and use Product's
+published read by ID, so translated handles do not affect this link. Product
+still checks tenant, channel, publication and whether the variant belongs to
+the product. The action does not accept URLs, pricing or quantities, does not
+need Cart, and is hidden and ignored when Product is disabled.

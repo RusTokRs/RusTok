@@ -91,6 +91,7 @@ Catalog-nextPage = Next page
 Catalog-pageStatus = Showing { $first }–{ $last } of { $total } products
 PageBuilder-buyerHandoffError = This purchase link is incomplete or invalid. Please contact the store or open the product page.
 PageBuilder-catalogHandoffError = This catalog link contains invalid filters.
+PageBuilder-productHandoffError = This product link contains an invalid product or variant identifier.
 PageBuilder-cartUnavailable = The shopping cart is not available on this storefront.
 Product-addToCart = Add to Cart
 Product-addedToCart = Added to cart!

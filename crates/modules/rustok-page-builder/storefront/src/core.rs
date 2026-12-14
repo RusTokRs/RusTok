@@ -37,6 +37,7 @@ pub fn page_builder_view_model(
 pub struct LandingBridgeMessages {
     pub buyer_handoff_error: String,
     pub catalog_handoff_error: String,
+    pub product_handoff_error: String,
     pub cart_unavailable: String,
 }
 
@@ -51,6 +52,11 @@ pub fn landing_bridge_messages(locale: Option<&str>) -> LandingBridgeMessages {
             locale,
             "page_builder-catalog_handoff_error",
             "This catalog link contains invalid filters.",
+        ),
+        product_handoff_error: crate::i18n::t(
+            locale,
+            "page_builder-product_handoff_error",
+            "This product link contains an invalid product or variant identifier.",
         ),
         cart_unavailable: crate::i18n::t(
             locale,
