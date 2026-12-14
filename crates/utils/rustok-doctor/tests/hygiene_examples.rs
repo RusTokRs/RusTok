@@ -1420,8 +1420,13 @@ fn run(value: String, bytes: &[u8]) {
     consume(&value.clone());
     consume(&value.to_owned());
     consume(&bytes.to_vec());
+    consume(&value.to_string());
+    consume(value.to_owned().as_str());
+    consume(bytes.to_vec().as_slice());
+    consume(value.clone().as_ref());
     consume(value.clone());
     consume(value.to_owned());
+    consume(value.to_owned().into_bytes());
     consume(&value);
 }
 "#;
@@ -1430,17 +1435,16 @@ fn run(value: String, bytes: &[u8]) {
     let clones: Vec<_> = findings
         .iter()
         .filter(|finding| finding.pattern_id == "P-RUST-UNNECESSARY-CLONE")
+        .map(|finding| finding.line)
         .collect();
-    assert_eq!(clones.len(), 1);
-    assert_eq!(clones[0].line, 3);
-    assert!(clones[0].message.contains("Rc/Arc clones are shallow"));
+    assert_eq!(clones, [3, 9]);
 
     let owned: Vec<_> = findings
         .iter()
         .filter(|finding| finding.pattern_id == "P-RUST-UNNECESSARY-OWNED-CONVERSION")
         .map(|finding| finding.line)
         .collect();
-    assert_eq!(owned, [4, 5]);
+    assert_eq!(owned, [4, 5, 6, 7, 8]);
 }
 
 #[test]
@@ -1652,4 +1656,71 @@ fn production(value: String) {
             .all(|finding| finding.pattern_id != "P-RUST-UNNECESSARY-CLONE"
                 && finding.pattern_id != "P-RUST-ZEROED-INVALID-TYPE")
     );
+}
+
+
+#[test]
+fn ast_rust_engineering_reports_owned_deserialization_with_borrowed_input() {
+    let source = r#"
+fn parse_owned<T: serde::de::DeserializeOwned>(input: &[u8]) -> Result<T, Error> {
+    decode(input)
+}
+fn parse_where<T>(input: &str) -> Result<T, Error>
+where
+    T: for<'de> serde::de::Deserialize<'de>,
+{
+    decode(input)
+}
+fn parse_borrowed<'de, T: serde::de::Deserialize<'de>>(input: &'de [u8]) -> Result<T, Error> {
+    decode(input)
+}
+fn parse_owned_buffer<T: serde::de::DeserializeOwned>(input: Vec<u8>) -> Result<T, Error> {
+    decode(&input)
+}
+fn inspect<T: serde::de::DeserializeOwned>(input: &[u8]) -> Result<(), Error> {
+    decode::<T>(input).map(drop)
+}
+fn parse_mut<T: serde::de::DeserializeOwned>(input: &mut [u8]) -> Result<T, Error> {
+    decode(&*input)
+}
+fn parse_owned_string<T: serde::de::DeserializeOwned>(input: &String) -> Result<T, Error> {
+    decode(input.as_str())
+}
+fn parse_owned_vec_ref<T: serde::de::DeserializeOwned>(input: &Vec<u8>) -> Result<T, Error> {
+    decode(input.as_slice())
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/serde_zero_copy.rs"), source);
+    let lines: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-ZERO-COPY-OPPORTUNITY")
+        .map(|finding| finding.line)
+        .collect();
+    assert_eq!(lines, [2, 5, 23, 26]);
+    assert!(
+        findings
+            .iter()
+            .filter(|finding| finding.pattern_id == "P-RUST-ZERO-COPY-OPPORTUNITY")
+            .all(|finding| finding.confidence == rustok_doctor::Confidence::Heuristic
+                && finding.evidence == rustok_doctor::Evidence::Ast)
+    );
+}
+
+#[test]
+fn ast_rust_engineering_reports_box_leak_but_not_other_box_ownership_transfers() {
+    let source = r#"
+fn run(value: String) {
+    let leaked = Box::leak(Box::new(value));
+    let leaked_again = std::boxed::Box::leak(Box::new(String::from("value")));
+    let raw = Box::into_raw(Box::new(String::from("raw")));
+    let owned = custom::leak(String::from("owned"));
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/lifetime.rs"), source);
+    let lines: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-LIFETIME-ESCAPE-HACK")
+        .map(|finding| finding.line)
+        .collect();
+    assert_eq!(lines, [3, 4]);
 }

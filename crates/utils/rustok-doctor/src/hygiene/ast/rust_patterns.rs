@@ -50,10 +50,20 @@ impl RustPatternVisitor<'_> {
     }
 
     fn check_borrowed_conversion(&mut self, expression: &Expr) {
-        let Expr::Reference(reference) = strip_parens(expression) else {
-            return;
+        let conversion = match strip_parens(expression) {
+            Expr::Reference(reference) => match strip_parens(&reference.expr) {
+                Expr::MethodCall(call) => Some(call),
+                _ => None,
+            },
+            Expr::MethodCall(view) if is_read_only_borrow_method(&view.method.to_string()) => {
+                match strip_parens(&view.receiver) {
+                    Expr::MethodCall(call) => Some(call),
+                    _ => None,
+                }
+            }
+            _ => None,
         };
-        let Expr::MethodCall(call) = strip_parens(&reference.expr) else {
+        let Some(call) = conversion else {
             return;
         };
 
@@ -63,19 +73,60 @@ impl RustPatternVisitor<'_> {
                 RUST_UNNECESSARY_CLONE,
                 "Owned Clone Immediately Borrowed",
                 Severity::Medium,
-                "A cloned value is immediately borrowed. This may allocate and copy an owned value only to pass a reference; receiver types and aliasing requirements are not resolved, so verify the callee contract. Rc/Arc clones are shallow reference-count operations and may be intentional.",
+                "A cloned value is immediately borrowed or inspected through a read-only view. This may copy an owned value only to pass or inspect a reference; receiver types and aliasing requirements are not resolved, so verify the callee contract. Rc/Arc clones are shallow reference-count operations and may be intentional.",
                 "If the callee only reads the original value and no independent snapshot is required, pass a borrow of the original. Keep the clone when it is needed to break an aliasing conflict, create a snapshot, or transfer independent ownership.",
             ),
-            "to_owned" | "to_vec" => self.add(
+            "to_owned" | "to_string" | "to_vec" => self.add(
                 call.span().start().line,
                 RUST_UNNECESSARY_OWNED_CONVERSION,
                 "Owned Conversion Immediately Borrowed",
                 Severity::Medium,
-                "An owned conversion is immediately borrowed for a call. This can allocate or copy data without extending its useful lifetime; verify that the original borrowed representation satisfies the callee contract.",
-                "Pass the original borrowed value when the callee only reads it and does not retain it. Keep the conversion when the callee needs owned data or a distinct snapshot.",
+                "An owned conversion is immediately borrowed or inspected through a read-only view. This can allocate or copy data without extending its useful lifetime; verify that the original borrowed representation satisfies the callee contract.",
+                "Keep the borrowed representation through read-only work. Convert to owned data only when it must be retained, mutated independently, or transferred; preserve the conversion when that ownership boundary is real.",
             ),
             _ => {}
         }
+    }
+
+    fn check_zero_copy_deserialization(&mut self, signature: &Signature) {
+        let owned_parameters = owned_deserialization_type_parameters(signature);
+        if owned_parameters.is_empty() {
+            return;
+        }
+
+        let ReturnType::Type(_, output) = &signature.output else {
+            return;
+        };
+        let mut returned_parameter = TypeParameterUseVisitor {
+            candidates: &owned_parameters,
+            found: false,
+        };
+        returned_parameter.visit_type(output);
+        if !returned_parameter.found {
+            return;
+        }
+
+        let has_borrowed_input = signature.inputs.iter().any(|argument| {
+            let ty = match argument {
+                FnArg::Typed(argument) => argument.ty.as_ref(),
+                FnArg::Receiver(receiver) => receiver.ty.as_ref(),
+            };
+            let mut visitor = BorrowedInputVisitor::default();
+            visitor.visit_type(ty);
+            visitor.found
+        });
+        if !has_borrowed_input {
+            return;
+        }
+
+        self.add(
+            signature.span().start().line,
+            RUST_ZERO_COPY_OPPORTUNITY,
+            "Owned Deserialization Bound on Borrowed Input",
+            Severity::Medium,
+            "A returned generic type is constrained by DeserializeOwned (or an equivalent higher-ranked Deserialize bound) even though the function accepts immutable borrowed text or bytes. This forces owned deserialization where the output may be able to borrow from the input; the format and lifetime contract are not resolved.",
+            "If the returned value may safely borrow from the input, introduce an input lifetime and use T: Deserialize<'de> with the input tied to 'de. Keep DeserializeOwned when the result must outlive the input, the format requires owned transformation, or the API deliberately guarantees independent ownership.",
+        );
     }
 
     fn check_string_format_append(&mut self, call: &ExprMethodCall) {
@@ -212,12 +263,18 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         self.loop_depth -= 1;
     }
 
+    fn visit_signature(&mut self, item: &'ast Signature) {
+        self.check_zero_copy_deserialization(item);
+        visit::visit_signature(self, item);
+    }
+
     fn visit_expr_reference(&mut self, item: &'ast syn::ExprReference) {
         self.check_borrowed_conversion(&Expr::Reference(item.clone()));
         visit::visit_expr_reference(self, item);
     }
 
     fn visit_expr_method_call(&mut self, item: &'ast ExprMethodCall) {
+        self.check_borrowed_conversion(&Expr::MethodCall(item.clone()));
         let method = item.method.to_string();
 
         if self.loop_depth > 0 && method == "remove" && item.args.first().is_some_and(is_zero) {
@@ -276,6 +333,17 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 .segments
                 .last()
                 .map(|segment| segment.ident.to_string());
+
+            if is_box_leak(path) {
+                self.add(
+                    item.span().start().line,
+                    RUST_LIFETIME_ESCAPE_HACK,
+                    "Box::leak Lifetime Escape",
+                    Severity::Medium,
+                    "Box::leak removes the allocation from its normal owning Box and returns a reference into it. Unless the allocation is deliberately reclaimed through a separate owner, it remains allocated for the process lifetime; verify that this is not a workaround for an ordinary ownership or lifetime problem.",
+                    "Prefer a value whose owner naturally outlives the borrow, a caller-managed owner, or a scoped arena. Keep Box::leak only for deliberate, bounded process-lifetime storage with an explicit ownership rationale.",
+                );
+            }
 
             if matches!(last.as_deref(), Some("transmute" | "transmute_copy")) {
                 self.add(
@@ -536,6 +604,139 @@ fn receiver_mentions_pin(expression: &Expr) -> bool {
         },
         _ => false,
     }
+}
+
+fn is_read_only_borrow_method(method: &str) -> bool {
+    matches!(
+        method,
+        "as_ref"
+            | "as_str"
+            | "as_bytes"
+            | "as_slice"
+            | "borrow"
+            | "deref"
+            | "iter"
+            | "len"
+            | "is_empty"
+            | "contains"
+            | "starts_with"
+            | "ends_with"
+            | "get"
+            | "first"
+            | "last"
+    )
+}
+
+fn owned_deserialization_type_parameters(signature: &Signature) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+
+    for parameter in &signature.generics.params {
+        if let GenericParam::Type(parameter) = parameter {
+            if parameter.bounds.iter().any(is_owned_deserialization_bound) {
+                names.insert(parameter.ident.to_string());
+            }
+        }
+    }
+
+    if let Some(where_clause) = &signature.generics.where_clause {
+        for predicate in &where_clause.predicates {
+            let WherePredicate::Type(predicate) = predicate else {
+                continue;
+            };
+            let Type::Path(path) = predicate.bounded_ty.as_ref() else {
+                continue;
+            };
+            if path.qself.is_none()
+                && path.path.segments.len() == 1
+                && predicate.bounds.iter().any(is_owned_deserialization_bound)
+            {
+                names.insert(path.path.segments[0].ident.to_string());
+            }
+        }
+    }
+
+    names
+}
+
+fn is_owned_deserialization_bound(bound: &TypeParamBound) -> bool {
+    let TypeParamBound::Trait(bound) = bound else {
+        return false;
+    };
+    let Some(last) = bound.path.segments.last() else {
+        return false;
+    };
+
+    last.ident == "DeserializeOwned"
+        || (last.ident == "Deserialize" && bound.lifetimes.is_some())
+}
+
+#[derive(Default)]
+struct BorrowedInputVisitor {
+    found: bool,
+}
+
+impl<'ast> Visit<'ast> for BorrowedInputVisitor {
+    fn visit_type_reference(&mut self, item: &'ast syn::TypeReference) {
+        if item.mutability.is_none() && is_borrowable_deserialization_input(&item.elem) {
+            self.found = true;
+        }
+        visit::visit_type_reference(self, item);
+    }
+}
+
+fn is_borrowable_deserialization_input(ty: &Type) -> bool {
+    match ty {
+        Type::Path(path) => {
+            let Some(last) = path.path.segments.last() else {
+                return false;
+            };
+            last.ident == "str" || last.ident == "String"
+                || (last.ident == "Vec"
+                    && first_type_argument(&last.arguments).is_some_and(is_u8_type))
+        }
+        Type::Slice(slice) => is_u8_type(&slice.elem),
+        Type::Array(array) => is_u8_type(&array.elem),
+        _ => false,
+    }
+}
+
+fn is_u8_type(ty: &Type) -> bool {
+    let Type::Path(path) = ty else {
+        return false;
+    };
+    path.qself.is_none()
+        && path
+            .path
+            .segments
+            .last()
+            .is_some_and(|segment| segment.ident == "u8")
+}
+
+struct TypeParameterUseVisitor<'a> {
+    candidates: &'a BTreeSet<String>,
+    found: bool,
+}
+
+impl<'ast> Visit<'ast> for TypeParameterUseVisitor<'_> {
+    fn visit_type_path(&mut self, item: &'ast TypePath) {
+        if item.qself.is_none()
+            && item.path.segments.len() == 1
+            && self
+                .candidates
+                .contains(&item.path.segments[0].ident.to_string())
+        {
+            self.found = true;
+        }
+        visit::visit_type_path(self, item);
+    }
+}
+
+fn is_box_leak(path: &Path) -> bool {
+    let mut segments = path.segments.iter().rev();
+    matches!(
+        (segments.next(), segments.next()),
+        (Some(last), Some(owner)) if last.ident == "leak" && owner.ident == "Box"
+    )
 }
 
 fn is_zero(expression: &Expr) -> bool {

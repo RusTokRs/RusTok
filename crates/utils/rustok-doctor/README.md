@@ -22,7 +22,9 @@ The scanner selects full files in Git modes and reads staged content from Git
 index blobs.
 
 Native Rust engineering checks are implemented in Doctor's own syn AST pass:
-borrowed clone/owned-conversion candidates, temporary format! append,
+borrowed clone/owned-conversion candidates (including immediate
+read-only view chains), narrow DeserializeOwned/borrowed-input zero-copy
+opportunities, Box::leak lifetime escapes, temporary format! append,
 front-removal inside loops, a narrow contains_key/insert branch pattern,
 redundant collection boxing, LinkedList use, and unsafe memory/pinning
 operations. These are heuristic candidates, not type-resolved proofs. The
