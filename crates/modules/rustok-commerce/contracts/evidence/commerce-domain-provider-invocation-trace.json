@@ -72,7 +72,7 @@
       "consumer_module": "commerce",
       "provider_registry": "crates/modules/rustok-inventory/contracts/inventory-fba-registry.json",
       "runtime_contract_smoke": "crates/modules/rustok-inventory/contracts/evidence/inventory-runtime-contract-smoke.json",
-      "contract_id": "inventory.reservation.v1",
+      "contract_id": "inventory.reservation",
       "ports": [
         "InventoryReservationPort",
         "InventoryReservationIdentityPort"

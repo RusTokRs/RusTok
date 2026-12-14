@@ -27,7 +27,7 @@
     },
     {
       "module": "inventory",
-      "contract_id": "inventory.reservation.v1",
+      "contract_id": "inventory.reservation",
       "registry": "crates/modules/rustok-inventory/contracts/inventory-fba-registry.json",
       "ports": [
         "InventoryReservationPort",

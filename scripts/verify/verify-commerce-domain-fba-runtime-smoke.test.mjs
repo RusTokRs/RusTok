@@ -108,7 +108,7 @@ fs.writeFileSync(
 );
 expectFailure(missingLookupHelper, /commerce fba\.rs missing typed lookup helper/);
 
-const identitySurfaces = ['product', 'pricing', 'customer'].flatMap((module) => [
+const identitySurfaces = ['product', 'pricing', 'customer', 'inventory'].flatMap((module) => [
   [`crates/modules/rustok-${module}/contracts/${module}-fba-registry.json`,
     (value) => value, `${module} runtime smoke contract identity drift`],
   [`crates/modules/rustok-${module}/contracts/evidence/${module}-runtime-contract-smoke.json`,
