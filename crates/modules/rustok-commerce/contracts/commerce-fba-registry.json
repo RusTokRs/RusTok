@@ -222,8 +222,8 @@
     },
     {
       "owner": "fulfillment",
-      "contract_version": "fulfillment.checkout_execution.v1",
-      "contract": "crates/modules/rustok-fulfillment/contracts/fulfillment-checkout-execution-v1.json",
+      "contract_id": "fulfillment.checkout_execution",
+      "contract": "crates/modules/rustok-fulfillment/contracts/fulfillment-checkout-execution.json",
       "port": "CheckoutFulfillmentExecutionPort",
       "operations": [
         "ensure_checkout_fulfillments",

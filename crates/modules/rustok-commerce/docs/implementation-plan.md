@@ -1820,7 +1820,7 @@ This does not select the separate Commerce marketplace-financial capability.
 - [Payment FBA registry](../../rustok-payment/contracts/payment-fba-registry.json)
 - [Payment checkout compensation contract](../../rustok-payment/contracts/payment-checkout-compensation-v1.json)
 - [Payment checkout execution contract](../../rustok-payment/contracts/payment-checkout-execution-v1.json)
-- [Fulfillment checkout execution contract](../../rustok-fulfillment/contracts/fulfillment-checkout-execution-v1.json)
+- [Fulfillment checkout execution contract](../../rustok-fulfillment/contracts/fulfillment-checkout-execution.json)
 - [Marketplace root plan](../../rustok-marketplace/docs/implementation-plan.md)
 - [Marketplace root FBA registry](../../rustok-marketplace/contracts/marketplace-fba-registry.json)
 - [Marketplace ledger FBA registry](../../rustok-marketplace/contracts/marketplace-fba-registry.json)

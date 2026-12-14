@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "contract_version": "fulfillment.checkout_execution.v1",
+  "contract_id": "fulfillment.checkout_execution",
   "owner": "fulfillment",
   "consumer": "commerce",
   "status": "source_ready_unvalidated",

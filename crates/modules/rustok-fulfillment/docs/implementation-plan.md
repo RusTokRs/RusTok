@@ -163,8 +163,8 @@ disable/reconciliation matrix in
 - Transport profile: GraphQL-only single-adapter; native/GraphQL admin parity is in progress.
 - FBA provider contract: `fulfillment.shipping_selection` in
   `crates/modules/rustok-fulfillment/contracts/fulfillment-fba-registry.json`.
-- Additional workflow contract: `fulfillment.checkout_execution.v1` in
-  `crates/modules/rustok-fulfillment/contracts/fulfillment-checkout-execution-v1.json`.
+- Additional workflow contract: `fulfillment.checkout_execution` in
+  `crates/modules/rustok-fulfillment/contracts/fulfillment-checkout-execution.json`.
 - Published checkout execution port: `CheckoutFulfillmentExecutionPort`.
 - Mounted checkout provider: `TypedCheckoutFulfillmentExecutionPort` over the
   owner execution adapter.
