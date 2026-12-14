@@ -77,7 +77,7 @@ impl RustPatternVisitor<'_> {
                 "A cloned value is immediately borrowed or inspected through a read-only view. This may copy an owned value only to pass or inspect a reference; receiver types and aliasing requirements are not resolved, so verify the callee contract. Rc/Arc clones are shallow reference-count operations and may be intentional.",
                 "If the callee only reads the original value and no independent snapshot is required, pass a borrow of the original. Keep the clone when it is needed to break an aliasing conflict, create a snapshot, or transfer independent ownership.",
             ),
-            "to_owned" | "to_string" | "to_vec" => self.add(
+            "to_owned" | "to_vec" => self.add(
                 call.span().start().line,
                 RUST_UNNECESSARY_OWNED_CONVERSION,
                 "Owned Conversion Immediately Borrowed",
@@ -614,21 +614,7 @@ fn receiver_mentions_pin(expression: &Expr) -> bool {
 fn is_read_only_borrow_method(method: &str) -> bool {
     matches!(
         method,
-        "as_ref"
-            | "as_str"
-            | "as_bytes"
-            | "as_slice"
-            | "borrow"
-            | "deref"
-            | "iter"
-            | "len"
-            | "is_empty"
-            | "contains"
-            | "starts_with"
-            | "ends_with"
-            | "get"
-            | "first"
-            | "last"
+        "as_ref" | "as_str" | "as_bytes" | "as_slice" | "iter"
     )
 }
 

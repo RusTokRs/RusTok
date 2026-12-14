@@ -1420,14 +1420,17 @@ fn run(value: String, bytes: &[u8]) {
     consume(&value.clone());
     consume(&value.to_owned());
     consume(&bytes.to_vec());
-    consume(&value.to_string());
     consume(value.to_owned().as_str());
     consume(bytes.to_vec().as_slice());
     consume(value.clone().as_ref());
     consume(value.clone());
     consume(value.to_owned());
     consume(value.to_owned().into_bytes());
+    consume(value.to_owned().len());
     consume(&value);
+}
+fn format_error(error: impl std::fmt::Display) {
+    consume(error.to_string().as_str());
 }
 "#;
     let findings = rustok_doctor::scan_source(Path::new("src/ownership.rs"), source);
@@ -1437,14 +1440,14 @@ fn run(value: String, bytes: &[u8]) {
         .filter(|finding| finding.pattern_id == "P-RUST-UNNECESSARY-CLONE")
         .map(|finding| finding.line)
         .collect();
-    assert_eq!(clones, [3, 9]);
+    assert_eq!(clones, [3, 8]);
 
     let owned: Vec<_> = findings
         .iter()
         .filter(|finding| finding.pattern_id == "P-RUST-UNNECESSARY-OWNED-CONVERSION")
         .map(|finding| finding.line)
         .collect();
-    assert_eq!(owned, [4, 5, 6, 7, 8]);
+    assert_eq!(owned, [4, 5, 6, 7]);
 }
 
 #[test]
