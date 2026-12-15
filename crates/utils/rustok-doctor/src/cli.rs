@@ -52,16 +52,25 @@ fn usage() {
 
 fn parse(args: &[String]) -> Result<Option<Options>, String> {
     let mut options = Options::default();
+    let mut seen = BTreeSet::new();
     let mut args = args.iter();
     while let Some(argument) = args.next() {
+        if !seen.insert(argument.as_str()) {
+            return Err(format!("duplicate argument: {argument}"));
+        }
         let mut value = || {
             args.next()
+                .filter(|value| !value.trim().is_empty() && !value.starts_with('-'))
                 .cloned()
                 .ok_or_else(|| format!("{argument} requires a value"))
         };
         match argument.as_str() {
-            "hygiene" => {}
-            "hotspots" if !options.hotspots => options.hotspots = true,
+            "hygiene" | "hotspots" => {
+                if seen.contains("hygiene") && seen.contains("hotspots") {
+                    return Err("hygiene and hotspots are mutually exclusive".to_owned());
+                }
+                options.hotspots = argument == "hotspots";
+            }
             "--help" | "-h" => {
                 usage();
                 return Ok(None);
@@ -84,19 +93,14 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
             "--patch" => options.patch = Some(value()?.into()),
             "--github-annotations" => options.annotations = true,
             "--fail-on" => options.fail_on = Some(value()?),
-            "--cargo-diagnostics" => {
-                if options.cargo_diagnostics.is_some() {
-                    return Err("--cargo-diagnostics accepts one Cargo JSON stream".to_owned());
-                }
-                options.cargo_diagnostics = Some(value()?.into());
-            }
+            "--cargo-diagnostics" => options.cargo_diagnostics = Some(value()?.into()),
             "--ignore-rule" => {
-                options.ignored = value()?
-                    .split(',')
-                    .map(str::trim)
-                    .filter(|item| !item.is_empty())
-                    .map(str::to_owned)
-                    .collect()
+                for rule in value()?.split(',').map(str::trim) {
+                    if rule.is_empty() {
+                        return Err("--ignore-rule requires comma-separated pattern IDs".to_owned());
+                    }
+                    options.ignored.insert(rule.to_owned());
+                }
             }
             "--threads" => {
                 options.threads = Some(
@@ -187,8 +191,7 @@ fn root() -> Result<PathBuf, String> {
         Ok(bytes) => bytes,
         Err(_) => return Ok(cwd),
     };
-    let path = String::from_utf8(bytes).map_err(|error| error.to_string())?;
-    Ok(PathBuf::from(path.trim()))
+    discovery::path_from_bytes(bytes.strip_suffix(b"\n").unwrap_or(&bytes))
 }
 
 fn targets(root: &Path, options: &Options) -> Result<(Vec<discovery::Target>, String), String> {
@@ -257,7 +260,7 @@ fn targets(root: &Path, options: &Options) -> Result<(Vec<discovery::Target>, St
 fn load_dev_only_crates_by_manifest(
     root: &Path,
     targets: &[discovery::Target],
-    baseline: Option<&BTreeMap<PathBuf, discovery::Target>>,
+    manifest_blobs: Option<&BTreeMap<PathBuf, discovery::Target>>,
 ) -> Result<BTreeMap<PathBuf, BTreeSet<String>>, String> {
     let mut manifests = BTreeMap::new();
     let mut absent = BTreeSet::new();
@@ -269,7 +272,7 @@ fn load_dev_only_crates_by_manifest(
                 break;
             }
             if !absent.contains(&path) {
-                let content = match baseline {
+                let content = match manifest_blobs {
                     Some(tree) => tree
                         .get(&path)
                         .map(|manifest| discovery::read(root, manifest))
@@ -277,7 +280,9 @@ fn load_dev_only_crates_by_manifest(
                     None => discovery::read_manifest(root, &path)?,
                 };
                 if let Some(content) = content {
-                    manifests.insert(path, parse_dev_only_crates(&content));
+                    let dev_only = parse_dev_only_crates(&content)
+                        .map_err(|error| format!("{}: {error}", path.display()))?;
+                    manifests.insert(path, dev_only);
                     break;
                 }
                 absent.insert(path);
@@ -309,9 +314,9 @@ fn scan(
     threads: usize,
     capture_sources: bool,
     cargo_diagnostics: Option<&CargoDiagnostics>,
-    baseline_manifests: Option<&BTreeMap<PathBuf, discovery::Target>>,
+    manifest_blobs: Option<&BTreeMap<PathBuf, discovery::Target>>,
 ) -> Result<Vec<(Vec<Finding>, Option<String>)>, String> {
-    let manifests = load_dev_only_crates_by_manifest(root, targets, baseline_manifests)?;
+    let manifests = load_dev_only_crates_by_manifest(root, targets, manifest_blobs)?;
     let empty_crates = BTreeSet::new();
     let workers = if targets.len() > 20 {
         threads.min(targets.len()).max(1)
@@ -325,25 +330,29 @@ fn scan(
         let handles: Vec<_> = targets
             .chunks(chunk_size)
             .map(|chunk| {
-                scope.spawn(move || {
-                    chunk
-                        .iter()
-                        .map(|target| {
-                            let source = discovery::read(root, target)?;
-                            let dev_only = dev_only_crates_for_target(&target.path, manifests_ref)
-                                .unwrap_or(empty_ref);
-                            let mut findings = scan_crate_source(&target.path, &source, dev_only);
-                            if let Some(diagnostics) = cargo_diagnostics {
-                                findings.extend(diagnostics.findings(&target.path, &source)?);
-                            }
-                            let source =
-                                (capture_sources && !findings.is_empty()).then_some(source);
-                            Ok((findings, source))
-                        })
-                        .collect::<Result<Vec<_>, String>>()
-                })
+                std::thread::Builder::new()
+                    .spawn_scoped(scope, move || {
+                        chunk
+                            .iter()
+                            .map(|target| {
+                                let source = discovery::read(root, target)?;
+                                let dev_only =
+                                    dev_only_crates_for_target(&target.path, manifests_ref)
+                                        .unwrap_or(empty_ref);
+                                let mut findings =
+                                    scan_crate_source(&target.path, &source, dev_only);
+                                if let Some(diagnostics) = cargo_diagnostics {
+                                    findings.extend(diagnostics.findings(&target.path, &source)?);
+                                }
+                                let source =
+                                    (capture_sources && !findings.is_empty()).then_some(source);
+                                Ok((findings, source))
+                            })
+                            .collect::<Result<Vec<_>, String>>()
+                    })
+                    .map_err(|error| format!("cannot start scanner worker: {error}"))
             })
-            .collect();
+            .collect::<Result<_, _>>()?;
         let mut output = Vec::new();
         for handle in handles {
             output.extend(
@@ -464,6 +473,9 @@ fn execute(options: Options) -> Result<i32, String> {
         ),
         None => targets(&root, &options)?,
     };
+    if let Some(target) = targets.iter().find(|target| target.path.to_str().is_none()) {
+        return Err(format!("source path cannot be represented as UTF-8: {:?}", target.path));
+    }
     if options.hotspots {
         return crate::hotspots::run(
             &root,
@@ -501,6 +513,10 @@ fn execute(options: Options) -> Result<i32, String> {
             previous_findings.insert(path, findings);
         }
     }
+    let staged_manifests = options
+        .staged
+        .then(|| discovery::staged_manifests(&root, &targets))
+        .transpose()?;
     let mut existing_findings = 0;
     let mut findings = Vec::new();
     let mut sources = BTreeMap::new();
@@ -510,7 +526,7 @@ fn execute(options: Options) -> Result<i32, String> {
         threads,
         options.patch.is_some(),
         cargo_diagnostics.as_ref(),
-        None,
+        staged_manifests.as_ref(),
     )?
     .into_iter()
     .enumerate()

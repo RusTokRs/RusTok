@@ -1013,13 +1013,27 @@ tokio = { workspace = true, features = ["test-util"] }
 serde_json = "1"
 wiremock = "0.6"
 my-helper = { package = "rustok-test-kit", path = "../kit" }
+features-helper = { features = [
+    "testing",
+], version = "1" }
+
+[target.'cfg(windows)'.dev-dependencies.'target-helper']
+package = "rustok-target-kit"
+version = "1"
+
+[target.'cfg(windows)'.dependencies]
+serde_json = "1"
 "#;
-    let dev_only = rustok_doctor::parse_dev_only_crates(manifest);
+    let dev_only = rustok_doctor::parse_dev_only_crates(manifest).expect("valid manifest");
     assert!(!dev_only.contains("tokio"));
     assert!(!dev_only.contains("sqlx_custom"));
-    assert!(dev_only.contains("serde_json"));
+    assert!(!dev_only.contains("serde_json"));
     assert!(dev_only.contains("wiremock"));
-    assert!(dev_only.contains("rustok_test_kit"));
+    assert!(dev_only.contains("my_helper"));
+    assert!(!dev_only.contains("rustok_test_kit"));
+    assert!(dev_only.contains("target_helper"));
+    assert!(dev_only.contains("features_helper"));
+    assert!(rustok_doctor::parse_dev_only_crates("[dev-dependencies").is_err());
 }
 
 #[test]
@@ -1033,13 +1047,23 @@ tokio = "1"
 tokio = "1"
 wiremock = "0.6"
 "#,
-    );
+    )
+    .expect("valid manifest");
     let source = r#"
 use tokio::runtime::Runtime;
 use wiremock::MockServer;
 
 #[cfg(test)]
 use wiremock::Mock;
+use wiremock::Nearby;
+#[cfg(not(test))]
+use wiremock::Production;
+#[cfg(all(
+    test, feature = "optional"
+))]
+use wiremock::TestOnly;
+#[cfg(any(test, feature = "optional"))]
+use wiremock::CanRunInProduction;
 
 #[cfg(test)]
 mod tests {
@@ -1052,8 +1076,32 @@ mod tests {
         .filter(|f| f.pattern_id == "P-DEV-DEP-PROD-LEAK")
         .collect();
 
-    assert_eq!(leak_findings.len(), 1);
-    assert_eq!(leak_findings[0].line, 3);
+    assert_eq!(
+        leak_findings.iter().map(|f| f.line).collect::<Vec<_>>(),
+        [3, 7, 9, 15]
+    );
+}
+
+#[test]
+fn honors_file_level_test_cfg_in_lexical_and_ast_checks() {
+    let source = r#"#![cfg(all(test, feature = "simulation"))]
+use my_helper::Fixture;
+unsafe impl Send for Example {}
+"#;
+    let dev_only = rustok_doctor::parse_dev_only_crates(
+        "[dev-dependencies]\nmy-helper = { package = 'rustok-test-kit', version = '1' }",
+    )
+    .expect("valid manifest");
+    let findings = rustok_doctor::scan_crate_source(Path::new("src/simulation.rs"), source, &dev_only);
+    assert!(findings.is_empty(), "{findings:?}");
+    let production = rustok_doctor::scan_crate_source(
+        Path::new("src/lib.rs"),
+        "use my_helper::Fixture;\nuse rustok_test_kit::Another;",
+        &dev_only,
+    );
+    assert_eq!(production.len(), 1);
+    assert_eq!(production[0].pattern_id, "P-DEV-DEP-PROD-LEAK");
+    assert_eq!(production[0].line, 1);
 }
 
 #[test]
@@ -2005,6 +2053,9 @@ fn dispatch(mode: &str) -> u8 {
 fn parse(value: &str) -> u8 {
     match value { "yes" => 1, "no" => 2, _ => 0 }
 }
+fn guarded(mode: &str) -> u8 {
+    match mode { "read" if enabled() => 1, "write" => 2, "delete" => 3, _ => 0 }
+}
 pub fn external(mode: &str) -> u8 {
     match mode { "read" => 1, "write" => 2, "delete" => 3, _ => 0 }
 }
@@ -2073,6 +2124,7 @@ where
     U: Clone,
 {}
 fn lifetimes<T: 'static + 'static>(value: T) {}
+fn optional<T: ?Sized>(value: &T) where T: Sized {}
 fn different<T: Send + Sync, U: Send>(value: T, other: U) {}
 fn associated<T: Iterator<Item = u8>>(value: T) where T: Iterator<Item = u8> {}
 fn qualified<T: std::marker::Send + core::marker::Send>(value: T) {}
@@ -2148,6 +2200,7 @@ fn resources() {
     }
     for item in { let once = tokio::runtime::Runtime::new(); items } {}
     loop { match attempt() { Ok(_) => break, Err(_) => continue } } // retry
+    loop { match attempt() { Ok(_) => break, Err(_) if retryable() => continue } }
     loop { match attempt() { Ok(_) => break, Err(_) => { delay(); continue; } } }
     for _ in 0..3 { match attempt() { Ok(_) => break, Err(_) => continue } }
 }
@@ -2765,6 +2818,7 @@ fn lookup_real(key: Key) -> Option<Data> { store.get(key) }
 fn lookup_custom(_key: Key) -> custom::Option<Data> { None }
 fn empty_default(_key: Key) -> Option<Data> { None }
 fn forwarding(value: Data, mode: Mode) -> Result<Data, Error> { backend::run(value, mode) }
+unsafe fn unchecked(value: Data) -> Result<Data, Error> { backend::run(value) }
 fn swapped(value: Data, mode: Mode) -> Result<Data, Error> { backend::run(mode, value) }
 fn changed(value: Data) -> Result<Data, Error> { backend::run(value.clone()) }
 fn local_call(value: Data) -> Result<Data, Error> { run(value) }

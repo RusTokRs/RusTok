@@ -429,84 +429,37 @@ fn matched_with_literals<'a>(
 
 /// Parse a `Cargo.toml` manifest and return normalized crate identifiers declared
 /// exclusively in `[dev-dependencies]` (or `[target.*.dev-dependencies]`), not in `[dependencies]`.
-pub fn parse_dev_only_crates(manifest: &str) -> BTreeSet<String> {
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    enum Section {
-        Other,
-        Prod,
-        Dev,
+pub fn parse_dev_only_crates(manifest: &str) -> Result<BTreeSet<String>, toml::de::Error> {
+    #[derive(serde::Deserialize)]
+    struct Dependencies {
+        #[serde(default)]
+        dependencies: BTreeMap<String, serde::de::IgnoredAny>,
+        #[serde(default, rename = "dev-dependencies")]
+        dev_dependencies: BTreeMap<String, serde::de::IgnoredAny>,
     }
 
-    fn normalize_crate_ident(raw: &str) -> String {
-        raw.trim().trim_matches('"').replace('-', "_")
+    #[derive(serde::Deserialize)]
+    struct Manifest {
+        #[serde(flatten)]
+        package: Dependencies,
+        #[serde(default)]
+        target: BTreeMap<String, Dependencies>,
     }
 
-    let mut section = Section::Other;
-    let mut prod = BTreeSet::new();
-    let mut dev = BTreeSet::new();
-
-    for raw_line in manifest.lines() {
-        let line = raw_line.split('#').next().unwrap_or("").trim();
-        if line.is_empty() {
-            continue;
+    let manifest: Manifest = toml::from_str(manifest)?;
+    let mut normal = BTreeSet::new();
+    let mut development = BTreeSet::new();
+    for table in std::iter::once(manifest.package).chain(manifest.target.into_values()) {
+        // Cargo exposes a renamed dependency under its local key.
+        for key in table.dependencies.into_keys() {
+            normal.insert(key.replace('-', "_"));
         }
-        if line.starts_with('[') && line.ends_with(']') {
-            let header = line[1..line.len() - 1].trim();
-            if header == "dependencies"
-                || (header.starts_with("target.") && header.ends_with(".dependencies"))
-            {
-                section = Section::Prod;
-            } else if header == "dev-dependencies"
-                || (header.starts_with("target.") && header.ends_with(".dev-dependencies"))
-            {
-                section = Section::Dev;
-            } else if let Some(sub) = header.strip_prefix("dependencies.") {
-                let ident = normalize_crate_ident(sub.split('.').next().unwrap_or(""));
-                if !ident.is_empty() {
-                    prod.insert(ident);
-                }
-                section = Section::Other;
-            } else if let Some(sub) = header.strip_prefix("dev-dependencies.") {
-                let ident = normalize_crate_ident(sub.split('.').next().unwrap_or(""));
-                if !ident.is_empty() {
-                    dev.insert(ident);
-                }
-                section = Section::Other;
-            } else {
-                section = Section::Other;
-            }
-            continue;
-        }
-
-        if section == Section::Other {
-            continue;
-        }
-        let Some((lhs, rhs)) = line.split_once('=') else {
-            continue;
-        };
-        let key = lhs.trim().split('.').next().unwrap_or("").trim();
-        if key.is_empty() || key.starts_with('{') {
-            continue;
-        }
-        let crate_name = re!(r#"package\s*=\s*"([^"]+)""#)
-            .captures(rhs)
-            .map(|cap| normalize_crate_ident(&cap[1]))
-            .unwrap_or_else(|| normalize_crate_ident(key));
-        if crate_name.is_empty() {
-            continue;
-        }
-        match section {
-            Section::Prod => {
-                prod.insert(crate_name);
-            }
-            Section::Dev => {
-                dev.insert(crate_name);
-            }
-            Section::Other => {}
+        for key in table.dev_dependencies.into_keys() {
+            development.insert(key.replace('-', "_"));
         }
     }
-
-    dev.difference(&prod).cloned().collect()
+    development.retain(|key| !normal.contains(key));
+    Ok(development)
 }
 
 /// Scan one Rust source with a caller-supplied path, which controls context exemptions.
@@ -520,7 +473,7 @@ pub fn scan_crate_source(
     content: &str,
     dev_only_crates: &BTreeSet<String>,
 ) -> Vec<Finding> {
-    let file = path.to_string_lossy().replace('\\', "/");
+    let file = source::report_path(path);
     let name = path
         .file_name()
         .and_then(|value| value.to_str())
@@ -530,29 +483,35 @@ pub fn scan_crate_source(
         .components()
         .map(|part| part.as_os_str().to_string_lossy().to_lowercase())
         .collect();
-    let test_file = parts.iter().any(|part| {
-        matches!(
-            part.as_str(),
-            "tests"
-                | "benches"
-                | "rustok-test-utils"
-                | "test_helpers"
-                | "test_support"
-                | "testing"
-                | "fixtures"
-                | "mocks"
-        ) || part.ends_with("_tests")
-            || part.ends_with("_test")
-    }) || [
-        "_test.rs",
-        "_tests.rs",
-        "_test_support.rs",
-        "mock.rs",
-        "stub.rs",
-        "_evidence.rs",
-    ]
-    .iter()
-    .any(|suffix| name.ends_with(suffix))
+    let parsed = syn::parse_file(content).ok();
+    let file_test_attribute = parsed
+        .as_ref()
+        .is_some_and(|file| ast::is_test_item(&file.attrs));
+    let test_file = file_test_attribute
+        || parts.iter().any(|part| {
+            matches!(
+                part.as_str(),
+                "tests"
+                    | "benches"
+                    | "rustok-test-utils"
+                    | "test_helpers"
+                    | "test_support"
+                    | "testing"
+                    | "fixtures"
+                    | "mocks"
+            ) || part.ends_with("_tests")
+                || part.ends_with("_test")
+        })
+        || [
+            "_test.rs",
+            "_tests.rs",
+            "_test_support.rs",
+            "mock.rs",
+            "stub.rs",
+            "_evidence.rs",
+        ]
+        .iter()
+        .any(|suffix| name.ends_with(suffix))
         || matches!(name.as_str(), "test.rs" | "tests.rs" | "test_support.rs");
     let cli_file = name == "main.rs"
         || name == "cli.rs"
@@ -600,6 +559,7 @@ pub fn scan_crate_source(
     };
     let mut offset = 0;
     let mut depth = 0usize;
+    let test_attribute_lines = parsed.as_ref().map(ast::test_attribute_lines);
     let mut test_scopes = Vec::new();
     let mut pending_test = false;
     let mut loop_depths = Vec::new();
@@ -625,10 +585,13 @@ pub fn scan_crate_source(
         let statement_offset = line_start + syntax_line.len() - syntax_line.trim_start().len();
         offset += syntax_line.len() + 1;
 
-        let test_attribute =
-            re!(r"#\s*\[\s*(?:cfg\s*\(\s*test\s*\)|(?:tokio::)?test(?:\s*\([^]]*\))?)\s*\]")
-                .is_match(code_part)
-                || re!(r"\bmod\s+tests?\b").is_match(code_part);
+        let test_attribute = test_attribute_lines.as_ref().map_or_else(
+            || {
+                re!(r"#\s*\[\s*(?:cfg\s*\(\s*test\s*\)|(?:tokio::)?test(?:\s*\([^]]*\))?)\s*\]")
+                    .is_match(code_part)
+            },
+            |lines| lines.contains(&line_number),
+        ) || re!(r"\bmod\s+tests?\b").is_match(code_part);
         if !scan.test_file
             && !scan.build_file
             && test_scopes.is_empty()
@@ -981,8 +944,15 @@ pub fn scan_crate_source(
             thiserror_depth = None;
         }
     }
-    if !scan.vendored {
-        for finding in ast::scan(content, scan.test_file, !scan.test_file && !scan.build_file) {
+    if !scan.vendored
+        && let Some(parsed) = parsed
+    {
+        for finding in ast::scan(
+            &parsed,
+            content,
+            scan.test_file,
+            !scan.test_file && !scan.build_file,
+        ) {
             if finding.line == 0 || finding.line > scan.lines.len() {
                 continue;
             }
@@ -1735,36 +1705,27 @@ fn check_rules(
             && !scan.vendored
             && !dev_only_crates.is_empty()
         {
-            let cfg_test_gated = scan.lines[..index]
-                .iter()
-                .rev()
-                .map(|prev| prev.syntax.trim())
-                .filter(|line| !line.is_empty())
-                .take(3)
-                .any(|line| re!(r"#\s*\[\s*cfg\s*\([^)]*\btest\b").is_match(line));
-            if !cfg_test_gated {
-                for dev_crate in dev_only_crates {
-                    let is_used = re!(r"\b(?:use|extern\s+crate)\s+([A-Za-z_]\w*)")
+            for dev_crate in dev_only_crates {
+                let is_used = re!(r"\b(?:use|extern\s+crate)\s+([A-Za-z_]\w*)")
+                    .captures_iter(text)
+                    .any(|cap| &cap[1] == dev_crate)
+                    || re!(r"\b([A-Za-z_]\w*)\s*::")
                         .captures_iter(text)
-                        .any(|cap| &cap[1] == dev_crate)
-                        || re!(r"\b([A-Za-z_]\w*)\s*::")
-                            .captures_iter(text)
-                            .any(|cap| &cap[1] == dev_crate);
-                    if is_used {
-                        scan.add(
-                            number,
-                            DEV_DEP_PROD_LEAK,
-                            "Production Code Uses Dev-Only Dependency",
-                            Severity::High,
-                            format!(
-                                "Non-test file references '{dev_crate}', which is declared only under [dev-dependencies] in Cargo.toml."
-                            ),
-                            format!(
-                                "Move '{dev_crate}' to [dependencies] (with optional feature gating if needed) or gate the usage behind #[cfg(test)]."
-                            ),
-                        );
-                        break;
-                    }
+                        .any(|cap| &cap[1] == dev_crate);
+                if is_used {
+                    scan.add(
+                        number,
+                        DEV_DEP_PROD_LEAK,
+                        "Production Code Uses Dev-Only Dependency",
+                        Severity::High,
+                        format!(
+                            "Non-test file references '{dev_crate}', which is declared only under [dev-dependencies] in Cargo.toml."
+                        ),
+                        format!(
+                            "Move '{dev_crate}' to [dependencies] (with optional feature gating if needed) or gate the usage behind #[cfg(test)]."
+                        ),
+                    );
+                    break;
                 }
             }
         }

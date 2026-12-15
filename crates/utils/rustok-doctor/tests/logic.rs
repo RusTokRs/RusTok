@@ -438,6 +438,10 @@ fn fallback() {
         Ok(value) => value,
         Err(_) => { record_failure(); 0 },
     };
+    let count = match load() {
+        Ok(value) => value,
+        Err(_) if allow_default() => 0,
+    };
     let permitted = authorize(user).unwrap_or(false);
     let ready = optional.unwrap_or(true);
     let valid = items.iter().all(|item| validate(item));

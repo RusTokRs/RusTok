@@ -57,7 +57,7 @@ pub(crate) fn run(
                     || name.ends_with("_tests.rs")
             });
         files.push((
-            target.path.to_string_lossy().replace('\\', "/"),
+            crate::source::report_path(&target.path),
             source.lines().count(),
             test,
         ));

@@ -29,13 +29,13 @@ pub(crate) fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
 }
 
 #[cfg(unix)]
-fn path_from_bytes(bytes: &[u8]) -> Result<PathBuf, String> {
+pub(crate) fn path_from_bytes(bytes: &[u8]) -> Result<PathBuf, String> {
     use std::os::unix::ffi::OsStringExt;
     Ok(PathBuf::from(OsString::from_vec(bytes.to_vec())))
 }
 
 #[cfg(not(unix))]
-fn path_from_bytes(bytes: &[u8]) -> Result<PathBuf, String> {
+pub(crate) fn path_from_bytes(bytes: &[u8]) -> Result<PathBuf, String> {
     let text = std::str::from_utf8(bytes).map_err(|error| format!("invalid Git path: {error}"))?;
     Ok(PathBuf::from(OsString::from(text)))
 }
@@ -91,6 +91,55 @@ pub(crate) fn staged(root: &Path) -> Result<Vec<Target>, String> {
     Ok(targets.into_values().collect())
 }
 
+pub(crate) fn staged_manifests(
+    root: &Path,
+    targets: &[Target],
+) -> Result<BTreeMap<PathBuf, Target>, String> {
+    let ancestors: BTreeSet<_> = targets
+        .iter()
+        .flat_map(|target| target.path.ancestors().skip(1))
+        .map(|dir| dir.join("Cargo.toml"))
+        .collect();
+    let entries = git(
+        root,
+        &["ls-files", "--stage", "-z", "--", ":(glob)**/Cargo.toml"],
+    )?;
+    let mut manifests = BTreeMap::new();
+    for record in nul_records(&entries) {
+        let separator = record
+            .iter()
+            .position(|byte| *byte == b'\t')
+            .ok_or("invalid Git index record")?;
+        let path = path_from_bytes(&record[separator + 1..])?;
+        if !ancestors.contains(&path) {
+            continue;
+        }
+        let metadata =
+            std::str::from_utf8(&record[..separator]).map_err(|error| error.to_string())?;
+        let mut fields = metadata.split_ascii_whitespace();
+        match (fields.next(), fields.next(), fields.next(), fields.next()) {
+            (Some("100644" | "100755"), Some(blob), Some("0"), None) => {
+                manifests.insert(
+                    path.clone(),
+                    Target {
+                        path,
+                        blob: Some(blob.to_owned()),
+                    },
+                );
+            }
+            (Some(_), Some(_), Some("0"), None) => {}
+            (Some(_), Some(_), Some("1" | "2" | "3"), None) => {
+                return Err(format!(
+                    "Unmerged Cargo manifest in Git index: {}",
+                    path.display()
+                ));
+            }
+            _ => return Err(format!("invalid Git index record for {}", path.display())),
+        }
+    }
+    Ok(manifests)
+}
+
 fn commit_at(root: &Path, reference: &str) -> Result<String, String> {
     let revision = format!("{reference}^{{commit}}");
     String::from_utf8(git(
@@ -126,8 +175,7 @@ pub(crate) fn changed(root: &Path, reference: Option<&str>) -> Result<Vec<Target
         .filter(|item| !item.is_empty())
     {
         let path = path_from_bytes(bytes)?;
-        if path.extension().is_some_and(|extension| extension == "rs") && root.join(&path).is_file()
-        {
+        if is_rust_file(&path) && is_working_file(root, &path)? {
             selected.insert(path);
         }
     }
@@ -255,8 +303,13 @@ fn changed_manifest_dirs(
             .get(&path)
             .map(|target| read(root, target))
             .transpose()?;
-        if current.as_deref().map(parse_dev_only_crates)
-            != previous.as_deref().map(parse_dev_only_crates)
+        let dev_only = |manifest: Option<&str>| {
+            manifest
+                .map(parse_dev_only_crates)
+                .transpose()
+                .map_err(|error| format!("{}: {error}", path.display()))
+        };
+        if dev_only(current.as_deref())? != dev_only(previous.as_deref())?
             && let Some(parent) = path.parent()
         {
             changed.insert(parent.to_path_buf());
@@ -368,8 +421,55 @@ pub(crate) fn walk(
     Ok(())
 }
 
+#[derive(serde::Deserialize)]
+struct Workspace {
+    packages: Vec<Package>,
+}
+
+#[derive(serde::Deserialize)]
+struct Package {
+    name: String,
+    manifest_path: PathBuf,
+}
+
+fn workspace_packages(root: &Path) -> Result<Vec<Package>, String> {
+    if !root.join("Cargo.toml").is_file() {
+        return Ok(Vec::new());
+    }
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let output = Command::new(cargo)
+        .current_dir(root)
+        .args([
+            "metadata",
+            "--offline",
+            "--no-deps",
+            "--format-version",
+            "1",
+        ])
+        .output()
+        .map_err(|error| format!("cannot run cargo metadata: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "cargo metadata failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let workspace: Workspace = serde_json::from_slice(&output.stdout)
+        .map_err(|error| format!("invalid cargo metadata: {error}"))?;
+    Ok(workspace.packages)
+}
+
 pub(crate) fn crates(root: &Path, names: &str) -> Result<Vec<PathBuf>, String> {
-    let bases = [
+    let mut packages = BTreeMap::new();
+    for package in workspace_packages(root)? {
+        let path = package
+            .manifest_path
+            .parent()
+            .ok_or("missing package directory")?;
+        packages.insert(path.to_owned(), package.name);
+    }
+    // Standalone packages can be excluded from the root Cargo workspace.
+    for base in [
         "crates/modules",
         "crates/libs",
         "crates/ui",
@@ -377,62 +477,74 @@ pub(crate) fn crates(root: &Path, names: &str) -> Result<Vec<PathBuf>, String> {
         "crates/tools",
         "crates/utils",
         "apps",
-    ];
-    let mut selected = Vec::new();
-    for name in names
-        .split(',')
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-    {
-        let mut matches = BTreeSet::new();
-        for base in bases {
-            for candidate in [name.to_owned(), format!("rustok-{name}")] {
-                let path = root.join(base).join(candidate);
-                if path.is_dir() {
-                    matches.insert(path);
+    ] {
+        let directory = root.join(base);
+        if !directory.is_dir() {
+            continue;
+        }
+        let entries = fs::read_dir(&directory)
+            .map_err(|error| format!("{}: {error}", directory.display()))?;
+        for entry in entries {
+            let entry = entry.map_err(|error| format!("{}: {error}", directory.display()))?;
+            let path = entry.path();
+            if !entry
+                .file_type()
+                .map_err(|error| format!("{}: {error}", path.display()))?
+                .is_dir()
+                || packages.contains_key(&path)
+            {
+                continue;
+            }
+            let manifest = path.join("Cargo.toml");
+            if let Some(content) = read_manifest(root, &manifest)? {
+                let document: toml::Table = toml::from_str(&content)
+                    .map_err(|error| format!("{}: {error}", manifest.display()))?;
+                if let Some(name) = document
+                    .get("package")
+                    .and_then(|package| package.get("name"))
+                    .and_then(toml::Value::as_str)
+                {
+                    packages.insert(path, name.to_owned());
                 }
             }
         }
+    }
+
+    let mut selected = BTreeSet::new();
+    for name in names.split(',').map(str::trim) {
+        if name.is_empty() {
+            return Err("--crate requires a comma-separated list of crate names".to_owned());
+        }
+        let prefixed = format!("rustok-{name}");
+        let mut matches: Vec<_> = packages
+            .iter()
+            .filter(|(_, package)| package.as_str() == name || package.as_str() == prefixed)
+            .map(|(path, _)| path)
+            .collect();
         if matches.is_empty() {
-            for base in bases {
-                let directory = root.join(base);
-                if !directory.is_dir() {
-                    continue;
-                }
-                for entry in fs::read_dir(directory).map_err(|error| error.to_string())? {
-                    let entry = entry.map_err(|error| error.to_string())?;
-                    if entry
-                        .file_type()
-                        .map_err(|error| error.to_string())?
-                        .is_dir()
-                        && entry.file_name().to_string_lossy().contains(name)
-                    {
-                        matches.insert(entry.path());
-                    }
-                }
+            matches.extend(
+                packages
+                    .iter()
+                    .filter(|(_, package)| package.contains(name))
+                    .map(|(path, _)| path),
+            );
+        }
+        match matches.as_slice() {
+            [] => return Err(format!("Could not find crate '{name}'")),
+            [path] => {
+                selected.insert((*path).clone());
+            }
+            _ => {
+                let paths = matches
+                    .iter()
+                    .map(|path| path.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return Err(format!("Ambiguous crate '{name}': {paths}"));
             }
         }
-        if matches.len() > 1 {
-            let paths = matches
-                .iter()
-                .map(|path| path.display().to_string())
-                .collect::<Vec<_>>()
-                .join(", ");
-            return Err(format!("Ambiguous crate '{name}': {paths}"));
-        }
-        let found = matches.into_iter().next();
-        if let Some(path) = found {
-            if !selected.contains(&path) {
-                selected.push(path);
-            }
-        } else {
-            return Err(format!("Could not find directory matching crate '{name}'"));
-        }
     }
-    if selected.is_empty() {
-        return Err(format!("Could not resolve any paths for --crate '{names}'"));
-    }
-    Ok(selected)
+    Ok(selected.into_iter().collect())
 }
 
 pub(crate) fn read(root: &Path, target: &Target) -> Result<String, String> {

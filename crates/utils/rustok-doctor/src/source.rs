@@ -1,5 +1,15 @@
 //! Lexical views of Rust source used by the hygiene rules.
 
+/// Use repository separators while preserving literal backslashes in Unix filenames.
+pub(crate) fn report_path(path: &std::path::Path) -> String {
+    let name = path.to_string_lossy();
+    if cfg!(windows) {
+        name.replace('\\', "/")
+    } else {
+        name.into_owned()
+    }
+}
+
 /// Code keeps literals and masks comments. Syntax also masks literals, so delimiters in
 /// a string cannot change the surrounding scope. Every mask preserves byte positions.
 pub(crate) struct SourceLine<'a> {

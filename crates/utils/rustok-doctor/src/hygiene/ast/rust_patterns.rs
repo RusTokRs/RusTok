@@ -248,7 +248,7 @@ impl RustPatternVisitor<'_> {
         let mut alternatives = BTreeSet::new();
         let mut fallback = false;
         for arm in &dispatch.arms {
-            if arm.guard.is_some() || !arm.attrs.is_empty() {
+            if !arm.attrs.is_empty() {
                 return;
             }
             match &arm.pat {
@@ -589,7 +589,7 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         if is_test_item(&item.attrs) {
             return;
         }
-        if let Some((None, path, _)) = &item.trait_
+        if let Some((path, _)) = &item.trait_
             && path_matches(path, &["Drop", "std::ops::Drop", "core::ops::Drop"])
         {
             for member in &item.items {
@@ -1606,82 +1606,82 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                     );
                 }
             }
-            if function.qself.is_none() && item.args.len() == 1 {
-                if let Some(argument) = item.args.first() {
-                    if path_matches(path, &["std::mem::forget", "core::mem::forget"])
-                        && let Expr::Call(constructor) = strip_parens(argument)
-                        && let Expr::Path(owner) = constructor.func.as_ref()
-                        && owner.qself.is_none() && constructor.args.len() == 1
-                        && matches!(known_path(&owner.path, true), Some("Box" | "Rc" | "Arc"))
-                    {
-                        self.add(
-                            item.span().start().line,
-                            RUST_FORGOTTEN_FRESH_OWNER,
-                            "Fresh Owning Value Forgotten",
-                            Severity::Medium,
-                            "A freshly constructed Box/Rc/Arc is immediately passed to mem::forget. Its destructor or reference-count release will not run.",
-                            "Use normal ownership and destruction unless a deliberate process-lifetime leak is part of the contract. For FFI transfer, make ownership and the matching release operation explicit.",
-                        );
-                    }
-                    if path_matches(path, &["ManuallyDrop::into_inner", "std::mem::ManuallyDrop::into_inner", "core::mem::ManuallyDrop::into_inner"])
-                        && single_argument_call(argument, &["ManuallyDrop::new", "std::mem::ManuallyDrop::new", "core::mem::ManuallyDrop::new"])
-                    {
-                        self.add(
-                            item.span().start().line,
-                            RUST_REDUNDANT_MANUALLYDROP,
-                            "ManuallyDrop Immediately Consumed",
-                            Severity::Medium,
-                            "ManuallyDrop::new is immediately consumed through into_inner, without an intervening operation that requires manual destruction control.",
-                            "Consider using the original value directly, preserving type constraints and intentional destructor timing.",
-                        );
-                    }
-                    if let Some(owner) = raw_owner_call(item, "from_raw")
-                        && let Expr::Call(inner) = strip_parens(argument)
-                        && raw_owner_call(inner, "into_raw") == Some(owner)
-                    {
-                        self.add(
-                            item.span().start().line,
-                            RUST_RAW_OWNER_ROUND_TRIP,
-                            "Immediate Raw Ownership Round Trip",
-                            Severity::Medium,
-                            format!("A conventional {owner}::into_raw result is immediately passed to the same owner's from_raw with no intervening pointer operation."),
-                            "Consider retaining the original owner, provided types, allocator and ownership constraints are unchanged. Do not remove raw ownership boundaries that serve an explicit FFI or representation contract.",
-                        );
-                    }
-                    if path_matches(path, &[
-                        "MaybeUninit::assume_init", "std::mem::MaybeUninit::assume_init", "core::mem::MaybeUninit::assume_init",
-                        "MaybeUninit::assume_init_read", "std::mem::MaybeUninit::assume_init_read", "core::mem::MaybeUninit::assume_init_read",
-                    ]) && fresh_uninitialized(argument)
-                    {
-                        self.report_immediate_assume_init(item.span().start().line);
-                    }
-                    if path_matches(path, &["RefCell::into_inner", "std::cell::RefCell::into_inner", "core::cell::RefCell::into_inner"])
-                        && single_argument_call(argument, &["RefCell::new", "std::cell::RefCell::new", "core::cell::RefCell::new"])
-                    {
-                        self.report_redundant_refcell(item.span().start().line);
-                    }
-                    if path_matches(path, &["Pin::into_inner", "std::pin::Pin::into_inner", "core::pin::Pin::into_inner"])
-                        && single_argument_call(argument, &["Pin::new", "std::pin::Pin::new", "core::pin::Pin::new"])
-                    {
-                        self.add(
-                            item.span().start().line,
-                            RUST_REDUNDANT_PIN,
-                            "Safe Pin Immediately Consumed",
-                            Severity::Medium,
-                            "A pointer is wrapped with safe Pin::new and immediately extracted with Pin::into_inner, without an intervening pinned operation.",
-                            "Review whether the pointer can be used directly. Preserve type inference and any intended Unpin constraint. Do not remove pinning from a future or address-sensitive value that requires it.",
-                        );
-                    }
-                    if let Some(primitive) = identity_primitive_from(path, argument) {
-                        self.add(
-                            item.span().start().line,
-                            RUST_IDENTITY_CONVERSION,
-                            "Primitive Identity Conversion",
-                            Severity::Medium,
-                            format!("A primitive {primitive}::from call receives a literal already explicitly of the same type."),
-                            "Consider using the typed literal directly. Preserve any intentional conversion contract and do not simplify conversions between different types by spelling alone.",
-                        );
-                    }
+            if function.qself.is_none() && item.args.len() == 1
+                && let Some(argument) = item.args.first()
+            {
+                if path_matches(path, &["std::mem::forget", "core::mem::forget"])
+                    && let Expr::Call(constructor) = strip_parens(argument)
+                    && let Expr::Path(owner) = constructor.func.as_ref()
+                    && owner.qself.is_none() && constructor.args.len() == 1
+                    && matches!(known_path(&owner.path, true), Some("Box" | "Rc" | "Arc"))
+                {
+                    self.add(
+                        item.span().start().line,
+                        RUST_FORGOTTEN_FRESH_OWNER,
+                        "Fresh Owning Value Forgotten",
+                        Severity::Medium,
+                        "A freshly constructed Box/Rc/Arc is immediately passed to mem::forget. Its destructor or reference-count release will not run.",
+                        "Use normal ownership and destruction unless a deliberate process-lifetime leak is part of the contract. For FFI transfer, make ownership and the matching release operation explicit.",
+                    );
+                }
+                if path_matches(path, &["ManuallyDrop::into_inner", "std::mem::ManuallyDrop::into_inner", "core::mem::ManuallyDrop::into_inner"])
+                    && single_argument_call(argument, &["ManuallyDrop::new", "std::mem::ManuallyDrop::new", "core::mem::ManuallyDrop::new"])
+                {
+                    self.add(
+                        item.span().start().line,
+                        RUST_REDUNDANT_MANUALLYDROP,
+                        "ManuallyDrop Immediately Consumed",
+                        Severity::Medium,
+                        "ManuallyDrop::new is immediately consumed through into_inner, without an intervening operation that requires manual destruction control.",
+                        "Consider using the original value directly, preserving type constraints and intentional destructor timing.",
+                    );
+                }
+                if let Some(owner) = raw_owner_call(item, "from_raw")
+                    && let Expr::Call(inner) = strip_parens(argument)
+                    && raw_owner_call(inner, "into_raw") == Some(owner)
+                {
+                    self.add(
+                        item.span().start().line,
+                        RUST_RAW_OWNER_ROUND_TRIP,
+                        "Immediate Raw Ownership Round Trip",
+                        Severity::Medium,
+                        format!("A conventional {owner}::into_raw result is immediately passed to the same owner's from_raw with no intervening pointer operation."),
+                        "Consider retaining the original owner, provided types, allocator and ownership constraints are unchanged. Do not remove raw ownership boundaries that serve an explicit FFI or representation contract.",
+                    );
+                }
+                if path_matches(path, &[
+                    "MaybeUninit::assume_init", "std::mem::MaybeUninit::assume_init", "core::mem::MaybeUninit::assume_init",
+                    "MaybeUninit::assume_init_read", "std::mem::MaybeUninit::assume_init_read", "core::mem::MaybeUninit::assume_init_read",
+                ]) && fresh_uninitialized(argument)
+                {
+                    self.report_immediate_assume_init(item.span().start().line);
+                }
+                if path_matches(path, &["RefCell::into_inner", "std::cell::RefCell::into_inner", "core::cell::RefCell::into_inner"])
+                    && single_argument_call(argument, &["RefCell::new", "std::cell::RefCell::new", "core::cell::RefCell::new"])
+                {
+                    self.report_redundant_refcell(item.span().start().line);
+                }
+                if path_matches(path, &["Pin::into_inner", "std::pin::Pin::into_inner", "core::pin::Pin::into_inner"])
+                    && single_argument_call(argument, &["Pin::new", "std::pin::Pin::new", "core::pin::Pin::new"])
+                {
+                    self.add(
+                        item.span().start().line,
+                        RUST_REDUNDANT_PIN,
+                        "Safe Pin Immediately Consumed",
+                        Severity::Medium,
+                        "A pointer is wrapped with safe Pin::new and immediately extracted with Pin::into_inner, without an intervening pinned operation.",
+                        "Review whether the pointer can be used directly. Preserve type inference and any intended Unpin constraint. Do not remove pinning from a future or address-sensitive value that requires it.",
+                    );
+                }
+                if let Some(primitive) = identity_primitive_from(path, argument) {
+                    self.add(
+                        item.span().start().line,
+                        RUST_IDENTITY_CONVERSION,
+                        "Primitive Identity Conversion",
+                        Severity::Medium,
+                        format!("A primitive {primitive}::from call receives a literal already explicitly of the same type."),
+                        "Consider using the typed literal directly. Preserve any intentional conversion contract and do not simplify conversions between different types by spelling alone.",
+                    );
                 }
             }
             if self.async_context && function.qself.is_none() && is_executor_block_on(path) {
@@ -2108,7 +2108,8 @@ fn collect_duplicate_bounds(
             TypeParamBound::Lifetime(lifetime) => format!("'{}", lifetime.ident),
             TypeParamBound::Trait(bound)
                 if bound.lifetimes.is_none()
-                    && matches!(&bound.modifier, syn::TraitBoundModifier::None)
+                    && bound.maybe.is_none()
+                    && bound.modifiers.require_empty().is_ok()
                     && bound.path.segments.iter().all(|segment| matches!(&segment.arguments, PathArguments::None)) =>
             {
                 let path = bound.path.segments.iter()
@@ -2323,7 +2324,7 @@ fn retry_without_visible_bound(loop_: &ExprLoop) -> Option<usize> {
     let mut success = false;
     let mut failure = false;
     for arm in &dispatch.arms {
-        if arm.guard.is_some() || !arm.attrs.is_empty() {
+        if !arm.attrs.is_empty() {
             return None;
         }
         match (result_variant(&arm.pat)?, strip_parens(&arm.body)) {
@@ -2481,10 +2482,8 @@ fn overflowing_literal_policy(call: &ExprMethodCall) -> Option<(&str, &'static s
     let name = call.method.to_string();
     let (operation, policy) = if let Some(operation) = name.strip_prefix("wrapping_") {
         (operation, "wrapping")
-    } else if let Some(operation) = name.strip_prefix("saturating_") {
-        (operation, "saturating")
     } else {
-        return None;
+        (name.strip_prefix("saturating_")?, "saturating")
     };
     let result = match operation {
         "add" => left.checked_add(right),
@@ -2799,7 +2798,7 @@ fn empty_lookup_tail(output: &ReturnType, block: &syn::Block) -> bool {
 
 fn direct_forwarding_function(signature: &Signature, block: &syn::Block) -> bool {
     if signature.asyncness.is_some() || signature.constness.is_some()
-        || signature.unsafety.is_some() || signature.abi.is_some()
+        || !matches!(signature.safety, syn::Safety::Default) || signature.abi.is_some()
         || signature.variadic.is_some() || signature.inputs.is_empty()
         || !signature.generics.params.is_empty() || signature.generics.where_clause.is_some()
     {

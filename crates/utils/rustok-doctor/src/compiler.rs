@@ -207,7 +207,7 @@ impl CargoDiagnostics {
             return Ok(Vec::new());
         };
         let lines: Vec<_> = source.trim_start_matches('\u{feff}').lines().collect();
-        let file = path.to_string_lossy().replace('\\', "/");
+        let file = crate::source::report_path(path);
         let mut findings = BTreeMap::new();
         for Observation { lint, span, code } in observations {
             let first = span.line_start.saturating_sub(1);

@@ -1064,16 +1064,13 @@ impl RustPatternVisitor<'_> {
                     }
                 }
                 Expr::Block(other) if other.attrs.is_empty() && other.label.is_none()
-                    && predicate(&item.cond).is_some() => {
-                    if tail_name(&item.then_branch).is_some()
-                        && tail_name(&item.then_branch) == tail_name(&other.block)
-                    {
-                        self.add(
-                            line, RUST_IDENTICAL_VALUE_BRANCHES, "Conditional Branches Return Same Name", super::Severity::Medium,
-                            "Both branches return the same simple name with no other visible statements.",
-                            "Verify whether branch-specific behavior is missing. Preserve evaluation of the condition and ownership effects.",
-                        );
-                    }
+                    && predicate(&item.cond).is_some()
+                    && tail_name(&item.then_branch).is_some_and(|name| Some(name) == tail_name(&other.block)) => {
+                    self.add(
+                        line, RUST_IDENTICAL_VALUE_BRANCHES, "Conditional Branches Return Same Name", super::Severity::Medium,
+                        "Both branches return the same simple name with no other visible statements.",
+                        "Verify whether branch-specific behavior is missing. Preserve evaluation of the condition and ownership effects.",
+                    );
                 }
                 _ => {}
             }
@@ -1337,7 +1334,7 @@ impl RustPatternVisitor<'_> {
 
     pub(super) fn check_logic_match(&mut self, item: &ExprMatch) {
         if !item.attrs.is_empty() || item.arms.len() != 2
-            || item.arms.iter().any(|arm| !arm.attrs.is_empty() || arm.guard.is_some())
+            || item.arms.iter().any(|arm| !arm.attrs.is_empty())
         {
             return;
         }

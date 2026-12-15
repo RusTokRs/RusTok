@@ -504,6 +504,29 @@ fn conflicting_targets_and_failure_thresholds_are_rejected() {
 }
 
 #[test]
+fn invalid_options_cannot_change_the_scan_or_consume_another_flag() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    fs::write(root.join("source.rs"), "include!(\"local.rs\");\n").unwrap();
+    let cases: &[&[&str]] = &[
+        &["hygiene", "hotspots", "--path", "source.rs"],
+        &["hotspots", "hygiene", "--path", "source.rs"],
+        &["--path", "missing.rs", "--path", "source.rs"],
+        &["--path", "source.rs", "--csv", "--strict"],
+        &["--path", "source.rs", "--ignore-rule", "--strict"],
+        &["--path", "source.rs", "--ignore-rule", ","],
+        &["--path", "source.rs", "--fail-on", "P2", "--fail-on", "P0"],
+        &["--path", ""],
+    ];
+    for args in cases {
+        let output = doctor(root, args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(output.stdout.is_empty(), "{args:?}");
+    }
+    assert!(!root.join("--strict").exists());
+}
+
+#[test]
 fn markdown_and_csv_include_every_json_finding() {
     let dir = TempDir::new().unwrap();
     let source = (0..25)
@@ -588,6 +611,152 @@ fn staged_scan_uses_index_blobs_and_patches_them() {
         String::from_utf8_lossy(&output.stderr)
     );
     git(root, &["apply", "--cached", "--check", "staged.patch"]);
+}
+
+#[test]
+fn staged_scan_uses_index_manifests() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    fs::create_dir_all(root.join("owner/src")).unwrap();
+    fs::write(root.join("owner/src/lib.rs"), "use helper::Fixture;\n").unwrap();
+    let manifest = root.join("owner/Cargo.toml");
+    let prod = "[dependencies]\nhelper = \"1\"\n";
+    let dev = "[dev-dependencies]\nhelper = \"1\"\n";
+    for (staged, working_tree, expected) in [(dev, prod, 1), (prod, dev, 0)] {
+        fs::write(&manifest, staged).unwrap();
+        git(root, &["add", "owner"]);
+        fs::write(&manifest, working_tree).unwrap();
+        let output = doctor(root, &["--staged", "--strict", "--json"]);
+        assert_eq!(output.status.code(), Some(expected), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["total_findings"], expected);
+        if expected == 1 {
+            assert_eq!(report["findings"][0]["pattern_id"], "P-DEV-DEP-PROD-LEAK");
+        }
+    }
+}
+
+#[test]
+fn malformed_selected_manifests_fail_the_scan() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    fs::create_dir(root.join("owner")).unwrap();
+    fs::write(root.join("owner/lib.rs"), "use helper::Fixture;\n").unwrap();
+    let manifest = root.join("owner/Cargo.toml");
+    fs::write(&manifest, "[dev-dependencies]\nhelper = \"1\"\n").unwrap();
+    git(root, &["add", "owner"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor Test",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "baseline",
+        ],
+    );
+    fs::write(&manifest, "[dev-dependencies\n").unwrap();
+    for selector in [&["--diff", "HEAD", "--only-new"][..], &["--path", "owner"]] {
+        let args = [selector, &["--json"]].concat();
+        let output = doctor(root, &args);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty());
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            stderr.contains(&Path::new("owner").join("Cargo.toml").display().to_string()),
+            "{stderr}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn git_root_preserves_native_path_bytes() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join(OsStr::from_bytes(b"doctor-\xff "));
+    fs::create_dir(&root).unwrap();
+    git(&root, &["init", "-q", "--template="]);
+    fs::write(root.join("lib.rs"), "include!(\"file.rs\");\n").unwrap();
+    git(&root, &["add", "lib.rs"]);
+    let output = doctor(&root, &["--staged", "--strict", "--json"]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["findings"][0]["file"], "lib.rs");
+}
+
+#[cfg(unix)]
+#[test]
+fn report_paths_distinguish_backslashes_from_directories() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = r"src\item.rs";
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(root.join("src/item.rs"), "fn clean() {}\n").unwrap();
+    fs::write(root.join(path), "include!(\"local.rs\");\n").unwrap();
+    let output = doctor(root, &["--path", ".", "--patch", "review.patch", "--json"]);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["findings"][0]["file"], path);
+    git(root, &["apply", "--check", "review.patch"]);
+    let output = doctor(root, &["hotspots", "--path", path, "--json"]);
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["files"][0]["file"], path);
+}
+
+#[cfg(unix)]
+#[test]
+fn lossy_source_names_fail_before_writing_a_report() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = std::ffi::OsStr::from_bytes(b"source-\xff.rs");
+    fs::write(root.join(path), "fn run() {}\n").unwrap();
+    let output = doctor(root, &["--path", ".", "--csv", "report.csv"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(!root.join("report.csv").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn changed_and_diff_skip_symlinked_rust_files() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    fs::write(root.join("tracked.rs"), "fn run() {}\n").unwrap();
+    git(root, &["add", "tracked.rs"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor Test",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "baseline",
+        ],
+    );
+    let external = TempDir::new().unwrap();
+    let source = external.path().join("source.rs");
+    fs::write(&source, "include!(\"external.rs\");\n").unwrap();
+    fs::remove_file(root.join("tracked.rs")).unwrap();
+    for name in ["tracked.rs", "untracked.rs"] {
+        std::os::unix::fs::symlink(&source, root.join(name)).unwrap();
+    }
+    for selector in [&["--changed"][..], &["--diff", "HEAD"]] {
+        let args = [selector, &["--strict", "--json"]].concat();
+        let output = doctor(root, &args);
+        assert!(output.status.success(), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["scanned_files"], 0);
+    }
 }
 
 #[test]
@@ -895,11 +1064,62 @@ fn parallel_scan_keeps_findings_in_file_order() {
 }
 
 #[test]
+fn crate_selection_uses_package_names_and_rejects_non_packages() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nmembers = ['crates/modules/rustok-shop/ports', 'xtask']\n",
+    )
+    .unwrap();
+    for (path, name) in [
+        ("crates/modules/rustok-shop/ports", "rustok-shop-ports"),
+        ("xtask", "xtask"),
+    ] {
+        let package = root.join(path);
+        fs::create_dir_all(package.join("src")).unwrap();
+        fs::write(
+            package.join("Cargo.toml"),
+            format!("[package]\nname = '{name}'\nversion = '0.1.0'\n"),
+        )
+        .unwrap();
+        fs::write(package.join("src/lib.rs"), "fn run() {}\n").unwrap();
+    }
+    fs::create_dir_all(root.join("apps/next-frontend/src")).unwrap();
+    let output = doctor(
+        root,
+        &[
+            "hotspots",
+            "--crate",
+            "shop-ports,xtask,rustok-shop-ports",
+            "--json",
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["selected_files"], 2);
+    assert_eq!(
+        report["files"][0]["file"],
+        "crates/modules/rustok-shop/ports/src/lib.rs"
+    );
+    assert_eq!(report["files"][1]["file"], "xtask/src/lib.rs");
+    for name in ["next-frontend", "..", "shop-ports,", "xtask,missing"] {
+        let output = doctor(root, &["--crate", name, "--json"]);
+        assert_eq!(output.status.code(), Some(2), "{name}");
+    }
+}
+
+#[test]
 fn crate_resolution_and_reports_use_the_same_findings() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
     let source = root.join("crates/modules/rustok-forum/src");
     fs::create_dir_all(&source).unwrap();
+    fs::write(
+        source.parent().unwrap().join("Cargo.toml"),
+        "[package]\nname = 'rustok-forum'\nversion = '0.1.0'\n",
+    )
+    .unwrap();
     fs::write(source.join("service.rs"), b"include!(\"local.rs\");\n").unwrap();
     let output = doctor(
         root,
@@ -1035,12 +1255,20 @@ fn output_paths_cannot_overwrite_sources_or_each_other() {
     assert!(!root.join("same").exists());
     let output = doctor(root, &["--crate", "missing,also_missing", "--json"]);
     assert_eq!(output.status.code(), Some(2));
-    fs::create_dir_all(root.join("crates/modules/rustok-forum")).unwrap();
-    fs::create_dir_all(root.join("crates/modules/rustok-forum-extra")).unwrap();
+    for name in ["rustok-forum", "rustok-forum-extra"] {
+        let package = root.join("crates/modules").join(name);
+        fs::create_dir_all(&package).unwrap();
+        fs::write(
+            package.join("Cargo.toml"),
+            format!("[package]\nname = '{name}'\nversion = '0.1.0'\n"),
+        )
+        .unwrap();
+    }
     let output = doctor(root, &["--crate", "forum,missing", "--json"]);
     assert_eq!(output.status.code(), Some(2));
     let output = doctor(root, &["--crate", "foru", "--json"]);
     assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Ambiguous crate"));
 }
 
 #[test]
