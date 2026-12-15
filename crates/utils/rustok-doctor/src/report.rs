@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Write};
@@ -106,6 +107,22 @@ fn scorecard(findings: &[Finding]) -> Vec<(&str, [usize; 5])> {
     result
 }
 
+// Keep untrusted report data on one visible line.
+pub(crate) fn text_value(value: &str) -> Cow<'_, str> {
+    if !value.chars().any(char::is_control) {
+        return Cow::Borrowed(value);
+    }
+    let mut escaped = String::with_capacity(value.len());
+    for ch in value.chars() {
+        if ch.is_control() {
+            escaped.extend(ch.escape_default());
+        } else {
+            escaped.push(ch);
+        }
+    }
+    Cow::Owned(escaped)
+}
+
 pub(crate) fn print(
     findings: &[Finding],
     count: usize,
@@ -118,7 +135,7 @@ pub(crate) fn print(
     writeln!(stdout, "======================================================================")?;
     writeln!(stdout, " RusToK Domain Hygiene & Anti-Slop Scanner")?;
     writeln!(stdout, " Canonical Reference: docs/standards/logic-hygiene-patterns.md")?;
-    writeln!(stdout, " Target: {target}")?;
+    writeln!(stdout, " Target: {}", text_value(target))?;
     writeln!(stdout, "======================================================================")?;
     writeln!(
         stdout,
@@ -139,8 +156,8 @@ pub(crate) fn print(
         for (name, values) in scorecard(findings) {
             writeln!(
                 stdout,
-                "{name:<34} | {:>4} | {:>4} | {:>4} | {:>15} | {}",
-                values[0], values[1], values[2], values[3], values[4]
+                "{:<34} | {:>4} | {:>4} | {:>4} | {:>15} | {}",
+                text_value(name), values[0], values[1], values[2], values[3], values[4]
             )?;
         }
     }
@@ -160,15 +177,15 @@ pub(crate) fn print(
             writeln!(
                 stdout,
                 "  {}:{}{column} [{}] ({})",
-                finding.file,
+                text_value(&finding.file),
                 finding.line,
                 confidence(finding.confidence),
                 finding.evidence.label(),
             )?;
-            writeln!(stdout, "    Line:    {}", finding.content)?;
-            writeln!(stdout, "    Fix:     {}", finding.message)?;
+            writeln!(stdout, "    Line:    {}", text_value(&finding.content))?;
+            writeln!(stdout, "    Fix:     {}", text_value(&finding.message))?;
             if suggestions && let Some(fix) = &finding.suggested_fix {
-                writeln!(stdout, "    Suggest: {fix}")?;
+                writeln!(stdout, "    Suggest: {}", text_value(fix))?;
             }
             writeln!(stdout)?;
         }
@@ -227,6 +244,27 @@ fn markdown_cell(value: &str) -> String {
         .replace('\n', "\\n")
 }
 
+// Prose cells must also neutralize Markdown links, emphasis and raw HTML.
+fn markdown_prose(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '\\' | '|' | '`' | '*' | '_' | '[' | ']' | '~' | '!' => {
+                escaped.push('\\');
+                escaped.push(ch);
+            }
+            '\r' => escaped.push_str("\\r"),
+            '\n' => escaped.push_str("\\n"),
+            ch if ch.is_control() => escaped.extend(ch.escape_default()),
+            ch => escaped.push(ch),
+        }
+    }
+    escaped
+}
+
 pub(crate) fn markdown(
     findings: &[Finding],
     scanned: usize,
@@ -246,7 +284,7 @@ pub(crate) fn markdown(
         lines.extend([build_status(success).to_owned(), String::new()]);
     }
     if !ast_failures.is_empty() {
-        lines.extend(ast_status(ast_failures));
+        lines.extend(ast_status(ast_failures).iter().map(|line| markdown_prose(line)));
         lines.push(String::new());
     }
     lines.extend([
@@ -283,15 +321,16 @@ pub(crate) fn markdown(
         ));
         lines.extend([
             String::new(),
-            "| File | Line | Column | Confidence | Evidence | Snippet | Recommendation |".to_owned(),
-            "|---|---|---|---|---|---|---|".to_owned(),
+            "| File | Line | Column | Confidence | Evidence | Snippet | Diagnostic | Recommendation |".to_owned(),
+            "|---|---|---|---|---|---|---|---|".to_owned(),
         ]);
         for finding in &items {
             let snippet: String = finding.content.chars().take(60).collect();
             let snippet = markdown_cell(snippet.trim());
-            let fix = markdown_cell(finding.suggested_fix.as_deref().unwrap_or(&finding.message));
+            let message = markdown_prose(&finding.message);
+            let fix = markdown_prose(finding.suggested_fix.as_deref().unwrap_or(""));
             lines.push(format!(
-                "| `{}:{}` | {} | {} | {} | `{}` | `{}` | {} |",
+                "| `{}:{}` | {} | {} | {} | `{}` | `{}` | {} | {} |",
                 markdown_cell(&finding.file),
                 finding.line,
                 finding.line,
@@ -299,6 +338,7 @@ pub(crate) fn markdown(
                 confidence(finding.confidence),
                 markdown_cell(&finding.evidence.label()),
                 snippet,
+                message,
                 fix
             ));
         }

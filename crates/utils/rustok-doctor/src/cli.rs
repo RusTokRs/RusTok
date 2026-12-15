@@ -748,7 +748,7 @@ fn execute(options: Options, stdout: &mut impl Write) -> Result<i32, String> {
         writeln!(stdout, "{}", report::build_status(success)).map_err(report::output_error)?;
     }
     for line in report::ast_status(&ast_failures) {
-        writeln!(stdout, "{line}").map_err(report::output_error)?;
+        writeln!(stdout, "{}", report::text_value(&line)).map_err(report::output_error)?;
     }
     report::print(
         &findings,
@@ -798,7 +798,11 @@ pub fn run(args: &[String]) -> i32 {
         Ok(code) => code,
         Err(error) => {
             // A failed stderr cannot report its own failure; preserve exit code 2.
-            let _stderr_result = writeln!(std::io::stderr().lock(), "[ERROR] {error}");
+            let _stderr_result = writeln!(
+                std::io::stderr().lock(),
+                "[ERROR] {}",
+                report::text_value(&error)
+            );
             2
         }
     }

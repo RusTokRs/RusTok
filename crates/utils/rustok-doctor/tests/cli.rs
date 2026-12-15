@@ -651,6 +651,61 @@ fn invalid_options_cannot_change_the_scan_or_consume_another_flag() {
 }
 
 #[test]
+fn markdown_keeps_distinct_diagnostic_causes_and_escapes_prose() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[dev-dependencies]\nalpha = '1'\nbeta = '1'\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("source.rs"),
+        "use alpha::A; use beta::B;\ninclude!(\"<tag>.rs\");\n",
+    )
+    .unwrap();
+    let output = doctor(root, &["--path", "source.rs", "--json", "--markdown-report", "out.md"]);
+    assert!(output.status.success(), "{output:?}");
+    let json: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["total_findings"], 3);
+    let markdown = fs::read_to_string(root.join("out.md")).unwrap();
+    assert!(markdown.contains("| Diagnostic | Recommendation |"));
+    assert!(markdown.contains("Non-test file references 'alpha'"));
+    assert!(markdown.contains("Non-test file references 'beta'"));
+    assert!(markdown.contains("&lt;tag&gt;.rs"));
+    assert!(markdown.contains("\\[dev-dependencies\\]"));
+}
+
+#[cfg(unix)]
+#[test]
+fn text_reports_keep_untrusted_path_data_on_one_line() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let name = "source\n::warning::not-an-annotation.rs";
+    fs::write(root.join(name), "include!(\"local.rs\");\n").unwrap();
+
+    let output = doctor(root, &["--path", name, "--github-annotations"]);
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("source\\n::warning::not-an-annotation.rs"));
+    assert!(!text.contains("\n::warning::not-an-annotation"));
+    assert!(text.contains("file=source%0A%3A%3Awarning"));
+
+    let output = doctor(root, &["hotspots", "--path", name]);
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("source\\n::warning::not-an-annotation.rs"));
+    assert!(!text.contains("\n::warning::not-an-annotation"));
+
+    let missing = "missing\n::warning::not-an-error.rs";
+    let output = doctor(root, &["--path", missing]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(error.contains("missing\\n::warning::not-an-error.rs"));
+    assert!(!error.contains("\n::warning::not-an-error.rs"));
+}
+
+#[test]
 fn markdown_and_csv_include_every_json_finding() {
     let dir = TempDir::new().unwrap();
     let source = (0..25)
