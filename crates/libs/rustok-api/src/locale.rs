@@ -3,7 +3,12 @@ use std::{fmt, str::FromStr};
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use thiserror::Error;
 
-pub use rustok_ui_i18n::preferred_catalog_locale_from_accept_language as extract_locale_tag_from_header;
+/// Select the highest-quality runtime-admissible locale using the shared HTTP parser.
+pub fn extract_locale_tag_from_header(header: Option<&str>) -> Option<String> {
+    rustok_ui_i18n::accept_language_catalog_locales(header?)
+        .into_iter()
+        .find_map(|locale| RuntimeLocale::new(locale).ok().map(RuntimeLocale::into_inner))
+}
 
 mod selection;
 
@@ -156,7 +161,10 @@ pub fn locale_primary_language(raw: &str) -> Option<String> {
 }
 
 pub fn locale_tags_match(left: &str, right: &str) -> bool {
-    normalize_locale_tag(left) == normalize_locale_tag(right)
+    match (normalize_locale_tag(left), normalize_locale_tag(right)) {
+        (Some(left), Some(right)) => left == right,
+        _ => false,
+    }
 }
 
 pub fn push_locale_candidate(
@@ -242,6 +250,9 @@ mod tests {
     fn locale_tags_match_compares_canonical_forms() {
         assert!(locale_tags_match("pt_br", "pt-BR"));
         assert!(is_valid_locale_tag("zh-Hant"));
+        assert!(!locale_tags_match("", ""));
+        assert!(!locale_tags_match("en-*", "12"));
+        assert!(locale_tags_match("UND", "und"));
     }
 
     #[test]
@@ -259,6 +270,11 @@ mod tests {
             Some("en".to_string())
         );
         assert_eq!(extract_locale_tag_from_header(Some("en;q=0")), None);
+        assert_eq!(
+            extract_locale_tag_from_header(Some("und, fr;q=0.8")).as_deref(),
+            Some("fr")
+        );
+        assert_eq!(extract_locale_tag_from_header(Some("und")), None);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use crate::{PLATFORM_FALLBACK_LOCALE, extract_locale_tag_from_header, normalize_locale_tag};
+use crate::{PLATFORM_FALLBACK_LOCALE, RuntimeLocale, extract_locale_tag_from_header};
 use axum::{
     extract::FromRequestParts,
     http::{HeaderMap, StatusCode, header, request::Parts},
@@ -287,7 +287,7 @@ pub fn resolve_request_locale(
     let requested_locale = extract_requested_locale(parts);
     let effective_locale = requested_locale
         .clone()
-        .or_else(|| tenant_default_locale.and_then(normalize_locale_tag))
+        .or_else(|| tenant_default_locale.and_then(normalize_runtime_locale))
         .unwrap_or_else(|| PLATFORM_FALLBACK_LOCALE.to_string());
 
     ResolvedRequestLocale {
@@ -303,6 +303,10 @@ pub fn extract_requested_locale(parts: &Parts) -> Option<String> {
         .or_else(|| extract_locale_from_accept_language(&parts.headers))
 }
 
+fn normalize_runtime_locale(raw: &str) -> Option<String> {
+    RuntimeLocale::new(raw).ok().map(RuntimeLocale::into_inner)
+}
+
 fn extract_locale_from_query(parts: &Parts) -> Option<String> {
     parts.uri.query().and_then(|query| {
         form_urlencoded::parse(query.as_bytes()).find_map(|(key, value)| {
@@ -310,7 +314,7 @@ fn extract_locale_from_query(parts: &Parts) -> Option<String> {
                 return None;
             }
 
-            normalize_locale_tag(value.as_ref())
+            normalize_runtime_locale(value.as_ref())
         })
     })
 }
@@ -327,7 +331,7 @@ fn extract_locale_from_cookie(headers: &HeaderMap) -> Option<String> {
                     return None;
                 }
 
-                normalize_locale_tag(value)
+                normalize_runtime_locale(value)
             })
         })
 }
@@ -336,7 +340,7 @@ fn extract_locale_from_medusa_header(headers: &HeaderMap) -> Option<String> {
     headers
         .get(MEDUSA_LOCALE_HEADER)
         .and_then(|value| value.to_str().ok())
-        .and_then(normalize_locale_tag)
+        .and_then(normalize_runtime_locale)
 }
 
 fn extract_locale_from_accept_language(headers: &HeaderMap) -> Option<String> {
@@ -540,6 +544,27 @@ mod tests {
         let (parts, _) = request.into_parts();
 
         assert_eq!(extract_requested_locale(&parts).as_deref(), Some("ru-BY"));
+    }
+
+    #[test]
+    fn unknown_provenance_cannot_override_runtime_preferences() {
+        let request = Request::builder()
+            .uri("/api/blog/posts?locale=und")
+            .header("x-medusa-locale", "und")
+            .header("Cookie", "rustok-admin-locale=und")
+            .header("Accept-Language", "und, fr;q=0.8")
+            .body(())
+            .expect("request");
+        let (parts, _) = request.into_parts();
+        let resolved = resolve_request_locale(&parts, Some("ru"));
+        assert_eq!(resolved.requested_locale.as_deref(), Some("fr"));
+        assert_eq!(resolved.effective_locale, "fr");
+
+        let request = Request::builder().body(()).expect("request");
+        let (parts, _) = request.into_parts();
+        let resolved = resolve_request_locale(&parts, Some("und"));
+        assert_eq!(resolved.requested_locale, None);
+        assert_eq!(resolved.effective_locale, "en");
     }
 
     #[test]
