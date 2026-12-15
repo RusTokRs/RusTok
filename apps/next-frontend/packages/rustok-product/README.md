@@ -15,7 +15,10 @@ Next.js storefront client package for the `rustok-product` module (`crates/modul
   its ordinary catalog view, even when the preview is empty. The separate full
   catalog link retains the filter and newest-first sorting.
 - Registers the `product-featured-catalog` slot in `home:afterHero`.
-- Pure URL-driven facet filtering (`ProductFilters`) with drill-down counting, multi-select toggling, and query serialization (`attribute_filters`).
+- URL-driven facet filtering (`ProductFilters`) with drill-down counting, multi-select toggling,
+  and query serialization (`attribute_filters`). The panel requests at most eight distinct, valid
+  owner codes in catalog order. Advanced attribute input also accepts open domains and attributes
+  outside the counted panel. A count failure is not an empty facet result.
 - Product specifications presentation (`buildProductSpecifications`) with localized boolean labels (`Yes`/`No`, `Да`/`Нет`) and display-ready attributes.
 - Authoritative pricing overlays (`mergeProductPricing`) joining strictly by variant ID without numeric coercion or stale fallback.
 - Typed GraphQL data fetching operations (`STOREFRONT_PRODUCTS_QUERY`, `STOREFRONT_PRODUCT_QUERY`, `STOREFRONT_PRICING_PRODUCT_QUERY`, `STOREFRONT_CATALOG_FACETS_QUERY`, `STOREFRONT_CATALOG_SEARCH_OPTIONS_QUERY`).

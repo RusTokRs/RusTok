@@ -597,8 +597,9 @@ requireAll(
   storefrontCore,
   [
     "pub fn build_catalog_facet_codes(options: &ProductCatalogSearchOptions) -> Vec<String> {",
-    "let code = option.value.trim();",
-    "codes.iter().any(|existing| existing == code)",
+    "let code = option.value.trim().to_ascii_lowercase();",
+    "codes.contains(&code)",
+    "codes.len() == MAX_PRODUCT_CATALOG_FACET_CODES",
   ],
   "storefront facet code builder",
 );
@@ -615,8 +616,9 @@ requireAll(
   nextFacets,
   [
     "export function buildCatalogFacetCodes(",
-    "const code = (option.value ?? \"\").trim();",
+    "const code = normalizedAttributeCode(option.value);",
     "codes.includes(code)",
+    "codes.length === MAX_GRID_FACETS",
   ],
   "next facet code builder",
 );

@@ -234,6 +234,12 @@ export type AppMessageKey =
   | 'Catalog.appliedFilters'
   | 'Catalog-appliedSearchLabel'
   | 'Catalog.appliedSearchLabel'
+  | 'Catalog-applyAttributeFilters'
+  | 'Catalog.applyAttributeFilters'
+  | 'Catalog-attributeFiltersHelp'
+  | 'Catalog.attributeFiltersHelp'
+  | 'Catalog-attributeFiltersLabel'
+  | 'Catalog.attributeFiltersLabel'
   | 'Catalog-bundleBadge'
   | 'Catalog.bundleBadge'
   | 'Catalog-categoryNavigation'
@@ -1326,6 +1332,12 @@ export interface AppMessageArgs {
   'Catalog.appliedFilters'?: Record<string, never>;
   'Catalog-appliedSearchLabel'?: Record<string, never>;
   'Catalog.appliedSearchLabel'?: Record<string, never>;
+  'Catalog-applyAttributeFilters'?: Record<string, never>;
+  'Catalog.applyAttributeFilters'?: Record<string, never>;
+  'Catalog-attributeFiltersHelp'?: Record<string, never>;
+  'Catalog.attributeFiltersHelp'?: Record<string, never>;
+  'Catalog-attributeFiltersLabel'?: Record<string, never>;
+  'Catalog.attributeFiltersLabel'?: Record<string, never>;
   'Catalog-bundleBadge'?: Record<string, never>;
   'Catalog.bundleBadge'?: Record<string, never>;
   'Catalog-categoryNavigation'?: Record<string, never>;
@@ -2419,6 +2431,12 @@ export interface AppMessages {
   'Catalog.appliedFilters': Record<string, never>;
   'Catalog-appliedSearchLabel': Record<string, never>;
   'Catalog.appliedSearchLabel': Record<string, never>;
+  'Catalog-applyAttributeFilters': Record<string, never>;
+  'Catalog.applyAttributeFilters': Record<string, never>;
+  'Catalog-attributeFiltersHelp': Record<string, never>;
+  'Catalog.attributeFiltersHelp': Record<string, never>;
+  'Catalog-attributeFiltersLabel': Record<string, never>;
+  'Catalog.attributeFiltersLabel': Record<string, never>;
   'Catalog-bundleBadge': Record<string, never>;
   'Catalog.bundleBadge': Record<string, never>;
   'Catalog-categoryNavigation': Record<string, never>;

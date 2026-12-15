@@ -169,6 +169,7 @@ export default async function ProductsCatalogPage({
               currentSortDirection={sortDirection}
               currentAttributeFilters={attributeFilters}
               facets={facets}
+              facetsUnavailable={filtersUnavailable}
               currencyCode={currencyCode}
             />
           </>

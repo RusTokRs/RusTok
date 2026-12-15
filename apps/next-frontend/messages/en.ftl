@@ -94,6 +94,9 @@ Catalog-sortCreatedOldest = Creation date: oldest first
 Catalog-empty = No products found matching your criteria.
 Catalog-unavailable = The catalog is temporarily unavailable. Try again later.
 Catalog-filtersUnavailable = Some catalog filters or their counts are temporarily unavailable.
+Catalog-attributeFiltersLabel = Advanced attribute filters
+Catalog-attributeFiltersHelp = Use attribute codes and values, for example: color=red;weight=12.5.
+Catalog-applyAttributeFilters = Apply attribute filters
 Catalog-resetFilters = Reset filters
 Catalog-recoverEmptyResults = Reset search and filters
 Catalog-inStock = In Stock

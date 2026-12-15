@@ -32,6 +32,7 @@
  */
 
 import {
+  MAX_GRID_FACETS,
   applyQueryPairs,
   buildFacetPanel,
   countLabel,
@@ -157,16 +158,18 @@ export function clearAttributeFilterCode(
  * Attribute codes the panel asks the owner to count, in catalog search-option order.
  *
  * The owner counts only the facets a client asks for, so the request is derived from the same
- * search options the storefront offers as filter inputs; blank codes and duplicates are dropped.
+ * search options the storefront offers as filter inputs. Normalize like the owner and cap the
+ * number sent, rather than sending a request the owner rejects for the whole catalog.
  */
 export function buildCatalogFacetCodes(
   options: ProductCatalogSearchOptions,
 ): string[] {
   const codes: string[] = [];
   for (const option of options.attributeOptions ?? []) {
-    const code = (option.value ?? "").trim();
-    if (code.length === 0 || codes.includes(code)) continue;
+    const code = normalizedAttributeCode(option.value);
+    if (!/^[a-z0-9_-]{1,128}$/.test(code) || codes.includes(code)) continue;
     codes.push(code);
+    if (codes.length === MAX_GRID_FACETS) break;
   }
   return codes;
 }

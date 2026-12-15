@@ -22,7 +22,7 @@ use crate::model::{
     ProductPricingDetail, ProductTranslation,
 };
 
-const MAX_PRODUCT_CATALOG_FACET_CODES: usize = 8;
+const MAX_PRODUCT_CATALOG_FACET_CODES: usize = rustok_grid::MAX_GRID_FACETS;
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RouteInput {
@@ -941,14 +941,18 @@ pub struct CatalogFacetFiltersViewModel {
 pub fn build_catalog_facet_codes(options: &ProductCatalogSearchOptions) -> Vec<String> {
     let mut codes: Vec<String> = Vec::new();
     for option in &options.attribute_options {
-        let code = option.value.trim();
-        if code.is_empty() || codes.iter().any(|existing| existing == code) {
+        let code = option.value.trim().to_ascii_lowercase();
+        if code.is_empty()
+            || code.len() > 128
+            || !code.bytes().all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || matches!(ch, b'_' | b'-'))
+            || codes.contains(&code)
+        {
             continue;
         }
         if codes.len() == MAX_PRODUCT_CATALOG_FACET_CODES {
             break;
         }
-        codes.push(code.to_string());
+        codes.push(code);
     }
     codes
 }
@@ -1995,12 +1999,16 @@ mod tests {
                     label: "Color".to_string(),
                 },
                 crate::model::ProductCatalogSearchOption {
-                    value: " color ".to_string(),
+                    value: " COLOR ".to_string(),
                     label: "Color again".to_string(),
                 },
                 crate::model::ProductCatalogSearchOption {
                     value: "   ".to_string(),
                     label: "Blank".to_string(),
+                },
+                crate::model::ProductCatalogSearchOption {
+                    value: "x".repeat(129),
+                    label: "Invalid code".to_string(),
                 },
                 crate::model::ProductCatalogSearchOption {
                     value: "size".to_string(),

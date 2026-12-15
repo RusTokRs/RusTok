@@ -94,6 +94,9 @@ Catalog-sortCreatedOldest = По созданию: сначала старые
 Catalog-empty = Товары по заданным критериям не найдены.
 Catalog-unavailable = Каталог временно недоступен. Попробуйте позже.
 Catalog-filtersUnavailable = Некоторые фильтры каталога или счётчики товаров временно недоступны.
+Catalog-attributeFiltersLabel = Дополнительные фильтры по характеристикам
+Catalog-attributeFiltersHelp = Укажите коды характеристик и значения, например: color=red;weight=12.5.
+Catalog-applyAttributeFilters = Применить фильтры
 Catalog-resetFilters = Сбросить фильтры
 Catalog-recoverEmptyResults = Сбросить поиск и фильтры
 Catalog-inStock = В наличии

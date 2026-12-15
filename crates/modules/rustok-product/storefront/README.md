@@ -19,6 +19,9 @@ wires Cart SSR and the optional buyer assets explicitly.
 
 ## Responsibilities
 
+- Request up to eight distinct, valid facet codes in catalog order. The advanced
+  attribute input also accepts open domains and attributes outside the counted
+  panel, through the same URL selection as the Product list.
 - Render the public catalog rail and selected product detail for the current
   tenant. A selected-product read failure is shown in the detail pane while the
   catalog grid continues to show the published results from the selected transport.

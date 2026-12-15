@@ -183,7 +183,7 @@ requireAll(
     "parseAttributeFilters(",
     "query.attribute_filters",
     "fetchStorefrontCatalogFacets(",
-    "buildCatalogFacetCodes(searchOptions)",
+    "buildCatalogFacetCodes(options)",
     "currentAttributeFilters={attributeFilters}",
     "facets={facets}",
     "currencyCode={currencyCode}",

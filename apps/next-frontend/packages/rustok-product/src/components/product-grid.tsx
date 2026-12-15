@@ -46,6 +46,7 @@ interface ProductGridProps {
   currentSortDirection?: string;
   currentAttributeFilters?: string[];
   facets?: ProductCatalogFacet[];
+  facetsUnavailable?: boolean;
   currencyCode?: string;
   showFilters?: boolean;
   /** Omit on embedded previews that do not own a paginated route. */
@@ -68,6 +69,7 @@ export async function ProductGrid({
   currentSortDirection = "desc",
   currentAttributeFilters = [],
   facets = [],
+  facetsUnavailable = false,
   currencyCode,
   showFilters = true,
   pagination,
@@ -120,6 +122,8 @@ export async function ProductGrid({
           currentSortDirection={currentSortDirection}
           currentAttributeFilters={currentAttributeFilters}
           facets={facets}
+          hasAttributeOptions={attributeOptions.length > 0}
+          facetsUnavailable={facetsUnavailable}
           currencyCode={currencyCode}
         />
       )}

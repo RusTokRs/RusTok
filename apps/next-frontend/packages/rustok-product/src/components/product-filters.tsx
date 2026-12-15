@@ -10,9 +10,10 @@
 
 "use client";
 
-import { useTransition } from "react";
+import { useId, useTransition } from "react";
 import { useTranslations } from "@rustok/next-fluent/client";
-import { Input, NativeSelect } from "@rustok/ui-controls";
+import { Input, Label, NativeSelect } from "@rustok/ui-controls";
+import { Button } from "@/shared/ui/base/button";
 import Link from "@/shared/locale/shopper-navigation";
 import { useStorefrontRouter as useRouter } from "@/shared/locale/shopper-navigation";
 import {
@@ -27,6 +28,7 @@ import type {
 import {
   buildCatalogFacetFiltersView,
   buildCatalogFacetLabels,
+  parseAttributeFilters,
   serializeAttributeFilters,
 } from "../catalog/facets";
 import { catalogNavigationParams, resetCatalogFilters } from "../catalog/pagination";
@@ -41,6 +43,8 @@ interface ProductFiltersProps {
   currentSortDirection?: string;
   currentAttributeFilters?: string[];
   facets?: ProductCatalogFacet[];
+  hasAttributeOptions?: boolean;
+  facetsUnavailable?: boolean;
   currencyCode?: string;
 }
 
@@ -54,11 +58,15 @@ export function ProductFilters({
   currentSortDirection = "desc",
   currentAttributeFilters = [],
   facets = [],
+  hasAttributeOptions = false,
+  facetsUnavailable = false,
   currencyCode,
 }: ProductFiltersProps) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const t = useTranslations("Catalog");
+  const attributesId = useId();
+  const appliedAttributes = serializeAttributeFilters(currentAttributeFilters);
 
   // The panel is a pure view over the owner's counts and the current route state: every bucket is
   // a link that toggles one `code=value` selection, so deep links stay shareable and the component
@@ -184,87 +192,122 @@ export function ProductFilters({
         </div>
       </div>
 
-      {/* Facet panel: owner-counted buckets, every bucket toggles one `code=value` in the URL */}
-      <div className="border-t border-border pt-3">
-        <div className="flex items-center justify-between gap-3">
-          <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-            <ListFilter className="h-3.5 w-3.5" />
-            {facetPanel.title}
-          </span>
-          {facetPanel.clearHref && (
-            <Link
-              href={facetPanel.clearHref}
-              className="text-xs font-medium text-muted-foreground hover:text-foreground transition"
-            >
-              {facetPanel.clearLabel}
-            </Link>
-          )}
-        </div>
-
-        {facetPanel.showEmptyState ? (
-          <p className="mt-2 text-xs text-muted-foreground">
-            {facetPanel.emptyMessage}
+      {(hasAttributeOptions || currentAttributeFilters.length > 0) && (
+        <form
+          className="min-w-0 space-y-2 border-t border-border pt-3"
+          aria-label={t("attributeFiltersLabel")}
+          onSubmit={(event) => {
+            event.preventDefault();
+            const value = new FormData(event.currentTarget).get("attribute_filters");
+            if (typeof value === "string") {
+              updateParam("attribute_filters", serializeAttributeFilters(parseAttributeFilters(value)));
+            }
+          }}
+        >
+          <Label htmlFor={attributesId}>{t("attributeFiltersLabel")}</Label>
+          <Input
+            id={attributesId}
+            key={appliedAttributes}
+            type="text"
+            name="attribute_filters"
+            defaultValue={appliedAttributes}
+            aria-describedby={`${attributesId}-help`}
+            spellCheck={false}
+            autoCapitalize="off"
+            className="h-10 min-w-0 bg-background"
+          />
+          <p id={`${attributesId}-help`} className="text-xs text-muted-foreground">
+            {t("attributeFiltersHelp")}
           </p>
-        ) : (
-          <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-1">
-            {facetPanel.facets.map((facet) => (
-              <div key={facet.code} className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-foreground">
-                    {facet.label}
-                  </span>
-                  {facet.clearHref && (
-                    <Link
-                      href={facet.clearHref}
-                      className="text-[11px] font-medium text-muted-foreground hover:text-foreground transition"
-                    >
-                      {facet.clearLabel}
-                    </Link>
+          <Button type="submit" variant="outline" size="sm" disabled={isPending}>
+            {t("applyAttributeFilters")}
+          </Button>
+        </form>
+      )}
+
+      {/* Facet panel: owner-counted buckets, every bucket toggles one `code=value` in the URL */}
+      {(!facetsUnavailable || facetPanel.clearHref) && (
+        <div className="border-t border-border pt-3">
+          <div className="flex items-center justify-between gap-3">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              <ListFilter className="h-3.5 w-3.5" />
+              {facetPanel.title}
+            </span>
+            {facetPanel.clearHref && (
+              <Link
+                href={facetPanel.clearHref}
+                className="text-xs font-medium text-muted-foreground hover:text-foreground transition"
+              >
+                {facetPanel.clearLabel}
+              </Link>
+            )}
+          </div>
+
+          {facetPanel.showEmptyState ? (
+            !facetsUnavailable && (
+              <p className="mt-2 text-xs text-muted-foreground">{facetPanel.emptyMessage}</p>
+            )
+          ) : (
+            <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-1">
+              {facetPanel.facets.map((facet) => (
+                <div key={facet.code} className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-foreground">
+                      {facet.label}
+                    </span>
+                    {facet.clearHref && (
+                      <Link
+                        href={facet.clearHref}
+                        className="text-[11px] font-medium text-muted-foreground hover:text-foreground transition"
+                      >
+                        {facet.clearLabel}
+                      </Link>
+                    )}
+                  </div>
+
+                  {facet.unboundedHint && (
+                    <p className="text-[11px] text-muted-foreground">
+                      {facet.unboundedHint}
+                    </p>
+                  )}
+
+                  <ul className="space-y-1">
+                    {facet.values.map((bucket) => (
+                      <li key={bucket.value}>
+                        <Link
+                          href={bucket.href}
+                          aria-pressed={bucket.selected}
+                          className={`flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-xs transition ${
+                            bucket.selected
+                              ? "bg-primary/10 font-medium text-foreground"
+                              : "text-muted-foreground hover:bg-accent hover:text-foreground"
+                          }`}
+                        >
+                          <span className="min-w-0 [overflow-wrap:anywhere]">
+                            <span className="mr-1.5 font-mono text-[10px] text-muted-foreground">
+                              {bucket.marker}
+                            </span>
+                            {bucket.label}
+                          </span>
+                          <span className="tabular-nums text-[11px] text-muted-foreground">
+                            {bucket.countLabel}
+                          </span>
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+
+                  {facet.truncatedHint && (
+                    <p className="text-[11px] text-muted-foreground">
+                      {facet.truncatedHint}
+                    </p>
                   )}
                 </div>
-
-                {facet.unboundedHint && (
-                  <p className="text-[11px] text-muted-foreground">
-                    {facet.unboundedHint}
-                  </p>
-                )}
-
-                <ul className="space-y-1">
-                  {facet.values.map((bucket) => (
-                    <li key={bucket.value}>
-                      <Link
-                        href={bucket.href}
-                        aria-pressed={bucket.selected}
-                        className={`flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-xs transition ${
-                          bucket.selected
-                            ? "bg-primary/10 font-medium text-foreground"
-                            : "text-muted-foreground hover:bg-accent hover:text-foreground"
-                        }`}
-                      >
-                        <span className="truncate">
-                          <span className="mr-1.5 font-mono text-[10px] text-muted-foreground">
-                            {bucket.marker}
-                          </span>
-                          {bucket.label}
-                        </span>
-                        <span className="tabular-nums text-[11px] text-muted-foreground">
-                          {bucket.countLabel}
-                        </span>
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-
-                {facet.truncatedHint && (
-                  <p className="text-[11px] text-muted-foreground">
-                    {facet.truncatedHint}
-                  </p>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </aside>
   );
 }

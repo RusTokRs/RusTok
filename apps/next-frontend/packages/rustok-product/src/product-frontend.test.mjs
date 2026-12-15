@@ -32,7 +32,7 @@ import {
   formatSpecificationValue,
 } from "./catalog/specifications.ts";
 
-import { appliedCatalogAttributeChips, serializeAttributeFilters, toggleAttributeFilter } from "./catalog/facets.ts";
+import { appliedCatalogAttributeChips, buildCatalogFacetCodes, serializeAttributeFilters, toggleAttributeFilter } from "./catalog/facets.ts";
 import { productShareUrl } from "./catalog/share.ts";
 
 test("catalog retry preserves the requested bounded page and normalized controls", () => {
@@ -60,6 +60,14 @@ test("catalog retry preserves the requested bounded page and normalized controls
     assert.equal(catalogAppliedAttributesHref(path, context, attrs, "winter boots", 2_147_483_648),
                  catalogAppliedAttributesHref(path, context, attrs, "winter boots"));
   }
+});
+
+test("storefront facet discovery sends at most eight valid, unique owner codes", () => {
+  const attributeOptions = [" Color ", "COLOR", "", "color=blue", "x".repeat(129),
+    ...Array.from({ length: 10 }, (_, index) => `size${index}`),
+  ].map((value) => ({ value, label: value }));
+  assert.deepEqual(buildCatalogFacetCodes({ categoryOptions: [], attributeOptions }),
+    ["color", "size0", "size1", "size2", "size3", "size4", "size5", "size6"]);
 });
 
 test("applied attribute chips use unique labels and remove only one semantic pair", () => {
