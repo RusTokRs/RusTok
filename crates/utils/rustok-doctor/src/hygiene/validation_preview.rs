@@ -3156,10 +3156,8 @@ fn f(repo: Repo, target: Id) -> Result<(), E> {
 fn success_before_mutation_preview_tracks_direct_async_and_nonadjacent_pairs() {
     use crate::catalog::rule::RUST_SUCCESS_BEFORE_MUTATION;
     let source = r#"fn direct() -> Result<(), E> {
-    let mut object = State {};
-    let mut store = Store {};
-    let state = &mut object;
-    let repo = &mut store;
+    let mut state = 1;
+    let mut repo = 2;
     let target = 1;
     state.saved = true;
     let marker = 1;
@@ -3167,18 +3165,15 @@ fn success_before_mutation_preview_tracks_direct_async_and_nonadjacent_pairs() {
     Ok(())
 }
 async fn asynchronous() -> Result<(), E> {
-    let mut object = State {};
-    let mut store = Store {};
-    let state = &mut object;
-    let repo = &mut store;
+    let mut state = 1;
+    let mut repo = 2;
     let target = 1;
     state.completed = true;
     repo.save(target).await?;
     Ok(())
 }
 fn free_function() -> Result<(), E> {
-    let mut object = State {};
-    let state = &mut object;
+    let mut state = 1;
     let target = 1;
     state.success = true;
     persist(target)?;
@@ -3193,18 +3188,15 @@ fn free_function() -> Result<(), E> {
 #[test]
 fn success_before_mutation_preview_rejects_same_receiver_resets_and_intervening_effects() {
     let source = r#"fn same() -> Result<(), E> {
-    let mut object = State {};
-    let state = &mut object;
+    let mut state = 1;
     let target = 1;
     state.saved = true;
     state.save(target)?;
     Ok(())
 }
 fn reset() -> Result<(), E> {
-    let mut object = State {};
-    let mut store = Store {};
-    let state = &mut object;
-    let repo = &mut store;
+    let mut state = 1;
+    let mut repo = 2;
     let target = 1;
     state.saved = true;
     state.saved = false;
@@ -3212,10 +3204,8 @@ fn reset() -> Result<(), E> {
     Ok(())
 }
 fn effect() -> Result<(), E> {
-    let mut object = State {};
-    let mut store = Store {};
-    let state = &mut object;
-    let repo = &mut store;
+    let mut state = 1;
+    let mut repo = 2;
     let target = 1;
     state.saved = true;
     audit()?;
@@ -3223,10 +3213,8 @@ fn effect() -> Result<(), E> {
     Ok(())
 }
 fn branch(flag: bool) -> Result<(), E> {
-    let mut object = State {};
-    let mut store = Store {};
-    let state = &mut object;
-    let repo = &mut store;
+    let mut state = 1;
+    let mut repo = 2;
     let target = 1;
     if flag { state.saved = true; }
     repo.save(target)?;
@@ -3240,10 +3228,8 @@ fn branch(flag: bool) -> Result<(), E> {
 fn success_before_mutation_preview_preserves_cfg_and_test_scope() {
     let source = r#"#[cfg(feature = "storage")]
 fn f() -> Result<(), E> {
-    let mut object = State {};
-    let mut store = Store {};
-    let state = &mut object;
-    let repo = &mut store;
+    let mut state = 1;
+    let mut repo = 2;
     let target = 1;
     state.saved = true;
     repo.save(target)?;
