@@ -50,9 +50,16 @@ target work and evidence, not functionality that already exists.
   failures. Shared file-wide lowering/node/edge/query budget complements the
   existing binding traversal budget. Three additional regression fixtures
   authored, not executed. Input main: `5712ba36765862275b923f8ffa186aee69d70f9d`.
-- Next implementation task: D03.2 — fact states and reachable joins.
-  D03.1 implementation is present; compilation and verification remain pending.
-  No verified phase closure or production cutover; D01/D02 checks remain pending.
+- D03.2 implementation slice: sparse reachable/unreachable states, bounded
+  origin alternatives with absorbing widening, flat constant lattice and
+  definition-keyed may/must evidence; unknown reachable inputs weaken must
+  proofs without discarding positive may evidence. Reaching-definition links
+  project into the origin domain. Six new fixtures and one extended D03.1
+  fixture authored, not executed. Input main: `1efd5cda0b71ad4525c1ea60bcb4af9adcab0866`.
+- Next implementation task: D03.3 — literal/alias transfer and conservative
+  invalidation. D03.1/D03.2 implementation present; verification remains pending.
+  D03.4 owns the CFG-wide worklist and aggregate fact accounting. No verified
+  phase closure or production cutover; D01/D02 checks remain pending.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
 - Last completed source slice: `0c9c539` (direct SQL string mutations).
 - Initial binding core exists, compiled only in unit-test builds until the
@@ -845,6 +852,17 @@ open, but D03 implementation can begin.
 - [ ] D03.2 — Implement a small fact lattice with explicit unknown, known and
   possible states, distinguishing may from must. Join only reachable paths;
   a proof of validation/authorization must survive every relevant predecessor.
+  Implementation present, verification pending. `facts.rs` owns sparse states,
+  bounded origin alternatives (32, absorbing widening on overflow), flat
+  constants, definition-keyed positive evidence and atomic bounded state joins.
+  Missing reachable facts are unknown; unreachable is the join identity.
+  Must requires the same established definition on all reachable inputs;
+  equivalent proofs across different definitions are not yet modeled.
+  May evidence is retained across unknown inputs. D03.1 use links project into
+  the origin domain without truncating the original links. The per-state
+  entry ceiling is 131,072; aggregate accounting across program points and
+  worklist operations belongs to D03.4. Six new fixtures and one extended
+  reaching-definition fixture are authored, unrun.
 - [ ] D03.3 — Add conservative constant propagation (literal values only,
   bounded simple operations when justified), direct local alias propagation
   and binding invalidation on replacement, compound assignment, mutation,

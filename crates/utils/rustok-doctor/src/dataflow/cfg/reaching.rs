@@ -10,11 +10,12 @@ use proc_macro2::Span;
 use super::{Graph, GraphError, Lower, NodeId, NodeKind, QueryBudget, MAX_QUERY_WORK};
 use crate::dataflow::{
     bindings::{BindingId, Limit, Limits as BindingLimits, Resolution},
+    facts::Origins,
     traversal::{Access, Body, FileAnalysis, Root, RootKind},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct DefinitionId(usize);
+pub(in crate::dataflow) struct DefinitionId(pub(in crate::dataflow) usize);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DefinitionKind {
@@ -41,6 +42,20 @@ enum UseLink {
         definitions: Vec<DefinitionId>,
         unknown: bool,
     },
+}
+
+impl UseLink {
+    /// Project bounded origin facts without truncating the diagnostic links.
+    /// An unreachable use has no incoming state; a write is not a read.
+    fn origins(&self) -> Option<Origins> {
+        match self {
+            Self::Reached { definitions, unknown } => {
+                Some(Origins::from_definitions(definitions.iter().copied(), *unknown))
+            }
+            Self::Unresolved | Self::Unmapped => Some(Origins::unknown()),
+            Self::Unreachable | Self::Write => None,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -361,8 +376,12 @@ mod tests {
     fn loop_backedges_and_zero_iterations_both_reach_the_use() {
         let item = syn::parse_str("fn f(flag: bool) {\n let mut x = 0;\n while flag { x = 1; }\n x\n}").unwrap();
         let analysis = function(&item);
-        assert_eq!(kinds(&analysis, read(&analysis, 4).1),
+        let (_, link) = read(&analysis, 4);
+        assert_eq!(kinds(&analysis, link),
             (vec![DefinitionKind::Declaration, DefinitionKind::Assignment], false));
+        let origins = link.origins().unwrap();
+        assert_eq!(origins.known(), None);
+        assert_eq!(origins.candidates().unwrap().len(), 2);
     }
 
     #[test]

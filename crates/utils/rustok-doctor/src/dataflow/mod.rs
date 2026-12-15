@@ -2,5 +2,6 @@
 
 mod bindings;
 mod cfg;
+mod facts;
 mod traversal;
 mod positions;

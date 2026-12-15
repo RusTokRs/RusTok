@@ -1,0 +1,422 @@
+//! Sparse, root-local facts and joins. This module does not recognize rules
+//! or infer Rust types. A reachable path without evidence is not unreachable,
+//! and possible positive evidence is not a universal proof.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::{bindings::BindingId, cfg::reaching::DefinitionId};
+
+/// Initial ceilings from the owner plan. The solver must also account for
+/// retained entries and transfer/join work across program points (D03.4).
+const MAX_ORIGINS: usize = 32;
+const MAX_FACT_ENTRIES: usize = 131_072;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum OriginSet {
+    Tracked { ids: BTreeSet<DefinitionId>, unknown: bool },
+    // Absorbing top: once the alternatives overflow, later joins must not
+    // accidentally recover a truncated set or depend on predecessor order.
+    Widened,
+}
+
+/// Candidate definition identities, optionally with unmodeled alternatives.
+/// A singleton is known only if no unknown alternative is present.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Origins(OriginSet);
+
+impl Origins {
+    pub(super) fn unknown() -> Self {
+        Self(OriginSet::Tracked { ids: BTreeSet::new(), unknown: true })
+    }
+
+    pub(super) fn definition(id: DefinitionId) -> Self {
+        Self(OriginSet::Tracked { ids: BTreeSet::from([id]), unknown: false })
+    }
+
+    pub(super) fn from_definitions(
+        definitions: impl IntoIterator<Item = DefinitionId>,
+        unknown: bool,
+    ) -> Self {
+        let mut ids = BTreeSet::new();
+        for definition in definitions {
+            if !ids.contains(&definition) && ids.len() == MAX_ORIGINS {
+                return Self(OriginSet::Widened);
+            }
+            ids.insert(definition);
+        }
+        let unknown = unknown || ids.is_empty();
+        Self(OriginSet::Tracked { ids, unknown })
+    }
+
+    pub(super) fn known(&self) -> Option<DefinitionId> {
+        match &self.0 {
+            OriginSet::Tracked { ids, unknown: false } if ids.len() == 1 => ids.first().copied(),
+            _ => None,
+        }
+    }
+
+    /// None indicates widening, not absence of a reaching definition.
+    pub(super) fn candidates(&self) -> Option<&BTreeSet<DefinitionId>> {
+        match &self.0 {
+            OriginSet::Tracked { ids, .. } => Some(ids),
+            OriginSet::Widened => None,
+        }
+    }
+
+    pub(super) fn has_unknown(&self) -> bool {
+        match &self.0 {
+            OriginSet::Tracked { unknown, .. } => *unknown,
+            OriginSet::Widened => true,
+        }
+    }
+
+    pub(super) fn join(&self, other: &Self) -> Self {
+        match (&self.0, &other.0) {
+            (OriginSet::Tracked { ids: left, unknown: a },
+             OriginSet::Tracked { ids: right, unknown: b }) => {
+                Self::from_definitions(left.union(right).copied(), *a || *b)
+            }
+            _ => Self(OriginSet::Widened),
+        }
+    }
+}
+
+/// Constants are a distinct flat lattice: differing literals do not become
+/// a finite set of constants. T is the supported literal representation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Constant<T> {
+    Unknown,
+    Known(T),
+}
+
+impl<T: Clone + Eq> Constant<T> {
+    pub(super) fn join(&self, other: &Self) -> Self {
+        if self == other { self.clone() } else { Self::Unknown }
+    }
+}
+
+/// Positive evidence only. None is not proof of a negative property.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Evidence {
+    None,
+    May,
+    Must,
+}
+
+impl Evidence {
+    pub(super) fn join(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Must, Self::Must) => Self::Must,
+            (Self::None, Self::None) => Self::None,
+            _ => Self::May,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FactError {
+    Entries,
+    UnprovenIdentity,
+}
+
+/// A property is tied to an exact definition, not merely a spelling or a
+/// binding that may have been overwritten. Equivalent proofs across distinct
+/// definitions need an explicit future rule contract.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct BindingFacts<T, P> {
+    origins: Origins,
+    constant: Constant<T>,
+    properties: BTreeMap<(DefinitionId, P), Evidence>,
+}
+
+impl<T: Clone + Eq, P: Clone + Ord> BindingFacts<T, P> {
+    pub(super) fn new(origins: Origins, constant: Constant<T>) -> Self {
+        Self { origins, constant, properties: BTreeMap::new() }
+    }
+
+    pub(super) fn unknown() -> Self {
+        Self::new(Origins::unknown(), Constant::Unknown)
+    }
+
+    pub(super) fn origins(&self) -> &Origins {
+        &self.origins
+    }
+
+    pub(super) fn constant(&self) -> &Constant<T> {
+        &self.constant
+    }
+
+    pub(super) fn evidence(&self, definition: DefinitionId, property: P) -> Evidence {
+        self.properties.get(&(definition, property)).copied().unwrap_or(Evidence::None)
+    }
+
+    /// Called only with rule-owned positive evidence. A must property may
+    /// not be installed for an ambiguous or different reaching definition.
+    pub(super) fn set_evidence(
+        &mut self, definition: DefinitionId, property: P, evidence: Evidence,
+    ) -> Result<(), FactError> {
+        self.set_evidence_bounded(definition, property, evidence, MAX_FACT_ENTRIES)
+    }
+
+    fn set_evidence_bounded(
+        &mut self, definition: DefinitionId, property: P, evidence: Evidence, limit: usize,
+    ) -> Result<(), FactError> {
+        if evidence == Evidence::Must && self.origins.known() != Some(definition) {
+            return Err(FactError::UnprovenIdentity);
+        }
+        let key = (definition, property);
+        if evidence == Evidence::None {
+            let _removed = self.properties.remove(&key);
+        } else {
+            if !self.properties.contains_key(&key) && self.entries() >= limit {
+                return Err(FactError::Entries);
+            }
+            let _previous = self.properties.insert(key, evidence);
+        }
+        Ok(())
+    }
+
+    fn entries(&self) -> usize {
+        // Count the binding slot, origin candidates, and property entries.
+        // All individual collections have bounded sizes before addition.
+        1 + self.origins.candidates().map_or(0, BTreeSet::len) + self.properties.len()
+    }
+
+    fn is_default(&self) -> bool {
+        self.origins == Origins::unknown() && self.constant == Constant::Unknown
+            && self.properties.is_empty()
+    }
+
+    fn join(&self, other: &Self) -> Result<Self, FactError> {
+        let mut result = Self::new(self.origins.join(&other.origins), self.constant.join(&other.constant));
+        for (key, left) in &self.properties {
+            let right = other.properties.get(key).copied().unwrap_or(Evidence::None);
+            result.set_evidence(key.0, key.1.clone(), left.join(right))?;
+        }
+        for (key, right) in &other.properties {
+            if !self.properties.contains_key(key) {
+                result.set_evidence(key.0, key.1.clone(), Evidence::None.join(*right))?;
+            }
+        }
+        Ok(result)
+    }
+}
+
+/// Missing binding entries mean unknown facts on a reachable path. The
+/// unreachable state is the join identity, not an empty reachable map.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct State<T, P> {
+    facts: Option<BTreeMap<BindingId, BindingFacts<T, P>>>,
+    entries: usize,
+}
+
+impl<T: Clone + Eq, P: Clone + Ord> State<T, P> {
+    pub(super) fn unreachable() -> Self {
+        Self { facts: None, entries: 0 }
+    }
+
+    pub(super) fn entry() -> Self {
+        Self { facts: Some(BTreeMap::new()), entries: 0 }
+    }
+
+    pub(super) fn is_reachable(&self) -> bool {
+        self.facts.is_some()
+    }
+
+    /// None means unreachable; a reachable missing binding is unknown.
+    pub(super) fn get(&self, binding: BindingId) -> Option<BindingFacts<T, P>> {
+        self.facts.as_ref().map(|facts| {
+            facts.get(&binding).cloned().unwrap_or_else(BindingFacts::unknown)
+        })
+    }
+
+    pub(super) fn entries(&self) -> usize {
+        self.entries
+    }
+
+    /// Replace the full binding fact. A transfer to an unreachable state
+    /// cannot make it reachable. A failed budget check leaves it untouched.
+    pub(super) fn replace(
+        &mut self, binding: BindingId, value: BindingFacts<T, P>,
+    ) -> Result<(), FactError> {
+        self.replace_bounded(binding, value, MAX_FACT_ENTRIES)
+    }
+
+    fn replace_bounded(
+        &mut self, binding: BindingId, value: BindingFacts<T, P>, limit: usize,
+    ) -> Result<(), FactError> {
+        let Some(facts) = &mut self.facts else { return Ok(()); };
+        let old = facts.get(&binding).map_or(0, BindingFacts::entries);
+        let new = if value.is_default() { 0 } else { value.entries() };
+        let entries = self.entries.checked_sub(old)
+            .and_then(|count| count.checked_add(new))
+            .filter(|&count| count <= limit)
+            .ok_or(FactError::Entries)?;
+        if new == 0 {
+            let _removed = facts.remove(&binding);
+        } else {
+            let _previous = facts.insert(binding, value);
+        }
+        self.entries = entries;
+        Ok(())
+    }
+
+    /// Join only modeled reachable predecessors. Return a complete new
+    /// state or a typed error; no partial must facts escape an exhausted join.
+    pub(super) fn join(&self, other: &Self) -> Result<Self, FactError> {
+        let (left, right) = match (&self.facts, &other.facts) {
+            (None, _) => return Ok(other.clone()),
+            (_, None) => return Ok(self.clone()),
+            (Some(left), Some(right)) => (left, right),
+        };
+        let mut result = Self::entry();
+        let unknown = BindingFacts::unknown();
+        for (&binding, value) in left {
+            let joined = value.join(right.get(&binding).unwrap_or(&unknown))?;
+            result.replace(binding, joined)?;
+        }
+        for (&binding, value) in right {
+            if !left.contains_key(&binding) {
+                result.replace(binding, unknown.join(value)?)?;
+            }
+        }
+        Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dataflow::bindings::{Bindings, Limits, Resolution};
+
+    type TestState = State<u8, &'static str>;
+
+    fn bindings() -> (BindingId, BindingId) {
+        let mut table = Bindings::new(Limits::default());
+        let name = syn::parse_str("x").unwrap();
+        table.declare_ident(&name, false).unwrap();
+        let Resolution::Local(first) = table.resolve(&name) else { panic!("binding"); };
+        table.enter().unwrap();
+        table.declare_ident(&name, false).unwrap();
+        let Resolution::Local(second) = table.resolve(&name) else { panic!("binding"); };
+        (first, second)
+    }
+
+    fn state(binding: BindingId, id: DefinitionId, literal: u8, evidence: Evidence) -> TestState {
+        let mut facts = BindingFacts::new(Origins::definition(id), Constant::Known(literal));
+        facts.set_evidence(id, "validated", evidence).unwrap();
+        let mut result = TestState::entry();
+        result.replace(binding, facts).unwrap();
+        result
+    }
+
+    #[test]
+    fn unreachable_is_identity_but_reachable_unknown_weakens_proofs() {
+        let (x, _) = bindings();
+        let id = DefinitionId(0);
+        let known = state(x, id, 3, Evidence::Must);
+        let dead = TestState::unreachable();
+        assert_eq!(dead.join(&known).unwrap(), known);
+        assert_eq!(known.join(&dead).unwrap(), known);
+        assert!(!dead.is_reachable());
+        assert!(dead.get(x).is_none());
+        let joined = known.join(&TestState::entry()).unwrap();
+        let value = joined.get(x).unwrap();
+        assert_eq!(value.constant(), &Constant::Unknown);
+        assert_eq!(value.origins().known(), None);
+        assert!(value.origins().has_unknown());
+        assert_eq!(value.origins().candidates().unwrap(), &BTreeSet::from([id]));
+        assert_eq!(value.evidence(id, "validated"), Evidence::May);
+    }
+
+    #[test]
+    fn agreement_preserves_must_and_conflicting_values_do_not() {
+        let (x, _) = bindings();
+        let a = DefinitionId(0);
+        let b = DefinitionId(1);
+        let left = state(x, a, 3, Evidence::Must);
+        assert_eq!(left.join(&left).unwrap(), left);
+        let right = state(x, b, 4, Evidence::Must);
+        let joined = left.join(&right).unwrap();
+        let value = joined.get(x).unwrap();
+        assert_eq!(value.constant(), &Constant::Unknown);
+        assert_eq!(value.origins().candidates().unwrap(), &BTreeSet::from([a, b]));
+        assert!(!value.origins().has_unknown());
+        assert_eq!(value.evidence(a, "validated"), Evidence::May);
+        assert_eq!(value.evidence(b, "validated"), Evidence::May);
+        // Equal literal values do not by themselves establish equivalent proof.
+        let same_literal = left.join(&state(x, b, 3, Evidence::Must)).unwrap().get(x).unwrap();
+        assert_eq!(same_literal.constant(), &Constant::Known(3));
+        assert_eq!(same_literal.evidence(a, "validated"), Evidence::May);
+    }
+
+    #[test]
+    fn joins_are_commutative_associative_and_idempotent() {
+        let (x, y) = bindings();
+        let states = [
+            TestState::unreachable(), TestState::entry(),
+            state(x, DefinitionId(0), 3, Evidence::Must),
+            state(x, DefinitionId(1), 4, Evidence::May),
+            state(y, DefinitionId(2), 3, Evidence::Must),
+        ];
+        for a in &states {
+            assert_eq!(a.join(a).unwrap(), *a);
+            for b in &states {
+                assert_eq!(a.join(b).unwrap(), b.join(a).unwrap());
+                for c in &states {
+                    assert_eq!(a.join(b).unwrap().join(c).unwrap(), a.join(&b.join(c).unwrap()).unwrap());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn origin_widening_is_bounded_and_absorbing() {
+        let full = Origins::from_definitions((0..MAX_ORIGINS).map(DefinitionId), false);
+        assert_eq!(full.candidates().unwrap().len(), MAX_ORIGINS);
+        let next = Origins::definition(DefinitionId(MAX_ORIGINS));
+        let widened = full.join(&next);
+        assert!(widened.has_unknown());
+        assert!(widened.candidates().is_none());
+        assert_eq!(widened.join(&next), widened);
+        assert_eq!(full.join(&next.join(&Origins::unknown())), widened.join(&Origins::unknown()));
+        assert_eq!(Origins::from_definitions([], false), Origins::unknown());
+    }
+
+    #[test]
+    fn proof_requires_exact_identity_and_replacement_clears_old_evidence() {
+        let (x, y) = bindings();
+        let a = DefinitionId(0);
+        let b = DefinitionId(1);
+        let mut facts = BindingFacts::<u8, &str>::unknown();
+        assert_eq!(facts.set_evidence(a, "validated", Evidence::Must), Err(FactError::UnprovenIdentity));
+        facts.set_evidence(a, "hazard", Evidence::May).unwrap();
+        let mut result = state(x, a, 3, Evidence::Must);
+        assert_eq!(result.get(y).unwrap(), BindingFacts::unknown());
+        result.replace(x, BindingFacts::new(Origins::definition(b), Constant::Known(3))).unwrap();
+        assert_eq!(result.get(x).unwrap().evidence(a, "validated"), Evidence::None);
+        result.replace(x, BindingFacts::unknown()).unwrap();
+        assert_eq!(result.entries(), 0);
+        let mut dead = TestState::unreachable();
+        dead.replace(x, facts).unwrap();
+        assert!(!dead.is_reachable());
+    }
+
+    #[test]
+    fn fact_entry_limit_rejects_growth_without_partial_state() {
+        let (x, y) = bindings();
+        let id = DefinitionId(0);
+        let mut facts = BindingFacts::<u8, usize>::new(Origins::definition(id), Constant::Unknown);
+        let limit = 5;
+        for property in 0..limit - 2 {
+            facts.set_evidence_bounded(id, property, Evidence::May, limit).unwrap();
+        }
+        assert_eq!(facts.set_evidence_bounded(id, limit, Evidence::May, limit), Err(FactError::Entries));
+        let mut result = State::entry();
+        result.replace_bounded(x, facts, limit).unwrap();
+        assert_eq!(result.entries(), limit);
+        assert_eq!(result.replace_bounded(y, BindingFacts::new(Origins::definition(id), Constant::Known(1)), limit), Err(FactError::Entries));
+        assert_eq!(result.entries(), limit);
+        assert_eq!(result.get(y).unwrap(), BindingFacts::unknown());
+    }
+}
