@@ -276,7 +276,7 @@ impl PreparedCategoryMediaAssignments {
         self.verify_current(&owner, row.as_ref())?;
         let records = txn.query_all_raw(Statement::from_sql_and_values(backend,
             "SELECT assignment_id, slot, media_id, committed FROM taxonomy_category_media_retain_attempts
-             WHERE tenant_id=$1 AND term_id=$2 AND presentation_revision=$3 AND intent=$4 ORDER BY slot LIMIT 3",
+             WHERE tenant_id=$1 AND term_id=$2 AND presentation_revision=$3 AND intent=$4 AND retired_by IS NULL ORDER BY slot LIMIT 3",
             vec![self.tenant_id.into(), self.term_id.into(), self.before.revision.into(), intent.clone().into()],
         )).await?;
         if records.is_empty() {
@@ -348,7 +348,7 @@ impl PreparedCategoryMediaAssignments {
             let result = txn.execute_raw(Statement::from_sql_and_values(txn.get_database_backend(),
                 "UPDATE taxonomy_category_media_retain_attempts SET committed=TRUE
                  WHERE assignment_id=$1 AND tenant_id=$2 AND term_id=$3 AND presentation_revision=$4
-                   AND slot=$5 AND media_id=$6 AND intent=$7 AND committed=FALSE",
+                   AND slot=$5 AND media_id=$6 AND intent=$7 AND committed=FALSE AND retired_by IS NULL",
                 vec![new.assignment_id.into(),self.tenant_id.into(),self.term_id.into(),
                      self.before.revision.into(),slot.into(),new.media_id.into(),intent.clone().into()],
             )).await?;
@@ -436,6 +436,7 @@ pub enum CategoryMediaRetainState {
     PendingCurrent,
     PendingStale,
     Committed,
+    Retired,
     InvalidEvidence,
 }
 
@@ -459,6 +460,7 @@ pub struct CategoryMediaRetainPage {
 fn observe_attempt(
     attempt: &CategoryMediaRetainAttempt,
     committed: bool,
+    retired: bool,
     intent: &str,
     owner: Option<&taxonomy_term::Model>,
     row: Option<&taxonomy_category_presentation::Model>,
@@ -488,6 +490,12 @@ fn observe_attempt(
     }
     // A committed mark is historical evidence even after the category or
     // assignment disappears. It says nothing about the current Media hold.
+    if committed && retired {
+        return InvalidEvidence;
+    }
+    if retired {
+        return Retired;
+    }
     if committed {
         return Committed;
     }
@@ -509,6 +517,103 @@ fn observe_attempt(
 }
 
 impl crate::TaxonomyService {
+    /// Explicitly retire a pending intent's entire candidate group, preserving
+    /// all hold evidence. The caller admits tenant/module policy and supplies
+    /// trusted current operator context. This does NOT release or prove absence
+    /// of a hold, nor does it automatically retry the original command.
+    ///
+    /// A replay of the same retired assignment is harmless and cannot retire
+    /// a successor. Deleted categories require separate quiescent recovery.
+    pub async fn retire_category_media_retain_attempt(
+        &self,
+        tenant: Uuid,
+        security: &rustok_core::SecurityContext,
+        context: &PortContext,
+        assignment_id: Uuid,
+    ) -> TaxonomyResult<()> {
+        use rustok_api::{Action, Resource};
+        use rustok_core::PermissionScope;
+
+        if security.get_scope(Resource::Taxonomy, Action::Update) != PermissionScope::All
+            || tenant.is_nil() || Uuid::parse_str(&context.tenant_id).ok() != Some(tenant)
+        {
+            return Err(TaxonomyError::forbidden("Category Media retain retirement requires tenant-wide update authority"));
+        }
+        if assignment_id.is_nil() || context.actor.id.is_empty() || context.actor.id.len() > 256
+            || (matches!(&context.actor.kind, PortActorKind::User)
+                && Uuid::parse_str(&context.actor.id).ok().is_none_or(|id| id.is_nil()))
+        {
+            return Err(TaxonomyError::validation("Invalid Category Media retain retirement identity"));
+        }
+        let operator = serde_json::to_string(&context.actor)
+            .map_err(|_| TaxonomyError::invariant("Invalid Category Media retirement actor"))?;
+        let txn = self.database().begin().await?;
+        let backend = txn.get_database_backend();
+        if backend == DbBackend::Sqlite {
+            txn.execute_unprepared("UPDATE taxonomy_category_media_retain_attempts SET committed=committed WHERE 1=0").await?;
+        }
+        let target_sql = "SELECT term_id, presentation_revision, intent, committed, retired_by
+            FROM taxonomy_category_media_retain_attempts WHERE tenant_id=$1 AND assignment_id=$2";
+        let target_values = vec![tenant.into(), assignment_id.into()];
+        let target = txn.query_one_raw(Statement::from_sql_and_values(
+            backend, target_sql, target_values.clone(),
+        )).await?.ok_or_else(|| TaxonomyError::conflict("Category Media retain attempt not found"))?;
+        let term_id: Uuid = target.try_get("", "term_id")?;
+        // All reservations and publication take this same owner lock. Reload
+        // the selected generation after admission, never act on a pre-lock read.
+        crate::category_presentation::lock_category_for_presentation(&txn, tenant, term_id).await?;
+        let target = txn.query_one_raw(Statement::from_sql_and_values(
+            backend, target_sql, target_values,
+        )).await?.ok_or_else(|| TaxonomyError::conflict("Category Media retain attempt not found"))?;
+        if target.try_get::<Uuid>("", "term_id")? != term_id
+            || target.try_get::<bool>("", "committed")?
+        {
+            return Err(TaxonomyError::conflict("Category Media retain attempt already committed or changed"));
+        }
+        if target.try_get::<Option<String>>("", "retired_by")?.is_some() {
+            txn.commit().await?;
+            return Ok(());
+        }
+        let revision: i64 = target.try_get("", "presentation_revision")?;
+        let intent: String = target.try_get("", "intent")?;
+        let group = txn.query_all_raw(Statement::from_sql_and_values(backend,
+            "SELECT assignment_id, slot, committed FROM taxonomy_category_media_retain_attempts
+             WHERE tenant_id=$1 AND term_id=$2 AND presentation_revision=$3 AND intent=$4
+               AND retired_by IS NULL ORDER BY slot LIMIT 3",
+            vec![tenant.into(), term_id.into(), revision.into(), intent.clone().into()],
+        )).await?;
+        let mut ids = Vec::with_capacity(group.len());
+        let mut slots = std::collections::BTreeSet::new();
+        for row in group {
+            let id: Uuid = row.try_get("", "assignment_id")?;
+            let slot: i32 = row.try_get("", "slot")?;
+            if id.is_nil() || !matches!(slot, 0 | 1) || !slots.insert(slot)
+                || row.try_get::<bool>("", "committed")?
+            {
+                return Err(TaxonomyError::conflict("Invalid or committed Category Media retain group"));
+            }
+            ensure_unused_generation(&txn, id).await?;
+            ids.push(id);
+        }
+        if !ids.contains(&assignment_id) {
+            return Err(TaxonomyError::conflict("Category Media retain group changed"));
+        }
+        for id in ids {
+            let result = txn.execute_raw(Statement::from_sql_and_values(backend,
+                "UPDATE taxonomy_category_media_retain_attempts SET retired_by=$1
+                 WHERE tenant_id=$2 AND assignment_id=$3 AND term_id=$4 AND presentation_revision=$5
+                   AND intent=$6 AND committed=FALSE AND retired_by IS NULL",
+                vec![operator.clone().into(), tenant.into(), id.into(), term_id.into(),
+                     revision.into(), intent.clone().into()],
+            )).await?;
+            if result.rows_affected() != 1 {
+                return Err(TaxonomyError::conflict("Category Media retain group changed"));
+            }
+        }
+        txn.commit().await?;
+        Ok(())
+    }
+
     /// Bounded local inventory for an admitted tenant-wide operator. No intent,
     /// actor or request payload is returned. A page is observational, not a
     /// transaction fence; concurrent writers can change its classification.
@@ -537,13 +642,13 @@ impl crate::TaxonomyService {
         let backend = db.get_database_backend();
         let (sql, values) = match after {
             Some(id) => (
-                "SELECT assignment_id, term_id, media_id, presentation_revision, slot, intent, committed
+                "SELECT assignment_id, term_id, media_id, presentation_revision, slot, intent, committed, retired_by
                  FROM taxonomy_category_media_retain_attempts WHERE tenant_id=$1 AND assignment_id>$2
                  ORDER BY assignment_id LIMIT $3",
                 vec![tenant.into(), id.into(), (i64::from(limit) + 1).into()],
             ),
             None => (
-                "SELECT assignment_id, term_id, media_id, presentation_revision, slot, intent, committed
+                "SELECT assignment_id, term_id, media_id, presentation_revision, slot, intent, committed, retired_by
                  FROM taxonomy_category_media_retain_attempts WHERE tenant_id=$1
                  ORDER BY assignment_id LIMIT $2",
                 vec![tenant.into(), (i64::from(limit) + 1).into()],
@@ -576,7 +681,8 @@ impl crate::TaxonomyService {
                 state: CategoryMediaRetainState::InvalidEvidence,
             };
             let intent: String = record.try_get("", "intent")?;
-            attempt.state = observe_attempt(&attempt, record.try_get("", "committed")?, &intent,
+            attempt.state = observe_attempt(&attempt, record.try_get("", "committed")?,
+                record.try_get::<Option<String>>("", "retired_by")?.is_some(), &intent,
                 owners.get(&attempt.category_id), presentations.get(&attempt.category_id));
             attempts.push(attempt);
         }
@@ -646,12 +752,14 @@ mod tests {
             "input": input(0, Some(asset), None),
             "backfill": false,
         }).to_string();
-        assert_eq!(observe_attempt(&attempt, false, &intent, Some(&owner), None), PendingCurrent);
-        assert_eq!(observe_attempt(&attempt, false, &intent, None, None), PendingStale);
-        assert_eq!(observe_attempt(&attempt, true, &intent, None, None), Committed);
+        assert_eq!(observe_attempt(&attempt, false, false, &intent, Some(&owner), None), PendingCurrent);
+        assert_eq!(observe_attempt(&attempt, false, false, &intent, None, None), PendingStale);
+        assert_eq!(observe_attempt(&attempt, true, false, &intent, None, None), Committed);
+        assert_eq!(observe_attempt(&attempt, false, true, &intent, None, None), Retired);
+        assert_eq!(observe_attempt(&attempt, true, true, &intent, None, None), InvalidEvidence);
         owner.canonical_key = "other".into();
-        assert_eq!(observe_attempt(&attempt, false, &intent, Some(&owner), None), PendingStale);
-        assert_eq!(observe_attempt(&attempt, false, "{}", Some(&owner), None), InvalidEvidence);
+        assert_eq!(observe_attempt(&attempt, false, false, &intent, Some(&owner), None), PendingStale);
+        assert_eq!(observe_attempt(&attempt, false, false, "{}", Some(&owner), None), InvalidEvidence);
     }
 
     #[test]

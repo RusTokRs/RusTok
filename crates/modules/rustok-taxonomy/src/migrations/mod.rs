@@ -12,6 +12,7 @@ mod m20261215_000014_fence_category_media_assignments;
 mod m20261215_000015_reserve_category_media_assignment_ids;
 mod m20261215_000016_journal_category_media_retain_attempts;
 mod m20261215_000017_fence_category_media_tenant_deletion;
+mod m20261215_000018_retire_category_media_retain_attempts;
 
 use rustok_core::MigrationDependencyDescriptor;
 use sea_orm_migration::MigrationTrait;
@@ -32,6 +33,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261215_000015_reserve_category_media_assignment_ids::Migration),
         Box::new(m20261215_000016_journal_category_media_retain_attempts::Migration),
         Box::new(m20261215_000017_fence_category_media_tenant_deletion::Migration),
+        Box::new(m20261215_000018_retire_category_media_retain_attempts::Migration),
     ]
 }
 
@@ -78,6 +80,7 @@ pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
             vec!["m20261215_000015_reserve_category_media_assignment_ids"],
         ),
         MigrationDependencyDescriptor::new("m20261215_000017_fence_category_media_tenant_deletion", vec!["m20261215_000016_journal_category_media_retain_attempts"]),
+        MigrationDependencyDescriptor::new("m20261215_000018_retire_category_media_retain_attempts", vec!["m20261215_000017_fence_category_media_tenant_deletion"]),
     ]
 }
 

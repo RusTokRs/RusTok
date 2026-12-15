@@ -1249,3 +1249,52 @@ async fn staged_retain_journal_survives_outer_rollback_and_separates_intents() {
         assert_eq!(row.try_get::<bool>("", "committed").unwrap(), index == 0);
     }
 }
+
+#[tokio::test]
+async fn retired_retain_group_fences_old_preparation_and_replay_preserves_successor() {
+    use rustok_taxonomy::CategoryMediaRetainState;
+    let (db, service) = setup().await;
+    SysEventsMigration.up(&SchemaManager::new(&db)).await.unwrap();
+    let events = TransactionalEventBus::new(std::sync::Arc::new(OutboxTransport::new(db.clone())));
+    let tenant = Uuid::new_v4();
+    let id = create_term(&service, tenant, TaxonomyTermKind::Category, "Retire").await;
+    let asset = Uuid::new_v4();
+    let validator = FakeMediaValidator::new(tenant, [asset]);
+    let retention = RecordingRetention(Default::default());
+    let context = PortContext::new(tenant.to_string(), PortActor::service("retirement-test"), "en", "first");
+    let input = SetTaxonomyCategoryPresentationInput {
+        icon_key: None, color: None, image_media_id: Some(asset.into()),
+        cover_media_id: Some(asset.into()), expected_revision: Some(0),
+    };
+    let old = service.prepare_retained_category_media_assignments(
+        tenant, &admin(), id, &input, context.clone(), Some(&validator), &retention,
+    ).await.unwrap();
+    let first = retention.0.lock().unwrap()[0].1;
+    assert!(service.retire_category_media_retain_attempt(
+        tenant, &SecurityContext::public_read(), &context, first,
+    ).await.is_err());
+    service.retire_category_media_retain_attempt(tenant, &admin(), &context, first).await.unwrap();
+    let page = service.list_category_media_retain_attempts(tenant, &admin(), &context, None, 50).await.unwrap();
+    assert_eq!(page.attempts.len(), 2);
+    assert!(page.attempts.iter().all(|a| a.state == CategoryMediaRetainState::Retired));
+    let txn = db.begin().await.unwrap();
+    assert!(apply_prepared_category_media_assignments_in_tx(&txn, tenant, id, old, &events).await.is_err());
+    txn.rollback().await.unwrap();
+    let fresh = service.prepare_retained_category_media_assignments(
+        tenant, &admin(), id, &input, context.clone(), Some(&validator), &retention,
+    ).await.unwrap();
+    let calls = retention.0.lock().unwrap().clone();
+    assert_eq!(calls.len(), 4);
+    assert_ne!(calls[0].1, calls[2].1);
+    assert_ne!(calls[1].1, calls[3].1);
+    service.retire_category_media_retain_attempt(tenant, &admin(), &context, first).await.unwrap();
+    let txn = db.begin().await.unwrap();
+    apply_prepared_category_media_assignments_in_tx(&txn, tenant, id, fresh, &events).await.unwrap();
+    txn.commit().await.unwrap();
+    assert!(service.retire_category_media_retain_attempt(
+        tenant, &admin(), &context, calls[2].1,
+    ).await.is_err());
+    let page = service.list_category_media_retain_attempts(tenant, &admin(), &context, None, 50).await.unwrap();
+    assert_eq!(page.attempts.iter().filter(|a| a.state == CategoryMediaRetainState::Committed).count(), 2);
+    assert_eq!(page.attempts.iter().filter(|a| a.state == CategoryMediaRetainState::Retired).count(), 2);
+}

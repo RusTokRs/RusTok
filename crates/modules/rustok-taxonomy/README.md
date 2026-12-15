@@ -271,3 +271,17 @@ no state grants release authority or proves a current Media hold. Administrative
 resolution, terminal-receipt recovery, transport wiring and tenant retirement
 remain open. The temporary SQL fence is unchanged. Regression definitions
 are unrun.
+
+Staged administrative retirement now fences an exact pending candidate group
+under the Category lock and preserves all original journal rows and the
+admitted operator identity. Both slots retire atomically; committed or
+previously used generations are refused. Retiring an already retired ID is
+idempotent and cannot affect a successor. A separately authorized retry of
+the same intent reserves fresh IDs; previously prepared writes fail the
+journal completion CAS. Inventory reports Retired separately. Retirement
+does not cancel in-flight Media I/O, release a hold, prove absence, bypass
+membership authorization, or allow physical tenant deletion. Retired
+generations may still hold assets and must remain in reconciliation evidence.
+Deleted-category retirement, proof-bound hold cleanup, administrative transport,
+and production verification are still open. Rollback refuses to discard
+retirement evidence. Source regression definitions are unrun.
