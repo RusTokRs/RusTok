@@ -166,6 +166,9 @@ fn parse_options(named: &FluentArgs<'_>) -> Option<DimensionOptions> {
         match (style.as_ref(), key, value) {
             (_, "style", FluentValue::String(_)) => {}
             (_, "useGrouping", FluentValue::String(value)) if value.as_ref() == "true" => {}
+            // Dimension formatting has locale-default grouping only. Accept
+            // the same numeric true spelling as decimal NUMBER, not false.
+            (_, "useGrouping", value) if bounded_integer(value, 1, 1).is_some() => {}
             ("currency", "currency", FluentValue::String(value)) => {
                 currency = Some(parse_currency_code(value).ok()?);
             }

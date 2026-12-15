@@ -252,7 +252,8 @@ and are **not** implemented by the current runtime:
   discarding trailing zeroes that fit; a minimum is a padding floor. Numeric
   precision options treat signed zero as zero where zero is within their bounds.
   Direct use of either style as a Fluent selector is rejected. Both use locale-default
-  grouping; currency display is the standard symbol only. ICU4X 2.2's experimental
+  grouping (`useGrouping: "true"` or `1`; disabling grouping is unsupported);
+  currency display is the standard symbol only. ICU4X 2.2's experimental
   formatters are pinned behind private adapters. Accounting patterns, currency name/code
   options, significant-digit percent rounding and full ECMA-402 parity remain pending.
 - **Date/time formatting is a bounded ICU4X subset.** `UiDateTimeFormatter` and

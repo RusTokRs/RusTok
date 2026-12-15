@@ -685,3 +685,14 @@ silently drop the requested precision. The public non-diagnostic number string
 helper retains its bounded compatibility behavior; custom formatters keep their
 own formatting contract. Regression sources exercise exact limit, over-limit,
 streaming, callback output and fresh resolution. Verification pending.
+
+### Exact dimension grouping and cross-runtime contract
+
+Display-only currency and percent NUMBER accept numeric `useGrouping: 1`
+like decimal NUMBER. Locale-default grouping remains mandatory; false, zero,
+and non-boolean flags still fail admission. Exact money strings retain their
+supplied scale and currency formatting never adds rounding. The Next adapter
+uses CURRENCY/PERCENT and Intl precision options; matching explicit precision
+can produce the same display, but defaults and invalid-input policies differ.
+Regression sources cover both locales, exact large values, all catalog modes,
+and rejected grouping flags. Scoped verification remains pending.
