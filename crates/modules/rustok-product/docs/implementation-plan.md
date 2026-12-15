@@ -44,9 +44,9 @@ Do not change UI code; record any client-only defect separately for maintainer r
 - Taxonomy has transaction-bound module move, sibling reorder, placement delete and
   scoped term deletion APIs. These primitives do not enforce Product membership,
   effective form or SKU policy. A generic Taxonomy placement writer currently checks
-  same-scope hierarchy but does not call Product's policy impact validation. Treat it as
-  an unresolved cross-owner admission issue: inspect all generic callers and owner contracts
-  before changing the shared API; do not use it as a Product lifecycle shortcut.
+  same-scope hierarchy but did not call Product's policy impact validation; the generic
+  admission correction below closes that path. Do not use the scoped Taxonomy primitives
+  as a Product lifecycle shortcut.
 - Fixed missing Taxonomy provider classification for Product tag creation and category
   sync: unavailable dependencies use the existing Core External mapping, so the receipt
   is not terminally rejected for an unavailable provider. The empty tag operation remains
@@ -56,6 +56,11 @@ Do not change UI code; record any client-only defect separately for maintainer r
   creation reads that full directory to find the parent, while root creation does not.
   Review bounded ancestry reads and the directory paging contract before claiming large
   catalog CRUD parity.
+- The generic Taxonomy placement and cleanup-delete entry points now refuse module-owned
+  categories before hierarchy writes, translation evidence or cleanup. Product, Forum and
+  other module owners retain their explicitly scoped APIs. The generic global route and
+  read behavior are unchanged. Two focused source regressions cover refusal and unchanged
+  owner state; not executed. This closes an alternate entry point, not Product CRUD itself.
 - Next backend slice: establish Product-authorized category mutation admission,
   exact current owner revision, descendant/schema impact under the existing tenant
   fence, dependent membership/deletion refusal, SEO and Media cleanup, and selected

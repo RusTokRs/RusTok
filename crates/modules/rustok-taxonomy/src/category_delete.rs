@@ -29,7 +29,8 @@ pub trait TaxonomyCategoryDeleteCleanupPort<E = TaxonomyError>: Send + Sync {
 }
 
 impl TaxonomyService {
-    /// Hard-delete one canonical Category together with host-owned attached capability data.
+    /// Hard-delete one global canonical Category together with host-owned attached capability data.
+    /// Module-owned categories must use the explicitly scoped owner command.
     ///
     /// Category transports must use this path rather than the generic term delete whenever the
     /// Category participates in attached capabilities such as Flex.
@@ -111,6 +112,11 @@ impl TaxonomyService {
             .await
             .map_err(TaxonomyError::from)?
             .ok_or(TaxonomyError::TermNotFound(category_id))?;
+        if module_scope.is_none() && term.scope_type == TaxonomyScopeType::Module {
+            return Err(TaxonomyError::forbidden(
+                "Module-owned Categories must be deleted by their owning module",
+            ).into());
+        }
         let translations = taxonomy_term_translation::Entity::find()
             .filter(taxonomy_term_translation::Column::TermId.eq(category_id))
             .filter(taxonomy_term_translation::Column::TenantId.eq(tenant_id))

@@ -6696,3 +6696,11 @@ Source regressions authored, unrun.
 - Detection: `rg -n 'require an active Taxonomy capability|requires an active Taxonomy capability' crates/modules/rustok-product/src/ports/taxonomy.rs`.
 - Evidence: source regression `missing_taxonomy_writes_are_retryable_dependency_failures`
   in that file; not executed.
+
+### P-TAXONOMY-MODULE-CATEGORY-ADMISSION — Generic commands cannot bypass module ownership
+
+- Category: authorization and cross-owner invariants; dimensions: alternate entry points, deletion and hierarchy integrity.
+- Failure: generic Category placement and cleanup-delete commands admitted module-scoped categories even though generic term CRUD already required the owning module. A caller could bypass the consumer's membership, inheritance and lifecycle policy.
+- Correction: after tenant-scoped owner lookup under the existing transaction fence, refuse module scope on generic commands before any mutation or cleanup. Keep explicit module-scope owner commands available; do not grant their authority to generic transports.
+- Detection: `rg -n 'Module-owned Category|Module-owned Categories' crates/modules/rustok-taxonomy/src/{category_hierarchy,category_delete}.rs`.
+- Evidence: two source regressions in `crates/modules/rustok-taxonomy/tests/category_hierarchy.rs`, unrun.

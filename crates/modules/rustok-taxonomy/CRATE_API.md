@@ -55,6 +55,10 @@
 
 ### Domain Invariants
 - **Scope Isolation & Precedence**: Module-scoped terms take precedence over global terms for owner modules.
+- **Module Category mutation admission**: Generic `set_category_placement` and
+  `delete_category_with_cleanup` admit global categories only. Module-owned
+  categories require their owner's authorized command and the existing scoped
+  transactional hierarchy/delete helpers. Generic read behavior is unchanged.
 - **Hierarchy Depth Bounds**: Maximum category hierarchy depth enforced by `MAX_TAXONOMY_CATEGORY_DEPTH`.
 - **Cycle Prevention**: Moving or parenting categories enforces strict cycle detection (`candidate_hierarchy_rejects_cycle`).
 - **Route Key & Slug Storage Bounds**: Route keys bounded to 120 characters, scope values to 64 characters.
