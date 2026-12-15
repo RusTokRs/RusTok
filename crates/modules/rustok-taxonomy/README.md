@@ -171,3 +171,16 @@ writes together on error. No Media calls occur inside it. The SQL detachment
 fence remains installed and no live command invokes the staged writer; module
 membership admission, all-writer/deletion integration, digest regeneration,
 backfill, reconciliation and cutover remain pending. Source tests are unrun.
+
+Category hard-delete now captures exact protected generations under the owner
+lock, verifies Category/presentation absence after the owner delete and uses
+the same transactional write-once detachment publisher as presentation updates.
+Generic and cleanup-backed service deletes use their selected Events bus and
+roll back on a publication failure. Bare transaction-bound module term/leaf
+deletes have no admitted Events authority and refuse protected assignments;
+Product already refuses any thumbnail or cover in its deletion preflight and
+locked command, so its existing policy is unchanged. No synchronous Media
+call is added. The temporary SQL fence still blocks protected deletes in
+deployed schemas. Test-only fence removal exercises the staged path. All
+writer/provider admission and tenant-wide cascade handling, backfill,
+reconciliation, digest regeneration and production verification remain open.

@@ -2,14 +2,14 @@ use async_trait::async_trait;
 use chrono::Utc;
 use rustok_api::{Action, PortContext, PortError, Resource};
 use rustok_core::{PermissionScope, SecurityContext, events::{ReliabilityLevel, TransactionalEventBus}};
-use rustok_events::ContractEventEnvelope;
+use rustok_events::{ContractEventEnvelope, TaxonomyCategoryMediaDetachedEvent};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter,
     QuerySelect, Set, TransactionTrait, sea_query::{Expr, LockType},
 };
 use uuid::Uuid;
 
-use crate::category_media_assignments::{PreparedCategoryMediaAssignments, ensure_legacy_change_allowed};
+use crate::category_media_assignments::{PreparedCategoryMediaAssignments, category_delete_detachments, ensure_legacy_change_allowed};
 use crate::dto::{
     SetTaxonomyCategoryPresentationInput, SetTaxonomyModuleCategoryImageInput,
     TaxonomyCategoryMediaId, TaxonomyCategoryPresentation, TaxonomyModuleCategoryImageTarget,
@@ -310,9 +310,7 @@ pub async fn apply_prepared_category_media_assignments_in_tx(
     prepared: PreparedCategoryMediaAssignments,
     events: &TransactionalEventBus,
 ) -> TaxonomyResult<TaxonomyCategoryPresentation> {
-    if !matches!(events.reliability_level(), Some(ReliabilityLevel::Outbox | ReliabilityLevel::Streaming)) {
-        return Err(TaxonomyError::internal("Category Media writer requires durable Events"));
-    }
+    require_durable_category_media_events(events)?;
     let work = txn.begin().await?;
     let result = async {
         lock_category_for_presentation(&work, tenant_id, term_id).await?;
@@ -333,17 +331,9 @@ pub async fn apply_prepared_category_media_assignments_in_tx(
         {
             return Err(TaxonomyError::invariant("Category Media presentation readback mismatch"));
         }
-        for fact in write.detachments {
-            let id = fact.assignment_id;
-            let envelope = ContractEventEnvelope::new_with_envelope_id(
-                id, tenant_id, write.actor_id, fact,
-            ).map_err(|error| TaxonomyError::internal(format!("Category Media event encoding failed: {error}")))?;
-            let recorded_id = events.publish_contract_once_in_tx(&work, envelope).await
-                .map_err(|error| TaxonomyError::internal(format!("Category Media detachment publication failed: {error:?}")))?;
-            if recorded_id != id {
-                return Err(TaxonomyError::invariant("Category Media detachment event identity mismatch"));
-            }
-        }
+        publish_category_media_detachments_in_tx(
+            &work, events, tenant_id, write.actor_id, write.detachments,
+        ).await?;
         Ok(saved)
     }.await;
     match result {
@@ -542,16 +532,85 @@ async fn persist_category_presentation(
     }
 }
 
-/// The caller must already hold the canonical Category row lock.
-pub(crate) async fn ensure_category_media_delete_allowed_in_tx(
-    txn: &DatabaseTransaction,
-    tenant_id: Uuid,
-    term_id: Uuid,
-) -> TaxonomyResult<()> {
-    if let Some(existing) = category_presentation_row(txn, tenant_id, term_id).await? {
-        ensure_legacy_change_allowed(&existing, None, None)?;
+fn require_durable_category_media_events(events: &TransactionalEventBus) -> TaxonomyResult<()> {
+    if !matches!(events.reliability_level(), Some(ReliabilityLevel::Outbox | ReliabilityLevel::Streaming)) {
+        return Err(TaxonomyError::internal("Category Media writer requires durable Events"));
     }
     Ok(())
+}
+
+async fn publish_category_media_detachments_in_tx(
+    txn: &DatabaseTransaction,
+    events: &TransactionalEventBus,
+    tenant_id: Uuid,
+    actor_id: Option<Uuid>,
+    facts: Vec<TaxonomyCategoryMediaDetachedEvent>,
+) -> TaxonomyResult<()> {
+    require_durable_category_media_events(events)?;
+    for fact in facts {
+        let id = fact.assignment_id;
+        let envelope = ContractEventEnvelope::new_with_envelope_id(id, tenant_id, actor_id, fact)
+            .map_err(|error| TaxonomyError::internal(format!("Category Media event encoding failed: {error}")))?;
+        let recorded_id = events.publish_contract_once_in_tx(txn, envelope).await
+            .map_err(|error| TaxonomyError::internal(format!("Category Media detachment publication failed: {error:?}")))?;
+        if recorded_id != id {
+            return Err(TaxonomyError::invariant("Category Media detachment event identity mismatch"));
+        }
+    }
+    Ok(())
+}
+
+/// Evidence is captured only under the canonical Category row lock. This
+/// owner-private value cannot be used to publish until the row is gone.
+pub(crate) struct CategoryMediaDeletion<'a> {
+    tenant_id: Uuid,
+    term_id: Uuid,
+    actor_id: Option<Uuid>,
+    facts: Vec<TaxonomyCategoryMediaDetachedEvent>,
+    events: Option<&'a TransactionalEventBus>,
+}
+
+impl<'a> CategoryMediaDeletion<'a> {
+    pub(crate) async fn capture_in_tx(
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        term_id: Uuid,
+        actor_id: Option<Uuid>,
+        events: Option<&'a TransactionalEventBus>,
+    ) -> TaxonomyResult<Self> {
+        let facts = match category_presentation_row(txn, tenant_id, term_id).await? {
+            Some(row) => category_delete_detachments(&row)?,
+            None => Vec::new(),
+        };
+        if !facts.is_empty() {
+            let bus = events.ok_or_else(|| TaxonomyError::conflict(
+                "Category Media assignment requires coordinated detachment",
+            ))?;
+            require_durable_category_media_events(bus)?;
+        }
+        Ok(Self { tenant_id, term_id, actor_id, facts, events })
+    }
+
+    /// Called only after the exact owner delete succeeds. The enclosing
+    /// transaction must roll back on any error, including an Events failure.
+    pub(crate) async fn finish_in_tx(self, txn: &DatabaseTransaction) -> TaxonomyResult<()> {
+        if taxonomy_term::Entity::find_by_id(self.term_id)
+            .filter(taxonomy_term::Column::TenantId.eq(self.tenant_id))
+            .one(txn).await?.is_some()
+            || category_presentation_row(txn, self.tenant_id, self.term_id).await?.is_some()
+        {
+            return Err(TaxonomyError::invariant("Category Media deletion readback mismatch"));
+        }
+        if self.facts.is_empty() {
+            return Ok(());
+        }
+        let events = self.events.ok_or_else(|| TaxonomyError::invariant(
+            "Category Media deletion lost its Events authority",
+        ))?;
+        publish_category_media_detachments_in_tx(
+            txn, events, self.tenant_id, self.actor_id, self.facts,
+        ).await
+    }
 }
 
 async fn validate_media_references(

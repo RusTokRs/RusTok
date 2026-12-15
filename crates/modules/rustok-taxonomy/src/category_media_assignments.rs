@@ -226,6 +226,15 @@ pub(crate) struct PreparedCategoryMediaWrite {
     pub(crate) detachments: Vec<TaxonomyCategoryMediaDetachedEvent>,
 }
 
+/// Capture only real protected generations. Legacy assets have no hold
+/// identity and cannot produce a release fact.
+pub(crate) fn category_delete_detachments(
+    row: &taxonomy_category_presentation::Model,
+) -> TaxonomyResult<Vec<TaxonomyCategoryMediaDetachedEvent>> {
+    let before = Snapshot::from_row(Some(row))?;
+    Ok(before.detachments(Snapshot::default()).collect())
+}
+
 /// Existing callers remain fenced until the coordinated writer is active.
 pub(crate) fn ensure_legacy_change_allowed(
     row: &taxonomy_category_presentation::Model,

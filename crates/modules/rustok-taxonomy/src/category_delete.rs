@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use rustok_api::{Action, PLATFORM_FALLBACK_LOCALE, Resource};
-use rustok_core::{PermissionScope, SecurityContext};
+use rustok_core::{PermissionScope, SecurityContext, events::TransactionalEventBus};
 use sea_orm::{
     ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect, TransactionTrait,
 };
@@ -48,7 +48,7 @@ impl TaxonomyService {
             return Err(TaxonomyError::forbidden("Permission denied"));
         }
 
-        self.delete_category_with_cleanup_inner(tenant_id, category_id, None, cleanup)
+        self.delete_category_with_cleanup_inner(tenant_id, category_id, None, security.user_id, cleanup)
             .await
     }
 
@@ -80,6 +80,7 @@ impl TaxonomyService {
             tenant_id,
             category_id,
             Some(module_scope.as_str()),
+            None,
             cleanup,
         )
         .await
@@ -90,13 +91,16 @@ impl TaxonomyService {
         tenant_id: Uuid,
         category_id: Uuid,
         module_scope: Option<&str>,
+        actor_id: Option<Uuid>,
         cleanup: &dyn TaxonomyCategoryDeleteCleanupPort<E>,
     ) -> Result<(), E>
     where
         E: From<TaxonomyError> + Send,
     {
         let txn = self.database().begin().await.map_err(TaxonomyError::from)?;
-        delete_category_in_tx(&txn, tenant_id, category_id, module_scope, None, cleanup).await?;
+        delete_category_in_tx(
+            &txn, tenant_id, category_id, module_scope, None, actor_id, self.event_bus(), cleanup,
+        ).await?;
         txn.commit().await.map_err(TaxonomyError::from)?;
         Ok(())
     }
@@ -123,7 +127,7 @@ where
     }
     delete_category_in_tx(
         txn, tenant_id, category_id, Some(module_scope.as_str()),
-        Some(expected_owner_revision), cleanup,
+        Some(expected_owner_revision), None, None, cleanup,
     ).await
 }
 
@@ -133,6 +137,8 @@ async fn delete_category_in_tx<E>(
     category_id: Uuid,
     module_scope: Option<&str>,
     expected_leaf_revision: Option<i64>,
+    actor_id: Option<Uuid>,
+    events: Option<&TransactionalEventBus>,
     cleanup: &dyn TaxonomyCategoryDeleteCleanupPort<E>,
 ) -> Result<(), E>
 where
@@ -160,10 +166,9 @@ where
             "Module-owned Categories must be deleted by their owning module",
         ).into());
     }
-    crate::category_presentation::ensure_category_media_delete_allowed_in_tx(
-        txn, tenant_id, category_id,
-    )
-    .await?;
+    let media_deletion = crate::category_presentation::CategoryMediaDeletion::capture_in_tx(
+        txn, tenant_id, category_id, actor_id, events,
+    ).await?;
     if let Some(expected) = expected_leaf_revision {
         if term.revision != expected {
             return Err(TaxonomyError::conflict("Category owner revision changed before deletion").into());
@@ -231,5 +236,6 @@ where
         .into());
     }
 
+    media_deletion.finish_in_tx(txn).await?;
     Ok(())
 }

@@ -777,3 +777,136 @@ async fn staged_retained_detach_and_event_are_atomic_after_test_only_fence_remov
     assert!(SysEvents::find_by_id(image_assignment).one(&db).await.unwrap().is_some());
     assert_eq!(retention.0.lock().unwrap().len(), 2);
 }
+
+
+struct DeleteCleanup { refuse: bool }
+
+#[async_trait]
+impl rustok_taxonomy::TaxonomyCategoryDeleteCleanupPort for DeleteCleanup {
+    async fn cleanup_in_tx(
+        &self, _txn: &sea_orm::DatabaseTransaction, _tenant_id: Uuid, _category_id: Uuid,
+    ) -> TaxonomyResult<()> {
+        if self.refuse {
+            return Err(TaxonomyError::conflict("test cleanup refusal"));
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn staged_category_deletion_records_both_generations_and_rolls_back_failures() {
+    use sea_orm::EntityTrait;
+    let (db, service) = setup().await;
+    let fence = TaxonomyModule.migrations().into_iter()
+        .find(|migration| migration.name() == "m20261215_000014_fence_category_media_assignments")
+        .expect("temporary fence migration");
+    fence.down(&SchemaManager::new(&db)).await.unwrap();
+    SysEventsMigration.up(&SchemaManager::new(&db)).await.unwrap();
+    let events = TransactionalEventBus::new(std::sync::Arc::new(OutboxTransport::new(db.clone())));
+    let deleting = TaxonomyService::with_event_bus(db.clone(), events.clone());
+    let tenant_id = Uuid::new_v4();
+    let asset = Uuid::new_v4();
+    let validator = FakeMediaValidator::new(tenant_id, [asset]);
+    let retention = RecordingRetention(Default::default());
+    let context = PortContext::new(tenant_id.to_string(), PortActor::service("test"), "en", "delete");
+    for with_cleanup in [false, true] {
+        let category_id = create_term(&service, tenant_id, TaxonomyTermKind::Category, &format!("DeleteMedia-{with_cleanup}")).await;
+        let prepared = service.prepare_retained_category_media_assignments(
+            tenant_id, &admin(), category_id, &SetTaxonomyCategoryPresentationInput {
+                icon_key: None, color: None, image_media_id: Some(asset.into()),
+                cover_media_id: Some(asset.into()), expected_revision: Some(0),
+            }, context.clone(), Some(&validator), &retention,
+        ).await.unwrap();
+        let txn = db.begin().await.unwrap();
+        apply_prepared_category_media_assignments_in_tx(&txn, tenant_id, category_id, prepared, &events)
+            .await.unwrap();
+        txn.commit().await.unwrap();
+        let row = taxonomy_category_presentation::Entity::find_by_id((tenant_id, category_id))
+            .one(&db).await.unwrap().unwrap();
+        let ids = [row.image_assignment_id.unwrap(), row.cover_assignment_id.unwrap()];
+        assert_ne!(ids[0], ids[1]);
+        assert!(matches!(service.delete_term(tenant_id, category_id, admin()).await,
+            Err(TaxonomyError::Conflict(_))));
+        if with_cleanup {
+            assert!(deleting.delete_category_with_cleanup(
+                tenant_id, category_id, admin(), &DeleteCleanup { refuse: true },
+            ).await.is_err());
+        }
+        for id in ids {
+            assert!(SysEvents::find_by_id(id).one(&db).await.unwrap().is_none());
+        }
+        assert_eq!(taxonomy_category_presentation::Entity::find_by_id((tenant_id, category_id))
+            .one(&db).await.unwrap().unwrap(), row);
+        let security = admin();
+        if with_cleanup {
+            deleting.delete_category_with_cleanup(
+                tenant_id, category_id, security.clone(), &DeleteCleanup { refuse: false },
+            ).await.unwrap();
+        } else {
+            deleting.delete_term(tenant_id, category_id, security.clone()).await.unwrap();
+        }
+        assert!(taxonomy_category_presentation::Entity::find_by_id((tenant_id, category_id))
+            .one(&db).await.unwrap().is_none());
+        for id in ids {
+            let event = SysEvents::find_by_id(id).one(&db).await.unwrap().unwrap();
+            let envelope: ContractEventEnvelope = serde_json::from_value(event.payload).unwrap();
+            assert_eq!(envelope.id(), id);
+            assert_eq!(envelope.tenant_id(), tenant_id);
+            assert_eq!(envelope.payload().unwrap(), &ContractEventPayload::TaxonomyCategoryMediaDetached(
+                TaxonomyCategoryMediaDetachedEvent { assignment_id: id, media_id: asset }
+            ));
+        }
+    }
+    assert_eq!(retention.0.lock().unwrap().len(), 4);
+}
+
+
+#[tokio::test]
+async fn staged_category_delete_rolls_back_first_detachment_if_second_publication_conflicts() {
+    use sea_orm::EntityTrait;
+    let (db, service) = setup().await;
+    let fence = TaxonomyModule.migrations().into_iter()
+        .find(|migration| migration.name() == "m20261215_000014_fence_category_media_assignments")
+        .expect("temporary fence migration");
+    fence.down(&SchemaManager::new(&db)).await.unwrap();
+    SysEventsMigration.up(&SchemaManager::new(&db)).await.unwrap();
+    let events = TransactionalEventBus::new(std::sync::Arc::new(OutboxTransport::new(db.clone())));
+    let deleting = TaxonomyService::with_event_bus(db.clone(), events.clone());
+    let tenant_id = Uuid::new_v4();
+    let category_id = create_term(&service, tenant_id, TaxonomyTermKind::Category, "DeleteConflict").await;
+    let asset = Uuid::new_v4();
+    let validator = FakeMediaValidator::new(tenant_id, [asset]);
+    let retention = RecordingRetention(Default::default());
+    let prepared = service.prepare_retained_category_media_assignments(
+        tenant_id, &admin(), category_id, &SetTaxonomyCategoryPresentationInput {
+            icon_key: None, color: None, image_media_id: Some(asset.into()),
+            cover_media_id: Some(asset.into()), expected_revision: Some(0),
+        }, PortContext::new(tenant_id.to_string(), PortActor::service("test"), "en", "delete-conflict"),
+        Some(&validator), &retention,
+    ).await.unwrap();
+    let txn = db.begin().await.unwrap();
+    apply_prepared_category_media_assignments_in_tx(&txn, tenant_id, category_id, prepared, &events)
+        .await.unwrap();
+    txn.commit().await.unwrap();
+    let row = taxonomy_category_presentation::Entity::find_by_id((tenant_id, category_id))
+        .one(&db).await.unwrap().unwrap();
+    let image_id = row.image_assignment_id.unwrap();
+    let cover_id = row.cover_assignment_id.unwrap();
+
+    // Reserve the second envelope ID with incompatible facts in this isolated
+    // fixture. The first event and owner delete must not survive the conflict.
+    let txn = db.begin().await.unwrap();
+    let incompatible = ContractEventEnvelope::new_with_envelope_id(
+        cover_id, tenant_id, None, TaxonomyCategoryMediaDetachedEvent {
+            assignment_id: cover_id, media_id: Uuid::new_v4(),
+        },
+    ).unwrap();
+    events.publish_contract_once_in_tx(&txn, incompatible).await.unwrap();
+    txn.commit().await.unwrap();
+
+    assert!(deleting.delete_term(tenant_id, category_id, admin()).await.is_err());
+    assert!(SysEvents::find_by_id(image_id).one(&db).await.unwrap().is_none());
+    assert!(SysEvents::find_by_id(cover_id).one(&db).await.unwrap().is_some());
+    assert_eq!(taxonomy_category_presentation::Entity::find_by_id((tenant_id, category_id))
+        .one(&db).await.unwrap().unwrap(), row);
+}
