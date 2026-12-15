@@ -396,6 +396,134 @@ fn forwarding_preview(path: &Path, original: &str) -> (Vec<super::parity_preview
     (witnesses, flow_incomplete || incomplete.get())
 }
 
+// D05.1 explicit denial-variant mapping. Restrict the sink to the arm's
+// own tail/return, and let the existing local flow resolve its argument.
+#[cfg(test)]
+fn auth_error_mapping_preview(path: &Path, original: &str) -> (Vec<super::parity_preview::Witness>, bool) {
+    use crate::catalog::rule::RUST_AUTH_ERROR_AS_NOT_FOUND;
+    use std::cell::Cell;
+    use syn::visit::{self, Visit};
+
+    fn peel(mut expr: &Expr) -> Option<&Expr> {
+        for _ in 0..128 {
+            match expr {
+                Expr::Paren(value) if value.attrs.is_empty() => expr = &value.expr,
+                Expr::Group(value) if value.attrs.is_empty() => expr = &value.expr,
+                _ => return Some(expr),
+            }
+        }
+        None
+    }
+    fn variant(path: &syn::Path) -> Option<&syn::Ident> {
+        if path.segments.len() < 2 || path.segments.iter()
+            .any(|part| !matches!(&part.arguments, syn::PathArguments::None)) { return None; }
+        path.segments.last().map(|part| &part.ident)
+    }
+    fn denied(pattern: &syn::Pat) -> bool {
+        let pattern = match pattern {
+            syn::Pat::TupleStruct(value) if value.attrs.is_empty() && value.qself.is_none()
+                && value.path.is_ident("Err") && value.elems.len() == 1 =>
+                match value.elems.first() { Some(value) => value, None => return false },
+            value => value,
+        };
+        let path = match pattern {
+            syn::Pat::Path(value) if value.attrs.is_empty() && value.qself.is_none() => &value.path,
+            syn::Pat::TupleStruct(value) if value.attrs.is_empty() && value.qself.is_none()
+                && value.elems.iter().all(|p| matches!(p, syn::Pat::Wild(w) if w.attrs.is_empty())) =>
+                &value.path,
+            _ => return false,
+        };
+        variant(path).is_some_and(|name| matches!(name.to_string().as_str(),
+            "Forbidden" | "PermissionDenied" | "Unauthorized" | "Unauthenticated"))
+    }
+    fn not_found(expr: &Expr) -> bool {
+        let path = match expr {
+            Expr::Path(value) if value.attrs.is_empty() && value.qself.is_none() => &value.path,
+            Expr::Call(call) if call.attrs.is_empty() => {
+                let Some(Expr::Path(value)) = peel(&call.func) else { return false; };
+                if !value.attrs.is_empty() || value.qself.is_some() { return false; }
+                &value.path
+            }
+            _ => return false,
+        };
+        variant(path).is_some_and(|name| name == "NotFound")
+    }
+    fn tail(expr: &Expr) -> Option<(&Expr, &Expr)> {
+        let mut expr = peel(expr)?;
+        if let Expr::Block(block) = expr {
+            if !block.attrs.is_empty() || block.label.is_some() { return None; }
+            let (last, _) = block.block.stmts.split_last()?;
+            let syn::Stmt::Expr(value, ending) = last else { return None; };
+            expr = peel(value)?;
+            if ending.is_some() && !matches!(expr, Expr::Return(_)) { return None; }
+        }
+        if let Expr::Return(value) = expr {
+            if !value.attrs.is_empty() { return None; }
+            expr = peel(value.expr.as_deref()?)?;
+        }
+        let Expr::Call(call) = expr else { return None; };
+        let Expr::Path(path) = peel(&call.func)? else { return None; };
+        if !call.attrs.is_empty() || !path.attrs.is_empty() || path.qself.is_some()
+            || !path.path.is_ident("Err") || call.args.len() != 1 { return None; }
+        Some((expr, call.args.first()?))
+    }
+    struct Arms<'ast> {
+        pairs: Vec<(&'ast syn::Pat, &'ast Expr, &'ast Expr)>,
+        remaining: usize,
+        depth: usize,
+        incomplete: bool,
+    }
+    impl<'ast> Visit<'ast> for Arms<'ast> {
+        fn visit_expr(&mut self, expr: &'ast Expr) {
+            if self.remaining == 0 || self.depth >= 128 {
+                self.incomplete = true;
+                return;
+            }
+            self.remaining -= 1;
+            self.depth += 1;
+            visit::visit_expr(self, expr);
+            self.depth -= 1;
+        }
+        fn visit_arm(&mut self, arm: &'ast syn::Arm) {
+            if self.remaining == 0 {
+                self.incomplete = true;
+                return;
+            }
+            self.remaining -= 1;
+            // Guarded/attributed patterns remain outside the narrow rule.
+            if arm.attrs.is_empty() && arm.guard.is_none() && denied(&arm.pat)
+                && let Some((call, arg)) = tail(&arm.body) {
+                self.pairs.push((&arm.pat, call, arg));
+            }
+            visit::visit_arm(self, arm);
+        }
+    }
+    let Ok(file) = syn::parse_file(original) else { return (Vec::new(), true); };
+    let Some(map) = SourceMap::new(original, &file) else { return (Vec::new(), true); };
+    let observed = super::parity_preview::Observed::scan(path, original);
+    let mut arms = Arms { pairs: Vec::new(), remaining: 65_536, depth: 0, incomplete: false };
+    arms.visit_file(&file);
+    let starts: Vec<_> = std::iter::once(0)
+        .chain(original.match_indices('\n').map(|(offset, _)| offset + 1)).collect();
+    let incomplete = Cell::new(observed.parse_failed || arms.incomplete);
+    let mut witnesses = Vec::new();
+    let flow_incomplete = dataflow::visit_matched_call_origins(&file, &arms.pairs, not_found,
+        |pattern, call, origin, conditional| {
+            let (Some(source), Some(sink), Some(_origin)) =
+                (map.range(pattern.span()), map.range(call.span()), map.range(origin.span()))
+            else { incomplete.set(true); return; };
+            let line = starts.partition_point(|start| *start <= source.start);
+            witnesses.push(super::parity_preview::Witness {
+                key: (RUST_AUTH_ERROR_AS_NOT_FOUND.id(), line), anchor: source.start,
+                source, sink, excluded: !observed.ast.contains(&line),
+                conditional, guard_uncertain: None,
+            });
+        });
+    witnesses.sort_by_key(|w| (w.key, w.anchor, w.source.end, w.sink.start, w.sink.end));
+    witnesses.dedup();
+    (witnesses, flow_incomplete || incomplete.get())
+}
+
 // Narrow one-argument call shapes, like the legacy adjacent-statement
 // rules. Select the original AST operand, never a reconstructed name.
 fn target_call(mut expr: &Expr) -> Option<(&syn::Ident, &Expr)> {
@@ -1780,4 +1908,79 @@ fn list(tenant_id: Id, page: Page) {
     let (excluded, _) = forwarding_preview(Path::new("tests/service.rs"), source);
     assert_eq!(excluded.len(), 1);
     assert!(excluded[0].excluded);
+}
+
+#[test]
+fn auth_error_mapping_preview_tracks_local_not_found_alias() {
+    use crate::catalog::rule::RUST_AUTH_ERROR_AS_NOT_FOUND;
+    let source = r#"fn direct(value: Result<(), Error>) -> Result<(), Error> {
+    match value {
+        Err(Error::Forbidden) => Err(Error::NotFound),
+        other => other,
+    }
+}
+fn indirect(value: Result<(), Error>) -> Result<(), Error> {
+    match value {
+        Err(Error::Unauthorized) => {
+            let mapped = Error::NotFound;
+            let alias = mapped;
+            Err(alias)
+        }
+        other => other,
+    }
+}"#;
+    let path = Path::new("src/service.rs");
+    let (witnesses, _) = auth_error_mapping_preview(path, source);
+    let lines: BTreeSet<_> = witnesses.iter().filter(|w| !w.excluded).map(|w| w.key.1).collect();
+    assert_eq!(lines, BTreeSet::from([3, 9]), "{witnesses:?}");
+    let legacy: BTreeSet<_> = super::scan_source(path, source).iter()
+        .filter(|f| f.pattern_id == RUST_AUTH_ERROR_AS_NOT_FOUND.id()).map(|f| f.line).collect();
+    assert_eq!(legacy, BTreeSet::from([3]));
+    assert_eq!(&source[witnesses[1].source.clone()], "Err(Error::Unauthorized)");
+    assert_eq!(&source[witnesses[1].sink.clone()], "Err(alias)");
+}
+
+#[test]
+fn auth_error_mapping_preview_rejects_other_arms_and_replaced_origins() {
+    let source = r#"fn f(value: Result<(), Error>) -> Result<(), Error> {
+    match value {
+        Err(Error::Forbidden) => {
+            let mapped = Error::NotFound;
+            let mapped = Error::Forbidden;
+            Err(mapped)
+        }
+        Err(Error::Other) => Err(Error::NotFound),
+        other => other,
+    }
+}
+fn g(value: Result<(), Error>, flag: bool) -> Result<(), Error> {
+    match value {
+        Err(Error::Unauthorized) => {
+            let mut mapped = Error::NotFound;
+            if flag { mapped = Error::Forbidden; }
+            Err(mapped)
+        }
+        other => other,
+    }
+}"#;
+    let (witnesses, _) = auth_error_mapping_preview(Path::new("src/service.rs"), source);
+    assert!(witnesses.is_empty(), "{witnesses:?}");
+}
+
+#[test]
+fn auth_error_mapping_preview_preserves_optional_and_test_scope() {
+    let source = r#"#[cfg(feature = "conceal")]
+fn f(value: Result<(), Error>) -> Result<(), Error> {
+    match value {
+        Err(Error::PermissionDenied) => Err(Error::NotFound),
+        other => other,
+    }
+}"#;
+    let (witnesses, _) = auth_error_mapping_preview(Path::new("src/service.rs"), source);
+    assert_eq!(witnesses.len(), 1, "{witnesses:?}");
+    assert!(witnesses[0].conditional && !witnesses[0].excluded);
+    let (excluded, _) = auth_error_mapping_preview(Path::new("tests/service.rs"), source);
+    assert_eq!(excluded.len(), 1);
+    assert!(excluded[0].excluded);
+    assert!(auth_error_mapping_preview(Path::new("src/service.rs"), "fn broken(").1);
 }

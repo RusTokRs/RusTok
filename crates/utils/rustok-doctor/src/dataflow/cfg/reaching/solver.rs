@@ -1220,6 +1220,87 @@ pub(crate) fn visit_unread_delegation_inputs(
     incomplete
 }
 
+// D05.1: trace a selected call operand through exact local definitions in
+// its selected match arm. The caller supplies AST identities, not spans or
+// names. A single reaching definition is required at each alias step; an
+// opaque effect, merged origin or exhausted walk is not a mapping proof.
+#[cfg(test)]
+pub(crate) fn visit_matched_call_origins<'ast>(
+    file: &'ast syn::File,
+    pairs: &[(&'ast syn::Pat, &'ast syn::Expr, &'ast syn::Expr)],
+    mut classify: impl FnMut(&syn::Expr) -> bool,
+    mut visit: impl FnMut(&syn::Pat, &syn::Expr, &syn::Expr, bool),
+) -> bool {
+    use super::NodeKind;
+    let flow = FileFlow::analyze(file);
+    let solved = FileSolutions::<()>::solve(&flow);
+    let mut incomplete = solved.incomplete;
+    let mut work = QueryBudget::default();
+    let mut seen = BTreeSet::new();
+    for (root, solution) in flow.roots.iter().zip(&solved.roots) {
+        let (Ok(analysis), Ok(solution)) = (&root.result, solution) else { continue; };
+        if work.charge(analysis.root.uses.len() + analysis.graph.nodes.len()).is_err() { return true; }
+        let paths: BTreeMap<_, _> = analysis.root.uses.iter().enumerate()
+            .map(|(index, usage)| (usage.path, index)).collect();
+        let mut patterns = BTreeMap::new();
+        let mut calls = BTreeMap::new();
+        for (index, node) in analysis.graph.nodes.iter().enumerate() {
+            match &node.kind {
+                NodeKind::PatternBind(pattern) => { patterns.insert(std::ptr::from_ref(*pattern), NodeId(index)); }
+                NodeKind::Call(expr) => { calls.insert(std::ptr::from_ref(*expr), NodeId(index)); }
+                _ => {}
+            }
+        }
+        for (pair_index, &(pattern, call, argument)) in pairs.iter().enumerate() {
+            if work.charge(1).is_err() { return true; }
+            let Some(&arm) = patterns.get(&std::ptr::from_ref(pattern)) else { continue; };
+            let Some(&sink) = calls.get(&std::ptr::from_ref(call)) else { incomplete = true; continue; };
+            seen.insert(pair_index);
+            if !solution.at(sink).is_some_and(State::is_reachable) { continue; }
+            match analysis.graph.dominates(arm, sink, &mut work) {
+                Ok(true) => {}
+                Ok(false) => { incomplete = true; continue; }
+                Err(_) => return true,
+            }
+            let mut current = argument;
+            let mut visited = BTreeSet::new();
+            let mut finished = false;
+            for _ in 0..128 {
+                if work.charge(128).is_err() { return true; }
+                let Some(expr) = transparent(current, 128) else { incomplete = true; break; };
+                if classify(expr) {
+                    visit(pattern, call, expr, root.optional
+                        || analysis.root.optional_expressions.contains(&std::ptr::from_ref(call))
+                        || analysis.root.optional_expressions.contains(&std::ptr::from_ref(expr)));
+                    finished = true;
+                    break;
+                }
+                let syn::Expr::Path(path) = expr else { finished = true; break; };
+                let Some(&index) = paths.get(&std::ptr::from_ref(path)) else { incomplete = true; break; };
+                let UseLink::Reached { definitions, unknown } = &analysis.uses[index] else {
+                    incomplete = true;
+                    break;
+                };
+                if *unknown || definitions.len() != 1 { incomplete = true; break; }
+                let definition_id = definitions[0];
+                if !visited.insert(definition_id) { incomplete = true; break; }
+                let Some(definition) = analysis.definitions.get(definition_id.0) else { return true; };
+                let Some(node) = analysis.graph.node(definition.node) else { return true; };
+                let Some(value) = rhs(&node.kind, definition.kind) else { finished = true; break; };
+                // Do not import a same-named value from a different arm.
+                match analysis.graph.dominates(arm, definition.node, &mut work) {
+                    Ok(true) => {}
+                    Ok(false) => { finished = true; break; }
+                    Err(_) => return true,
+                }
+                current = value;
+            }
+            if !finished { incomplete = true; }
+        }
+    }
+    incomplete || seen.len() != pairs.len()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

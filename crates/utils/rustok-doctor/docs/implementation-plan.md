@@ -412,7 +412,7 @@ target work and evidence, not functionality that already exists.
   actual corpus results remain outstanding. The rehearsal is not a
   production selector, and no rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D05.1 delegation input identity preview (see D05.1; D04 verification remains pending).
+- Latest implementation slice: D05.1 auth-error mapping provenance preview (see D05.1; D04 verification remains pending).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
@@ -1410,6 +1410,14 @@ checks pass and no permanent parallel analysis path exists for the same facts.
   outside coverage. This is not proof that a read forwards a value or that
   an omitted value violates the owner contract. Three authored regression
   fixtures, unrun; no production activation. Input main: `1b852857cb04a3328db98ef2341f0005ff81e1e0`.
+  Fourth implementation slice: test-only auth-error mapping projects explicit
+  denial match-arm tails/returns through exact singleton reaching definitions
+  of local Err operands. Pattern and sink must belong to the same completed
+  root and the selected arm must dominate the call. Shadowing, alternative
+  definitions, unrelated arms, optional/test paths have authored regressions.
+  No type resolution or concealment-policy verdict; ambiguous and opaque
+  origins remain unassessed. Three fixtures authored, unrun; no production
+  activation. Input main: `119cc658fce19a058a9f808ef556946941884edb`.
 - [ ] D05.2 — Transaction lifetime/finalization, outbox, event and cache
   ordering, retries, state transitions and mutation/result propagation:
   distinguish deferred execution and changed identities; do not claim actual
