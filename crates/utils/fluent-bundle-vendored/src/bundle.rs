@@ -506,7 +506,7 @@ impl<R, M> FluentBundle<R, M> {
         if scope.limit_hit() {
             return Cow::Borrowed("");
         }
-        let formatted = value.into_string(&scope);
+        let formatted = value.into_string_without_formatter(&scope);
         if formatted.len() > MAX_FORMATTED_BYTES {
             scope.fail_output_limit();
             Cow::Borrowed("")
