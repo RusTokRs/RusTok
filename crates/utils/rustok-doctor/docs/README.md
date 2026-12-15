@@ -69,7 +69,11 @@ console and Markdown reports identify incomplete AST coverage; JSON exposes
 occurred in the baseline. Advisory scans still emit findings normally, but
 `--strict` and `--fail-on` return operational exit code 2 if current or
 baseline AST coverage is incomplete. This does not add a diagnostic rule.
-The finding-only library API remains best effort. Direct equality with
+The finding-only library API remains best effort. Length conversion findings
+preserve the target type; widening advice is conditional on the source type
+and target width. Lease-owner formats, identity defaults, SQLite lock arms,
+local include shims and Error-derived source fields remain heuristic because
+owner contracts, types and name resolution are not established by syntax. Direct equality with
 `Uuid::nil()` is an idiom review (P2 heuristic), not proof of incorrect
 identity handling or a measured performance regression.
 

@@ -909,11 +909,11 @@
         "pattern_id": "P-NIL-IDENTITY-FALLBACK",
         "rule_name": "Critical Identity Fallback Leakage",
         "severity": "P0-CRITICAL",
-        "confidence": "high",
+        "confidence": "heuristic",
         "line": 2,
         "content": "let owner_id = owner.unwrap_or_default();",
-        "message": "Defaulting critical identity to Nil/Default UUID. Missing entity authority must fail closed.",
-        "suggested_fix": "entity_id.ok_or(DomainError::IdentityRequired)?"
+        "message": "Possible default identity fallback. Verify the value type and whether absence must fail closed.",
+        "suggested_fix": "Propagate missing required identity or preserve an explicitly documented optional/default identity contract."
       },
       {
         "pattern_id": "P-TENANT-FALLBACK-LEAK",
@@ -929,11 +929,11 @@
         "pattern_id": "P-NIL-IDENTITY-FALLBACK",
         "rule_name": "Critical Identity Fallback Leakage",
         "severity": "P0-CRITICAL",
-        "confidence": "high",
+        "confidence": "heuristic",
         "line": 4,
         "content": "let tenant_id: Uuid = owner.unwrap_or_else(Uuid::nil);",
-        "message": "Defaulting critical identity to Nil/Default UUID. Missing entity authority must fail closed.",
-        "suggested_fix": "entity_id.ok_or(DomainError::IdentityRequired)?"
+        "message": "Possible default identity fallback. Verify the value type and whether absence must fail closed.",
+        "suggested_fix": "Propagate missing required identity or preserve an explicitly documented optional/default identity contract."
       }
     ]
   },

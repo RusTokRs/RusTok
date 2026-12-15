@@ -2946,3 +2946,60 @@ fn nil_uuid_comparison_is_an_idiom_review_not_a_proven_defect() {
     assert_eq!(finding.severity, rustok_doctor::Severity::Medium);
     assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
 }
+
+#[test]
+fn length_conversion_advice_preserves_the_target_type() {
+    let source = r#"fn lengths(items: &[u8]) {
+    let a = u64::try_from(items.len()).unwrap();
+    let b = usize::try_from(items.len()).unwrap();
+    let c = i64::try_from(items.len()).unwrap();
+    let d = u32::try_from(items.len()).expect("fits");
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
+    let conversions: Vec<_> = findings.iter().filter(|f| f.pattern_id == "P-TRY-FROM-LEN-PANIC").collect();
+    assert_eq!(conversions.len(), 4);
+    for (finding, severity) in conversions.iter().zip([
+        rustok_doctor::Severity::Medium,
+        rustok_doctor::Severity::Medium,
+        rustok_doctor::Severity::High,
+        rustok_doctor::Severity::High,
+    ]) {
+        assert_eq!(finding.severity, severity);
+        assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+    }
+    assert!(conversions[3].suggested_fix.as_deref().unwrap().contains("Preserve the target integer type"));
+}
+
+#[test]
+fn include_scan_preserves_multiline_positions_and_ignores_literal_text() {
+    let source = r##"const EXAMPLE: &str = r#"include!("fake.rs");"#;
+fn unrelated() { let unrelated_shim = 1; }
+include!(
+    "first.rs"
+);
+mod pricing_shim {}
+include!("second.rs");
+"##;
+    let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
+    let includes: Vec<_> = findings.iter().filter(|f| f.pattern_id == "P-ZERO-INCLUDE").map(|f| f.line).collect();
+    assert_eq!(includes, [3, 7]);
+    let shadow: Vec<_> = findings.iter().filter(|f| f.pattern_id == "P-SHADOW-MACRO-HIJACK").collect();
+    assert_eq!(shadow.len(), 1);
+    assert_eq!(shadow[0].line, 7);
+    assert_eq!(shadow[0].confidence, rustok_doctor::Confidence::Heuristic);
+}
+
+#[test]
+fn lease_owner_format_is_a_review_candidate_not_proof_of_collision() {
+    let source = r#"fn run() {
+    claim_lease(format!("worker-{}", instance_id));
+    let example = "claim_lease(format!(\"worker-{}\", id))";
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
+    let leases: Vec<_> = findings.iter().filter(|f| f.pattern_id == "P-DISTRIBUTED-LEASE-OWNER").collect();
+    assert_eq!(leases.len(), 1);
+    assert_eq!(leases[0].line, 2);
+    assert_eq!(leases[0].confidence, rustok_doctor::Confidence::Heuristic);
+}
