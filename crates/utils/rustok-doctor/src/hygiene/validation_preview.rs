@@ -137,6 +137,67 @@ fn validation_result(mut expr: &Expr) -> bool {
     false
 }
 
+// D05.1: a separate fixture producer until the new rule has its own
+// parity review. Do not expand the nine-rule D04 approval set implicitly.
+#[cfg(test)]
+fn fail_open_preview(path: &Path, original: &str) -> (Vec<super::parity_preview::Witness>, bool) {
+    use std::cell::Cell;
+    use crate::catalog::rule::RUST_VALIDATION_FAIL_OPEN;
+    use dataflow::Classification::{Candidate, Unknown};
+
+    fn select(expr: &Expr) -> Option<&Expr> {
+        let Expr::MethodCall(call) = expr else { return None; };
+        if !call.attrs.is_empty() || call.turbofish.is_some()
+            || call.method != "unwrap_or" || call.args.len() != 1 { return None; }
+        let mut fallback = call.args.first()?;
+        for _ in 0..128 {
+            match fallback {
+                Expr::Paren(value) if value.attrs.is_empty() => fallback = &value.expr,
+                Expr::Group(value) if value.attrs.is_empty() => fallback = &value.expr,
+                Expr::Lit(value) if value.attrs.is_empty()
+                    && matches!(&value.lit, syn::Lit::Bool(value) if value.value) =>
+                    return Some(call.receiver.as_ref()),
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    let Ok(file) = syn::parse_file(original) else { return (Vec::new(), true); };
+    let Some(map) = SourceMap::new(original, &file) else { return (Vec::new(), true); };
+    let observed = super::parity_preview::Observed::scan(path, original);
+    let starts: Vec<_> = std::iter::once(0)
+        .chain(original.match_indices('\n').map(|(offset, _)| offset + 1)).collect();
+    let incomplete = Cell::new(observed.parse_failed);
+    let classify = |expr: &Expr| {
+        if !validation_result(expr) { return Unknown; }
+        // A named validation-shaped call is not a resolved return-type
+        // contract. Keep may-origins, including across opaque effects.
+        match map.range(expr.span()) {
+            Some(range) => Candidate((range.start, range.end)),
+            None => { incomplete.set(true); Unknown }
+        }
+    };
+    let mut witnesses = Vec::new();
+    let flow_incomplete = dataflow::visit_completed_calls(&file, classify, None, select,
+        |expr, origins, conditional| {
+            let Expr::MethodCall(call) = expr else { incomplete.set(true); return; };
+            let (Some(anchor), Some(sink)) = (map.range(expr.span()), map.range(call.method.span()))
+            else { incomplete.set(true); return; };
+            let line = starts.partition_point(|start| *start <= anchor.start);
+            for (start, end) in origins {
+                witnesses.push(super::parity_preview::Witness {
+                    key: (RUST_VALIDATION_FAIL_OPEN.id(), line),
+                    source: start..end, sink: sink.clone(), anchor: anchor.start,
+                    excluded: !observed.ast.contains(&line), conditional, guard_uncertain: None,
+                });
+            }
+        });
+    witnesses.sort_by_key(|w| (w.key, w.anchor, w.source.start, w.source.end, w.sink.start));
+    witnesses.dedup();
+    (witnesses, flow_incomplete || incomplete.get())
+}
+
 // Narrow one-argument call shapes, like the legacy adjacent-statement
 // rules. Select the original AST operand, never a reconstructed name.
 fn target_call(mut expr: &Expr) -> Option<(&syn::Ident, &Expr)> {
@@ -1334,4 +1395,53 @@ fn explicit_parenthesized_success_retains_return_evidence() {
     assert!(parity.shared.contains(&key), "{parity:?}");
     assert!(parity.witnesses.iter().any(|witness| witness.key == key
         && text[witness.sink.clone()].starts_with("return (")));
+}
+
+#[test]
+fn fail_open_preview_retains_direct_legacy_candidate_and_tracks_local_alias() {
+    use crate::catalog::rule::RUST_VALIDATION_FAIL_OPEN;
+    let source = r#"fn direct(input: Input) -> bool {
+    validate(input).unwrap_or(true)
+}
+fn indirect(input: Input) -> bool {
+    let decision = validate(input);
+    let alias = decision;
+    alias.unwrap_or(true)
+}"#;
+    let path = Path::new("src/service.rs");
+    let (witnesses, _) = fail_open_preview(path, source);
+    let legacy = super::scan_source(path, source);
+    let legacy_lines: BTreeSet<_> = legacy.iter().filter(|f| f.pattern_id == RUST_VALIDATION_FAIL_OPEN.id())
+        .map(|f| f.line).collect();
+    assert_eq!(legacy_lines, BTreeSet::from([2]));
+    let lines: BTreeSet<_> = witnesses.iter().filter(|w| !w.excluded).map(|w| w.key.1).collect();
+    assert_eq!(lines, BTreeSet::from([2, 7]), "{witnesses:?}");
+    for witness in &witnesses {
+        assert_eq!(&source[witness.source.clone()], "validate(input)");
+        assert_eq!(&source[witness.sink.clone()], "unwrap_or");
+    }
+}
+
+#[test]
+fn fail_open_preview_respects_false_fallback_scope_and_conditional_metadata() {
+    let source = r#"fn safe(input: Input) -> bool {
+    validate(input).unwrap_or(false)
+}
+fn independent(input: Input, unrelated: Option<bool>) -> bool {
+    let _decision = validate(input);
+    unrelated.unwrap_or(true)
+}
+#[cfg(feature = "policy")]
+fn optional(input: Input) -> bool {
+    authorize(input).unwrap_or((true))
+}"#;
+    let path = Path::new("src/service.rs");
+    let (witnesses, _) = fail_open_preview(path, source);
+    assert_eq!(witnesses.len(), 1, "{witnesses:?}");
+    assert!(witnesses[0].conditional && !witnesses[0].excluded);
+    assert_eq!(&source[witnesses[0].source.clone()], "authorize(input)");
+    let (excluded, _) = fail_open_preview(Path::new("tests/service.rs"), source);
+    assert_eq!(excluded.len(), 1);
+    assert!(excluded[0].excluded);
+    assert!(fail_open_preview(path, "fn invalid(").1);
 }

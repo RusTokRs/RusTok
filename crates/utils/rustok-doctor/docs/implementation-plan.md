@@ -412,7 +412,7 @@ target work and evidence, not functionality that already exists.
   actual corpus results remain outstanding. The rehearsal is not a
   production selector, and no rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D04.3 diagnostic contract consolidation (see above).
+- Latest implementation slice: D05.1 fail-open provenance preview (see D05.1; D04 verification remains pending).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
@@ -1383,6 +1383,15 @@ checks pass and no permanent parallel analysis path exists for the same facts.
 - [ ] D05.1 — Authorization, fail-open, tenant identity/isolation, filtered
   query use and bounded owner facts: check final targets and all relevant
   paths, preserve independent defense-in-depth and explicit owner policy.
+  First implementation slice (in parallel with pending D04 verification):
+  test-only `fail_open_preview` reuses completed-call property propagation
+  for `P-RUST-VALIDATION-FAIL-OPEN`, retaining original validation origin
+  and fallback method spans through local bindings/aliases. Direct legacy
+  positive and newly proposed indirect candidates remain distinct; false
+  fallback, unrelated receiver, optional cfg and test-path controls are
+  covered by authored, unrun fixtures. May-origins are not resolved types
+  or a proof of unauthorized access. No production activation or D04
+  approval-set expansion. Input main: `7c4cd742d31bd539eca7506239988b10b43c8a22`.
 - [ ] D05.2 — Transaction lifetime/finalization, outbox, event and cache
   ordering, retries, state transitions and mutation/result propagation:
   distinguish deferred execution and changed identities; do not claim actual
