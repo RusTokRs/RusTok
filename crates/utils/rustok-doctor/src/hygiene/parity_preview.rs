@@ -6,6 +6,7 @@ use crate::catalog::rule::RAW_SQL_INTERP;
 use super::{sql::flow_preview, validation_preview};
 
 pub(super) type Key = (&'static str, usize);
+type LegacyOccurrence = (Option<usize>, Option<(Range<usize>, Range<usize>)>);
 
 /// Preserve original byte ranges alongside the projected comparison key.
 /// A second location is evidence, not automatic equivalence to a finding.
@@ -50,6 +51,7 @@ pub(super) struct Observed {
     pub(super) legacy: BTreeSet<Key>,
     legacy_multiple: BTreeMap<Key, usize>,
     legacy_anchors: BTreeMap<Key, Vec<Option<usize>>>,
+    legacy_endpoints: BTreeMap<Key, Vec<LegacyOccurrence>>,
     pub(super) sql: BTreeSet<usize>,
     pub(super) lexical_guard: BTreeSet<usize>,
     pub(super) ast: BTreeSet<usize>,
@@ -60,7 +62,7 @@ impl Observed {
     pub(super) fn scan(path: &Path, original: &str) -> Self {
         let mut result = Self {
             legacy: BTreeSet::new(), legacy_multiple: BTreeMap::new(),
-            legacy_anchors: BTreeMap::new(), sql: BTreeSet::new(),
+            legacy_anchors: BTreeMap::new(), legacy_endpoints: BTreeMap::new(), sql: BTreeSet::new(),
             lexical_guard: BTreeSet::new(), ast: BTreeSet::new(),
             parse_failed: false,
         };
@@ -70,10 +72,11 @@ impl Observed {
                 if sql { result.sql.insert(line); }
                 if guard { result.lexical_guard.insert(line); }
                 if ast { result.ast.insert(line); }
-            }, |line, rule, anchor| {
+            }, |line, rule, anchor, endpoints| {
                 if rule == RAW_SQL_INTERP.id() || validation_preview::RULES.contains(&rule) {
                     *observed_occurrences.entry((rule, line)).or_insert(0) += 1;
                     result.legacy_anchors.entry((rule, line)).or_default().push(anchor);
+                    result.legacy_endpoints.entry((rule, line)).or_default().push((anchor, endpoints));
                 }
             });
         for finding in findings.into_iter().filter(|finding|
@@ -111,6 +114,7 @@ struct Report {
     possible_anchor_deltas: BTreeSet<(Key, Key)>,
     // Shared line keys can still refer to distinct primary occurrences.
     anchor_deltas: BTreeMap<Key, (Vec<Option<usize>>, Vec<usize>)>,
+    endpoint_deltas: BTreeMap<Key, Vec<LegacyOccurrence>>,
     conditional_sql: Vec<usize>,
     conditional_validation: BTreeSet<Key>,
     split_sql_anchors: Vec<(usize, usize)>,
@@ -181,6 +185,32 @@ impl Report {
         }
     }
 
+    // A legacy statement may enclose the preview expression. Require both
+    // endpoints of one occurrence, not merely equal projected line/anchor.
+    // Containment is syntactic compatibility, not resolved semantic identity.
+    fn reconcile_endpoints(&mut self, observed: &Observed) {
+        self.endpoint_deltas.clear();
+        let contains = |outer: &Range<usize>, inner: &Range<usize>| {
+            outer.start <= inner.start && inner.end <= outer.end && inner.start < inner.end
+        };
+        for &key in &self.shared {
+            if key.0 == RAW_SQL_INTERP.id() || key.0 == "P-CHECK-THEN-UNWRAP" { continue; }
+            let legacy = observed.legacy_endpoints.get(&key).cloned().unwrap_or_default();
+            let preview: Vec<_> = self.witnesses.iter()
+                .filter(|w| w.key == key && !w.excluded).collect();
+            let matches = |entry: &LegacyOccurrence, witness: &Witness| {
+                entry.0 == Some(witness.anchor) && entry.1.as_ref().is_some_and(|(source, sink)|
+                    contains(source, &witness.source) && contains(sink, &witness.sink))
+            };
+            if legacy.is_empty() || legacy.len() != preview.len()
+                || legacy.iter().any(|entry| preview.iter().filter(|w| matches(entry, w)).count() != 1)
+                || preview.iter().any(|w| legacy.iter().filter(|entry| matches(entry, w)).count() != 1)
+            {
+                self.endpoint_deltas.insert(key, legacy);
+            }
+        }
+    }
+
     fn record_missing(&mut self, keys: impl IntoIterator<Item = Key>, incomplete: bool) {
         if incomplete {
             self.unassessed_legacy.extend(keys);
@@ -211,7 +241,8 @@ impl Report {
             };
             let has_delta = self.legacy_only.iter().chain(&self.unassessed_legacy)
                 .chain(&self.preview_only).any(|(id, _)| *id == rule)
-                || self.anchor_deltas.keys().any(|(id, _)| *id == rule);
+                || self.anchor_deltas.keys().any(|(id, _)| *id == rule)
+                || self.endpoint_deltas.keys().any(|(id, _)| *id == rule);
             let conditional = if rule == RAW_SQL_INTERP.id() {
                 !self.conditional_sql.is_empty()
             } else {
@@ -279,6 +310,7 @@ fn compare(path: &Path, original: &str) -> Report {
     ordered_witnesses(&mut report.witnesses);
     report.reconcile_witnesses(original);
     report.reconcile_anchors(&observed);
+    report.reconcile_endpoints(&observed);
     // Hints never move keys between categories, including incomplete groups.
     let missing = report.legacy_only.union(&report.unassessed_legacy).copied().collect();
     report.possible_anchor_deltas = alternate_anchors(original, &report.witnesses,
@@ -377,6 +409,7 @@ struct CorpusRow {
     multiple_sql_origins: usize,
     uncertain_guards: usize,
     anchor_deltas: usize,
+    endpoint_deltas: usize,
     incomplete_files: usize,
 }
 
@@ -400,6 +433,7 @@ impl CorpusRow {
         self.multiple_sql_origins += count(&report.multiple_sql_origins);
         self.uncertain_guards += count(&report.uncertain_guards);
         self.anchor_deltas += report.anchor_deltas.keys().filter(|(id, _)| *id == rule).count();
+        self.endpoint_deltas += report.endpoint_deltas.keys().filter(|(id, _)| *id == rule).count();
         self.incomplete_files += usize::from(report.parse_failed
             || if sql { report.sql_incomplete } else { report.validation_incomplete });
     }
@@ -416,6 +450,7 @@ impl CorpusRow {
         if self.multiple_sql_origins != 0 { blockers.push("multiple SQL origins"); }
         if self.uncertain_guards != 0 { blockers.push("uncertain guard evidence"); }
         if self.anchor_deltas != 0 { blockers.push("different or unavailable primary anchors"); }
+        if self.endpoint_deltas != 0 { blockers.push("different or unavailable AST endpoints"); }
         if self.incomplete_files != 0 { blockers.push("incomplete files"); }
         blockers
     }
@@ -859,4 +894,26 @@ fn legacy_lexical_guard_keeps_negation_and_original_byte_offset() {
     let key = ("P-CHECK-THEN-UNWRAP", 2);
     let observed = Observed::scan(Path::new("src/service.rs"), source);
     assert_eq!(observed.legacy_anchors.get(&key), Some(&vec![source.find("!value.is_some()")]));
+}
+
+#[test]
+fn matching_primary_anchor_does_not_hide_a_different_validation_source() {
+    let rule = "P-RUST-VALIDATION-BEFORE-SUCCESS";
+    let source = "fn f(input: Input) -> Result<(), E> {\n    let decision = validate(&input);\n    Ok(())\n}";
+    let path = Path::new("src/service.rs");
+    let key = (rule, 3);
+    let observed = Observed::scan(path, source);
+    let mut report = compare(path, source);
+    assert!(report.shared.contains(&key), "{report:?}");
+    assert!(!report.anchor_deltas.contains_key(&key) && !report.endpoint_deltas.contains_key(&key), "{report:?}");
+    let witness = report.witnesses.iter_mut().find(|w| w.key == key).unwrap();
+    let other = source.find("decision").unwrap();
+    witness.source = other..other + "decision".len();
+    report.reconcile_endpoints(&observed);
+    assert!(report.endpoint_deltas.contains_key(&key));
+    assert!(!report.anchor_deltas.contains_key(&key));
+    assert_eq!(report.rehearsal(&BTreeSet::from([rule])).0[rule], Producer::Legacy);
+    let mut row = CorpusRow::default();
+    row.observe(rule, &report, false);
+    assert!(row.blockers().contains(&"different or unavailable AST endpoints"));
 }

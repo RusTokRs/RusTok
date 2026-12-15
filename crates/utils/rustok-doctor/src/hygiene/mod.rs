@@ -512,7 +512,7 @@ pub(crate) fn scan_crate_source_with_status(
     content: &str,
     dev_only_crates: &BTreeSet<String>,
 ) -> (Vec<Finding>, Option<String>) {
-    scan_crate_source_observed(path, content, dev_only_crates, |_, _, _, _| {}, |_, _, _| {})
+    scan_crate_source_observed(path, content, dev_only_crates, |_, _, _, _| {}, |_, _, _, _| {})
 }
 
 // Migration fixtures observe the scanner's existing SQL, lexical guard
@@ -522,7 +522,7 @@ fn scan_crate_source_observed(
     content: &str,
     dev_only_crates: &BTreeSet<String>,
     mut observe_line: impl FnMut(usize, bool, bool, bool),
-    mut observe_occurrence: impl FnMut(usize, &'static str, Option<usize>),
+    mut observe_occurrence: impl FnMut(usize, &'static str, Option<usize>, Option<(std::ops::Range<usize>, std::ops::Range<usize>)>),
 ) -> (Vec<Finding>, Option<String>) {
     let file = source::report_path(path);
     let name = path
@@ -1005,10 +1005,15 @@ fn scan_crate_source_observed(
         let map = crate::dataflow::SourceMap::new(content, &parsed);
         for (line, rule, _span) in ast_occurrences {
             #[cfg(test)]
-            let anchor = _span.and_then(|span| map.as_ref()?.range(span).map(|range| range.start));
+            let anchor = _span.and_then(|(span, _, _)| map.as_ref()?.range(span).map(|range| range.start));
+            #[cfg(test)]
+            let evidence = _span.and_then(|(_, source, sink)| {
+                let map = map.as_ref()?;
+                Some((map.range(source)?, map.range(sink)?))
+            });
             #[cfg(not(test))]
-            let anchor = None;
-            observe_occurrence(line, rule, anchor);
+            let (anchor, evidence) = (None, None);
+            observe_occurrence(line, rule, anchor, evidence);
         }
         for finding in ast_findings {
             if finding.line == 0 || finding.line > scan.lines.len() {
@@ -1063,7 +1068,7 @@ fn check_rules(
     scan: &mut Scan<'_>,
     context: RuleContext<'_>,
     sql_bindings: &mut BTreeMap<usize, BTreeMap<String, bool>>,
-    observe_occurrence: &mut impl FnMut(usize, &'static str, Option<usize>),
+    observe_occurrence: &mut impl FnMut(usize, &'static str, Option<usize>, Option<(std::ops::Range<usize>, std::ops::Range<usize>)>),
 ) {
     let RuleContext {
         index,
@@ -1281,7 +1286,7 @@ fn check_rules(
             if window.contains(&unwrap_pattern) || window.contains(&expect_prefix) {
                 let anchor = captures.get(1).map(|predicate|
                     lines[index].start + syntax.len() - syntax.trim_start().len() + predicate.start());
-                observe_occurrence(number, CHECK_THEN_UNWRAP.id(), anchor);
+                observe_occurrence(number, CHECK_THEN_UNWRAP.id(), anchor, None);
                 scan.add(
                     number,
                     CHECK_THEN_UNWRAP,
@@ -1625,7 +1630,7 @@ fn check_rules(
         let code_window = scan.code_window(index, 16);
         let syntax_window = scan.syntax_window(index, 16);
         if let Some(anchor) = sql::check(code_window, syntax_window, depth, sql_bindings) {
-            observe_occurrence(number, RAW_SQL_INTERP.id(), Some(lines[index].start + anchor));
+            observe_occurrence(number, RAW_SQL_INTERP.id(), Some(lines[index].start + anchor), None);
             scan.add(number, RAW_SQL_INTERP, "Unprepared SQL Interpolation", Severity::Critical,
                 "Unprepared SQL contains formatted values. Verify their origin and parameterize query data.",
                 "Statement::from_sql_and_values(db.get_database_backend(), sql, values)");

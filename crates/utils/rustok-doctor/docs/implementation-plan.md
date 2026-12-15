@@ -352,6 +352,12 @@ target work and evidence, not functionality that already exists.
   origins/sinks still block review. Preserve first-positive lexical reporting
   and existing public findings. Two regression fixtures authored, unrun.
   Input main: `5f5325a900e75673e203f2658feb63a272fdf23a`.
+- D04.3 AST endpoint reconciliation slice: capture source and sink spans
+  at the seven migrated AST reporting sites. Compare both endpoints of
+  eligible shared occurrences; missing, incompatible or ambiguous pairs
+  block rehearsal and corpus readiness. Scope containment is not semantic
+  proof; lexical rules still have primary-anchor comparison only. One
+  regression authored, unrun. Input main: `92a5b9306ef66b98efc8e3f751c58acec6ee2793`.
 - Next implementation task: D04.3 — execute scoped checks and corpus runner,
   identify representative verified production positives for missing rules,
   review remaining diagnostic-anchor and semantic deltas, and record per-rule
@@ -360,7 +366,7 @@ target work and evidence, not functionality that already exists.
   actual corpus results remain outstanding. The rehearsal is not a
   production selector, and no rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D04.3 lexical primary-anchor reconciliation (see above).
+- Latest implementation slice: D04.3 AST endpoint reconciliation (see above).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.

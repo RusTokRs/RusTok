@@ -14,10 +14,12 @@ use syn::{
     Signature, Token, Type, TypeParamBound, TypePath, UnOp, WherePredicate,
 };
 
+pub(in crate::hygiene) type EvidenceSpans = (proc_macro2::Span, proc_macro2::Span, proc_macro2::Span);
+
 pub(super) fn scan_observed(
     file: &syn::File,
     lines: &[crate::source::SourceLine<'_>],
-) -> (Vec<AstFinding>, Vec<(usize, &'static str, Option<proc_macro2::Span>)>) {
+) -> (Vec<AstFinding>, Vec<(usize, &'static str, Option<EvidenceSpans>)>) {
     let mut visitor = RustPatternVisitor {
         source_lines: lines,
         ..RustPatternVisitor::default()
@@ -29,7 +31,7 @@ pub(super) fn scan_observed(
 #[derive(Default)]
 struct RustPatternVisitor<'a> {
     findings: Vec<AstFinding>,
-    observations: Vec<(usize, &'static str, Option<proc_macro2::Span>)>,
+    observations: Vec<(usize, &'static str, Option<EvidenceSpans>)>,
     reported: BTreeSet<(usize, &'static str)>,
     source_lines: &'a [crate::source::SourceLine<'a>],
     loop_depth: usize,
@@ -80,18 +82,18 @@ impl RustPatternVisitor<'_> {
     // changing the public line-based finding or its deduplication policy.
     fn add_at(
         &mut self,
-        span: proc_macro2::Span,
+        spans: EvidenceSpans,
         pattern_id: crate::catalog::Rule,
         rule_name: &'static str,
         severity: Severity,
         message: impl Into<String>,
         suggested_fix: impl Into<String>,
     ) {
-        let line = span.start().line;
+        let line = spans.0.start().line;
         if line == 0 { return; }
         self.add(line, pattern_id, rule_name, severity, message, suggested_fix);
         if let Some(observation) = self.observations.last_mut() {
-            observation.2 = Some(span);
+            observation.2 = Some(spans);
         }
     }
 
