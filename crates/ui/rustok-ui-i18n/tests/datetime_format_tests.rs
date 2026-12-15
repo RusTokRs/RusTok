@@ -1258,3 +1258,65 @@ fn unsupported_date_component_combinations_are_rejected() {
         );
     }
 }
+
+#[test]
+fn localized_offset_components_use_the_instant_at_dst_transitions() {
+    const SOURCE: &str = r#"
+short = { DATETIME($date, hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "America/New_York", timeZoneName: "shortOffset") }
+long = { DATETIME($date, hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "America/New_York", timeZoneName: "longOffset") }
+india = { DATETIME($date, hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "Asia/Kolkata", timeZoneName: "longOffset") }
+utc = { DATETIME($date, hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZoneName: "shortOffset") }
+nested = { DATETIME(DATETIME($date, hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "America/New_York", timeZoneName: "shortOffset"), timeZone: "Asia/Kolkata", timeZoneName: "longOffset") }
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en-US", SOURCE)];
+    let eager = UiMessages::new("en-US", BUNDLES);
+    let lazy = LazyUiMessages::new("en-US", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    for (key, instant, expected) in [
+        ("short", "2025-03-09T06:59:00Z", "01:59 GMT-5"),
+        ("short", "2025-03-09T07:00:00Z", "03:00 GMT-4"),
+        ("long", "2025-11-02T01:30:00-04:00", "01:30 GMT-04:00"),
+        ("long", "2025-11-02T01:30:00-05:00", "01:30 GMT-05:00"),
+        ("india", "2025-01-15T04:00:00Z", "09:30 GMT+05:30"),
+        ("nested", "2025-01-15T04:00:00Z", "09:30 GMT+05:30"),
+        ("utc", "2025-01-15T04:00:00Z", "04:00 GMT"),
+    ] {
+        let args = fluent_args!(date = instant);
+        for result in [
+            eager.try_format(Some("en-US"), key, Some(&args)),
+            lazy.try_format(Some("en-US"), key, Some(&args)),
+            prepared.try_format(Some("en-US"), key, Some(&args)),
+        ] {
+            let actual = strip_isolates(&result.unwrap())
+                .replace(['\u{a0}', '\u{202f}'], " ")
+                .replace('\u{2212}', "-");
+            assert_eq!(actual, expected, "{key}: {instant}");
+        }
+    }
+    for date in ["2025-01-15", "2025-01-15T04:00:00"] {
+        let args = fluent_args!(date = date);
+        assert!(matches!(
+            eager.try_format(Some("en-US"), "utc", Some(&args)),
+            Err(I18nError::DateTimeFormattingFailed { .. })
+        ));
+    }
+}
+
+#[test]
+fn unsupported_or_civil_offset_component_literals_fail_admission() {
+    use rustok_ui_i18n::{build_fluent_bundle, extract_locale_entry_schemas};
+    for source in [
+        r#"value = { DATETIME("2025-01-15T04:00:00", hour: "2-digit", minute: "2-digit", timeZoneName: "shortOffset") }"#,
+        r#"value = { DATETIME($date, hour: "2-digit", minute: "2-digit", timeZoneName: "invalid") }"#,
+        r#"value = { DATETIME($date, timeStyle: "short", timeZoneName: "longOffset") }"#,
+    ] {
+        assert!(matches!(
+            build_fluent_bundle("en-US", source),
+            Err(BundleBuildError::InvalidDateTime { .. })
+        ));
+        assert!(matches!(
+            extract_locale_entry_schemas("en-US", source),
+            Err(BundleBuildError::InvalidDateTime { .. })
+        ));
+    }
+}

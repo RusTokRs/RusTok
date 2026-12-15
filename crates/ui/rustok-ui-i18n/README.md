@@ -310,7 +310,10 @@ and are **not** implemented by the current runtime:
   numeric year. Only ICU4X-representable combinations are admitted; incompatible
   field widths, unsupported combinations and mixtures with time components or
   style shortcuts are rejected. See the public API guide for the exact subset.
-  Localized zone-name display, remaining ECMA-402 field widths, mixed date/time
+  Time-only components also accept `timeZoneName: "shortOffset"` or
+  `"longOffset"` with an instant. Offsets are derived from the original instant
+  using chrono-tz and localized by ICU4X. Specific and generic zone names,
+  remaining ECMA-402 field widths, mixed date/time
   components and time styles long/full remain unsupported. The explicit formatter
   honors complete Unicode locale preferences, while Fluent uses the source catalog locale.
   Malformed or unrecognized values rejected by ICU4X's strict preference parser

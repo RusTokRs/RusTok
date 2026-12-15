@@ -223,6 +223,13 @@ admitted. Widths are mapped to ICU4X length and alignment; locale-specific
 patterns may differ from Intl. Date-only components accept civil dates without
 a zone, inherit explicit options and follow the existing instant/zone policy.
 
+Explicit time-only components can also include `timeZoneName: "shortOffset"`
+or `"longOffset"`. These require an instant, even when the zone defaults to UTC.
+The effective IANA offset is calculated from the original instant, including
+DST overlaps and gaps; ICU4X owns localized offset text and layout. The
+formatter cache includes the offset display style, not the date or zone.
+Specific/generic names and zone display with other field sets remain pending.
+
 The style cache remains finite (14 default combinations plus at most
 64 explicit preference/style/component combinations per bundle). ICU4X owns data availability.
 

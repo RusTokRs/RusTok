@@ -14,7 +14,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use chrono::{
-    DateTime as ChronoDateTime, Datelike, LocalResult, NaiveDate, NaiveDateTime, TimeZone,
+    DateTime as ChronoDateTime, Datelike, LocalResult, NaiveDate, NaiveDateTime, Offset, TimeZone,
     Timelike, Utc,
 };
 use chrono_tz::Tz;
@@ -22,8 +22,9 @@ use fluent_bundle::types::FluentType;
 use fluent_bundle::{FluentArgs, FluentValue};
 use fluent_syntax::{ast, unicode::unescape_unicode_to_string};
 use icu_datetime::fieldsets::enums::{CalendarPeriodFieldSet, DateFieldSet};
-use icu_datetime::fieldsets::{D, DE, E, M, MD, MDE, T, Y, YM, YMD, YMDE, YMDET, YMDT};
-use icu_datetime::input::{Date, DateTime, Time};
+use icu_datetime::fieldsets::zone::{LocalizedOffsetLong, LocalizedOffsetShort};
+use icu_datetime::fieldsets::{Combo, D, DE, E, M, MD, MDE, T, Y, YM, YMD, YMDE, YMDET, YMDT};
+use icu_datetime::input::{Date, DateTime, Time, UtcOffset, ZonedDateTime};
 use icu_datetime::options::{Alignment, Length, SubsecondDigits, YearStyle};
 use icu_datetime::{DateTimeFormatter, DateTimeFormatterPreferences, NoCalendarFormatter};
 use icu_locale::Locale;
@@ -106,6 +107,8 @@ enum Formatter {
     DateComponents(Box<DateTimeFormatter<DateFieldSet>>),
     CalendarPeriod(Box<DateTimeFormatter<CalendarPeriodFieldSet>>),
     Time(Box<NoCalendarFormatter<T>>),
+    ShortOffset(Box<NoCalendarFormatter<Combo<T, LocalizedOffsetShort>>>),
+    LongOffset(Box<NoCalendarFormatter<Combo<T, LocalizedOffsetLong>>>),
     DateTime(Box<DateTimeFormatter<YMDT>>),
     FullDateTime(Box<DateTimeFormatter<YMDET>>),
 }
@@ -211,11 +214,20 @@ impl UiDateTimeFormatter {
         let fields = components
             .field_set()
             .ok_or(DateTimeFormatError::MissingStyle)?;
-        let formatter = NoCalendarFormatter::try_new(prefs, fields)
-            .map_err(|_| DateTimeFormatError::FormatterUnavailable)?;
-        Ok(Self {
-            formatter: Formatter::Time(Box::new(formatter)),
-        })
+        let formatter = match components.zone_name {
+            None => NoCalendarFormatter::try_new(prefs, fields)
+                .map(|formatter| Formatter::Time(Box::new(formatter))),
+            Some(OffsetStyle::Short) => {
+                NoCalendarFormatter::try_new(prefs, fields.with_zone(LocalizedOffsetShort))
+                    .map(|formatter| Formatter::ShortOffset(Box::new(formatter)))
+            }
+            Some(OffsetStyle::Long) => {
+                NoCalendarFormatter::try_new(prefs, fields.with_zone(LocalizedOffsetLong))
+                    .map(|formatter| Formatter::LongOffset(Box::new(formatter)))
+            }
+        }
+        .map_err(|_| DateTimeFormatError::FormatterUnavailable)?;
+        Ok(Self { formatter })
     }
 
     /// Format an ISO date, an offset-free wall time, or an explicit instant.
@@ -277,6 +289,15 @@ impl UiDateTimeFormatter {
         date: NaiveDate,
         datetime: Option<NaiveDateTime>,
     ) -> Result<String, DateTimeFormatError> {
+        self.format_parts_with_offset(date, datetime, None)
+    }
+
+    fn format_parts_with_offset(
+        &self,
+        date: NaiveDate,
+        datetime: Option<NaiveDateTime>,
+        offset: Option<UtcOffset>,
+    ) -> Result<String, DateTimeFormatError> {
         if !(1..=9999).contains(&date.year()) {
             return Err(DateTimeFormatError::InvalidDateTime);
         }
@@ -307,6 +328,20 @@ impl UiDateTimeFormatter {
             Formatter::DateComponents(formatter) => formatter.format(&date).to_string(),
             Formatter::CalendarPeriod(formatter) => formatter.format(&date).to_string(),
             Formatter::Time(formatter) => formatter.format(&time).to_string(),
+            Formatter::ShortOffset(formatter) => formatter
+                .format(&ZonedDateTime {
+                    date,
+                    time,
+                    zone: offset.ok_or(DateTimeFormatError::InvalidTimeZone)?,
+                })
+                .to_string(),
+            Formatter::LongOffset(formatter) => formatter
+                .format(&ZonedDateTime {
+                    date,
+                    time,
+                    zone: offset.ok_or(DateTimeFormatError::InvalidTimeZone)?,
+                })
+                .to_string(),
             Formatter::DateTime(formatter) => {
                 formatter.format(&DateTime { date, time }).to_string()
             }
@@ -488,12 +523,19 @@ fn resolve_unzoned_datetime(
 
 // Explicit time components are distinct from style shortcuts. Keep authored
 // fields separately so nested DATETIME calls inherit the original options.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum OffsetStyle {
+    Short,
+    Long,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 struct TimeComponents {
     hour: Option<bool>, // true requests two-digit column alignment
     minute: bool,
     second: bool,
     fraction: Option<usize>,
+    zone_name: Option<OffsetStyle>,
 }
 
 impl TimeComponents {
@@ -747,6 +789,13 @@ fn parse_styles(
                 })
             }
             "era" if value.as_ref() == "short" => date_components.era = true,
+            "timeZoneName" => {
+                components.zone_name = Some(match value.as_ref() {
+                    "shortOffset" => OffsetStyle::Short,
+                    "longOffset" => OffsetStyle::Long,
+                    _ => return None,
+                })
+            }
             "timeZone" => zone = Some(parse_time_zone(value).ok()?),
             "calendar" => {
                 preferences.calendar_algorithm =
@@ -843,8 +892,13 @@ impl DateTimeInput {
         match self {
             Self::Civil(date, time) => formatter.format_parts(*date, *time),
             Self::Instant(instant) => {
-                let local = convert_instant(*instant, zone.unwrap_or(chrono_tz::UTC))?;
-                formatter.format_parts(local.date(), Some(local))
+                let zone = zone.unwrap_or(chrono_tz::UTC);
+                let local = convert_instant(*instant, zone)?;
+                // Derive the offset from the original instant, not the local
+                // wall time (which can be ambiguous during a DST overlap).
+                let seconds = instant.with_timezone(&zone).offset().fix().local_minus_utc();
+                let offset = UtcOffset::try_from_seconds(seconds).ok();
+                formatter.format_parts_with_offset(local.date(), Some(local), offset)
             }
         }
     }
@@ -982,6 +1036,9 @@ impl DateTimeCache {
                 date, time, zone, ..
             } = effective;
             let input = DateTimeInput::from_fluent(value)?.in_zone(zone)?;
+            if effective.components.zone_name.is_some() && matches!(&input, DateTimeInput::Civil(..)) {
+                return None;
+            }
             // Keep the existing lock-free default path. The preference cache
             // lock is released before any ICU construction or formatting.
             let preferred;
@@ -1069,6 +1126,9 @@ pub(crate) fn valid_datetime_call(arguments: &ast::CallArguments<&str>) -> bool 
     match arguments.positional.first() {
         Some(ast::InlineExpression::StringLiteral { value }) => {
             let value = unescape_unicode_to_string(value);
+            if options.components.zone_name.is_some() && !has_explicit_offset(&value) {
+                return false;
+            }
             match options.zone {
                 Some(zone) => {
                     has_explicit_offset(&value) && resolve_zoned_datetime(&value, zone).is_ok()

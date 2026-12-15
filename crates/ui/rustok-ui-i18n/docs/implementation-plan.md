@@ -1079,3 +1079,13 @@ keys include the authored date components. Matching Next regression vectors
 cover civil dates, nested options and zone rollover; Next retains broader
 Intl component options. This is a bounded source-level extension, not full
 ECMA-402 parity. Compilation, tests, and distribution verification are pending.
+
+### Localized UTC offset components
+
+Rust time-only component formatting accepts shortOffset and longOffset via
+ICU4X localized offset field sets, using chrono-tz's offset at the original
+instant rather than an ambiguous wall time. Both styles require an instant,
+even without an explicit zone. Nested calls retain display options and
+recompute the offset after a zone override. Shared DST/offset vectors are
+added to both runtimes; Next's specific/generic names remain extensions.
+Local compilation and runtime verification remain pending.
