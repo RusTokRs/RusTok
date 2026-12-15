@@ -1130,3 +1130,69 @@ fn unit_catalog_admission_rejects_unsupported_options_and_compositions() {
         ));
     }
 }
+
+#[test]
+fn relative_time_supports_numeric_auto_widths_and_fractional_values() {
+    const SOURCE: &str = r#"
+auto = { RELATIVETIME($n, unit: "day", numeric: "auto") }
+always = { RELATIVETIME($n, unit: "day") }
+short = { RELATIVETIME($n, unit: "hour", style: "short") }
+narrow = { RELATIVETIME($n, unit: "hour", style: "narrow") }
+quarter = { RELATIVETIME($n, unit: "quarter") }
+literal = { RELATIVETIME(-1.00, unit: "day", numeric: "auto") }
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en-US", SOURCE)];
+    let eager = UiMessages::new("en-US", BUNDLES);
+    let lazy = LazyUiMessages::new("en-US", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    for (key, value, expected) in [
+        ("auto", -1.0, "yesterday"),
+        ("auto", 0.0, "today"),
+        ("auto", 1.0, "tomorrow"),
+        ("always", 1.0, "in 1 day"),
+        ("always", -3.0, "3 days ago"),
+        ("always", 1.5, "in 1.5 days"),
+        ("always", -0.0, "0 days ago"),
+        ("short", 2.0, "in 2 hr."),
+        ("narrow", -2.0, "2h ago"),
+        ("quarter", 2.0, "in 2 quarters"),
+        ("literal", 0.0, "yesterday"),
+    ] {
+        let args = fluent_args!(n = value);
+        for result in [
+            eager.try_format(Some("en-US"), key, Some(&args)),
+            lazy.try_format(Some("en-US"), key, Some(&args)),
+            prepared.try_format(Some("en-US"), key, Some(&args)),
+        ] {
+            assert_eq!(
+                result.unwrap().replace(['\u{2068}', '\u{2069}'], ""),
+                expected,
+                "{key}: {value}"
+            );
+        }
+    }
+}
+
+#[test]
+fn relative_time_rejects_invalid_options_and_selectors() {
+    use rustok_ui_i18n::{build_fluent_bundle, extract_locale_entry_schemas};
+    for source in [
+        r#"value = { RELATIVETIME($n) }"#,
+        r#"value = { RELATIVETIME($n, unit: "meter") }"#,
+        r#"value = { RELATIVETIME($n, unit: "day", numeric: "invalid") }"#,
+        r#"value = { RELATIVETIME($n, unit: "day", style: "invalid") }"#,
+        r#"value = { RELATIVETIME("1", unit: "day") }"#,
+        r#"value = { RELATIVETIME(0.0001, unit: "day") }"#,
+        r#"value = { NUMBER(RELATIVETIME($n, unit: "day")) }"#,
+        "value = { RELATIVETIME($n, unit: \"day\") ->\n   *[other] other\n}\n",
+    ] {
+        assert!(matches!(
+            build_fluent_bundle("en-US", source),
+            Err(BundleBuildError::InvalidNumber { .. })
+        ));
+        assert!(matches!(
+            extract_locale_entry_schemas("en-US", source),
+            Err(BundleBuildError::InvalidNumber { .. })
+        ));
+    }
+}

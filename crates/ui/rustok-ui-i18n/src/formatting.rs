@@ -149,6 +149,7 @@ pub(crate) fn validate_pattern_formatting(
                         | crate::bundle::CURRENCY_FUNCTION
                         | crate::bundle::PERCENT_FUNCTION
                         | crate::bundle::UNIT_FUNCTION
+                        | crate::bundle::RELATIVE_TIME_FUNCTION
                 ) {
                     return Err(BundleBuildError::UnsupportedFunction {
                         locale: locale.to_string(),
@@ -165,6 +166,9 @@ pub(crate) fn validate_pattern_formatting(
                         valid_number_call(arguments, Some("percent"))
                     }
                     crate::bundle::UNIT_FUNCTION => valid_number_call(arguments, Some("unit")),
+                    crate::bundle::RELATIVE_TIME_FUNCTION => {
+                        valid_number_call(arguments, Some("relative"))
+                    }
                     _ => true,
                 };
                 if !valid_numeric_call {

@@ -373,3 +373,12 @@ set is documented in the README. `unitDisplay` accepts long/short/narrow;
 safe Fluent numbers preserve scale without rounding or conversion. Missing
 data produces the numeric formatting error. Unit output is display-only
 and cannot be used as a direct selector or nested numeric operand.
+
+### Relative time display
+
+Use `RELATIVETIME($offset, unit: "day", numeric: "auto", style: "long")`.
+The signed numeric offset and chosen unit are provided by the caller. All eight
+ECMA-402 relative-time units and three widths are supported. `numeric` accepts
+always/auto. Safe numeric operands with at most three meaningful fractional
+digits are admitted; authored scale is ignored, strings and selectors are
+rejected. ICU4X owns locale-specific phrases and plural patterns.

@@ -1130,3 +1130,12 @@ are preserved; sign modes reuse fixed_decimal. Admission rejects unsupported
 options, direct selectors and incompatible compositions. No new dependency
 or unbounded unit cache is introduced. Compound units, conversion and unit
 rounding remain outside this first portable subset. Tests pending.
+
+### Relative time display
+
+RELATIVETIME uses native ICU4X data for eight units, three widths and two
+numeric modes. The caller supplies the signed relative offset; no clock is
+read. The shared bounded numeric contract ignores authored trailing zeroes
+and admits at most three meaningful fractional digits. No retained input-keyed
+cache or dependency is added. Static validation and runtime failure paths
+reuse existing display-only number contracts. Shared tests pending execution.

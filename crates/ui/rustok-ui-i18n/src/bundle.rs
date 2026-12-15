@@ -71,6 +71,7 @@ pub(crate) const DATETIME_FUNCTION: &str = "DATETIME";
 pub(crate) const CURRENCY_FUNCTION: &str = "CURRENCY";
 pub(crate) const PERCENT_FUNCTION: &str = "PERCENT";
 pub(crate) const UNIT_FUNCTION: &str = "UNIT";
+pub(crate) const RELATIVE_TIME_FUNCTION: &str = "RELATIVETIME";
 
 /// A thread-safe, sorted map of normalized locale tags to their concurrent `FluentBundle`.
 pub type FluentCatalog = BTreeMap<String, FluentBundle<FluentResource>>;
@@ -149,6 +150,7 @@ fn build_fluent_bundle_with_schema(
         (CURRENCY_FUNCTION, "currency"),
         (PERCENT_FUNCTION, "percent"),
         (UNIT_FUNCTION, "unit"),
+        (RELATIVE_TIME_FUNCTION, "relative"),
     ] {
         let dimensions = Arc::clone(&dimensions);
         bundle

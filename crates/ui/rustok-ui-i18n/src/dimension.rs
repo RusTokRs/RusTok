@@ -32,6 +32,8 @@ use icu_experimental::dimension::percent::formatter::{
 };
 use icu_experimental::dimension::percent::options::Display;
 use icu_experimental::dimension::units::{formatter::UnitsFormatter, options::Width as UnitWidth};
+use icu_experimental::relativetime::options::Numeric;
+use icu_experimental::relativetime::{RelativeTimeFormatter, RelativeTimeFormatterOptions};
 use icu_locale::Locale;
 
 use crate::decimal::{
@@ -268,7 +270,98 @@ fn unit_identifier(value: &str) -> Option<&'static str> {
     SUPPORTED_UNITS.iter().copied().find(|unit| *unit == value)
 }
 
+fn relative_unit(value: &str) -> Option<&'static str> {
+    const UNITS: &[&str] = &[
+        "second", "minute", "hour", "day", "week", "month", "quarter", "year",
+    ];
+    UNITS.iter().copied().find(|unit| *unit == value)
+}
+
+fn relative_width(value: &str) -> Option<&'static str> {
+    match value {
+        "long" => Some("long"),
+        "short" => Some("short"),
+        "narrow" => Some("narrow"),
+        _ => None,
+    }
+}
+
+fn relative_options(named: &FluentArgs<'_>) -> Option<DimensionOptions> {
+    let mut unit = None;
+    let mut width = "long";
+    let mut numeric = Numeric::Always;
+    for (key, value) in named.iter() {
+        let FluentValue::String(value) = value else {
+            return None;
+        };
+        match key {
+            "unit" => unit = Some(relative_unit(value)?),
+            "style" => width = relative_width(value)?,
+            "numeric" => {
+                numeric = match value.as_ref() {
+                    "always" => Numeric::Always,
+                    "auto" => Numeric::Auto,
+                    _ => return None,
+                };
+            }
+            _ => return None,
+        }
+    }
+    Some(DimensionOptions::Relative {
+        unit: unit?,
+        width,
+        numeric,
+    })
+}
+
+fn format_relative(
+    locale: &str,
+    unit: &str,
+    width: &str,
+    numeric: Numeric,
+    decimal: Decimal,
+) -> Option<String> {
+    let locale = display_locale(locale).ok()?;
+    let prefs = (&locale).into();
+    let mut options = RelativeTimeFormatterOptions::default();
+    options.numeric = numeric;
+    let formatter = match (width, unit) {
+        ("long", "second") => RelativeTimeFormatter::try_new_long_second(prefs, options),
+        ("long", "minute") => RelativeTimeFormatter::try_new_long_minute(prefs, options),
+        ("long", "hour") => RelativeTimeFormatter::try_new_long_hour(prefs, options),
+        ("long", "day") => RelativeTimeFormatter::try_new_long_day(prefs, options),
+        ("long", "week") => RelativeTimeFormatter::try_new_long_week(prefs, options),
+        ("long", "month") => RelativeTimeFormatter::try_new_long_month(prefs, options),
+        ("long", "quarter") => RelativeTimeFormatter::try_new_long_quarter(prefs, options),
+        ("long", "year") => RelativeTimeFormatter::try_new_long_year(prefs, options),
+        ("short", "second") => RelativeTimeFormatter::try_new_short_second(prefs, options),
+        ("short", "minute") => RelativeTimeFormatter::try_new_short_minute(prefs, options),
+        ("short", "hour") => RelativeTimeFormatter::try_new_short_hour(prefs, options),
+        ("short", "day") => RelativeTimeFormatter::try_new_short_day(prefs, options),
+        ("short", "week") => RelativeTimeFormatter::try_new_short_week(prefs, options),
+        ("short", "month") => RelativeTimeFormatter::try_new_short_month(prefs, options),
+        ("short", "quarter") => RelativeTimeFormatter::try_new_short_quarter(prefs, options),
+        ("short", "year") => RelativeTimeFormatter::try_new_short_year(prefs, options),
+        ("narrow", "second") => RelativeTimeFormatter::try_new_narrow_second(prefs, options),
+        ("narrow", "minute") => RelativeTimeFormatter::try_new_narrow_minute(prefs, options),
+        ("narrow", "hour") => RelativeTimeFormatter::try_new_narrow_hour(prefs, options),
+        ("narrow", "day") => RelativeTimeFormatter::try_new_narrow_day(prefs, options),
+        ("narrow", "week") => RelativeTimeFormatter::try_new_narrow_week(prefs, options),
+        ("narrow", "month") => RelativeTimeFormatter::try_new_narrow_month(prefs, options),
+        ("narrow", "quarter") => RelativeTimeFormatter::try_new_narrow_quarter(prefs, options),
+        ("narrow", "year") => RelativeTimeFormatter::try_new_narrow_year(prefs, options),
+        _ => return None,
+    }
+    .ok()?;
+    Some(formatter.format(decimal).to_string())
+}
+
 enum DimensionOptions {
+    Relative {
+        unit: &'static str,
+        width: &'static str,
+        numeric: Numeric,
+    },
     Unit {
         unit: &'static str,
         width: UnitWidth,
@@ -293,6 +386,9 @@ pub(crate) fn dimension_style(named: &FluentArgs<'_>) -> bool {
 // The same option parser serves catalog admission and runtime callbacks.
 // Money precision belongs to the domain: do not allow FTL to round currency.
 fn parse_options(named: &FluentArgs<'_>, implicit_style: Option<&str>) -> Option<DimensionOptions> {
+    if implicit_style == Some("relative") {
+        return relative_options(named);
+    }
     let style = match (implicit_style, named.get("style")) {
         (Some(style), None) => style,
         (None, Some(FluentValue::String(style))) => style.as_ref(),
@@ -393,6 +489,23 @@ fn parse_options(named: &FluentArgs<'_>, implicit_style: Option<&str>) -> Option
 }
 
 fn parse_input(value: &FluentValue<'_>, options: &DimensionOptions) -> Option<Decimal> {
+    if matches!(options, DimensionOptions::Relative { .. }) {
+        let FluentValue::Number(number) = value else {
+            return None;
+        };
+        if !is_shared_number_operand(number) {
+            return None;
+        }
+        // Intl relative-time formatting uses a numeric operand, not the
+        // authored visible scale. Bound precision to its default 3 digits.
+        let mut decimal = parse_exact_decimal(&number.value.to_string()).ok()?;
+        decimal.trim_start();
+        decimal.trim_end();
+        if *decimal.magnitude_range().start() < -3 {
+            return None;
+        }
+        return Some(decimal);
+    }
     match value {
         FluentValue::String(value) => parse_exact_decimal(value).ok(),
         FluentValue::Number(number)
@@ -446,7 +559,10 @@ pub(crate) fn is_display_number_selector(selector: &ast::InlineExpression<&str>)
     };
     matches!(
         id.name,
-        crate::bundle::CURRENCY_FUNCTION | crate::bundle::PERCENT_FUNCTION | crate::bundle::UNIT_FUNCTION
+        crate::bundle::CURRENCY_FUNCTION
+            | crate::bundle::PERCENT_FUNCTION
+            | crate::bundle::UNIT_FUNCTION
+            | crate::bundle::RELATIVE_TIME_FUNCTION
     )
         || (id.name == crate::bundle::NUMBER_FUNCTION
             && arguments.named.iter().any(|argument| {
@@ -485,6 +601,11 @@ impl DimensionCache {
             let options = parse_options(named, implicit_style)?;
             let decimal = parse_input(value, &options)?;
             match options {
+                DimensionOptions::Relative {
+                    unit,
+                    width,
+                    numeric,
+                } => format_relative(&self.locale, unit, width, numeric, decimal),
                 DimensionOptions::Unit {
                     unit,
                     width,

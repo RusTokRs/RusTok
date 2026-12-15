@@ -491,3 +491,13 @@ long/short/narrow (default short). Exact decimal strings and bounded numeric
 operands preserve scale; `signDisplay` is supported. Unit display does not
 convert units, round, disable grouping, or serve as a selector. Unit data
 is loaded on demand without a retained unit-keyed cache.
+
+### Relative time in Fluent
+
+`RELATIVETIME($offset, unit: "day", numeric: "auto")` formats a signed
+numeric offset relative to a caller-selected reference time. Units: second,
+minute, hour, day, week, month, quarter, year. Style: long (default), short,
+narrow. Numeric: always (default), auto. The portable numeric operand is a
+safe Fluent number with at most three meaningful fractional digits; string
+inputs are rejected and authored trailing zeroes are not significant. No host
+clock or automatic unit selection is used. The result is display-only.
