@@ -91,10 +91,17 @@ target work and evidence, not functionality that already exists.
   property growth against the remaining allowance. Scope metadata lowering
   charges before allocation. Five regression fixtures authored, unrun.
   Input main: `bb3406a0371a85a343fa0a24e1c7c416cdbefaf1`.
-- Next implementation task: finish D03.6 review of CFG/transfer precision
-  and evidence boundaries, then D04.1 SQL migration. Scoped compilation
-  and execution evidence still outstanding; no verified phase closure or
-  production cutover.
+- D03.6 follow-up stabilization slice: one root-local barrier classification
+  is reused by reverse links, forward transfers and diagnostic provenance;
+  unmapped patterns and unresolved writes cannot silently preserve facts.
+  Parenthesized direct local assignments use the same AST identity in both
+  lowering and binding links. Four fixtures authored, unrun. Input main:
+  `912c4f1a6a603406e70ac2afc940d372b8b90933`.
+- Next implementation task: D04.1 — begin SQL migration as an internal
+  parallel producer, keeping the existing diagnostic producer until parity
+  is verified. D03 implementation available within documented syntax
+  limits; scoped compilation, tests, Clippy, remediation and real-consumer
+  exit evidence remain outstanding. No verified phase closure or cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
 - Last completed source slice: `0c9c539` (direct SQL string mutations).
 - Initial binding core exists, compiled only in unit-test builds until the
@@ -949,8 +956,13 @@ open, but D03 implementation can begin.
   replacements still reset old evidence. Borrow transfers retain possible
   target evidence. Property union uses remaining retained allowance and
   scope metadata growth consumes lowering work before allocation.
-  Five additional fixtures authored, unrun. Further precision/coverage review
-  and actual scoped test execution remain pending.
+  Follow-up review aligned the uncertainty barriers of reverse reaching
+  definitions, forward facts and diagnostic evidence, including unresolved
+  assignments and missing pattern identity. Transparent parenthesized
+  local places are handled as whole-binding writes. Nine additional fixtures
+  authored, unrun across D03.6. Unknown arbitrary call/Drop semantics remain
+  conservative and type/ownership inference unsupported. Actual scoped
+  test execution and real-consumer exit evidence remain pending.
 
 Exit: common mechanics can serve at least two real consumers without
 domain-specific logic in the engine. Resource and uncertainty behavior is tested.

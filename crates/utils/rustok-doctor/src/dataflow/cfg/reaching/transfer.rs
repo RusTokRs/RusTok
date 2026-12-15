@@ -81,11 +81,11 @@ impl Transfers {
                     local(&reference.expr, &paths, Access::MutableBorrow)
                         .map_or(Operation::Unknown, Operation::Mutate)
                 }
-                // There is not yet an escape/summary model proving which
-                // places an arbitrary call can access. Widen, never sanitize.
-                NodeKind::Call(_) | NodeKind::Opaque | NodeKind::Deferred(_)
-                | NodeKind::IteratorNext | NodeKind::Try => Operation::Unknown,
-                NodeKind::Assign(_) if result.nodes[index].is_empty() => Operation::Unknown,
+                // Reuse the identity/link pass's uncertainty boundaries.
+                // In particular unresolved writes and unmapped patterns
+                // must not silently become no-ops in the forward solver.
+                // No escape/summary model bounds arbitrary call effects yet.
+                _ if analysis.barriers[index] => Operation::Unknown,
                 _ => continue,
             };
             result.nodes[index].push(operation);

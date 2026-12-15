@@ -220,13 +220,8 @@ impl Evidence {
             // Do not attribute a barrier before the last whole-binding
             // definition to the newly assigned value.
             if at.contains(&(previous, binding)) { continue; }
-            let kind = &graph.node(previous).ok_or(EvidenceError::InvalidIdentity)?.kind;
-            let barrier = match kind {
-                NodeKind::Call(_) | NodeKind::Opaque | NodeKind::IteratorNext
-                | NodeKind::Deferred(_) | NodeKind::Try => true,
-                NodeKind::Borrow(reference) => reference.mutability.is_some(),
-                _ => false,
-            };
+            let barrier = *analysis.barriers.get(previous.0)
+                .ok_or(EvidenceError::InvalidIdentity)?;
             if barrier && !self.push(Site::PotentialInvalidation(previous)) { break; }
             for edge in graph.predecessors(previous)? {
                 work.charge(1)?;
@@ -372,6 +367,21 @@ mod tests {
         let map = SourceMap::new("fn f() { let mut x = true; unknown(); x = false; opaque(); x; }", &file).unwrap();
         let range = Site::PotentialInvalidation(invalidations[0]).range(&analysis, &map).unwrap();
         assert_eq!(&"fn f() { let mut x = true; unknown(); x = false; opaque(); x; }"[range], "opaque()");
+    }
+
+    #[test]
+    fn unresolved_assignment_is_reported_as_a_potential_invalidation() {
+        let text = "fn f() { let x = true; external = false; x; }";
+        let file = syn::parse_file(text).unwrap();
+        let analysis = function(&file);
+        let evidence = Evidence::collect(&analysis, last_read(&analysis), &mut QueryBudget::default()).unwrap();
+        assert!(evidence.unknown);
+        let map = SourceMap::new(text, &file).unwrap();
+        let barriers: Vec<_> = evidence.sites.iter().filter_map(|site| match site {
+            Site::PotentialInvalidation(_) => site.range(&analysis, &map).map(|range| &text[range]),
+            _ => None,
+        }).collect();
+        assert_eq!(barriers, ["external = false"]);
     }
 
     #[test]

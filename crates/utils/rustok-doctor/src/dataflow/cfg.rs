@@ -743,8 +743,8 @@ impl<'ast> Lower<'ast> {
                 }
                 self.call_effect(tail, expr)
             }
-            Expr::Assign(value) if matches!(value.left.as_ref(), Expr::Path(path)
-                if path.qself.is_none() && path.path.get_ident().is_some() && path.attrs.is_empty()) =>
+            Expr::Assign(value) if matches!(transparent(&value.left, MAX_DEPTH),
+                Some(Expr::Path(path)) if path.qself.is_none() && path.path.get_ident().is_some() && path.attrs.is_empty()) =>
             {
                 let tail = self.expr(&value.right, from, depth)?;
                 self.append(tail, NodeKind::Assign(value), expr.span())

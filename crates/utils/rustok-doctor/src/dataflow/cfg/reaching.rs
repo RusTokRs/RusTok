@@ -84,6 +84,10 @@ struct Analysis<'ast> {
     uses: Vec<UseLink>,
     use_nodes: Vec<Option<NodeId>>,
     def_uses: Vec<Vec<usize>>,
+    // The reverse walk, forward solver and evidence collector share the
+    // same uncertainty boundaries. A barrier is potential, not proof of
+    // a particular mutation.
+    barriers: Vec<bool>,
 }
 
 impl<'ast> Analysis<'ast> {
@@ -101,6 +105,7 @@ impl<'ast> Analysis<'ast> {
             uses: Vec::new(),
             use_nodes: Vec::new(),
             def_uses: Vec::new(),
+            barriers: Vec::new(),
         };
         result.link(work)?;
         Ok(result)
@@ -171,12 +176,14 @@ impl<'ast> Analysis<'ast> {
                     };
                     if let Some(&usage) = paths.get(&std::ptr::from_ref(path)) {
                         self.attach(usage, node)?;
+                        barrier[index] = reference.mutability.is_some();
+                    } else {
+                        barrier[index] = true;
                     }
-                    barrier[index] = reference.mutability.is_some();
                     continue;
                 }
                 NodeKind::Assign(assignment) => {
-                    let syn::Expr::Path(path) = assignment.left.as_ref() else {
+                    let Some(syn::Expr::Path(path)) = super::transparent(&assignment.left, super::MAX_DEPTH) else {
                         return Err(Error::Identity);
                     };
                     if let Some(&usage) = paths.get(&std::ptr::from_ref(path)) {
@@ -233,6 +240,7 @@ impl<'ast> Analysis<'ast> {
             };
             self.uses.push(link);
         }
+        self.barriers = barrier;
         Ok(())
     }
 
@@ -374,6 +382,15 @@ mod tests {
         let UseLink::Reached { definitions, .. } = link else { panic!("reached"); };
         assert_eq!(analysis.def_uses[definitions[0].0], [usage]);
         assert_ne!(analysis.definitions[0].binding, analysis.definitions[definitions[0].0].binding);
+    }
+
+    #[test]
+    fn parenthesized_local_assignment_is_a_whole_binding_definition() {
+        let item = syn::parse_str("fn f() {\n let mut x = false;\n (x) = true;\n x;\n}").unwrap();
+        let analysis = function(&item);
+        assert_eq!(kinds(&analysis, read(&analysis, 4).1),
+            (vec![DefinitionKind::Assignment], false));
+        assert_eq!(analysis.definitions.len(), 2);
     }
 
     #[test]

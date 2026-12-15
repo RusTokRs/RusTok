@@ -326,6 +326,36 @@ mod tests {
     }
 
     #[test]
+    fn parenthesized_write_replaces_only_the_resolved_local() {
+        let item = syn::parse_str("fn f() { let mut x = false; let y = true; (x) = true; x; y; }").unwrap();
+        let analysis = analysis(&item);
+        let solution = solve(&analysis);
+        for name in ["x", "y"] {
+            let (node, binding) = read(&analysis, name);
+            let facts = solution.at(node).unwrap().get(binding).unwrap();
+            assert_eq!(facts.constant(), &Constant::Known(Literal::Bool(true)));
+            assert!(facts.origins().known().is_some());
+        }
+    }
+
+    #[test]
+    fn missing_pattern_identity_is_an_unknown_effect_not_a_noop() {
+        let item: syn::ItemFn = syn::parse_str("fn f() { let x = true; let y = false; x; }").unwrap();
+        let body = Body::Function(&item.sig, &item.block);
+        let mut root = crate::dataflow::traversal::Root::for_body(
+            body, false, crate::dataflow::bindings::Limits::default(),
+        ).unwrap();
+        let syn::Stmt::Local(local) = &item.block.stmts[1] else { panic!("fixture"); };
+        assert!(root.pattern_defs.remove(&std::ptr::from_ref(&local.pat)).is_some());
+        let analysis = Analysis::from_root(body, root, &mut QueryBudget::default()).unwrap();
+        let solution = solve(&analysis);
+        let (node, binding) = read(&analysis, "x");
+        assert!(analysis.barriers.iter().any(|barrier| *barrier));
+        assert!(solution.at(node).unwrap().get(binding).unwrap().origins().has_unknown());
+        assert_eq!(solution.at(node).unwrap().get(binding).unwrap().constant(), &Constant::Unknown);
+    }
+
+    #[test]
     fn copied_unknown_rhs_remains_uncertain_after_fixpoint() {
         let item = syn::parse_str("fn f() { let x = opaque(); let y = x; y; }").unwrap();
         let analysis = analysis(&item);
