@@ -274,6 +274,15 @@ impl<T: Clone + Eq, P: Clone + Ord> State<T, P> {
         })
     }
 
+    /// Iterate positive rule-owned properties without cloning the state.
+    /// Evidence is tied to its original definition, even after a transfer.
+    pub(super) fn possible_properties(&self, binding: BindingId) -> impl Iterator<Item = &P> {
+        self.facts.as_ref().and_then(|facts| facts.get(&binding))
+            .into_iter().flat_map(|facts| facts.properties.iter()
+                .filter(|(_, evidence)| **evidence != Evidence::None)
+                .map(|((_, property), _)| property))
+    }
+
     /// Read origin metadata without cloning constants, alias sets or
     /// rule-owned property evidence. Missing reachable facts are unknown.
     pub(super) fn origins_for(&self, binding: BindingId) -> Option<Origins> {

@@ -223,14 +223,14 @@ pub(super) fn check(
 mod flow_preview {
     use super::dynamic_format;
     use crate::{catalog::rule::RAW_SQL_INTERP, dataflow, source};
-    use std::ops::Range;
+    use std::{cell::Cell, ops::Range};
     use syn::{Expr, spanned::Spanned};
 
     #[derive(Debug, PartialEq, Eq)]
     struct Candidate {
         rule_id: &'static str,
         sink: Range<usize>,
-        format: Range<usize>,
+        formats: Vec<Range<usize>>,
     }
 
     #[derive(Default)]
@@ -276,36 +276,46 @@ mod flow_preview {
         };
         let views = source::lex(original);
         let mut result = Preview::default();
-        // Bound additional lexical classification work independently of the
-        // engine's root and file budgets, including overlapping macro spans.
-        let mut remaining = 500_000usize;
-        let flow_incomplete = dataflow::visit_completed_calls(&file, |expr| {
-            let Expr::MethodCall(call) = expr else { return; };
-            if call.method != "execute_unprepared" || call.args.len() != 1 {
-                return;
-            }
-            let Some(value) = call.args.first().and_then(format_argument) else { return; };
-            let (Some(sink), Some(format)) = (map.range(call.method.span()), map.range(value.mac.span())) else {
-                result.incomplete = true;
-                return;
+        // Bound classification work across definitions and direct arguments.
+        let remaining = Cell::new(500_000usize);
+        let incomplete = Cell::new(false);
+        let classify = |expr: &Expr| -> Option<(usize, usize)> {
+            let value = format_argument(expr)?;
+            let Some(format) = map.range(value.mac.span()) else {
+                incomplete.set(true);
+                return None;
             };
-            let Some(left) = remaining.checked_sub(format.len()) else {
-                remaining = 0;
-                result.incomplete = true;
-                return;
+            let Some(left) = remaining.get().checked_sub(format.len()) else {
+                remaining.set(0);
+                incomplete.set(true);
+                return None;
             };
-            remaining = left;
+            remaining.set(left);
             let code = &views.code[format.clone()];
             let syntax = &views.syntax[format.clone()];
             let Some(opening) = syntax.find(['(', '[', '{']) else {
-                result.incomplete = true;
+                incomplete.set(true);
+                return None;
+            };
+            dynamic_format(code, syntax, opening).then_some((format.start, format.end))
+        };
+        fn select(expr: &Expr) -> Option<&Expr> {
+            let Expr::MethodCall(call) = expr else { return None; };
+            if call.method != "execute_unprepared" || call.args.len() != 1 {
+                return None;
+            }
+            call.args.first()
+        }
+        let flow_incomplete = dataflow::visit_completed_calls(&file, classify, select, |expr, properties| {
+            let Expr::MethodCall(call) = expr else { return; };
+            let Some(sink) = map.range(call.method.span()) else {
+                incomplete.set(true);
                 return;
             };
-            if dynamic_format(code, syntax, opening) {
-                result.candidates.push(Candidate { rule_id: RAW_SQL_INTERP.id(), sink, format });
-            }
+            let formats = properties.into_iter().map(|(start, end)| start..end).collect();
+            result.candidates.push(Candidate { rule_id: RAW_SQL_INTERP.id(), sink, formats });
         });
-        result.incomplete |= flow_incomplete;
+        result.incomplete |= flow_incomplete || incomplete.get();
         result.candidates.sort_by_key(|candidate| candidate.sink.start);
         result.candidates.dedup_by_key(|candidate| candidate.sink.start);
         Ok(result)
@@ -324,7 +334,8 @@ mod flow_preview {
         for candidate in result.candidates {
             assert_eq!(candidate.rule_id, "P-RAW-SQL-INTERP");
             assert_eq!(&text[candidate.sink], "execute_unprepared");
-            assert!(text[candidate.format].contains("format!"));
+            assert_eq!(candidate.formats.len(), 1);
+            assert!(text[candidate.formats[0].clone()].contains("format!"));
         }
     }
 
@@ -352,7 +363,7 @@ mod flow_preview {
         let result = preview(text).unwrap();
         assert!(!result.incomplete);
         assert_eq!(result.candidates.len(), 1);
-        assert!(text[result.candidates[0].format.clone()].contains("SELECT"));
+        assert!(text[result.candidates[0].formats[0].clone()].contains("SELECT"));
     }
 
     #[test]
@@ -366,6 +377,69 @@ mod flow_preview {
         assert_ne!(result.candidates[0].sink, result.candidates[1].sink);
         let findings = crate::scan_source(std::path::Path::new("src/service.rs"), text);
         assert_eq!(findings.iter().filter(|finding| finding.pattern_id == RAW_SQL_INTERP.id()).count(), 1);
+    }
+
+    #[test]
+    fn local_assignment_borrow_and_clone_keep_format_origin() {
+        let text = r#"fn f(db: Db, value: i32) {
+    let mut sql = "SELECT 1";
+    sql = format!("SELECT {}", value);
+    let copied = sql;
+    let cloned = copied.clone();
+    let borrowed = &cloned;
+    db.execute_unprepared(borrowed);
+    db.execute_unprepared(&cloned);
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 2);
+        for candidate in result.candidates {
+            assert_eq!(candidate.formats.len(), 1);
+            assert_eq!(&text[candidate.formats[0].clone()], r#"format!("SELECT {}", value)"#);
+        }
+    }
+
+    #[test]
+    fn literal_replacement_and_shadowing_do_not_resurrect_old_value() {
+        let text = r#"fn f(db: Db, value: i32) {
+    let mut sql = format!("SELECT {}", value);
+    { let sql = "SELECT 1"; db.execute_unprepared(sql); }
+    db.execute_unprepared(&sql);
+    sql = "SELECT 2";
+    db.execute_unprepared(sql);
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 1);
+        assert!(text[result.candidates[0].sink.end..].starts_with("(&sql)"));
+    }
+
+    #[test]
+    fn branch_join_retains_all_positive_format_origins() {
+        let text = r#"fn f(db: Db, flag: bool, value: i32) {
+    let sql;
+    if flag { sql = format!("SELECT {}", value); }
+    else { sql = format!("DELETE {}", value); }
+    db.execute_unprepared(&sql);
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 1);
+        assert_eq!(result.candidates[0].formats.len(), 2);
+        assert!(text[result.candidates[0].formats[0].clone()].contains("SELECT"));
+        assert!(text[result.candidates[0].formats[1].clone()].contains("DELETE"));
+    }
+
+    #[test]
+    fn zero_iteration_and_backedge_keep_possible_positive_not_a_proof() {
+        let text = r#"fn f(db: Db, flag: bool, value: i32) {
+    let mut sql = "SELECT 1";
+    while flag { sql = format!("SELECT {}", value); }
+    db.execute_unprepared(&sql);
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 1);
     }
 
     #[test]

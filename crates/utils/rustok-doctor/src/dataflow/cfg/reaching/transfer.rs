@@ -60,16 +60,8 @@ impl Transfers {
         for (index, definition) in analysis.definitions.iter().enumerate() {
             work.charge(1)?;
             let node = analysis.graph.node(definition.node).ok_or(Error::Identity)?;
-            let value = match &node.kind {
-                NodeKind::Bind(local) if definition.kind == DefinitionKind::Declaration
-                    && direct_pattern(&local.pat, DEPTH).is_some() =>
-                {
-                    local.init.as_ref().filter(|init| init.diverge.is_none())
-                        .map_or(Value::Unknown, |init| value(&init.expr, &paths))
-                }
-                NodeKind::Assign(assign) => value(&assign.right, &paths),
-                _ => Value::Unknown,
-            };
+            let value = rhs(&node.kind, definition.kind)
+                .map_or(Value::Unknown, |expr| value(expr, &paths));
             result.nodes[definition.node.0].push(Operation::Assign(
                 definition.binding, DefinitionId(index), value,
             ));
@@ -93,6 +85,25 @@ impl Transfers {
         Ok(result)
     }
 
+    /// Compute rule-owned RHS candidates once, against the same definition
+    /// identities and direct-pattern policy as ordinary transfer lowering.
+    pub(super) fn seed_properties<P: Clone + Ord>(
+        analysis: &Analysis<'_>, work: &mut QueryBudget,
+        classify: &mut impl FnMut(&syn::Expr) -> Option<P>,
+    ) -> Result<BTreeMap<DefinitionId, P>, Error> {
+        let mut seeds = BTreeMap::new();
+        for (index, definition) in analysis.definitions.iter().enumerate() {
+            work.charge(1)?;
+            let node = analysis.graph.node(definition.node).ok_or(Error::Identity)?;
+            if let Some(expr) = rhs(&node.kind, definition.kind)
+                && let Some(property) = classify(expr)
+            {
+                let _previous = seeds.insert(DefinitionId(index), property);
+            }
+        }
+        Ok(seeds)
+    }
+
     pub(super) fn apply_node<P: Clone + Ord>(
         &self, node: NodeId, state: &mut State<Literal, P>,
     ) -> Result<(), FactError> {
@@ -103,6 +114,14 @@ impl Transfers {
         &self, node: NodeId, state: &mut State<Literal, P>,
         charge: &mut impl FnMut(usize) -> Result<(), E>,
     ) -> Result<(), E> {
+        self.apply_node_seeded(node, state, &BTreeMap::new(), charge)
+    }
+
+    pub(super) fn apply_node_seeded<P: Clone + Ord, E: From<FactError>>(
+        &self, node: NodeId, state: &mut State<Literal, P>,
+        seeds: &BTreeMap<DefinitionId, P>,
+        charge: &mut impl FnMut(usize) -> Result<(), E>,
+    ) -> Result<(), E> {
         charge(state.entries() + 1)?;
         let mut next = state.clone();
         for operation in &self.nodes[node.0] {
@@ -111,7 +130,8 @@ impl Transfers {
             charge(8 * (next.entries() + 4))?;
             match operation {
                 Operation::Assign(binding, definition, value) => {
-                    next.assign(*binding, *definition, value.clone())?;
+                    next.assign_with_property(*binding, *definition, value.clone(),
+                        seeds.get(definition).cloned())?;
                 }
                 Operation::Mutate(binding) => next.effect(Effect::Places(&[*binding]))?,
                 Operation::Unknown => next.effect(Effect::Unknown)?,
@@ -157,6 +177,19 @@ impl Transfers {
         }
         *state = next;
         Ok(())
+    }
+}
+
+fn rhs<'ast>(kind: &NodeKind<'ast>, definition: DefinitionKind) -> Option<&'ast syn::Expr> {
+    match kind {
+        NodeKind::Bind(local) if definition == DefinitionKind::Declaration
+            && direct_pattern(&local.pat, DEPTH).is_some() =>
+        {
+            local.init.as_ref().filter(|init| init.diverge.is_none())
+                .map(|init| init.expr.as_ref())
+        }
+        NodeKind::Assign(assign) => Some(assign.right.as_ref()),
+        _ => None,
     }
 }
 

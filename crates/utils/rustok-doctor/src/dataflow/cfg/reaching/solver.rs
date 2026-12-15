@@ -1,13 +1,13 @@
 //! Bounded forward data-flow solver. Only completed fixpoints expose facts.
 //! The graph and transfers remain root-local; a file shares resource budgets.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::{
-    Analysis, Error, FileFlow, NodeId, QueryBudget, UseLink,
+    Analysis, DefinitionId, Error, FileFlow, NodeId, QueryBudget, UseLink,
     evidence::{Evidence, EvidenceError}, transfer::Transfers,
 };
-use crate::dataflow::bindings::Resolution;
+use crate::dataflow::{bindings::Resolution, traversal::{Access, transparent}};
 use crate::dataflow::facts::{FactError, MAX_FACT_ENTRIES, State, transfer::Literal};
 
 const ROOT_VISITS: usize = 65_536;
@@ -96,10 +96,16 @@ impl Meter<'_> {
         Ok(())
     }
 
-    fn prepare(&mut self, analysis: &Analysis<'_>) -> Result<Transfers, SolveError> {
+    fn prepare<P: Clone + Ord>(
+        &mut self, analysis: &Analysis<'_>,
+        classify: &mut impl FnMut(&syn::Expr) -> Option<P>,
+    ) -> Result<(Transfers, BTreeMap<DefinitionId, P>), SolveError> {
         let allowance = self.root.work.min(self.file.work);
         let mut work = QueryBudget { remaining: allowance };
-        let transfers = Transfers::build(analysis, &mut work);
+        let transfers = Transfers::build(analysis, &mut work).and_then(|transfers| {
+            let seeds = Transfers::seed_properties(analysis, &mut work, classify)?;
+            Ok((transfers, seeds))
+        });
         self.charge(allowance - work.remaining)?;
         match transfers {
             Ok(transfers) => Ok(transfers),
@@ -135,10 +141,17 @@ impl<P: Clone + Ord> Solution<P> {
     fn solve_ordered(
         analysis: &Analysis<'_>, limits: Limits, file: &mut Budget, order: Order,
     ) -> Result<Self, SolveError> {
+        Self::solve_classified(analysis, limits, file, order, &mut |_| None)
+    }
+
+    fn solve_classified(
+        analysis: &Analysis<'_>, limits: Limits, file: &mut Budget, order: Order,
+        classify: &mut impl FnMut(&syn::Expr) -> Option<P>,
+    ) -> Result<Self, SolveError> {
         let mut meter = Meter {
             root: Budget { visits: limits.visits, work: limits.work }, file,
         };
-        let transfers = meter.prepare(analysis)?;
+        let (transfers, seeds) = meter.prepare(analysis, classify)?;
         let graph = &analysis.graph;
         let count = graph.nodes.len();
         meter.charge(count * 2 + 1)?;
@@ -160,7 +173,7 @@ impl<P: Clone + Ord> Solution<P> {
             queued[node.0] = false;
             meter.charge(incoming[node.0].entries() + 1)?;
             let mut outgoing = incoming[node.0].clone();
-            transfers.apply_node_metered(node, &mut outgoing, &mut |units| meter.charge(units))?;
+            transfers.apply_node_seeded(node, &mut outgoing, &seeds, &mut |units| meter.charge(units))?;
             for edge in &graph.nodes[node.0].successors {
                 meter.charge(outgoing.entries() + 1)?;
                 let mut candidate = outgoing.clone();
@@ -215,6 +228,13 @@ impl<'flow, 'ast, P: Clone + Ord> FileSolutions<'flow, 'ast, P> {
     fn bounded_retained(
         flow: &'flow FileFlow<'ast>, limits: Limits, file: &mut Budget, retained_limit: usize,
     ) -> Self {
+        Self::bounded_classified(flow, limits, file, retained_limit, &mut |_| None)
+    }
+
+    fn bounded_classified(
+        flow: &'flow FileFlow<'ast>, limits: Limits, file: &mut Budget,
+        retained_limit: usize, classify: &mut impl FnMut(&syn::Expr) -> Option<P>,
+    ) -> Self {
         let mut result = Self {
             flow,
             roots: Vec::new(),
@@ -232,7 +252,8 @@ impl<'flow, 'ast, P: Clone + Ord> FileSolutions<'flow, 'ast, P> {
             let root_limit = limits.retained.min(MAX_FACT_ENTRIES);
             let allowance = root_limit.min(remaining);
             let solution = match &root.result {
-                Ok(analysis) => Solution::solve(analysis, Limits { retained: allowance, ..limits }, file)
+                Ok(analysis) => Solution::solve_classified(analysis,
+                    Limits { retained: allowance, ..limits }, file, Order::Fifo, classify)
                     .map_err(|error| {
                         if error == SolveError::Retained && allowance < root_limit {
                             SolveError::FileRetained
@@ -281,25 +302,59 @@ impl<'flow, 'ast, P: Clone + Ord> FileSolutions<'flow, 'ast, P> {
     }
 }
 
-/// Project modeled reachable call sites from completed root solutions only.
-/// A true return value means file coverage is incomplete. No rule semantics
-/// or diagnostic selection belong in this neutral consumer boundary.
-pub(crate) fn visit_completed_calls(
+/// Project selected call arguments from completed roots only. The rule owns
+/// classification and sink selection; the engine owns identity, transfers,
+/// reachability and property queries. True means incomplete coverage.
+pub(crate) fn visit_completed_calls<P: Clone + Ord>(
     file: &syn::File,
-    mut visit: impl FnMut(&syn::Expr),
+    mut classify: impl FnMut(&syn::Expr) -> Option<P>,
+    mut select: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
+    mut visit: impl FnMut(&syn::Expr, BTreeSet<P>),
 ) -> bool {
     let flow = FileFlow::analyze(file);
-    let solved = FileSolutions::<()>::solve(&flow);
+    let solved = FileSolutions::<P>::bounded_classified(
+        &flow, Limits::default(), &mut Budget::file(), FILE_RETAINED, &mut classify,
+    );
+    let mut work = QueryBudget::default();
     for (root, solution) in flow.roots.iter().zip(&solved.roots) {
         let (Ok(analysis), Ok(solution)) = (&root.result, solution) else {
             continue;
         };
+        if work.charge(analysis.root.uses.len()).is_err() { return true; }
+        let paths: BTreeMap<_, _> = analysis.root.uses.iter().enumerate()
+            .map(|(index, usage)| (usage.path, index)).collect();
         for (index, node) in analysis.graph.nodes.iter().enumerate() {
-            if let super::NodeKind::Call(expression) = &node.kind
-                && solution.at(NodeId(index)).is_some_and(State::is_reachable)
-            {
-                visit(expression);
+            if work.charge(1).is_err() { return true; }
+            let super::NodeKind::Call(expression) = &node.kind else { continue; };
+            if !solution.at(NodeId(index)).is_some_and(State::is_reachable) { continue; }
+            let Some(argument) = select(expression) else { continue; };
+            let mut properties = BTreeSet::new();
+            if let Some(property) = classify(argument) {
+                properties.insert(property);
             }
+            // Read a direct argument at its own operand node, not after the
+            // call's unresolved effects. The identity map is root-local.
+            let Some(argument) = transparent(argument, 128) else { return true; };
+            let (place, access) = match argument {
+                syn::Expr::Reference(reference) if reference.attrs.is_empty()
+                    && reference.mutability.is_none() =>
+                    (transparent(&reference.expr, 128), Access::SharedBorrow),
+                _ => (Some(argument), Access::Value),
+            };
+            if let Some(syn::Expr::Path(path)) = place
+                && let Some(&usage_index) = paths.get(&std::ptr::from_ref(path))
+            {
+                let usage = &analysis.root.uses[usage_index];
+                if !usage.optional && usage.access == access
+                    && let Resolution::Local(binding) = usage.resolution
+                    && let Some(id) = analysis.use_nodes[usage_index]
+                    && let Some(state) = solution.at(id)
+                {
+                    if work.charge(state.entries() + 1).is_err() { return true; }
+                    properties.extend(state.possible_properties(binding).cloned());
+                }
+            }
+            if !properties.is_empty() { visit(expression, properties); }
         }
     }
     solved.incomplete

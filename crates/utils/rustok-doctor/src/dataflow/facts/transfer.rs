@@ -121,6 +121,16 @@ impl<P: Clone + Ord> State<Literal, P> {
     pub(in crate::dataflow) fn assign(
         &mut self, binding: BindingId, definition: DefinitionId, value: Value,
     ) -> Result<(), FactError> {
+        self.assign_with_property(binding, definition, value, None)
+    }
+
+    /// Attach a rule-classified RHS candidate to this exact definition.
+    /// Classification is syntactic: it never installs Must or bypasses the
+    /// existing conservative effects of an unknown replacement.
+    pub(in crate::dataflow) fn assign_with_property(
+        &mut self, binding: BindingId, definition: DefinitionId, value: Value,
+        property: Option<P>,
+    ) -> Result<(), FactError> {
         if !self.is_reachable() {
             return Ok(());
         }
@@ -174,6 +184,9 @@ impl<P: Clone + Ord> State<Literal, P> {
         // A missing sparse entry is unknown, not proof that the place has
         // no observers. Apply the same kill on both sides of a join.
         next.invalidate(&[binding], false)?;
+        if let Some(property) = property {
+            facts.set_evidence(definition, property, Evidence::May)?;
+        }
         next.replace(binding, facts)?;
         *self = next;
         Ok(())

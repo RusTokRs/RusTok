@@ -103,14 +103,21 @@ target work and evidence, not functionality that already exists.
   preserves original sink/format byte ranges, and excludes detached CFG calls.
   Five fixtures authored, unrun. Public findings still come only from the
   lexical producer. Input main: `24dd8a9d63cac4a1e96438bdd44c10418f9fa3f0`.
-- Next implementation task: D04.1 — model dynamic SQL values in the shared
-  fact transfers and project resolved local arguments (assignment, borrow,
-  clone), then model string mutations and compare old/new producers.
-  Macro expansion, type resolution, full coverage and parity remain
-  unverified. D03 real-consumer exit evidence and scoped verification remain
+- D04.1 value-facts slice: generic rule-owned RHS classifiers seed May
+  properties on existing definition IDs before fixpoint iteration; direct
+  selected call arguments query the exact resolved operand state. SQL format
+  origin ranges survive assignments, copies, borrows, clone candidates and
+  branch/loop joins, and literal replacement resets the destination. Four
+  regression fixtures authored, unrun. Input main: `6540b4f85fc897aa361577edc2a212735bc12c35`.
+- Next implementation task: D04.1 — model direct append and clear effects,
+  then improve format classification and compare old/new producers.
+  Opaque replacements and calls retain conservative possible evidence;
+  static format replacements, mutation summaries, optional argument coverage,
+  macro expansion, type resolution, full coverage and parity remain limited
+  or unverified. D03 real-consumer exit evidence and scoped verification remain
   outstanding; no verified phase closure or cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D04.1 direct-format fixture producer (see above).
+- Latest implementation slice: D04.1 SQL value facts (see above).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
