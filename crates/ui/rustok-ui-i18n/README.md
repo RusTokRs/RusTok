@@ -198,6 +198,12 @@ than attempting to predict which variant a call will select.
 High-level lookup rejects explicit `FluentValue::Error` arguments before selection. Cross-locale
 validation rejects duplicate normalized locale identities and normalizes the configured
 default locale before comparing values and attributes with default-locale contracts.
+The default `Exact` policy requires equal variable sets. Callers that need
+next-fluent-compatible variable admission can explicitly select
+`SchemaVariablePolicy::AllowSubset` with `validate_catalog_schemas_with_policy`,
+`validate_with_schema_policy`, or `prepare_with_schema_policy`. Extra public
+patterns and additional variables remain errors; missing patterns can fall back.
+The workspace authoring gate retains its stricter completeness and exact-variable policy.
 
 ## Interactions
 

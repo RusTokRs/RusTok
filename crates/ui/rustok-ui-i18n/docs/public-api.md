@@ -80,13 +80,19 @@ The following APIs are intentionally available for callers that need catalog con
 - `with_kebab_key`
 - `MessageSchema` / `MessageEntrySchema`
 - `extract_locale_schemas` / `extract_locale_entry_schemas`
-- `validate_catalog_schemas`
+- `validate_catalog_schemas` / `validate_catalog_schemas_with_policy`
+- `SchemaVariablePolicy`
 
 Schema extraction applies the bounded locale-input policy and reports canonical locale
 identities. Catalog schema validation uses the same normalized locale identity for the
 configured default, rejects duplicate normalized locale entries and repeated authored base variants
 before canonicalization, and compares variable
-sets across non-default messages.
+sets across non-default messages. `SchemaVariablePolicy::Exact` remains the default.
+`AllowSubset` permits a localized public value or attribute to omit variables,
+matching next-fluent's argument compatibility check. It is available through the
+standalone validator and `UiMessages` / `LazyUiMessages` policy-aware validation
+and preparation. Neither policy allows extra public patterns or invalid graphs.
+Missing patterns still use fallback; repository completeness checks are separate.
 
 The `Accept-Language` APIs own only bounded field syntax, exact q-value ordering, and locale
 canonicalization/projection. Unknown HTTP-token parameter names are ignored, but malformed
