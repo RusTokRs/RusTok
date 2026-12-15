@@ -706,3 +706,13 @@ time in an explicitly chosen IANA zone; next-fluent requires an explicit
 instant for zoned formatting. Both reject ambiguous/nonexistent wall times.
 The difference remains intentional; no timezone algorithm or dependency was
 changed. Rust verification remains pending.
+
+### Reentrant initialization diagnostics
+
+Eager and lazy catalogs publish their immutable results with OnceLock, then
+claim diagnostic emission with an atomic flag before invoking external tracing
+subscribers. No logging Once lock is held across subscriber callbacks, so
+reentrant diagnostic reads or fallback lookups do not deadlock. Other threads
+may read the complete report while the logging owner is still emitting it.
+Regression sources cover eager, lazy declaration and lazy resource reentry
+with a bounded test timeout. Verification pending.

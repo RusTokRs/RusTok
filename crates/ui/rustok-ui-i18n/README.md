@@ -124,7 +124,9 @@ Catalog construction has three explicit modes:
 - `build_fluent_catalog` is the pure lenient rendering convenience path: invalid catalog entries are skipped, while the first **parseable locale input** reserves each normalized locale identity before its FTL payload is parsed. Use the report API for diagnostics; `UiMessages` logs its cached report once. A malformed first payload therefore cannot be silently replaced by a later duplicate; the later duplicate is diagnosed and skipped.
 - `bundle::build_fluent_catalog_report` uses the same lenient behavior but additionally returns typed diagnostics for every skipped entry so startup health code does not need to scrape logs. In a malformed-first collision this preserves both diagnostics in input order: the original bundle failure followed by `DuplicateLocale` for the shadowing entry.
 
-`UiMessages` caches the lenient report once. `initialization_diagnostics()` exposes both skipped-entry
+`UiMessages` caches the lenient report once. Eager and lazy diagnostic logging
+is claimed once without blocking concurrent or reentrant diagnostic readers;
+subscriber execution does not hold a catalog initialization lock. `initialization_diagnostics()` exposes both skipped-entry
 errors and invalid/oversized/missing default-locale configuration from that same initialization; it does
 not rebuild the catalog solely to recover diagnostics.
 

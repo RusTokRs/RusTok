@@ -9,7 +9,8 @@
  */
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Once, OnceLock};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use fluent_bundle::concurrent::FluentBundle;
 use fluent_bundle::{FluentArgs, FluentResource, FluentValue};
@@ -1027,7 +1028,7 @@ pub struct UiMessages {
     default_locale: &'static str,
     bundles: &'static [(&'static str, &'static str)],
     fluent_catalog: OnceLock<FluentCatalogBuildReport>,
-    diagnostics_logged: Once,
+    diagnostics_logged: AtomicBool,
 }
 
 impl UiMessages {
@@ -1040,7 +1041,7 @@ impl UiMessages {
             default_locale,
             bundles,
             fluent_catalog: OnceLock::new(),
-            diagnostics_logged: Once::new(),
+            diagnostics_logged: AtomicBool::new(false),
         }
     }
 
@@ -1099,7 +1100,10 @@ impl UiMessages {
             report
         });
 
-        self.diagnostics_logged.call_once(|| {
+        // Claim log emission before calling external tracing subscribers.
+        // Reentrant or concurrent diagnostic reads must not wait for logging.
+        // The OnceLock already publishes the complete immutable report.
+        if !self.diagnostics_logged.swap(true, Ordering::Relaxed) {
             for diagnostic in report.diagnostics() {
                 match diagnostic {
                     BundleBuildError::LocaleTooLong { length, max_len } => {
@@ -1122,7 +1126,7 @@ impl UiMessages {
                     }
                 }
             }
-        });
+        }
 
         report
     }

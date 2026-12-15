@@ -122,3 +122,84 @@ fn ui_messages_remains_send_and_sync_with_cached_diagnostics() {
     fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<UiMessages>();
 }
+
+#[test]
+fn tracing_subscribers_can_reenter_cached_diagnostic_access() {
+    use rustok_ui_i18n::LazyUiMessages;
+    use std::sync::{Arc, mpsc};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+    use tracing::span::{Attributes, Id, Record};
+    use tracing::{Event, Metadata, Subscriber};
+
+    struct OnEvent<F>(F);
+    impl<F: Fn() + Send + Sync + 'static> Subscriber for OnEvent<F> {
+        fn enabled(&self, _: &Metadata<'_>) -> bool { true }
+        fn new_span(&self, _: &Attributes<'_>) -> Id { Id::from_u64(1) }
+        fn record(&self, _: &Id, _: &Record<'_>) {}
+        fn record_follows_from(&self, _: &Id, _: &Id) {}
+        fn event(&self, _: &Event<'_>) { (self.0)(); }
+        fn enter(&self, _: &Id) {}
+        fn exit(&self, _: &Id) {}
+    }
+
+    // Isolate the test in a worker so a regression fails with a timeout
+    // instead of hanging the entire test process on a reentrant Once lock.
+    let (done, result) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        const BUNDLES: &[(&str, &str)] = &[("en", EN), ("de", BROKEN_DE)];
+        let eager = Arc::new(UiMessages::new("en", BUNDLES));
+        let observed = Arc::new(AtomicUsize::new(0));
+        let subscriber = OnEvent({
+            let eager = Arc::clone(&eager);
+            let observed = Arc::clone(&observed);
+            move || {
+                observed.fetch_add(1, Ordering::Relaxed);
+                assert_eq!(eager.initialization_diagnostics().len(), 1);
+                assert_eq!(eager.t(Some("en"), "title", "fallback"), "Title");
+            }
+        });
+        tracing::subscriber::with_default(subscriber, || {
+            assert_eq!(eager.initialization_diagnostics().len(), 1);
+            assert_eq!(eager.initialization_diagnostics().len(), 1);
+        });
+        assert_eq!(observed.load(Ordering::Relaxed), 1);
+
+        let lazy = Arc::new(LazyUiMessages::new("fr", BUNDLES));
+        let observed = Arc::new(AtomicUsize::new(0));
+        let subscriber = OnEvent({
+            let lazy = Arc::clone(&lazy);
+            let observed = Arc::clone(&observed);
+            move || {
+                observed.fetch_add(1, Ordering::Relaxed);
+                assert_eq!(lazy.declaration_diagnostics().len(), 1);
+                assert_eq!(lazy.t(Some("en"), "title", "fallback"), "Title");
+            }
+        });
+        tracing::subscriber::with_default(subscriber, || {
+            assert_eq!(lazy.declaration_diagnostics().len(), 1);
+            assert_eq!(lazy.declaration_diagnostics().len(), 1);
+        });
+        assert_eq!(observed.load(Ordering::Relaxed), 1);
+
+        let lazy = Arc::new(LazyUiMessages::new("en", BUNDLES));
+        let observed = Arc::new(AtomicUsize::new(0));
+        let subscriber = OnEvent({
+            let lazy = Arc::clone(&lazy);
+            let observed = Arc::clone(&observed);
+            move || {
+                observed.fetch_add(1, Ordering::Relaxed);
+                assert_eq!(lazy.loaded_bundle_diagnostics().count(), 1);
+                assert_eq!(lazy.t(Some("de"), "title", "fallback"), "Title");
+            }
+        });
+        tracing::subscriber::with_default(subscriber, || {
+            assert_eq!(lazy.t(Some("de"), "title", "fallback"), "Title");
+            assert_eq!(lazy.t(Some("de"), "title", "fallback"), "Title");
+        });
+        assert_eq!(observed.load(Ordering::Relaxed), 1);
+        done.send(()).unwrap();
+    });
+    result.recv_timeout(Duration::from_secs(10)).expect("diagnostic logging must not block reentrant reads");
+    worker.join().unwrap();
+}

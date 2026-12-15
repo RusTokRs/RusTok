@@ -9,7 +9,8 @@
  */
 
 use std::collections::BTreeMap;
-use std::sync::{Once, OnceLock};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use fluent_bundle::FluentArgs;
 
@@ -28,7 +29,7 @@ struct LazyBundle {
     langid: LanguageIdentifier,
     source: &'static str,
     bundle: OnceLock<Result<ConcurrentFluentBundle, BundleBuildError>>,
-    diagnostic_logged: Once,
+    diagnostic_logged: AtomicBool,
     // Report a default configuration failure only if this resource is unusable.
     missing_default: Option<BundleBuildError>,
 }
@@ -39,7 +40,7 @@ impl LazyBundle {
             langid,
             source,
             bundle: OnceLock::new(),
-            diagnostic_logged: Once::new(),
+            diagnostic_logged: AtomicBool::new(false),
             missing_default: None,
         }
     }
@@ -50,12 +51,13 @@ impl LazyBundle {
         });
 
         if let Err(error) = result {
-            self.diagnostic_logged.call_once(|| {
+            // Do not hold a one-time initialization lock during subscriber code.
+            if !self.diagnostic_logged.swap(true, Ordering::Relaxed) {
                 tracing::error!(%error, locale, "Skipping invalid lazily loaded Fluent bundle");
                 if let Some(error) = &self.missing_default {
                     tracing::error!(%error, default_locale = locale, "Configured Fluent default locale is absent from the usable catalog");
                 }
-            });
+            }
         }
 
         result.as_ref().ok()
@@ -158,7 +160,7 @@ pub struct LazyUiMessages {
     default_locale: &'static str,
     bundles: &'static [(&'static str, &'static str)],
     index: OnceLock<LazyCatalogIndex>,
-    diagnostics_logged: Once,
+    diagnostics_logged: AtomicBool,
 }
 
 impl std::fmt::Debug for LazyUiMessages {
@@ -184,7 +186,7 @@ impl LazyUiMessages {
             default_locale,
             bundles,
             index: OnceLock::new(),
-            diagnostics_logged: Once::new(),
+            diagnostics_logged: AtomicBool::new(false),
         }
     }
 
@@ -193,11 +195,14 @@ impl LazyUiMessages {
             .index
             .get_or_init(|| LazyCatalogIndex::new(self.default_locale, self.bundles));
 
-        self.diagnostics_logged.call_once(|| {
+        // Claim log emission before calling external tracing subscribers.
+        // Reentrant or concurrent diagnostic reads must not wait for logging.
+        // The OnceLock already publishes the complete immutable report.
+        if !self.diagnostics_logged.swap(true, Ordering::Relaxed) {
             for diagnostic in &index.diagnostics {
                 tracing::error!(%diagnostic, "Invalid lazy Fluent catalog declaration");
             }
-        });
+        }
 
         index
     }
