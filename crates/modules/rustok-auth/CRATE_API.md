@@ -62,8 +62,8 @@ excluded from this public count.
 - `pub struct AuthModule`
 - `pub struct AuthConfig`
 - `pub enum AuthError`
-- `pub struct Claims` (OAuth access tokens carry `jti`; direct session tokens leave it absent)
-- `pub struct InviteClaims` (new invitation JWTs carry a unique `jti` issuance nonce; legacy tokens may omit it, and the persisted token digest remains the consumption authority)
+- `pub struct Claims` (OAuth access tokens carry durable `jti`; direct session tokens omit it and require a fresh non-nil `direct_nonce` on every issuance)
+- `pub struct InviteClaims` (invitation JWTs require a unique non-nil `jti` issuance nonce; the persisted token digest remains the consumption authority)
 - `pub struct OauthAccessTokenInput` (requires non-nil client and durable `token_id` that becomes `jti`; only `authorization_code` and `client_credentials` access grants are admitted)
 - `pub struct UserAdminMutationRuntime`
 - `pub struct OAuthAdminRuntime`
@@ -110,9 +110,7 @@ excluded from this public count.
 - Multi-tenant tenant boundary checks are mandatory on all user lookups and mutations.
 - Refresh tokens must be hashed before persistence. `AuthRefreshRetryKey` and `REFRESH_RETRY_KEY_HEADER` define optional proof-bound direct-session recovery: the same current successor may be returned again during grace only after the host revalidates the exact operation, tenant, subject, session and history. Never log the key or credential.
 - Expired or revoked tokens must fail verification closed.
-- OAuth access JWTs must be registered (`jti` -> `oauth_tokens.token_kind = access`); the host
-  extractor must reject missing/revoked/mismatched access rows, and family revocation must
-  fence access and refresh rows together.
+- Direct access JWTs require a fresh non-nil `direct_nonce`, including refresh and proof-bound recovery, so same-second issuance never repeats a bearer. The nonce is not OAuth registration or revocation authority; direct `jti` remains absent. OAuth access JWTs must omit `direct_nonce` and be registered (`jti` -> `oauth_tokens.token_kind = access`); the host extractor must reject missing/revoked/mismatched access rows, and family revocation must fence access and refresh rows together. Nonce-less direct access tokens require refresh or reissuance; refresh credentials and sessions are unchanged. Do not mix old and new issuers/readers during rollout.
 
 ### Events / Outbox Side Effects
 

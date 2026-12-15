@@ -42,6 +42,23 @@ pub struct Claims {
     /// revocation can fence an already-issued JWT before its TTL.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jti: Option<Uuid>,
+    /// Fresh direct-session issuance nonce. It distinguishes signed access
+    /// bearers in the same NumericDate second without becoming OAuth state.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_present_direct_nonce",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub direct_nonce: Option<Uuid>,
+}
+
+fn deserialize_present_direct_nonce<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Option<Uuid>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Uuid::deserialize(deserializer).map(Some)
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -106,6 +123,26 @@ pub fn issue_direct_access_token(
     session_id: Uuid,
     deadline: Option<chrono::DateTime<Utc>>,
 ) -> Result<IssuedAccessToken> {
+    issue_direct_access_token_with_clock(
+        config,
+        user_id,
+        tenant_id,
+        role,
+        session_id,
+        deadline,
+        || config.credential_now(),
+    )
+}
+
+fn issue_direct_access_token_with_clock(
+    config: &AuthConfig,
+    user_id: Uuid,
+    tenant_id: Uuid,
+    role: UserRole,
+    session_id: Uuid,
+    deadline: Option<chrono::DateTime<Utc>>,
+    now: impl FnOnce() -> Result<chrono::DateTime<Utc>>,
+) -> Result<IssuedAccessToken> {
     if user_id.is_nil() || tenant_id.is_nil() || session_id.is_nil() {
         return Err(AuthError::TokenEncodingFailed);
     }
@@ -116,7 +153,7 @@ pub fn issue_direct_access_token(
         session_id = %session_id,
         "Encoding access token"
     );
-    let now = config.credential_now()?;
+    let now = now()?;
     let configured_expiry = token_expiration(now, config.access_expiration())?;
     let bounded_expiry = deadline.map_or(configured_expiry, |cap| configured_expiry.min(cap));
     let expires_at = chrono::DateTime::<Utc>::from_timestamp(bounded_expiry.timestamp(), 0)
@@ -138,6 +175,7 @@ pub fn issue_direct_access_token(
         scopes: Vec::new(),
         grant_type: DIRECT_GRANT_TYPE.to_string(),
         jti: None,
+        direct_nonce: Some(Uuid::new_v4()),
     };
 
     let token = encode_live_token(config, JwtPurpose::Access, &claims, now, expires_at)?;
@@ -213,6 +251,7 @@ pub fn issue_oauth_access_token(
         scopes: input.scopes.to_vec(),
         grant_type: input.grant_type.to_string(),
         jti: Some(input.token_id),
+        direct_nonce: None,
     };
 
     if !valid_access_subject(&claims) {
@@ -266,10 +305,15 @@ fn valid_access_subject(claims: &Claims) -> bool {
         claims.client_id,
         claims.session_id,
     ) {
-        Some(AuthPrincipalKind::DirectUser) => claims.jti.is_none() && claims.scopes.is_empty(),
+        Some(AuthPrincipalKind::DirectUser) => {
+            claims.jti.is_none()
+                && claims.scopes.is_empty()
+                && claims.direct_nonce.is_some_and(|nonce| !nonce.is_nil())
+        }
         Some(AuthPrincipalKind::DelegatedUser | AuthPrincipalKind::Service) => {
             claims.client_id.is_some_and(|id| !id.is_nil())
                 && claims.jti.is_some_and(|id| !id.is_nil())
+                && claims.direct_nonce.is_none()
                 && claims
                     .scopes
                     .iter()
@@ -1434,6 +1478,7 @@ mod tests {
             scopes: vec![],
             grant_type: DIRECT_GRANT_TYPE.to_string(),
             jti: None,
+            direct_nonce: Some(Uuid::new_v4()),
         };
         for issued_at in [now + 60, claims.exp, 0] {
             claims.iat = issued_at;
@@ -1540,6 +1585,100 @@ mod tests {
         assert_eq!(claims.exp as i64, issued.expires_at.timestamp());
         assert!(issued.expires_at <= cap);
         assert_eq!(claims.iat as i64, issued.issued_at.timestamp());
+    }
+
+    #[test]
+    fn direct_access_issuances_differ_even_with_identical_numeric_dates() {
+        let config = test_config();
+        let (user, tenant, session) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let now = Utc::now();
+        let deadline = Some(now + Duration::seconds(60));
+        let issue = || {
+            issue_direct_access_token_with_clock(
+                &config,
+                user,
+                tenant,
+                UserRole::Customer,
+                session,
+                deadline,
+                || Ok(now),
+            )
+            .unwrap()
+        };
+        let first = issue();
+        let second = issue();
+        assert_ne!(first.token, second.token);
+        assert_eq!(first.issued_at, now);
+        assert_eq!(second.issued_at, now);
+        assert_eq!(first.expires_at, second.expires_at);
+        let first_claims = decode_access_token(&config, &first.token).unwrap();
+        let second_claims = decode_access_token(&config, &second.token).unwrap();
+        assert_eq!(first_claims.iat, second_claims.iat);
+        assert_eq!(first_claims.exp, second_claims.exp);
+        assert_eq!(first_claims.session_id, session);
+        assert_eq!(second_claims.session_id, session);
+        assert!(first_claims.jti.is_none() && second_claims.jti.is_none());
+        let first_nonce = first_claims.direct_nonce.unwrap();
+        let second_nonce = second_claims.direct_nonce.unwrap();
+        assert!(!first_nonce.is_nil() && !second_nonce.is_nil());
+        assert_ne!(first_nonce, second_nonce);
+    }
+
+    #[test]
+    fn direct_nonce_is_required_and_oauth_cannot_supply_it() {
+        let config = test_config();
+        let direct = encode_access_token(
+            &config,
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            UserRole::Customer,
+            Uuid::new_v4(),
+        )
+        .unwrap();
+        let claims = decode_access_token(&config, &direct).unwrap();
+        let payload = serde_json::to_value(&claims).unwrap();
+        assert!(payload.get("jti").is_none());
+        assert!(payload.get("direct_nonce").is_some());
+        for invalid in [
+            None,
+            Some(serde_json::Value::Null),
+            Some(serde_json::json!(Uuid::nil())),
+            Some(serde_json::json!("invalid")),
+        ] {
+            let mut candidate = payload.clone();
+            if let Some(value) = invalid {
+                candidate["direct_nonce"] = value;
+            } else {
+                candidate.as_object_mut().unwrap().remove("direct_nonce");
+            }
+            let signed = encode_for_purpose(&config, JwtPurpose::Access, &candidate).unwrap();
+            assert!(decode_access_token(&config, &signed).is_err());
+        }
+
+        let oauth = encode_oauth_access_token(
+            &config,
+            OauthAccessTokenInput {
+                app_id: Uuid::new_v4(),
+                tenant_id: Uuid::new_v4(),
+                role: UserRole::Customer,
+                client_id: Uuid::new_v4(),
+                scopes: &[],
+                grant_type: "client_credentials",
+                expires_in_secs: 900,
+                token_id: Uuid::new_v4(),
+            },
+        )
+        .unwrap();
+        let claims = decode_access_token(&config, &oauth).unwrap();
+        assert!(claims.jti.is_some());
+        assert!(claims.direct_nonce.is_none());
+        let mut payload = serde_json::to_value(&claims).unwrap();
+        assert!(payload.get("direct_nonce").is_none());
+        for invalid in [serde_json::Value::Null, serde_json::json!(Uuid::new_v4())] {
+            payload["direct_nonce"] = invalid;
+            let signed = encode_for_purpose(&config, JwtPurpose::Access, &payload).unwrap();
+            assert!(decode_access_token(&config, &signed).is_err());
+        }
     }
 
     #[test]
@@ -1739,6 +1878,7 @@ mod tests {
 
         claims.grant_type = "authorization_code".to_string();
         claims.client_id = Some(Uuid::new_v4());
+        claims.direct_nonce = None;
         signed_invalid(&claims); // Missing durable registration.
         claims.jti = Some(Uuid::nil());
         signed_invalid(&claims);

@@ -178,7 +178,8 @@ fn claims(grant_type: &str, client_id: Option<Uuid>, session_id: Uuid) -> Claims
         client_id,
         scopes: Vec::new(),
         grant_type: grant_type.to_string(),
-        jti: None,
+        jti: (grant_type != "direct").then(Uuid::new_v4),
+        direct_nonce: (grant_type == "direct").then(Uuid::new_v4),
     }
 }
 

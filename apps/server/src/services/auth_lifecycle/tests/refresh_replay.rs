@@ -6,6 +6,7 @@ use super::{
     TransactionTrait, UserStatus, Utc, Uuid, hash_password, hash_refresh_token,
     session_refresh_history, sessions, setup_test_db_with_migrations, tenants, users,
 };
+use crate::auth::decode_access_token;
 use crate::services::event_bus::outbox_test_context;
 
 #[test]
@@ -59,6 +60,11 @@ async fn refresh_retry_proof_recovers_both_cookie_outcomes_without_rotating_agai
     )
     .await
     .expect("login");
+    let first_claims = decode_access_token(&config, &first.access_token).unwrap();
+    assert!(first_claims.jti.is_none());
+    assert!(first_claims.direct_nonce.is_some_and(|nonce| !nonce.is_nil()));
+    let mut access_tokens = std::collections::HashSet::from([first.access_token.clone()]);
+    let mut nonces = std::collections::HashSet::from([first_claims.direct_nonce.unwrap()]);
     let proof_raw = "a1".repeat(32);
     let proof =
         rustok_auth::AuthRefreshRetryKey::from_header_values([proof_raw.as_bytes()].into_iter())
@@ -80,6 +86,10 @@ async fn refresh_retry_proof_recovers_both_cookie_outcomes_without_rotating_agai
     )
     .await
     .expect("rotate");
+    let rotated_claims = decode_access_token(&config, &rotated.access_token).unwrap();
+    assert_eq!(rotated_claims.session_id, first_claims.session_id);
+    assert!(access_tokens.insert(rotated.access_token.clone()));
+    assert!(nonces.insert(rotated_claims.direct_nonce.unwrap()));
     let first_hash = hash_refresh_token(&first.refresh_token);
     let history = session_refresh_history::Entity::find_by_id(first_hash.clone())
         .one(&db)
@@ -122,6 +132,10 @@ async fn refresh_retry_proof_recovers_both_cookie_outcomes_without_rotating_agai
         .expect("recover committed rotation");
         assert_eq!(recovered.refresh_token, rotated.refresh_token);
         assert_eq!(recovered.refresh_expires_at(), rotated.refresh_expires_at());
+        let claims = decode_access_token(&config, &recovered.access_token).unwrap();
+        assert_eq!(claims.session_id, first_claims.session_id);
+        assert!(access_tokens.insert(recovered.access_token.clone()));
+        assert!(nonces.insert(claims.direct_nonce.unwrap()));
     }
     let after = sessions::Entity::find_by_id(session_id)
         .one(&db)
@@ -160,6 +174,10 @@ async fn refresh_retry_proof_recovers_both_cookie_outcomes_without_rotating_agai
     )
     .await
     .expect("new operation");
+    let next_claims = decode_access_token(&config, &next.access_token).unwrap();
+    assert_eq!(next_claims.session_id, first_claims.session_id);
+    assert!(access_tokens.insert(next.access_token.clone()));
+    assert!(nonces.insert(next_claims.direct_nonce.unwrap()));
     for (presented, key) in [
         (&next.refresh_token, &proof),
         (&first.refresh_token, &wrong),

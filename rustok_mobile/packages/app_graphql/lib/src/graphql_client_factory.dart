@@ -1,5 +1,6 @@
 import 'package:graphql/client.dart';
 
+import 'auth_transport.dart';
 import 'client_config.dart';
 
 class GraphQlClientFactory {
@@ -17,7 +18,7 @@ class GraphQlClientFactory {
     GraphQlClientConfig config, {
     required bool includeSubscriptions,
   }) {
-    final authLink = AuthLink(getToken: () async {
+    final authLink = GraphQlAuthLink(getToken: () async {
       final token = config.context.accessToken;
       if (token == null || token.isEmpty) {
         return null;
@@ -26,7 +27,7 @@ class GraphQlClientFactory {
     });
 
     final headers = Map<String, String>.from(config.headers)
-      ..remove('Authorization');
+      ..removeWhere((key, _) => key.toLowerCase() == 'authorization');
 
     final httpLink = HttpLink(
       config.httpUri.toString(),

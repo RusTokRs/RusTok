@@ -1,6 +1,8 @@
+import 'package:app_graphql/app_graphql.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:rustok_auth_mobile/rustok_auth_mobile.dart';
 
 import 'auth_bootstrap.dart';
 
@@ -13,7 +15,16 @@ class AppShellPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final probe = ref.watch(authBootstrapProbeProvider);
     return Scaffold(
-      appBar: AppBar(title: const Text('RusTok Admin Mobile')),
+      appBar: AppBar(title: const Text('RusTok Admin Mobile'), actions: [
+        if (probe.asData?.value.isAuthenticated == true) SignOutButton(onSignOut: () async {
+          final container = ProviderScope.containerOf(context, listen: false);
+          final session = container.read(authSessionProvider).asData?.value;
+          await container.read(signOutCoordinatorProvider).signOut(
+            repository: container.read(authRepositoryProvider), store: container.read(authSessionStoreProvider), session: session);
+          container.invalidate(authSessionProvider);
+          container.invalidate(authBootstrapProbeProvider);
+        }),
+      ]),
       body: probe.when(
         data: (data) {
           if (!data.isAuthenticated) {
@@ -32,12 +43,21 @@ class AppShellPage extends ConsumerWidget {
           );
         },
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (_, _) => _BootstrapErrorView(
-          onRetry: () {
+        error: (error, _) {
+          if (error is RefreshUnconfirmed) {
+            final target = error.session;
+            return AuthSessionRecoveryView(onSignInAgain: () async {
+              final container = ProviderScope.containerOf(context, listen: false);
+              await discardStoredAuthSession(container.read(authSessionStoreProvider), expected: target);
+              container.invalidate(authSessionProvider);
+              container.invalidate(authBootstrapProbeProvider);
+            });
+          }
+          return _BootstrapErrorView(onRetry: () {
             ref.invalidate(authSessionProvider);
             ref.invalidate(authBootstrapProbeProvider);
-          },
-        ),
+          });
+        },
       ),
     );
   }
@@ -48,25 +68,12 @@ class _UnauthenticatedView extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Text(
-            'No active session. Provide valid auth session in host bootstrap.',
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 12),
-          FilledButton(
-            onPressed: () {
-              ref.invalidate(authSessionProvider);
-              ref.invalidate(authBootstrapProbeProvider);
-            },
-            child: const Text('Retry session check'),
-          ),
-        ],
-      ),
-    );
+    return SignInScreen(title: 'Sign in to RusTok', onSignedIn: (session) async {
+      final container = ProviderScope.containerOf(context, listen: false);
+      await container.read(authSessionStoreProvider).write(session);
+      container.invalidate(authSessionProvider);
+      container.invalidate(authBootstrapProbeProvider);
+    });
   }
 }
 
