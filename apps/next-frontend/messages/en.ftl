@@ -163,6 +163,7 @@ Catalog-recentlyPublished = Recently published products
 Catalog-emptyPage = No products on this page.
 Catalog-firstPage = Back to the first page
 Catalog-pageNavigation = Catalog pages
+Catalog-resultsRegion = Catalog results
 Catalog-pageNumber = Page { $page }
 Catalog-previousPage = Previous page
 Catalog-nextPage = Next page

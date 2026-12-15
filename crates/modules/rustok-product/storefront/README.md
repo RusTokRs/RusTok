@@ -28,10 +28,14 @@ wires Cart SSR and the optional buyer assets explicitly.
   and does not send the layout to the Product or Pricing owner. Embedded
   previews remain grids. Catalog pagination numbers are bounded and appear
   only when the owner total, current slice and next-page flag agree. Otherwise
-  available previous/next links or the empty-page recovery remain. On narrow screens the existing filter controls are
-  under a native disclosure, closed initially, with a permanent desktop
-  sidebar. Catalog refresh keeps an open panel open and restores focus to
-  an equivalent filter control when available. An unchanged Page Builder category
+  available previous/next links or the empty-page recovery remain. Page links
+  target the start of the results natively; the catalog enhancement focuses
+  and scrolls to results after a successful explicit page change only. A retry
+  retains that behavior without moving the viewport on a failed read.
+  On narrow screens the existing filters are under a native disclosure, closed
+  initially, with a permanent desktop sidebar. Catalog refresh keeps the panel
+  open and restores focus to an equivalent filter control when available.
+  An unchanged Page Builder category
   layout stays mounted; switching to a different published layout uses a
   normal document navigation to deliver its CSP and assets.
 - Request up to eight distinct, valid facet codes in catalog order. The advanced

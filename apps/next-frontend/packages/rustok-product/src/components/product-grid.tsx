@@ -34,8 +34,19 @@ import {
   type CatalogQuery,
 } from "../catalog/pagination";
 import { appliedCatalogAttributeChips, serializeAttributeFilters, toggleAttributeFilter } from "../catalog/facets";
+import { CatalogPageLink, CatalogResultsNavigation } from "./catalog-results-navigation";
 import { ProductCard } from "./product-card";
 import { ProductFilters } from "./product-filters";
+
+function ResultsContainer({ resultsHref, label, children }: {
+  resultsHref?: string;
+  label: string;
+  children: ReactNode;
+}) {
+  return resultsHref
+    ? <CatalogResultsNavigation resultsHref={resultsHref} label={label}>{children}</CatalogResultsNavigation>
+    : <div className="min-w-0 space-y-4">{children}</div>;
+}
 
 interface ProductGridProps {
   products: StorefrontProductListItem[];
@@ -100,6 +111,10 @@ export async function ProductGrid({
   const totalPages = Math.max(1, Math.ceil(total / perPage));
 
   const numbered = pagination?.standalone === true;
+  const PagerLink = numbered ? CatalogPageLink : Link;
+  const resultsHref = pagination?.standalone
+    ? catalogPageHref(pagination.path, pagination.query, currentPage)
+    : undefined;
   const cardQuery = pagination?.standalone
     ? standaloneCatalogCardQuery(pagination.query, currentPage)
     : pagination?.query;
@@ -169,7 +184,7 @@ export async function ProductGrid({
         />
       )}
 
-      <div className="min-w-0 space-y-4">
+      <ResultsContainer resultsHref={resultsHref} label={t("resultsRegion")}>
         {clearSearchHref && (
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-4 py-3">
             <p className="min-w-0 text-sm [overflow-wrap:anywhere]">
@@ -302,9 +317,9 @@ export async function ProductGrid({
               {t(previousHref ? "emptyPage" : "empty")}
             </h3>
             {previousHref ? (
-              <Link href={previousHref} prefetch={numbered ? false : undefined} className="mt-4 text-sm underline">
+              <PagerLink href={previousHref} prefetch={numbered ? false : undefined} className="mt-4 text-sm underline">
                 {t("firstPage")}
-              </Link>
+              </PagerLink>
             ) : recoveryHref && (
               <Button asChild variant="outline" size="sm" className="mt-4 h-auto whitespace-normal">
                 <Link href={recoveryHref} prefetch={false}>{t("recoverEmptyResults")}</Link>
@@ -332,7 +347,7 @@ export async function ProductGrid({
               <div className="flex justify-end border-t border-border pt-4">
                 <nav aria-label={t("pageNavigation")} className={numbered ? "flex flex-wrap items-center justify-end gap-1 sm:gap-2" : "flex items-center gap-2"}>
                   {previousHref && (
-                    <Link
+                    <PagerLink
                       href={previousHref}
                       className={pageLinkClass}
                       aria-label={t("previousPage")}
@@ -340,7 +355,7 @@ export async function ProductGrid({
                       prefetch={numbered ? false : undefined}
                     >
                       <ChevronLeft aria-hidden="true" className="size-4 rtl:rotate-180" />
-                    </Link>
+                    </PagerLink>
                   )}
                   {numbered && pagination ? (pageItems ?? [currentPage]).map((item, index) =>
                     item === null ? (
@@ -352,13 +367,13 @@ export async function ProductGrid({
                       </span>
                     ) : (
                       <Button key={item} asChild variant="outline" size="sm" className="h-9 min-w-9 px-2 tabular-nums">
-                        <Link
+                        <CatalogPageLink
                           href={catalogPageHref(pagination.path, pagination.query, item)}
                           aria-label={t("pageNumber", { page: formattedPage.format(item) })}
                           prefetch={false}
                         >
                           {formattedPage.format(item)}
-                        </Link>
+                        </CatalogPageLink>
                       </Button>
                     )
                   ) : (
@@ -367,7 +382,7 @@ export async function ProductGrid({
                     </span>
                   )}
                   {nextHref && (
-                    <Link
+                    <PagerLink
                       href={nextHref}
                       className={pageLinkClass}
                       aria-label={t("nextPage")}
@@ -375,14 +390,14 @@ export async function ProductGrid({
                       prefetch={numbered ? false : undefined}
                     >
                       <ChevronRight aria-hidden="true" className="size-4 rtl:rotate-180" />
-                    </Link>
+                    </PagerLink>
                   )}
                 </nav>
               </div>
             )}
           </>
         )}
-      </div>
+      </ResultsContainer>
     </div>
   );
 }

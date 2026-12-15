@@ -312,6 +312,8 @@ export type AppMessageKey =
   | 'Catalog.removeTagFilter'
   | 'Catalog-resetFilters'
   | 'Catalog.resetFilters'
+  | 'Catalog-resultsRegion'
+  | 'Catalog.resultsRegion'
   | 'Catalog-saleBadge'
   | 'Catalog.saleBadge'
   | 'Catalog-searchPlaceholder'
@@ -1502,6 +1504,8 @@ export interface AppMessageArgs {
   'Catalog.removeTagFilter'?: Record<string, never>;
   'Catalog-resetFilters'?: Record<string, never>;
   'Catalog.resetFilters'?: Record<string, never>;
+  'Catalog-resultsRegion'?: Record<string, never>;
+  'Catalog.resultsRegion'?: Record<string, never>;
   'Catalog-saleBadge'?: Record<string, never>;
   'Catalog.saleBadge'?: Record<string, never>;
   'Catalog-searchPlaceholder'?: Record<string, never>;
@@ -2693,6 +2697,8 @@ export interface AppMessages {
   'Catalog.removeTagFilter': Record<string, never>;
   'Catalog-resetFilters': Record<string, never>;
   'Catalog.resetFilters': Record<string, never>;
+  'Catalog-resultsRegion': Record<string, never>;
+  'Catalog.resultsRegion': Record<string, never>;
   'Catalog-saleBadge': Record<string, never>;
   'Catalog.saleBadge': Record<string, never>;
   'Catalog-searchPlaceholder': Record<string, never>;

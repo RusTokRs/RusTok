@@ -3,6 +3,7 @@
 const catalogSelector = '[data-product-catalog-navigation="true"]';
 const formSelector = "form[data-product-catalog-form]";
 const linkSelector = "a[data-product-catalog-link]";
+const resultsFragment = "#product-results";
 const controlsSelector = "[data-product-catalog-controls]";
 const mobileFiltersSelector = "input[type=checkbox][data-product-catalog-mobile-filters]";
 const allowedKeys = new Set([
@@ -47,7 +48,7 @@ function busy(root, loading) {
     if (status) status.textContent = loading ? status.dataset.productCatalogPending : "";
 }
 
-async function visit(url, root, fromHistory = false) {
+async function visit(url, root, { fromHistory = false, revealPage = false } = {}) {
     pending?.abort();
     const controller = new AbortController();
     let timedOut = false;
@@ -80,9 +81,15 @@ async function visit(url, root, fromHistory = false) {
         const incoming = regions.length === 1 ? regions[0] : null;
         const controls = root.querySelector(controlsSelector);
         const nextControls = incoming?.querySelector(controlsSelector);
-        if (!controls || !nextControls || page.documentElement.lang !== document.documentElement.lang ||
-            !nextControls.querySelector("#product-results")) {
+        const nextResults = nextControls?.querySelector(resultsFragment);
+        if (!controls || !nextResults || page.documentElement.lang !== document.documentElement.lang) {
             throw new Error("Catalog region unavailable");
+        }
+        // A failed Product read may also omit its category decoration. Keep the
+        // current view instead of treating that as a layout change and jumping
+        // to the results anchor of a failed document.
+        if (revealPage && !nextResults.querySelector("[data-product-catalog-results-loaded]")) {
+            throw new Error("Catalog results unavailable");
         }
         const existingLayout = decoration(root);
         const nextLayout = decoration(incoming);
@@ -116,17 +123,25 @@ async function visit(url, root, fromHistory = false) {
         replaced.replaceWith(replacement);
         renderedUrl = url;
         document.title = page.title || document.title;
-        if (nextField?.getClientRects().length) {
+        if (revealPage) {
+            nextResults.focus({ preventScroll: true });
+            nextResults.scrollIntoView({ behavior: "instant", block: "start", inline: "nearest" });
+        } else if (nextField?.getClientRects().length) {
             nextField.focus({ preventScroll: true });
         } else if ((active === previousToggle || wasInFilters) && nextToggle?.getClientRects().length) {
             nextToggle.focus({ preventScroll: true });
         } else if (restoreFocus) {
-            nextControls.querySelector("#product-results").focus({ preventScroll: true });
+            nextResults.focus({ preventScroll: true });
         }
     } catch {
         if ((controller.signal.aborted && !timedOut) || pending !== controller || !root.isConnected) return;
         const retry = error?.querySelector(linkSelector);
-        if (retry) retry.href = url.href;
+        if (retry) {
+            const retryUrl = new URL(url);
+            if (!revealPage) retryUrl.hash = "";
+            retry.href = retryUrl.href;
+            retry.toggleAttribute("data-product-catalog-page", revealPage);
+        }
         if (error) error.hidden = false;
     } finally {
         clearTimeout(timeout);
@@ -146,9 +161,10 @@ if (isCatalogUrl(route) && catalogRoot()) {
         if (!link || !root?.contains(link) || (link.target && link.target !== "_self") ||
             link.hasAttribute("download")) return;
         const url = new URL(link.href);
-        if (!isCatalogUrl(url) || url.hash) return;
+        const revealPage = url.hash === resultsFragment && link.hasAttribute("data-product-catalog-page");
+        if (!isCatalogUrl(url) || (url.hash && !revealPage)) return;
         event.preventDefault();
-        if (!pending) void visit(url, root);
+        if (!pending) void visit(url, root, { revealPage });
     });
 
     document.addEventListener("submit", (event) => {
@@ -225,7 +241,7 @@ if (isCatalogUrl(route) && catalogRoot()) {
             renderedUrl = url;
             return;
         }
-        void visit(url, root, true);
+        void visit(url, root, { fromHistory: true });
     });
 
     addEventListener("pagehide", () => {

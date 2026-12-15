@@ -135,7 +135,9 @@ Next.js storefront client package for the `rustok-product` module (`crates/modul
   The standalone Product catalog uses the shared compact page window when the
   owner's total, slice size, and continuation agree; otherwise it shows only
   adjacent navigation. These links preserve discovery state and do not
-  prefetch other result pages. Embedded previews do not expose pagination.
+  prefetch other result pages. Page links target the start of the results and
+  move keyboard focus after a successful page change; other catalog controls
+  do not opt into that focus change. Embedded previews do not expose pagination.
   The regular catalog shows the applied search above results, with a quick
   action to clear just that search and start from page one. The category,
   attribute filters, display currency, and sorting are kept. Active attribute

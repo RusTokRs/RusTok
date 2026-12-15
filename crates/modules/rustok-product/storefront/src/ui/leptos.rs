@@ -230,6 +230,7 @@ pub fn ProductView() -> impl IntoView {
     let facets_load_error = shell.load_error.clone();
     let detail_load_error = shell.load_error.clone();
     let back_to_catalog = t(route_input.locale.as_deref(), "product-list-backToCatalog", "Back to catalog");
+    let catalog_results = t(route_input.locale.as_deref(), "product-list-title", "Published products");
     let fetch_request = build_fetch_request(&route_input);
 
     let breadcrumb_route = StoredValue::new(route_context.clone());
@@ -501,7 +502,8 @@ pub fn ProductView() -> impl IntoView {
                         })}
                     </Suspense>
                 </aside>
-                <div id="product-results" tabindex="-1" class="min-w-0 scroll-mt-24 aria-busy:opacity-60">
+                <div id="product-results" role="region" aria-label=catalog_results tabindex="-1"
+                    class="min-w-0 scroll-mt-24 rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring aria-busy:opacity-60">
                     <Suspense fallback=|| view! { <div class="grid grid-cols-2 gap-3 sm:grid-cols-3"><div class="h-48 animate-pulse rounded-lg bg-muted"></div><div class="h-48 animate-pulse rounded-lg bg-muted"></div></div> }>
                         {move || {
                             let resource = resource;
@@ -1542,7 +1544,7 @@ fn CatalogRail(
     let page_href = |target| {
         let mut fields = navigation_fields.clone();
         fields.push(crate::core::catalog_navigation_page(target));
-        apply_ui_query_pairs(&module_route_base, &fields)
+        apply_ui_query_pairs(&format!("{module_route_base}#product-results"), &fields)
     };
     let previous = previous.map(page_href);
     let next = next.map(page_href);
@@ -1646,7 +1648,7 @@ fn CatalogRail(
             view_model.empty_message
         };
         return view! {
-            <div class="space-y-4">
+            <div class="space-y-4" data-product-catalog-results-loaded="">
                 {applied_search}
                 {tag_filter}
                 {brand_filter}
@@ -1654,7 +1656,7 @@ fn CatalogRail(
                 {toolbar}
                 <article class="space-y-2 rounded-3xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
                     <p>{empty_message}</p>
-                    {previous.map(|href| view! { <a class="underline" data-product-catalog-link="" href=href>{pagination.first_page}</a> })}
+                    {previous.map(|href| view! { <a class="underline" data-product-catalog-link="" data-product-catalog-page="" href=href>{pagination.first_page}</a> })}
                     {reset_filters.map(|href| view! {
                         <a data-product-catalog-link="" href=href class=button_classes(ButtonVariant::Outline, Size::Sm, Some("h-auto whitespace-normal"))>
                             {t(locale.as_deref(), "product-list-reset-search-and-filters", "Reset search and filters")}
@@ -1687,7 +1689,7 @@ fn CatalogRail(
                     }
                     let href = page_href(page as u64);
                     view! {
-                        <li><a data-product-catalog-link="" href=href aria-label=label
+                        <li><a data-product-catalog-link="" data-product-catalog-page="" href=href aria-label=label
                             class=button_classes(ButtonVariant::Outline, Size::Sm,
                                 Some("min-w-9 px-2 tabular-nums"))>{page}</a></li>
                     }.into_any()
@@ -1707,7 +1709,7 @@ fn CatalogRail(
     catalog_query.push(crate::core::catalog_navigation_page(catalog.page));
 
     view! {
-        <div class="space-y-4">
+        <div class="space-y-4" data-product-catalog-results-loaded="">
             {applied_search}
             {tag_filter}
             {brand_filter}
@@ -1719,12 +1721,12 @@ fn CatalogRail(
                 <nav aria-label=pagination.navigation>
                     <ul class="flex flex-wrap items-center gap-2">
                         {previous.map(|href| view! {
-                            <li><a data-product-catalog-link="" href=href rel="prev"
+                            <li><a data-product-catalog-link="" data-product-catalog-page="" href=href rel="prev"
                                 class=button_classes(ButtonVariant::Outline, Size::Sm, None)>{pagination.previous_page}</a></li>
                         })}
                         {number_links}
                         {next.map(|href| view! {
-                            <li><a data-product-catalog-link="" href=href rel="next"
+                            <li><a data-product-catalog-link="" data-product-catalog-page="" href=href rel="next"
                                 class=button_classes(ButtonVariant::Outline, Size::Sm, None)>{pagination.next_page}</a></li>
                         })}
                     </ul>
