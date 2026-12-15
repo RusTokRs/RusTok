@@ -1030,6 +1030,130 @@ pub(crate) fn visit_replaced_results(
     incomplete
 }
 
+// D05.1: a selected derived binding is followed by a selected operation on
+// the original definition. Names/operation semantics are rule-owned. Require
+// structural dominance and an unconsumed derived binding; never infer that
+// clone is deep, filter is pure, or the selected operation performs I/O.
+#[cfg(test)]
+pub(crate) fn visit_unused_derivation(
+    file: &syn::File,
+    mut select_source: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
+    mut select_sink: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
+    mut visit: impl FnMut(&syn::Expr, &syn::Expr, bool),
+) -> bool {
+    use super::NodeKind;
+    let flow = FileFlow::analyze(file);
+    let solved = FileSolutions::<()>::solve(&flow);
+    let mut incomplete = solved.incomplete;
+    let mut work = QueryBudget::default();
+    for (root, solution) in flow.roots.iter().zip(&solved.roots) {
+        let (Ok(analysis), Ok(solution)) = (&root.result, solution) else { continue; };
+        if work.charge(analysis.root.uses.len()).is_err() { return true; }
+        let paths: BTreeMap<_, _> = analysis.root.uses.iter().enumerate()
+            .map(|(index, usage)| (usage.path, index)).collect();
+        let operand = |expr: &syn::Expr, work: &mut QueryBudget|
+            -> Result<Option<(BindingId, DefinitionId, NodeId)>, super::GraphError> {
+            work.charge(128)?;
+            let Some(syn::Expr::Path(path)) = transparent(expr, 128) else { return Ok(None); };
+            let Some(&index) = paths.get(&std::ptr::from_ref(path)) else { return Ok(None); };
+            let usage = &analysis.root.uses[index];
+            let Resolution::Local(binding) = usage.resolution else { return Ok(None); };
+            if usage.access != Access::Value { return Ok(None); }
+            let Some(node) = analysis.use_nodes[index] else { return Ok(None); };
+            let Some(state) = solution.at(node) else { return Ok(None); };
+            work.charge(state.entries() + 1)?;
+            let Some(origins) = state.origins_for(binding) else { return Ok(None); };
+            let Some(ids) = origins.candidates() else { return Ok(None); };
+            if ids.len() != 1 { return Ok(None); }
+            Ok(ids.first().copied().map(|id| (binding, id, node)))
+        };
+        let mut sources = Vec::new();
+        let mut sinks = Vec::new();
+        for (index, definition) in analysis.definitions.iter().enumerate() {
+            if work.charge(129).is_err() { return true; }
+            if definition.kind != super::DefinitionKind::Declaration
+                || !solution.at(definition.node).is_some_and(State::is_reachable) { continue; }
+            let Some(node) = analysis.graph.node(definition.node) else { return true; };
+            let Some(value) = rhs(&node.kind, definition.kind) else { continue; };
+            let Some(original) = select_source(value) else { continue; };
+            match operand(original, &mut work) {
+                Ok(Some(identity)) if identity.0 != definition.binding =>
+                    sources.push((DefinitionId(index), definition, value, identity)),
+                Ok(Some(_)) => {}
+                Ok(None) => incomplete = true,
+                Err(_) => return true,
+            }
+        }
+        if sources.is_empty() { continue; }
+        for (index, node) in analysis.graph.nodes.iter().enumerate() {
+            if work.charge(129).is_err() { return true; }
+            let id = NodeId(index);
+            if !solution.at(id).is_some_and(State::is_reachable) { continue; }
+            let NodeKind::Try(expression) = &node.kind else { continue; };
+            let Some(target) = select_sink(expression) else { continue; };
+            match operand(target, &mut work) {
+                Ok(Some(identity)) => sinks.push((id, *expression, identity)),
+                Ok(None) => incomplete = true,
+                Err(_) => return true,
+            }
+        }
+        for (derived_id, derived, source, (original, version, _)) in sources {
+            let reached = match analysis.graph.reachable(derived.node, None, &mut work) {
+                Ok(reached) => reached,
+                Err(_) => return true,
+            };
+            for &(sink_node, sink, (target, target_version, target_node)) in &sinks {
+                if work.charge(1).is_err() { return true; }
+                if original != target || version != target_version || !reached[target_node.0] { continue; }
+                match analysis.graph.dominates(derived.node, target_node, &mut work) {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    Err(_) => return true,
+                }
+                let Some(original_definition) = analysis.definitions.get(version.0) else { return true; };
+                match analysis.graph.definition_may_repeat(derived.node, original_definition.node, target_node, &mut work) {
+                    Ok(false) => {}
+                    Ok(true) => { incomplete = true; continue; }
+                    Err(_) => return true,
+                }
+                let Some(state) = solution.at(target_node) else { return true; };
+                if work.charge(state.entries() + 1).is_err() { return true; }
+                let Some(origins) = state.origins_for(derived.binding) else { continue; };
+                let Some(ids) = origins.candidates() else { incomplete = true; continue; };
+                if ids.len() != 1 || !ids.contains(&derived_id) { continue; }
+                if state.observed_reference_overlap(original, derived.binding) { continue; }
+                let mut consumed = false;
+                for (index, usage) in analysis.root.uses.iter().enumerate() {
+                    if work.charge(1).is_err() { return true; }
+                    if usage.resolution != Resolution::Local(derived.binding) || usage.access == Access::Write {
+                        continue;
+                    }
+                    let Some(use_node) = analysis.use_nodes[index] else {
+                        incomplete = true;
+                        consumed = true;
+                        break;
+                    };
+                    if !reached[use_node.0] { continue; }
+                    match analysis.graph.may_reach(use_node, sink_node, &mut work) {
+                        Ok(true) => { consumed = true; break; }
+                        Ok(false) => {}
+                        Err(_) => return true,
+                    }
+                }
+                if consumed { continue; }
+                match analysis.graph.hidden_consumer_on_route(derived.node, sink_node, &reached, &mut work) {
+                    Ok(false) => visit(source, sink, root.optional
+                        || analysis.root.optional_expressions.contains(&std::ptr::from_ref(source))
+                        || analysis.root.optional_expressions.contains(&std::ptr::from_ref(sink))),
+                    Ok(true) => incomplete = true,
+                    Err(_) => return true,
+                }
+            }
+        }
+    }
+    incomplete
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

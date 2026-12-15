@@ -198,6 +198,78 @@ fn fail_open_preview(path: &Path, original: &str) -> (Vec<super::parity_preview:
     (witnesses, flow_incomplete || incomplete.get())
 }
 
+// D05.1 filtered clone candidate. Keep the same narrow names and method
+// shapes as the legacy detector; only the local identity/order query widens.
+#[cfg(test)]
+fn filtered_query_preview(path: &Path, original: &str) -> (Vec<super::parity_preview::Witness>, bool) {
+    use std::cell::Cell;
+    use crate::catalog::rule::RUST_FILTERED_QUERY_NOT_EXECUTED;
+
+    fn peel(mut expr: &Expr) -> Option<&Expr> {
+        for _ in 0..128 {
+            match expr {
+                Expr::Paren(value) if value.attrs.is_empty() => expr = &value.expr,
+                Expr::Group(value) if value.attrs.is_empty() => expr = &value.expr,
+                _ => return Some(expr),
+            }
+        }
+        None
+    }
+    fn query_name(expr: &Expr) -> Option<&syn::Ident> {
+        let Expr::Path(path) = peel(expr)? else { return None; };
+        if path.qself.is_some() || !path.attrs.is_empty() { return None; }
+        path.path.get_ident()
+    }
+    fn source(expr: &Expr) -> Option<&Expr> {
+        let Expr::MethodCall(filter) = peel(expr)? else { return None; };
+        if !filter.attrs.is_empty() || filter.turbofish.is_some() || filter.method != "filter"
+            || filter.args.len() != 1 { return None; }
+        let Expr::MethodCall(clone) = peel(&filter.receiver)? else { return None; };
+        if !clone.attrs.is_empty() || clone.turbofish.is_some() || clone.method != "clone"
+            || !clone.args.is_empty() { return None; }
+        let receiver = clone.receiver.as_ref();
+        matches!(query_name(receiver)?.to_string().as_str(), "query" | "select" | "base_query")
+            .then_some(receiver)
+    }
+    fn sink(expr: &Expr) -> Option<&Expr> {
+        let Expr::Try(tried) = peel(expr)? else { return None; };
+        if !tried.attrs.is_empty() { return None; }
+        let mut call = peel(&tried.expr)?;
+        if let Expr::Await(awaited) = call {
+            if !awaited.attrs.is_empty() { return None; }
+            call = peel(&awaited.base)?;
+        }
+        let Expr::MethodCall(call) = call else { return None; };
+        if !call.attrs.is_empty() || call.turbofish.is_some() || call.args.len() != 1
+            || query_name(call.args.first()?).is_none()
+            || !matches!(call.method.to_string().as_str(), "all" | "one" | "fetch_all" | "fetch_one" | "fetch_optional")
+        { return None; }
+        query_name(&call.receiver)?;
+        Some(call.receiver.as_ref())
+    }
+    let Ok(file) = syn::parse_file(original) else { return (Vec::new(), true); };
+    let Some(map) = SourceMap::new(original, &file) else { return (Vec::new(), true); };
+    let observed = super::parity_preview::Observed::scan(path, original);
+    let starts: Vec<_> = std::iter::once(0)
+        .chain(original.match_indices('\n').map(|(offset, _)| offset + 1)).collect();
+    let incomplete = Cell::new(observed.parse_failed);
+    let mut witnesses = Vec::new();
+    let flow_incomplete = dataflow::visit_unused_derivation(&file, source, sink,
+        |source, sink, conditional| {
+            let (Some(source), Some(sink)) = (map.range(source.span()), map.range(sink.span()))
+            else { incomplete.set(true); return; };
+            let line = starts.partition_point(|start| *start <= sink.start);
+            witnesses.push(super::parity_preview::Witness {
+                key: (RUST_FILTERED_QUERY_NOT_EXECUTED.id(), line),
+                source, anchor: sink.start, sink,
+                excluded: !observed.ast.contains(&line), conditional, guard_uncertain: None,
+            });
+        });
+    witnesses.sort_by_key(|w| (w.key, w.anchor, w.source.start, w.source.end, w.sink.end));
+    witnesses.dedup();
+    (witnesses, flow_incomplete || incomplete.get())
+}
+
 // Narrow one-argument call shapes, like the legacy adjacent-statement
 // rules. Select the original AST operand, never a reconstructed name.
 fn target_call(mut expr: &Expr) -> Option<(&syn::Ident, &Expr)> {
@@ -1444,4 +1516,78 @@ fn optional(input: Input) -> bool {
     assert_eq!(excluded.len(), 1);
     assert!(excluded[0].excluded);
     assert!(fail_open_preview(path, "fn invalid(").1);
+}
+
+#[test]
+fn filtered_query_preview_keeps_legacy_positive_and_nonadjacent_derivation() {
+    use crate::catalog::rule::RUST_FILTERED_QUERY_NOT_EXECUTED;
+    let source = r#"async fn direct(query: Query, db: Db, condition: Condition) -> Result<(), E> {
+    let filtered = query.clone().filter(condition);
+    let rows = query.all(db).await?;
+    Ok(())
+}
+async fn separated(query: Query, db: Db, condition: Condition) -> Result<(), E> {
+    let filtered = query.clone().filter(condition);
+    let limit = 1;
+    let rows = query.all(db).await?;
+    Ok(())
+}"#;
+    let path = Path::new("src/service.rs");
+    let legacy: BTreeSet<_> = super::scan_source(path, source).iter()
+        .filter(|f| f.pattern_id == RUST_FILTERED_QUERY_NOT_EXECUTED.id()).map(|f| f.line).collect();
+    assert_eq!(legacy, BTreeSet::from([3]));
+    let (witnesses, _) = filtered_query_preview(path, source);
+    assert_eq!(witnesses.iter().filter(|w| !w.excluded).map(|w| w.key.1).collect::<BTreeSet<_>>(),
+        BTreeSet::from([3, 9]), "{witnesses:?}");
+    for witness in witnesses {
+        assert_eq!(&source[witness.source], "query.clone().filter(condition)");
+        assert_eq!(&source[witness.sink], "query.all(db).await?");
+    }
+}
+
+#[test]
+fn filtered_query_preview_does_not_pair_shadow_reassignment_or_consumed_copy() {
+    let source = r#"async fn shadow(query: Query, other: Query, db: Db, condition: Condition) -> Result<(), E> {
+    let filtered = query.clone().filter(condition);
+    let query = other;
+    let rows = query.all(db).await?;
+    Ok(())
+}
+async fn replaced(mut query: Query, other: Query, db: Db, condition: Condition) -> Result<(), E> {
+    let filtered = query.clone().filter(condition);
+    query = other;
+    let rows = query.all(db).await?;
+    Ok(())
+}
+async fn consumed(query: Query, db: Db, condition: Condition) -> Result<(), E> {
+    let filtered = query.clone().filter(condition);
+    let scoped = filtered.all(db).await?;
+    let rows = query.all(db).await?;
+    Ok(())
+}
+async fn correct(query: Query, db: Db, condition: Condition) -> Result<(), E> {
+    let filtered = query.clone().filter(condition);
+    let rows = filtered.all(db).await?;
+    Ok(())
+}"#;
+    let (witnesses, _) = filtered_query_preview(Path::new("src/service.rs"), source);
+    assert!(witnesses.is_empty(), "{witnesses:?}");
+}
+
+#[test]
+fn filtered_query_preview_does_not_pair_across_roots_or_nondominating_branch() {
+    let source = r#"async fn f(query: Query, db: Db, condition: Condition, flag: bool) -> Result<(), E> {
+    if flag {
+        let filtered = query.clone().filter(condition);
+    }
+    let rows = query.all(db).await?;
+    Ok(())
+}
+async fn g(query: Query, db: Db) -> Result<(), E> {
+    let rows = query.all(db).await?;
+    Ok(())
+}"#;
+    let (witnesses, _) = filtered_query_preview(Path::new("src/service.rs"), source);
+    assert!(witnesses.is_empty(), "{witnesses:?}");
+    assert!(filtered_query_preview(Path::new("src/service.rs"), "fn broken(").1);
 }

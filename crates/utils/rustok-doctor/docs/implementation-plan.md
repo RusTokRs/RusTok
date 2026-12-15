@@ -412,7 +412,7 @@ target work and evidence, not functionality that already exists.
   actual corpus results remain outstanding. The rehearsal is not a
   production selector, and no rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D05.1 fail-open provenance preview (see D05.1; D04 verification remains pending).
+- Latest implementation slice: D05.1 filtered-query identity preview (see D05.1; D04 verification remains pending).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
@@ -1392,6 +1392,16 @@ checks pass and no permanent parallel analysis path exists for the same facts.
   covered by authored, unrun fixtures. May-origins are not resolved types
   or a proof of unauthorized access. No production activation or D04
   approval-set expansion. Input main: `7c4cd742d31bd539eca7506239988b10b43c8a22`.
+  Second implementation slice: test-only `visit_unused_derivation` queries
+  completed root-local definitions, dominance, repetition and potential
+  consumers for `P-RUST-FILTERED-QUERY-NOT-EXECUTED`. The consumer retains
+  original clone/filter and propagated query execution spans; legacy
+  adjacency and nonadjacent candidates are compared without assuming clone
+  purity, query type or tenant-policy semantics. Shadow/reassignment,
+  filtered-copy consumption, different roots and non-dominating branches
+  are negative controls. Three regression fixtures authored, unrun. No
+  production activation or D04 approval-set expansion. Input main:
+  `cbb2fb555d29a118f85a72ecc202be5d173ca9ca`.
 - [ ] D05.2 — Transaction lifetime/finalization, outbox, event and cache
   ordering, retries, state transitions and mutation/result propagation:
   distinguish deferred execution and changed identities; do not claim actual
