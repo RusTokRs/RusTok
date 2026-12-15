@@ -630,11 +630,221 @@ fn explicit_identity_default(expr: &Expr) -> bool {
         ])
 }
 
+
+fn named(expr: &Expr, candidates: &[&str]) -> bool {
+    name(expr).is_some_and(|ident| candidates.contains(&ident.to_string().as_str()))
+}
+
+fn unit_suffix(ident: &Ident) -> Option<(&'static str, &'static str)> {
+    let ident = ident.to_string();
+    let (_, suffix) = ident.rsplit_once('_')?;
+    match suffix {
+        "ns" => Some(("time", "ns")),
+        "us" => Some(("time", "us")),
+        "ms" => Some(("time", "ms")),
+        "secs" | "seconds" => Some(("time", "seconds")),
+        "mins" | "minutes" => Some(("time", "minutes")),
+        "hours" => Some(("time", "hours")),
+        "bytes" => Some(("storage", "bytes")),
+        "kib" => Some(("storage", "kib")),
+        "mib" => Some(("storage", "mib")),
+        "gib" => Some(("storage", "gib")),
+        _ => None,
+    }
+}
+
+fn percentage_name(expr: &Expr) -> bool {
+    named(expr, &["percent", "percentage", "discount_percent", "tax_percent", "rate_percent"])
+}
+
+fn money_name(expr: &Expr) -> bool {
+    named(expr, &[
+        "price_cents", "amount_cents", "total_cents", "balance_cents", "cost_cents",
+        "price_minor", "amount_minor", "total_minor", "balance_minor", "cost_minor",
+    ])
+}
+
+fn number_is(expr: &Expr, expected: u128) -> bool {
+    super::unsigned_literal(expr).is_some_and(|(value, _)| value == expected)
+        || matches!(strip_parens(expr), Expr::Lit(lit) if lit.attrs.is_empty()
+            && matches!(&lit.lit, Lit::Float(value) if value.base10_parse::<f64>().ok() == Some(expected as f64)))
+}
+
+fn zero_or_default_checked_fallback(item: &ExprMethodCall) -> bool {
+    if !item.attrs.is_empty() || item.turbofish.is_some() {
+        return false;
+    }
+    let fallback = (item.method == "unwrap_or_default" && item.args.is_empty())
+        || (item.method == "unwrap_or" && item.args.len() == 1
+            && item.args.first().is_some_and(|arg| number_is(arg, 0)));
+    if !fallback {
+        return false;
+    }
+    let Expr::MethodCall(checked) = strip_parens(&item.receiver) else {
+        return false;
+    };
+    checked.attrs.is_empty() && checked.turbofish.is_none() && checked.args.len() == 1
+        && name(&checked.receiver).is_some()
+        && checked.args.first().is_some_and(simple_operand)
+        && matches!(checked.method.to_string().as_str(),
+            "checked_add" | "checked_sub" | "checked_mul" | "checked_div" | "checked_rem")
+}
+
+fn rounded_money(expr: &Expr) -> bool {
+    let Expr::MethodCall(call) = strip_parens(expr) else {
+        return false;
+    };
+    call.attrs.is_empty() && call.turbofish.is_none() && call.args.is_empty()
+        && matches!(call.method.to_string().as_str(), "round" | "floor" | "ceil" | "trunc")
+        && named(&call.receiver, &["price", "amount", "total", "cost", "balance"])
+}
+
+fn page_size(expr: &Expr) -> bool {
+    named(expr, &["page_size", "per_page"])
+}
+
+fn page_number(expr: &Expr) -> bool {
+    named(expr, &["page", "page_number", "page_index"])
+}
+
+fn one_based_page(expr: &Expr) -> bool {
+    matches!(strip_parens(expr), Expr::Binary(binary) if binary.attrs.is_empty()
+        && matches!(&binary.op, BinOp::Sub(_))
+        && page_number(&binary.left) && number_is(&binary.right, 1))
+}
+
+fn numeric_binding(statement: &Stmt) -> Option<(&Ident, &Expr)> {
+    let (binding, value) = replacement(statement)?;
+    let value = match strip_parens(value) {
+        Expr::Cast(cast) if cast.attrs.is_empty() => strip_parens(&cast.expr),
+        value => value,
+    };
+    Some((binding, value))
+}
+
 impl RustPatternVisitor<'_> {
+
+    fn check_numeric_binary(&mut self, item: &ExprBinary) {
+        if matches!(&item.op, BinOp::Add(_) | BinOp::Sub(_) | BinOp::Eq(_) | BinOp::Ne(_)
+            | BinOp::Lt(_) | BinOp::Le(_) | BinOp::Gt(_) | BinOp::Ge(_))
+            && let (Some(left), Some(right)) =
+                (name(&item.left).and_then(unit_suffix), name(&item.right).and_then(unit_suffix))
+            && left.0 == right.0 && left.1 != right.1
+        {
+            self.add(
+                item.span().start().line, RUST_MIXED_NAMED_UNITS, "Arithmetic or Comparison Mixes Named Units", super::Severity::Medium,
+                "Two simple names with different conventional time or binary storage unit suffixes are directly added, subtracted or compared.",
+                "Verify the actual units and normalize both values to one explicit unit before the operation. Names and overloaded operators are not resolved.",
+            );
+        }
+    }
+
+    pub(super) fn check_logic_cast(&mut self, item: &syn::ExprCast) {
+        if !item.attrs.is_empty() || !super::float_cast_target(&item.ty) {
+            return;
+        }
+        let line = item.span().start().line;
+        if money_name(&item.expr) {
+            self.add(
+                line, RUST_MONEY_MINOR_UNITS_FLOAT, "Exact Money Minor Units Cast to Float", super::Severity::Medium,
+                "A conventional integer minor-unit money name is cast directly to f32/f64. Large amounts or subsequent arithmetic can lose precision.",
+                "Keep exact minor units or decimal arithmetic in domain calculations. Preserve intentional bounded display or approximate analytics conversions.",
+            );
+        }
+        if let Expr::Binary(divided) = strip_parens(&item.expr)
+            && divided.attrs.is_empty() && matches!(&divided.op, BinOp::Div(_))
+            && percentage_name(&divided.left) && number_is(&divided.right, 100)
+        {
+            self.add(
+                line, RUST_PERCENT_DIVISION_BEFORE_FLOAT, "Percentage Divided Before Float Conversion", super::Severity::Medium,
+                "A conventional percentage name is divided by 100 before the quotient is cast to float. If the source is integral, fractions can already be lost.",
+                "Verify the source type and intended scale. Convert before dividing for fractional rates or use exact decimal/fixed-point arithmetic.",
+            );
+        }
+    }
+
+    fn check_numeric_binding(&mut self, statement: &Stmt) {
+        let Some((binding, value)) = numeric_binding(statement) else {
+            return;
+        };
+        let Expr::Binary(binary) = value else {
+            return;
+        };
+        if !binary.attrs.is_empty() {
+            return;
+        }
+        let binding = binding.to_string();
+        let line = statement.span().start().line;
+        if matches!(binding.as_str(), "amount_cents" | "price_cents" | "total_cents" | "cost_cents" | "balance_cents")
+            && matches!(&binary.op, BinOp::Mul(_))
+            && ((rounded_money(&binary.left) && number_is(&binary.right, 100))
+                || (rounded_money(&binary.right) && number_is(&binary.left, 100)))
+        {
+            self.add(
+                line, RUST_MONEY_ROUNDED_BEFORE_SCALING, "Money Rounded Before Minor-Unit Scaling", super::Severity::High,
+                "A whole-unit money name is rounded before multiplication by 100 into a cents-shaped binding. Fractional currency units may be lost before scaling.",
+                "Review the required rounding policy and currency exponent. Scale before rounding when appropriate, using an exact representation for domain amounts.",
+            );
+        }
+
+        if matches!(binding.as_str(), "discount_amount" | "tax_amount")
+            && matches!(&binary.op, BinOp::Mul(_))
+            && ((named(&binary.left, &["price", "amount", "subtotal", "total"]) && percentage_name(&binary.right))
+                || (named(&binary.right, &["price", "amount", "subtotal", "total"]) && percentage_name(&binary.left)))
+        {
+            self.add(
+                line, RUST_PERCENT_SCALE_OMITTED, "Percentage Amount Multiplied Without Visible Scaling", super::Severity::Medium,
+                "A discount/tax amount binding directly multiplies a money-shaped name by a percentage-shaped name without a visible scale conversion.",
+                "Confirm whether the rate is a whole percentage or normalized fraction, and apply the correct scale and rounding once.",
+            );
+        }
+
+        if matches!(binding.as_str(), "remaining" | "remaining_qty" | "remaining_quantity" | "remaining_stock")
+            && matches!(&binary.op, BinOp::Add(_))
+            && ((named(&binary.left, &["total", "stock", "quantity", "available"])
+                && named(&binary.right, &["used", "consumed", "sold", "reserved"]))
+                || (named(&binary.right, &["total", "stock", "quantity", "available"])
+                    && named(&binary.left, &["used", "consumed", "sold", "reserved"])))
+        {
+            self.add(
+                line, RUST_REMAINING_ADDS_CONSUMPTION, "Remaining Amount Adds Consumption", super::Severity::Medium,
+                "A remaining-shaped binding adds a total/stock-shaped name and a consumed/reserved-shaped name.",
+                "Verify sign conventions and stock ownership. Subtract consumption when it is represented as a positive amount; retain deliberate signed deltas.",
+            );
+        }
+
+        if matches!(binding.as_str(), "offset" | "page_offset")
+            && ((matches!(&binary.op, BinOp::Div(_)) && page_number(&binary.left) && page_size(&binary.right))
+                || (matches!(&binary.op, BinOp::Add(_))
+                    && ((one_based_page(&binary.left) && page_size(&binary.right))
+                        || (one_based_page(&binary.right) && page_size(&binary.left)))))
+        {
+            self.add(
+                line, RUST_PAGINATION_OFFSET_OPERATOR, "Pagination Offset Uses Unusual Operator", super::Severity::Medium,
+                "An offset-shaped binding divides page by page size or adds page size to page minus one, rather than multiplying the page index by size.",
+                "Verify page numbering, offset units, overflow and bounds. Use the correct zero-based index and checked multiplication when needed.",
+            );
+        }
+
+        if matches!(binding.as_str(), "elapsed" | "elapsed_ms" | "elapsed_seconds" | "duration" | "duration_ms" | "duration_seconds")
+            && matches!(&binary.op, BinOp::Sub(_))
+            && ((named(&binary.left, &["start", "started_at"]) && named(&binary.right, &["end", "ended_at"]))
+                || (named(&binary.left, &["start_ms"]) && named(&binary.right, &["end_ms"]))
+                || (named(&binary.left, &["start_seconds"]) && named(&binary.right, &["end_seconds"])))
+        {
+            self.add(
+                line, RUST_REVERSED_ELAPSED_SUBTRACTION, "Elapsed Duration Subtracts End From Start", super::Severity::Medium,
+                "An elapsed/duration-shaped binding subtracts an end-shaped name from a matching start-shaped name.",
+                "Verify timestamp direction and clock semantics. For ordinary forward elapsed time, subtract start from end and handle invalid ordering explicitly.",
+            );
+        }
+    }
+
     pub(super) fn check_logic_binary(&mut self, item: &ExprBinary) {
         if !item.attrs.is_empty() {
             return;
         }
+        self.check_numeric_binary(item);
         let line = item.span().start().line;
         if matches!(&item.op, BinOp::Eq(_) | BinOp::Ne(_) | BinOp::Lt(_) | BinOp::Le(_) | BinOp::Gt(_) | BinOp::Ge(_))
             && name(&item.left).is_some()
@@ -724,6 +934,7 @@ impl RustPatternVisitor<'_> {
     }
 
     pub(super) fn check_logic_statement(&mut self, statement: &Stmt) {
+        self.check_numeric_binding(statement);
         let Some(expr) = discarded(statement) else {
             return;
         };
@@ -991,6 +1202,13 @@ impl RustPatternVisitor<'_> {
     }
 
     pub(super) fn check_logic_method(&mut self, item: &ExprMethodCall) {
+        if zero_or_default_checked_fallback(item) {
+            self.add(
+                item.span().start().line, RUST_CHECKED_ARITHMETIC_ZERO_FALLBACK, "Checked Arithmetic Failure Replaced With Zero or Default", super::Severity::High,
+                "A checked arithmetic operation on a simple name directly defaults its failed result instead of preserving the failure.",
+                "Verify whether overflow, underflow or division failure may legitimately map to zero/default. Propagate a typed arithmetic error when failure must remain observable.",
+            );
+        }
         if !item.attrs.is_empty() || item.turbofish.is_some() || item.args.len() != 1 {
             return;
         }

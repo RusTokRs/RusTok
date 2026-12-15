@@ -5269,6 +5269,51 @@ runtime behavior. These patterns are not blanket bans.
 - **Category:** Local domain invariant review. **Review:** An early rejecting !is_empty guard immediately precedes index zero access of the same simple receiver, optionally through a reference. Custom collection semantics are unresolved.
 - **Correction:** Verify the actual field, identity, range and owner contracts before changing behavior. This is an advisory source candidate, not proof.
 
+### P-RUST-MIXED-NAMED-UNITS — Arithmetic or comparison mixes named units
+
+- **Category:** Local numeric and business arithmetic review. **Review:** Direct addition, subtraction or comparison of two simple names with distinct recognized time or binary-storage suffixes in the same dimension. No type or conversion inference.
+- **Correction:** Verify the numeric representation, units, sign, rounding, error and owner contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-MONEY-MINOR-UNITS-FLOAT — Exact money minor units cast to float
+
+- **Category:** Local numeric and business arithmetic review. **Review:** Direct f32/f64 cast of a conventional cents/minor-unit money name. Bounded presentation conversions and approximate analytics can be intentional.
+- **Correction:** Verify the numeric representation, units, sign, rounding, error and owner contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-PERCENT-DIVISION-BEFORE-FLOAT — Percentage divided before float conversion
+
+- **Category:** Local numeric and business arithmetic review. **Review:** Direct division of a conventional percentage name by 100 before float cast. Integral source types are not resolved; distinct from the explicit literal division rule.
+- **Correction:** Verify the numeric representation, units, sign, rounding, error and owner contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-MONEY-ROUNDED-BEFORE-SCALING — Money rounded before minor-unit scaling
+
+- **Category:** Local numeric and business arithmetic review. **Review:** Cents-shaped binding from a conventional whole-unit money name rounded, floored, ceiled or truncated before multiplication by 100, optionally cast. Currency exponent and policy remain owner review.
+- **Correction:** Verify the numeric representation, units, sign, rounding, error and owner contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-PERCENT-SCALE-OMITTED — Percentage amount multiplied without visible scaling
+
+- **Category:** Local numeric and business arithmetic review. **Review:** Discount_amount or tax_amount binding directly multiplies a conventional money name and percentage name. A pre-normalized rate may be intentional.
+- **Correction:** Verify the numeric representation, units, sign, rounding, error and owner contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-REMAINING-ADDS-CONSUMPTION — Remaining amount adds consumption
+
+- **Category:** Local numeric and business arithmetic review. **Review:** Remaining-shaped binding adds conventional stock/total and consumed/reserved names. Signed deltas and stock conventions remain owner review.
+- **Correction:** Verify the numeric representation, units, sign, rounding, error and owner contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-PAGINATION-OFFSET-OPERATOR — Pagination offset uses unusual operator
+
+- **Category:** Local numeric and business arithmetic review. **Review:** Offset-shaped binding divides conventional page by page size or adds size to page minus one. Page numbering and offset contracts are unresolved.
+- **Correction:** Verify the numeric representation, units, sign, rounding, error and owner contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-REVERSED-ELAPSED-SUBTRACTION — Elapsed duration subtracts end from start
+
+- **Category:** Local numeric and business arithmetic review. **Review:** Elapsed/duration-shaped binding subtracts conventional matching end name from start name. Signed intervals and clock semantics remain owner review.
+- **Correction:** Verify the numeric representation, units, sign, rounding, error and owner contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-CHECKED-ARITHMETIC-ZERO-FALLBACK — Checked arithmetic failure replaced with zero or default
+
+- **Category:** Local numeric and business arithmetic review. **Review:** Direct checked add/sub/mul/div/rem method on simple named receiver with one simple operand followed by unwrap_or(0) or unwrap_or_default. Custom methods and deliberate saturation/default policy remain valid.
+- **Correction:** Verify the numeric representation, units, sign, rounding, error and owner contracts before changing behavior. This is an advisory source candidate, not proof.
+
 ### P-RUST-EMPTY-LOOKUP-CONTRACT — Distinguish an empty provider from an implemented lookup
 
 - **Category:** Operation completeness. **Failure:** ignoring lookup inputs and returning None or an empty collection can disguise missing implementation as an authoritative absence.
@@ -5553,6 +5598,15 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-TENANT-FIELD-IDENTITY-MISMATCH: A tenant_id initializer reads a different conventionally named identity field from a simple source object. Actual authority, aliases and type conversions are unresolved.
 - P-RUST-RECIPROCAL-FIELD-MAPPING: Two explicit named destination fields read one another's correspondingly named fields from the same simple source. Intentional reversals and adapter contracts remain valid.
 - P-RUST-INVERTED-EMPTY-GUARD: An early rejecting !is_empty guard immediately precedes index zero access of the same simple receiver, optionally through a reference. Custom collection semantics are unresolved.
+- P-RUST-MIXED-NAMED-UNITS: Direct addition, subtraction or comparison of two simple names with distinct recognized time or binary-storage suffixes in the same dimension. No type or conversion inference.
+- P-RUST-MONEY-MINOR-UNITS-FLOAT: Direct f32/f64 cast of a conventional cents/minor-unit money name. Bounded presentation conversions and approximate analytics can be intentional.
+- P-RUST-PERCENT-DIVISION-BEFORE-FLOAT: Direct division of a conventional percentage name by 100 before float cast. Integral source types are not resolved; distinct from the explicit literal division rule.
+- P-RUST-MONEY-ROUNDED-BEFORE-SCALING: Cents-shaped binding from a conventional whole-unit money name rounded, floored, ceiled or truncated before multiplication by 100, optionally cast. Currency exponent and policy remain owner review.
+- P-RUST-PERCENT-SCALE-OMITTED: Discount_amount or tax_amount binding directly multiplies a conventional money name and percentage name. A pre-normalized rate may be intentional.
+- P-RUST-REMAINING-ADDS-CONSUMPTION: Remaining-shaped binding adds conventional stock/total and consumed/reserved names. Signed deltas and stock conventions remain owner review.
+- P-RUST-PAGINATION-OFFSET-OPERATOR: Offset-shaped binding divides conventional page by page size or adds size to page minus one. Page numbering and offset contracts are unresolved.
+- P-RUST-REVERSED-ELAPSED-SUBTRACTION: Elapsed/duration-shaped binding subtracts conventional matching end name from start name. Signed intervals and clock semantics remain owner review.
+- P-RUST-CHECKED-ARITHMETIC-ZERO-FALLBACK: Direct checked add/sub/mul/div/rem method on simple named receiver with one simple operand followed by unwrap_or(0) or unwrap_or_default. Custom methods and deliberate saturation/default policy remain valid.
 - P-RUST-CONSTANT-VALIDATION: detects attribute-free private free functions or inherited-visibility implementation methods with validation/admission-shaped names, conventional bool return, nonempty explicitly ignored nonreceiver inputs and a sole boolean literal tail. Names and constants are review evidence, not proof of missing authorization.
 - P-RUST-EMPTY-LOOKUP-CONTRACT: detects analogous lookup-shaped functions/methods returning conventional Option::None or an empty Vec via Vec::new or vec![]. Does not infer whether an empty provider is intentional.
 - P-RUST-PASSTHROUGH-FUNCTION: detects attribute-free private nonasync, nonconst, safe, ABI-less, nongeneric free functions forwarding all simple arguments unchanged and in order to a qualified function in a sole tail call. Does not establish whether a deliberate boundary is unnecessary.

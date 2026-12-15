@@ -1803,6 +1803,7 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     }
 
     fn visit_expr_cast(&mut self, item: &'ast syn::ExprCast) {
+        self.check_logic_cast(item);
         if item.attrs.is_empty() && float_cast_target(&item.ty)
             && let Expr::Binary(division) = strip_parens(&item.expr)
             && matches!(&division.op, BinOp::Div(_))

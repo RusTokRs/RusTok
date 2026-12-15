@@ -106,6 +106,8 @@ Native branch and invariant review additionally recognizes direct match error-to
 
 Native domain-invariant review additionally recognizes rejecting guards that require two missing fields simultaneously, incompatible literal range rejection, same-field identity guards, explicit identity reset during named struct update, tenant_id initialized from another identity role, reciprocal field mappings, and inverted emptiness rejection followed by index zero. These checks do not establish mandatory fields, canonical identity types, tenant query isolation, domain-specific defaults or intentional adapter contracts.
 
+Native numerical review additionally recognizes mixed conventional time/storage suffixes, minor-unit money float casts, percentage division before float conversion, money rounding before cents scaling, direct unscaled percentage amount calculations, remaining-stock addition of consumption, unusual pagination offset operators, reversed elapsed subtraction, and checked arithmetic failure mapped to zero/default. Named roles, actual types, currencies, sign conventions and rounding policies are unresolved; intentional display conversions, signed deltas and normalized rates remain valid.
+
 The AST pass currently emits heuristic findings for cancellation-unsafe method
 calls in select! branch futures (excluding generic read/write names because
 those also identify cancellation-safe I/O methods), manual unsafe Send/Sync

@@ -632,3 +632,82 @@ fn mapping(source: Source, existing: Entity) {
         assert_eq!(lines, expected, "{id}");
     }
 }
+
+
+#[test]
+fn detects_local_numeric_business_candidates() {
+    let source = r#"
+fn arithmetic() {
+    let total_time = timeout_ms + delay_seconds;
+    let exceeds = size_mib > limit_bytes;
+    let display = price_cents as f64;
+    let fraction = (discount_percent / 100) as f64;
+    let price_cents = (price.round() * 100.0) as i64;
+    let tax_amount = subtotal * tax_percent;
+    let remaining = stock + reserved;
+    let offset = page / page_size;
+    let page_offset = (page - 1) + per_page;
+    let elapsed_ms = start_ms - end_ms;
+    let amount = total.checked_mul(quantity).unwrap_or(0);
+    let result = total.checked_sub(used).unwrap_or_default();
+}
+"#;
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    for (id, lines) in [
+        ("P-RUST-MIXED-NAMED-UNITS", &[3, 4][..]),
+        ("P-RUST-MONEY-MINOR-UNITS-FLOAT", &[5][..]),
+        ("P-RUST-PERCENT-DIVISION-BEFORE-FLOAT", &[6][..]),
+        ("P-RUST-MONEY-ROUNDED-BEFORE-SCALING", &[7][..]),
+        ("P-RUST-PERCENT-SCALE-OMITTED", &[8][..]),
+        ("P-RUST-REMAINING-ADDS-CONSUMPTION", &[9][..]),
+        ("P-RUST-PAGINATION-OFFSET-OPERATOR", &[10, 11][..]),
+        ("P-RUST-REVERSED-ELAPSED-SUBTRACTION", &[12][..]),
+        ("P-RUST-CHECKED-ARITHMETIC-ZERO-FALLBACK", &[13, 14][..]),
+    ] {
+        let matching: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).collect();
+        assert_eq!(matching.iter().map(|f| f.line).collect::<Vec<_>>(), lines, "{id}");
+        assert!(matching.iter().all(|f| f.confidence == Confidence::Heuristic), "{id}");
+    }
+}
+
+#[test]
+fn numeric_business_rules_preserve_explicit_conversions_and_error_handling() {
+    let source = r#"
+fn arithmetic() {
+    let total_time = timeout_ms + delay_seconds * 1000;
+    let same_units = timeout_secs + delay_seconds;
+    let distinct = size_mib * duration_ms;
+    let display = unrelated as f64;
+    let fraction = discount_percent as f64 / 100.0;
+    let price_cents = (price * 100.0).round() as i64;
+    let tax_amount = subtotal * tax_rate;
+    let remaining = stock - reserved;
+    let offset = page * page_size;
+    let page_offset = (page - 1) * per_page;
+    let elapsed_ms = end_ms - start_ms;
+    let amount = total.checked_mul(quantity).ok_or(Error)?;
+    let default = total.checked_sub(used).unwrap_or(1);
+    let unrelated = optional.unwrap_or_default();
+}
+#[cfg(test)]
+mod tests {
+    fn arithmetic() { let offset = page / page_size; }
+}
+"#;
+    let ids = [
+        "P-RUST-MIXED-NAMED-UNITS",
+        "P-RUST-MONEY-MINOR-UNITS-FLOAT",
+        "P-RUST-PERCENT-DIVISION-BEFORE-FLOAT",
+        "P-RUST-MONEY-ROUNDED-BEFORE-SCALING",
+        "P-RUST-PERCENT-SCALE-OMITTED",
+        "P-RUST-REMAINING-ADDS-CONSUMPTION",
+        "P-RUST-PAGINATION-OFFSET-OPERATOR",
+        "P-RUST-REVERSED-ELAPSED-SUBTRACTION",
+        "P-RUST-CHECKED-ARITHMETIC-ZERO-FALLBACK",
+    ];
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    let matches: Vec<_> = findings.iter().filter(|f| ids.contains(&f.pattern_id)).collect();
+    assert!(matches.is_empty(), "{matches:?}");
+    assert!(scan_source(Path::new("tests/numeric.rs"), "fn sample() { let offset = page / page_size; }")
+        .iter().all(|f| !ids.contains(&f.pattern_id)));
+}
