@@ -2606,3 +2606,70 @@ async fn fixture() -> u32 { 42 }
         assert_eq!(actual, expected_lines, "{rule}");
     }
 }
+
+#[test]
+fn ast_rust_engineering_reviews_stream_limits_and_repeated_io() {
+    let source = r#"
+async fn fetch() {
+    let first = reqwest::get("https://example.invalid/a").await?;
+    let second = reqwest::get("https://example.invalid/b").await?;
+    observe(&first, &second);
+    let repeated1 = reqwest::get("https://example.invalid/a").await?;
+    let repeated2 = reqwest::get("https://example.invalid/a").await?;
+    observe(&repeated1, &repeated2);
+    let dynamic1 = reqwest::get(url).await?;
+    let dynamic2 = reqwest::get(other_url).await?;
+    for item in items {
+        let same_file = tokio::fs::read("config.json").await?;
+        let same_open = std::fs::File::open("cache.bin")?;
+        let dynamic = tokio::fs::read(item).await?;
+        let custom = custom::fs::read("config.json").await?;
+        std::fs::File::sync_all(&file)?;
+        tokio::fs::File::sync_data(&file).await?;
+        let request = reqwest::get(url).await?;
+        let blocking_request = reqwest::blocking::get(url)?;
+        let delayed = || { std::fs::read("later"); };
+        let custom = custom::File::sync_all(&file);
+    }
+    for item in { let once = std::fs::read("once"); items } {}
+    std::fs::File::sync_all(&file)?; // outside
+    let count = std::io::Read::read_to_end(&mut std::fs::File::open(path)?, &mut buffer);
+    let socket = std::net::TcpStream::connect(address)?.read_to_string(&mut text);
+    let async_file = tokio::io::AsyncReadExt::read_to_end(&mut tokio::fs::File::open(path).await?, &mut buffer).await?;
+    let async_socket = tokio::net::TcpStream::connect(address).await?.read_to_end(&mut buffer).await?;
+    let bounded = std::fs::File::open(path)?.take(4096).read_to_end(&mut buffer);
+    let bounded_async = tokio::net::TcpStream::connect(address).await?.take(4096).read_to_end(&mut buffer).await?;
+    let stored = reader.read_to_end(&mut buffer);
+    let custom = custom::File::open(path)?.read_to_end(&mut buffer);
+    let custom = custom::Read::read_to_end(&mut std::fs::File::open(path)?, &mut buffer);
+    let odd = reqwest::get(url).await?.bytes::<u8>().await?;
+    let json = reqwest::get(url).await?.json::<Payload>().await?;
+}
+#[cfg(test)]
+async fn fixture() {
+    for item in items { let _ = tokio::fs::read("fixture").await; }
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/io_limits.rs"), source);
+    for (rule, expected) in [
+        ("P-RUST-SEQUENTIAL-HTTP-GET", &["let second ="][..]),
+        ("P-RUST-REPEATED-FILE-READ", &["let same_file =", "let same_open ="][..]),
+        ("P-RUST-FILE-SYNC-IN-LOOP", &["std::fs::File::sync_all(&file)?;", "tokio::fs::File::sync_data(&file).await?;"][..]),
+        ("P-RUST-FULL-STREAM-BUFFER", &["let count =", "let socket =", "let async_file =", "let async_socket ="][..]),
+        ("P-CLIENT-PER-REQUEST", &["let request =", "let blocking_request ="][..]),
+        ("P-RUST-HTTP-FULL-BODY-BUFFER", &["let json ="][..]),
+    ] {
+        let expected_lines: Vec<_> = source.lines().enumerate()
+            .filter(|(_, line)| !line.contains("// outside") && expected.iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+            .map(|(index, _)| index + 1)
+            .collect();
+        let mut actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+            .map(|finding| {
+                assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+                assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+                finding.line
+            }).collect();
+        actual.sort_unstable();
+        assert_eq!(actual, expected_lines, "{rule}");
+    }
+}

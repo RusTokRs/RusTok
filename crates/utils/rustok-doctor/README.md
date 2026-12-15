@@ -55,6 +55,8 @@ Native I/O and timer review also detects repeated qualified literal regex compil
 
 Native abstraction review also recognizes attribute-free private argument-free constant async functions, immediately awaited non-move constant async blocks, directly awaited boxed concrete async blocks, identical literal/unit conditional branches, and private unit-result functions with explicitly ignored inputs and unconditional Ok(()). These candidates do not establish that a future contract, recursive boxing, condition evaluation or intentional no-op is unnecessary.
 
+Native I/O review additionally recognizes adjacent literal-URL reqwest GET requests awaited into distinct bindings, fixed-path file reads or opens in loops, qualified file durability sync calls in loops, and direct full-buffer reads on freshly opened files or connected TCP streams. The client-reuse check also covers repeated reqwest convenience get calls. These candidates do not establish request independence, file immutability, actual byte budgets or the required durability contract.
+
 Use `--only-new` with a Git base to gate new source findings and keep the
 ordinary diff report available for reviewing existing findings.
 

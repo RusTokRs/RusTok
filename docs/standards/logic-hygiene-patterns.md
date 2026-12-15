@@ -4704,6 +4704,26 @@ Reference: [Rust API Guidelines — destructors](https://rust-lang.github.io/api
 - **Category:** Async timing. **Failure:** recreating an interval each iteration resets its cadence and may defeat periodic waiting.
 - **Canonical review:** reuse an interval for periodic work, or explicitly select reset or one-shot behavior when intended.
 
+### P-RUST-SEQUENTIAL-HTTP-GET — Review independent network waits before serializing them
+
+- **Category:** Async scheduling. **Failure:** independent requests awaited in sequence can add their latencies rather than overlap waiting.
+- **Canonical review:** use a shared client and bounded concurrency only where request ordering, error handling, cancellation and rate limits permit it. Distinct URLs do not prove independent remote effects.
+
+### P-RUST-REPEATED-FILE-READ — Review invariant path reads inside repeated work
+
+- **Category:** I/O and resource lifecycle. **Failure:** repeatedly opening or reading an unchanged file may add redundant I/O.
+- **Canonical review:** reuse a handle or immutable snapshot where freshness, cursor and file replacement semantics allow it. Preserve intentional polling and reloading.
+
+### P-RUST-FILE-SYNC-IN-LOOP — Review the cost and contract of durability boundaries
+
+- **Category:** I/O and durability. **Failure:** repeated file synchronization may add latency to every iteration.
+- **Canonical review:** batch only under an explicit crash-recovery and acknowledgement contract. Never weaken required durable writes as an optimization.
+
+### P-RUST-FULL-STREAM-BUFFER — Bound reads that consume a stream until EOF
+
+- **Category:** Resource bounds. **Failure:** reading a file or socket until EOF can consume unbounded memory or wait indefinitely for a peer to close.
+- **Canonical review:** apply byte budgets, framing and suitable deadlines where the input can be large or untrusted. Retain full reads under proven external limits.
+
 ### P-RUST-HTTP-FULL-BODY-BUFFER — Bound full HTTP response materialization
 
 - **Category:** Resource bounds. **Failure:** fully consuming an untrusted response with bytes, text or json can accumulate excessive memory.
@@ -5259,13 +5279,18 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-UNBUFFERED-FILE-BYTES: detects std::io::Read::bytes(std::fs::File::open(...)?) and the corresponding immediate method call. Buffered and stored readers are excluded.
 - P-RUST-INTERVAL-RECREATED-IN-LOOP: detects qualified Tokio interval and interval_at constructors in repeated loop regions, not existing timer ticks.
 - P-RUST-HTTP-FULL-BODY-BUFFER: detects immediate bytes/text/json calls on direct reqwest::get(...).await? responses. No claim is made about actual body size or external limits; stored responses and streaming are excluded.
-- P-CLIENT-PER-REQUEST additionally recognizes qualified reqwest async/blocking Client::builder() calls inside repeated loop regions as advisory AST findings, without proving a client is built.
+- P-CLIENT-PER-REQUEST additionally recognizes qualified reqwest async/blocking Client::builder() and convenience get calls inside repeated loop regions as advisory AST findings, without proving a builder produces a client or a request executes.
 
 - P-RUST-CONSTANT-ASYNC-FUNCTION: detects attribute-free private free async functions with no arguments or generic parameters and a literal/unit-only tail. Public, attributed, opaque-return and trait contracts are excluded.
 - P-RUST-IMMEDIATE-CONSTANT-ASYNC: detects immediate await of a non-move, attribute-free async block with a literal/unit-only tail. Deferred work and move capture are excluded.
 - P-RUST-BOXED-ASYNC-IMMEDIATE-AWAIT: detects immediate await of conventional Box::pin on a concrete async block. Recursive future sizing and other boxing requirements are unresolved.
 - P-RUST-IDENTICAL-CONSTANT-BRANCHES: detects ordinary if/else blocks with identical literal/unit-only tails; does not discard condition evaluation or infer side effects. If-let and else-if are excluded.
 - P-RUST-IGNORED-ARGUMENT-SUCCESS: detects attribute-free private free functions with conventional Result<(), E>, nonempty explicitly ignored inputs, and a sole Ok(()) tail. Does not prove required side effects or classify intentional no-ops.
+
+- P-RUST-SEQUENTIAL-HTTP-GET: detects adjacent attribute-free immutable local bindings of reqwest::get(literal).await? for distinct literal URLs and distinct names. Remote effects, independence and actual overlap benefits remain unresolved.
+- P-RUST-REPEATED-FILE-READ: detects qualified std/Tokio read, read_to_string and File::open with a literal path in repeated loop regions. File freshness, cursor and replacement semantics remain unresolved.
+- P-RUST-FILE-SYNC-IN-LOOP: detects qualified std/Tokio File::sync_all and sync_data in repeated loop regions. Does not establish whether synchronization can be batched without weakening durability.
+- P-RUST-FULL-STREAM-BUFFER: detects direct read_to_end/read_to_string methods or qualified Read/AsyncReadExt calls on freshly opened standard/Tokio files or connected TCP streams with immediate ? (and await for Tokio). Stored readers, take adapters and other limits are not resolved.
 
 General async mutex guard lifetimes, generic abstraction cost, Deref intent,
 Default domain invariants, dynamic dispatch hotness, CPU-bound workload cost,

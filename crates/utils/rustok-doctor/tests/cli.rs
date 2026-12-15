@@ -138,6 +138,14 @@ fn coverage_reports_the_repository_catalog_and_detects_missing_documentation() {
     ] {
         assert_eq!(report["patterns"][rule], "source", "{rule}");
     }
+    for rule in [
+        "P-RUST-SEQUENTIAL-HTTP-GET",
+        "P-RUST-REPEATED-FILE-READ",
+        "P-RUST-FILE-SYNC-IN-LOOP",
+        "P-RUST-FULL-STREAM-BUFFER",
+    ] {
+        assert_eq!(report["patterns"][rule], "source", "{rule}");
+    }
     assert_eq!(report["patterns"]["P-RUST-LOCK-CONTENTION"], "owner_review");
     for rule in [
         "P-RUST-LARGE-STACK-ALLOCATION",

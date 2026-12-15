@@ -140,6 +140,17 @@ impl RustPatternVisitor<'_> {
         );
     }
 
+    fn report_full_stream_buffer(&mut self, line: usize) {
+        self.add(
+            line,
+            RUST_FULL_STREAM_BUFFER,
+            "Direct File or Socket Read Until EOF",
+            Severity::Medium,
+            "A freshly opened standard/Tokio file or connected TCP stream is immediately read to end or into a String. No byte limit is visible in this reader expression, and a socket may never reach EOF.",
+            "For potentially untrusted or large inputs, enforce an explicit byte budget and an appropriate deadline while reading. Preserve framing, partial-read errors and any separately proven size limits.",
+        );
+    }
+
     fn report_intermediate_collect(&mut self, line: usize) {
         self.add(
             line,
@@ -633,6 +644,20 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
 
     fn visit_block(&mut self, block: &'ast syn::Block) {
         for pair in block.stmts.windows(2) {
+            if self.async_context
+                && let (Some((first_binding, first_url, _)), Some((second_binding, second_url, line))) =
+                    (literal_get_binding(&pair[0]), literal_get_binding(&pair[1]))
+                && first_binding != second_binding && first_url != second_url
+            {
+                self.add(
+                    line,
+                    RUST_SEQUENTIAL_HTTP_GET,
+                    "Adjacent HTTP GET Requests Awaited Sequentially",
+                    Severity::Medium,
+                    "Two adjacent local bindings await qualified reqwest::get calls with different literal URLs. No argument dependency is visible; remote ordering and failure semantics are unknown.",
+                    "Review whether the operations are independent and can share a reusable client and bounded concurrent execution. Preserve fail-fast behavior, cancellation, request ordering and rate limits when required.",
+                );
+            }
             if let Some(line) = repeated_zero_fill(pair) {
                 self.add(
                     line,
@@ -942,6 +967,12 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
             return;
         }
         let method = item.method.to_string();
+        if matches!(method.as_str(), "read_to_end" | "read_to_string")
+            && item.args.len() == 1 && item.turbofish.is_none()
+            && (direct_sync_reader(&item.receiver) || direct_async_reader(&item.receiver))
+        {
+            self.report_full_stream_buffer(item.span().start().line);
+        }
         if method == "bytes" && item.args.is_empty() && item.turbofish.is_none()
             && direct_file_open(&item.receiver)
         {
@@ -956,6 +987,7 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         }
         if matches!(method.as_str(), "bytes" | "text" | "json")
             && item.args.is_empty()
+            && (method == "json" || item.turbofish.is_none())
             && direct_reqwest_response(&item.receiver)
         {
             self.add(
@@ -1240,6 +1272,47 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
             if function.qself.is_none() {
                 if self.loop_depth > 0 {
                     if item.args.len() == 1
+                        && path_matches(path, &[
+                            "std::fs::read", "std::fs::read_to_string", "std::fs::File::open",
+                            "tokio::fs::read", "tokio::fs::read_to_string", "tokio::fs::File::open",
+                        ])
+                        && item.args.first().is_some_and(string_literal)
+                    {
+                        self.add(
+                            item.span().start().line,
+                            RUST_REPEATED_FILE_READ,
+                            "Fixed File Path Read or Open in Loop",
+                            Severity::Medium,
+                            "A qualified file read or open uses the same literal path in a repeated region. This may repeatedly open or read unchanged data.",
+                            "Review whether a reusable handle or cached snapshot preserves freshness, cursor state, file replacement and error semantics. Retain repeated reads for deliberate polling or mutable inputs.",
+                        );
+                    }
+                    if item.args.len() == 1
+                        && path_matches(path, &["std::fs::File::sync_all", "std::fs::File::sync_data",
+                            "tokio::fs::File::sync_all", "tokio::fs::File::sync_data"])
+                    {
+                        self.add(
+                            item.span().start().line,
+                            RUST_FILE_SYNC_IN_LOOP,
+                            "File Durability Sync in Loop",
+                            Severity::Medium,
+                            "A qualified File::sync_all or sync_data call occurs in a repeated region. Each synchronization may incur substantial I/O latency.",
+                            "Review batching only if the durability, acknowledgement and crash-recovery contract permits it. Never replace a required durability boundary with flush or remove it solely for throughput.",
+                        );
+                    }
+                    if item.args.len() == 1
+                        && path_matches(path, &["reqwest::get", "reqwest::blocking::get"])
+                    {
+                        self.add(
+                            item.span().start().line,
+                            CLIENT_PER_REQUEST,
+                            "HTTP Convenience Request in Loop",
+                            Severity::Medium,
+                            "A qualified reqwest get convenience function is repeatedly evaluated instead of using a visible shared client.",
+                            "Review reuse of a configured Client and its connection pool while preserving isolation, request configuration and lifecycle.",
+                        );
+                    }
+                    if item.args.len() == 1
                         && path_matches(path, &["regex::Regex::new", "regex::bytes::Regex::new"])
                         && item.args.first().is_some_and(string_literal)
                     {
@@ -1288,6 +1361,15 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                             "For a periodic cadence, own the interval outside the loop and advance it with tick. Use a new timer when reset semantics are intentional.",
                         );
                     }
+                }
+                if item.args.len() == 2
+                    && let Some(reader) = item.args.first()
+                    && ((path_matches(path, &["std::io::Read::read_to_end", "std::io::Read::read_to_string"])
+                        && direct_sync_reader(reader))
+                        || (path_matches(path, &["tokio::io::AsyncReadExt::read_to_end", "tokio::io::AsyncReadExt::read_to_string"])
+                            && direct_async_reader(reader)))
+                {
+                    self.report_full_stream_buffer(item.span().start().line);
                 }
                 if item.args.len() == 1
                     && path_matches(path, &["std::io::Read::bytes"])
@@ -2361,6 +2443,62 @@ fn string_literal(expression: &Expr) -> bool {
 fn direct_file_open(expression: &Expr) -> bool {
     matches!(strip_parens(expression), Expr::Try(tried)
         if single_argument_call(&tried.expr, &["std::fs::File::open"]))
+}
+
+fn unwrapped_reader(expression: &Expr) -> &Expr {
+    match strip_parens(expression) {
+        Expr::Reference(reference) if reference.mutability.is_some() => strip_parens(&reference.expr),
+        expression => expression,
+    }
+}
+
+fn direct_sync_reader(expression: &Expr) -> bool {
+    let Expr::Try(tried) = unwrapped_reader(expression) else {
+        return false;
+    };
+    single_argument_call(&tried.expr, &["std::fs::File::open", "std::net::TcpStream::connect"])
+}
+
+fn direct_async_reader(expression: &Expr) -> bool {
+    let Expr::Try(tried) = unwrapped_reader(expression) else {
+        return false;
+    };
+    matches!(strip_parens(&tried.expr), Expr::Await(awaited)
+        if single_argument_call(&awaited.base, &["tokio::fs::File::open", "tokio::net::TcpStream::connect"]))
+}
+
+fn literal_get_binding(statement: &syn::Stmt) -> Option<(&syn::Ident, String, usize)> {
+    let syn::Stmt::Local(local) = statement else {
+        return None;
+    };
+    if !local.attrs.is_empty() {
+        return None;
+    }
+    let binding = plain_binding(&local.pat)?;
+    let init = local.init.as_ref()?;
+    if init.diverge.is_some() {
+        return None;
+    }
+    let expression = strip_parens(&init.expr);
+    if !direct_reqwest_response(expression) {
+        return None;
+    }
+    let Expr::Try(tried) = expression else {
+        return None;
+    };
+    let Expr::Await(awaited) = strip_parens(&tried.expr) else {
+        return None;
+    };
+    let Expr::Call(call) = strip_parens(&awaited.base) else {
+        return None;
+    };
+    let Expr::Lit(literal) = strip_parens(call.args.first()?) else {
+        return None;
+    };
+    let Lit::Str(url) = &literal.lit else {
+        return None;
+    };
+    Some((binding, url.value(), call.span().start().line))
 }
 
 fn direct_reqwest_response(expression: &Expr) -> bool {
