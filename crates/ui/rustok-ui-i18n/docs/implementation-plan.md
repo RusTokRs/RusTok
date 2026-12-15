@@ -944,3 +944,23 @@ fallback text without a resolver error; catalog checking also does not yet
 validate those two built-ins. NUMBER(DATETIME(...)) remains a separate
 cross-runtime difference. Do not claim full strict parity until Next source
 and generated artifacts can be rebuilt together. Tests remain unexecuted.
+
+### Next strict dimension admission and generated-output status
+
+Next source commit `758f2f50c0af551fea093198527165ee3c13fa74` replaces
+CURRENCY/PERCENT's warning and text fallback with terminal resolver errors,
+requires explicit uppercase currency codes, rejects malformed exact decimal
+strings and unknown/contradictory options, and extends its catalog checker to
+both direct display functions. This supersedes the earlier legacy
+coercion/fallback finding at the **source** level. Existing valid Next-specific
+numeric/bigint currency inputs, explicit currency rounding and alternate
+currency display styles remain compatibility extensions. Default precision
+and the narrower Rust currency operand/option contract are still different.
+
+The Next repository already has a CI-generated-dist artifact and a guarded
+Sync generated dist workflow for main. No generated file was edited by hand.
+At the time of this entry, the source commit is on main and its CI run
+[49549271321](https://github.com/RusTokRs/next-fluent/actions/runs/49549271321)
+is pending; artifact synchronization, scoped build checks and all regression
+results are unverified. Do not report the published dist runtime or full
+cross-runtime parity as verified until those gates are observed.
