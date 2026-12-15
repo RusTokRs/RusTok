@@ -11,7 +11,7 @@ use super::{bindings::BindingId, cfg::reaching::DefinitionId};
 /// Initial ceilings from the owner plan. The solver must also account for
 /// retained entries and transfer/join work across program points (D03.4).
 const MAX_ORIGINS: usize = 32;
-const MAX_FACT_ENTRIES: usize = 131_072;
+pub(super) const MAX_FACT_ENTRIES: usize = 131_072;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum OriginSet {
@@ -308,20 +308,26 @@ impl<T: Clone + Eq, P: Clone + Ord> State<T, P> {
     /// Join only modeled reachable predecessors. Return a complete new
     /// state or a typed error; no partial must facts escape an exhausted join.
     pub(super) fn join(&self, other: &Self) -> Result<Self, FactError> {
+        self.join_bounded(other, MAX_FACT_ENTRIES)
+    }
+
+    pub(super) fn join_bounded(&self, other: &Self, limit: usize) -> Result<Self, FactError> {
+        let limit = limit.min(MAX_FACT_ENTRIES);
         let (left, right) = match (&self.facts, &other.facts) {
-            (None, _) => return Ok(other.clone()),
-            (_, None) => return Ok(self.clone()),
+            (None, _) if other.entries() <= limit => return Ok(other.clone()),
+            (_, None) if self.entries() <= limit => return Ok(self.clone()),
+            (None, _) | (_, None) => return Err(FactError::Entries),
             (Some(left), Some(right)) => (left, right),
         };
         let mut result = Self::entry();
         let unknown = BindingFacts::unknown();
         for (&binding, value) in left {
             let joined = value.join(right.get(&binding).unwrap_or(&unknown))?;
-            result.replace(binding, joined)?;
+            result.replace_bounded(binding, joined, limit)?;
         }
         for (&binding, value) in right {
             if !left.contains_key(&binding) {
-                result.replace(binding, unknown.join(value)?)?;
+                result.replace_bounded(binding, unknown.join(value)?, limit)?;
             }
         }
         Ok(result)

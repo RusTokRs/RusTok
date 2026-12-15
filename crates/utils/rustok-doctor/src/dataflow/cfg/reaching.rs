@@ -3,6 +3,7 @@
 //! A bounded reverse walk stops at whole-binding definitions; unknown effects
 //! remain visible and never erase uncertainty from the returned answer.
 
+mod solver;
 mod transfer;
 
 use std::collections::{BTreeMap, BTreeSet};

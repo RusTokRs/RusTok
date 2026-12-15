@@ -65,10 +65,13 @@ target work and evidence, not functionality that already exists.
   for fallthrough, break, continue and return. Unknown calls and unsupported
   mutations conservatively widen facts; precise escape/call summaries remain
   unsupported. Five focused fixtures authored, unrun. Input main: `7cb4beb1024e7d14f875551e3a659e314bbd1851`.
-- Next implementation task: D03.4 — bounded worklist and aggregate accounting,
-  consuming the node/edge transfer adapter. D03.1–3 implementation present
-  within documented syntax limits; verification remains pending. No verified
-  phase closure or production cutover.
+- D03.4 initial solver slice: deterministic deduplicated forward worklist,
+  incoming sparse states, node/edge transfer application, root/file visit and
+  abstract fact-work budgets, aggregate retained-entry ceiling and atomic
+  failure results. Five focused fixtures authored, unrun. Input main: `8a5f71856296666504b9811000007f0141cb1781`.
+- Next implementation task: review D03.4 convergence/order independence and
+  resource accounting, including transfer monotonicity and file integration;
+  then D03.5 bounded evidence. No verified phase closure or production cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
 - Last completed source slice: `0c9c539` (direct SQL string mutations).
 - Initial binding core exists, compiled only in unit-test builds until the
@@ -889,6 +892,13 @@ open, but D03 implementation can begin.
 - [ ] D03.4 — Implement bounded deterministic worklist/fixpoint over loops,
   with explicit node/edge/iteration/fact limits, convergence and conservative
   fallback. Never present exhausted analysis as proof of absence of defects.
+  Initial forward solver implemented in `cfg/reaching/solver.rs`: deterministic
+  deduplicated FIFO, reachable incoming states only, bounded node/edge
+  transfers and joins, root/file visit and abstract fact-work budgets,
+  retained-entry ceiling across incoming states, no partial solution on failure.
+  File results preserve completed roots and explicit incomplete coverage.
+  Five focused fixtures authored, unrun. Order-independence and resource
+  accounting review remain pending; no production integration.
 - [ ] D03.5 — Retain bounded source-to-use evidence (definition, transfer,
   guard, invalidation and sink) only as needed by rules. Do not copy source
   strings per node or enumerate all execution paths.

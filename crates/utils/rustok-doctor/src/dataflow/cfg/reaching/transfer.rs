@@ -96,8 +96,19 @@ impl Transfers {
     pub(super) fn apply_node<P: Clone + Ord>(
         &self, node: NodeId, state: &mut State<Literal, P>,
     ) -> Result<(), FactError> {
+        self.apply_node_metered(node, state, &mut |_| Ok(()))
+    }
+
+    pub(super) fn apply_node_metered<P: Clone + Ord, E: From<FactError>>(
+        &self, node: NodeId, state: &mut State<Literal, P>,
+        charge: &mut impl FnMut(usize) -> Result<(), E>,
+    ) -> Result<(), E> {
+        charge(state.entries() + 1)?;
         let mut next = state.clone();
         for operation in &self.nodes[node.0] {
+            // Account for nested snapshots, alias scans and property copies
+            // before the operation. Units are abstract fact work, not time.
+            charge(8 * (next.entries() + 4))?;
             match operation {
                 Operation::Assign(binding, definition, value) => {
                     next.assign(*binding, *definition, value.clone())?;
@@ -116,20 +127,31 @@ impl Transfers {
         &self, analysis: &Analysis<'_>, from: NodeId, to: NodeId,
         state: &mut State<Literal, P>,
     ) -> Result<(), FactError> {
+        self.apply_edge_metered(analysis, from, to, state, &mut |_| Ok(()))
+    }
+
+    pub(super) fn apply_edge_metered<P: Clone + Ord, E: From<FactError>>(
+        &self, analysis: &Analysis<'_>, from: NodeId, to: NodeId,
+        state: &mut State<Literal, P>,
+        charge: &mut impl FnMut(usize) -> Result<(), E>,
+    ) -> Result<(), E> {
         let exits_root = to == analysis.graph.exit;
         let from = &analysis.graph.nodes[from.0].scopes;
         let to = &analysis.graph.nodes[to.0].scopes;
+        charge(from.len() + to.len() + state.entries() + 1)?;
         let common = from.iter().zip(to).take_while(|(a, b)| a == b).count();
         let mut next = state.clone();
         for key in from[common..].iter().rev() {
             if let Some(bindings) = self.scopes.get(key) {
                 for &binding in bindings.iter().rev() {
+                    charge(8 * (next.entries() + 4))?;
                     next.effect(Effect::ScopeExit(binding))?;
                 }
             }
         }
         if exits_root {
             for &binding in self.parameters.iter().rev() {
+                charge(8 * (next.entries() + 4))?;
                 next.effect(Effect::ScopeExit(binding))?;
             }
         }
