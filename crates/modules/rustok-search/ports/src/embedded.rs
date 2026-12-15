@@ -32,6 +32,16 @@ pub trait SearchProjectionSource: Send + Sync {
         None
     }
 
+    /// False means the owner has not published the collaborators needed to build documents.
+    fn is_available(&self) -> bool {
+        true
+    }
+
+    /// The source replaces a legacy core document-key namespace during scope/entity deletes.
+    fn replaces_legacy_document_keys(&self) -> bool {
+        false
+    }
+
     /// Reindex target whose public documents embed a global Taxonomy tag.
     fn tag_reindex_target(&self) -> Option<&'static str> {
         None

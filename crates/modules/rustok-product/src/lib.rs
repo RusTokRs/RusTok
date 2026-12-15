@@ -213,6 +213,8 @@ pub mod module;
 #[cfg(feature = "server")]
 mod search_consistency;
 #[cfg(feature = "server")]
+mod search_projection;
+#[cfg(feature = "server")]
 pub use search_consistency::{
     ProductSearchAttributeValue, ProductSearchAxisFacts, ProductSearchBasePriceFacts,
     ProductSearchDocumentFacts, ProductSearchRootAttributeFacts, ProductSearchVariantAxisFacts,
