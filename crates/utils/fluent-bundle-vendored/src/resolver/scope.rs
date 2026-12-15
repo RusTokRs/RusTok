@@ -244,6 +244,14 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
         if !self.consume_step() {
             return Some(FluentValue::Error);
         }
+        // Resolve the callee first: an unknown function cannot cause side
+        // effects through evaluation of its arguments.
+        let Some(function) = self.bundle.get_entry_function(id) else {
+            self.add_error(ResolverError::Reference(
+                super::errors::ReferenceKind::Function { id: id.to_string() },
+            ));
+            return None;
+        };
         let before = self.error_count;
         let (positional, named) = self.get_arguments(Some(arguments));
         if self.dirty || self.error_count != before {
@@ -251,12 +259,6 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
             // or passing a placeholder into another callback.
             return Some(FluentValue::Error);
         }
-        let Some(function) = self.bundle.get_entry_function(id) else {
-            self.add_error(ResolverError::Reference(
-                super::errors::ReferenceKind::Function { id: id.to_string() },
-            ));
-            return None;
-        };
         if positional
             .iter()
             .any(|value| matches!(value, FluentValue::Error))
@@ -290,17 +292,28 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
         if let Some(ast::CallArguments { positional, named }) = arguments {
             let mut resolved_positional = Vec::new();
             let mut resolved_named = FluentArgs::new();
+            let before = self.error_count;
             for expr in positional {
                 if !self.consume_step() {
-                    break;
+                    return (resolved_positional, resolved_named);
                 }
-                resolved_positional.push(expr.resolve(self));
+                let value = expr.resolve(self);
+                let failed = matches!(value, FluentValue::Error);
+                resolved_positional.push(value);
+                if failed || self.dirty || self.error_count != before {
+                    return (resolved_positional, resolved_named);
+                }
             }
             for arg in named {
                 if !self.consume_step() {
                     break;
                 }
-                resolved_named.set(arg.name.name, arg.value.resolve(self));
+                let value = arg.value.resolve(self);
+                let failed = matches!(value, FluentValue::Error);
+                resolved_named.set(arg.name.name, value);
+                if failed || self.dirty || self.error_count != before {
+                    break;
+                }
             }
             (resolved_positional, resolved_named)
         } else {

@@ -26,8 +26,11 @@ impl<'bundle> WriteValue<'bundle> for ast::Expression<&'bundle str> {
         match self {
             Self::Inline(exp) => exp.write(w, scope),
             Self::Select { selector, variants } => {
+                let before = scope.error_count;
                 let selector = selector.resolve(scope);
-                if scope.dirty {
+                // An omitted term-local selector is allowed to choose its
+                // default; a reported resolver failure must not execute it.
+                if scope.dirty || scope.error_count != before {
                     return Ok(());
                 }
                 // Numeric-only/default-only selects also need admission:

@@ -611,3 +611,11 @@ variant matching, including exact-only/default-only selects. High-level
 catalog admission continues to inspect all branches and detect duplicate
 numeric variant keys. No new dependency or numeric engine is introduced.
 Regression execution remains pending.
+
+Resolver integrity follow-up: reported selector failures stop before variant
+execution, unknown callees are rejected before arguments, and argument
+resolution stops at the first failure. Failed term arguments never enter a
+partial local scope. Missing optional term selectors keep their documented
+default behavior. The vendored raw resolver retains independent-placeable
+diagnostics; ordinary UI lookups remain terminal on formatting errors.
+Scoped verification is pending.

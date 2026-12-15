@@ -1363,3 +1363,56 @@ number = { NUMBER(1,
         "1.00"
     );
 }
+
+#[test]
+fn resolver_does_not_execute_callbacks_through_failed_selectors_or_arguments() {
+    use fluent_bundle::{FluentBundle, FluentResource, FluentValue};
+    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+
+    const SOURCE: &str = r#"
+selector = { FAIL() ->
+    [ok] ok
+   *[other] { TOUCH() }
+}
+missing-selector = { $missing ->
+   *[other] { TOUCH() }
+}
+unknown = { MISSING(TOUCH()) }
+arguments = { OUTER(FAIL(), TOUCH()) }
+missing-term = { -absent(TOUCH()) }
+-term = { TOUCH() }
+term = { -term(FAIL()) }
+-default = { $optional ->
+   *[other] default
+}
+default = { -default }
+good = { TOUCH() }
+"#;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let mut bundle = FluentBundle::new(vec!["en".parse().unwrap()]);
+    bundle.add_function("TOUCH", {
+        let calls = Arc::clone(&calls);
+        move |_, _| {
+            calls.fetch_add(1, Ordering::Relaxed);
+            "called".into()
+        }
+    }).unwrap();
+    bundle.add_function("FAIL", |_, _| FluentValue::Error).unwrap();
+    bundle.add_function("OUTER", |_, _| panic!("failed argument reached OUTER")).unwrap();
+    bundle.add_resource(FluentResource::try_new(SOURCE.to_owned()).unwrap()).unwrap();
+
+    for key in ["selector", "missing-selector", "unknown", "arguments", "missing-term", "term"] {
+        let message = bundle.get_message(key).unwrap();
+        let mut errors = Vec::new();
+        let _ = bundle.format_pattern(message.value().unwrap(), None, &mut errors);
+        assert!(!errors.is_empty(), "{key}");
+        assert_eq!(calls.load(Ordering::Relaxed), 0, "{key}");
+    }
+    for (key, expected) in [("default", "default"), ("good", "called")] {
+        let message = bundle.get_message(key).unwrap();
+        let mut errors = Vec::new();
+        assert_eq!(bundle.format_pattern(message.value().unwrap(), None, &mut errors), expected);
+        assert!(errors.is_empty(), "{key}");
+    }
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+}

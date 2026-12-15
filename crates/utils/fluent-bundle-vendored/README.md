@@ -145,3 +145,10 @@ any exact or category variant is compared, even when no plural categories are
 present. The high-level UI catalog validator still checks all branches and
 duplicate variants at catalog admission; the raw resolver checks evaluated
 expressions and reached variant keys.
+
+Reported selector failures no longer execute default branches. Unknown callees
+are checked before their arguments; argument evaluation stops on the first
+failure, and a term is never entered with a failed local parameter. Omitted
+term-local selectors still choose their default. These are local evaluation
+barriers; the raw resolver can still collect diagnostics from independent
+placeables when no fatal limit is hit.

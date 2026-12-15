@@ -64,9 +64,25 @@ impl<'bundle> WriteValue<'bundle> for ast::InlineExpression<&'bundle str> {
                 if !scope.consume_step() {
                     return Ok(());
                 }
-                let (_, resolved_named_args) = scope.get_arguments(arguments.as_ref());
-                if scope.dirty {
+                // Unknown terms must not evaluate arguments. Failed argument
+                // expressions must not enter a term with a partial local frame.
+                if scope.bundle.get_entry_term(id.name).is_none() {
+                    return scope.write_ref_error(w, self);
+                }
+                let before = scope.error_count;
+                let (resolved_positional, resolved_named_args) =
+                    scope.get_arguments(arguments.as_ref());
+                if scope.dirty || scope.error_count != before {
                     return Ok(());
+                }
+                if resolved_positional
+                    .iter()
+                    .any(|value| matches!(value, FluentValue::Error))
+                    || resolved_named_args
+                        .iter()
+                        .any(|(_, value)| matches!(value, FluentValue::Error))
+                {
+                    return scope.write_ref_error(w, self);
                 }
 
                 // Each term has its own arguments; restore the caller's scope
