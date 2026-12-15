@@ -286,7 +286,12 @@ and are **not** implemented by the current runtime:
   Literal Fluent options `calendar`, `hourCycle` and `numberingSystem` override the
   corresponding source-catalog preferences; the input remains ISO Gregorian.
   A bounded per-bundle preference/style cache isolates these overrides.
-  No options means medium date. Without a zone, offset-free wall times retain
+  No options means medium date. Nested DATETIME calls retain the original
+  typed temporal value and explicit style/preferences rather than reparsing
+  localized text. Outer options override matching inner options; a resolved
+  instant remains an instant when its zone changes. Direct DATETIME selectors
+  are rejected; use a separate selector argument.
+  Without a zone, offset-free wall times retain
   their fields and offset-bearing timestamps are converted to UTC, like Unix
   milliseconds. Both paths accept 1–9 fractional digits. An explicit IANA `timeZone` or Rust
   `format_in_time_zone` / `format_unix_millis_in_time_zone` uses bundled chrono-tz

@@ -98,6 +98,13 @@ pub(crate) fn validate_pattern_formatting(
                 if is_display_number_selector(selector) {
                     return Err(error(FormattingFailure::Number));
                 }
+                // A typed date is a display value, not a string or numeric
+                // selector. Do not silently route a date to the default branch.
+                if matches!(selector, ast::InlineExpression::FunctionReference { id, .. }
+                    if id.name == crate::bundle::DATETIME_FUNCTION)
+                {
+                    return Err(error(FormattingFailure::DateTime));
+                }
                 pending.push(Pending::Inline(selector));
                 let mut identifiers = BTreeSet::new();
                 let mut numbers = BTreeSet::new();

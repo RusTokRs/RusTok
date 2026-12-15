@@ -873,3 +873,16 @@ precision transitions, retained integer padding and grouping, and plural
 selection after normalization. These vectors are authored but unexecuted.
 External FluentNumber option admission and TypeScript source/distribution
 alignment remain separate work; no broad parity claim is made.
+
+### Nested DATETIME values and option inheritance
+
+Rust Fluent DATETIME now carries a bounded typed temporal value and its
+explicit options alongside validated display text. Outer DATETIME calls
+inherit explicit styles, preferences and zone, then override supplied keys.
+Changing the zone converts the original instant, including a wall time
+previously resolved in a zone. The default medium date remains implicit.
+Direct DATETIME selectors are rejected instead of matching localized text.
+The public direct Rust formatting API and its explicit local-wall-time
+support remain intact. Next still rejects civil values with explicit zones
+and has a different default date format; these are not claimed as parity.
+Matching nested-instant, style and calendar vectors are pending execution.

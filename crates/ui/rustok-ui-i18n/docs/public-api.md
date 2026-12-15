@@ -199,7 +199,11 @@ from the direct formatter constructor; normal CLDR locale fallback remains engin
 Fluent DATETIME also accepts literal `calendar`, `hourCycle` and `numberingSystem`
 preferences, for example `DATETIME($instant, dateStyle: "long", calendar: "buddhist")`.
 They override only the corresponding source-catalog preferences, not the input calendar
-or catalog language. The style cache remains finite (14 default combinations plus at most
+or catalog language. Nested DATETIME calls inherit explicit options and the
+underlying date, wall time or instant; a new time zone converts the instant,
+rather than reparsing the inner localized output. The implicit medium date
+default is not an inherited explicit style. DATETIME is not a direct selector.
+The style cache remains finite (14 default combinations plus at most
 64 explicit preference/style combinations per bundle). ICU4X owns data availability.
 
 For an explicit IANA zone (ASCII case-insensitive identifier), use `format_in_time_zone(value, zone)` or

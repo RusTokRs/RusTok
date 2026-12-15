@@ -846,3 +846,59 @@ fn iso_century_leap_years_and_fractional_rollover_are_strict() {
         );
     }
 }
+
+#[test]
+fn nested_datetime_retains_temporal_value_and_explicit_options() {
+    const SOURCE: &str = r#"
+zone = { DATETIME(DATETIME($instant, timeStyle: "medium", timeZone: "Asia/Tokyo", hourCycle: "h23"), timeZone: "UTC") }
+inherited = { DATETIME(DATETIME($instant, timeStyle: "short", timeZone: "Asia/Tokyo", hourCycle: "h23")) }
+style = { DATETIME(DATETIME($instant), timeStyle: "medium", hourCycle: "h23") }
+calendar = { DATETIME(DATETIME($instant, dateStyle: "long", calendar: "buddhist"), calendar: "gregory") }
+civil = { DATETIME(DATETIME($civil, dateStyle: "long"), dateStyle: "medium") }
+wall-zone = { DATETIME(DATETIME($wall, timeStyle: "medium", timeZone: "Asia/Tokyo", hourCycle: "h23"), timeZone: "UTC") }
+missing-time = { DATETIME(DATETIME($civil), timeStyle: "short") }
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en-GB", SOURCE)];
+    let eager = UiMessages::new("en-GB", BUNDLES);
+    let lazy = LazyUiMessages::new("en-GB", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    let args = fluent_args!(
+        instant = 0,
+        civil = "2025-01-15",
+        wall = "1970-01-01T09:00:00",
+    );
+    let civil = UiDateTimeFormatter::new("en-GB", Some(UiDateStyle::Medium), None)
+        .unwrap().format("2025-01-15").unwrap();
+    for (key, expected) in [
+        ("zone", "00:00:00"),
+        ("inherited", "09:00"),
+        ("style", "00:00:00"),
+        ("calendar", "1 January 1970"),
+        ("civil", civil.as_str()),
+        ("wall-zone", "00:00:00"),
+    ] {
+        for result in [
+            eager.try_format(Some("en-GB"), key, Some(&args)),
+            lazy.try_format(Some("en-GB"), key, Some(&args)),
+            prepared.try_format(Some("en-GB"), key, Some(&args)),
+        ] {
+            assert_eq!(strip_isolates(&result.unwrap()), expected, "{key}");
+        }
+    }
+    for result in [
+        eager.try_format(Some("en-GB"), "missing-time", Some(&args)),
+        lazy.try_format(Some("en-GB"), "missing-time", Some(&args)),
+        prepared.try_format(Some("en-GB"), "missing-time", Some(&args)),
+    ] {
+        assert!(matches!(result, Err(I18nError::DateTimeFormattingFailed { .. })));
+    }
+    assert_eq!(eager.format(Some("en-GB"), "missing-time", Some(&args), "fallback"), "fallback");
+}
+
+#[test]
+fn datetime_display_values_are_not_direct_selectors() {
+    use rustok_ui_i18n::{build_fluent_bundle, extract_locale_entry_schemas};
+    let source = "value = { DATETIME($instant) ->\n    [one] one\n   *[other] other\n}\n";
+    assert!(matches!(build_fluent_bundle("en", source), Err(BundleBuildError::InvalidDateTime { .. })));
+    assert!(matches!(extract_locale_entry_schemas("en", source), Err(BundleBuildError::InvalidDateTime { .. })));
+}
