@@ -84,3 +84,7 @@ attribute parsing preserves the same diagnostic and recovers later entries.
 A single leading UTF-8 BOM is ignored in both parser modes. Diagnostic ranges
 continue to refer to the original source, including the three BOM bytes.
 Interior BOMs are not removed and ordinary text is not normalized.
+
+A default variant marker (`*`) must immediately introduce a bracketed variant.
+A dangling marker cannot satisfy the required-default check or produce a
+select AST without a real default. Both parser modes reject it before runtime.

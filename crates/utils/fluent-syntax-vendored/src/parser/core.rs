@@ -308,14 +308,14 @@ where
         loop {
             let default = self.take_byte_if(b'*');
             if default {
+                // A default marker is not a variant. Do not satisfy the
+                // required-default invariant until its key is present.
+                self.expect_byte(b'[')?;
                 if has_default {
                     return error!(ErrorKind::MultipleDefaultVariants, self.ptr);
-                } else {
-                    has_default = true;
                 }
-            }
-
-            if !self.take_byte_if(b'[') {
+                has_default = true;
+            } else if !self.take_byte_if(b'[') {
                 break;
             }
 
@@ -401,6 +401,53 @@ mod bom_tests {
         for source in ["\u{feff}\u{feff}first = First\n", "first = First\n\u{feff}second = Second\n"] {
             assert!(parse(source).is_err());
             assert!(parse_runtime(source).is_err());
+        }
+    }
+}
+
+#[cfg(test)]
+mod select_default_tests {
+    use crate::ast::Entry;
+    use crate::parser::{ErrorKind, parse, parse_runtime};
+
+    #[test]
+    fn a_default_marker_must_introduce_an_actual_variant() {
+        for source in [
+            "value = { $n ->\n   *}\nsafe = Safe\n",
+            "value = { $n ->\n    [one] One\n   *}\nsafe = Safe\n",
+            "value = { $n ->\n    [one] One\n   *\n}\nsafe = Safe\n",
+        ] {
+            for result in [parse(source), parse_runtime(source)] {
+                let (resource, errors) = result.expect_err("dangling default marker");
+                assert_eq!(errors.len(), 1);
+                assert_eq!(errors[0].kind, ErrorKind::ExpectedToken('['));
+                assert!(resource.body.iter().any(|entry| matches!(
+                    entry, Entry::Message(message) if message.id.name == "safe"
+                )));
+                assert!(!resource.body.iter().any(|entry| matches!(
+                    entry, Entry::Message(message) if message.id.name == "value"
+                )));
+            }
+        }
+    }
+
+    #[test]
+    fn actual_default_variants_are_still_required_and_unique() {
+        for source in [
+            "value = { $n ->\n   *[other] Other\n}\n",
+            "value = { $n ->\n   *[other] Other\n    [one] One\n}\n",
+        ] {
+            assert!(parse(source).is_ok(), "{source}");
+            assert!(parse_runtime(source).is_ok(), "{source}");
+        }
+        for (source, kind) in [
+            ("value = { $n ->\n    [one] One\n}\n", ErrorKind::MissingDefaultVariant),
+            ("value = { $n ->\n   *[one] One\n   *[other] Other\n}\n", ErrorKind::MultipleDefaultVariants),
+        ] {
+            for result in [parse(source), parse_runtime(source)] {
+                let (_, errors) = result.expect_err("invalid default variants");
+                assert_eq!(errors[0].kind, kind);
+            }
         }
     }
 }

@@ -762,3 +762,11 @@ and schema extraction therefore share the Next adapter's leading-BOM policy.
 Regression sources cover LF/CRLF, first-entry retention, empty/comment-only
 resources, attributes and strict duplicate rejection. Next resource overrides
 remain a distinct last-wins contract. Scoped verification pending.
+
+### Select default marker admission
+
+Both Fluent parser modes now reject dangling default markers instead of
+accepting selects without an actual default variant. Valid default-only and
+non-final default variants retain their syntax. Regression sources cover
+recovery, messages, attributes, terms, and strict/lenient catalog admission.
+Scoped verification pending.

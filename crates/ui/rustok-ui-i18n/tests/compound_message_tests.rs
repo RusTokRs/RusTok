@@ -1723,3 +1723,34 @@ safe = { OUTER("ok") }
     assert!(errors.is_empty());
     assert_eq!(calls.load(Ordering::Relaxed), 2);
 }
+
+#[test]
+fn dangling_default_markers_fail_catalog_admission_before_resolution() {
+    use rustok_ui_i18n::{
+        build_fluent_bundle, build_fluent_catalog_report, try_build_fluent_catalog,
+    };
+
+    for source in [
+        "value = { $n ->\n   *}\n",
+        "value = { $n ->\n    [one] One\n   *}\n",
+        "value = { $n ->\n    [one] One\n   *\n}\n",
+        "field = Field\n    .label = { $n ->\n        [one] One\n       *}\n",
+        "-term = { $n ->\n    [one] One\n   *}\nvalue = { -term }\n",
+    ] {
+        assert!(matches!(
+            build_fluent_bundle("en", source),
+            Err(BundleBuildError::FluentParse { .. })
+        ), "{source}");
+        assert!(matches!(
+            extract_locale_entry_schemas("en", source),
+            Err(BundleBuildError::FluentParse { .. })
+        ), "{source}");
+        assert!(matches!(
+            try_build_fluent_catalog(&[("en", source)]),
+            Err(BundleBuildError::FluentParse { .. })
+        ), "{source}");
+        let report = build_fluent_catalog_report(&[("en", source)]);
+        assert!(report.catalog().is_empty());
+        assert!(matches!(report.diagnostics(), [BundleBuildError::FluentParse { .. }]));
+    }
+}
