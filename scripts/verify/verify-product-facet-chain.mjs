@@ -400,7 +400,7 @@ requireAll(
   storefrontRoot,
   [
     "require_module_enabled(ctx, PRODUCT_MODULE_SLUG).await?;",
-    "require_storefront_channel_enabled(ctx).await?;",
+    "require_catalog_channel_enabled(ctx).await?;",
     'PortActor::service("commerce-storefront-graphql")',
     '"commerce-graphql-product:storefront-catalog-facets"',
     "StorefrontProductListQuery::try_new_with_attribute_filters(",
@@ -439,7 +439,7 @@ reject(
 );
 reject(
   adminRoot,
-  ["require_storefront_channel_enabled("],
+  ["require_catalog_channel_enabled(", "require_storefront_channel_enabled("],
   "GraphQL admin facet root must not be gated by a storefront channel",
 );
 for (const [root, description] of [

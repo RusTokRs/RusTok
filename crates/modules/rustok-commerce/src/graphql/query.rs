@@ -2472,7 +2472,7 @@ impl CommerceQuery {
         shop_preview: Option<bool>,
     ) -> Result<GqlProductCatalogSearchOptions> {
         require_module_enabled(ctx, PRODUCT_MODULE_SLUG).await?;
-        super::require_storefront_channel_enabled(ctx).await?;
+        super::require_catalog_channel_enabled(ctx).await?;
         if locale.trim().is_empty() {
             return Err(BoundaryError::new("locale is required"));
         }
@@ -2565,7 +2565,7 @@ impl CommerceQuery {
         tenant_id: Option<Uuid>,
     ) -> Result<Option<GqlProduct>> {
         require_module_enabled(ctx, PRODUCT_MODULE_SLUG).await?;
-        super::require_storefront_channel_enabled(ctx).await?;
+        super::require_catalog_channel_enabled(ctx).await?;
 
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
@@ -2661,7 +2661,7 @@ impl CommerceQuery {
         filter: Option<StorefrontProductsFilter>,
     ) -> Result<GqlProductList> {
         require_module_enabled(ctx, PRODUCT_MODULE_SLUG).await?;
-        super::require_storefront_channel_enabled(ctx).await?;
+        super::require_catalog_channel_enabled(ctx).await?;
 
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;

@@ -18,7 +18,8 @@ use super::{
     GqlProduct, GqlProductList, GqlProductListItem, GqlProductRelation, GqlProductStatus,
     GqlRelationType, GqlStorefrontPrimaryBrand,
     PRODUCT_MODULE_SLUG, map_product_service_error, product_query_tenant,
-    require_commerce_permission, require_storefront_channel_enabled,
+    require_commerce_permission,
+    catalog_channel::{catalog_channel_modules_available, require_catalog_channel_enabled},
 };
 
 fn product_catalog_correlation_id(request_context: Option<&RequestContext>) -> String {
@@ -107,7 +108,6 @@ async fn admit_storefront_brand_scope(
     operation: &'static str,
 ) -> Result<()> {
     require_module_enabled(ctx, "brand").await?;
-    let db = ctx.data::<DatabaseConnection>()?;
     if let Some(request) = request {
         if request.tenant_id != tenant.id
             || request.channel_id.is_some() != request.channel_slug.is_some()
@@ -123,27 +123,21 @@ async fn admit_storefront_brand_scope(
                 operation,
             ));
         }
-        for slug in [PRODUCT_MODULE_SLUG, "brand"] {
-            let enabled = crate::storefront_channel::is_module_enabled_for_request_channel(
-                db, request, slug,
-            )
+        let enabled = catalog_channel_modules_available(ctx, request, &[PRODUCT_MODULE_SLUG, "brand"])
             .await
-            .map_err(|_| {
-                product_catalog_port_error(
-                    port_context,
-                    PortError::unavailable(
-                        "product.brand_channel_unavailable",
-                        "Channel policy is unavailable",
-                    ),
-                    operation,
-                )
-            })?;
-            if !enabled {
-                return Err(async_graphql::Error::new(
-                    "Brand catalog is not enabled for the current channel",
-                )
-                .extend_with(|_, ext| ext.set("code", "MODULE_NOT_ENABLED")));
-            }
+            .map_err(|_| product_catalog_port_error(
+                port_context,
+                PortError::unavailable(
+                    "product.brand_channel_unavailable",
+                    "Channel policy is unavailable",
+                ),
+                operation,
+            ))?;
+        if !enabled {
+            return Err(async_graphql::Error::new(
+                "Brand catalog is not enabled for the current channel",
+            )
+            .extend_with(|_, ext| ext.set("code", "MODULE_NOT_ENABLED")));
         }
     }
     Ok(())
@@ -157,10 +151,7 @@ async fn admit_storefront_price_filter(
 ) -> Result<()> {
     require_module_enabled(ctx, "pricing").await?;
     if let Some(request) = request {
-        let db = ctx.data::<DatabaseConnection>()?;
-        let enabled = crate::storefront_channel::is_module_enabled_for_request_channel(
-            db, request, "pricing",
-        ).await.map_err(|_| product_catalog_port_error(
+        let enabled = catalog_channel_modules_available(ctx, request, &["pricing"]).await.map_err(|_| product_catalog_port_error(
             port_context,
             PortError::unavailable("product.pricing_channel_unavailable", "Pricing channel policy is unavailable"),
             operation,
@@ -584,18 +575,16 @@ async fn load_storefront_recommendations(
 
     tokio::time::timeout_at(deadline, async {
         require_modules_enabled(ctx, &[PRODUCT_MODULE_SLUG, "product_relations"]).await?;
-        require_storefront_channel_enabled(ctx).await?;
+        require_catalog_channel_enabled(ctx).await?;
         if let Some(request) = request {
             if request.tenant_id != tenant.id {
                 return Err(async_graphql::Error::new("Invalid storefront scope"));
             }
-            for slug in [PRODUCT_MODULE_SLUG, "product_relations"] {
-                let enabled = crate::storefront_channel::is_module_enabled_for_request_channel(
-                    db, request, slug,
-                ).await.map_err(|_| async_graphql::Error::new("Related products are temporarily unavailable"))?;
-                if !enabled {
-                    return Ok(GqlStorefrontProductRecommendations::default());
-                }
+            if !catalog_channel_modules_available(ctx, request, &[PRODUCT_MODULE_SLUG, "product_relations"])
+                .await
+                .map_err(|_| async_graphql::Error::new("Related products are temporarily unavailable"))?
+            {
+                return Ok(GqlStorefrontProductRecommendations::default());
             }
         }
         let events = ctx.data::<TransactionalEventBus>()?;
@@ -629,9 +618,7 @@ async fn load_storefront_recommendations(
                 if price_deadline > tokio::time::Instant::now() {
                     let pricing_result = tokio::time::timeout_at(price_deadline, async {
                         if require_module_enabled(ctx, "pricing").await.is_err()
-                            || !crate::storefront_channel::is_module_enabled_for_request_channel(
-                                db, request, "pricing",
-                            ).await.unwrap_or(false)
+                            || !catalog_channel_modules_available(ctx, request, &["pricing"]).await.unwrap_or(false)
                         {
                             return;
                         }
@@ -708,7 +695,7 @@ impl ProductCatalogQuery {
         tokio::time::timeout(std::time::Duration::from_secs(2), async {
             let admitted = async {
                 require_module_enabled(ctx, PRODUCT_MODULE_SLUG).await?;
-                require_storefront_channel_enabled(ctx).await?;
+                require_catalog_channel_enabled(ctx).await?;
                 admit_storefront_brand_scope(ctx, tenant, request, &context, OPERATION).await
             }.await;
             if let Err(error) = admitted {
@@ -802,7 +789,7 @@ impl ProductCatalogQuery {
         // Scope admission and the one selected owner call spend the same resolver budget.
         let probe_price_filter = tokio::time::timeout_at(deadline, async {
             require_module_enabled(ctx, PRODUCT_MODULE_SLUG).await?;
-            require_storefront_channel_enabled(ctx).await?;
+            require_catalog_channel_enabled(ctx).await?;
             if let Some(brand_id) = brand_id {
                 admit_storefront_catalog_brand(ctx, tenant, request_context, brand_id, &port_context)
                     .await?;
@@ -929,7 +916,7 @@ impl ProductCatalogQuery {
         #[graphql(default)] facet_codes: Vec<String>,
     ) -> Result<Vec<GqlStorefrontCatalogFacet>> {
         require_module_enabled(ctx, PRODUCT_MODULE_SLUG).await?;
-        require_storefront_channel_enabled(ctx).await?;
+        require_catalog_channel_enabled(ctx).await?;
 
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;

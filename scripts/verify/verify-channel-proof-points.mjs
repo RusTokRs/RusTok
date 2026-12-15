@@ -113,15 +113,23 @@ assertAll('crates/modules/rustok-blog/CRATE_API.md', [
   'channel visibility',
 ]);
 
-const shopRoutes = assertAll('crates/modules/rustok-commerce/src/storefront_shop_routes.rs', [
+assertAll('crates/modules/rustok-commerce/src/storefront_shop_routes.rs', [
+  'public_channel_modules_available(',
+  '&["commerce", "product"]',
+]);
+const commerceChannel = assertAll('crates/modules/rustok-commerce/src/storefront_channel.rs', [
   'ChannelPublicModuleSelector::IdAndSlug',
   'shared_get::<Arc<dyn ChannelPublicModuleReadPort>>()',
-  'for module in ["commerce", "product"]',
+  'for &module in modules',
 ]);
-const shopAdmission = shopRoutes.split('pub async fn shop_route_channel_admitted(')[1].split('#[cfg(test)]')[0];
-if (shopAdmission.includes('ChannelService::new') || shopAdmission.includes('get_channel_by_slug')) {
-  fail('Shop route admission must use the host-selected Channel port');
+const publicAdmission = commerceChannel.split('async fn public_channel_modules_available(')[1]
+  .split('pub(crate) async fn is_module_enabled_for_request_channel(')[0];
+if (publicAdmission.includes('ChannelService::new') || publicAdmission.includes('get_channel_by_slug')) {
+  fail('Shop and catalog admission must use the host-selected Channel port');
 }
+assertAll('crates/modules/rustok-commerce/src/graphql/catalog_channel.rs', [
+  'public_channel_modules_available(host, tenant.id, request, modules)',
+]);
 assertAll('crates/modules/rustok-commerce/src/graphql/query.rs', [
   'shop_route_channel_admitted(host, tenant.id, request)',
 ]);

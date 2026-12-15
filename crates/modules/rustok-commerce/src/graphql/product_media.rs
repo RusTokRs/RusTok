@@ -53,15 +53,13 @@ pub(super) async fn shop_category_images(
         if Uuid::parse_str(&context.tenant_id).ok() != Some(request.tenant_id) {
             return None;
         }
-        let db = ctx.data_opt::<sea_orm::DatabaseConnection>()?;
         let extensions = ctx.data_opt::<Arc<ModuleRuntimeExtensions>>()?;
         let media = extensions.get::<MediaPublicImageProvider>()?;
         rustok_api::graphql::require_module_enabled(ctx, "media").await.ok()?;
-        for slug in ["product", "media"] {
-            if !crate::storefront_channel::is_module_enabled_for_request_channel(db, request, slug)
-                .await.ok()? {
-                return None;
-            }
+        if !super::catalog_channel::catalog_channel_modules_available(ctx, request, &["product", "media"])
+            .await.ok()?
+        {
+            return None;
         }
         Some(resolve_shop_category_image_urls(media, context, categories).await)
     };

@@ -1,11 +1,70 @@
-use rustok_api::{PortContext, PortError, RequestContext};
+use std::{sync::Arc, time::Duration};
+
+use rustok_api::{HostRuntimeContext, PortActor, PortContext, PortError, RequestContext};
 use rustok_channel::{ChannelService, error::ChannelError};
+use rustok_channel_ports::{
+    CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleReadPort, ChannelPublicModuleSelector,
+    ReadChannelPublicModule,
+};
 use rustok_inventory::{
     is_metadata_visible_for_public_channel as inventory_metadata_visible_for_public_channel,
     normalize_public_channel_slug as inventory_normalize_public_channel_slug,
 };
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
+
+/// Public reads use the exact live Channel identity selected by the host.
+pub(crate) async fn public_channel_modules_available(
+    host: Option<&HostRuntimeContext>,
+    tenant_id: Uuid,
+    request: &RequestContext,
+    modules: &[&str],
+) -> Result<bool, PortError> {
+    if tenant_id.is_nil() || request.tenant_id != tenant_id {
+        return Ok(false);
+    }
+    let channel = match (request.channel_id, request.channel_slug.as_deref()) {
+        (None, None) => return Ok(true),
+        (Some(id), Some(slug)) if !id.is_nil() && !slug.trim().is_empty() => {
+            ChannelPublicModuleSelector::IdAndSlug {
+                id,
+                slug: slug.to_owned(),
+            }
+        }
+        _ => return Ok(false),
+    };
+    let provider = host
+        .and_then(|host| host.shared_get::<Arc<dyn ChannelPublicModuleReadPort>>())
+        .ok_or_else(|| {
+            PortError::unavailable(
+                "commerce.channel_provider_unavailable",
+                "Storefront channel availability is temporarily unavailable",
+            )
+        })?;
+    let context = PortContext::new(
+        tenant_id.to_string(),
+        PortActor::service("commerce"),
+        request.locale.as_str(),
+        request.correlation_id.as_str(),
+    )
+    .with_claim(CHANNEL_PUBLIC_MODULE_READ_CLAIM)
+    .with_deadline(Duration::from_secs(2));
+    for &module in modules {
+        let enabled = provider
+            .is_public_module_available(
+                context.clone(),
+                ReadChannelPublicModule {
+                    channel: channel.clone(),
+                    module_slug: module.into(),
+                },
+            )
+            .await?;
+        if !enabled {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
 
 pub(crate) async fn is_module_enabled_for_request_channel(
     db: &DatabaseConnection,

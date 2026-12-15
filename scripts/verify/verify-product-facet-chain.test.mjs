@@ -358,7 +358,7 @@ impl From<StorefrontCatalogFacet> for GqlAdminCatalogFacet {
 impl ProductQuery {
     async fn storefront_product_catalog_facets(&self) -> Result<Vec<GqlStorefrontCatalogFacet>> {
         require_module_enabled(ctx, PRODUCT_MODULE_SLUG).await?;
-        require_storefront_channel_enabled(ctx).await?;
+        require_catalog_channel_enabled(ctx).await?;
         let requested_locale = locale
             .map(|value| value.trim().to_string())
             .or_else(|| request_context.map(|context| context.locale.clone()))

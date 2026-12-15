@@ -8,21 +8,14 @@
  * You may not remove or alter this copyright notice or license header.
  */
 
-use std::{collections::HashSet, sync::Arc, time::Duration};
+use std::collections::HashSet;
 
-use rustok_api::{
-    ChannelContext, HostRuntimeContext, PortActor, PortContext, PortError, RequestContext,
-    TenantLocale,
-};
+use rustok_api::{ChannelContext, HostRuntimeContext, PortError, RequestContext, TenantLocale};
 use rustok_channel::ChannelService;
 pub use rustok_channel::homepage_web_routing::{
     DEFAULT_SHOP_SEGMENT, LEGACY_SHOP_URLS_SETTING as SHOP_URLS_SETTING,
 };
 use rustok_channel::homepage_web_routing::{MAX_ROUTE_LOCALES, normalize_shop_segment};
-use rustok_channel_ports::{
-    CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleReadPort, ChannelPublicModuleSelector,
-    ReadChannelPublicModule,
-};
 use rustok_tenant::{TenantError, TenantService};
 use sea_orm::DatabaseConnection;
 use serde_json::{Map, Value};
@@ -128,56 +121,25 @@ pub async fn shop_route_channel_admitted(
     tenant_id: Uuid,
     request: &RequestContext,
 ) -> Result<bool, PortError> {
-    if tenant_id.is_nil() || request.tenant_id != tenant_id {
-        return Ok(false);
-    }
-    let channel = match (request.channel_id, request.channel_slug.as_deref()) {
-        (None, None) => return Ok(true),
-        (Some(id), Some(slug)) if !id.is_nil() && !slug.trim().is_empty() => {
-            ChannelPublicModuleSelector::IdAndSlug {
-                id,
-                slug: slug.to_owned(),
-            }
-        }
-        _ => return Ok(false),
-    };
-    let provider = host
-        .and_then(|host| host.shared_get::<Arc<dyn ChannelPublicModuleReadPort>>())
-        .ok_or_else(|| {
-            PortError::unavailable(
-                "commerce.shop_channel_provider_unavailable",
-                "Shop channel availability is temporarily unavailable",
-            )
-        })?;
-    let context = PortContext::new(
-        tenant_id.to_string(),
-        PortActor::service("commerce"),
-        request.locale.as_str(),
-        request.correlation_id.as_str(),
+    crate::storefront_channel::public_channel_modules_available(
+        host,
+        tenant_id,
+        request,
+        &["commerce", "product"],
     )
-    .with_claim(CHANNEL_PUBLIC_MODULE_READ_CLAIM)
-    .with_deadline(Duration::from_secs(2));
-    for module in ["commerce", "product"] {
-        let enabled = provider
-            .is_public_module_available(
-                context.clone(),
-                ReadChannelPublicModule {
-                    channel: channel.clone(),
-                    module_slug: module.into(),
-                },
-            )
-            .await?;
-        if !enabled {
-            return Ok(false);
-        }
-    }
-    Ok(true)
+    .await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustok_api::{PortActor, PortContext};
+    use rustok_channel_ports::{
+        CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleReadPort, ChannelPublicModuleSelector,
+        ReadChannelPublicModule,
+    };
     use serde_json::json;
+    use std::sync::Arc;
 
     #[test]
     fn exact_localized_routes_are_independent() {
