@@ -1803,9 +1803,9 @@ pub(crate) fn visit_success_before_mutations(
                 }
                 if intervening { continue; }
 
-                visit(&source, &sink, root.optional
+                visit(source, sink, root.optional
                     || analysis.root.optional_expressions.contains(&std::ptr::from_ref(source_base))
-                    || analysis.root.optional_expressions.contains(&std::ptr::from_ref(&sink)));
+                    || analysis.root.optional_expressions.contains(&std::ptr::from_ref(sink)));
             }
         }
     }
