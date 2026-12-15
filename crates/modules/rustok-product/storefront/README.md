@@ -42,9 +42,11 @@ wires Cart SSR and the optional buyer assets explicitly.
   catalog grid continues to show the published results from the selected transport.
   Catalog cards use the shared Leptos UI primitives, a two-column mobile grid,
   and a single link to open the selected buyer panel. That link retains catalog
-  search, filters, sorting, page and display currency without copying the previous
-  product's SKU or quote selectors. The detail panel's Back to catalog link
-  focuses the results on the same page without issuing a new query.
+  search, category, tag, brand, attribute and price filters, brand search,
+  sorting, layout, page and display currency without copying the previous
+  product's SKU, Cart, or quote selectors. Back to catalog opens the mounted
+  catalog results with the same discovery state. The price range rides the
+  detail URL for return navigation only; it does not change the buyer quote.
   Detail breadcrumbs link to the localized home and clean Catalog route.
   A primary category appears only if its exact ID resolves in the existing
   Product catalog options. Its link carries only the category filter, while

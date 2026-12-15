@@ -78,7 +78,10 @@ Next.js storefront client package for the `rustok-product` module (`crates/modul
   most 24 results; `brand_search` is sidebar state, not a Product filter.
 - Product detail breadcrumbs use clean localized Home and Catalog routes, plus the Product
   owner's primary Category only when the live catalog options supply its exact label. Missing
-  taxonomy leaves the basic trail intact; the separate catalog return keeps discovery filters.
+  taxonomy leaves the basic trail intact. The separate catalog return uses the initial Product
+  link's discovery controls, including the admitted catalog page and sidebar brand search.
+  Product card URLs omit attribute selections over their encoded discovery budget (8 KiB)
+  to reserve space for buyer selectors; the catalog return itself does not impose that budget.
 - A confirmed add retains the Cart drawer and offers a Checkout link beside Open cart while
   the same SKU, buyer, Cart owner and active nonempty Cart are still confirmed and Commerce
   and Cart remain enabled. The link is Cart-owned and pins only its ID; it never starts checkout.

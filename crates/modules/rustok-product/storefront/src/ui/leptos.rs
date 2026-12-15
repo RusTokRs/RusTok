@@ -92,9 +92,9 @@ pub fn ProductView() -> impl IntoView {
     catalog_input.brand_id = brand_id;
     catalog_input.probe_price_filter = route_input.product_id.is_none() && route_input.handle.is_none();
     if catalog_input.probe_price_filter {
-        let min = route_context.query_value("min_price").filter(|value| !value.is_empty()).map(|value| value.replace(',', "."));
-        let max = route_context.query_value("max_price").filter(|value| !value.is_empty()).map(|value| value.replace(',', "."));
-        if !crate::catalog_controls::valid_catalog_price_range(min.as_deref(), max.as_deref(), catalog_input.currency_code.as_deref()) {
+        let Ok((min, max)) = crate::core::catalog_route_price_range(
+            &route_context, catalog_input.currency_code.as_deref(),
+        ) else {
             let base = route_context.module_route_base(resolve_route_segment(route_context.route_segment.as_deref()).as_str());
             let href = crate::core::clear_catalog_price_href(&base, &catalog_input);
             return view! {
@@ -105,7 +105,7 @@ pub fn ProductView() -> impl IntoView {
                     </a>
                 </div>
             }.into_any();
-        }
+        };
         catalog_input.min_price = min;
         catalog_input.max_price = max;
     }
@@ -135,6 +135,13 @@ pub fn ProductView() -> impl IntoView {
     let facet_route_base = apply_ui_query_pairs(&facet_route_base, &[("brand_search", brand_search.clone()), ("view", list_view.then(|| "list".to_owned()))]);
     let page = parse_catalog_page(route_context.query_value("page"));
     let catalog_only = route_input.product_id.is_none() && route_input.handle.is_none();
+    let catalog_return_href = StoredValue::new((!catalog_only).then(|| {
+        let mut fields = crate::core::catalog_navigation_fields(&route_context, &catalog_input);
+        fields.push(crate::core::catalog_navigation_page(page));
+        let route_segment = resolve_route_segment(route_context.route_segment.as_deref());
+        let path = route_context.module_route_base(route_segment.as_str());
+        apply_ui_query_pairs(&format!("{path}#product-results"), &fields)
+    }));
     let price_panel_context = StoredValue::new((brand_base.clone(), catalog_input.clone(), brand_search.clone(), route_input.locale.clone()));
     let brand_directory_context = StoredValue::new((brand_base, catalog_input.clone(), brand_search.clone(), route_input.locale.clone()));
     let brand_directory = Resource::new(
@@ -331,8 +338,8 @@ pub fn ProductView() -> impl IntoView {
                         };
                         view! {
                             <div id="product-details" class="mt-6 scroll-mt-24 space-y-3">
-                                {has_product.then(|| view! {
-                                    <a href="#product-results" class="inline-flex rounded text-sm font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+                                {catalog_return_href.get_value().filter(|_| has_product).map(|href| view! {
+                                    <a href=href rel="external" class="inline-flex rounded text-sm font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
                                         {back_to_catalog}
                                     </a>
                                 })}
@@ -1531,9 +1538,14 @@ fn CatalogRail(
     let (previous, next) = catalog_page_targets(
         catalog.page, catalog.has_next, catalog.items.is_empty(),
     );
-    let previous =
-        previous.map(|target| catalog_page_href(&route_context, &module_route_base, target));
-    let next = next.map(|target| catalog_page_href(&route_context, &module_route_base, target));
+    let navigation_fields = crate::core::catalog_navigation_fields(&route_context, &controls);
+    let page_href = |target| {
+        let mut fields = navigation_fields.clone();
+        fields.push(crate::core::catalog_navigation_page(target));
+        apply_ui_query_pairs(&module_route_base, &fields)
+    };
+    let previous = previous.map(page_href);
+    let next = next.map(page_href);
     let pagination = catalog_pagination_labels(locale.as_deref());
     let reset_filters = crate::core::catalog_zero_match_reset_href(&discovery_base, &controls, catalog.total);
     let applied_search = crate::core::applied_catalog_search(&discovery_base, &controls).map(|applied| {
@@ -1673,7 +1685,7 @@ fn CatalogRail(
                             </li>
                         }.into_any();
                     }
-                    let href = catalog_page_href(&route_context, &module_route_base, page as u64);
+                    let href = page_href(page as u64);
                     view! {
                         <li><a data-product-catalog-link="" href=href aria-label=label
                             class=button_classes(ButtonVariant::Outline, Size::Sm,
@@ -1691,25 +1703,8 @@ fn CatalogRail(
         }
     });
     let price_missing_label = view_model.price_missing_label;
-    // Keep the discovery state on this combined list/detail route, not the previous SKU or quote.
-    let catalog_query = [
-        "search",
-        "category_id",
-        "attribute_filters",
-        "sort_by",
-        "sort_direction",
-        "page",
-        "currency",
-    ]
-    .map(|key| (key, read_route_query_value(&route_context, key)))
-    .into_iter()
-    .chain([("tag_id", route_context.query_value("tag_id").and_then(|tag| {
-        crate::catalog_controls::parse_catalog_tag_id(Some(tag)).ok().flatten().map(|id| id.to_string())
-    }))])
-    .chain([("brand_id", crate::catalog_controls::parse_catalog_brand_id(route_context.query_value("brand_id"))
-        .ok().flatten().map(|id| id.to_string()))])
-    .chain([("view", list_view.then(|| "list".to_owned()))])
-    .collect::<Vec<_>>();
+    let mut catalog_query = navigation_fields;
+    catalog_query.push(crate::core::catalog_navigation_page(catalog.page));
 
     view! {
         <div class="space-y-4">

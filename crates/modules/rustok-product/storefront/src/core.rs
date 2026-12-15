@@ -1047,6 +1047,45 @@ pub fn catalog_page_href(route: &UiRouteContext, base: &str, page: u64) -> Strin
     format!("{base}?{}", encode_ui_query_pairs(&pairs))
 }
 
+/// Parse discovery bounds even on detail, where they are only return state.
+pub(crate) fn catalog_route_price_range(
+    route: &UiRouteContext,
+    currency: Option<&str>,
+) -> Result<(Option<String>, Option<String>), ()> {
+    let bound = |key| route.query_value(key).filter(|value| !value.is_empty())
+        .map(|value| value.replace(',', "."));
+    let min = bound("min_price");
+    let max = bound("max_price");
+    if !crate::catalog_controls::valid_catalog_price_range(min.as_deref(), max.as_deref(), currency) {
+        return Err(());
+    }
+    Ok((min, max))
+}
+
+/// Carry only normalized discovery fields between a catalog and its cards.
+pub(crate) fn catalog_navigation_fields(
+    route: &UiRouteContext,
+    controls: &CatalogListInput,
+) -> Vec<(&'static str, Option<String>)> {
+    let mut canonical = controls.clone();
+    canonical.category_id = canonical.category_id.as_deref().and_then(catalog_category_option_id)
+        .map(|id| id.to_string());
+    (canonical.min_price, canonical.max_price) =
+        catalog_route_price_range(route, canonical.currency_code.as_deref()).unwrap_or_default();
+    let mut filters = std::mem::take(&mut canonical.attribute_filters);
+    filters.retain(|entry| rustok_grid::facet_panel::split_selection(entry).is_some());
+    let mut fields = catalog_discovery_fields(&canonical, &filters);
+    fields.extend([
+        ("brand_search", catalog_brand_search(route.query_value("brand_search"))),
+        ("view", catalog_list_view(route).then(|| "list".to_owned())),
+    ]);
+    fields
+}
+
+pub(crate) fn catalog_navigation_page(page: u64) -> (&'static str, Option<String>) {
+    ("page", (2..=MAX_CATALOG_PAGE).contains(&page).then(|| page.to_string()))
+}
+
 /// Reissue only the failed list request's normalized discovery state on the
 /// host's mounted catalog path, never the raw route query or buyer selectors.
 pub(crate) fn catalog_list_retry_href(
@@ -1060,7 +1099,7 @@ pub(crate) fn catalog_list_retry_href(
     let mut filters = std::mem::take(&mut canonical.attribute_filters);
     filters.retain(|entry| rustok_grid::facet_panel::split_selection(entry).is_some());
     let href = build_catalog_query_with_filters(catalog_base, &canonical, filters);
-    apply_ui_query_pairs(&href, &[("page", (2..=MAX_CATALOG_PAGE).contains(&page).then(|| page.to_string()))])
+    apply_ui_query_pairs(&href, &[catalog_navigation_page(page)])
 }
 
 /// Remove only the explicit tag scope; search and the ordinary filters stay.
@@ -2076,6 +2115,38 @@ mod tests {
             format!("{base}?currency=EUR&min_price=1.25&page=3&search=boots&view=list"));
         assert_eq!(catalog_view_href(&route, base, false),
             format!("{base}?currency=EUR&min_price=1.25&page=3&search=boots"));
+    }
+
+    #[test]
+    fn catalog_card_and_return_keep_only_normalized_discovery() {
+        let route = UiRouteContext {
+            query: [
+                ("product_id".into(), "other".into()),
+                ("variant_id".into(), "private-sku".into()),
+                ("quantity".into(), "12".into()),
+                ("seller_id".into(), "private-seller".into()),
+                ("cart_id".into(), "private-cart".into()),
+                ("price_list_id".into(), "private-price-list".into()),
+                ("view".into(), "list".into()),
+                ("brand_search".into(), "  North & Co  ".into()),
+                ("min_price".into(), "2,25".into()),
+                ("max_price".into(), "9".into()),
+                ("page".into(), "003".into()),
+            ].into_iter().collect(),
+            ..Default::default()
+        };
+        let controls = crate::catalog_controls::build_catalog_list_input(
+            Some(" hiking boots ".into()), None, Some("created_at".into()),
+            Some("asc".into()), Some("color=red".into()),
+        ).with_currency_code(Some("eur".into()));
+        let mut fields = catalog_navigation_fields(&route, &controls);
+        fields.push(catalog_navigation_page(parse_catalog_page(route.query_value("page"))));
+        let card = apply_ui_query_pairs("/ru/modules/products?product_id=verified", &fields);
+        let back = apply_ui_query_pairs("/ru/modules/products#product-results", &fields);
+        let expected = "search=hiking+boots&min_price=2.25&max_price=9&sort_by=created_at&sort_direction=asc&attribute_filters=color%3Dred&currency=EUR&brand_search=North+%26+Co&view=list&page=3";
+        assert_eq!(card, format!("/ru/modules/products?product_id=verified&{expected}"));
+        assert_eq!(back, format!("/ru/modules/products?{expected}#product-results"));
+        assert_eq!(catalog_navigation_page(1), ("page", None));
     }
 
     #[test]

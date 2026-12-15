@@ -53,7 +53,7 @@ import {
   type BuyerRoute,
   type BuyerReadStatus,
 } from "../catalog/buyer";
-import { storefrontCatalogContext } from "../catalog/pagination";
+import { storefrontProductCatalogContext } from "../catalog/pagination";
 
 export interface ProductBuyerPanelProps {
   product: StorefrontProductDetail;
@@ -76,7 +76,7 @@ export interface ProductBuyerPanelProps {
 export function ProductBuyerPanel(props: ProductBuyerPanelProps) {
   const messages = useTranslations("Product");
   if (!props.initialRoute) {
-    const resetQuery = storefrontCatalogContext(new URLSearchParams(props.initialSearch));
+    const resetQuery = storefrontProductCatalogContext(new URLSearchParams(props.initialSearch));
     resetQuery.set("product_id", props.product.id);
     return (
       <section

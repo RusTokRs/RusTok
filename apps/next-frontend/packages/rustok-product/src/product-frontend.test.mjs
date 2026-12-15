@@ -25,7 +25,7 @@ import {
 import {
   catalogAppliedAttributesHref, catalogPageHref, catalogPageTargets, clearCatalogSearchHref, newestPublishedCatalogHref, newestPublishedCatalogSort,
   catalogViewHref, normalizeCatalogSort, parseCatalogPage, parseCatalogView, recoverEmptyCatalogHref,
-  resetCatalogFilters, standaloneCatalogPageTargets, storefrontCatalogReturnHref, verifiedCatalogLastPage,
+  resetCatalogFilters, standaloneCatalogCardQuery, standaloneCatalogPageTargets, storefrontCatalogReturnHref, verifiedCatalogLastPage,
 } from "./catalog/pagination.ts";
 import {
   buildProductSpecificationLabels,
@@ -35,6 +35,7 @@ import {
 
 import { appliedCatalogAttributeChips, buildCatalogFacetCodes, serializeAttributeFilters, toggleAttributeFilter } from "./catalog/facets.ts";
 import { productShareUrl } from "./catalog/share.ts";
+import { buyerHref } from "./catalog/buyer.ts";
 
 test("catalog layout keeps discovery and page without carrying buyer state", () => {
   assert.equal(parseCatalogView("list"), "list");
@@ -55,7 +56,7 @@ test("catalog layout keeps discovery and page without carrying buyer state", () 
   assert.equal(reset.searchParams.has("min_price"), false);
   const back = new URL(storefrontCatalogReturnHref("ru", url.search), url);
   assert.equal(back.searchParams.get("view"), "list");
-  assert.equal(back.searchParams.has("brand_search"), false);
+  assert.equal(back.searchParams.get("brand_search"), "Acme");
 });
 
 test("catalog retry preserves the requested bounded page and normalized controls", () => {
@@ -419,28 +420,51 @@ test("buyer links and the return link round-trip only catalog discovery state", 
   const id = "00000000-0000-0000-0000-000000000001";
   const category = "00000000-0000-0000-0000-000000000002";
   const origin = "https://shop.example";
-  const href = storefrontProductHref("ru", "cup", id, "EUR", {
-    search: "Café & tea", category_id: category, sort_by: "created_at",
-    sort_direction: "asc", attribute_filters: "material=steel", page: "3",
+  const query = {
+    search: "Café & tea", category_id: category, tag_id: id, brand_id: id, brand_search: " Café ",
+    sort_by: "created_at", sort_direction: "asc", attribute_filters: "material=steel",
+    currency: "EUR", min_price: "12.50", max_price: "75", view: "list", page: "2",
     product_id: "other", variant_id: "other", cart_id: "other", return_to: "//other.test",
-  });
+  };
+  const href = storefrontProductHref("ru", "cup", id, "EUR", standaloneCatalogCardQuery(query, 3));
+  assert.equal(query.page, "2", "card link cannot mutate the original query");
+  assert.equal(standaloneCatalogCardQuery(query, 1).page, undefined);
   const product = new URL(href, origin);
   assert.equal(product.searchParams.get("product_id"), id);
   assert.equal(product.searchParams.has("variant_id"), false);
-  product.searchParams.set("variant_id", id);
-  product.searchParams.set("price_list_id", id);
-  const catalog = new URL(storefrontCatalogReturnHref("ru", product.search), origin);
+  const buyerEdit = new URL(buyerHref(product.pathname, product.search, id,
+    { values: {}, variant: null, status: "incomplete" },
+    { currencyCode: "EUR", priceListId: id }, "2"), origin);
+  buyerEdit.searchParams.set("variant_id", id);
+  buyerEdit.searchParams.set("cart_id", id);
+  assert.equal(buyerEdit.searchParams.get("quantity"), "2");
+  const catalog = new URL(storefrontCatalogReturnHref("ru", buyerEdit.search), origin);
   assert.equal(catalog.origin, origin);
   assert.equal(catalog.pathname, "/ru/products");
   assert.deepEqual(Object.fromEntries(catalog.searchParams), {
-    search: "Café & tea", category_id: category, sort_by: "created_at",
-    sort_direction: "asc", attribute_filters: "material=steel", currency: "EUR", page: "3",
+    search: "Café & tea", category_id: category, tag_id: id, brand_id: id, brand_search: "Café",
+    sort_by: "created_at", sort_direction: "asc", attribute_filters: "material=steel",
+    currency: "EUR", min_price: "12.50", max_price: "75", view: "list", page: "3",
   });
   assert.equal(storefrontCatalogReturnHref("en", "?page=2&page=9&category_id=invalid&return_to=//other.test"), "/en/products");
+  assert.equal(storefrontCatalogReturnHref("en", "?brand_search=one&brand_search=two"), "/en/products");
+  assert.equal(storefrontCatalogReturnHref("en", "?brand_search=" + "a".repeat(129)), "/en/products");
+  const attributeFilters = Array.from({ length: 6 }, (_, index) => `style=${"é".repeat(256 - index)}`).join(";");
+  const nearLimit = storefrontProductHref("en", "cup", id, "EUR", {
+    attribute_filters: attributeFilters.split(";").slice(0, 5).join(";"), page: "3",
+  });
+  assert.equal(new URL(nearLimit, origin).searchParams.has("attribute_filters"), true);
   const oversized = storefrontProductHref("en", "cup", id, "EUR", {
-    attribute_filters: "color=" + "é".repeat(1600), page: "3",
+    attribute_filters: attributeFilters, page: "3",
   });
   assert.equal(new URL(oversized, origin).searchParams.has("attribute_filters"), false);
+  // An existing incoming Product URL below the buyer limit must not be truncated again on the way back.
+  const incoming = new URLSearchParams({ attribute_filters: attributeFilters, page: "3", cart_id: id });
+  assert.equal(new URL(storefrontCatalogReturnHref("en", incoming.toString()), origin).searchParams.get("attribute_filters"), attributeFilters);
+  incoming.set("attribute_filters", Array(3).fill(attributeFilters).join(";"));
+  const boundedReturn = new URL(storefrontCatalogReturnHref("en", incoming.toString()), origin);
+  assert.equal(boundedReturn.searchParams.has("attribute_filters"), false);
+  assert.equal(boundedReturn.searchParams.get("page"), "3");
 });
 test("catalog links and the pricing read keep the Product UUID when locale slugs collide", async () => {
   const fallback = "00000000-0000-0000-0000-000000000001";

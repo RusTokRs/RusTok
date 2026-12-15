@@ -24,7 +24,7 @@ import type {
   StorefrontProductListResponse,
   StorefrontProductPricingDetail,
 } from "./types";
-import { storefrontCatalogContext, type CatalogQuery } from "../catalog/pagination";
+import { storefrontProductCatalogContext, type CatalogQuery } from "../catalog/pagination";
 
 export type ProductGraphqlExecutor = typeof storefrontGraphql;
 export type StorefrontProductSubject = { id: string } | { handle: string };
@@ -50,7 +50,7 @@ export function storefrontProductHref(
   catalogQuery?: CatalogQuery,
 ): string {
   const productId = parsePricingUuid(id);
-  const query = storefrontCatalogContext(catalogQuery ?? {});
+  const query = storefrontProductCatalogContext(catalogQuery ?? {});
   query.set("product_id", productId);
   const currency = currencyCode?.trim().toUpperCase();
   if (currency && /^[A-Z]{3}$/.test(currency)) query.set("currency", currency);

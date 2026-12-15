@@ -19,6 +19,7 @@ export const newestPublishedCatalogSort = {
 } as const;
 // Reserve the other half of Product's 16 KiB buyer URL budget for SKU and pricing selectors.
 const MAX_CATALOG_CONTEXT_LENGTH = 8 * 1024;
+const MAX_CATALOG_RETURN_CONTEXT_LENGTH = 16 * 1024;
 
 /** A tag is an owner UUID, never a fuzzy label or multi-value selector. */
 function parseCatalogExactId(value: unknown): string | undefined {
@@ -96,7 +97,7 @@ function catalogHref(path: string, params: URLSearchParams): string {
   return query ? `${path}?${query}` : path;
 }
 
-/** Keep only applied discovery state. Product, SKU, cart, and quote selectors never enter it. */
+/** Keep only discovery and presentation state. Product, SKU, cart, and quote selectors never enter it. */
 export function storefrontCatalogContext(query: CatalogQuery | URLSearchParams): URLSearchParams {
   const source = catalogQueryParams(query);
   const result = new URLSearchParams();
@@ -125,20 +126,37 @@ export function storefrontCatalogContext(query: CatalogQuery | URLSearchParams):
     if (range.range.minPrice !== undefined) result.set("min_price", range.range.minPrice);
     if (range.range.maxPrice !== undefined) result.set("max_price", range.range.maxPrice);
   }
+  const brandSearchValues = source.getAll("brand_search");
+  const brandSearch = parseBrandDirectorySearch(brandSearchValues.length === 1 ? brandSearchValues[0] : undefined);
+  if (brandSearch) result.set("brand_search", brandSearch);
   const views = source.getAll("view");
   if (views.length === 1 && parseCatalogView(views[0]) === "list") result.set("view", "list");
   const pages = source.getAll("page");
   const page = parseCatalogPage(pages.length === 1 ? pages[0] : undefined);
   if (page > 1) result.set("page", String(page));
-  // Attribute selections can contain many independent buckets. Do not make Product unusable
-  // if the catalog URL is already near the buyer URL limit.
+  return result;
+}
+
+/** Reserve space for buyer selectors on the outbound Product URL, not on catalog recovery links. */
+export function storefrontProductCatalogContext(query: CatalogQuery | URLSearchParams): URLSearchParams {
+  const result = storefrontCatalogContext(query);
   if (result.toString().length > MAX_CATALOG_CONTEXT_LENGTH) result.delete("attribute_filters");
   return result;
 }
 
+/** Use the admitted result page on card links, never mutating the filter forms' query. */
+export function standaloneCatalogCardQuery(query: CatalogQuery, page: number): CatalogQuery {
+  const current = parseCatalogPage(String(page));
+  return { ...query, page: current > 1 ? String(current) : undefined };
+}
+
 export function storefrontCatalogReturnHref(locale: string, search: string): string {
   const path = `/${encodeURIComponent(locale)}/products`;
-  return catalogHref(path, storefrontCatalogContext(new URLSearchParams(search)));
+  const context = storefrontCatalogContext(new URLSearchParams(search));
+  // Allow the full admitted buyer URL budget on return, without reapplying
+  // the smaller card-link reserve or replaying arbitrarily large inputs.
+  if (context.toString().length > MAX_CATALOG_RETURN_CONTEXT_LENGTH) context.delete("attribute_filters");
+  return catalogHref(path, context);
 }
 
 /** Start at page one with newest-first ordering and only the optional authored category. */
@@ -176,9 +194,10 @@ function catalogRecoveryParams(context: CatalogRecoveryContext, search?: string)
   } catch {
     // A malformed selection cannot provide the scope for a new catalog URL.
   }
-  const params = storefrontCatalogContext({
+  return storefrontCatalogContext({
     search,
     view: context.view,
+    brand_search: context.brandSearch,
     category_id: categoryId,
     tag_id: context.tagId,
     brand_id: context.brandId,
@@ -188,9 +207,6 @@ function catalogRecoveryParams(context: CatalogRecoveryContext, search?: string)
     sort_by: context.sortBy,
     sort_direction: context.sortDirection,
   });
-  const brandSearch = parseBrandDirectorySearch(context.brandSearch);
-  if (brandSearch) params.set("brand_search", brandSearch);
-  return params;
 }
 
 /** Recover an empty filtered result without leaving its category or currency context. */

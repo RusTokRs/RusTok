@@ -24,6 +24,7 @@ import {
   catalogViewHref,
   type CatalogViewMode,
   catalogPageTargets,
+  standaloneCatalogCardQuery,
   standaloneCatalogPageTargets,
   verifiedCatalogLastPage,
   catalogSortOptions,
@@ -63,7 +64,7 @@ interface ProductGridProps {
   currencyCode?: string;
   showFilters?: boolean;
   /** Omit on embedded previews that do not own a paginated route. */
-  pagination?: { path: string; query: CatalogQuery; numbered?: boolean };
+  pagination?: { path: string; query: CatalogQuery; standalone?: boolean };
 }
 
 export async function ProductGrid({
@@ -98,7 +99,10 @@ export async function ProductGrid({
   const list = Boolean(pagination) && view === "list";
   const totalPages = Math.max(1, Math.ceil(total / perPage));
 
-  const numbered = pagination?.numbered === true;
+  const numbered = pagination?.standalone === true;
+  const cardQuery = pagination?.standalone
+    ? standaloneCatalogCardQuery(pagination.query, currentPage)
+    : pagination?.query;
   const last = numbered ? verifiedCatalogLastPage(currentPage, perPage, total, hasNext, products.length) : null;
   const pageItems = last !== null ? paginationItems(currentPage, last) : null;
   const { previous, next } = numbered
@@ -316,7 +320,7 @@ export async function ProductGrid({
                     product={product}
                     locale={locale}
                     currencyCode={currencyCode}
-                    catalogQuery={pagination?.query}
+                    catalogQuery={cardQuery}
                     layout={list ? "list" : undefined}
                   />
                 </li>

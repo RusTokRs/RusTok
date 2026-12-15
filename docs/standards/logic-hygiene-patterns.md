@@ -4225,6 +4225,28 @@ envelope, releases all queue permits, and exits before the shutdown deadline.
 - **Fast detection:** inspect every `DataGrid` / `DataTableShell` with server pagination and trace each filter control to the request input. Confirm that `count` and page rows share the same filter set and that the UI does not run a local-only second filter.
 - **Verification:** seed matching and nonmatching products across multiple pages; filter on page 2; verify total, last page, Back/Forward restoration, clear-all, and parity between native and GraphQL/Next transports. Tests added for this case have not been executed.
 
+### P-STOREFRONT-DISCOVERY-ROUND-TRIP — Keep applied catalog state separate from buyer state
+
+- **Category / logic dimensions:** route correctness; state ownership and storefront parity.
+- **Observed failure:** the Next catalog passed navigation defaults without the
+  current page to product cards. Leptos used a separate partial allowlist, and
+  the detail page's fragment-only return could reveal a list where a catalog
+  price filter had not run.
+- **Canonical remediation:** build card links from the applied discovery context,
+  not filter-form defaults or the entire request. Use the same normalized
+  fields to rebuild the mounted catalog URL and reapply its owner reads.
+  Keep a bounded URL and exclude SKU, cart and quote state from the return:
+
+  ```text
+  card   = productRoute(productIdentity, appliedCatalogControls + currentPage)
+  return = catalogRoute(normalizeDiscovery(cardContext)) # no buyer selectors
+  ```
+
+- **Fast detection:** `rg -n 'catalogQuery=|storefrontCatalogReturnHref|product-results' apps/next-frontend/packages/rustok-product crates/modules/rustok-product/storefront`.
+  Trace a card on page two with an active range all the way to the real catalog read.
+- **Verification:** source regressions for applied query state and buyer-key
+  exclusion were authored, not run.
+
 ### P-UI-MANUAL-SERVER-GRID — Render server pages through the platform Grid
 
 - **Category / logic dimensions:** UI ownership, pagination bounds and cross-client parity.
