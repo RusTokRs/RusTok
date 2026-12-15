@@ -1977,3 +1977,5 @@ The following remediations from the product module audit are codified in code an
 - source-complete durable owner replay
 
 
+
+- Category SEO metadata continuation: connected Product's exact-locale Category SEO copy to the shared Taxonomy SEO target via a host-registered typed reader in seo-targets. PostgreSQL reuses the existing Product owner snapshot read; SQLite has no writable SEO store. Nonblank fields independently replace the domain title/description fallback, including template inputs and Open Graph fallback, without rewriting canonical routes or domain JSON-LD. Explicit SEO overrides and generated templates retain existing precedence. Missing binding and database errors refuse rather than masquerading as cleared metadata. Source regressions cover registration and field merging; unrun. Remote provider, public lifecycle/channel admission, mounted effective metadata, media and sitemap remain open.

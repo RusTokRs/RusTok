@@ -794,3 +794,13 @@ buckets use the same active-option constraints so they cannot offer an option th
 corresponding list filter will ignore. The changes affect the shared owner read
 semantics used by storefront and admin, native and GraphQL; authored regressions
 are **not run**, and SQL/runtime verification remains with the maintainer.
+
+### Shared Category SEO metadata read
+
+The shared Taxonomy SEO target reads Product Category SEO copy through the
+host-registered embedded Product reader for the effective Taxonomy locale. Meta
+fields supply the domain fallback and template inputs; explicit SEO overrides and
+generated templates retain precedence. Missing Product reader or PostgreSQL read
+failure is an error, not empty copy. SQLite has no Category SEO store by design.
+Separate-process binding, public category admission, sitemap, image projection
+and end-to-end verification remain open.

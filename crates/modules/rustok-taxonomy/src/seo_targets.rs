@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 use uuid::Uuid;
 
 use rustok_seo_targets::{
-    SeoBulkSummaryPage, SeoBulkSummaryRecord, SeoLoadedTargetRecord, SeoRouteMatchRecord,
+    ProductCategorySeoCopy, ProductCategorySeoCopyReader, SeoBulkSummaryPage,
+    SeoBulkSummaryRecord, SeoLoadedTargetRecord, SeoRouteMatchRecord,
     SeoSitemapCandidateRecord, SeoTargetAlternateRoute, SeoTargetBulkPageRequest,
     SeoTargetCapabilities, SeoTargetError, SeoTargetLoadRequest, SeoTargetOpenGraphRecord,
     SeoTargetProvider, SeoTargetResult as AnyResult, SeoTargetRouteResolveRequest,
@@ -75,6 +76,22 @@ impl SeoTargetProvider for TaxonomyCategorySeoTargetProvider {
             return Ok(None);
         };
 
+        let copy = if category.scope_type == TaxonomyScopeType::Module
+            && category.scope_value.as_deref() == Some("product")
+        {
+            let reader = runtime
+                .runtime_extensions
+                .get::<std::sync::Arc<dyn ProductCategorySeoCopyReader>>()
+                .ok_or_else(|| SeoTargetError::provider("Product Category SEO reader is unavailable"))?;
+            reader
+                .read_copy(runtime, request.tenant_id, category.id, &category.effective_locale)
+                .await?
+        } else {
+            ProductCategorySeoCopy::default()
+        };
+        let (title, description) = category_metadata(
+            &category.name, category.description.as_deref(), copy,
+        );
         let route = format!("/categories/{}", category.slug);
 
         // Load all localized slugs to provide exact hreflang alternate routes
@@ -105,18 +122,18 @@ impl SeoTargetProvider for TaxonomyCategorySeoTargetProvider {
         };
 
         let mut template_fields = SeoTemplateFieldMap::default();
-        template_fields.insert("title", category.name.as_str());
+        template_fields.insert("title", title.as_str());
         template_fields.insert("slug", category.slug.as_str());
         template_fields.insert("canonical_key", category.canonical_key.as_str());
-        if let Some(description) = category.description.as_deref() {
+        if let Some(description) = description.as_deref() {
             template_fields.insert("description", description);
         }
         template_fields.insert("route", route.as_str());
         template_fields.insert("locale", category.effective_locale.as_str());
 
         let open_graph = SeoTargetOpenGraphRecord {
-            title: Some(category.name.clone()),
-            description: category.description.clone(),
+            title: Some(title.clone()),
+            description: description.clone(),
             kind: Some("website".to_string()),
             site_name: None,
             url: Some(route.clone()),
@@ -135,8 +152,8 @@ impl SeoTargetProvider for TaxonomyCategorySeoTargetProvider {
             target_id: category.id,
             requested_locale: Some(request.locale.to_string()),
             effective_locale: category.effective_locale,
-            title: category.name,
-            description: category.description,
+            title,
+            description,
             canonical_route: route,
             alternates,
             open_graph,
@@ -430,5 +447,42 @@ mod category_route_tests {
         txn.commit().await.expect("commit");
         assert_eq!(resolve_category_seo_route(&db, tenant, "en", "fr", "shoes").await.unwrap(), None);
         assert_eq!(resolve_category_seo_route(&db, tenant, "fr", "en", "shoes").await.unwrap(), Some(fr));
+    }
+}
+
+fn category_metadata(
+    name: &str,
+    description: Option<&str>,
+    copy: ProductCategorySeoCopy,
+) -> (String, Option<String>) {
+    let title = copy.meta_title
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| name.to_owned());
+    let description = copy.meta_description
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| description.map(str::to_owned));
+    (title, description)
+}
+
+#[cfg(test)]
+mod category_metadata_tests {
+    use super::*;
+
+    #[test]
+    fn product_copy_overrides_each_fallback_field_independently() {
+        let result = category_metadata("Shoes", Some("Catalog copy"), ProductCategorySeoCopy {
+            meta_title: Some("Buy shoes".into()),
+            meta_description: None,
+        });
+        assert_eq!(result, ("Buy shoes".into(), Some("Catalog copy".into())));
+        let result = category_metadata("Shoes", Some("Catalog copy"), ProductCategorySeoCopy {
+            meta_title: Some("   ".into()),
+            meta_description: Some("SEO copy".into()),
+        });
+        assert_eq!(result, ("Shoes".into(), Some("SEO copy".into())));
+        assert_eq!(
+            category_metadata("Shoes", None, ProductCategorySeoCopy::default()),
+            ("Shoes".into(), None),
+        );
     }
 }

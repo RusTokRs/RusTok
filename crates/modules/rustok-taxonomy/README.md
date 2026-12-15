@@ -116,3 +116,9 @@ more than one scope owns the same key at the selected locale, resolution refuses
 rather than choosing a category or falling through to another locale. This does not
 establish a public route family per module, HTTP redirect behavior, sitemap admission,
 or hard-delete tombstone policy. Those remain pending; source regressions are unrun.
+
+Product-scoped Categories load their exact effective-locale SEO copy through the
+host-bound `ProductCategorySeoCopyReader`; other scopes keep their own Taxonomy
+copy. The reader is required for Product targets. Explicit SEO overrides and
+SEO template precedence are unchanged. This is an embedded source implementation,
+not evidence of separate-process or mounted public SEO parity.

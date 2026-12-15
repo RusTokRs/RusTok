@@ -3,7 +3,8 @@ use crate::dto::{
 };
 use async_trait::async_trait;
 use rustok_api::{PortActor, PortContext};
-use rustok_seo_targets::SeoTargetImageRecord;
+use rustok_seo_targets::{ProductCategorySeoCopy, ProductCategorySeoCopyReader, SeoTargetImageRecord};
+use sea_orm::{ConnectionTrait, DatabaseBackend};
 use rustok_seo_targets::{
     SeoBulkSummaryPage, SeoBulkSummaryRecord, SeoLoadedTargetRecord, SeoRouteMatchRecord,
     SeoSitemapCandidateRecord, SeoTargetAlternateRoute, SeoTargetBulkPageRequest,
@@ -29,6 +30,40 @@ use crate::media_presentation::{MediaPublicImageProvider, resolve_product_image_
 const BULK_FETCH_SIZE: u64 = 48;
 const COVER_READ_BUDGET: Duration = Duration::from_secs(2);
 const COVER_READ_CONCURRENCY: usize = 16;
+
+/// Embedded Product implementation of the shared Category SEO read capability.
+pub(crate) struct ProductCategorySeoReader;
+
+#[async_trait]
+impl ProductCategorySeoCopyReader for ProductCategorySeoReader {
+    async fn read_copy(
+        &self,
+        runtime: &SeoTargetRuntimeContext,
+        tenant_id: Uuid,
+        category_id: Uuid,
+        locale: &str,
+    ) -> AnyResult<ProductCategorySeoCopy> {
+        // The canonical Category SEO migration and all writers are PostgreSQL-only.
+        // Portable SQLite fixtures have no such store and cannot author this copy.
+        if runtime.db.get_database_backend() == DatabaseBackend::Sqlite {
+            return Ok(ProductCategorySeoCopy::default());
+        }
+        let service = crate::services::ProductCatalogSchemaService::new(
+            runtime.db.clone(),
+            runtime.event_bus.clone(),
+        );
+        let snapshot = service
+            .category_seo(tenant_id, category_id, locale)
+            .await
+            .map_err(SeoTargetError::provider)?;
+        Ok(snapshot.copy.map_or_else(ProductCategorySeoCopy::default, |copy| {
+            ProductCategorySeoCopy {
+                meta_title: copy.meta_title,
+                meta_description: copy.meta_description,
+            }
+        }))
+    }
+}
 
 #[derive(Clone, Default)]
 pub struct ProductSeoTargetProvider;

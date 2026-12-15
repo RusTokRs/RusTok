@@ -571,6 +571,28 @@ pub struct SeoTargetRuntimeContext {
     pub static_settings_reader: Option<rustok_api::SharedStaticModuleSettingsReader>,
 }
 
+/// Exact-locale Product-owned Category metadata, distinct from SEO overrides.
+#[cfg(feature = "server")]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProductCategorySeoCopy {
+    pub meta_title: Option<String>,
+    pub meta_description: Option<String>,
+}
+
+/// Host-bound read capability for the Product scope of shared Taxonomy Categories.
+/// The caller resolves the canonical Category and effective locale; Product owns storage.
+#[cfg(feature = "server")]
+#[async_trait]
+pub trait ProductCategorySeoCopyReader: Send + Sync {
+    async fn read_copy(
+        &self,
+        runtime: &SeoTargetRuntimeContext,
+        tenant_id: Uuid,
+        category_id: Uuid,
+        locale: &str,
+    ) -> SeoTargetResult<ProductCategorySeoCopy>;
+}
+
 #[cfg(feature = "server")]
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum SeoTargetLoadScope {
