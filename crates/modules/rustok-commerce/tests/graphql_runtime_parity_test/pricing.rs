@@ -188,22 +188,6 @@ async fn storefront_graphql_pricing_directory_uses_only_the_selected_owner_port(
 #[tokio::test]
 async fn storefront_graphql_pricing_helpers_respect_explicit_channel_override() {
     let (db, _catalog, _cart_service) = setup().await;
-    // The shared fixture builds current Channel entities directly. Apply the
-    // owner migration for its private translation tables with empty legacy parents.
-    db.execute_unprepared(
-        "ALTER TABLE channels ADD COLUMN name TEXT NOT NULL DEFAULT 'Channel';
-         ALTER TABLE channel_resolution_policy_sets ADD COLUMN name TEXT NOT NULL DEFAULT 'Policy';",
-    )
-    .await
-    .unwrap();
-    rustok_channel::migrations::migrations()
-        .into_iter()
-        .find(|migration| migration.name() == "m20261208_000014_localize_channel_names")
-        .expect("Channel translation migration is registered")
-        .up(&SchemaManager::new(&db))
-        .await
-        .unwrap();
-
     let tenant_id = Uuid::new_v4();
     let web_channel_id = Uuid::new_v4();
     let mobile_channel_id = Uuid::new_v4();
@@ -950,6 +934,13 @@ async fn storefront_graphql_pricing_product_applies_channel_scoped_rule_only_for
     .await;
 
     let pricing = PricingService::new(db.clone(), mock_transactional_event_bus());
+    assert_eq!(
+        pricing
+            .get_price(tenant_id, variant.id, "EUR")
+            .await
+            .expect("Pricing should read the initial catalog price"),
+        Some(Decimal::from_str("19.99").unwrap()),
+    );
     pricing
         .set_price(
             tenant_id,
