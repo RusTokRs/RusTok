@@ -135,6 +135,9 @@ pub fn initialize_host_runtime_context(ctx: &ServerRuntimeContext) -> Result<()>
     #[cfg(all(feature = "mod-forum", feature = "mod-media"))]
     let host = attach_forum_media_asset_read_provider(host, ctx);
 
+    #[cfg(all(feature = "mod-taxonomy", feature = "mod-media"))]
+    let host = attach_category_media_retention(host, ctx)?;
+
     #[cfg(feature = "mod-alloy")]
     let host = if let Some(alloy_runtime) = ctx.shared_get::<alloy::SharedAlloyRuntime>() {
         let storage = ctx.shared_get::<rustok_storage::StorageRuntime>();
@@ -261,6 +264,30 @@ fn attach_cache_runtime(
             tracing::warn!(%error, "Skipping host cache namespace for module reads");
             host
         }
+    }
+}
+
+#[cfg(all(feature = "mod-taxonomy", feature = "mod-media"))]
+fn attach_category_media_retention(
+    host: HostRuntimeContext,
+    ctx: &ServerRuntimeContext,
+) -> Result<HostRuntimeContext> {
+    use rustok_distribution::TaxonomyCategoryMediaRuntime;
+    use rustok_media::{MediaAssetPorts, MediaPublicImageProvider};
+
+    // Independent public and asset selections do not prove common authority.
+    let Some(binding) = ctx.shared_get::<TaxonomyCategoryMediaRuntime>() else {
+        return Ok(host);
+    };
+    let public = host.shared_get::<MediaPublicImageProvider>();
+    let assets = host.shared_get::<MediaAssetPorts>();
+    match (public, assets) {
+        (Some(public), Some(assets)) if binding.matches_selected(&public, &assets) => {
+            Ok(host.with_shared_value(binding.retention()))
+        }
+        _ => Err(Error::Message(
+            "Category Media retention binding does not match selected Media authority".into(),
+        )),
     }
 }
 

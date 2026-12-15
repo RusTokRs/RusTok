@@ -102,3 +102,5 @@ retain contract. It checks exact tenant/asset/assignment/owner identity on the
 retain response and a fresh lookup. It is not registered automatically; the host
 must prove paired public-delivery and retention authority and owner namespace
 admission before activation. No release or presentation mutation is implemented.
+
+`TaxonomyCategoryMediaRuntime` is an explicit trusted deployment binding of public image delivery and paired asset ports. The server publishes the retention port only if the selected public/read/write instances match the binding. Deployment selection must attest that all three belong to one Media owner. No automatic seed or fallback.

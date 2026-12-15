@@ -573,4 +573,30 @@ async fn staged_media_assignment_columns_reject_unpaired_and_duplicate_slot_ids(
         "UPDATE taxonomy_category_presentations SET cover_media_id = $3, image_assignment_id = $4, cover_assignment_id = $5, revision = 2 WHERE tenant_id = $1 AND term_id = $2",
         vec![tenant_id.into(), category_id.into(), asset.into(), assignment.into(), other_assignment.into()],
     )).await.expect("distinct paired identities");
+
+    for sql in [
+        "UPDATE taxonomy_category_presentations SET image_media_id = $3, revision = 3 WHERE tenant_id = $1 AND term_id = $2",
+        "UPDATE taxonomy_category_presentations SET cover_media_id = $3, revision = 3 WHERE tenant_id = $1 AND term_id = $2",
+        "UPDATE taxonomy_category_presentations SET image_assignment_id = $3, revision = 3 WHERE tenant_id = $1 AND term_id = $2",
+    ] {
+        let error = db.execute_raw(Statement::from_sql_and_values(
+            backend, sql, vec![tenant_id.into(), category_id.into(), Uuid::new_v4().into()],
+        )).await.expect_err("protected assignment mutation must fail");
+        assert!(error.to_string().contains("coordinated detachment"));
+    }
+    for sql in [
+        "UPDATE taxonomy_category_presentations SET image_media_id = NULL, image_assignment_id = NULL, revision = 3 WHERE tenant_id = $1 AND term_id = $2",
+        "DELETE FROM taxonomy_category_presentations WHERE tenant_id = $1 AND term_id = $2",
+        "DELETE FROM taxonomy_terms WHERE tenant_id = $1 AND id = $2",
+    ] {
+        let error = db.execute_raw(Statement::from_sql_and_values(
+            backend, sql, vec![tenant_id.into(), category_id.into()],
+        )).await.expect_err("protected assignment deletion must fail");
+        assert!(error.to_string().contains("coordinated detachment"));
+    }
+    db.execute_raw(Statement::from_sql_and_values(
+        backend,
+        "UPDATE taxonomy_category_presentations SET color = '#112233', revision = 3 WHERE tenant_id = $1 AND term_id = $2",
+        vec![tenant_id.into(), category_id.into()],
+    )).await.expect("unrelated metadata remains writable");
 }

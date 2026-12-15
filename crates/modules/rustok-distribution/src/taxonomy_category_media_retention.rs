@@ -1,10 +1,12 @@
 //! Prepared Taxonomy retention adapter. Construction requires the selected
 //! Media read/write pair; no automatic registration or writer activation.
+use std::sync::Arc;
+
 use async_trait::async_trait;
 use rustok_api::{PortContext, PortError};
 use rustok_media_ports::{
     MediaAssetPorts, MediaAssetReference, MediaAssetReferenceInput,
-    MediaAssetReferenceLookupRequest, parse_tenant_id,
+    MediaAssetReferenceLookupRequest, MediaPublicImageProvider, parse_tenant_id,
 };
 use rustok_taxonomy::{TaxonomyCategoryMediaId, TaxonomyCategoryMediaRetentionPort};
 use uuid::Uuid;
@@ -18,6 +20,32 @@ pub struct TaxonomyCategoryMediaRetentionAdapter {
 impl TaxonomyCategoryMediaRetentionAdapter {
     pub fn new(media: MediaAssetPorts) -> Self {
         Self { media }
+    }
+}
+
+/// The trusted deployment owner attests that public delivery and retention
+/// belong to one Media authority. Host selection must preserve all identities.
+#[derive(Clone)]
+pub struct TaxonomyCategoryMediaRuntime {
+    public: MediaPublicImageProvider,
+    assets: MediaAssetPorts,
+    retention: Arc<dyn TaxonomyCategoryMediaRetentionPort>,
+}
+
+impl TaxonomyCategoryMediaRuntime {
+    pub fn new(public: MediaPublicImageProvider, assets: MediaAssetPorts) -> Self {
+        let retention = Arc::new(TaxonomyCategoryMediaRetentionAdapter::new(assets.clone()));
+        Self { public, assets, retention }
+    }
+
+    pub fn matches_selected(&self, public: &MediaPublicImageProvider, assets: &MediaAssetPorts) -> bool {
+        Arc::ptr_eq(&self.public.port(), &public.port())
+            && Arc::ptr_eq(&self.assets.read(), &assets.read())
+            && Arc::ptr_eq(&self.assets.write(), &assets.write())
+    }
+
+    pub fn retention(&self) -> Arc<dyn TaxonomyCategoryMediaRetentionPort> {
+        self.retention.clone()
     }
 }
 
