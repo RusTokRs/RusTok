@@ -30,6 +30,8 @@
 - [`EmailDeliveryPort`](ports/README.md), from `rustok-email-ports`. Template
   delivery consumers use this port; the old `TransactionalEmailSender` API
   is no longer exported.
+- `EmailTemplateProvider`, `EmailTemplateError`, and `RenderedEmail` also live
+  in `rustok-email-ports`. A trusted host still attaches providers to its sender.
 
 ## Known Limitations / Pending Implementation
 

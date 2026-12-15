@@ -2,215 +2,58 @@ import 'package:app_module_contracts/app_module_contracts.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:graphql/client.dart';
 import 'package:rustok_admin_mobile/app_shell/auth_bootstrap.dart';
 import 'package:rustok_admin_mobile/registry/module_entry_adapter.dart';
 import 'package:rustok_admin_mobile/routes/app_router.dart';
-import 'package:rustok_modules_mobile/rustok_modules_mobile.dart';
+import 'package:rustok_order_mobile/rustok_order_mobile.dart';
+
+const _ordersRoute = ModuleRouteEntry(moduleKey: 'rustok_order', surfaceKind: MobileSurfaceKind.admin,
+  routeSegment: 'orders', localeNamespace: 'order', permissions: [], path: '/modules/orders',
+  navTitle: 'Orders', navIcon: 'receipt_long', childRoutes: []);
 
 void main() {
-  testWidgets('pilot modules flow opens module detail and returns to shell', (
-    tester,
-  ) async {
-    final router = buildRouter(
-      const ModuleRegistryAdaptationResult(
-        routes: [
-          ModuleRouteEntry(
-            moduleKey: 'rustok_blog',
-            surfaceKind: MobileSurfaceKind.admin,
-            routeSegment: 'blog',
-            localeNamespace: 'blog',
-            permissions: [],
-            path: '/modules/blog',
-            navTitle: 'Blog',
-            navIcon: 'article',
-            childRoutes: [],
-          ),
-        ],
-        rejectedModuleEntries: 0,
-        rejectedChildEntries: 0,
-      ),
-      modulesRepository: const _FakeModulesRepository(),
-    );
-
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          authBootstrapProbeProvider.overrideWith(
-            (ref) async => const BootstrapProbeResult.authenticated(
-              userEmail: 'operator@example.com',
-              tenantSlug: 'default',
-              grantedPermissions: ['modules:manage'],
-            ),
-          ),
-        ],
-        child: MaterialApp.router(routerConfig: router),
-      ),
-    );
+  testWidgets('operator order flow opens module-owned detail and returns', (tester) async {
+    final router = buildRouter(const ModuleRegistryAdaptationResult(routes: [_ordersRoute],
+      rejectedModuleEntries: 0, rejectedChildEntries: 0), orderRepository: const _FakeOrders());
+    await tester.pumpWidget(ProviderScope(overrides: [authBootstrapProbeProvider.overrideWith((ref) async =>
+      const BootstrapProbeResult.authenticated(userEmail: 'operator@example.com', tenantSlug: 'default', tenantId: 'tenant',
+        grantedPermissions: ['orders:list', 'orders:read']))], child: MaterialApp.router(routerConfig: router)));
     await tester.pumpAndSettle();
-
-    expect(find.text('Modules pilot'), findsOneWidget);
-    expect(find.text('Blog Module'), findsOneWidget);
-
-    await tester.tap(find.text('Blog Module'));
+    expect(find.text('Business operations'), findsOneWidget);
+    await tester.tap(find.text('Orders'));
     await tester.pumpAndSettle();
-
-    expect(find.text('Module: rustok_blog'), findsOneWidget);
-    expect(find.text('Icon: article'), findsOneWidget);
-
-    router.go(modulesRootPath);
+    expect(find.text('order-1'), findsOneWidget);
+    await tester.tap(find.text('order-1'));
     await tester.pumpAndSettle();
-
-    expect(find.text('Modules pilot'), findsOneWidget);
-    expect(find.text('Blog Module'), findsOneWidget);
+    expect(find.text('Order order-1'), findsOneWidget);
+    await tester.tap(find.text('Back to orders'));
+    await tester.pumpAndSettle();
+    expect(find.text('order-1'), findsOneWidget);
   });
 
-  testWidgets('pilot modules flow opens recovery history route', (tester) async {
-    final repository = _RecoveryModulesRepository();
-    final router = buildRouter(
-      const ModuleRegistryAdaptationResult(
-        routes: [
-          ModuleRouteEntry(
-            moduleKey: 'rustok_blog',
-            surfaceKind: MobileSurfaceKind.admin,
-            routeSegment: 'blog',
-            localeNamespace: 'blog',
-            permissions: [],
-            path: '/modules/blog',
-            navTitle: 'Blog',
-            navIcon: 'article',
-            childRoutes: [],
-          ),
-        ],
-        rejectedModuleEntries: 0,
-        rejectedChildEntries: 0,
-      ),
-      modulesRepository: repository,
-    );
-
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          authBootstrapProbeProvider.overrideWith(
-            (ref) async => const BootstrapProbeResult.authenticated(
-              userEmail: 'operator@example.com',
-              tenantSlug: 'default',
-              grantedPermissions: ['modules:manage'],
-            ),
-          ),
-        ],
-        child: MaterialApp.router(routerConfig: router),
-      ),
-    );
+  testWidgets('technical module recovery route is not mounted', (tester) async {
+    final router = buildRouter(const ModuleRegistryAdaptationResult(routes: [_ordersRoute],
+      rejectedModuleEntries: 0, rejectedChildEntries: 0), orderRepository: const _FakeOrders());
+    await tester.pumpWidget(ProviderScope(overrides: [authBootstrapProbeProvider.overrideWith((ref) async =>
+      const BootstrapProbeResult.authenticated(userEmail: 'operator@example.com', tenantSlug: 'default', tenantId: 'tenant'))],
+      child: MaterialApp.router(routerConfig: router)));
     await tester.pumpAndSettle();
-
-    await tester.ensureVisible(find.text('Disable'));
-    await tester.tap(find.text('Disable'));
+    router.go('/modules/recovery/blog');
     await tester.pumpAndSettle();
-    await tester.drag(find.byType(ListView).first, const Offset(0, -300));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Open history'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('blog recovery'), findsOneWidget);
-    expect(find.text('Operation op-1'), findsOneWidget);
-    expect(repository.recoveryQueries, const ['blog:1', 'blog:20']);
+    expect(find.text('This module is not available on mobile.'), findsOneWidget);
+    expect(find.text('Compensate'), findsNothing);
   });
 }
 
-class _FakeModulesRepository implements ModulesRepository {
-  const _FakeModulesRepository();
-
+class _FakeOrders implements OrderRepository {
+  const _FakeOrders();
+  static const _order = OrderSummary(id: 'order-1', status: 'pending', total: '12.00', currency: 'USD');
   @override
-  Future<List<ModuleSummary>> listModules() async => const [
-    ModuleSummary(
-      slug: 'blog',
-      name: 'Blog Module',
-      description: 'Editorial content',
-      version: '1.0.0',
-      kind: 'optional',
-      enabled: true,
-      ownership: 'platform',
-      trustLevel: 'trusted',
-      recommendedAdminSurfaces: ['posts'],
-      showcaseAdminSurfaces: [],
-    ),
-  ];
-
+  Future<OrderPage> adminOrders({int page = 1, String? status}) async => const OrderPage(items: [_order], total: 1, hasNext: false);
   @override
-  Future<ModuleToggleResult> toggleModule({
-    required String moduleSlug,
-    required bool enabled,
-  }) async {
-    return ModuleToggleResult(
-      moduleSlug: moduleSlug,
-      enabled: enabled,
-      settings: '{}',
-    );
-  }
-
+  Future<OrderSummary?> adminOrder(String id) async => id == _order.id ? _order : null;
   @override
-  Future<List<ModuleOperationRecoveryPlan>> failedRecoveryPlans({
-    required String moduleSlug,
-    int limit = 1,
-  }) async {
-    return const <ModuleOperationRecoveryPlan>[];
-  }
-
+  Future<OrderPage> storefrontOrders({int page = 1, String? status}) async => throw UnsupportedError('operator surface only');
   @override
-  Future<ModuleOperationRecoveryPlan> retryFailedPostHook({
-    required String operationId,
-  }) async {
-    throw UnimplementedError('retry is not used by this test repository');
-  }
-
-  @override
-  Future<ModuleToggleResult> compensateFailedOperation({
-    required String operationId,
-  }) async {
-    throw UnimplementedError('compensation is not used by this test repository');
-  }
-}
-
-class _RecoveryModulesRepository extends _FakeModulesRepository {
-  final List<String> recoveryQueries = <String>[];
-
-  @override
-  Future<ModuleToggleResult> toggleModule({
-    required String moduleSlug,
-    required bool enabled,
-  }) async {
-    throw OperationException(
-      graphqlErrors: [
-        GraphQLError(
-          message: 'Module post-hook failed',
-          extensions: {
-            'retryable_issue': true,
-            'operation_issue': 'post_hook_failed',
-          },
-        ),
-      ],
-    );
-  }
-
-  @override
-  Future<List<ModuleOperationRecoveryPlan>> failedRecoveryPlans({
-    required String moduleSlug,
-    int limit = 1,
-  }) async {
-    recoveryQueries.add('$moduleSlug:$limit');
-    return const [
-      ModuleOperationRecoveryPlan(
-        operationId: 'op-1',
-        moduleSlug: 'blog',
-        requestedEnabled: false,
-        previousEffectiveEnabled: true,
-        status: 'failed',
-        issue: 'post_hook_failed',
-        retryable: true,
-        recommendedAction: 'retry_post_hook',
-        errorMessage: 'post hook timed out',
-      ),
-    ];
-  }
+  Future<OrderSummary?> storefrontOrder(String id) async => throw UnsupportedError('operator surface only');
 }

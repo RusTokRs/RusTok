@@ -1,4 +1,4 @@
-use super::scope::{BoundedWriter, Scope};
+use super::scope::{BoundedWriter, Scope, argument_payload_bytes};
 use super::{ResolveValue, ResolverError, WriteValue};
 
 use std::borrow::Borrow;
@@ -55,7 +55,10 @@ impl<'bundle> WriteValue<'bundle> for ast::InlineExpression<&'bundle str> {
                     scope.write_ref_error(w, self)
                 }
             }
-            Self::NumberLiteral { .. } => self.resolve(scope).write(w, scope),
+            Self::NumberLiteral { .. } => {
+                let value = self.resolve(scope);
+                scope.write_value(w, &value)
+            }
             Self::TermReference {
                 id,
                 attribute,
@@ -116,7 +119,7 @@ impl<'bundle> WriteValue<'bundle> for ast::InlineExpression<&'bundle str> {
                         Ok(())
                     }
                     Some(FluentValue::Error) => self.write_error(w),
-                    Some(value) => w.write_str(&value.into_string(scope)),
+                    Some(value) => scope.write_value(w, &value),
                     None => {
                         w.write_char('{')?;
                         self.write_error(w)?;
@@ -128,7 +131,21 @@ impl<'bundle> WriteValue<'bundle> for ast::InlineExpression<&'bundle str> {
                 let args = scope.local_args.as_ref().or(scope.args);
 
                 if let Some(arg) = args.and_then(|args| args.get(id.name)) {
-                    arg.write(w, scope)
+                    if matches!(arg, FluentValue::Error | FluentValue::None) {
+                        return scope.write_ref_error(w, self);
+                    }
+                    // Keep the argument borrowed; do not clone its payload just
+                    // to obtain a mutable scope for reporting a limit failure.
+                    if let Some(formatter) = scope.bundle.formatter
+                        && let Some(value) = formatter(arg, &scope.bundle.intls)
+                    {
+                        return w.write_str(&value);
+                    }
+                    if matches!(arg, FluentValue::Number(number) if number.exceeds_string_output_limit()) {
+                        scope.fail_output_limit();
+                        return Ok(());
+                    }
+                    arg.write_without_formatter(w, scope)
                 } else {
                     // Interpolation requires a value even inside a term.
                     // Only selector resolution may omit a term parameter to
@@ -198,7 +215,7 @@ impl<'bundle> ResolveValue<'bundle> for ast::InlineExpression<&'bundle str> {
                 // Decode into a bounded buffer instead of allocating from the
                 // authored length (which may include escapes).
                 let mut result = String::new();
-                let mut writer = BoundedWriter::new(&mut result);
+                let mut writer = BoundedWriter::with_limit(&mut result, scope.remaining_argument_bytes);
                 let status = unescape_unicode(&mut writer, value);
                 if writer.exceeded {
                     scope.fail_output_limit();
@@ -222,23 +239,30 @@ impl<'bundle> ResolveValue<'bundle> for ast::InlineExpression<&'bundle str> {
             Self::VariableReference { id } => {
                 if let Some(local_args) = &scope.local_args {
                     if let Some(arg) = local_args.get(id.name) {
-                        if let FluentValue::String(value) = arg {
-                            if value.len() > scope.remaining_argument_bytes {
-                                scope.fail_output_limit();
-                                return FluentValue::Error;
-                            }
-                            scope.remaining_argument_bytes -= value.len();
+                        // An explicit missing/error value is not an omitted term parameter.
+                        if matches!(arg, FluentValue::Error | FluentValue::None) {
+                            scope.add_error(self.into());
+                            return FluentValue::Error;
                         }
-                        return arg.clone();
-                    }
-                } else if let Some(arg) = scope.args.and_then(|args| args.get(id.name)) {
-                    if let FluentValue::String(value) = arg {
-                        if value.len() > scope.remaining_argument_bytes {
+                        let bytes = argument_payload_bytes(arg);
+                        if bytes > scope.remaining_argument_bytes {
                             scope.fail_output_limit();
                             return FluentValue::Error;
                         }
-                        scope.remaining_argument_bytes -= value.len();
+                        scope.remaining_argument_bytes -= bytes;
+                        return arg.clone();
                     }
+                } else if let Some(arg) = scope.args.and_then(|args| args.get(id.name)) {
+                    if matches!(arg, FluentValue::Error | FluentValue::None) {
+                        scope.add_error(self.into());
+                        return FluentValue::Error;
+                    }
+                    let bytes = argument_payload_bytes(arg);
+                    if bytes > scope.remaining_argument_bytes {
+                        scope.fail_output_limit();
+                        return FluentValue::Error;
+                    }
+                    scope.remaining_argument_bytes -= bytes;
                     return arg.into_owned();
                 }
 
@@ -253,7 +277,7 @@ impl<'bundle> ResolveValue<'bundle> for ast::InlineExpression<&'bundle str> {
             _ => {
                 let before = scope.error_count;
                 let mut result = String::new();
-                let mut writer = BoundedWriter::new(&mut result);
+                let mut writer = BoundedWriter::with_limit(&mut result, scope.remaining_argument_bytes);
                 let status = self.write(&mut writer, scope);
                 if writer.exceeded {
                     scope.fail_output_limit();

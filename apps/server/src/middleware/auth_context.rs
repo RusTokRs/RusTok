@@ -1193,6 +1193,7 @@ mod tests {
             scopes: Vec::new(),
             grant_type: "direct".to_string(),
             jti: None,
+            direct_nonce: Some(Uuid::new_v4()),
         };
         let mut header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::RS256);
         header.kid = Some("access".into());

@@ -1,11 +1,14 @@
 use crate::model::CampaignStatus;
 use chrono::Utc;
-use rustok_newsletter_ports::NewsletterApiError;
+use rustok_newsletter_ports::{ContentSourceSlug, NewsletterApiError};
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
-    DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
-    TransactionTrait,
+    ActiveModelTrait,
+    ActiveValue::Set,
+    ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, DbErr,
+    EntityTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
+    sea_query::{Expr, Func},
 };
+use std::collections::HashSet;
 use tracing::instrument;
 use uuid::Uuid;
 
@@ -48,11 +51,7 @@ impl CampaignService {
             return Err(NewsletterError::validation("Tenant ID must not be nil"));
         }
         validate_campaign_input(&input.title, &input.subject)?;
-        if input.content_sources.len() > 50 {
-            return Err(NewsletterError::validation(
-                "Cannot have more than 50 content sources",
-            ));
-        }
+        Self::parse_content_sources(&input.content_sources)?;
         if input.preheader.as_ref().is_some_and(|p| p.len() > 512) {
             return Err(NewsletterError::validation(
                 "Preheader exceeds 512 characters",
@@ -144,11 +143,7 @@ impl CampaignService {
             active_model.preheader = Set(Some(preheader));
         }
         if let Some(sources) = input.content_sources {
-            if sources.len() > 50 {
-                return Err(NewsletterError::validation(
-                    "Cannot have more than 50 content sources",
-                ));
-            }
+            Self::parse_content_sources(&sources)?;
             active_model.content_sources = Set(serde_json::to_value(&sources).map_err(|e| {
                 NewsletterError::validation(format!("failed to serialize content sources: {e}"))
             })?);
@@ -163,6 +158,37 @@ impl CampaignService {
         active_model.updated_at = Set(now.into());
         self.save_in_status(tenant_id, expected_status, active_model)
             .await
+    }
+
+    /// One source-list rule for campaign writes and execution, in input order.
+    /// Availability is checked separately when the host executes a preview.
+    pub(crate) fn parse_content_sources(
+        sources: &[String],
+    ) -> NewsletterResult<Vec<ContentSourceSlug>> {
+        if sources.len() > 50 {
+            return Err(NewsletterError::validation(
+                "Cannot have more than 50 content sources",
+            ));
+        }
+        let mut seen = HashSet::with_capacity(sources.len());
+        sources
+            .iter()
+            .enumerate()
+            .map(|(index, raw)| {
+                let slug = ContentSourceSlug::new(raw).map_err(|_| {
+                    NewsletterError::validation(format!(
+                        "Invalid content source slug at position {}",
+                        index + 1,
+                    ))
+                })?;
+                if !seen.insert(raw.as_str()) {
+                    return Err(NewsletterError::validation(format!(
+                        "Content source `{slug}` is listed more than once",
+                    )));
+                }
+                Ok(slug)
+            })
+            .collect()
     }
 
     /// Schedule a draft campaign for delivery.
@@ -208,14 +234,25 @@ impl CampaignService {
             ));
         }
 
+        // Check persisted inputs before changing lifecycle state. Older drafts
+        // can predate the source-list rules enforced on current edits.
+        Self::parse_content_sources(&stored_content_sources(&campaign)?)?;
+
         let now = Utc::now();
         let expected_status = campaign.status.clone();
+        let expected_sources = campaign.content_sources.clone();
         let mut active_model: campaign::ActiveModel = campaign.into();
         active_model.status = Set("scheduled".to_string());
         active_model.scheduled_at = Set(Some(input.scheduled_at.into()));
         active_model.updated_at = Set(now.into());
-        self.save_in_status_on(tx, tenant_id, expected_status, active_model)
-            .await
+        self.save_in_status_on(
+            tx,
+            tenant_id,
+            expected_status,
+            active_model,
+            Some(&expected_sources),
+        )
+        .await
     }
 
     /// Cancel a draft or scheduled campaign.
@@ -258,7 +295,7 @@ impl CampaignService {
         let mut active_model: campaign::ActiveModel = campaign.into();
         active_model.status = Set("cancelled".to_string());
         active_model.updated_at = Set(now.into());
-        self.save_in_status_on(tx, tenant_id, expected_status, active_model)
+        self.save_in_status_on(tx, tenant_id, expected_status, active_model, None)
             .await
     }
 
@@ -360,7 +397,7 @@ impl CampaignService {
     ) -> NewsletterResult<CampaignResponse> {
         let transaction = self.db.begin().await?;
         let response = self
-            .save_in_status_on(&transaction, tenant_id, expected_status, active_model)
+            .save_in_status_on(&transaction, tenant_id, expected_status, active_model, None)
             .await?;
         transaction.commit().await?;
         Ok(response)
@@ -372,11 +409,19 @@ impl CampaignService {
         tenant_id: Uuid,
         expected_status: String,
         active_model: campaign::ActiveModel,
+        expected_sources: Option<&serde_json::Value>,
     ) -> NewsletterResult<CampaignResponse> {
-        let updated = Campaign::update(active_model)
+        let mut update = Campaign::update(active_model)
             .validate()?
             .filter(campaign::Column::TenantId.eq(tenant_id))
-            .filter(campaign::Column::Status.eq(expected_status))
+            .filter(campaign::Column::Status.eq(expected_status));
+        if let Some(sources) = expected_sources {
+            update = update.filter(source_snapshot_matches(
+                transaction.get_database_backend(),
+                sources,
+            )?);
+        }
+        let updated = update
             .exec(transaction)
             .await
             .map_err(|error| match error {
@@ -429,16 +474,7 @@ impl CampaignService {
     }
 
     fn to_response(&self, model: campaign::Model) -> NewsletterResult<CampaignResponse> {
-        let content_sources: Vec<String> = if model.content_sources.is_null() {
-            Vec::new()
-        } else {
-            serde_json::from_value(model.content_sources.clone()).map_err(|err| {
-                NewsletterError::validation(format!(
-                    "invalid content_sources JSON for campaign {}: {err}",
-                    model.id
-                ))
-            })?
-        };
+        let content_sources = stored_content_sources(&model)?;
 
         Ok(CampaignResponse {
             id: model.id,
@@ -453,6 +489,42 @@ impl CampaignService {
             created_at: model.created_at.into(),
             updated_at: model.updated_at.into(),
         })
+    }
+}
+
+fn stored_content_sources(model: &campaign::Model) -> NewsletterResult<Vec<String>> {
+    if model.content_sources.is_null() {
+        return Ok(Vec::new());
+    }
+    serde_json::from_value(model.content_sources.clone()).map_err(|err| {
+        NewsletterError::validation(format!(
+            "invalid content_sources JSON for campaign {}: {err}",
+            model.id,
+        ))
+    })
+}
+
+/// Compare the checked JSON snapshot in the same write that changes status.
+/// PostgreSQL's JSON column needs a JSONB comparison; SQLite's JSON function
+/// removes insignificant whitespace before comparing the persisted arrays.
+fn source_snapshot_matches(
+    backend: DbBackend,
+    sources: &serde_json::Value,
+) -> NewsletterResult<Expr> {
+    use sea_orm::sea_query::ExprTrait;
+
+    let stored = Expr::col(campaign::Column::ContentSources);
+    let expected = Expr::value(sources.to_string());
+    match backend {
+        DbBackend::Postgres => Ok(stored
+            .cast_as("jsonb")
+            .eq(expected.cast_as("text").cast_as("jsonb"))),
+        DbBackend::Sqlite => Ok(Func::cust("json")
+            .arg(stored)
+            .eq(Func::cust("json").arg(expected))),
+        _ => Err(NewsletterError::validation(
+            "Unsupported database for campaign scheduling",
+        )),
     }
 }
 
@@ -515,8 +587,65 @@ mod tests {
             .await
             .unwrap();
 
-        let stale_draft = service.find_campaign(tenant, draft.id).await.unwrap();
+        // On PostgreSQL keep the scheduling transaction open across the other
+        // transaction's edit. SQLite cannot commit that write behind an open
+        // reader in this fixture; exercise the same stale write predicate there.
+        let scheduling_tx = if db.get_database_backend() == DbBackend::Postgres {
+            Some(db.begin().await.unwrap())
+        } else {
+            None
+        };
+        let stale_draft = match &scheduling_tx {
+            Some(tx) => CampaignService::find_campaign_on(tx, tenant, draft.id)
+                .await
+                .unwrap(),
+            None => service.find_campaign(tenant, draft.id).await.unwrap(),
+        };
         let scheduled_at = Utc::now() + chrono::Duration::hours(1);
+        service
+            .update(
+                tenant,
+                draft.id,
+                UpdateCampaignInput {
+                    title: None,
+                    subject: None,
+                    preheader: None,
+                    content_sources: Some(vec!["blog".into()]),
+                    segment_id: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        // The draft is still a draft, but another editor changed its sources
+        // after the scheduling command observed them.
+        let expected_sources = stale_draft.content_sources.clone();
+        let mut stale_schedule: campaign::ActiveModel = stale_draft.clone().into();
+        stale_schedule.status = Set("scheduled".into());
+        stale_schedule.scheduled_at = Set(Some(scheduled_at.into()));
+        let tx = match scheduling_tx {
+            Some(tx) => tx,
+            None => db.begin().await.unwrap(),
+        };
+        let stale = service
+            .save_in_status_on(
+                &tx,
+                tenant,
+                stale_draft.status.clone(),
+                stale_schedule,
+                Some(&expected_sources),
+            )
+            .await;
+        assert!(
+            matches!(stale, Err(NewsletterError::Conflict(_))),
+            "{stale:?}"
+        );
+        tx.rollback().await.unwrap();
+        let draft_after_race = service.get(tenant, draft.id).await.unwrap();
+        assert_eq!(draft_after_race.status, CampaignStatus::Draft);
+        assert_eq!(draft_after_race.scheduled_at, None);
+        assert_eq!(draft_after_race.content_sources, ["blog"]);
+
         let scheduled = service
             .schedule(tenant, draft.id, ScheduleCampaignInput { scheduled_at })
             .await

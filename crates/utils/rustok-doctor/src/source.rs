@@ -14,9 +14,35 @@ pub(crate) fn report_path(path: &std::path::Path) -> String {
 /// a string cannot change the surrounding scope. Every mask preserves byte positions.
 pub(crate) struct SourceLine<'a> {
     pub original: &'a str,
+    pub start: usize,
+    pub code: &'a str,
+    pub syntax: &'a str,
+    pub comment: &'a str,
+}
+
+/// Own each masked view once; line views borrow the original buffers.
+pub(crate) struct SourceViews<'a> {
+    original: &'a str,
     pub code: String,
     pub syntax: String,
-    pub comment: String,
+    comments: String,
+}
+
+impl SourceViews<'_> {
+    pub(crate) fn lines(&self) -> Vec<SourceLine<'_>> {
+        let mut start = 0;
+        self.original
+            .split('\n')
+            .zip(self.code.split('\n'))
+            .zip(self.syntax.split('\n'))
+            .zip(self.comments.split('\n'))
+            .map(|(((original, code), syntax), comment)| {
+                let line = SourceLine { original, start, code, syntax, comment };
+                start += original.len() + 1;
+                line
+            })
+            .collect()
+    }
 }
 
 fn mask(bytes: &mut [u8], from: usize, to: usize) {
@@ -85,7 +111,49 @@ fn char_literal_end(bytes: &[u8], pos: usize) -> Option<usize> {
     (bytes.get(cursor) == Some(&b'\'')).then_some(cursor + 1)
 }
 
-pub(crate) fn lines(source: &str) -> Vec<SourceLine<'_>> {
+// Return the end of a possibly nested block comment, or EOF if unterminated.
+fn block_comment_end(bytes: &[u8], start: usize) -> usize {
+    let mut cursor = start + 2;
+    let mut depth = 1;
+    while cursor < bytes.len() && depth > 0 {
+        if bytes.get(cursor..cursor + 2) == Some(b"/*") {
+            depth += 1;
+            cursor += 2;
+        } else if bytes.get(cursor..cursor + 2) == Some(b"*/") {
+            depth -= 1;
+            cursor += 2;
+        } else {
+            cursor += 1;
+        }
+    }
+    cursor
+}
+
+// Rust distinguishes an inner attribute from a shebang by the first token
+// after #!, ignoring whitespace and ordinary (non-documentation) comments.
+fn starts_inner_attribute(mut rest: &str) -> bool {
+    loop {
+        rest = rest.trim_start();
+        if rest.starts_with("//")
+            && !rest.starts_with("//!")
+            && (!rest.starts_with("///") || rest.starts_with("////"))
+        {
+            let Some((_, tail)) = rest.split_once('\n') else {
+                return false;
+            };
+            rest = tail;
+        } else if rest.starts_with("/*")
+            && !rest.starts_with("/*!")
+            && (!rest.starts_with("/**") || rest.starts_with("/***") || rest.starts_with("/**/"))
+        {
+            rest = &rest[block_comment_end(rest.as_bytes(), 0)..];
+        } else {
+            return rest.starts_with('[');
+        }
+    }
+}
+
+pub(crate) fn lex(source: &str) -> SourceViews<'_> {
     let bytes = source.as_bytes();
     let mut code = bytes.to_vec();
     let mut syntax = bytes.to_vec();
@@ -100,7 +168,7 @@ pub(crate) fn lines(source: &str) -> Vec<SourceLine<'_>> {
     }
     // A script shebang is not Rust syntax. Inner attributes start with #![.
     if bytes.get(cursor..cursor + 2) == Some(b"#!")
-        && !source[cursor + 2..].trim_start().starts_with('[')
+        && !starts_inner_attribute(&source[cursor + 2..])
     {
         let start = cursor;
         while cursor < bytes.len() && bytes[cursor] != b'\n' {
@@ -121,19 +189,7 @@ pub(crate) fn lines(source: &str) -> Vec<SourceLine<'_>> {
             mask(&mut code, start, cursor);
             mask(&mut syntax, start, cursor);
         } else if bytes.get(cursor..cursor + 2) == Some(b"/*") {
-            cursor += 2;
-            let mut depth = 1;
-            while cursor < bytes.len() && depth > 0 {
-                if bytes.get(cursor..cursor + 2) == Some(b"/*") {
-                    depth += 1;
-                    cursor += 2;
-                } else if bytes.get(cursor..cursor + 2) == Some(b"*/") {
-                    depth -= 1;
-                    cursor += 2;
-                } else {
-                    cursor += 1;
-                }
-            }
+            cursor = block_comment_end(bytes, start);
             comments[start..cursor].copy_from_slice(&bytes[start..cursor]);
             mask(&mut code, start, cursor);
             mask(&mut syntax, start, cursor);
@@ -151,7 +207,12 @@ pub(crate) fn lines(source: &str) -> Vec<SourceLine<'_>> {
                 cursor += 1;
             }
             mask(&mut syntax, start, cursor);
-        } else if bytes[cursor] == b'"' {
+        } else if bytes[cursor] == b'"'
+            || (matches!(bytes[cursor], b'b' | b'c') && bytes.get(cursor + 1) == Some(&b'"'))
+        {
+            if bytes[cursor] != b'"' {
+                cursor += 1;
+            }
             cursor += 1;
             while cursor < bytes.len() {
                 if bytes[cursor] == b'\\' {
@@ -164,8 +225,11 @@ pub(crate) fn lines(source: &str) -> Vec<SourceLine<'_>> {
                 }
             }
             mask(&mut syntax, start, cursor);
-        } else if bytes[cursor] == b'\'' {
-            if let Some(end) = char_literal_end(bytes, cursor) {
+        } else if bytes[cursor] == b'\''
+            || (bytes[cursor] == b'b' && bytes.get(cursor + 1) == Some(&b'\''))
+        {
+            let quote = cursor + usize::from(bytes[cursor] == b'b');
+            if let Some(end) = char_literal_end(bytes, quote) {
                 cursor = end;
                 mask(&mut syntax, start, cursor);
             } else {
@@ -182,23 +246,12 @@ pub(crate) fn lines(source: &str) -> Vec<SourceLine<'_>> {
     let syntax = String::from_utf8(syntax).expect("mask preserves UTF-8");
     // INVARIANT: Masking preserves valid UTF-8 comment byte boundaries.
     let comments = String::from_utf8(comments).expect("comments preserve UTF-8");
-    source
-        .split('\n')
-        .zip(code.split('\n'))
-        .zip(syntax.split('\n'))
-        .zip(comments.split('\n'))
-        .map(|(((original, code), syntax), comment)| SourceLine {
-            original,
-            code: code.to_owned(),
-            syntax: syntax.to_owned(),
-            comment: comment.to_owned(),
-        })
-        .collect()
+    SourceViews { original: source, code, syntax, comments }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::lines;
+    use super::lex;
 
     #[test]
     fn views_preserve_byte_offsets_and_real_comments() {
@@ -207,8 +260,15 @@ mod tests {
             /* outer /* nested */ SAFETY: real */ let c = '🦀';\r\n\
             let invalid = '\\u{bad';\r\n\
             panic!(\"real\");\r\n";
-        let views = lines(source);
+        let buffers = lex(source);
+        let views = buffers.lines();
+        assert_eq!(buffers.code.len(), source.len());
+        assert_eq!(buffers.syntax.len(), source.len());
         for line in &views {
+            let range = line.start..line.start + line.original.len();
+            assert_eq!(&source[range.clone()], line.original);
+            assert_eq!(&buffers.code[range.clone()], line.code);
+            assert_eq!(&buffers.syntax[range], line.syntax);
             assert_eq!(line.original.len(), line.code.len());
             assert_eq!(line.original.len(), line.syntax.len());
             assert_eq!(line.original.len(), line.comment.len());
@@ -221,10 +281,66 @@ mod tests {
     }
 
     #[test]
+    fn syntax_masks_complete_literals_without_hiding_lifetimes_or_labels() {
+        let source = r####"fn sample<'a>(value: &'a str) {
+    'outer: loop {
+        let _ = (b"}", c"// not a comment", b'{', '🦀', '\u{1f980}');
+        let _ = (br##"// { "# }"##, cr#"/* text */"#, r#"// panic!()"#);
+        break 'outer;
+    }
+    // real comment
+}"####;
+        let views = lex(source);
+        let lines = views.lines();
+        assert_eq!(views.syntax.len(), source.len());
+        assert_eq!(views.code.len(), source.len());
+        assert_eq!(lines[0].syntax, lines[0].original);
+        assert_eq!(lines[1].syntax, lines[1].original);
+        assert_eq!(lines[4].syntax, lines[4].original);
+        for line in &lines[2..4] {
+            for (original, masked) in line.original.bytes().zip(line.syntax.bytes()) {
+                if original == b' ' {
+                    assert_eq!(masked, b' ');
+                }
+            }
+            assert!(line.comment.trim().is_empty());
+            assert!(line.syntax.trim_start().starts_with("let _ = ("));
+            assert!(line.syntax.bytes().all(|byte| b" let_=(),;".contains(&byte)));
+            assert_eq!(line.code, line.original);
+        }
+        assert!(lines[6].comment.contains("real comment"));
+    }
+
+    #[test]
+    fn inner_attributes_ignore_ordinary_comments_after_hash_bang() {
+        for attribute in [
+            "#! /* nested /* 🦀 */ comment */ [cfg(test)]",
+            "#! // ordinary comment\n[cfg(test)]",
+            "#! /**/ [cfg(test)]",
+            "#! /*** ordinary */ [cfg(test)]",
+        ] {
+            let source = format!("{attribute}\nfn test() {{}}\n");
+            let views = lex(&source);
+            assert!(views.syntax.starts_with("#!"), "{attribute}");
+            assert!(views.syntax.contains("[cfg(test)]"), "{attribute}");
+            assert_eq!(views.syntax.len(), source.len());
+        }
+        for source in [
+            "#!/bin/rust\nfn run() {}",
+            "#! /// doc [cfg(test)]\nfn run() {}",
+            "#! /*! doc */ [cfg(test)]\nfn run() {}",
+        ] {
+            let views = lex(source);
+            assert!(views.lines()[0].syntax.trim().is_empty(), "{source}");
+        }
+    }
+
+    #[test]
     fn inner_attribute_is_not_a_shebang() {
         for attribute in ["#![cfg(test)]", "#! [cfg(test)]"] {
             let source = format!("{attribute}\nfn test() {{}}\n");
-            let views = lines(&source);
+            let buffers = lex(&source);
+            let views = buffers.lines();
             assert_eq!(views[0].syntax, attribute);
         }
     }

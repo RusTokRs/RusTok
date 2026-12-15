@@ -78,7 +78,9 @@ impl fmt::Display for DateTimeFormatError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::InvalidLocale => "Invalid date/time formatting locale",
-            Self::InvalidPreference => "Invalid calendar, hour-cycle or numbering-system preference",
+            Self::InvalidPreference => {
+                "Invalid calendar, hour-cycle or numbering-system preference"
+            }
             Self::MissingStyle => "Date or time style is required",
             Self::FormatterUnavailable => "Date/time formatter is unavailable",
             Self::InvalidDateTime => "Invalid or out-of-range date/time",
@@ -552,7 +554,9 @@ impl DateTimeCache {
         &self,
         options: &DateTimeOptions,
     ) -> Option<(DateTimeFormatterPreferences, Arc<FormatterCell>)> {
-        let locale = normalize_unicode_locale(&self.locale)?.parse::<Locale>().ok()?;
+        let locale = normalize_unicode_locale(&self.locale)?
+            .parse::<Locale>()
+            .ok()?;
         let mut preferences = DateTimeFormatterPreferences::from_locale_strict(&locale).ok()?;
         // Override only the explicit keys. The source catalog language and
         // other locale preferences remain intact.
@@ -585,7 +589,9 @@ impl DateTimeCache {
         let result = (|| {
             let [value] = positional else { return None };
             let options = parse_styles(named)?;
-            let DateTimeOptions { date, time, zone, .. } = options;
+            let DateTimeOptions {
+                date, time, zone, ..
+            } = options;
             // Keep the existing lock-free default path. The preference cache
             // lock is released before any ICU construction or formatting.
             let preferred;

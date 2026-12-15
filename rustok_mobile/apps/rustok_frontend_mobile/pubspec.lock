@@ -309,10 +309,38 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "3.4.3"
+  rustok_auth_mobile:
+    dependency: "direct main"
+    description:
+      path: "../../packages/rustok_auth_mobile"
+      relative: true
+    source: path
+    version: "0.1.0"
+  rustok_blog_mobile:
+    dependency: "direct main"
+    description:
+      path: "../../packages/rustok_blog_mobile"
+      relative: true
+    source: path
+    version: "0.1.0"
   rustok_catalog_mobile:
     dependency: "direct main"
     description:
       path: "../../packages/rustok_catalog_mobile"
+      relative: true
+    source: path
+    version: "0.1.0"
+  rustok_order_mobile:
+    dependency: "direct main"
+    description:
+      path: "../../packages/rustok_order_mobile"
+      relative: true
+    source: path
+    version: "0.1.0"
+  rustok_search_mobile:
+    dependency: "direct main"
+    description:
+      path: "../../packages/rustok_search_mobile"
       relative: true
     source: path
     version: "0.1.0"

@@ -22,6 +22,7 @@ pub mod embedded;
 pub trait NewsletterCampaignPort: Send + Sync {
     /// Create a new draft campaign. This operation requires a non-empty
     /// idempotency key. Retries of the same request return the original ID.
+    /// The ordered source list may contain up to 50 unique slugs.
     async fn create_campaign(
         &self,
         context: PortContext,
@@ -49,10 +50,13 @@ pub trait NewsletterCampaignPort: Send + Sync {
     ///
     /// Uses the caller's valid, canonicalized request locale for the preview.
     /// Sources choose their own fallback and report the effective item locale.
+    /// Pass the explicitly selected, trusted storefront base to resolve routes
+    /// into absolute URLs. Without a selection, only source-provided URLs remain.
     async fn fetch_campaign_content(
         &self,
         context: PortContext,
         campaign_id: Uuid,
+        storefront: Option<&NewsletterStorefrontBase>,
     ) -> Result<Vec<NewsletterContentItem>, PortError>;
 }
 
@@ -149,6 +153,59 @@ impl NewsletterStorefrontRoute {
     pub fn as_str(&self) -> &str {
         self.0.as_str()
     }
+
+    /// Resolve this route on the selected storefront's canonical route mount.
+    pub fn resolve_on(&self, storefront: &NewsletterStorefrontBase) -> url::Url {
+        let mut destination = storefront.0.clone();
+        let (owner_path, query) = self
+            .as_str()
+            .split_once('?')
+            .map_or((self.as_str(), None), |(path, query)| (path, Some(query)));
+        let mounted_path = format!("{}{owner_path}", destination.path().trim_end_matches('/'));
+        // Set only path and query; the content route can never replace the authority.
+        destination.set_path(&mounted_path);
+        destination.set_query(query);
+        destination
+    }
+}
+
+/// Base URL of a storefront selected by the trusted host. The path is the
+/// canonical route mount, including a locale prefix when required. This does
+/// not authorize a storefront or select a route layout.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewsletterStorefrontBase(url::Url);
+
+impl NewsletterStorefrontBase {
+    /// Construct from trusted configuration, never an admin URL, a request
+    /// header, or an address supplied by a content provider.
+    pub fn new(storefront_base: &str) -> Result<Self, NewsletterApiError> {
+        let invalid = || NewsletterApiError::InvalidStorefrontBase;
+        let authority = storefront_base
+            .strip_prefix("https://")
+            .or_else(|| storefront_base.strip_prefix("http://"))
+            .and_then(|rest| rest.split(['/', '?', '#']).next())
+            .ok_or_else(invalid)?;
+        if authority.is_empty() || authority.contains('@') {
+            return Err(invalid());
+        }
+        if storefront_base.contains('\\')
+            || storefront_base
+                .chars()
+                .any(|c| c.is_control() || c.is_whitespace())
+        {
+            return Err(invalid());
+        }
+        let destination = url::Url::parse(storefront_base).map_err(|_| invalid())?;
+        if !destination.has_host()
+            || !destination.username().is_empty()
+            || destination.password().is_some()
+            || destination.query().is_some()
+            || destination.fragment().is_some()
+        {
+            return Err(invalid());
+        }
+        Ok(Self(destination))
+    }
 }
 
 impl TryFrom<String> for NewsletterStorefrontRoute {
@@ -208,6 +265,10 @@ pub enum NewsletterApiError {
     InvalidSlug(String),
     #[error("invalid root-relative Newsletter storefront route")]
     InvalidStorefrontRoute,
+    #[error(
+        "Newsletter storefront base must be an HTTP(S) URL without credentials, query, or fragment"
+    )]
+    InvalidStorefrontBase,
     #[error("invalid status: {0}")]
     InvalidStatus(String),
     #[error("provider not found: {0}")]
@@ -219,6 +280,57 @@ pub enum NewsletterApiError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn storefront_route_preserves_the_selected_origin_mount_and_query() {
+        let route = NewsletterStorefrontRoute::new("/modules/blog?slug=release%2Dnotes").unwrap();
+        for (base, expected) in [
+            (
+                "https://store.example.test",
+                "https://store.example.test/modules/blog?slug=release%2Dnotes",
+            ),
+            (
+                "https://second.example.test:8443/store/fr/",
+                "https://second.example.test:8443/store/fr/modules/blog?slug=release%2Dnotes",
+            ),
+            (
+                "https://second.example.test/store/fr",
+                "https://second.example.test/store/fr/modules/blog?slug=release%2Dnotes",
+            ),
+        ] {
+            assert_eq!(
+                route
+                    .resolve_on(&NewsletterStorefrontBase::new(base).unwrap())
+                    .as_str(),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn storefront_route_rejects_bad_bases_without_selecting_a_fallback() {
+        for base in [
+            "",
+            "/store/fr",
+            "//store.example.test",
+            "data:text/plain,store",
+            "https://user:secret@store.example.test",
+            "https://@store.example.test",
+            "https:///store.example.test",
+            "https://store.example.test?wrong=1",
+            "https://store.example.test/#admin",
+            "https://store.example.test\\admin",
+            "https://store.example.test\n",
+        ] {
+            assert!(
+                matches!(
+                    NewsletterStorefrontBase::new(base),
+                    Err(NewsletterApiError::InvalidStorefrontBase)
+                ),
+                "{base:?}"
+            );
+        }
+    }
 
     #[test]
     fn storefront_route_serializes_as_the_canonical_owner_key() {

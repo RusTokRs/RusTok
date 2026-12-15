@@ -64,6 +64,10 @@ only when the request uses the region's likely script. Cross-language ICU data
 inheritance is excluded from product message lookup; host defaults remain separate.
 Unknown `Zzzz` script and `ZZ` region markers retain exact catalog priority but are
 treated as absent for later fallback inference (`pa-Zzzz-PK -> pa-PK -> pa-Arab-PK`).
+An undetermined language (`und`) contributes only its exact extension-free catalog
+identity: `und-CA` never inherits `und` or a region's likely language. Configured
+default and platform fallback are independent, matching the Next adapter's
+structural lookup boundary.
 
 The engine is not limited to English and Russian. The no-argument module macro remains a compatibility
 shortcut for the current two-file modules; new multilingual modules can declare any checked-in set with
@@ -120,7 +124,9 @@ Catalog construction has three explicit modes:
 - `build_fluent_catalog` is the pure lenient rendering convenience path: invalid catalog entries are skipped, while the first **parseable locale input** reserves each normalized locale identity before its FTL payload is parsed. Use the report API for diagnostics; `UiMessages` logs its cached report once. A malformed first payload therefore cannot be silently replaced by a later duplicate; the later duplicate is diagnosed and skipped.
 - `bundle::build_fluent_catalog_report` uses the same lenient behavior but additionally returns typed diagnostics for every skipped entry so startup health code does not need to scrape logs. In a malformed-first collision this preserves both diagnostics in input order: the original bundle failure followed by `DuplicateLocale` for the shadowing entry.
 
-`UiMessages` caches the lenient report once. `initialization_diagnostics()` exposes both skipped-entry
+`UiMessages` caches the lenient report once. Eager and lazy diagnostic logging
+is claimed once without blocking concurrent or reentrant diagnostic readers;
+subscriber execution does not hold a catalog initialization lock. `initialization_diagnostics()` exposes both skipped-entry
 errors and invalid/oversized/missing default-locale configuration from that same initialization; it does
 not rebuild the catalog solely to recover diagnostics.
 
@@ -207,7 +213,8 @@ These are tracked in [`docs/implementation-plan.md`](./docs/implementation-plan.
 and are **not** implemented by the current runtime:
 
 - **Fluent numeric/date formatting has a bounded subset.** Numeric interpolation and
-  `NUMBER` use ICU4X decimal formatting in the source catalog locale, with grouping,
+  `NUMBER` use ICU4X decimal formatting in the source catalog locale, with grouping
+  (`useGrouping: "true"`/`"false"` or numeric `1`/`0`),
   `minimumIntegerDigits` (1–21), minimum/maximum fraction digits (0–19),
   minimum/maximum significant digits (1–21), and cardinal/ordinal selection.
   Explicit rounding uses half-expand and updates the selector value and visible
@@ -247,7 +254,8 @@ and are **not** implemented by the current runtime:
   discarding trailing zeroes that fit; a minimum is a padding floor. Numeric
   precision options treat signed zero as zero where zero is within their bounds.
   Direct use of either style as a Fluent selector is rejected. Both use locale-default
-  grouping; currency display is the standard symbol only. ICU4X 2.2's experimental
+  grouping (`useGrouping: "true"` or `1`; disabling grouping is unsupported);
+  currency display is the standard symbol only. ICU4X 2.2's experimental
   formatters are pinned behind private adapters. Accounting patterns, currency name/code
   options, significant-digit percent rounding and full ECMA-402 parity remain pending.
 - **Date/time formatting is a bounded ICU4X subset.** `UiDateTimeFormatter` and
@@ -317,9 +325,11 @@ are unaffected; the separate runtime resolver limit remains 100 placeables.
 
 Expanded variable schemas are bounded per FTL resource by
 `MAX_SCHEMA_EXPANSION_UNITS` (16,777,216). Each attempted insertion during
-transitive schema materialization charges 64 units plus the variable name's
+transitive public message schema materialization charges 64 units plus the variable name's
 UTF-8 length, before allocating a copy. Repeated references to one target in
-a pattern merge its variables once. Exceeding the budget produces
+a pattern merge its variables once. Private term values and attributes still
+participate in missing-reference and cycle validation, but their local variable
+sets are not materialized or charged as public caller schemas. Exceeding the budget produces
 `BundleBuildError::SchemaExpansionLimit`; it is not a measured memory cap or
 a limit on reference depth, catalog count, or raw FTL source size.
 
@@ -369,3 +379,8 @@ contract through a private, version-pinned ICU4X raw-operands bridge; unsupporte
 plural locales continue to use English rules rather than the generic `und`
 fallback. Arabic six-category cardinal and English ordinal behavior are covered
 by integration regressions.
+
+FTL resources may start with one UTF-8 BOM; LF and CRLF files are supported.
+The leading BOM counts toward the original source-byte limit, and parser
+error offsets retain their original positions. Duplicate-entry rejection is
+unchanged.

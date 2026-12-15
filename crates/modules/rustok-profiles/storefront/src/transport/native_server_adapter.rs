@@ -379,17 +379,14 @@ async fn profiles_storefront_profile_native(
             HostRuntimeContext, OptionalAuthContext, PortActor, PortContext, TenantContext,
             request::RequestContext,
         };
-        use rustok_media::{
-            MediaPublicImageProvider, MediaPublicImageReadPort, MediaPublicImageService,
-        };
+        use rustok_media_ports::MediaPublicImageProvider;
         use rustok_profiles::{
             ProfileAccessAudience, ProfileError, ProfileMediaSlot, ProfilePresentationService,
         };
         use rustok_social_graph::{
             SocialGraphFollowReadPort, SocialGraphPairRequest, SocialGraphService,
         };
-        use rustok_storage::StorageRuntime;
-        use std::{sync::Arc, time::Duration};
+        use std::time::Duration;
         use uuid::Uuid;
 
         let runtime = expect_context::<HostRuntimeContext>();
@@ -447,13 +444,7 @@ async fn profiles_storefront_profile_native(
 
         let media_public_images = runtime
             .shared_get::<MediaPublicImageProvider>()
-            .map(|provider| provider.port())
-            .or_else(|| {
-                runtime.shared_get::<StorageRuntime>().map(|storage| {
-                    Arc::new(MediaPublicImageService::new(db.clone(), storage))
-                        as Arc<dyn MediaPublicImageReadPort>
-                })
-            });
+            .map(|provider| provider.port());
         let (avatar_image, banner_image) = if let Some(media) = media_public_images {
             let alt = Some(profile.display_name.clone());
             (
@@ -698,7 +689,7 @@ mod owner_scope_tests {
 
 #[cfg(feature = "ssr")]
 async fn load_public_profile_image(
-    media: &dyn rustok_media::MediaPublicImageReadPort,
+    media: &dyn rustok_media_ports::MediaPublicImageReadPort,
     tenant_id: uuid::Uuid,
     profile_user_id: uuid::Uuid,
     media_id: Option<uuid::Uuid>,

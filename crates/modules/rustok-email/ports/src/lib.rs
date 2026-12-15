@@ -73,3 +73,40 @@ pub trait EmailDeliveryPort: Send + Sync {
         request: EmailDeliveryRequest,
     ) -> Result<EmailDeliveryReceipt, PortError>;
 }
+
+/// Rendered message parts. Bodies can contain one-time credentials.
+#[derive(Clone, PartialEq, Eq)]
+pub struct RenderedEmail {
+    pub subject: String,
+    pub text: String,
+    pub html: String,
+}
+
+impl fmt::Debug for RenderedEmail {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("RenderedEmail(<redacted>)")
+    }
+}
+
+/// Rendering failure without recipient data, template variables or URLs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmailTemplateError {
+    InvalidVariables,
+    RenderFailed,
+}
+
+/// Provides localized transactional templates to an Email implementation.
+/// The trusted host supplies providers; this trait does not register them.
+pub trait EmailTemplateProvider: Send + Sync {
+    /// Module namespace in template IDs such as `newsletter/confirm_subscription`.
+    fn namespace(&self) -> &str;
+
+    /// `None` means the provider does not own this template. `Some(Err(_))`
+    /// means it owns the template but could not render it; do not fall back.
+    fn render(
+        &self,
+        template_id: &str,
+        locale: &str,
+        vars: &serde_json::Value,
+    ) -> Option<Result<RenderedEmail, EmailTemplateError>>;
+}

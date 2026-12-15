@@ -30,6 +30,7 @@ where
                 }
                 Ok(None) => {}
                 Err(mut err) => {
+                    self.normalize_error_range(&mut err);
                     self.skip_to_next_entry_start();
                     err.slice = Some(entry_start..self.ptr);
                     errors.push(err);

@@ -495,7 +495,8 @@ async fn newsletter_content_contract(db: DatabaseConnection) {
     use rustok_api::HostRuntimeContext;
     use rustok_core::ModuleRegistry;
     use rustok_newsletter_ports::{
-        ContentFetchRequest, ContentSourceSlug, embedded::NewsletterContentSources,
+        ContentFetchRequest, ContentSourceSlug, NewsletterStorefrontBase,
+        embedded::NewsletterContentSources,
     };
 
     support::apply_blog_schema(&db).await.unwrap();
@@ -589,9 +590,18 @@ async fn newsletter_content_contract(db: DatabaseConnection) {
     assert_eq!(items[1].locale, "en");
     assert_eq!(items[0].summary.as_deref(), Some("Public excerpt"));
     assert!(items[0].url.is_none());
+    let route = items[0].storefront_route.as_ref().unwrap();
     assert_eq!(
-        items[0].storefront_route.as_ref().unwrap().as_str(),
-        rustok_blog::canonical_post_route("newest-public-post"),
+        route.as_str(),
+        rustok_blog::canonical_post_route("newest-public-post")
+    );
+    assert_eq!(
+        route
+            .resolve_on(
+                &NewsletterStorefrontBase::new("https://store.example.test/store/fr").unwrap()
+            )
+            .as_str(),
+        "https://store.example.test/store/fr/modules/blog?slug=newest-public-post",
     );
 
     let latest = provider

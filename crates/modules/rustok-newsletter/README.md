@@ -14,10 +14,10 @@ subscriber lists.
 
 Newsletter is a standalone bounded context, not a sub-feature of any source module:
 
-- **Subscriber management** — opt-in/opt-out, double opt-in, suppression
+- **Subscriber management** — subscription state, confirmation and suppression; confirmation tokens are checked, but delivery is not yet wired
 - **Campaign lifecycle** — draft → scheduled → sending → sent / cancelled
 - **Content aggregation** — source modules implement `NewsletterContentProvider`
-- **Delivery** — uses `EmailDeliveryPort` from `rustok-email` as transport
+- **Delivery** — not wired; future delivery goes through `rustok-email-ports`, not the Email implementation
 
 ### Cross-Module Integration
 

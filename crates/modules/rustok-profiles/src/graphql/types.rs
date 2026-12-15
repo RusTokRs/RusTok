@@ -3,9 +3,7 @@ use std::{sync::Arc, time::Duration};
 use async_graphql::{ComplexObject, Context, Enum, InputObject, MaybeUndefined, SimpleObject};
 use rustok_api::{ChannelContext, Patch, PortActor, PortContext, RequestContext};
 use rustok_core::ModuleRuntimeExtensions;
-use rustok_media::{MediaPublicImageProvider, MediaPublicImageReadPort, MediaPublicImageService};
-use rustok_storage::StorageRuntime;
-use sea_orm::DatabaseConnection;
+use rustok_media_ports::{MediaPublicImageProvider, MediaPublicImageReadPort};
 use uuid::Uuid;
 
 use crate::{
@@ -143,19 +141,9 @@ fn public_image_provider(ctx: &Context<'_>) -> Option<Arc<dyn MediaPublicImageRe
     if let Some(provider) = ctx.data_opt::<MediaPublicImageProvider>() {
         return Some(provider.port());
     }
-    if let Some(provider) = ctx
-        .data_opt::<Arc<ModuleRuntimeExtensions>>()
+    ctx.data_opt::<Arc<ModuleRuntimeExtensions>>()
         .and_then(|extensions| extensions.get::<MediaPublicImageProvider>())
-    {
-        return Some(provider.port());
-    }
-
-    let db = ctx.data_opt::<DatabaseConnection>()?;
-    let storage = ctx.data_opt::<StorageRuntime>()?;
-    Some(Arc::new(MediaPublicImageService::new(
-        db.clone(),
-        storage.clone(),
-    )))
+        .map(MediaPublicImageProvider::port)
 }
 
 async fn resolve_public_profile_image(
@@ -308,5 +296,112 @@ mod profile_media_patch_tests {
         let value = Value::from_json(serde_json::json!({})).unwrap();
         let patch = GqlUpdateMyProfileMediaInput::parse(Some(value)).unwrap();
         assert_eq!(patch.into_patches(), (Patch::Keep, Patch::Keep));
+    }
+}
+
+#[cfg(test)]
+mod profile_media_presentation_tests {
+    use super::*;
+    use async_graphql::{EmptyMutation, EmptySubscription, Object, Schema};
+    use rustok_api::PortError;
+    use rustok_media_ports::{MediaImageDescriptor, MediaItem, MediaPublicImageAsset};
+
+    struct ProfileQuery(GqlProfile);
+
+    #[Object]
+    impl ProfileQuery {
+        async fn profile(&self) -> GqlProfile {
+            self.0.clone()
+        }
+    }
+
+    struct PublishedImages {
+        tenant: Uuid,
+        owner: Uuid,
+        avatar: Uuid,
+        banner: Uuid,
+    }
+
+    #[async_trait::async_trait]
+    impl MediaPublicImageReadPort for PublishedImages {
+        async fn get_public_image_asset(
+            &self,
+            context: PortContext,
+            media_id: Uuid,
+            alt: Option<String>,
+        ) -> Result<MediaPublicImageAsset, PortError> {
+            assert_eq!(context.tenant_id, self.tenant.to_string());
+            assert_eq!(context.deadline_ms, Some(2_000));
+            assert!(media_id == self.avatar || media_id == self.banner);
+
+            // A selected provider does not exempt its reply from the Profiles owner checks.
+            let asset = MediaItem {
+                id: media_id,
+                tenant_id: self.tenant,
+                owner_module: "profiles".into(),
+                uploaded_by: (media_id == self.avatar).then_some(self.owner),
+                filename: "image.png".into(),
+                original_name: "image.png".into(),
+                mime_type: "image/png".into(),
+                size: 1,
+                storage_path: "internal/image.png".into(),
+                storage_driver: "memory".into(),
+                public_url: "https://media.example.test/image.png".into(),
+                width: None,
+                height: None,
+                metadata: serde_json::json!({}),
+                created_at: chrono::Utc::now(),
+            };
+            let descriptor = MediaImageDescriptor::from_media_item(&asset, alt);
+            Ok(MediaPublicImageAsset { asset, descriptor })
+        }
+    }
+
+    #[tokio::test]
+    async fn profile_media_uses_host_provider_and_keeps_the_profile_when_absent() {
+        let profile = GqlProfile {
+            tenant_id: Uuid::new_v4(),
+            user_id: Uuid::new_v4(),
+            handle: "example".into(),
+            display_name: "Example".into(),
+            bio: None,
+            tags: Vec::new(),
+            avatar_media_id: Some(Uuid::new_v4()),
+            banner_media_id: Some(Uuid::new_v4()),
+            preferred_locale: None,
+            visibility: GqlProfileVisibility::Public,
+            status: GqlProfileStatus::Active,
+        };
+        let query = "{ profile { handle avatarImage { url alt } bannerImage { url } } }";
+
+        let schema = Schema::build(ProfileQuery(profile.clone()), EmptyMutation, EmptySubscription)
+            .finish();
+        let result = schema.execute(query).await;
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        assert_eq!(
+            result.data.into_json().unwrap()["profile"],
+            serde_json::json!({ "handle": "example", "avatarImage": null, "bannerImage": null }),
+        );
+
+        let mut extensions = ModuleRuntimeExtensions::default();
+        extensions.insert(MediaPublicImageProvider::new(Arc::new(PublishedImages {
+            tenant: profile.tenant_id,
+            owner: profile.user_id,
+            avatar: profile.avatar_media_id.unwrap(),
+            banner: profile.banner_media_id.unwrap(),
+        })));
+        let schema = Schema::build(ProfileQuery(profile), EmptyMutation, EmptySubscription)
+            .data(Arc::new(extensions))
+            .finish();
+        let result = schema.execute(query).await;
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        assert_eq!(
+            result.data.into_json().unwrap()["profile"],
+            serde_json::json!({
+                "handle": "example",
+                "avatarImage": {"url": "https://media.example.test/image.png", "alt": "Example"},
+                "bannerImage": null
+            }),
+        );
     }
 }

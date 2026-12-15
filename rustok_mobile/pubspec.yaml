@@ -12,5 +12,8 @@ workspace:
   - packages/app_graphql
   - packages/app_route_contracts
   - packages/app_module_contracts
-  - packages/rustok_modules_mobile
   - packages/rustok_catalog_mobile
+  - packages/rustok_blog_mobile
+  - packages/rustok_search_mobile
+  - packages/rustok_order_mobile
+  - packages/rustok_auth_mobile

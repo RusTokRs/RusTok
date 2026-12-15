@@ -4,43 +4,75 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'catalog_repository.dart';
 import 'product_summary.dart';
 
-class StorefrontCatalogScreen extends ConsumerWidget {
-  const StorefrontCatalogScreen({super.key, this.onOpenCart});
+class StorefrontCatalogScreen extends ConsumerStatefulWidget {
+  const StorefrontCatalogScreen({super.key, this.onOpenCart, this.onOpenProduct});
 
   final VoidCallback? onOpenCart;
+  final ValueChanged<StorefrontProductSummary>? onOpenProduct;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final products = ref.watch(featuredProductsProvider);
-    return products.when(
-      loading: () => const _CenteredProgress(label: 'Loading catalog…'),
-      error: (error, _) => _StorefrontErrorView(
-        title: 'Catalog is unavailable',
-        message: error.toString(),
-      ),
-      data: (items) {
-        if (items.isEmpty) {
-          return const _EmptyStorefrontSurface(
-            icon: Icons.category_outlined,
-            title: 'Catalog is empty',
-            message: 'No storefront products are available yet.',
-          );
-        }
+  ConsumerState<StorefrontCatalogScreen> createState() => _StorefrontCatalogScreenState();
+}
 
-        return ListView.separated(
-          padding: const EdgeInsets.all(16),
-          itemCount: items.length + 1,
-          separatorBuilder: (_, __) => const SizedBox(height: 12),
-          itemBuilder: (context, index) {
-            if (index == 0) {
-              return _CatalogHeader(onOpenCart: onOpenCart);
-            }
-            return _ProductCard(product: items[index - 1]);
-          },
-        );
-      },
-    );
+class _StorefrontCatalogScreenState extends ConsumerState<StorefrontCatalogScreen> {
+  final _items = <StorefrontProductSummary>[];
+  final _seen = <String>{};
+  int _page = 1;
+  int _request = 0;
+  bool _loading = true;
+  bool _hasNext = false;
+  bool _loaded = false;
+  Object? _error;
+
+  @override
+  void initState() { super.initState(); _load(); }
+  @override
+  void dispose() { _request++; super.dispose(); }
+
+  Future<void> _load({bool refresh = false}) async {
+    if (_loading && _loaded && !refresh) return;
+    final request = ++_request;
+    final repository = ref.read(storefrontCatalogRepositoryProvider);
+    if (refresh) { _page = 1; _hasNext = false; }
+    final requested = _page;
+    setState(() { _loading = true; _error = null; });
+    try {
+      final page = await repository.catalog(page: requested);
+      if (!mounted || request != _request) return;
+      if (page.page != requested || page.perPage < 1 || page.total < 0 || (page.hasNext && page.items.isEmpty)) {
+        throw const FormatException('Catalog pagination is invalid');
+      }
+      setState(() {
+        if (requested == 1) { _items.clear(); _seen.clear(); }
+        for (final item in page.items) { if (_seen.add(item.id.toLowerCase())) _items.add(item); }
+        _loaded = true;
+        _hasNext = page.hasNext && page.items.isNotEmpty;
+        if (_hasNext) _page = page.page + 1;
+      });
+    } catch (error) {
+      if (mounted && request == _request) setState(() => _error = error);
+    } finally { if (mounted && request == _request) setState(() => _loading = false); }
   }
+
+  @override
+  Widget build(BuildContext context) => RefreshIndicator(
+    onRefresh: () => _load(refresh: true),
+    child: ListView(physics: const AlwaysScrollableScrollPhysics(), padding: const EdgeInsets.all(16), children: [
+      _CatalogHeader(onOpenCart: widget.onOpenCart),
+      const SizedBox(height: 12),
+      if (_loading && _items.isEmpty) const _CenteredProgress(label: 'Loading catalog…'),
+      if (_error != null) _StorefrontErrorView(title: 'Catalog is unavailable',
+        message: 'Retry loading the catalog.', onRetry: _load),
+      if (_loaded && !_loading && _error == null && _items.isEmpty)
+        const _EmptyStorefrontSurface(icon: Icons.category_outlined, title: 'Catalog is empty',
+          message: 'No storefront products are available yet.'),
+      for (final item in _items) Padding(padding: const EdgeInsets.only(bottom: 12),
+        child: _ProductCard(key: ValueKey(item.id), product: item, onOpen: widget.onOpenProduct)),
+      if (_loading && _items.isNotEmpty) const _CenteredProgress(label: 'Loading catalog…'),
+      if (!_loading && _error == null && _hasNext)
+        TextButton(onPressed: _load, child: const Text('Load more')),
+    ]),
+  );
 }
 
 class StorefrontCartScreen extends ConsumerWidget {
@@ -60,7 +92,8 @@ class StorefrontCartScreen extends ConsumerWidget {
       loading: () => const _CenteredProgress(label: 'Loading cart…'),
       error: (error, _) => _StorefrontErrorView(
         title: 'Cart is unavailable',
-        message: error.toString(),
+        message: 'Retry loading the cart.',
+        onRetry: () { ref.invalidate(cartLinesProvider); ref.invalidate(cartSummaryProvider); },
       ),
       data: (summary) {
         if (summary.isEmpty) {
@@ -154,9 +187,10 @@ class _CartHeader extends StatelessWidget {
 }
 
 class _ProductCard extends ConsumerStatefulWidget {
-  const _ProductCard({required this.product});
+  const _ProductCard({super.key, required this.product, this.onOpen});
 
   final StorefrontProductSummary product;
+  final ValueChanged<StorefrontProductSummary>? onOpen;
 
   @override
   ConsumerState<_ProductCard> createState() => _ProductCardState();
@@ -186,6 +220,7 @@ class _ProductCardState extends ConsumerState<_ProductCard> {
               ],
             ),
             const SizedBox(height: 8),
+            if (widget.onOpen != null) TextButton(onPressed: () => widget.onOpen!(product), child: const Text('View product')),
             Text(product.description),
             const SizedBox(height: 12),
             Row(
@@ -197,15 +232,14 @@ class _ProductCardState extends ConsumerState<_ProductCard> {
                   ),
                 ),
                 FilledButton.icon(
-                  onPressed: _busy || !product.canAddToCart
-                      ? null
-                      : () => _addToCart(product),
+                  onPressed: _busy ? null : product.canAddToCart ? () => _addToCart(product)
+                      : widget.onOpen == null ? null : () => widget.onOpen!(product),
                   icon: _busy
                       ? const SizedBox.square(
                           dimension: 16,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
-                      : const Icon(Icons.add_shopping_cart_outlined),
+                      : Icon(product.canAddToCart ? Icons.add_shopping_cart_outlined : Icons.tune),
                   label: Text(
                     product.canAddToCart ? 'Add to cart' : 'Select option',
                   ),
@@ -510,10 +544,11 @@ class _EmptyStorefrontSurface extends StatelessWidget {
 }
 
 class _StorefrontErrorView extends StatelessWidget {
-  const _StorefrontErrorView({required this.title, required this.message});
+  const _StorefrontErrorView({required this.title, required this.message, this.onRetry});
 
   final String title;
   final String message;
+  final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
@@ -529,10 +564,83 @@ class _StorefrontErrorView extends StatelessWidget {
               Text(title, style: Theme.of(context).textTheme.headlineSmall),
               const SizedBox(height: 8),
               Text(message, textAlign: TextAlign.center),
+            if (onRetry != null) TextButton(onPressed: onRetry, child: const Text('Retry')),
             ],
           ),
         ),
       ),
     );
   }
+}
+
+class StorefrontProductScreen extends ConsumerStatefulWidget {
+  const StorefrontProductScreen({super.key, this.id, this.handle, required this.onBack});
+  final String? id;
+  final String? handle;
+  final VoidCallback onBack;
+  @override
+  ConsumerState<StorefrontProductScreen> createState() => _StorefrontProductScreenState();
+}
+
+class _StorefrontProductScreenState extends ConsumerState<StorefrontProductScreen> {
+  Future<StorefrontProductDetail?>? _future;
+  int _generation = 0;
+  bool _busy = false;
+  @override
+  void initState() { super.initState(); _load(); }
+  @override
+  void didUpdateWidget(StorefrontProductScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.id != widget.id || oldWidget.handle != widget.handle) {
+      _busy = false;
+      _load();
+    }
+  }
+  void _load() {
+    _generation++;
+    final repository = ref.read(storefrontCatalogRepositoryProvider);
+    final id = widget.id;
+    final handle = widget.handle;
+    _future = Future<StorefrontProductDetail?>.sync(() => repository.product(id: id, handle: handle));
+  }
+
+  Future<void> _add(String variantId) async {
+    if (_busy || variantId.trim().isEmpty) return;
+    final generation = _generation;
+    setState(() => _busy = true);
+    try {
+      await ref.read(storefrontCatalogRepositoryProvider).addCartLine(StorefrontAddCartLineDraft(variantId: variantId));
+      if (mounted) {
+        ref.invalidate(cartLinesProvider); ref.invalidate(cartSummaryProvider);
+        if (generation == _generation) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Added to cart')));
+      }
+    } catch (_) {
+      if (mounted && generation == _generation) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Unable to add to cart')));
+    } finally { if (mounted && generation == _generation) setState(() => _busy = false); }
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<StorefrontProductDetail?>(future: _future, builder: (context, snapshot) {
+    if (snapshot.connectionState != ConnectionState.done) return const _CenteredProgress(label: 'Loading product…');
+    if (snapshot.hasError) return Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+      _StorefrontErrorView(title: 'Product is unavailable', message: 'Retry loading the product.', onRetry: () => setState(_load)),
+      TextButton(onPressed: widget.onBack, child: const Text('Back to catalog'))]);
+    final product = snapshot.data;
+    if (product == null) return Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+      const _EmptyStorefrontSurface(icon: Icons.category_outlined, title: 'Product not found', message: 'This product is not available.'),
+      TextButton(onPressed: widget.onBack, child: const Text('Back to catalog'))]);
+    final available = product.variants.any((variant) => variant.inStock && variant.id.trim().isNotEmpty);
+    return ListView(padding: const EdgeInsets.all(16), children: [
+      TextButton(onPressed: widget.onBack, child: const Text('Back to catalog')),
+      Text(product.title, style: Theme.of(context).textTheme.headlineMedium),
+      if (product.description != null) Text(product.description!),
+      const SizedBox(height: 12),
+      if (product.variants.isEmpty) const Text('No variants are available.'),
+      if (product.variants.isNotEmpty && !available) const Text('All variants are unavailable.'),
+      for (final variant in product.variants) Card(child: ListTile(
+        title: Text(variant.title.trim().isEmpty ? (variant.sku?.trim().isNotEmpty == true ? variant.sku! : variant.id) : variant.title),
+        subtitle: Text(variant.priceLabel), trailing: FilledButton(onPressed: _busy || !variant.inStock || variant.id.trim().isEmpty ? null : () => _add(variant.id),
+          child: Text(variant.inStock ? 'Add to cart' : 'Unavailable')))),
+    ]);
+  });
 }

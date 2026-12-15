@@ -451,7 +451,16 @@ See [mandatory JWT key identity](../../../../DECISIONS/2026-11-25-jwt-mandatory-
 Access JWTs explicitly carry `grant_type` and `scopes`, including direct
 session tokens with an empty scope list. Missing or null fields are rejected;
 no principal is inferred from absent claims. Direct sessions have no OAuth
-client or durable OAuth access-token ID; OAuth access requires both.
+client or durable OAuth access-token ID; OAuth access requires both. Every
+new direct access JWT also carries a random non-nil `direct_nonce`, including
+refresh and proof-bound recovery: identical `iat`/`exp` values cannot repeat a
+bearer. Direct tokens omit `jti`; OAuth tokens omit `direct_nonce`. Missing,
+null or nil direct nonces and supplied OAuth nonces are rejected. The nonce is
+not persisted and does not replace session or OAuth revocation authority.
+Direct access JWTs predating the nonce require refresh or reissuance; their
+refresh credentials and sessions remain valid. Drain old issuers before
+admitting updated readers: an old replica could otherwise sign nonce-less
+access tokens that updated replicas reject. OAuth tokens are unchanged.
 Every invite has a mandatory non-nil unique `jti`; missing, null and nil
 nonces are rejected. The exact token digest remains the single-use authority.
 A baseline-role invite may omit its optional custom-role slug.
@@ -1004,8 +1013,8 @@ evidence remain pending.
 ## JWT principal and invite admission
 
 Access JWT encoders and decoders enforce the canonical `AuthPrincipalKind`
-classification. Direct JWTs require a non-nil session and no OAuth scopes or
-registration ID. Delegated and service JWTs require non-nil client and durable
+classification. Direct JWTs require a non-nil session and issuance nonce, and
+no OAuth scopes or registration ID. Delegated and service JWTs require non-nil client and durable
 registration IDs, a nil session and an admitted OAuth access grant. The
 `refresh_token` exchange still issues an `authorization_code` access grant.
 Signature admission does not replace the host's live session or OAuth row

@@ -145,6 +145,22 @@ impl FluentNumber {
         Self { value, options }
     }
 
+    // Raw stringification has no diagnostic channel. The resolver checks
+    // this before calling it so a rejected padding request cannot silently
+    // become a successful, unpadded translation.
+    pub(crate) fn exceeds_string_output_limit(&self) -> bool {
+        let Some(minimum) = self.options.minimum_fraction_digits else {
+            return false;
+        };
+        let raw = self.value.to_string();
+        let padding = match raw.split_once('.') {
+            Some((_, fraction)) => minimum.saturating_sub(fraction.len()),
+            None if minimum != 0 => minimum.saturating_add(1),
+            None => 0,
+        };
+        padding > MAX_FORMATTED_BYTES.saturating_sub(raw.len())
+    }
+
     pub fn as_string(&self) -> Cow<'static, str> {
         let mut val = self.value.to_string();
         if let Some(minfd) = self.options.minimum_fraction_digits {
@@ -497,5 +513,39 @@ mod tests {
             },
         );
         assert_eq!(excessive_precision.as_string(), "1.5");
+    }
+}
+
+#[cfg(test)]
+mod exact_match_admission_tests {
+    use super::{FluentNumber, FluentNumberOptions};
+    use crate::{FluentBundle, FluentResource, FluentValue, resolver::Scope};
+
+    #[test]
+    fn public_matches_rejects_invalid_numeric_operands_in_both_positions() {
+        let bundle: FluentBundle<FluentResource> = FluentBundle::new(vec!["en".parse().unwrap()]);
+        let scope = Scope::new(&bundle, None, None);
+        let one = FluentValue::from(1);
+        for number in [
+            FluentNumber::new(f64::INFINITY, Default::default()),
+            FluentNumber::new(1e-30, Default::default()),
+            FluentNumber::new(1.0, FluentNumberOptions {
+                maximum_fraction_digits: Some(0),
+                ..Default::default()
+            }),
+            FluentNumber::new(1.0, FluentNumberOptions {
+                minimum_fraction_digits: Some(20),
+                ..Default::default()
+            }),
+        ] {
+            let invalid = FluentValue::Number(number);
+            assert!(!invalid.matches(&invalid, &scope));
+            assert!(!one.matches(&invalid, &scope));
+            assert!(!invalid.matches(&one, &scope));
+        }
+        let scaled = FluentValue::try_number("1.00");
+        assert!(one.matches(&scaled, &scope));
+        assert!(scaled.matches(&one, &scope));
+        assert!(FluentValue::from(0).matches(&FluentValue::from(-0.0), &scope));
     }
 }

@@ -237,6 +237,7 @@ for (const [source, sourcePath] of [
   for (const forbidden of [
     "GrpcMediaProvider",
     "GrpcMediaPublicImageProvider",
+    "MediaPublicImageService::new(",
     "RUSTOK_PROFILE_MEDIA_",
     "tonic::",
   ]) {

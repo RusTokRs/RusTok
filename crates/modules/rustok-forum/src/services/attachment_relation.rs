@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use chrono::Utc;
 use rustok_api::{PortContext, PortError};
-use rustok_media::{MediaAssetReferenceInput, MediaAssetWritePort};
+use rustok_media_ports::{MediaAssetReferenceInput, MediaAssetWritePort};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseBackend,
     DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait,

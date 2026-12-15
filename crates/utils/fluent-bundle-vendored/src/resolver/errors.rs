@@ -68,10 +68,28 @@ pub enum ResolverError {
     ResolutionLimitExceeded {
         max_steps: usize,
     },
-    /// A formatted buffer or cumulative string argument budget was exceeded.
+    /// A formatted buffer, cumulative string argument or diagnostic payload budget was exceeded.
     OutputLimitExceeded {
         max_bytes: usize,
     },
+}
+
+impl ResolverError {
+    // Count owned identifier strings, not the fixed-size error enum.
+    pub(super) fn payload_bytes(&self) -> usize {
+        match self {
+            Self::Reference(
+                ReferenceKind::Function { id } | ReferenceKind::Variable { id },
+            )
+            | Self::NoValue(id)
+            | Self::FunctionFailed { id } => id.len(),
+            Self::Reference(
+                ReferenceKind::Message { id, attribute }
+                | ReferenceKind::Term { id, attribute },
+            ) => id.len().saturating_add(attribute.as_ref().map_or(0, String::len)),
+            _ => 0,
+        }
+    }
 }
 
 impl std::fmt::Display for ResolverError {

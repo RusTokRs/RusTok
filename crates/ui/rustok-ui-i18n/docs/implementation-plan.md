@@ -424,6 +424,10 @@ Rust also probes each same-language regional parent's equivalent script spelling
 before moving to broader parents, matching next-fluent. Regression sources cover
 English, Spanish, Portuguese and Chinese parent ordering, conflicting scripts,
 and eager, lazy and prepared catalog lookup. Scoped runtime checks remain unrun.
+Undetermined-language structural lookup is exact-only in both runtimes; the
+Rust caller's configured default and platform fallback still apply independently.
+Mirrored header regressions cover malformed duplicate variants alongside ranked
+aliases, wildcards and zero-quality exclusions. Runtime verification remains open.
 Exact cross-runtime parity still depends on ICU/CLDR versions, alias data, and
 the separate Next adapter's policy. Runtime and generated distribution
 verification remain open.
@@ -645,3 +649,144 @@ are diagnosed through ordinary parser recovery even in raw FluentResource.
 The UI bundle builder no longer needs a second conditional full parse for
 comment validation. Regression sources cover mixed valid/invalid comment
 blocks, CRLF, EOF, recovery and schema/bundle admission. Verification pending.
+
+### Explicit resolver error arguments
+
+The vendored Fluent resolver diagnoses explicitly supplied `FluentValue::Error`
+variables during interpolation and selector evaluation. They cannot enter a
+selector's default branch. Omitted term-local selector parameters still use
+that branch without inheriting external arguments. Low-level regression
+sources cover both paths; scoped Rust verification remains pending.
+
+### Private term graph validation without schema materialization
+
+Term values and attributes remain in the complete reference graph, including
+unreachable nodes and cycles. Their local variable sets are not inherited by
+public message callers, so the graph completion memo no longer expands these
+unused schemas. The public schema expansion budget and all public variable
+unions remain unchanged. Regression sources cover thousands of shared term
+references and unreachable missing/cyclic dependencies. Verification pending.
+
+### Decimal NUMBER grouping parity
+
+Decimal NUMBER accepts numeric boolean flags (0/1, including signed zero)
+for useGrouping alongside the existing string booleans, matching next-fluent.
+Admission and runtime share the bounded option validator; nested NUMBER calls
+retain or override grouping without changing the numeric selector. Currency and
+percent dimension option policies remain unchanged. Regression sources cover
+English/German, eager/lazy/prepared lookup and invalid grouping flags.
+Scoped verification remains pending.
+
+### Raw number padding output limit
+
+Raw resolver numeric interpolation and function output now reject requested
+fraction padding beyond the 1 MiB output limit before stringification can
+silently drop the requested precision. The public non-diagnostic number string
+helper retains its bounded compatibility behavior; custom formatters keep their
+own formatting contract. Regression sources exercise exact limit, over-limit,
+streaming, callback output and fresh resolution. Verification pending.
+
+### Exact dimension grouping and cross-runtime contract
+
+Display-only currency and percent NUMBER accept numeric `useGrouping: 1`
+like decimal NUMBER. Locale-default grouping remains mandatory; false, zero,
+and non-boolean flags still fail admission. Exact money strings retain their
+supplied scale and currency formatting never adds rounding. The Next adapter
+uses CURRENCY/PERCENT and Intl precision options; matching explicit precision
+can produce the same display, but defaults and invalid-input policies differ.
+Regression sources cover both locales, exact large values, all catalog modes,
+and rejected grouping flags. Scoped verification remains pending.
+
+### Non-hour zone transitions and strict ISO boundaries
+
+Added shared regression vectors for Lord Howe's 30-minute DST transitions,
+Apia's skipped civil date, century leap years, nanosecond truncation at a date
+boundary, unknown offsets and year rollover. Rust permits unambiguous wall
+time in an explicitly chosen IANA zone; next-fluent requires an explicit
+instant for zoned formatting. Both reject ambiguous/nonexistent wall times.
+The difference remains intentional; no timezone algorithm or dependency was
+changed. Rust verification remains pending.
+
+### Reentrant initialization diagnostics
+
+Eager and lazy catalogs publish their immutable results with OnceLock, then
+claim diagnostic emission with an atomic flag before invoking external tracing
+subscribers. No logging Once lock is held across subscriber callbacks, so
+reentrant diagnostic reads or fallback lookups do not deadlock. Other threads
+may read the complete report while the logging owner is still emitting it.
+Regression sources cover eager, lazy declaration and lazy resource reentry
+with a bounded test timeout. Verification pending.
+
+### Bounded resolver diagnostic retention
+
+The raw Fluent resolver now budgets owned diagnostic identifiers separately
+from formatted output and materialized arguments (1 MiB per resolution).
+Repeated failed selectors can otherwise clone a long identifier without
+writing its placeholder. The existing fatal output-limit diagnostic stops
+resolution before retaining excess payload, while previously collected errors
+remain inspectable. Regression sources cover buffered and streaming output
+and a fresh successful resolution. Verification pending.
+
+### Remaining argument capacity and numeric metadata
+
+The resolver limits temporary literal/reference argument writers by the
+remaining cumulative argument capacity at entry. Oversized chunks are rejected
+before copying or evaluating subsequent placeables. Numeric currency metadata
+is charged before cloning argument values and on callback return. The bound
+covers known payloads, not arbitrary host callback allocations or opaque
+custom types. Regression sources exercise exact capacity, over-limit metadata,
+and early rejection before side effects in a temporary reference. Verification pending.
+
+### Partial custom formatter fallback
+
+Raw numeric interpolation checks padding when a custom formatter declines a
+value, not only when the formatter is absent. Numeric literals, arguments and
+function results use the checked fallback; successful custom formatting retains
+its behavior. Regression sources cover buffered and streaming output, declined
+and handled values, and subsequent valid interpolations. Verification pending.
+
+### UTF-8-safe parser diagnostic ranges
+
+Full and runtime parser diagnostics now expose source-sliceable UTF-8 ranges,
+including EOF. Unknown escapes retain the full offending scalar and survive
+attribute parsing; later entries remain recoverable. This is diagnostic-only
+hardening, not a change to valid FTL escape syntax or user text sanitization.
+Regression sources cover ASCII, multibyte, truncated and attribute escapes.
+Verification pending.
+
+### Leading BOM and catalog admission parity
+
+Both Rust parser modes accept a single file-leading BOM without changing
+original diagnostic offsets or source-byte accounting. Catalog construction
+and schema extraction therefore share the Next adapter's leading-BOM policy.
+Regression sources cover LF/CRLF, first-entry retention, empty/comment-only
+resources, attributes and strict duplicate rejection. Next resource overrides
+remain a distinct last-wins contract. Scoped verification pending.
+
+### Select default marker admission
+
+Both Fluent parser modes now reject dangling default markers instead of
+accepting selects without an actual default variant. Valid default-only and
+non-final default variants retain their syntax. Regression sources cover
+recovery, messages, attributes, terms, and strict/lenient catalog admission.
+Scoped verification pending.
+
+### Direct numeric matching and cross-locale plural vectors
+
+The public Fluent value matching helper now rejects invalid numeric operands
+before exact comparison, consistent with runtime selector admission. Added
+shared NUMBER-based CLDR vectors for English, Slovenian, Latvian, Welsh,
+Polish and Portuguese regional rules. The Next adapter's unwrapped numeric
+variables still use Intl's default fractional rounding; explicit NUMBER
+preserves scale. That remaining parity gap needs a rebuilt Next resolver.
+Scoped verification pending.
+
+### Missing optional arguments and callback results
+
+A supplied `None` remains representable by checked argument construction,
+but reading it is a formatting failure, consistent with absent external
+arguments and Next's null/undefined handling. A callback returning None is
+also a failed call. Neither can silently select a default or invoke a parent
+callback. Unused optional values, empty strings and omitted term-local
+selectors retain their semantics. Added cross-facade alias, attribute and
+terminal fallback regressions plus raw callback regressions. Verification pending.

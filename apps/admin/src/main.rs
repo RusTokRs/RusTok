@@ -43,8 +43,7 @@ async fn main() {
         PagesBuilderSaveSnapshot, csrf_secret_from_access_token,
         dispatch_pages_browser_intent_with_shop_catalog, fetch_pages_builder_rollout_snapshot,
         pages_editor_capabilities_for_snapshot, pages_editor_capability_policy_from_effective,
-        pages_intent_uses_shop_catalog, pages_shop_catalog_modules_enabled,
-        verify_csrf_token,
+        pages_intent_uses_shop_catalog, pages_shop_catalog_modules_enabled, verify_csrf_token,
     };
     use serde_json::{Value, json};
 
@@ -160,21 +159,25 @@ async fn main() {
         }
         // Palette admission mirrors the editor's effective module projection.
         // A caller cannot self-report module availability or reuse a stale draft to enable it.
-        let admit_shop_catalog = if editor_capabilities.edit && pages_intent_uses_shop_catalog(&envelope) {
-            let modules = rustok_admin::features::modules::transport::fetch_module_navigation_slugs(
-                Some(token.clone()),
-                Some(tenant_slug.clone()),
-                Some(rustok_ui_transport::UiTransportPath::Graphql),
-            )
-            .await
-            .map_err(|_| auth_error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "Shop catalog block availability could not be verified",
-            ))?;
-            pages_shop_catalog_modules_enabled(modules.iter().map(String::as_str))
-        } else {
-            false
-        };
+        let admit_shop_catalog =
+            if editor_capabilities.edit && pages_intent_uses_shop_catalog(&envelope) {
+                let modules =
+                    rustok_admin::features::modules::transport::fetch_module_navigation_slugs(
+                        Some(token.clone()),
+                        Some(tenant_slug.clone()),
+                        Some(rustok_ui_transport::UiTransportPath::Graphql),
+                    )
+                    .await
+                    .map_err(|_| {
+                        auth_error(
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            "Shop catalog block availability could not be verified",
+                        )
+                    })?;
+                pages_shop_catalog_modules_enabled(modules.iter().map(String::as_str))
+            } else {
+                false
+            };
         let snapshot = PagesBuilderSaveSnapshot {
             token: Some(token),
             tenant_slug: Some(tenant_slug.clone()),
@@ -189,10 +192,15 @@ async fn main() {
                 user_id: verified_user.id,
             }),
         };
-        dispatch_pages_browser_intent_with_shop_catalog(snapshot, envelope, editor_capabilities, admit_shop_catalog)
-            .await
-            .map(Json)
-            .map_err(page_builder_error)
+        dispatch_pages_browser_intent_with_shop_catalog(
+            snapshot,
+            envelope,
+            editor_capabilities,
+            admit_shop_catalog,
+        )
+        .await
+        .map(Json)
+        .map_err(page_builder_error)
     }
 
     fn auth_transport_error(error: AuthError) -> (StatusCode, Json<Value>) {

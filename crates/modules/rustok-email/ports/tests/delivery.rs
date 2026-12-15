@@ -61,3 +61,66 @@ fn a_consumer_can_supply_a_provider_without_linking_the_email_engine() {
     assert!(receipt.accepted);
     assert_eq!(receipt.provider_mode, EmailProviderMode::DisabledNoop);
 }
+
+struct PartnerTemplates;
+
+impl rustok_email_ports::EmailTemplateProvider for PartnerTemplates {
+    fn namespace(&self) -> &str {
+        "partner"
+    }
+
+    fn render(
+        &self,
+        template_id: &str,
+        locale: &str,
+        vars: &serde_json::Value,
+    ) -> Option<Result<rustok_email_ports::RenderedEmail, rustok_email_ports::EmailTemplateError>>
+    {
+        use rustok_email_ports::{EmailTemplateError, RenderedEmail};
+        if template_id != "partner/confirm" {
+            return None;
+        }
+        let rendered = vars
+            .get("code")
+            .and_then(serde_json::Value::as_str)
+            .filter(|code| code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit()))
+            .ok_or(EmailTemplateError::InvalidVariables)
+            .map(|code| RenderedEmail {
+                subject: if locale == "fr" {
+                    "Confirmer"
+                } else {
+                    "Confirm"
+                }
+                .into(),
+                text: code.into(),
+                html: format!("<p>{code}</p>"),
+            });
+        Some(rendered)
+    }
+}
+
+#[test]
+fn an_independent_package_can_supply_a_localized_template() {
+    use rustok_email_ports::{EmailTemplateError, EmailTemplateProvider};
+
+    let provider: &dyn EmailTemplateProvider = &PartnerTemplates;
+    assert_eq!(provider.namespace(), "partner");
+    let empty = serde_json::json!({});
+    assert!(provider.render("foreign/confirm", "fr", &empty).is_none());
+    assert_eq!(
+        provider.render("partner/confirm", "fr", &empty),
+        Some(Err(EmailTemplateError::InvalidVariables)),
+    );
+    let rendered = provider
+        .render(
+            "partner/confirm",
+            "fr",
+            &serde_json::json!({"code": "123456"}),
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(rendered.subject, "Confirmer");
+    assert_eq!(rendered.text, "123456");
+    assert_eq!(rendered.html, "<p>123456</p>");
+    assert_eq!(format!("{rendered:?}"), "RenderedEmail(<redacted>)");
+}

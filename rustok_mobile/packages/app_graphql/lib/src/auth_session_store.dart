@@ -11,6 +11,9 @@ class AuthSession {
 
   bool get isExpired => isExpiredAt(DateTime.now());
 
+  bool hasSameCredentials(AuthSession other) => accessToken == other.accessToken &&
+      refreshToken == other.refreshToken && expiresAt?.microsecondsSinceEpoch == other.expiresAt?.microsecondsSinceEpoch;
+
   bool isExpiredAt(DateTime now) {
     return expiresAt != null && !now.isBefore(expiresAt!);
   }
@@ -18,10 +21,12 @@ class AuthSession {
 
 /// A store-local revision identifies one publication, not just token bytes.
 class AuthSessionSnapshot {
-  const AuthSessionSnapshot({required this.revision, required this.session});
+  const AuthSessionSnapshot({required this.revision, required this.session, this.refreshClaimed = false});
 
   final int revision;
   final AuthSession? session;
+  /// An uncertain attempt owns this revision until explicit replacement.
+  final bool refreshClaimed;
 }
 
 enum RefreshClaim { acquired, superseded, alreadyAttempted }
@@ -37,6 +42,10 @@ abstract class AuthSessionStore {
 
   /// Local logout. Always advance the revision, even if already empty.
   Future<void> clear();
+
+  /// Atomically clear only the rejected credentials. A new login/refresh must
+  /// survive a late unauthenticated response from the previous credentials.
+  Future<bool> clearIfCurrentSession(AuthSession session);
 
   /// Atomically admit at most one refresh for the supplied revision.
   /// An unconfirmed attempt keeps this claim until explicit replacement.
@@ -65,11 +74,18 @@ class InMemoryAuthSessionStore implements AuthSessionStore {
   }
 
   @override
+  Future<bool> clearIfCurrentSession(AuthSession session) async {
+    if (_session == null || !_session!.hasSameCredentials(session)) return false;
+    _replace(null);
+    return true;
+  }
+
+  @override
   Future<AuthSession?> read() async => _session;
 
   @override
   Future<AuthSessionSnapshot> readSnapshot() async =>
-      AuthSessionSnapshot(revision: _revision, session: _session);
+      AuthSessionSnapshot(revision: _revision, session: _session, refreshClaimed: _refreshClaimed);
 
   @override
   Future<void> write(AuthSession session) async {

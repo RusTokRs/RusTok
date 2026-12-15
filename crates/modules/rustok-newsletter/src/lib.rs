@@ -42,9 +42,6 @@ pub mod services;
 #[cfg(feature = "server")]
 pub mod graphql;
 
-#[cfg(feature = "server")]
-use rustok_email as _;
-
 #[cfg(all(test, feature = "server"))]
 mod contract_tests;
 
@@ -56,7 +53,5 @@ pub use model::{CampaignStatus, SubscriberStatus};
 pub use graphql::{NewsletterGraphqlRuntimeData, NewsletterGraphqlRuntimeError};
 #[cfg(feature = "server")]
 pub use module::NewsletterModule;
-#[cfg(feature = "server")]
-pub use ports::{NewsletterSubscriberPort, SubscriberPortImpl};
 #[cfg(feature = "server")]
 pub use services::{CampaignService, SubscriberService};

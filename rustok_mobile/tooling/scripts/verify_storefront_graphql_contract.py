@@ -53,6 +53,7 @@ SEARCH_STOREFRONT_API = (
     "crates/modules/rustok-search/storefront/src/transport/graphql_adapter.rs"
 )
 COMMERCE_QUERY = "crates/modules/rustok-commerce/src/graphql/query.rs"
+COMMERCE_PRODUCT_CATALOG = "crates/modules/rustok-commerce/src/graphql/product_catalog.rs"
 COMMERCE_MUTATION = "crates/modules/rustok-commerce/src/graphql/mutations/cart.rs"
 COMMERCE_TYPES = "crates/modules/rustok-commerce/src/graphql/types.rs"
 COMMERCE_RUNTIME_TEST = "crates/modules/rustok-commerce/tests/graphql_runtime_parity_test/main.rs"
@@ -72,6 +73,17 @@ CONTRACTS: tuple[GraphQlContract, ...] = (
             ),
             SourceMarker(SEARCH_STOREFRONT_API, "storefrontSearch(input: $input)"),
             SourceMarker(SEARCH_STOREFRONT_API, "struct SearchPreviewInput"),
+        ),
+    ),
+    GraphQlContract(
+        const_name="storefrontMobileCatalogPageQuery",
+        operation_name="StorefrontMobileCatalogPage",
+        operation_kind="query",
+        root_field="storefrontProductCatalog",
+        server_markers=(
+            SourceMarker(COMMERCE_PRODUCT_CATALOG, "async fn storefront_product_catalog"),
+            SourceMarker(COMMERCE_PRODUCT_CATALOG, "pub struct StorefrontProductCatalogFilter"),
+            SourceMarker(COMMERCE_TYPES, "pub struct GqlProductList"),
         ),
     ),
     GraphQlContract(

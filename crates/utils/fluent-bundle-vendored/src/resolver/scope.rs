@@ -18,6 +18,16 @@ pub const MAX_RESOLUTION_STEPS: usize = 4096;
 /// The same limit bounds the cumulative string argument materialization budget.
 pub const MAX_FORMATTED_BYTES: usize = 1024 * 1024;
 
+// Count all known owned string payloads that can be copied by the resolver.
+// Opaque custom values are host-owned and cannot be sized through FluentType.
+pub(super) fn argument_payload_bytes(value: &FluentValue<'_>) -> usize {
+    match value {
+        FluentValue::String(value) => value.len(),
+        FluentValue::Number(number) => number.options.currency.as_ref().map_or(0, String::len),
+        _ => 0,
+    }
+}
+
 /// A writer that rejects oversized chunks before forwarding or allocating them.
 /// Ordinary errors from the underlying writer are not classified as limit errors.
 pub(crate) struct BoundedWriter<'a, W> {
@@ -28,9 +38,13 @@ pub(crate) struct BoundedWriter<'a, W> {
 
 impl<'a, W: fmt::Write> BoundedWriter<'a, W> {
     pub(crate) fn new(inner: &'a mut W) -> Self {
+        Self::with_limit(inner, MAX_FORMATTED_BYTES)
+    }
+
+    pub(crate) fn with_limit(inner: &'a mut W, remaining: usize) -> Self {
         Self {
             inner,
-            remaining: MAX_FORMATTED_BYTES,
+            remaining: remaining.min(MAX_FORMATTED_BYTES),
             exceeded: false,
         }
     }
@@ -66,6 +80,7 @@ pub struct Scope<'bundle, 'ast, 'args, 'errors, R, M> {
     /// Count failures even when the caller does not collect diagnostics.
     pub(super) error_count: usize,
     pub(super) remaining_argument_bytes: usize,
+    remaining_diagnostic_bytes: usize,
     pub(crate) output_limit_hit: bool,
     remaining_steps: usize,
     pub(crate) work_limit_hit: bool,
@@ -89,6 +104,7 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
             errors,
             error_count: 0,
             remaining_argument_bytes: MAX_FORMATTED_BYTES,
+            remaining_diagnostic_bytes: MAX_FORMATTED_BYTES,
             output_limit_hit: false,
             remaining_steps: MAX_RESOLUTION_STEPS,
             work_limit_hit: false,
@@ -99,8 +115,18 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
 
     pub fn add_error(&mut self, error: ResolverError) {
         self.error_count = self.error_count.saturating_add(1);
-        if let Some(errors) = self.errors.as_mut() {
-            errors.push(error.into());
+        if self.errors.is_some() {
+            let bytes = error.payload_bytes();
+            if bytes > self.remaining_diagnostic_bytes {
+                // The limit diagnostic itself has no owned string payload,
+                // so fail_output_limit can safely report it through here.
+                self.fail_output_limit();
+                return;
+            }
+            self.remaining_diagnostic_bytes -= bytes;
+            if let Some(errors) = self.errors.as_mut() {
+                errors.push(error.into());
+            }
         }
     }
 
@@ -238,6 +264,28 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
         w.write_char('}')
     }
 
+    /// Apply a custom formatter at most once, then guard the actual fallback.
+    pub(super) fn write_value<W: fmt::Write>(
+        &mut self,
+        w: &mut W,
+        value: &FluentValue<'_>,
+    ) -> fmt::Result
+    where
+        R: Borrow<FluentResource>,
+        M: MemoizerKind,
+    {
+        if let Some(formatter) = self.bundle.formatter
+            && let Some(formatted) = formatter(value, &self.bundle.intls)
+        {
+            return w.write_str(&formatted);
+        }
+        if matches!(value, FluentValue::Number(number) if number.exceeds_string_output_limit()) {
+            self.fail_output_limit();
+            return Ok(());
+        }
+        value.write_without_formatter(w, self)
+    }
+
     /// Resolve a registered function consistently for interpolation and selectors.
     /// None denotes an unknown function; Error denotes a failed known call.
     pub(super) fn resolve_function(
@@ -278,12 +326,11 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
             return Some(FluentValue::Error);
         }
         let result = function(&positional, &named);
-        if matches!(result, FluentValue::Error) {
+        if matches!(result, FluentValue::Error | FluentValue::None) {
             self.add_error(ResolverError::FunctionFailed { id: id.to_string() });
+            return Some(FluentValue::Error);
         }
-        if let FluentValue::String(value) = &result
-            && !self.charge_argument_bytes(value.len())
-        {
+        if !self.charge_argument_bytes(argument_payload_bytes(&result)) {
             return Some(FluentValue::Error);
         }
         Some(result)

@@ -14,168 +14,11 @@ use serde::{Serialize, de::DeserializeOwned};
 use tokio::time::{Instant, timeout_at};
 use uuid::Uuid;
 
-use crate::dto::{CreateCampaignInput, ScheduleCampaignInput, SubscribeInput};
-use crate::model::SubscriberStatus;
-use crate::services::{CampaignService, SubscriberService};
-use rustok_newsletter_ports::{ContentSourceSlug, NewsletterCampaignPort, NewsletterContentItem};
-
-/// Typed port for subscriber management operations.
-///
-/// Used by admin UI and external integrations to manage newsletter subscribers
-/// through a stable, transport-neutral contract.
-#[async_trait]
-pub trait NewsletterSubscriberPort: Send + Sync {
-    /// Subscribe an email address to the newsletter.
-    async fn subscribe(
-        &self,
-        context: PortContext,
-        tenant_id: Uuid,
-        email: String,
-        name: Option<String>,
-    ) -> Result<Uuid, PortError>;
-
-    /// Confirm a pending subscription.
-    async fn confirm(
-        &self,
-        context: PortContext,
-        tenant_id: Uuid,
-        subscriber_id: Uuid,
-    ) -> Result<(), PortError>;
-
-    /// Unsubscribe an email address.
-    async fn unsubscribe(
-        &self,
-        context: PortContext,
-        tenant_id: Uuid,
-        subscriber_id: Uuid,
-    ) -> Result<(), PortError>;
-
-    /// Get subscriber status.
-    async fn status(
-        &self,
-        context: PortContext,
-        tenant_id: Uuid,
-        subscriber_id: Uuid,
-    ) -> Result<SubscriberStatus, PortError>;
-}
-
-/// Port implementation for subscriber management operations.
-pub struct SubscriberPortImpl {
-    db: DatabaseConnection,
-}
-
-impl SubscriberPortImpl {
-    pub fn new(db: DatabaseConnection) -> Self {
-        Self { db }
-    }
-}
-
-#[async_trait]
-impl NewsletterSubscriberPort for SubscriberPortImpl {
-    async fn subscribe(
-        &self,
-        _context: PortContext,
-        tenant_id: Uuid,
-        email: String,
-        name: Option<String>,
-    ) -> Result<Uuid, PortError> {
-        if tenant_id.is_nil() {
-            return Err(PortError {
-                kind: rustok_api::PortErrorKind::Validation,
-                code: "newsletter.invalid_tenant_id".to_string(),
-                message: "Tenant ID must not be nil".to_string(),
-                retryable: false,
-            });
-        }
-        let service = SubscriberService::new(self.db.clone());
-        let input = SubscribeInput {
-            email: email.clone(),
-            name,
-            locale: None,
-        };
-        match service.subscribe(tenant_id, input).await {
-            Ok(response) => Ok(response.id),
-            Err(crate::NewsletterError::DuplicateSubscriber(_)) => {
-                let existing = service
-                    .find_by_email(tenant_id, &email)
-                    .await
-                    .map_err(map_newsletter_error)?
-                    .ok_or_else(|| PortError {
-                        kind: rustok_api::PortErrorKind::Conflict,
-                        code: "newsletter.duplicate_subscriber".to_string(),
-                        message: format!("subscriber already exists: {email}"),
-                        retryable: false,
-                    })?;
-                Ok(existing.id)
-            }
-            Err(err) => Err(map_newsletter_error(err)),
-        }
-    }
-
-    async fn confirm(
-        &self,
-        _context: PortContext,
-        tenant_id: Uuid,
-        subscriber_id: Uuid,
-    ) -> Result<(), PortError> {
-        if tenant_id.is_nil() || subscriber_id.is_nil() {
-            return Err(PortError {
-                kind: rustok_api::PortErrorKind::Validation,
-                code: "newsletter.invalid_id".to_string(),
-                message: "Tenant ID and Subscriber ID must not be nil".to_string(),
-                retryable: false,
-            });
-        }
-        let service = SubscriberService::new(self.db.clone());
-        service
-            .confirm(tenant_id, subscriber_id)
-            .await
-            .map_err(map_newsletter_error)
-    }
-
-    async fn unsubscribe(
-        &self,
-        _context: PortContext,
-        tenant_id: Uuid,
-        subscriber_id: Uuid,
-    ) -> Result<(), PortError> {
-        if tenant_id.is_nil() || subscriber_id.is_nil() {
-            return Err(PortError {
-                kind: rustok_api::PortErrorKind::Validation,
-                code: "newsletter.invalid_id".to_string(),
-                message: "Tenant ID and Subscriber ID must not be nil".to_string(),
-                retryable: false,
-            });
-        }
-        let service = SubscriberService::new(self.db.clone());
-        service
-            .unsubscribe(tenant_id, subscriber_id)
-            .await
-            .map_err(map_newsletter_error)
-    }
-
-    async fn status(
-        &self,
-        _context: PortContext,
-        tenant_id: Uuid,
-        subscriber_id: Uuid,
-    ) -> Result<SubscriberStatus, PortError> {
-        if tenant_id.is_nil() || subscriber_id.is_nil() {
-            return Err(PortError {
-                kind: rustok_api::PortErrorKind::Validation,
-                code: "newsletter.invalid_id".to_string(),
-                message: "Tenant ID and Subscriber ID must not be nil".to_string(),
-                retryable: false,
-            });
-        }
-        let service = SubscriberService::new(self.db.clone());
-        let response = service
-            .get(tenant_id, subscriber_id)
-            .await
-            .map_err(map_newsletter_error)?;
-        Ok(response.status)
-    }
-}
+use crate::dto::{CreateCampaignInput, ScheduleCampaignInput};
+use crate::services::CampaignService;
+use rustok_newsletter_ports::{
+    ContentSourceSlug, NewsletterCampaignPort, NewsletterContentItem, NewsletterStorefrontBase,
+};
 
 pub(crate) fn embedded_campaign_port(
     host: &HostRuntimeContext,
@@ -520,6 +363,7 @@ impl NewsletterCampaignPort for CampaignPortImpl {
         &self,
         context: PortContext,
         campaign_id: Uuid,
+        storefront: Option<&NewsletterStorefrontBase>,
     ) -> Result<Vec<NewsletterContentItem>, PortError> {
         let deadline = CampaignDeadline::from_context(&context)?;
         deadline
@@ -545,21 +389,16 @@ impl NewsletterCampaignPort for CampaignPortImpl {
                     .await
                     .map_err(map_newsletter_error)?;
 
-                let slugs: Vec<ContentSourceSlug> = campaign
-                    .content_sources
-                    .iter()
-                    .map(|s| {
-                        ContentSourceSlug::new(s).map_err(|err| PortError {
-                            kind: rustok_api::PortErrorKind::Validation,
-                            code: "newsletter.invalid_content_source_slug".to_string(),
-                            message: format!("invalid content source slug `{s}`: {err}"),
-                            retryable: false,
-                        })
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
+                let slugs = CampaignService::parse_content_sources(&campaign.content_sources)
+                    .map_err(|_| PortError::invariant_violation(
+                        "newsletter.invalid_campaign_content_sources",
+                        "The campaign's saved sources are invalid; edit the campaign before previewing it",
+                    ))?;
 
-                crate::provider::fetch_for_sources(&self.host, &policy, tenant_id, &slugs, &locale)
-                    .await
+                crate::provider::fetch_for_sources(
+                    &self.host, &policy, tenant_id, &slugs, &locale, storefront,
+                )
+                .await
             })
             .await
     }
@@ -642,6 +481,10 @@ fn map_newsletter_error(error: crate::NewsletterError) -> PortError {
             message: msg,
             retryable: false,
         },
+        crate::NewsletterError::InvalidConfirmation => PortError::validation(
+            "newsletter.invalid_confirmation",
+            "Subscription confirmation is invalid or expired",
+        ),
         crate::NewsletterError::DuplicateSubscriber(email) => PortError {
             kind: PortErrorKind::Conflict,
             code: "newsletter.duplicate_subscriber".to_string(),
@@ -782,7 +625,7 @@ mod campaign_port_tests {
                 port.cancel_campaign(context.clone(), campaign_id)
                     .await
                     .unwrap_err(),
-                port.fetch_campaign_content(context, campaign_id)
+                port.fetch_campaign_content(context, campaign_id, None)
                     .await
                     .unwrap_err(),
             ];
@@ -812,7 +655,7 @@ mod campaign_port_tests {
                 .await
                 .unwrap_err()
                 .code,
-            port.fetch_campaign_content(context, campaign_id)
+            port.fetch_campaign_content(context, campaign_id, None)
                 .await
                 .unwrap_err()
                 .code,
@@ -1020,7 +863,7 @@ mod campaign_port_tests {
             request: ContentFetchRequest,
         ) -> Result<Vec<NewsletterContentItem>, NewsletterApiError> {
             assert_eq!(request.tenant_id, self.tenant);
-            Ok(vec![NewsletterContentItem {
+            let item = NewsletterContentItem {
                 source_id: Uuid::new_v4(),
                 source_slug: request.source_slug,
                 title: "Fixture article".into(),
@@ -1036,7 +879,16 @@ mod campaign_port_tests {
                 published_at: chrono::Utc::now(),
                 locale: request.locale.expect("campaign preview supplies a locale"),
                 metadata: None,
-            }])
+            };
+            let absolute_only = NewsletterContentItem {
+                source_id: Uuid::new_v4(),
+                title: "Provider-hosted article".into(),
+                url: Some("https://provider.example.test/article".into()),
+                storefront_route: None,
+                published_at: item.published_at - chrono::Duration::hours(1),
+                ..item.clone()
+            };
+            Ok(vec![item, absolute_only])
         }
 
         async fn has_content(&self, tenant_id: Uuid) -> bool {
@@ -1080,9 +932,22 @@ mod campaign_port_tests {
             ["newsletter.module_disabled"; 4],
         );
 
+        let draft_context = operator(tenant);
+        let fixture_slug = ContentSourceSlug::new("fixture").unwrap();
+        let duplicate = port
+            .create_campaign(
+                draft_context.clone(),
+                "Draft".into(),
+                "Subject".into(),
+                vec![fixture_slug.clone(), fixture_slug.clone()],
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(duplicate.kind, PortErrorKind::Validation);
+
         let id = port
             .create_campaign(
-                operator(tenant),
+                draft_context,
                 "Draft".into(),
                 "Subject".into(),
                 vec![ContentSourceSlug::new("fixture").unwrap()],
@@ -1095,7 +960,7 @@ mod campaign_port_tests {
             .unwrap_err();
         assert_eq!(foreign.kind, PortErrorKind::NotFound);
         let content = port
-            .fetch_campaign_content(operator(tenant), id)
+            .fetch_campaign_content(operator(tenant), id, None)
             .await
             .unwrap_err();
         assert_eq!(content.code, "newsletter.content_source_unavailable");
@@ -1104,7 +969,7 @@ mod campaign_port_tests {
             .await
             .unwrap();
         assert!(
-            port.fetch_campaign_content(operator(tenant), empty)
+            port.fetch_campaign_content(operator(tenant), empty, None)
                 .await
                 .unwrap()
                 .is_empty()
@@ -1119,7 +984,7 @@ mod campaign_port_tests {
             .apply_to_host_runtime(runtime);
         let unready = campaign_port_from_host(&runtime)
             .unwrap()
-            .fetch_campaign_content(operator(tenant), id)
+            .fetch_campaign_content(operator(tenant), id, None)
             .await
             .unwrap_err();
         assert_eq!(unready.code, "newsletter.content_source_unavailable");
@@ -1129,6 +994,64 @@ mod campaign_port_tests {
             initializations: initializations.clone(),
         });
         let port = campaign_port_from_host(&runtime).unwrap();
+
+        {
+            use crate::{dto::UpdateCampaignInput, entities::campaign};
+            use sea_orm::{ActiveModelTrait, EntityTrait, Set};
+            // Reproduce older invalid data without passing the now-guarded writer.
+            let row = campaign::Entity::find_by_id(id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap();
+            let mut row: campaign::ActiveModel = row.into();
+            row.content_sources = Set(serde_json::json!(["fixture", "fixture"]));
+            row.update(&db).await.unwrap();
+            let invalid = port
+                .fetch_campaign_content(operator(tenant), id, None)
+                .await
+                .unwrap_err();
+            assert_eq!(invalid.code, "newsletter.invalid_campaign_content_sources");
+            assert_eq!(
+                initializations.load(std::sync::atomic::Ordering::Relaxed),
+                0
+            );
+            let rejected_context = operator(tenant);
+            let scheduled_at = chrono::Utc::now() + chrono::Duration::hours(1);
+            let rejection = port
+                .schedule_campaign(rejected_context.clone(), id, scheduled_at)
+                .await
+                .unwrap_err();
+            assert_eq!(rejection.kind, PortErrorKind::Validation);
+            assert_eq!(rejection.code, "newsletter.validation");
+            let unchanged = CampaignService::new(db.clone())
+                .get(tenant, id)
+                .await
+                .unwrap();
+            assert_eq!(unchanged.status, crate::CampaignStatus::Draft);
+            assert_eq!(unchanged.scheduled_at, None);
+            let repaired = CampaignService::new(db.clone())
+                .update(
+                    tenant,
+                    id,
+                    UpdateCampaignInput {
+                        title: None,
+                        subject: None,
+                        preheader: None,
+                        content_sources: Some(vec!["fixture".into()]),
+                        segment_id: None,
+                    },
+                )
+                .await
+                .unwrap();
+            assert_eq!(repaired.content_sources, ["fixture"]);
+            let replay = port
+                .schedule_campaign(rejected_context, id, scheduled_at)
+                .await
+                .unwrap_err();
+            assert_eq!(replay.code, rejection.code);
+            assert_eq!(replay.message, rejection.message);
+        }
 
         let disabled_source_tenant = Uuid::new_v4();
         let disabled_campaign = port
@@ -1141,7 +1064,7 @@ mod campaign_port_tests {
             .await
             .unwrap();
         let disabled = port
-            .fetch_campaign_content(operator(disabled_source_tenant), disabled_campaign)
+            .fetch_campaign_content(operator(disabled_source_tenant), disabled_campaign, None)
             .await
             .unwrap_err();
         assert_eq!(disabled.code, "newsletter.content_source_disabled");
@@ -1159,7 +1082,7 @@ mod campaign_port_tests {
             .await
             .unwrap();
         let missing = port
-            .fetch_campaign_content(operator(tenant), missing)
+            .fetch_campaign_content(operator(tenant), missing, None)
             .await
             .unwrap_err();
         assert_eq!(missing.code, "newsletter.content_source_unavailable");
@@ -1171,7 +1094,10 @@ mod campaign_port_tests {
         for invalid_locale in ["", "und", "invalid locale!"] {
             let mut caller = operator(tenant);
             caller.locale = invalid_locale.into();
-            let error = port.fetch_campaign_content(caller, id).await.unwrap_err();
+            let error = port
+                .fetch_campaign_content(caller, id, None)
+                .await
+                .unwrap_err();
             assert_eq!(error.kind, PortErrorKind::Validation);
             assert_eq!(error.code, "newsletter.invalid_content_locale");
         }
@@ -1182,28 +1108,53 @@ mod campaign_port_tests {
 
         let mut caller = operator(tenant);
         caller.locale = "FR-ca-u-nu-latn".into();
-        let items = port.fetch_campaign_content(caller, id).await.unwrap();
-        assert_eq!(items.len(), 1);
+        let items = port.fetch_campaign_content(caller, id, None).await.unwrap();
+        assert_eq!(items.len(), 2);
         assert_eq!(items[0].title, "Fixture article");
         assert_eq!(items[0].locale, "fr-CA");
         assert_eq!(
             items[0].storefront_route.as_ref().unwrap().as_str(),
             "/fixture?slug=article"
         );
+        assert!(items[0].url.is_none());
+        assert_eq!(
+            items[1].url.as_deref(),
+            Some("https://provider.example.test/article")
+        );
+        for (base, expected) in [
+            (
+                "https://preview.example.test",
+                "https://preview.example.test/fixture?slug=article",
+            ),
+            (
+                "https://another.example.test/store/fr/",
+                "https://another.example.test/store/fr/fixture?slug=article",
+            ),
+        ] {
+            let storefront = NewsletterStorefrontBase::new(base).unwrap();
+            let linked = port
+                .fetch_campaign_content(operator(tenant), id, Some(&storefront))
+                .await
+                .unwrap();
+            assert_eq!(linked[0].url.as_deref(), Some(expected));
+            assert_eq!(linked[0].storefront_route, items[0].storefront_route);
+            assert_eq!(linked[1].url, items[1].url);
+        }
         source_enabled.store(false, std::sync::atomic::Ordering::Relaxed);
         let revoked = port
-            .fetch_campaign_content(operator(tenant), id)
+            .fetch_campaign_content(operator(tenant), id, None)
             .await
             .unwrap_err();
         assert_eq!(revoked.code, "newsletter.content_source_disabled");
+        let storefront = NewsletterStorefrontBase::new("https://preview.example.test").unwrap();
         let foreign_read = port
-            .fetch_campaign_content(operator(Uuid::new_v4()), id)
+            .fetch_campaign_content(operator(Uuid::new_v4()), id, Some(&storefront))
             .await
             .unwrap_err();
         assert_eq!(foreign_read.kind, PortErrorKind::NotFound);
         assert_eq!(
             initializations.load(std::sync::atomic::Ordering::Relaxed),
-            1
+            3
         );
 
         port.schedule_campaign(

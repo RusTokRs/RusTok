@@ -29,7 +29,14 @@ fn multi_variant_fallback_drops_variant_set_instead_of_sorted_suffixes() {
 fn regional_script_equivalents_are_symmetric_without_crossing_scripts() {
     assert_eq!(
         rustok_ui_i18n::locale_fallback_chain("en-Latn-GB"),
-        vec!["en-Latn-GB", "en-GB", "en-001", "en-Latn-001", "en-Latn", "en"]
+        vec![
+            "en-Latn-GB",
+            "en-GB",
+            "en-001",
+            "en-Latn-001",
+            "en-Latn",
+            "en"
+        ]
     );
     assert_eq!(
         rustok_ui_i18n::locale_fallback_chain("ru-RU"),
@@ -227,4 +234,24 @@ fn regional_parent_equivalent_resolves_in_eager_lazy_and_prepared_catalogs() {
         assert_eq!(resolved.locale(), "en-Latn-150");
         assert_eq!(resolved.value(), "European English");
     }
+}
+
+#[test]
+fn undetermined_language_keeps_only_its_exact_catalog_identity() {
+    use rustok_ui_i18n::locale_fallback_chain;
+
+    for (requested, expected) in [
+        ("und", "und"),
+        ("und-CA", "und-CA"),
+        ("und-Arab-IR", "und-Arab-IR"),
+        ("und-Zzzz-ZZ", "und-Zzzz-ZZ"),
+        ("und-CA-u-nu-latn", "und-CA"),
+    ] {
+        assert_eq!(locale_fallback_chain(requested), vec![expected]);
+        assert_eq!(
+            locale_candidates(Some(requested), "fr"),
+            vec![expected, "fr", "en"]
+        );
+    }
+    assert_eq!(locale_candidates(None, "und-CA"), vec!["und-CA", "en"]);
 }

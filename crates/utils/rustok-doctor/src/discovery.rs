@@ -40,7 +40,29 @@ pub(crate) fn path_from_bytes(bytes: &[u8]) -> Result<PathBuf, String> {
     Ok(PathBuf::from(OsString::from(text)))
 }
 
+// A diff against a commit can label an unmerged path as modified, or omit
+// it entirely when the working file matches that commit. The index owns
+// conflict state, independently of the current contents and diff base.
+fn reject_unmerged(root: &Path) -> Result<(), String> {
+    let entries = git(root, &["ls-files", "--unmerged", "-z", "--"])?;
+    for record in nul_records(&entries) {
+        let separator = record
+            .iter()
+            .position(|byte| *byte == b'\t')
+            .ok_or("invalid Git unmerged index record")?;
+        let path = path_from_bytes(&record[separator + 1..])?;
+        if is_rust_file(&path) || path.ends_with("Cargo.toml") {
+            return Err(format!(
+                "Unmerged Rust source or Cargo manifest in Git index: {}",
+                path.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn staged(root: &Path) -> Result<Vec<Target>, String> {
+    reject_unmerged(root)?;
     let data = git(
         root,
         &[
@@ -151,6 +173,7 @@ fn commit_at(root: &Path, reference: &str) -> Result<String, String> {
 }
 
 pub(crate) fn changed(root: &Path, reference: Option<&str>) -> Result<Vec<Target>, String> {
+    reject_unmerged(root)?;
     let commit = commit_at(root, reference.unwrap_or("HEAD"))?;
     let mut files = git(
         root,
@@ -193,6 +216,7 @@ pub(crate) struct Baseline {
 }
 
 pub(crate) fn baseline(root: &Path, reference: Option<&str>) -> Result<Baseline, String> {
+    reject_unmerged(root)?;
     let commit = commit_at(root, reference.unwrap_or("HEAD"))?;
     let changes = git(
         root,

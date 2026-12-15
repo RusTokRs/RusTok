@@ -43,8 +43,8 @@
 - notification recipient policy consumes the privacy owner port without reading profile translations, tags, or foreign tables;
 - `rustok-social-graph` owns follow persistence, actor binding, tenant scope, batch caps, directional reads, and follow mutations;
 - `rustok-media` owns media lookup, public-addressability classification, capability URL construction, active-blob validation, and public byte delivery;
-- GraphQL selects `MediaPublicImageProvider` from schema data or `ModuleRuntimeExtensions`; native storefront selects it from `HostRuntimeContext`; both use an embedded Media owner-service fallback when no provider is supplied;
-- Profiles never imports `GrpcMediaProvider`, tonic, Media endpoint configuration, object storage, or public route strings;
+- GraphQL receives `MediaPublicImageProvider` from schema data or `ModuleRuntimeExtensions`; native storefront receives it from `HostRuntimeContext`. The host alone selects the embedded or remote provider. Without a provider, the profile stays visible without its images;
+- Public profile image presentation never imports `GrpcMediaProvider`, tonic, Media endpoint configuration, object storage, or public route strings;
 - `rustok-taxonomy` provides a shared dictionary for `profile_tags`, while ownership of bindings remains with Profiles;
 - `apps/storefront` mounts the manifest-declared `ProfilesView`; it does not own profile policy, Media provider selection, or follow state;
 - native storefront server functions and GraphQL adapters use the same Profiles, Media, and Social Graph owner contracts and never fall back between their own page-data transports;

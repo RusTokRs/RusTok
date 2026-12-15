@@ -8,6 +8,7 @@ use syn::visit::{self, Visit};
 use syn::{Attribute, Block, Expr, Lit, LitStr, Macro, Meta, Stmt, Token};
 
 use super::{AstFinding, Severity, is_test_item, last_segment};
+use super::rust_patterns::{conditional_statement, path_matches};
 
 pub(super) fn scan(file: &syn::File, test_file: bool) -> Vec<AstFinding> {
     let mut visitor = SuppressionVisitor {
@@ -134,9 +135,12 @@ impl SuppressionVisitor {
         if !self.test_context {
             return;
         }
-        let Some(Stmt::Expr(Expr::Return(exit), _)) = block.stmts.last() else {
+        let Some(statement @ Stmt::Expr(Expr::Return(exit), _)) = block.stmts.last() else {
             return;
         };
+        if conditional_statement(statement) {
+            return;
+        }
         let Some(result) = successful_return(exit.expr.as_deref()) else {
             return;
         };
@@ -190,6 +194,20 @@ impl<'ast> Visit<'ast> for SuppressionVisitor {
         self.test_context = previous;
     }
 
+    fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
+        let previous = self.test_context;
+        self.test_context |= is_test_item(&item.attrs);
+        visit::visit_impl_item_fn(self, item);
+        self.test_context = previous;
+    }
+
+    fn visit_trait_item_fn(&mut self, item: &'ast syn::TraitItemFn) {
+        let previous = self.test_context;
+        self.test_context |= is_test_item(&item.attrs);
+        visit::visit_trait_item_fn(self, item);
+        self.test_context = previous;
+    }
+
     fn visit_attribute(&mut self, attribute: &'ast Attribute) {
         let start = attribute.span().start();
         self.check_lint_level(
@@ -228,12 +246,15 @@ fn successful_return(expr: Option<&Expr>) -> Option<&'static str> {
     let Expr::Path(function) = call.func.as_ref() else {
         return None;
     };
-    if last_segment(&function.path).as_deref() != Some("Ok") || call.args.len() != 1 {
+    if function.qself.is_some() || call.args.len() != 1
+        || !path_matches(&function.path, &["Ok", "Result::Ok", "std::result::Result::Ok", "core::result::Result::Ok"])
+    {
         return None;
     }
     match call.args.first()? {
         Expr::Tuple(unit) if unit.elems.is_empty() => Some("return Ok(())"),
-        Expr::Path(path) if last_segment(&path.path).as_deref() == Some("None") => {
+        Expr::Path(path) if path.qself.is_none()
+            && path_matches(&path.path, &["None", "Option::None", "std::option::Option::None", "core::option::Option::None"]) => {
             Some("return Ok(None)")
         }
         _ => None,
@@ -241,6 +262,9 @@ fn successful_return(expr: Option<&Expr>) -> Option<&'static str> {
 }
 
 fn skip_log_line(statement: &Stmt) -> Option<usize> {
+    if conditional_statement(statement) {
+        return None;
+    }
     let call = match statement {
         Stmt::Macro(statement) => &statement.mac,
         Stmt::Expr(Expr::Macro(expr), _) => &expr.mac,

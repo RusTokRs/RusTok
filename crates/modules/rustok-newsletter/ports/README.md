@@ -36,7 +36,24 @@ to the request tenant and return only publication-eligible content, using the
 registered slug and respecting the item limit. A source can return a validated
 `NewsletterStorefrontRoute` even without a configured public URL. Consumers
 must select a storefront and resolve its route before using it as a link.
+For storefronts that serve canonical module routes, construct
+`NewsletterStorefrontBase::new("https://store.example/fr")` from trusted
+configuration and pass it to `fetch_campaign_content`. For example,
+`/modules/blog?slug=release` resolves to
+`https://store.example/fr/modules/blog?slug=release`. Do not pass a request
+host or the admin URL. Pass `None` for a preview without storefront links.
+Custom route layouts still own their mapping.
 
 A separate workspace that consumes this package from the repository needs
 the same Fluent path patches as the RusToK workspace, because the shared
 API's locale types use the vendored Fluent crates.
+
+## Verify an independent source
+
+Run `cargo test --locked -p rustok-newsletter-ports --features embedded --test native_source`.
+The test is a separate Rust crate that registers a Classifieds source through
+`RusToKModule`, retrieves it by its source slug, and reads a localized item.
+It links the platform registration contract, but not the Newsletter
+implementation. The Newsletter owner's tests separately exercise tenant
+enablement, permissions, and campaign reads. Neither test deploys a module
+or sends mail.

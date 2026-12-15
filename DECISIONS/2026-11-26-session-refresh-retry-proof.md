@@ -27,7 +27,8 @@ HKDF-SHA256 independent host MAC root and a new closed purpose,
 session UUID bytes, then the decoded retry key. The initial login credential
 and rotations without a retry key remain OS-CSPRNG-generated. The latter
 are deliberately non-recoverable, not a fallback for an incorrect proof.
-JWT signing and verification remain exclusively RS256.
+JWT signing and verification remain purpose-key pinned; access supports the
+configured RS256 or ES256 algorithm under the [per-key access JWT ADR](./2026-12-08-access-jwt-key-algorithms.md).
 
 ## Decision
 
@@ -79,8 +80,14 @@ if commit consumed the remaining lifetime. Recovery returns the identical
 refresh credential, without a second history
 insert, sliding expiry extension or change to rotation time. It signs a
 fresh access JWT with the currently authorized role and permissions, rather
-than reproducing stale access claims or the old signing key. This is
-idempotent session state, not byte-identical HTTP response replay.
+than reproducing stale access claims or the old signing key. Direct access
+issuance, including login, rotation and recovery, carries a fresh non-nil
+`direct_nonce`: identical session, signing key and NumericDate `iat`/`exp`
+cannot repeat a bearer, even when retry recovery returns the same refresh
+credential. OAuth `jti` remains separate durable registration; the nonce is
+not a replay key or a persisted credential. This is idempotent session state,
+not byte-identical HTTP response replay. See the [canonical JWT claims ADR](./2026-11-25-jwt-canonical-claims.md)
+for the nonce-less direct bearer cutover.
 
 Raw REST refresh and GraphQL HTTP refresh mutations accept the same
 optional secret header. A malformed or repeated header is a bad request,
@@ -155,12 +162,15 @@ and trusted server-side memory, never in client-readable storage or logs.
 A stolen bearer token alone cannot recover the committed successor; theft of
 both bearer and proof is still credential compromise. This is not
 sender-constrained authentication. TLS, client storage discipline, avoiding
-header logging and normal credential revocation remain required. Client
-integration across standalone Storefront runtime/tenant-policy composition,
-Next Storefront and mobile/other native paths, mounted browser/BFF/cross-replica
-verification, generated API header
-documentation, and failure-injection verification remain pending. Without a proof-bearing
-client, a lost response is not recoverable.
+header logging and normal credential revocation remain required. Client integration across standalone Storefront runtime/tenant-policy
+composition, Next Storefront and other native paths, mounted browser/BFF/
+cross-replica verification, generated API header documentation, and
+failure-injection verification remain pending. Mobile raw GraphQL refresh
+sends the secret proof and, when a direct access projection is available, the
+expected session ID; it rejects a different tenant, subject or session without
+retry. Opaque credential-only callers omit the optional header; malformed
+JWT-shaped projections fail before I/O. Without a proof-bearing client, a
+lost response is not recoverable.
 
 ## Invariants
 
@@ -206,7 +216,10 @@ into credential recovery.
 Source regressions cover canonical singleton admission, domain and session
 separation, lost response with old/new cookie, wrong/missing proof,
 unchanged persisted deadline/history, key reuse, and post-grace revocation.
-Run scoped Auth and server checks, mounted REST and GraphQL request/error
+The JWT regression freezes signing time to prove distinct direct bearers and
+nonces; the lifecycle regression tracks them across login, rotation, both
+recovery presentations and a subsequent operation. Run scoped Auth and server
+checks, mounted REST and GraphQL request/error
 mapping, PostgreSQL concurrency and history retention, cross-replica
 lost-response injection, client storage/header redaction and API reference
 verification. Compilation and runtime checks are not yet executed.
@@ -240,9 +253,17 @@ the refresh response before persisting its cookie. Next Admin binds Auth.js
 identity to the direct session ID from the Auth-issued response and requires
 it for backend refresh/logout. Its fast GraphQL path and refreshed access
 projection compare tenant, subject and session ID, and 409 is not automatically
-retryable. GraphQL sign-out with an explicit authenticated session remains
-bound to the validated server principal. Old Auth.js identities missing the ID
-must sign in again. No new persisted credential or cryptographic scheme.
+retryable. Mobile raw GraphQL refresh uses the same optional precondition from
+its direct access projection and checks tenant, subject and session in the
+response; it does not authenticate decoded claims. Queued mobile session reads
+and HTTP 401 recovery re-observe the current session after an older operation
+instead of inheriting its stale result or failure; a replacement can read or
+refresh independently, while a still-current uncertain refresh claim remains
+pinned. Mobile GraphQL sign-out sends the selected session's explicit bearer,
+not a different static host-client bearer. GraphQL sign-out with an explicit
+authenticated session remains bound to the validated server principal. Old
+Auth.js identities missing the ID must sign in again. No new persisted
+credential or cryptographic scheme.
 
 The precondition does not authenticate decoded JWT claims; the Auth server
 still validates signatures, live state and authorization. It does not bind

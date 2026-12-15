@@ -72,7 +72,7 @@ impl RuntimeLocalePreferences {
                     || candidate
                         .strip_prefix(range)
                         .is_some_and(|tail| tail.starts_with('-')))
-                    .then_some((range.len(), *quality))
+                .then_some((range.len(), *quality))
             })
             .max_by_key(|(length, _)| *length)
             .map(|(_, quality)| quality)
@@ -80,14 +80,12 @@ impl RuntimeLocalePreferences {
 
     /// Whether a canonical candidate is not explicitly excluded.
     pub fn allows(&self, candidate: &str) -> bool {
-        self.named_quality(candidate)
-            .or_else(|| {
-                self.ranges
-                    .iter()
-                    .find(|(locale, _)| locale.is_none())
-                    .map(|(_, quality)| *quality)
-            })
-            != Some(0)
+        self.named_quality(candidate).or_else(|| {
+            self.ranges
+                .iter()
+                .find(|(locale, _)| locale.is_none())
+                .map(|(_, quality)| *quality)
+        }) != Some(0)
     }
 
     /// Whether a canonical candidate is covered by a positive wildcard.
@@ -299,8 +297,8 @@ pub fn build_locale_candidates<'a>(
 mod tests {
     use super::{
         RuntimeLocale, RuntimeLocalePreferences, StoredLocale, TenantLocale,
-        UNKNOWN_PROVENANCE_LOCALE, build_locale_candidates, extract_locale_tag_from_header, is_valid_locale_tag,
-        locale_primary_language, locale_tags_match, normalize_locale_tag,
+        UNKNOWN_PROVENANCE_LOCALE, build_locale_candidates, extract_locale_tag_from_header,
+        is_valid_locale_tag, locale_primary_language, locale_tags_match, normalize_locale_tag,
     };
 
     #[test]

@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:graphql/client.dart';
 
 import 'auth_session_store.dart';
+import 'direct_access_projection.dart';
 
 abstract class RefreshTokenService {
   /// Null means a confirmed rejection or an absent refresh credential.
@@ -10,9 +11,12 @@ abstract class RefreshTokenService {
   Future<AuthSession?> refresh(AuthSession session);
 }
 
-/// Intentionally contains neither a credential nor a raw transport error.
+/// Diagnostics contain neither a credential nor a raw transport error.
 class RefreshUnconfirmed implements Exception {
-  const RefreshUnconfirmed();
+  const RefreshUnconfirmed([this.session]);
+
+  /// Identity for explicit, conditional recovery; never included in diagnostics.
+  final AuthSession? session;
 
   @override
   String toString() => 'Session refresh was not confirmed';
@@ -50,11 +54,17 @@ class GraphQlRefreshTokenService implements RefreshTokenService {
   @override
   Future<AuthSession?> refresh(AuthSession session) async {
     final refreshToken = session.refreshToken;
-    if (refreshToken == null || refreshToken.isEmpty) {
+    if (refreshToken == null || refreshToken.trim().isEmpty) {
       return null;
     }
     if (_lastAttemptToken == refreshToken) {
-      throw const RefreshUnconfirmed();
+      throw RefreshUnconfirmed(session);
+    }
+    final expected = directAccessProjection(session.accessToken);
+    // Opaque credential-only callers remain supported; a malformed JWT-shaped
+    // projection must not silently downgrade to an unbound refresh.
+    if (expected == null && session.accessToken.contains('.')) {
+      throw RefreshUnconfirmed(session);
     }
 
     final retryKey = _newRetryKey();
@@ -74,6 +84,7 @@ class GraphQlRefreshTokenService implements RefreshTokenService {
             context: Context.fromList([
               HttpLinkHeaders(headers: {
                 'x-rustok-refresh-retry-key': retryKey,
+                if (expected != null) rustokExpectedSessionIdHeader: expected.sessionId,
               }),
             ]),
             fetchPolicy: FetchPolicy.noCache,
@@ -104,7 +115,7 @@ class GraphQlRefreshTokenService implements RefreshTokenService {
         }
         // Conflict, rate limiting, and other explicit rejections are not
         // automatic retries and do not establish that the lineage is dead.
-        throw const RefreshUnconfirmed();
+        throw RefreshUnconfirmed(session);
       }
 
       final payload = result.data?['refreshToken'];
@@ -114,11 +125,16 @@ class GraphQlRefreshTokenService implements RefreshTokenService {
       final accessToken = payload['accessToken'];
       final successor = payload['refreshToken'];
       final expiresIn = payload['expiresIn'];
-      if (accessToken is! String || accessToken.isEmpty ||
-          successor is! String || successor.isEmpty ||
+      if (accessToken is! String || accessToken.trim().isEmpty ||
+          successor is! String || successor.trim().isEmpty ||
           successor == refreshToken || expiresIn is! int || expiresIn <= 0 ||
           expiresIn > 2592000) {
         continue;
+      }
+      // A different tenant, subject or session is an explicit inconsistency,
+      // not an ambiguous transport failure. Never retry or publish it.
+      if (expected != null && !expected.matches(directAccessProjection(accessToken))) {
+        throw RefreshUnconfirmed(session);
       }
       // Use the earlier request-start sample so delivery latency cannot
       // extend the advertised lifetime. Do not retain an expired result.
@@ -132,6 +148,6 @@ class GraphQlRefreshTokenService implements RefreshTokenService {
         expiresAt: expiresAt,
       );
     }
-    throw const RefreshUnconfirmed();
+    throw RefreshUnconfirmed(session);
   }
 }

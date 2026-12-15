@@ -2984,6 +2984,54 @@ fn length_conversion_advice_preserves_the_target_type() {
 }
 
 #[test]
+fn include_scan_accepts_rust_string_literals_and_macro_delimiters() {
+    let source = r####"const SAMPLE: &str = r##"include!(r#"fake.rs"#);"##;
+include!(r#"raw.rs"#);
+include!["escaped\u{2e}rs"];
+include! { "braced.rs" }
+include!("with-comma.rs",);
+include!(/* real comment */ r"comment.rs");
+include!(concat!("dynamic", ".rs"));
+include!("not-a-rust-file.txt");
+include!(b"byte.rs");
+include!(c"c-string.rs");
+"####;
+    let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
+    let includes: Vec<_> = findings.iter()
+        .filter(|finding| finding.pattern_id == "P-ZERO-INCLUDE")
+        .collect();
+    assert_eq!(includes.iter().map(|finding| finding.line).collect::<Vec<_>>(), [2, 3, 4, 5, 6]);
+    for (finding, module) in includes.iter().zip(["raw", "escaped", "braced", "with-comma", "comment"]) {
+        let fix = finding.suggested_fix.as_deref().unwrap();
+        if module == "with-comma" {
+            assert!(fix.contains("valid Rust module identifier"));
+        } else {
+            assert!(fix.contains(&format!("Declare mod {module};")));
+        }
+        assert_eq!(finding.confidence, rustok_doctor::Confidence::High);
+    }
+}
+
+#[test]
+fn include_scan_preserves_all_occurrences_on_the_same_line() {
+    let source = r##"const SAMPLE: &str = r#"include!("fake.rs");"#;
+include!("first.rs"); include!("second.rs"); include!("first.rs");
+mod pricing_shim {}
+include!("third.rs"); include!("fourth.rs");
+"##;
+    let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
+    let includes: Vec<_> = findings.iter()
+        .filter(|finding| finding.pattern_id == "P-ZERO-INCLUDE")
+        .collect();
+    assert_eq!(includes.iter().map(|finding| finding.line).collect::<Vec<_>>(), [2, 2, 2, 4, 4]);
+    for (finding, name) in includes.iter().zip(["first", "second", "first", "third", "fourth"]) {
+        assert!(finding.message.contains(&format!("{name}.rs")));
+        assert_eq!(finding.confidence, rustok_doctor::Confidence::High);
+    }
+    assert_eq!(findings.iter().filter(|finding| finding.pattern_id == "P-SHADOW-MACRO-HIJACK").count(), 2);
+}
+
+#[test]
 fn include_scan_preserves_multiline_positions_and_ignores_literal_text() {
     let source = r##"const EXAMPLE: &str = r#"include!("fake.rs");"#;
 fn unrelated() { let unrelated_shim = 1; }
@@ -3166,4 +3214,361 @@ struct Ordinary { source: String }
     assert!(collisions.iter().all(|f| f.confidence == rustok_doctor::Confidence::Heuristic));
     assert!(collisions.iter().all(|f| f.evidence == rustok_doctor::Evidence::Ast
         && !f.suggested_fix.as_deref().unwrap_or("").contains("source(false)")));
+}
+
+#[test]
+fn ast_execution_context_does_not_leak_into_nested_const_or_static_items() {
+    // Syntactic fixtures deliberately exercise calls irrespective of const evaluation.
+    let source = r#"async fn run() {
+    loop {
+        const C: () = {
+            std::thread::sleep(duration);
+            let scratch = Vec::with_capacity(8);
+        };
+        static S: () = {
+            std::fs::read(path);
+            let scratch = Vec::with_capacity(8);
+        };
+        std::thread::sleep(duration);
+        let scratch = Vec::with_capacity(8);
+        break;
+    }
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/runtime.rs"), source);
+    for (rule, expected) in [
+        ("P-SYNC-SLEEP-AWAIT", &[11][..]),
+        ("P-BLOCKING-IO-IN-ASYNC", &[][..]),
+        ("P-RUST-REUSE-HOT-ALLOCATIONS", &[12][..]),
+    ] {
+        let lines: Vec<_> = findings.iter()
+            .filter(|f| f.pattern_id == rule && f.evidence == rustok_doctor::Evidence::Ast)
+            .map(|f| f.line)
+            .collect();
+        assert_eq!(lines, expected, "{rule}");
+    }
+}
+
+#[test]
+fn ast_test_only_array_and_repeat_expressions_do_not_leak_into_production() {
+    let source = r#"async fn run() {
+    #[cfg(test)]
+    [std::fs::read(path)];
+    #[cfg(test)]
+    [std::thread::sleep(duration); 1];
+    #[cfg(any(test, feature = "optional"))]
+    [std::fs::read(path)];
+    [std::thread::sleep(duration); 1];
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/runtime.rs"), source);
+    for (rule, expected) in [
+        ("P-BLOCKING-IO-IN-ASYNC", &[7][..]),
+        ("P-SYNC-SLEEP-AWAIT", &[8][..]),
+    ] {
+        let lines: Vec<_> = findings.iter()
+            .filter(|f| f.pattern_id == rule && f.evidence == rustok_doctor::Evidence::Ast)
+            .map(|f| f.line)
+            .collect();
+        assert_eq!(lines, expected, "{rule}");
+    }
+}
+
+#[test]
+fn async_blocking_io_respects_execution_boundaries() {
+    let source = r#"async fn outer() {
+    std::thread::sleep(duration);
+    std::fs::read(path);
+    let builder = std::process::Command::new("tool");
+    std::process::Command::new("tool").arg("arg").output();
+    let later = || { std::thread::sleep(duration); std::fs::read(path); };
+    tokio::task::spawn_blocking(|| std::fs::read(path)).await;
+    fn nested() { std::thread::sleep(duration); std::fs::read(path); }
+    let future = async { std::fs::read(path); };
+}
+fn sync() {
+    let future = async { std::thread::sleep(duration); };
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/runtime.rs"), source);
+    for (rule, expected) in [
+        ("P-SYNC-SLEEP-AWAIT", &[2, 12][..]),
+        ("P-BLOCKING-IO-IN-ASYNC", &[3, 5, 9][..]),
+    ] {
+        let lines: Vec<_> = findings.iter().filter(|f| f.pattern_id == rule)
+            .map(|f| { assert_eq!(f.evidence, rustok_doctor::Evidence::Ast); f.line }).collect();
+        assert_eq!(lines, expected, "{rule}");
+    }
+}
+
+#[test]
+fn unrelated_checks_do_not_suppress_network_allocation_candidates() {
+    let source = r#"fn unbounded() {
+    let len = u32::from_be_bytes(buf) as usize;
+    validate_header(header)?;
+    let limit = MAX_OTHER;
+    let capacity = len.max(32);
+    let bytes = vec![0u8; len];
+}
+fn other_name() {
+    let len = u32::from_be_bytes(buf) as usize;
+    let bytes = vec![0u8; length];
+}
+fn bounded() {
+    let len = u32::from_be_bytes(buf) as usize;
+    ensure_frame_size(len, max)?;
+    let bytes = Vec::with_capacity(len);
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/protocol.rs"), source);
+    let lines: Vec<_> = findings.iter().filter(|f| f.pattern_id == "P-UNBOUNDED-ALLOC-OOM")
+        .map(|f| f.line).collect();
+    assert_eq!(lines, [2]);
+}
+
+#[test]
+fn select_review_requires_a_call_in_a_tokio_shaped_macro() {
+    let source = r#"async fn run() {
+    tokio::select! { _ = writer.write_all(bytes) => {} }
+    custom::select! { _ = writer.write_all(bytes) => {} }
+    tokio::select! { _ = operation(writer.lock) => {} }
+    tokio::select! { _ = rx.recv() => { writer.write_all(bytes).await; } }
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/runtime.rs"), source);
+    let lines: Vec<_> = findings.iter().filter(|f| f.pattern_id == "P-RUST-SELECT-CANCEL-UNSAFE")
+        .map(|f| f.line).collect();
+    assert_eq!(lines, [2]);
+}
+
+#[test]
+fn sql_interpolation_tracks_direct_appends_and_scope_sensitive_clears() {
+    let source = r#"fn run(db: Db, input: &str) {
+    let mut sql = String::new();
+    {
+        sql.push_str(&format!("SELECT {}", input));
+    }
+    db.execute_unprepared(&sql);
+    if condition {
+        sql.clear();
+    }
+    db.execute_unprepared(&sql);
+    sql.clear();
+    db.execute_unprepared(&sql);
+    let fragment = format!(" WHERE id = {}", input);
+    sql += &fragment;
+    db.execute_unprepared(&sql);
+    {
+        let mut sql = String::new();
+        sql.push_str(&fragment);
+        db.execute_unprepared(&sql);
+        sql.clear();
+        db.execute_unprepared(&sql);
+    }
+    db.execute_unprepared(&sql);
+    sql.clear();
+    sql += "SELECT 1";
+    db.execute_unprepared(&sql);
+    sql += &format!(" WHERE id = {}", input);
+    db.execute_unprepared(&sql);
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/sql.rs"), source);
+    let lines: Vec<_> = findings.iter()
+        .filter(|finding| finding.pattern_id == "P-RAW-SQL-INTERP")
+        .map(|finding| finding.line)
+        .collect();
+    assert_eq!(lines, [6, 10, 15, 19, 23, 28]);
+}
+
+#[test]
+fn sql_interpolation_follows_direct_aliases_and_nearest_shadow() {
+    let source = r#"fn run(db: Db, input: &str) {
+    let sql = format!("SELECT {}", input);
+    let copied = sql.clone();
+    let borrowed = &sql;
+    db.execute_unprepared(&copied);
+    db.execute_unprepared(borrowed);
+    let mut assigned = "SELECT 1".to_owned();
+    assigned = copied;
+    db.execute_unprepared(&assigned);
+    {
+        let sql = "SELECT 1".to_owned();
+        let clean = &sql;
+        db.execute_unprepared(clean);
+    }
+    let moved = sql;
+    db.execute_unprepared(&moved);
+    assigned = "SELECT 1".to_owned();
+    db.execute_unprepared(&assigned);
+    let unknown = moved.as_bytes();
+    db.execute_unprepared(unknown);
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/sql.rs"), source);
+    let lines: Vec<_> = findings.iter()
+        .filter(|finding| finding.pattern_id == "P-RAW-SQL-INTERP")
+        .map(|finding| finding.line)
+        .collect();
+    assert_eq!(lines, [5, 6, 9, 16]);
+}
+
+#[test]
+fn sql_interpolation_preserves_outer_assignments_and_scans_all_calls_on_a_line() {
+    let source = r##"fn write(db: Db, input: &str) {
+    let mut sql = format!("SELECT {}", input);
+    sql == "SELECT 1";
+    db.execute_unprepared(&sql);
+    {
+        sql = "SELECT 1".to_owned();
+    }
+    db.execute_unprepared(&sql);
+    sql = "SELECT 1".to_owned();
+    db.execute_unprepared(&sql);
+    {
+        sql = alloc::format!("SELECT {}", input);
+    }
+    db.execute_unprepared(&sql);
+    let safe = format!("SELECT {}", 1);
+    db.execute_unprepared(&safe); db.execute_unprepared(&format!("SELECT {}", input));
+    db.execute_unprepared(&format!("SELECT {}", "prefix".to_owned() + input + "suffix"));
+    db.execute_unprepared(&format!("SELECT {}", r#"items"#));
+}
+"##;
+    let findings = rustok_doctor::scan_source(Path::new("src/sql.rs"), source);
+    let lines: Vec<_> = findings.iter().filter(|f| f.pattern_id == "P-RAW-SQL-INTERP")
+        .map(|f| f.line).collect();
+    assert_eq!(lines, [4, 8, 14, 16, 17]);
+}
+
+#[test]
+fn transactional_publications_respect_deferred_execution_scopes() {
+    let source = r#"async fn write(txn: &DatabaseTransaction) {
+    event_bus.publish(event()).await;
+    let later = || event_bus.publish(event());
+    let future = async { event_bus.publish(event()).await; };
+    async fn nested() { event_bus.publish(event()).await; }
+}
+async fn announce() {
+    let later = || db.begin();
+    event_bus.publish(event()).await;
+}
+async fn independent() {
+    let future = async {
+        let txn = db.begin().await;
+        event_publisher.publish(event()).await;
+    };
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
+    let lines: Vec<_> = findings.iter().filter(|f| f.pattern_id == "P-OUTBOX-DETACHED")
+        .map(|f| { assert_eq!(f.evidence, rustok_doctor::Evidence::Ast); f.line }).collect();
+    assert_eq!(lines, [2, 14]);
+    let method = "impl Service { async fn write(&self, tx: &DatabaseTransaction) { self.event_bus.publish(event()).await; } }";
+    assert!(rustok_doctor::scan_source(Path::new("src/service.rs"), method)
+        .iter().any(|f| f.pattern_id == "P-OUTBOX-DETACHED"));
+}
+
+#[test]
+fn lock_order_requires_direct_lock_shaped_acquisition() {
+    let source = r#"impl Store {
+    fn first(&self) {
+        let a = self.a.lock();
+        let b = self.b.lock();
+    }
+    fn unrelated_read(&self) {
+        let b = self.b.read(buffer);
+        let a = self.a.lock();
+    }
+    fn fallback(&self) {
+        let b = self.b.lock().unwrap_or_else(|_| other());
+        let a = self.a.lock();
+    }
+    fn real_reverse(&self) {
+        let b = self.b.lock().expect("lock");
+        let a = self.a.lock();
+    }
+}
+async fn read_file() {
+    let count = file.read(buffer)?;
+    remote().await;
+}
+async fn release() {
+    let guard = mutex.lock()?;
+    core::mem::drop(guard);
+    remote().await;
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/store.rs"), source);
+    let cycles: Vec<_> = findings.iter().filter(|f| f.pattern_id == "P-RUST-LOCK-ORDER-CYCLE")
+        .map(|f| f.line).collect();
+    assert_eq!(cycles, [16]);
+    assert!(findings.iter().all(|f| f.pattern_id != "P-SYNC-LOCK-AWAIT"));
+}
+
+#[test]
+fn tenant_fallback_prefers_specific_diagnostic_without_hiding_independent_identity() {
+    let source = r#"fn resolve(owner: Option<Uuid>, user: Option<Uuid>, tenant: Option<Uuid>) {
+    let tenant_id = owner.unwrap_or_else(uuid::Uuid::nil);
+    let tenant_id = tenant.unwrap_or(uuid::Uuid::nil()); let user_id = user.unwrap_or_default();
+    let tenant_id = tenant.unwrap_or_else(core::default::Default::default);
+    if entity.tenant_id != tenant_id { return Err(Error::Forbidden); }
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
+    let tenant: Vec<_> = findings.iter().filter(|f| f.pattern_id == "P-TENANT-FALLBACK-LEAK").collect();
+    assert_eq!(tenant.iter().map(|f| f.line).collect::<Vec<_>>(), [2, 3, 4, 5]);
+    assert!(tenant[3].suggested_fix.as_deref().unwrap_or("").contains("Keep the defensive check"));
+    let identities: Vec<_> = findings.iter().filter(|f| f.pattern_id == "P-NIL-IDENTITY-FALLBACK")
+        .map(|f| f.line).collect();
+    assert_eq!(identities, [3]);
+}
+
+#[test]
+fn invariant_comments_do_not_leak_from_completed_statements() {
+    let source = r#"fn run() {
+    let first = parse("fixed").expect("fixed"); // INVARIANT: first only
+    let second = parse(input).expect("dynamic");
+    // INVARIANT: known input
+    let third = parse("fixed").expect("fixed");
+    let fourth = parse(other) // INVARIANT: fourth only
+        .expect("known");
+    let unrelated = ready(); // INVARIANT: unrelated statement
+    let fifth = parse(input)
+        .expect("dynamic");
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
+    let lines: Vec<_> = findings.iter().filter(|f| f.pattern_id == "P-ZERO-PANIC-PROD")
+        .map(|f| f.line).collect();
+    assert_eq!(lines, [2, 3, 10]);
+}
+
+#[test]
+fn test_skip_requires_unconditional_log_and_success_shaped_return() {
+    let source = r#"fn scenario() {
+    if absent() {
+        #[cfg(feature = "log")]
+        eprintln!("skipping");
+        return Ok(());
+    }
+    if absent() {
+        eprintln!("skipping");
+        #[cfg(feature = "early")]
+        return Ok(());
+    }
+    if absent() {
+        eprintln!("skipping");
+        return custom::Ok(());
+    }
+    if absent() {
+        eprintln!("skipping");
+        return core::result::Result::Ok(core::option::Option::None);
+    }
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("tests/skip.rs"), source);
+    let lines: Vec<_> = findings.iter().filter(|f| f.pattern_id == "P-TEST-SKIP-AS-PASS")
+        .map(|f| f.line).collect();
+    assert_eq!(lines, [18]);
 }

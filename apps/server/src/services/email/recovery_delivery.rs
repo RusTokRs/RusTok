@@ -6,31 +6,45 @@ use rustok_api::{PortActor, PortContext, PortError};
 use rustok_auth::recovery_email::{
     RecoveryEmailAttempt, RecoveryEmailDelivery, RecoveryEmailOutcome, RecoveryEmailPurpose,
 };
-use rustok_email::EmailTemplateProvider;
-use rustok_email_ports::{EmailDeliveryReceipt, EmailDeliveryRequest, EmailProviderMode};
+use rustok_email_ports::{
+    EmailDeliveryReceipt, EmailDeliveryRequest, EmailProviderMode, EmailTemplateError,
+    EmailTemplateProvider,
+};
 
 /// Reuse the existing localized Auth templates and escaping, never render a
 /// second version of the password reset or verification email.
 struct RecoveryTemplates;
 
 impl EmailTemplateProvider for RecoveryTemplates {
-    fn namespace(&self) -> &str { "auth" }
+    fn namespace(&self) -> &str {
+        "auth"
+    }
 
-    fn render(&self, template: &str, locale: &str, vars: &serde_json::Value)
-        -> Option<std::result::Result<RenderedEmail, EmailError>>
-    {
-        let required = |name: &str| vars.get(name).and_then(serde_json::Value::as_str)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| EmailError::Template("Missing recovery template variable".into()));
+    fn render(
+        &self,
+        template: &str,
+        locale: &str,
+        vars: &serde_json::Value,
+    ) -> Option<std::result::Result<RenderedEmail, EmailTemplateError>> {
+        let required = |name: &str| {
+            vars.get(name)
+                .and_then(serde_json::Value::as_str)
+                .filter(|s| !s.is_empty())
+                .ok_or(EmailTemplateError::InvalidVariables)
+        };
         let rendered = match template {
-            "auth/password_reset" => required("reset_url")
-                .and_then(|url| render_password_reset(locale, url)),
-            "auth/email_verification" => required("verification_token").and_then(|token|
-                required("verification_url").and_then(|url| render_email_verification(locale, token, url))),
+            "auth/password_reset" => required("reset_url").and_then(|url| {
+                render_password_reset(locale, url).map_err(|_| EmailTemplateError::RenderFailed)
+            }),
+            "auth/email_verification" => required("verification_token").and_then(|token| {
+                required("verification_url").and_then(|url| {
+                    render_email_verification(locale, token, url)
+                        .map_err(|_| EmailTemplateError::RenderFailed)
+                })
+            }),
             _ => return None,
         };
-        // Tera errors may include sensitive input. Do not forward them.
-        Some(rendered.map_err(|_| EmailError::Template("Recovery template rendering failed".into())))
+        Some(rendered)
     }
 }
 

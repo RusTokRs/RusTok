@@ -86,7 +86,7 @@ solution reconciliation uses the same topic visibility rule.
 - uses `rustok-content` only as a shared helper/orchestration dependency;
 - uses `rustok-taxonomy` as the canonical Category owner (identity, localized copy, hierarchy, routes and presentation);
 - uses `rustok-taxonomy` as a shared dictionary for tag identity;
-- uses the Media owner port for attachment reference retention/release; Forum does not read Media tables.
+- uses `rustok-media-ports` for attachment reference retention, release and reconciliation; Forum does not read Media tables or link the Media implementation in production. The host still composes the Media provider.
 - Forum Search takes its optional `rustok-profiles-ports::ProfileSummaryReader` from
   the distribution's runtime extensions. The selected Profiles owner decides what an
   anonymous reader may see for the exact tenant, author and document locale. Topics

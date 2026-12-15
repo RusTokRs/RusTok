@@ -21,6 +21,22 @@ const storefrontMobileCatalogQuery = r'''
   }
 ''';
 
+const storefrontMobileCatalogPageQuery = r'''
+query StorefrontMobileCatalogPage($locale: String, $filter: StorefrontProductCatalogFilter) {
+  storefrontProductCatalog(locale: $locale, filter: $filter) {
+    total page perPage hasNext
+    items { id title handle vendor productType tags priceFrom { currencyCode amount compareAtAmount onSale } }
+  }
+}''';
+
+const storefrontMobileProductQuery = r'''
+query StorefrontMobileProduct($locale: String, $id: UUID, $handle: String) {
+  storefrontProduct(locale: $locale, id: $id, handle: $handle) {
+    id status translations { locale title handle description }
+    variants { id title sku inStock prices { currencyCode amount } }
+  }
+}''';
+
 const storefrontMobileCartQuery = r'''
   query StorefrontMobileCart($id: UUID!) {
     storefrontCart(id: $id) {
@@ -142,15 +158,21 @@ class GraphQlStorefrontCatalogRepository extends StorefrontCatalogRepository {
   final GraphQLClient _client;
   final String locale;
   final StorefrontCartIdStore _cartIdStore;
+  Future<StorefrontCartWriteResult>? _cartCreation;
 
+  /// Synchronous cache only; repository operations await hydration themselves.
   String? get cartId => _cartIdStore.read();
+  Future<String?> _readyCartId() async {
+    await _cartIdStore.ready();
+    return _cartIdStore.read();
+  }
 
   @override
   Future<List<StorefrontProductSummary>> featuredProducts() async {
     final result = await _client.query(
       QueryOptions(
         document: gql(storefrontMobileCatalogQuery),
-        fetchPolicy: FetchPolicy.cacheAndNetwork,
+        fetchPolicy: FetchPolicy.networkOnly,
         variables: <String, dynamic>{
           'input': <String, dynamic>{
             'query': '',
@@ -167,13 +189,11 @@ class GraphQlStorefrontCatalogRepository extends StorefrontCatalogRepository {
     }
 
     final payload = result.data?['storefrontSearch'];
-    if (payload is! Map<String, dynamic>) {
-      return const <StorefrontProductSummary>[];
-    }
+    if (payload is! Map<String, dynamic>) throw const FormatException('Catalog response is incomplete');
 
     final items = payload['items'];
-    if (items is! List) {
-      return const <StorefrontProductSummary>[];
+    if (items is! List || !items.every((item) => item is Map<String, dynamic>)) {
+      throw const FormatException('Catalog items are invalid');
     }
 
     return List.unmodifiable(
@@ -185,36 +205,114 @@ class GraphQlStorefrontCatalogRepository extends StorefrontCatalogRepository {
   }
 
   @override
+  Future<StorefrontCatalogPage> catalog({int page = 1, int perPage = 12}) async {
+    if (page < 1 || perPage < 1 || perPage > 48) throw const FormatException('Catalog page is invalid');
+    final result = await _client.query(QueryOptions(document: gql(storefrontMobileCatalogPageQuery),
+      fetchPolicy: FetchPolicy.networkOnly, variables: <String, dynamic>{'locale': locale,
+        'filter': <String, dynamic>{'page': page, 'perPage': perPage, 'sortBy': 'published_at', 'sortDirection': 'desc'}}));
+    if (result.hasException) throw result.exception!;
+    final payload = result.data?['storefrontProductCatalog'];
+    if (payload is! Map<String, dynamic>) throw const FormatException('Catalog response is incomplete');
+    final receivedPage = payload['page'];
+    final receivedPerPage = payload['perPage'];
+    final total = payload['total'];
+    final hasNext = payload['hasNext'];
+    final items = payload['items'];
+    if (receivedPage is! int || receivedPage != page || receivedPerPage is! int || receivedPerPage != perPage ||
+        total is! int || total < 0 || hasNext is! bool || items is! List ||
+        !items.every((item) => item is Map<String, dynamic>)) throw const FormatException('Catalog pagination is invalid');
+    if (items.length > perPage || (total == 0 && (items.isNotEmpty || hasNext)) || (hasNext && items.isEmpty)) {
+      throw const FormatException('Catalog pagination is inconsistent');
+    }
+    return StorefrontCatalogPage(items: List.unmodifiable(items.cast<Map<String, dynamic>>().map(_catalogProduct)),
+      page: receivedPage, perPage: receivedPerPage, total: total, hasNext: hasNext);
+  }
+
+  @override
+  Future<StorefrontProductDetail?> product({String? id, String? handle}) async {
+    final subject = _nonEmpty(id) ?? _nonEmpty(handle);
+    if (subject == null) return null;
+    final result = await _client.query(QueryOptions(document: gql(storefrontMobileProductQuery),
+      fetchPolicy: FetchPolicy.networkOnly, variables: <String, dynamic>{'locale': locale,
+        if (_nonEmpty(id) != null) 'id': _nonEmpty(id) else 'handle': _nonEmpty(handle)}));
+    if (result.hasException) throw result.exception!;
+    if (result.data == null || !result.data!.containsKey('storefrontProduct')) throw const FormatException('Product response is unavailable');
+    if (result.data!['storefrontProduct'] == null) return null;
+    final payload = result.data!['storefrontProduct'];
+    if (payload is! Map<String, dynamic>) throw const FormatException('Product response is invalid');
+    final productId = _readString(payload, 'id');
+    if (productId.isEmpty || (_nonEmpty(id) != null && productId.toLowerCase() != _nonEmpty(id)!.toLowerCase())) throw const FormatException('Product response does not match the selector');
+    final translations = payload['translations'];
+    final variants = payload['variants'];
+    if (translations is! List || variants is! List ||
+        !translations.every((item) => item is Map<String, dynamic>) ||
+        !variants.every((item) => item is Map<String, dynamic>)) throw const FormatException('Product data is incomplete');
+    final translated = translations.whereType<Map<String, dynamic>>().toList();
+    Map<String, dynamic>? selected;
+    for (final item in translated) { if (item['locale'] == locale) { selected = item; break; } }
+    selected ??= translated.isEmpty ? null : translated.first;
+    final variantItems = <StorefrontProductVariant>[];
+    for (final item in variants.cast<Map<String, dynamic>>()) {
+      final variantId = _readString(item, 'id');
+      if (variantId.isEmpty || item['inStock'] is! bool) throw const FormatException('Product variant data is incomplete');
+      variantItems.add(StorefrontProductVariant(id: variantId, title: _readString(item, 'title'),
+        sku: _readOptionalString(item, 'sku'), inStock: item['inStock'] == true, priceLabel: _variantPriceLabel(item)));
+    }
+    return StorefrontProductDetail(id: productId, title: selected == null ? productId : (_nonEmpty(_readString(selected, 'title')) ?? productId),
+      description: selected == null ? null : _readOptionalString(selected, 'description'), variants: variantItems);
+  }
+
+  @override
   Future<List<StorefrontCartLine>> cartLines() async {
-    final id = cartId?.trim();
+    final id = (await _readyCartId())?.trim();
     if (id == null || id.isEmpty) {
       return const <StorefrontCartLine>[];
     }
 
-    final result = await _client.query(
-      QueryOptions(
-        document: gql(storefrontMobileCartQuery),
-        fetchPolicy: FetchPolicy.cacheAndNetwork,
-        variables: <String, dynamic>{'id': id},
-      ),
-    );
-
-    if (result.hasException) {
-      throw result.exception!;
-    }
-
-    final payload = result.data?['storefrontCart'];
-    if (payload is! Map<String, dynamic>) {
+    final payload = await _cartPayload(id);
+    final currentId = (await _readyCartId())?.trim();
+    if (currentId?.toLowerCase() != id.toLowerCase()) return cartLines();
+    if (payload == null) {
+      await _cartIdStore.clearIfMatches(id);
       return const <StorefrontCartLine>[];
     }
-
     return _cartLinesFromPayload(payload);
   }
 
+  Future<Map<String, dynamic>?> _cartPayload(String id) async {
+    final result = await _client.query(QueryOptions(document: gql(storefrontMobileCartQuery),
+      fetchPolicy: FetchPolicy.networkOnly, variables: <String, dynamic>{'id': id}));
+    if (result.hasException) throw result.exception!;
+    if (result.data == null || !result.data!.containsKey('storefrontCart')) {
+      throw const FormatException('Cart response is incomplete');
+    }
+    final payload = result.data!['storefrontCart'];
+    if (payload == null) return null;
+    if (payload is! Map<String, dynamic>) throw const FormatException('Cart response is incomplete');
+    if (_readString(payload, 'id').toLowerCase() != id.toLowerCase()) throw const FormatException('Cart reference mismatch');
+    return payload;
+  }
+
   @override
-  Future<StorefrontCartWriteResult> createCart(
-    StorefrontCreateCartDraft draft,
-  ) async {
+  Future<StorefrontCartWriteResult> createCart(StorefrontCreateCartDraft draft) async {
+    final pending = _cartCreation;
+    if (pending != null) return pending;
+    final future = _createCart(draft);
+    _cartCreation = future;
+    try { return await future; } finally { if (identical(_cartCreation, future)) _cartCreation = null; }
+  }
+
+  Future<StorefrontCartWriteResult> _createCart(StorefrontCreateCartDraft draft) async {
+    final existing = (await _readyCartId())?.trim();
+    if (existing != null && existing.isNotEmpty) {
+      final payload = await _cartPayload(existing);
+      final current = (await _readyCartId())?.trim();
+      if (current != null && current.isNotEmpty && current.toLowerCase() != existing.toLowerCase()) return _createCart(draft);
+      if (payload != null && current?.toLowerCase() == existing.toLowerCase()) return _rememberCart(payload);
+      if (payload == null && current?.toLowerCase() == existing.toLowerCase()) await _cartIdStore.clearIfMatches(existing);
+      final replacement = (await _readyCartId())?.trim();
+      if (replacement != null && replacement.isNotEmpty && replacement.toLowerCase() != existing.toLowerCase()) return _createCart(draft);
+    }
     final input = <String, dynamic>{
       if (_nonEmpty(draft.email) != null) 'email': _nonEmpty(draft.email),
       if (_nonEmpty(draft.currencyCode) != null)
@@ -237,6 +335,10 @@ class GraphQlStorefrontCatalogRepository extends StorefrontCatalogRepository {
     }
 
     final payload = _readCartPayload(result.data, 'createStorefrontCart');
+    final createdId = _readString(payload, 'id');
+    if (createdId.isEmpty) throw const FormatException('Cart mutation was not confirmed');
+    final replacement = (await _readyCartId())?.trim();
+    if (replacement != null && replacement.isNotEmpty && replacement.toLowerCase() != createdId.toLowerCase()) return _createCart(draft);
     return _rememberCart(payload);
   }
 
@@ -265,6 +367,7 @@ class GraphQlStorefrontCatalogRepository extends StorefrontCatalogRepository {
     }
 
     final payload = _readCartPayload(result.data, 'addStorefrontCartLineItem');
+    if (_readString(payload, 'id').toLowerCase() != id.toLowerCase()) throw const FormatException('Cart reference mismatch');
     return _rememberCart(payload);
   }
 
@@ -272,7 +375,7 @@ class GraphQlStorefrontCatalogRepository extends StorefrontCatalogRepository {
   Future<StorefrontCartWriteResult> updateCartLine(
     StorefrontUpdateCartLineDraft draft,
   ) async {
-    final id = _requireCartId();
+    final id = await _requireCartId();
     final result = await _client.mutate(
       MutationOptions(
         document: gql(storefrontMobileUpdateCartLineMutation),
@@ -293,12 +396,13 @@ class GraphQlStorefrontCatalogRepository extends StorefrontCatalogRepository {
       result.data,
       'updateStorefrontCartLineItem',
     );
+    if (_readString(payload, 'id').toLowerCase() != id.toLowerCase()) throw const FormatException('Cart reference mismatch');
     return _rememberCart(payload);
   }
 
   @override
   Future<StorefrontCartWriteResult> removeCartLine(String lineId) async {
-    final id = _requireCartId();
+    final id = await _requireCartId();
     final result = await _client.mutate(
       MutationOptions(
         document: gql(storefrontMobileRemoveCartLineMutation),
@@ -315,31 +419,32 @@ class GraphQlStorefrontCatalogRepository extends StorefrontCatalogRepository {
       result.data,
       'removeStorefrontCartLineItem',
     );
+    if (_readString(payload, 'id').toLowerCase() != id.toLowerCase()) throw const FormatException('Cart reference mismatch');
     return _rememberCart(payload);
   }
 
-  StorefrontCartWriteResult _rememberCart(Map<String, dynamic> payload) {
+  Future<StorefrontCartWriteResult> _rememberCart(Map<String, dynamic> payload) async {
     final id = _readString(payload, 'id');
-    if (id.isNotEmpty) {
-      _cartIdStore.write(id);
+    if (id.isEmpty) throw const FormatException('Cart mutation was not confirmed');
+    final current = (await _readyCartId())?.trim();
+    if (current != null && current.isNotEmpty && current.toLowerCase() != id.toLowerCase()) {
+      throw StateError('The current storefront cart changed');
     }
+    if (current == null || current.isEmpty) await _cartIdStore.write(id);
     return StorefrontCartWriteResult(
-      cartId: _cartIdStore.read() ?? id,
+      cartId: id,
       lines: _cartLinesFromPayload(payload),
     );
   }
 
   Future<String> _ensureCartId() async {
-    final id = cartId?.trim();
-    if (id != null && id.isNotEmpty) {
-      return id;
-    }
-    final created = await createCart(StorefrontCreateCartDraft(locale: locale));
-    return created.cartId;
+    final id = (await _readyCartId())?.trim();
+    if (id != null && id.isNotEmpty) return id;
+    return (await createCart(StorefrontCreateCartDraft(locale: locale))).cartId;
   }
 
-  String _requireCartId() {
-    final id = cartId?.trim();
+  Future<String> _requireCartId() async {
+    final id = (await _readyCartId())?.trim();
     if (id == null || id.isEmpty) {
       throw StateError('Create a storefront cart before changing cart lines.');
     }
@@ -352,9 +457,7 @@ Map<String, dynamic> _readCartPayload(
   String rootKey,
 ) {
   final payload = data?[rootKey];
-  if (payload is! Map<String, dynamic>) {
-    return const <String, dynamic>{};
-  }
+  if (payload is! Map<String, dynamic>) throw const FormatException('Cart mutation response is incomplete');
   final nestedCart = payload['cart'];
   if (nestedCart is Map<String, dynamic>) {
     return nestedCart;
@@ -364,8 +467,8 @@ Map<String, dynamic> _readCartPayload(
 
 List<StorefrontCartLine> _cartLinesFromPayload(Map<String, dynamic> payload) {
   final items = payload['lineItems'];
-  if (items is! List) {
-    return const <StorefrontCartLine>[];
+  if (items is! List || !items.every((item) => item is Map<String, dynamic>)) {
+    throw const FormatException('Cart line response is incomplete');
   }
 
   return List.unmodifiable(
@@ -404,15 +507,45 @@ String _cartLinePriceLabel(Map<String, dynamic> item) {
   return '$total $currency';
 }
 
+StorefrontProductSummary _catalogProduct(Map<String, dynamic> item) {
+  final id = _nonEmpty(_readString(item, 'id'));
+  final title = item['title'];
+  final handle = item['handle'];
+  final tags = item['tags'];
+  final price = item['priceFrom'];
+  if (id == null || title is! String || (handle != null && handle is! String) ||
+      (tags != null && (tags is! List || !tags.every((tag) => tag is String))) ||
+      (price != null && price is! Map<String, dynamic>)) throw const FormatException('Catalog product is incomplete');
+  String? priceLabel;
+  if (price is Map<String, dynamic>) {
+    final amount = _nonEmpty(_readString(price, 'amount'));
+    final currency = _nonEmpty(_readString(price, 'currencyCode'));
+    if (amount == null || currency == null || (price['onSale'] != null && price['onSale'] is! bool)) {
+      throw const FormatException('Catalog price is incomplete');
+    }
+    priceLabel = 'From $amount $currency';
+  }
+  final isBundle = _readOptionalString(item, 'productType')?.toLowerCase() == 'bundle' ||
+    (tags is List && tags.whereType<String>().any((tag) => tag.toLowerCase() == 'bundle'));
+  return StorefrontProductSummary(id: id, title: _nonEmpty(title) ?? id,
+    handle: _nonEmpty(handle as String?), description: _readOptionalString(item, 'vendor') ?? 'Published storefront product',
+    priceLabel: priceLabel ?? 'Open product details',
+    badge: price is Map<String, dynamic> && price['onSale'] == true ? 'Sale' : isBundle ? 'Bundle' : null);
+}
+
 StorefrontProductSummary _productFromSearchItem(Map<String, dynamic> item) {
   final details = _decodePayload(item['payload']);
   final id = _readString(item, 'id');
   final title = _readString(item, 'title');
   final snippet = _readOptionalString(item, 'snippet');
   final url = _readOptionalString(item, 'url');
+  final uri = url == null ? null : Uri.tryParse(url);
+  final handle = _readOptionalString(details, 'handle') ?? (uri != null && uri.pathSegments.length >= 2 && uri.pathSegments.contains('products')
+    ? uri.pathSegments.last : null);
 
   return StorefrontProductSummary(
     id: id,
+    handle: handle,
     title: title.isNotEmpty ? title : id,
     description: snippet ?? url ?? 'Published storefront product',
     priceLabel: _priceLabel(details),
@@ -436,6 +569,18 @@ Map<String, dynamic> _decodePayload(Object? value) {
     return const <String, dynamic>{};
   }
   return const <String, dynamic>{};
+}
+
+String _variantPriceLabel(Map<String, dynamic> variant) {
+  final prices = variant['prices'];
+  if (prices is! List) return 'Price unavailable';
+  for (final item in prices.whereType<Map<String, dynamic>>()) {
+    final amount = _readOptionalString(item, 'amount');
+    if (amount == null) continue;
+    final currency = _readOptionalString(item, 'currencyCode');
+    return currency == null ? amount : '$amount $currency';
+  }
+  return 'Price unavailable';
 }
 
 String _priceLabel(Map<String, dynamic> payload) {

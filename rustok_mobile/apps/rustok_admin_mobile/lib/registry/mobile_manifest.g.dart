@@ -142,11 +142,32 @@ const generatedMobileManifest = <MobileModuleEntry>[
     ],
   ),
   MobileModuleEntry(
+    moduleKey: 'rustok_digital_key',
+    routeSegment: 'digital_keys',
+    localeNamespace: 'digital_key',
+    nav: MobileNavMeta(title: 'Digital keys', icon: 'module'),
+    childPages: <MobileChildPage>[
+    ],
+  ),
+  MobileModuleEntry(
+    moduleKey: 'rustok_email',
+    routeSegment: 'email',
+    localeNamespace: 'email',
+    nav: MobileNavMeta(title: 'Email', icon: 'module'),
+    childPages: <MobileChildPage>[
+    ],
+  ),
+  MobileModuleEntry(
     moduleKey: 'rustok_events',
     routeSegment: 'events',
     localeNamespace: 'events',
     nav: MobileNavMeta(title: 'Events', icon: 'module'),
     childPages: <MobileChildPage>[
+      MobileChildPage(
+        subpath: 'connector',
+        title: 'Iggy Connector',
+        navLabel: 'Iggy Connector',
+      ),
     ],
   ),
   MobileModuleEntry(
@@ -180,6 +201,11 @@ const generatedMobileManifest = <MobileModuleEntry>[
         subpath: 'merge',
         title: 'Merge Forum Topics',
         navLabel: 'Merge Topics',
+      ),
+      MobileChildPage(
+        subpath: 'move',
+        title: 'Move Forum Topic',
+        navLabel: 'Move Topic',
       ),
       MobileChildPage(
         subpath: 'rename_slug',
@@ -227,14 +253,6 @@ const generatedMobileManifest = <MobileModuleEntry>[
         title: 'Group Memberships',
         navLabel: 'Memberships',
       ),
-    ],
-  ),
-  MobileModuleEntry(
-    moduleKey: 'rustok_iggy_connector',
-    routeSegment: 'iggy_connector',
-    localeNamespace: 'iggy_connector',
-    nav: MobileNavMeta(title: 'Iggy Connector', icon: 'module'),
-    childPages: <MobileChildPage>[
     ],
   ),
   MobileModuleEntry(
@@ -418,11 +436,6 @@ const generatedMobileManifest = <MobileModuleEntry>[
         subpath: 'dictionaries',
         title: 'Search Dictionaries',
         navLabel: 'Dictionaries',
-      ),
-      MobileChildPage(
-        subpath: 'engines',
-        title: 'Search Engines',
-        navLabel: 'Engines',
       ),
       MobileChildPage(
         subpath: 'playground',

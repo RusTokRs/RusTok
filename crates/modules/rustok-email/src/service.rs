@@ -12,7 +12,8 @@ use lettre::{
 
 use crate::config::EmailConfig;
 use crate::error::{EmailError, Result};
-use crate::template::{EmailTemplateProvider, RenderedEmail, html_escape};
+use crate::template::html_escape;
+use rustok_email_ports::{EmailTemplateError, EmailTemplateProvider, RenderedEmail};
 
 // A ceiling for all SMTP exchanges, including legacy senders without a caller deadline.
 const SMTP_EXCHANGE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -287,7 +288,15 @@ impl SmtpEmailSender {
     ) -> Result<Message> {
         for provider in &self.providers {
             if let Some(result) = provider.render(template_id, locale, vars) {
-                let rendered = result?;
+                let rendered = result.map_err(|error| {
+                    EmailError::Template(
+                        match error {
+                            EmailTemplateError::InvalidVariables => "Invalid template variables",
+                            EmailTemplateError::RenderFailed => "Template rendering failed",
+                        }
+                        .into(),
+                    )
+                })?;
                 return self.build_message(to, &rendered, Some(message_id));
             }
         }
@@ -359,7 +368,12 @@ mod tests {
             "test"
         }
 
-        fn render(&self, _: &str, _: &str, _: &serde_json::Value) -> Option<Result<RenderedEmail>> {
+        fn render(
+            &self,
+            _: &str,
+            _: &str,
+            _: &serde_json::Value,
+        ) -> Option<std::result::Result<RenderedEmail, EmailTemplateError>> {
             Some(Ok(RenderedEmail {
                 subject: "Test".into(),
                 text: "Test message".into(),
@@ -726,6 +740,46 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn owned_template_failure_is_terminal_before_smtp() {
+        struct InvalidTemplate;
+
+        impl EmailTemplateProvider for InvalidTemplate {
+            fn namespace(&self) -> &str {
+                "test"
+            }
+
+            fn render(
+                &self,
+                template_id: &str,
+                _: &str,
+                _: &serde_json::Value,
+            ) -> Option<std::result::Result<RenderedEmail, EmailTemplateError>> {
+                (template_id == "test/example").then_some(Err(EmailTemplateError::InvalidVariables))
+            }
+        }
+
+        let config = EmailConfig {
+            enabled: true,
+            from: "sender@example.test".into(),
+            ..EmailConfig::default()
+        };
+        let sender = SmtpEmailSender::try_new(&config, None)
+            .unwrap()
+            .with_provider(std::sync::Arc::new(InvalidTemplate))
+            .with_provider(std::sync::Arc::new(TestTemplate));
+        let error = sender
+            .prepare_transactional(
+                "test/example",
+                "en",
+                "user@example.test",
+                &serde_json::json!({"token": "synthetic-secret"}),
+                "<test@example.test>".into(),
+            )
+            .unwrap_err();
+        assert_eq!(error, EmailError::Template("Invalid template variables".into()));
+    }
+
     struct DummyProvider;
     impl EmailTemplateProvider for DummyProvider {
         fn namespace(&self) -> &str {
@@ -736,7 +790,7 @@ mod tests {
             _template_id: &str,
             _locale: &str,
             _vars: &serde_json::Value,
-        ) -> Option<Result<RenderedEmail>> {
+        ) -> Option<std::result::Result<RenderedEmail, EmailTemplateError>> {
             None
         }
     }

@@ -151,6 +151,8 @@ impl<'a> TryFluentValue<'a> for Cow<'a, str> {
     }
 }
 
+// None remains representable for optional caller arguments. A resolver read of
+// that missing value fails; unused optional arguments remain harmless.
 impl<'a, T: TryFluentValue<'a>> TryFluentValue<'a> for Option<T> {
     fn try_into_fluent_value(self) -> Result<FluentValue<'a>, FluentArgumentError> {
         match self {

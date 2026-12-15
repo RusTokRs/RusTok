@@ -3,14 +3,22 @@
 ## Public surface
 
 - Modules: `domain`, `dto`, `entities`, `error`, `graphql`, `migrations`, `model`, `module`, `ports`, `services`.
-- Types: `NewsletterModule`, `SubscriberService`, `CampaignService`, `SubscriberPortImpl`, `NewsletterError`, `NewsletterResult<T>`.
+- Types: `NewsletterModule`, `SubscriberService`, `CampaignService`, `NewsletterError`, `NewsletterResult<T>`.
 - Core DTOs & Models: `SubscriberStatus`, `CampaignStatus`, `SubscribeInput`, `CreateCampaignInput`, `ScheduleCampaignInput`, `NewsletterContentItem`, `ContentFetchRequest`.
 
 ## Platform Capability Bindings
 - **Core Module Registration**: Exposes `NewsletterModule` implementing `RusToKModule` (slug `"newsletter"`, kind `ModuleKind::Optional`, dependencies `["email"]`) and `MigrationSource`. The owner declares the canonical Newsletter grant keys so the host can associate them with effective module availability.
 - **Subscriber & List Management**:
-  - `SubscriberService`: Double opt-in confirmation tokens, subscription lists, status transitions (`Pending`, `Active`, `Unsubscribed`, `Suppressed`).
-  - `NewsletterSubscriberPort`: Neutral port for subscribing, unsubscribing, and status inspection.
+  - `SubscriberService`: Owner-local subscription lists and status transitions (`Pending`, `Active`, `Unsubscribed`, `Suppressed`).
+  - No native subscriber port is published. The GraphQL subscriber operations
+    require an active tenant resolved by the host for public mutations, or an
+    authenticated tenant-bound actor with the relevant grant for admin operations.
+    The tenant argument is a consistency check, not a tenant selector. The
+    Confirmation requires both the subscriber ID and its one-time token. The
+    owner issues the secret only to trusted delivery code, stores a digest,
+    and consumes it atomically while pending and less than 24 hours old.
+    Public signup does not return it, and email delivery is not wired yet.
+    The public unsubscribe handler remains ID-based.
 - **Campaign Lifecycle & Delivery**:
   - `CampaignService`: Campaign creation, content assembly, scheduling, dispatch, cancellation, and metrics.
   - `NewsletterCampaignPort`: Embedded campaign scheduling and management.
@@ -32,8 +40,13 @@
     Sources may supply a validated `storefront_route` independent of deployment.
     It is the owner's route key, not an email URL. The storefront host must
     apply its route mapping and trusted public base; Newsletter does not infer
-    a tenant or storefront from an admin request. The separate `url` field is
-    for sources that already know their canonical absolute URL.
+    a tenant or storefront from an admin request. The native caller may pass a
+    `NewsletterStorefrontBase` selected from trusted deployment configuration
+    to `fetch_campaign_content`. When present, Newsletter resolves each
+    `storefront_route` against it and sets the item's `url`. Without it,
+    existing source-provided URLs are preserved and no storefront is selected.
+    Items without a route keep their source-provided URLs in either mode.
+    This is preview-only; it does not persist a storefront or send email.
     All three port writes require a non-empty `PortContext.idempotency_key`.
     For the same tenant, actor and operation, an exact retry replays the
     original draft ID or transition acknowledgement while the platform receipt
@@ -52,19 +65,26 @@
 
 ## Domain Collaborations
 - **Core Platform**: Integrates with `rustok-core` module system and `rustok-api` port context and errors.
-- **`rustok-email`**: Transports confirmation emails, unsubscribe notices, and batched newsletter deliveries.
+- **Email**: Retained as an installation dependency. Newsletter does not link the Email implementation crate. Future delivery uses the owner’s `rustok-email-ports` contract.
 
 ## Minimum Contract Set
 
 ### Input DTOs/Commands
 - `SubscribeInput` (`email`, `name`, `locale`)
-- `ConfirmSubscriptionInput` (`token`)
+- `newsletterConfirmSubscription` (`id`, `token`, optional `tenantId`)
 - `UnsubscribeInput` (`token`, `reason`)
 - `CreateCampaignInput` (`title`, `subject`, `content_html`, `content_text`, `segment_id`)
 - `ScheduleCampaignInput` (`scheduled_at`)
 
 ### Domain Invariants
 - Campaign lifecycle transitions: Only `Draft` is editable; `Draft` -> `Scheduled` -> `Sending` -> `Sent`; `Draft`/`Scheduled` -> `Cancelled`. `Sent` and `Cancelled` are terminal.
+- Campaign create/edit accepts an ordered list of up to 50 unique, valid
+  `ContentSourceSlug` values. The empty list is valid; source availability
+  is checked at preview time. Invalid saved lists fail preview before invoking
+  providers and fail scheduling before changing campaign state. The draft
+  remains editable. The scheduling write rejects a source list that changed
+  after validation, even if the campaign is still a draft. After repair, use a
+  new idempotency key to schedule; retrying a recorded rejection replays it.
 - Campaign updates, schedule/cancel transitions and deletions check the observed
   status and tenant at write time. A stale transition returns a conflict instead
   of writing over the newer state. Only draft and cancelled campaigns can be deleted.
@@ -78,9 +98,9 @@
 - Campaign progression currently uses owner state and Email integration.
 
 ### Errors / Failure Codes
-- `NewsletterError::SubscriberNotFound` — subscriber ID or token does not exist.
+- `NewsletterError::SubscriberNotFound` — subscriber ID does not exist.
 - `NewsletterError::DuplicateSubscriber` — email is already subscribed in this tenant.
-- `NewsletterError::InvalidConfirmationToken` — confirmation or unsubscribe token is expired/invalid.
+- `NewsletterError::InvalidConfirmation` — generic rejection for an unusable, expired, or consumed confirmation token.
 - `NewsletterError::InvalidSubscriberState` — illegal subscriber state machine transition.
 - `NewsletterError::CampaignNotFound` — campaign ID does not exist.
 - `NewsletterError::InvalidCampaignState` — illegal campaign state machine transition.

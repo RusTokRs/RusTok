@@ -37,22 +37,24 @@ struct Options {
     cargo_diagnostics: Option<PathBuf>,
 }
 
-#[expect(clippy::print_stdout, reason = "The command help is written to stdout")]
-fn usage() {
-    println!("Usage: cargo xtask doctor coverage [--json]");
-    println!(
+fn usage(stdout: &mut impl Write) -> std::io::Result<()> {
+    writeln!(stdout, "Usage: cargo xtask doctor coverage [--json]")?;
+    writeln!(
+        stdout,
         "Usage: cargo xtask doctor hotspots [--crate NAME | --path PATH | --all-modules | --all | --staged | --changed | --diff REF] [--top N] [--json]"
-    );
-    println!(
+    )?;
+    writeln!(
+        stdout,
         "Usage: cargo xtask doctor hygiene [--crate NAME | --path PATH | --all-modules | --all | --staged | --changed | --diff REF]"
-    );
-    println!("  [--severity P0|P1|P2] [--confidence high|heuristic] [--strict | --fail-on P0|P1|P2] [--ignore-rule IDS]");
-    println!("  [--json] [--summary-only] [--suggest-fixes] [--csv FILE]");
-    println!("  [--markdown-report FILE] [--patch FILE] [--github-annotations] [--threads N]");
-    println!("  [--cargo-diagnostics FILE] [--only-new with --diff REF or --changed]");
+    )?;
+    writeln!(stdout, "  [--severity P0|P1|P2] [--confidence high|heuristic] [--strict | --fail-on P0|P1|P2] [--ignore-rule IDS]")?;
+    writeln!(stdout, "  [--json] [--summary-only] [--suggest-fixes] [--csv FILE]")?;
+    writeln!(stdout, "  [--markdown-report FILE] [--patch FILE] [--github-annotations] [--threads N]")?;
+    writeln!(stdout, "  [--cargo-diagnostics FILE] [--only-new with --diff REF or --changed]")?;
+    Ok(())
 }
 
-fn parse(args: &[String]) -> Result<Option<Options>, String> {
+fn parse(args: &[String], stdout: &mut impl Write) -> Result<Option<Options>, String> {
     let mut options = Options::default();
     let mut seen = BTreeSet::new();
     let mut args = args.iter();
@@ -74,7 +76,7 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
                 options.hotspots = argument == "hotspots";
             }
             "--help" | "-h" => {
-                usage();
+                usage(stdout).map_err(report::output_error)?;
                 return Ok(None);
             }
             "--crate" => options.crate_names = Some(value()?),
@@ -388,73 +390,85 @@ fn scan(
         let manifests_ref = &manifests;
         let baseline_manifests_ref = &baseline_manifests;
         let empty_ref = &empty_crates;
-        let handles: Vec<_> = targets
-            .chunks(chunk_size)
-            .map(|chunk| {
-                std::thread::Builder::new()
-                    .spawn_scoped(scope, move || {
-                        chunk
-                            .iter()
-                            .map(|target| {
-                                let (previous, baseline_error) = if let Some(previous) =
-                                    baseline.and_then(|base| base.previous.get(&target.path))
-                                {
-                                    let source = discovery::read(root, previous)?;
-                                    let dev_only = dev_only_crates_for_target(
-                                        &previous.path,
-                                        baseline_manifests_ref,
-                                    )
+        let mut handles = Vec::new();
+        let mut failure = None;
+        for chunk in targets.chunks(chunk_size) {
+            let worker = std::thread::Builder::new()
+                .spawn_scoped(scope, move || {
+                    chunk
+                        .iter()
+                        .map(|target| {
+                            let (previous, baseline_error) = if let Some(previous) =
+                                baseline.and_then(|base| base.previous.get(&target.path))
+                            {
+                                let source = discovery::read(root, previous)?;
+                                let dev_only = dev_only_crates_for_target(
+                                    &previous.path,
+                                    baseline_manifests_ref,
+                                )
+                                .unwrap_or(empty_ref);
+                                let (findings, error) =
+                                    scan_crate_source_with_status(&previous.path, &source, dev_only);
+                                let failure = error.map(|message| report::AstParseFailure {
+                                    file: crate::source::report_path(&previous.path),
+                                    baseline: true,
+                                    message,
+                                });
+                                (findings, failure)
+                            } else {
+                                (Vec::new(), None)
+                            };
+                            let source = discovery::read(root, target)?;
+                            let dev_only =
+                                dev_only_crates_for_target(&target.path, manifests_ref)
                                     .unwrap_or(empty_ref);
-                                    let (findings, error) =
-                                        scan_crate_source_with_status(&previous.path, &source, dev_only);
-                                    let failure = error.map(|message| report::AstParseFailure {
-                                        file: crate::source::report_path(&previous.path),
-                                        baseline: true,
-                                        message,
-                                    });
-                                    (findings, failure)
-                                } else {
-                                    (Vec::new(), None)
-                                };
-                                let source = discovery::read(root, target)?;
-                                let dev_only =
-                                    dev_only_crates_for_target(&target.path, manifests_ref)
-                                        .unwrap_or(empty_ref);
-                                let (mut findings, ast_error) =
-                                    scan_crate_source_with_status(&target.path, &source, dev_only);
-                                if let Some(diagnostics) = cargo_diagnostics {
-                                    findings.extend(diagnostics.findings(&target.path, &source)?);
-                                }
-                                let existing_findings = remove_existing(&mut findings, &previous);
-                                findings.retain(|finding| selected_finding(options, finding));
-                                if findings.len() < findings.capacity() / 2 || findings.is_empty() {
-                                    findings.shrink_to_fit();
-                                }
-                                let source = (options.patch.is_some()
-                                    && findings.iter().any(|finding| finding.suggested_fix.is_some()))
-                                    .then_some(source);
-                                Ok(ScannedFile {
-                                    findings,
-                                    source,
-                                    ast_error,
-                                    baseline_error,
-                                    existing_findings,
-                                })
+                            let (mut findings, ast_error) =
+                                scan_crate_source_with_status(&target.path, &source, dev_only);
+                            if let Some(diagnostics) = cargo_diagnostics {
+                                findings.extend(diagnostics.findings(&target.path, &source)?);
+                            }
+                            let existing_findings = remove_existing(&mut findings, &previous);
+                            findings.retain(|finding| selected_finding(options, finding));
+                            if findings.len() < findings.capacity() / 2 || findings.is_empty() {
+                                findings.shrink_to_fit();
+                            }
+                            let source = (options.patch.is_some()
+                                && findings.iter().any(|finding| finding.suggested_fix.is_some()))
+                                .then_some(source);
+                            Ok(ScannedFile {
+                                findings,
+                                source,
+                                ast_error,
+                                baseline_error,
+                                existing_findings,
                             })
-                            .collect::<Result<Vec<_>, String>>()
-                    })
-                    .map_err(|error| format!("cannot start scanner worker: {error}"))
-            })
-            .collect::<Result<_, _>>()?;
-        let mut output = Vec::new();
-        for handle in handles {
-            output.extend(
-                handle
-                    .join()
-                    .map_err(|_| "scanner worker failed".to_owned())??,
-            );
+                        })
+                        .collect::<Result<Vec<_>, String>>()
+                });
+            match worker {
+                Ok(handle) => handles.push(handle),
+                Err(error) => {
+                    failure = Some(format!("cannot start scanner worker: {error}"));
+                    break;
+                }
+            }
         }
-        Ok(output)
+        let mut output = Vec::new();
+        // Join every started worker even after an earlier failure. Leaving a
+        // panicking worker to scope's implicit join would panic the CLI.
+        for handle in handles {
+            match handle.join() {
+                Ok(Ok(items)) if failure.is_none() => output.extend(items),
+                Ok(Ok(_)) => {}
+                Ok(Err(error)) => {
+                    failure.get_or_insert(error);
+                }
+                Err(_) => {
+                    failure.get_or_insert_with(|| "scanner worker failed".to_owned());
+                }
+            }
+        }
+        failure.map_or(Ok(output), Err)
     })
 }
 
@@ -472,12 +486,15 @@ fn remove_existing(findings: &mut Vec<Finding>, previous: &[Finding]) -> usize {
         )
     }
 
-    let mut counts = BTreeMap::<_, BTreeMap<&str, usize>>::new();
+    // Keep the diagnostic cause separate from the source text, without copying either.
+    let mut counts = BTreeMap::<_, BTreeMap<&str, BTreeMap<&str, usize>>>::new();
     for finding in previous {
         *counts
             .entry(kind(finding))
             .or_default()
-            .entry(&finding.content)
+            .entry(finding.content.as_str())
+            .or_default()
+            .entry(finding.message.as_str())
             .or_default() += 1;
     }
     let before = findings.len();
@@ -485,6 +502,7 @@ fn remove_existing(findings: &mut Vec<Finding>, previous: &[Finding]) -> usize {
         let Some(count) = counts
             .get_mut(&kind(finding))
             .and_then(|sources| sources.get_mut(finding.content.as_str()))
+            .and_then(|messages| messages.get_mut(finding.message.as_str()))
             .filter(|count| **count > 0)
         else {
             return true;
@@ -542,7 +560,43 @@ fn validate_outputs(
         .into_iter()
         .flatten()
     {
-        let identity = output_identity(&root.join(path))?;
+        let destination = root.join(path);
+        match fs::symlink_metadata(&destination) {
+            Ok(metadata) => {
+                if metadata.file_type().is_symlink() && !destination.exists() {
+                    return Err(format!("output path is a dangling symlink: {}", path.display()));
+                }
+                let resolved = fs::metadata(&destination)
+                    .map_err(|error| format!("{}: {error}", path.display()))?;
+                if !resolved.is_file() {
+                    return Err(format!("output path is not a regular file: {}", path.display()));
+                }
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    // Canonical paths do not distinguish hard-linked aliases.
+                    // Refuse multiply linked destinations rather than truncate
+                    // another name for a scanned or unrelated file.
+                    if resolved.nlink() > 1 {
+                        return Err(format!("output path has multiple hard links: {}", path.display()));
+                    }
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("{}: {error}", path.display())),
+        }
+        let identity = output_identity(&destination)?;
+        // Manifests are scan inputs (including crate discovery), not report
+        // destinations. Reject direct names and aliases before any writes.
+        if [&destination, &identity].iter().any(|path| {
+            path.file_name()
+                .is_some_and(|name| name.eq_ignore_ascii_case("Cargo.toml"))
+        }) {
+            return Err(format!(
+                "output path conflicts with a Cargo manifest: {}",
+                path.display()
+            ));
+        }
         if sources.contains(&identity) || !outputs.insert(identity) {
             return Err(format!(
                 "output path conflicts with another output, scanned source, or Cargo diagnostics input: {}",
@@ -553,11 +607,7 @@ fn validate_outputs(
     Ok(())
 }
 
-#[expect(
-    clippy::print_stdout,
-    reason = "The CLI emits JSON and build status on stdout"
-)]
-fn execute(options: Options) -> Result<i32, String> {
+fn execute(options: Options, stdout: &mut impl Write) -> Result<i32, String> {
     let root = root()?;
     let baseline = options
         .only_new
@@ -580,6 +630,7 @@ fn execute(options: Options) -> Result<i32, String> {
             &description,
             options.top.unwrap_or(20),
             options.json,
+            stdout,
         );
     }
     validate_outputs(&root, &targets, &options)?;
@@ -660,6 +711,12 @@ fn execute(options: Options) -> Result<i32, String> {
             })
         }))
     };
+    // Validate and construct the patch before writing any requested report.
+    let patch = options
+        .patch
+        .as_ref()
+        .map(|_| report::patch(&root, &findings, &sources, options.staged))
+        .transpose()?;
     if let Some(path) = &options.csv {
         report::write(&root, path, &report::csv(&findings)?)?;
     }
@@ -670,8 +727,8 @@ fn execute(options: Options) -> Result<i32, String> {
             &report::markdown(&findings, count, &description, build_succeeded, &ast_failures),
         )?;
     }
-    if let Some(path) = &options.patch {
-        report::write(&root, path, &report::patch(&findings, &sources)?)?;
+    if let (Some(path), Some(content)) = (&options.patch, &patch) {
+        report::write(&root, path, content)?;
     }
     if options.json {
         let payload = JsonReport {
@@ -688,18 +745,16 @@ fn execute(options: Options) -> Result<i32, String> {
             target: &description,
             total_findings: findings.len(),
         };
-        let mut stdout = BufWriter::new(std::io::stdout().lock());
-        serde_json::to_writer_pretty(&mut stdout, &payload)
-            .map_err(|error| error.to_string())?;
-        stdout.write_all(b"\n").map_err(|error| error.to_string())?;
-        stdout.flush().map_err(|error| error.to_string())?;
+        serde_json::to_writer_pretty(&mut *stdout, &payload)
+            .map_err(report::output_error)?;
+        stdout.write_all(b"\n").map_err(report::output_error)?;
         return Ok(exit);
     }
     if let Some(success) = build_succeeded {
-        println!("{}", report::build_status(success));
+        writeln!(stdout, "{}", report::build_status(success)).map_err(report::output_error)?;
     }
     for line in report::ast_status(&ast_failures) {
-        println!("{line}");
+        writeln!(stdout, "{}", report::text_value(&line)).map_err(report::output_error)?;
     }
     report::print(
         &findings,
@@ -708,40 +763,52 @@ fn execute(options: Options) -> Result<i32, String> {
         options.summary_only,
         options.suggest_fixes,
         options.all || options.all_modules,
-    );
+        stdout,
+    )
+    .map_err(report::output_error)?;
     if options.annotations {
-        report::annotations(&findings, options.suggest_fixes);
+        report::annotations(&findings, options.suggest_fixes, stdout)
+            .map_err(report::output_error)?;
     }
     Ok(exit)
 }
 
-/// Run the doctor CLI and return the diagnostic or operational exit code.
-#[expect(
-    clippy::print_stderr,
-    reason = "CLI errors go to stderr so stdout remains usable"
-)]
-pub fn run(args: &[String]) -> i32 {
-    let result = if let [command, rest @ ..] = args
+fn run_command(args: &[String], stdout: &mut impl Write) -> Result<i32, String> {
+    if let [command, rest @ ..] = args
         && command == "coverage"
     {
         match rest {
-            [] => root().and_then(|root| crate::catalog::run(&root, false)),
+            [] => root().and_then(|root| crate::catalog::run(&root, false, stdout)),
             [option] if option == "--json" => {
-                root().and_then(|root| crate::catalog::run(&root, true))
+                root().and_then(|root| crate::catalog::run(&root, true, stdout))
             }
             [option] if matches!(option.as_str(), "--help" | "-h") => {
-                usage();
+                usage(stdout).map_err(report::output_error)?;
                 Ok(0)
             }
             _ => Err("coverage accepts only --json".to_owned()),
         }
     } else {
-        parse(args).and_then(|options| options.map_or(Ok(0), execute))
-    };
+        parse(args, stdout)?.map_or(Ok(0), |options| execute(options, stdout))
+    }
+}
+
+/// Run the doctor CLI and return the diagnostic or operational exit code.
+pub fn run(args: &[String]) -> i32 {
+    let mut stdout = BufWriter::new(std::io::stdout().lock());
+    let result = run_command(args, &mut stdout).and_then(|code| {
+        stdout.flush().map_err(report::output_error)?;
+        Ok(code)
+    });
     match result {
         Ok(code) => code,
         Err(error) => {
-            eprintln!("[ERROR] {error}");
+            // A failed stderr cannot report its own failure; preserve exit code 2.
+            let _stderr_result = writeln!(
+                std::io::stderr().lock(),
+                "[ERROR] {}",
+                report::text_value(&error)
+            );
             2
         }
     }

@@ -29,6 +29,14 @@ struct RustPatternVisitor<'a> {
     source_lines: &'a [crate::source::SourceLine<'a>],
     loop_depth: usize,
     async_context: bool,
+    transaction: TransactionEvidence,
+}
+
+#[derive(Default)]
+struct TransactionEvidence {
+    active: bool,
+    transaction: bool,
+    publications: Vec<usize>,
 }
 
 
@@ -37,19 +45,23 @@ struct RustPatternVisitor<'a> {
 // block is not a cfg on the enclosing statement.
 pub(super) fn expression_attributes(expr: &Expr) -> &[syn::Attribute] {
     match expr {
+        Expr::Array(expr) => &expr.attrs,
         Expr::Assign(expr) => &expr.attrs,
         Expr::Async(expr) => &expr.attrs,
         Expr::Await(expr) => &expr.attrs,
         Expr::Binary(expr) => &expr.attrs,
         Expr::Block(expr) => &expr.attrs,
+        Expr::Break(expr) => &expr.attrs,
         Expr::Call(expr) => &expr.attrs,
         Expr::Cast(expr) => &expr.attrs,
         Expr::Closure(expr) => &expr.attrs,
+        Expr::Continue(expr) => &expr.attrs,
         Expr::Field(expr) => &expr.attrs,
         Expr::ForLoop(expr) => &expr.attrs,
         Expr::Group(expr) => &expr.attrs,
         Expr::If(expr) => &expr.attrs,
         Expr::Index(expr) => &expr.attrs,
+        Expr::Let(expr) => &expr.attrs,
         Expr::Lit(expr) => &expr.attrs,
         Expr::Loop(expr) => &expr.attrs,
         Expr::Macro(expr) => &expr.attrs,
@@ -57,7 +69,9 @@ pub(super) fn expression_attributes(expr: &Expr) -> &[syn::Attribute] {
         Expr::MethodCall(expr) => &expr.attrs,
         Expr::Paren(expr) => &expr.attrs,
         Expr::Path(expr) => &expr.attrs,
+        Expr::Range(expr) => &expr.attrs,
         Expr::Reference(expr) => &expr.attrs,
+        Expr::Repeat(expr) => &expr.attrs,
         Expr::Return(expr) => &expr.attrs,
         Expr::Struct(expr) => &expr.attrs,
         Expr::Try(expr) => &expr.attrs,
@@ -82,7 +96,7 @@ pub(super) fn conditional_attributes(attrs: &[syn::Attribute]) -> bool {
     attrs.iter().any(|attr| attr.path().is_ident("cfg") || attr.path().is_ident("cfg_attr"))
 }
 
-fn conditional_expression(mut expr: &Expr) -> bool {
+pub(super) fn conditional_expression(mut expr: &Expr) -> bool {
     loop {
         if conditional_attributes(expression_attributes(expr)) {
             return true;
@@ -133,6 +147,17 @@ impl RustPatternVisitor<'_> {
             message: message.into(),
             suggested_fix: suggested_fix.into(),
         });
+    }
+
+    fn finish_transaction_scope(&mut self, outer: TransactionEvidence) {
+        let scope = std::mem::replace(&mut self.transaction, outer);
+        if scope.transaction {
+            for line in scope.publications {
+                self.add(line, OUTBOX_DETACHED, "Transactional Outbox Decoupling", Severity::High,
+                    "Direct publication in a function with transaction evidence. Verify which mutation the event represents.",
+                    "Write events for the mutation through the owner outbox in the same transaction.");
+            }
+        }
     }
 
     fn check_boolean_arguments(&mut self, args: &Punctuated<Expr, Token![,]>) {
@@ -627,7 +652,14 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 }
             }
         }
+        let outer_transaction = std::mem::replace(&mut self.transaction, TransactionEvidence {
+            active: true,
+            transaction: item.sig.inputs.iter().any(|argument|
+                matches!(argument, FnArg::Typed(argument) if transaction_type(&argument.ty))),
+            publications: Vec::new(),
+        });
         visit::visit_item_fn(self, item);
+        self.finish_transaction_scope(outer_transaction);
         self.loop_depth = loop_depth;
         self.async_context = async_context;
     }
@@ -656,7 +688,14 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 self.report_ignored_argument_success(item.sig.ident.span().start().line);
             }
         }
+        let outer_transaction = std::mem::replace(&mut self.transaction, TransactionEvidence {
+            active: true,
+            transaction: item.sig.inputs.iter().any(|argument|
+                matches!(argument, FnArg::Typed(argument) if transaction_type(&argument.ty))),
+            publications: Vec::new(),
+        });
         visit::visit_impl_item_fn(self, item);
+        self.finish_transaction_scope(outer_transaction);
         self.loop_depth = loop_depth;
         self.async_context = async_context;
     }
@@ -759,13 +798,25 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
 
     fn visit_item_static(&mut self, item: &'ast syn::ItemStatic) {
         if !is_test_item(&item.attrs) {
+            let outer = std::mem::take(&mut self.transaction);
+            let loop_depth = std::mem::take(&mut self.loop_depth);
+            let async_context = std::mem::take(&mut self.async_context);
             visit::visit_item_static(self, item);
+            self.transaction = outer;
+            self.loop_depth = loop_depth;
+            self.async_context = async_context;
         }
     }
 
     fn visit_item_const(&mut self, item: &'ast syn::ItemConst) {
         if !is_test_item(&item.attrs) {
+            let outer = std::mem::take(&mut self.transaction);
+            let loop_depth = std::mem::take(&mut self.loop_depth);
+            let async_context = std::mem::take(&mut self.async_context);
             visit::visit_item_const(self, item);
+            self.transaction = outer;
+            self.loop_depth = loop_depth;
+            self.async_context = async_context;
         }
     }
 
@@ -1006,7 +1057,13 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         let async_context = self.async_context;
         self.loop_depth = 0;
         self.async_context = item.asyncness.is_some();
+        let outer_transaction = std::mem::replace(&mut self.transaction, TransactionEvidence {
+            active: true,
+            transaction: false,
+            publications: Vec::new(),
+        });
         visit::visit_expr_closure(self, item);
+        self.finish_transaction_scope(outer_transaction);
         self.loop_depth = loop_depth;
         self.async_context = async_context;
     }
@@ -1019,7 +1076,13 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         let async_context = self.async_context;
         self.loop_depth = 0;
         self.async_context = true;
+        let outer_transaction = std::mem::replace(&mut self.transaction, TransactionEvidence {
+            active: true,
+            transaction: false,
+            publications: Vec::new(),
+        });
         visit::visit_expr_async(self, item);
+        self.finish_transaction_scope(outer_transaction);
         self.loop_depth = loop_depth;
         self.async_context = async_context;
     }
@@ -1035,7 +1098,14 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         if let Some(block) = &item.default {
             self.check_async_mutex(&item.sig, block);
         }
+        let outer_transaction = std::mem::replace(&mut self.transaction, TransactionEvidence {
+            active: true,
+            transaction: item.sig.inputs.iter().any(|argument|
+                matches!(argument, FnArg::Typed(argument) if transaction_type(&argument.ty))),
+            publications: Vec::new(),
+        });
         visit::visit_trait_item_fn(self, item);
+        self.finish_transaction_scope(outer_transaction);
         self.loop_depth = loop_depth;
         self.async_context = async_context;
     }
@@ -1147,6 +1217,16 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         }
         self.check_logic_method(item);
         let method = item.method.to_string();
+        if self.transaction.active && item.attrs.is_empty() && item.turbofish.is_none() {
+            if (method == "begin" && item.args.is_empty())
+                || (method == "begin_with_config" && item.args.len() == 2)
+            {
+                self.transaction.transaction = true;
+            }
+            if method == "publish" && publication_receiver(&item.receiver) {
+                self.transaction.publications.push(item.span().start().line);
+            }
+        }
         if self.loop_depth > 0 && slice_membership(item) {
             self.add(
                 item.span().start().line,
@@ -1267,6 +1347,15 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
             && is_explicit_vec_collect(collected)
         {
             self.report_intermediate_collect(collected.span().start().line);
+        }
+        if self.async_context && matches!(method.as_str(), "status" | "output" | "spawn")
+            && item.args.is_empty() && item.turbofish.is_none()
+            && direct_std_command(&item.receiver)
+        {
+            self.add(item.span().start().line, BLOCKING_IO_IN_ASYNC, "Blocking Process Execution in Async Code",
+                Severity::High,
+                "A synchronous std::process::Command operation appears directly in an async body. Process execution or creation can block an executor worker.",
+                "Use tokio::process::Command or execute inside tokio::task::spawn_blocking.");
         }
         if method == "abort" && item.args.is_empty() && item.turbofish.is_none()
             && is_blocking_spawn(&item.receiver)
@@ -1513,6 +1602,25 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         if let Expr::Path(function) = item.func.as_ref() {
             let path = &function.path;
             if function.qself.is_none() {
+                if self.async_context && item.args.len() == 1
+                    && path_matches(path, &["std::thread::sleep"])
+                {
+                    self.add(item.span().start().line, SYNC_SLEEP_AWAIT, "Sync Sleep in Async Code",
+                        Severity::Critical,
+                        "Blocking sleep appears in an async function. Verify which thread executes it.",
+                        "Use tokio::time::sleep(duration).await on executor workers.");
+                }
+                if self.async_context && path_matches(path, &[
+                    "std::fs::read", "std::fs::read_to_string", "std::fs::write",
+                    "std::fs::remove_file", "std::fs::remove_dir", "std::fs::remove_dir_all",
+                    "std::fs::create_dir", "std::fs::create_dir_all", "std::fs::copy",
+                    "std::fs::rename", "std::fs::File::open", "std::fs::File::create",
+                ]) {
+                    self.add(item.span().start().line, BLOCKING_IO_IN_ASYNC, "Blocking I/O in Async Code",
+                        Severity::High,
+                        "Synchronous std::fs I/O appears directly in an async body. Verify whether this blocks an executor worker.",
+                        "Use tokio::fs or execute blocking filesystem operations inside tokio::task::spawn_blocking.");
+                }
                 if self.loop_depth > 0 {
                     if item.args.len() == 1
                         && path_matches(path, &[
@@ -2264,8 +2372,9 @@ fn collect_duplicate_bounds(
 }
 
 fn single_argument_call(expression: &Expr, candidates: &[&str]) -> bool {
-    matches!(strip_parens(expression), Expr::Call(call)
-        if call.args.len() == 1
+    !conditional_expression(expression)
+        && matches!(strip_parens(expression), Expr::Call(call)
+        if call.attrs.is_empty() && call.args.len() == 1
             && matches!(call.func.as_ref(), Expr::Path(path)
                 if path.qself.is_none() && path_matches(&path.path, candidates)))
 }
@@ -2401,6 +2510,24 @@ fn qualified_fallible_io(expression: &Expr) -> bool {
             if function.qself.is_none() && blocking_filesystem_path(&function.path)))
 }
 
+fn direct_std_command(mut expression: &Expr) -> bool {
+    loop {
+        if conditional_expression(expression) {
+            return false;
+        }
+        match strip_parens(expression) {
+            Expr::MethodCall(call) if call.attrs.is_empty() && call.turbofish.is_none()
+                && matches!(call.method.to_string().as_str(),
+                    "arg" | "args" | "env" | "envs" | "env_remove" | "env_clear"
+                    | "current_dir" | "stdin" | "stdout" | "stderr") =>
+            {
+                expression = &call.receiver;
+            }
+            _ => return single_argument_call(expression, &["std::process::Command::new"]),
+        }
+    }
+}
+
 fn is_blocking_spawn(expression: &Expr) -> bool {
     single_argument_call(expression, &["tokio::task::spawn_blocking"])
         || matches!(strip_parens(expression), Expr::Call(call)
@@ -2452,8 +2579,8 @@ fn result_variant(pattern: &syn::Pat) -> Option<&'static str> {
     let syn::Pat::TupleStruct(pattern) = pattern else {
         return None;
     };
-    if pattern.qself.is_some() || pattern.elems.len() != 1
-        || !matches!(pattern.elems.first(), Some(syn::Pat::Wild(_)))
+    if pattern.qself.is_some() || !pattern.attrs.is_empty() || pattern.elems.len() != 1
+        || !matches!(pattern.elems.first(), Some(syn::Pat::Wild(wild)) if wild.attrs.is_empty())
     {
         return None;
     }
@@ -2476,12 +2603,12 @@ fn retry_without_visible_bound(loop_: &ExprLoop) -> Option<usize> {
     let mut success = false;
     let mut failure = false;
     for arm in &dispatch.arms {
-        if !arm.attrs.is_empty() {
+        if !arm.attrs.is_empty() || conditional_expression(&arm.body) {
             return None;
         }
         match (result_variant(&arm.pat)?, strip_parens(&arm.body)) {
-            ("Ok", Expr::Break(exit)) if exit.label.is_none() => success = true,
-            ("Err", Expr::Continue(next)) if next.label.is_none() => failure = true,
+            ("Ok", Expr::Break(exit)) if exit.label.is_none() && exit.attrs.is_empty() => success = true,
+            ("Err", Expr::Continue(next)) if next.label.is_none() && next.attrs.is_empty() => failure = true,
             _ => return None,
         }
     }
@@ -3029,6 +3156,28 @@ fn tail_inspection(block: &syn::Block) -> Option<&ExprMethodCall> {
     scalar_inspection(call).then_some(call)
 }
 
+fn publication_receiver(expr: &Expr) -> bool {
+    let name = match strip_parens(expr) {
+        Expr::Field(field) if field.attrs.is_empty()
+            && local_path_name(&field.base).is_some_and(|name| name == "self") =>
+            match &field.member {
+                Member::Named(name) => Some(name),
+                Member::Unnamed(_) => None,
+            },
+        _ => local_path_name(expr),
+    };
+    name.is_some_and(|name| name == "event_bus" || name == "event_publisher")
+}
+
+fn transaction_type(ty: &Type) -> bool {
+    match ty {
+        Type::Reference(reference) => transaction_type(&reference.elem),
+        Type::Path(path) if path.qself.is_none() => path_matches(&path.path,
+            &["DatabaseTransaction", "sea_orm::DatabaseTransaction", "sea_orm::database::DatabaseTransaction"]),
+        _ => false,
+    }
+}
+
 fn tokio_mutex_type(ty: &Type) -> bool {
     let ty = match ty {
         Type::Reference(reference) => reference.elem.as_ref(),
@@ -3062,7 +3211,7 @@ fn stringifying_error(expr: &Expr) -> bool {
             if path.qself.is_none() && path.path.is_ident(binding))
 }
 
-fn path_matches(path: &Path, candidates: &[&str]) -> bool {
+pub(super) fn path_matches(path: &Path, candidates: &[&str]) -> bool {
     candidates.iter().any(|candidate| {
         let mut expected = candidate.split("::");
         path.segments.iter().all(|segment|

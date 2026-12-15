@@ -65,19 +65,20 @@ hasAll(graphql, [
 
 const runtime = read('crates/modules/rustok-forum/src/graphql/runtime_data.rs');
 hasAll(runtime, [
+  'use rustok_media_ports::MediaAssetReadPort;',
   'shared_get::<Arc<dyn MediaAssetReadPort>>()',
   'attachment_hold_media: Option<Arc<dyn MediaAssetReadPort>>',
 ], 'Forum GraphQL runtime data');
 
-const host = read('apps/server/src/services/graphql_schema.rs');
+const host = read('apps/server/src/services/host_runtime.rs');
 hasAll(host, [
   'attach_forum_media_asset_read_provider',
   'Arc<dyn MediaAssetReadPort>',
   'MediaService::new(ctx.db_clone(), storage)',
-  'host_runtime.shared_get::<Arc<dyn MediaAssetReadPort>>()',
+  'host.shared_get::<Arc<dyn MediaAssetReadPort>>()',
 ], 'server host composition');
 
-const mediaPorts = `${read('crates/modules/rustok-media/src/ports.rs')}\n${fs.existsSync('crates/modules/rustok-media/ports/src/ports.rs') ? read('crates/modules/rustok-media/ports/src/ports.rs') : ''}`;
+const mediaPorts = read('crates/modules/rustok-media/ports/src/ports.rs');
 hasAll(mediaPorts, [
   'pub struct MediaAssetReferenceListRequest',
   'pub struct MediaAssetReferenceListPage',

@@ -1,0 +1,956 @@
+# Implementation plan for `rustok-doctor`
+
+Status: `in_progress` — data-flow and code-security redesign approved by the
+maintainer on 2026-12-15. This is the single living implementation plan.
+The [owner contract](README.md) describes shipped behavior; this plan describes
+target work and evidence, not functionality that already exists.
+
+## Resume here
+
+- Active implementation phase: **D01 — binding identity and execution scopes**.
+- D00.1, D00.2 and D00.4 recorded; D00.3 remains blocked on a checkout/toolchain
+  for real report and performance evidence. D00 is not fully verified.
+- D01.1 implementation slice: binding table and bounded single-root Syn
+  traversal implemented with unit fixtures (not executed). Local paths,
+  parameters, receiver, let/let-else, for/match/if-let/while-let and conditional
+  or opaque shadows are modeled conservatively.
+- D01.2 implementation slice: syntactic value/read-or-move, direct write,
+  compound read/write, borrow and projected-place occurrences plus direct
+  local transfer candidates are recorded; focused tests added, not executed.
+- Next task: D01.3 nested execution-root discovery/captures; D01.4 shared
+  cfg/span integration remains open. D01.1–D01.2 verification is pending;
+  no production cutover.
+- Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
+- Last completed source slice: `0c9c539` (direct SQL string mutations).
+- Initial binding core exists, compiled only in unit-test builds until the
+  traversal consumer is ready. Production diagnostics and security selection
+  are unchanged. Earlier stabilization remains unverified here.
+- Outstanding evidence: scoped build, tests, Clippy, remediation gate, and measured
+  release-mode performance. A connector-only source review is not a passing test.
+
+### Continuation protocol
+
+For every new conversation about continuing Doctor, read root
+[AGENTS.md](../../../../AGENTS.md), [docs/index.md](../../../../docs/index.md),
+this plan, the local owner contract, the active phase's relevant source and tests,
+and the [canonical rule catalog](../../../../docs/standards/logic-hygiene-patterns.md).
+Refresh main before work and again before integrating. Work on the first
+unchecked dependency-ready task; do not restart completed phases or invent
+parallel plans. Use the graph tools when available and manual source/reference
+inspection otherwise. This is component development, not activation of the
+repository-wide audit ledgers.
+
+Each slice must:
+- Resolve the root cause and inspect callers/consumers, not add a duplicate
+  workaround. Fix verified defects in its affected surface.
+- Add positive, negative and adversarial regression fixtures, preserve existing
+  useful tests, and synchronize contract/catalog documentation with behavior.
+- Review the diff, run available scoped checks, then commit directly to main
+  without force or overwriting concurrent agents' work (maintainer's instruction).
+- Update this plan in the same change: task status, completed scope, exact
+  evidence and missing verification, remaining defects, and next task.
+  Reference the input main SHA and, when known, the integrated commit SHA;
+  do not require a self-referential commit hash.
+- Mark a task implemented only when its code and tests exist. Mark verified
+  only when relevant checks have actually passed. Use explicit pending
+  verification or blocked status, never silently check off unexecuted checks.
+  Independent tasks may proceed while verification is pending, but do not
+  remove an old analyzer or declare a phase complete without its required
+  parity and verification evidence.
+- Keep this resume block current and compact. In the final response identify
+  the integrated commit, actual checks, remaining blockers, and next task.
+  Keep the plan's live checkpoint rather than an ever-growing commit diary.
+
+## Current implementation and unresolved risks
+
+Doctor is a standalone repository diagnostic tool and library; xtask delegates
+to the same CLI. Current source analysis combines masked lexical views in
+`source.rs`, lexical rules in `hygiene/mod.rs` and `hygiene/sql.rs`, Syn AST
+visitors in `hygiene/ast.rs` and `hygiene/ast/rust_patterns.rs`, local sequence
+rules in `hygiene/ast/rust_patterns/logic.rs`, and suppression review.
+`catalog.rs` owns rule IDs and source/compiler/owner-review coverage.
+`compiler.rs` imports optional Cargo JSON diagnostics; discovery and reporting
+are separate. No resolved Rust types, macro expansion, MIR or general
+interprocedural analysis is available.
+
+Previous stabilization addressed Git selection and conflict rejection, per-version
+manifests, baseline matching and counts, compiler path aliases, report outputs,
+stdout/stderr failures, advisory patches, lexical masks/literal includes, AST
+execution contexts, cfg barriers, and local SQL aliases/append/clear. Existing
+tests cover many cases but must be run with the project toolchain. SQL still
+uses a line/depth heuristic; other analyses independently implement bounded
+statement windows and name-based facts. These are migration inputs, not a
+reason to keep duplicating flow logic. The current manual benchmark exists but
+its timing and peak RSS are not established.
+
+## Target and boundaries
+
+Build a compact, shared, intraprocedural analysis core inside Doctor, and a
+first-class code-security rule category and scan mode. A substantial rewrite
+of the existing flow-dependent internals is explicitly in scope, up to replacing
+them completely where the new core establishes better evidence. Migrate by
+verified vertical slices, not an unverified big-bang rewrite.
+
+- Preserve the standalone binary, reusable library and xtask parity, current
+  rule IDs, selection modes, baseline semantics, reports, confidence/impact
+  separation, exit codes and owner catalog. Explicitly design and document any
+  necessary compatibility change before implementing it.
+- Keep Syn as the syntax parser; reuse existing source masks and position
+  mapping. Prefer small std-based structures. Consider petgraph only if a
+  measured CFG/dominator/graph-algorithm need justifies it after checking the
+  workspace dependency catalog. A graph library is not Rust semantic analysis.
+- Do not introduce rustc_private/MIR dataflow or rust-analyzer HIR dependencies,
+  a mandatory build, compiler plugin, external network service, database,
+  runtime/security-module coupling, or separate analysis crate. Revisit an
+  external dependency or crate extraction only with documented consumers,
+  measured benefits, and applicable architecture governance.
+- No full Rust compiler, borrow checker, general pointer/heap alias model,
+  arbitrary macro expansion, whole-program/interprocedural fixpoint, full
+  symbolic execution, or guaranteed vulnerability detection in this plan.
+  Optional narrowly modeled call summaries require evidence and a bounded
+  contract. Never imply type resolution or actual runtime proof from syntax.
+- Preserve deliberate no-op providers, adapters, error redaction/concealment,
+  defensive checks, safe unsafe abstractions and owner-specific invariants.
+  Review candidates are not proven defects. Do not loosen gates, suppress
+  diagnostics or delete tests to make migration look successful.
+- No changes to unrelated domain modules, CI workflow policy or platform
+  architecture merely to implement Doctor. If an accepted architecture
+  boundary would change, resolve it via the owning ADR before proceeding.
+
+Target organization (names may be refined under the Naming Contract):
+
+```text
+src/
+  dataflow/                 # shared local bindings, CFG, facts and evidence
+  hygiene/                  # existing lexical and AST diagnostics
+    ast/                    # AST traversal and migrated rule consumers
+    security/               # security-specific source rules where useful
+  catalog.rs               # canonical executable rule metadata
+  compiler.rs              # optional compiler evidence adapter
+  discovery.rs
+  report.rs
+  cli.rs
+  source.rs
+```
+
+Do not create empty files or relocate all rules merely to match this sketch.
+The neutral core must not depend on SQL, authorization, security rule IDs,
+reports, or CLI options. Domain rule consumers own fact meaning and diagnostic
+messages; common transfer/merge mechanics have one implementation.
+
+## D00 baseline evidence and rule migration inventory
+
+Source revision: `f515659394bbe869b49c595f04a0a37f1c10cf9c`. Inventory is a source-reference
+inspection, not a successful compilation, execution, or proof of correctness.
+
+### D00.1 — Available verification
+
+The execution environment was inspected on 2026-12-15: Linux x86_64,
+`pwd` returned `/`; `command -v` found Git and Python 3, but not cargo,
+rustc, rustfmt, CodeGraph or GitNexus; `git rev-parse --show-toplevel` did not
+resolve a checkout. GitHub file/tree/commit access is available. The following
+checks are **blocked, not passed**: cargo check/test/clippy/fmt, xtask coverage
+and self-scan/strict parity, remediation gate, documentation verifier and
+release benchmark. No runtime baseline, throughput or peak RSS is available.
+Record maintainer-provided or local execution results when obtained; resolve
+actual baseline failures before claiming parity or removing old code. Do not
+repeat environment-only checks on every conversation when the environment
+has not changed.
+
+### D00.2 — Source-rule inventory
+
+The executable catalog at the recorded revision has 217 native
+source rules and 7 compiler/owner-review rules.
+All native IDs below are accounted for exactly once by their primary planned
+disposition. D05.5 reviews retained rules before cutover; D06/D07 may also
+classify any rule for security without changing its ID. D08 builds on SQL
+and security consumers rather than creating a second producer.
+
+Owner keys: L = `src/hygiene/mod.rs` (lexical; SQL delegates to
+`src/hygiene/sql.rs`); A = `src/hygiene/ast.rs`; R =
+`src/hygiene/ast/rust_patterns.rs`; F =
+`src/hygiene/ast/rust_patterns/logic.rs`; S =
+`src/hygiene/ast/suppressions.rs`. Function references are source-token
+references, including helper/de-duplication sites, not guaranteed exclusive
+emission sites. Fixture keys: logic = `tests/logic.rs`; examples =
+`tests/hygiene_examples.rs`; cli = `tests/cli.rs`; JSON = one-based entry
+in `tests/hygiene_examples.json`. Named test references were obtained from
+literal rule-ID mentions; they may assert positive or negative behavior.
+An absent direct match is an inventory gap, not proof that no test exists.
+Review exact assertions and add missing positive/negative fixtures during
+migration. No fixture was executed in this environment.
+
+#### D04.1 — SQL direct local flow (1)
+
+Line/depth maps, format/alias/append/clear evidence; same-line ordering, branch merges and unknown calls unresolved.
+
+| Rule ID | Current source references | Existing fixture references (up to two named tests; JSON entries) |
+| --- | --- | --- |
+| `P-RAW-SQL-INTERP` | `L::check_rules` | `examples::sql_interpolation_tracks_direct_appends_and_scope_sensitive_clears`; `examples::sql_interpolation_follows_direct_aliases_and_nearest_shadow`; +1 named references; JSON 30, 31, 44 |
+
+#### D04.2 — Validation and value identity (8)
+
+Adjacent statement/name guards and bounded windows; no reaching definitions or dominance.
+
+| Rule ID | Current source references | Existing fixture references (up to two named tests; JSON entries) |
+| --- | --- | --- |
+| `P-CHECK-THEN-UNWRAP` | `L::check_rules` | `examples::identifies_check_then_unwrap_pattern`; `examples::identifies_check_then_expect_pattern`; +1 named references |
+| `P-RUST-INVERTED-RESULT-GUARD` | `F::check_logic_if` | `logic::reports_narrow_logic_candidates`; `logic::preserves_distinct_effectful_and_handled_expressions` |
+| `P-RUST-IGNORED-VALIDATION-RESULT` | `F::check_logic_statement` | `logic::reports_narrow_logic_candidates`; `logic::preserves_distinct_effectful_and_handled_expressions` |
+| `P-RUST-VALIDATION-BEFORE-SUCCESS` | `F::check_flow_pair` | `logic::reports_local_data_flow_and_ordering_candidates`; `logic::local_flow_rules_preserve_consumers_and_explicit_propagation`; +4 named references |
+| `P-RUST-GUARD-TARGET-MISMATCH` | `F::check_flow_pair` | `logic::reports_local_data_flow_and_ordering_candidates`; `logic::local_flow_rules_preserve_consumers_and_explicit_propagation` |
+| `P-RUST-MUTATION-BEFORE-VALIDATION` | `F::check_flow_pair` | `logic::reports_local_data_flow_and_ordering_candidates`; `logic::local_flow_rules_preserve_consumers_and_explicit_propagation` |
+| `P-RUST-VALIDATION-RESULT-REPLACED` | `F::check_effect_pair` | `logic::detects_bounded_flow_and_effect_lifecycle_candidates`; `logic::bounded_flow_stops_at_uses_unknown_effects_and_new_validation` |
+| `P-RUST-STALE-VALIDATION` | `F::check_stale_validation` | `logic::detects_bounded_flow_and_effect_lifecycle_candidates`; `logic::bounded_flow_stops_at_uses_unknown_effects_and_new_validation`; +2 named references |
+
+#### D05.1 — Authority, identity and guarded query facts (13)
+
+Named roles, guard/fallback shapes and adjacent query use; owner policy, actual types and path coverage unresolved.
+
+| Rule ID | Current source references | Existing fixture references (up to two named tests; JSON entries) |
+| --- | --- | --- |
+| `P-BOUNDED-OWNER-FACTS` | `L::check_rules` | `examples::identifies_raw_owner_fields_alongside_bounded_facts` |
+| `P-FAIL-CLOSED` | `L::check_rules` | `cli::invalid_ref_and_thresholds_preserve_exit_codes`; JSON 32, 33, 34, 35, 40 |
+| `P-NIL-IDENTITY-FALLBACK` | `L::check_rules` | `examples::tenant_fallback_prefers_specific_diagnostic_without_hiding_independent_identity`; JSON 51 |
+| `P-NIL-UUID-COMPARE` | `L::check_rules` | `examples::nil_uuid_comparison_is_an_idiom_review_not_a_proven_defect` |
+| `P-RELEASE-SECURITY-MODE-DRIFT` | `L::check_rules` | `examples::identifies_debug_assertions_outside_canonical_settings_owner` |
+| `P-RUST-VALIDATION-FAIL-OPEN` | `F::check_logic_method` | `logic::detects_local_branch_and_invariant_candidates`; `logic::branch_and_invariant_rules_preserve_distinct_behaviors` |
+| `P-RUST-IDENTITY-FIELD-SELF-CHECK` | `F::check_domain_guard` | `logic::detects_local_domain_invariant_candidates`; `logic::domain_invariant_rules_preserve_independent_checks_and_mappings` |
+| `P-RUST-TENANT-FIELD-IDENTITY-MISMATCH` | `F::check_logic_struct` | `logic::detects_local_domain_invariant_candidates`; `logic::domain_invariant_rules_preserve_independent_checks_and_mappings`; +1 named references |
+| `P-RUST-FILTERED-QUERY-NOT-EXECUTED` | `F::check_data_sequence` | `logic::detects_local_data_integrity_candidates`; `logic::data_integrity_rules_preserve_explicit_update_and_boundary_contracts` |
+| `P-RUST-FORWARDING-AUTHORITY-OMITTED` | `F::check_logic_forwarding` | `logic::detects_direct_delegation_and_error_boundary_candidates`; `logic::component_rules_preserve_distinct_calls_and_explicit_error_contracts`; +1 named references |
+| `P-RUST-FORWARDING-QUERY-PARAMETER-OMITTED` | `F::check_logic_forwarding` | `logic::detects_direct_delegation_and_error_boundary_candidates`; `logic::component_rules_preserve_distinct_calls_and_explicit_error_contracts` |
+| `P-RUST-AUTH-ERROR-AS-NOT-FOUND` | `F::check_error_mapping` | `logic::detects_direct_delegation_and_error_boundary_candidates`; `logic::component_rules_preserve_distinct_calls_and_explicit_error_contracts`; +1 named references |
+| `P-TENANT-FALLBACK-LEAK` | `L::check_rules` | `examples::identifies_post_hoc_in_memory_tenant_checks`; `examples::tenant_fallback_prefers_specific_diagnostic_without_hiding_independent_identity`; JSON 51, 52, 53, 54, 55 |
+
+#### D05.2 — Mutation, lifecycle and effect ordering (22)
+
+Adjacent effects, local transaction evidence and call names; external effects, resource identity, compensation, and deferred execution unresolved.
+
+| Rule ID | Current source references | Existing fixture references (up to two named tests; JSON entries) |
+| --- | --- | --- |
+| `P-OUTBOX-DETACHED` | `L::check_rules`, `R::finish_transaction_scope` | `examples::transactional_publications_respect_deferred_execution_scopes`; JSON 29 |
+| `P-RUST-MUTATION-BEFORE-SUCCESS` | `F::check_flow_pair` | `logic::reports_local_data_flow_and_ordering_candidates`; `logic::local_flow_rules_preserve_consumers_and_explicit_propagation`; +3 named references |
+| `P-RUST-REPEATED-MUTATION` | `F::check_flow_pair` | `logic::reports_local_data_flow_and_ordering_candidates`; `logic::local_flow_rules_preserve_consumers_and_explicit_propagation`; +2 named references |
+| `P-RUST-PARTIAL-MUTATION-SEQUENCE` | `F::check_effect_pair` | `logic::detects_bounded_flow_and_effect_lifecycle_candidates`; `logic::bounded_flow_stops_at_uses_unknown_effects_and_new_validation`; +1 named references |
+| `P-RUST-TRANSACTION-AFTER-FINALIZATION` | `F::check_effect_pair` | `logic::detects_bounded_flow_and_effect_lifecycle_candidates`; `logic::bounded_flow_stops_at_uses_unknown_effects_and_new_validation` |
+| `P-RUST-RETRY-UNCLASSIFIED-MUTATION` | `F::check_effect_pair` | `logic::detects_bounded_flow_and_effect_lifecycle_candidates`; `logic::bounded_flow_stops_at_uses_unknown_effects_and_new_validation`; +1 named references |
+| `P-RUST-SUCCESS-BEFORE-MUTATION` | `F::check_effect_pair` | `logic::detects_bounded_flow_and_effect_lifecycle_candidates`; `logic::bounded_flow_stops_at_uses_unknown_effects_and_new_validation` |
+| `P-RUST-PRE-MUTATION-SNAPSHOT-RETURNED` | `F::check_invariant_sequence` | `logic::detects_local_branch_and_invariant_candidates`; `logic::branch_and_invariant_rules_preserve_distinct_behaviors`; +1 named references |
+| `P-RUST-LOOP-FIRST-SUCCESS` | `F::check_logic_for` | `logic::detects_local_branch_and_invariant_candidates`; `logic::branch_and_invariant_rules_preserve_distinct_behaviors`; +1 named references |
+| `P-RUST-JOIN-INNER-RESULT-DISCARDED` | `F::check_async_state_sequence` | `logic::detects_local_async_and_state_consistency_candidates`; `logic::async_state_rules_preserve_propagation_order_and_distinct_effects`; +1 named references |
+| `P-RUST-EVENT-BEFORE-MUTATION` | `F::check_async_state_sequence` | `logic::detects_local_async_and_state_consistency_candidates`; `logic::async_state_rules_preserve_propagation_order_and_distinct_effects` |
+| `P-RUST-REPEATED-EVENT-PUBLICATION` | `F::check_async_state_sequence` | `logic::detects_local_async_and_state_consistency_candidates`; `logic::async_state_rules_preserve_propagation_order_and_distinct_effects` |
+| `P-RUST-CACHE-INVALIDATION-BEFORE-MUTATION` | `F::check_async_state_sequence` | `logic::detects_local_async_and_state_consistency_candidates`; `logic::async_state_rules_preserve_propagation_order_and_distinct_effects`; +1 named references |
+| `P-RUST-CACHED-PRE-MUTATION-RETURNED` | `F::check_async_state_sequence` | `logic::detects_local_async_and_state_consistency_candidates`; `logic::async_state_rules_preserve_propagation_order_and_distinct_effects` |
+| `P-RUST-RESOURCE-USED-AFTER-CLOSE` | `F::check_async_state_sequence` | `logic::detects_local_async_and_state_consistency_candidates`; `logic::async_state_rules_preserve_propagation_order_and_distinct_effects` |
+| `P-RUST-COLLECTION-COUNTER-DIRECTION` | `F::check_async_state_sequence` | `logic::detects_local_async_and_state_consistency_candidates`; `logic::async_state_rules_preserve_propagation_order_and_distinct_effects` |
+| `P-RUST-ZERO-AFFECTED-ROWS-SUCCESS` | `F::check_data_sequence` | `logic::detects_local_data_integrity_candidates`; `logic::data_integrity_rules_preserve_explicit_update_and_boundary_contracts` |
+| `P-RUST-AFFECTED-ROWS-DISCARDED` | `F::check_data_sequence` | `logic::detects_local_data_integrity_candidates`; `logic::data_integrity_rules_preserve_explicit_update_and_boundary_contracts` |
+| `P-RUST-VERSION-CONFLICT-ON-EQUALITY` | `F::check_version_guard` | `logic::detects_local_data_integrity_candidates`; `logic::data_integrity_rules_preserve_explicit_update_and_boundary_contracts` |
+| `P-RUST-RETRY-WITHOUT-BOUND` | `R::visit_expr_loop` | `examples::ast_rust_engineering_reviews_concurrency_and_resource_bounds`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-SILENT-EVENT-DISCARD` | `L::check_rules` | `examples::event_discard_is_advisory_and_excludes_propagated_results` |
+| `P-TXN-ROLLBACK-SWALLOW` | `L::check_rules` | `examples::identifies_transaction_error_to_option_without_duplicate_let_findings`; `examples::propagated_errors_are_not_reported_as_discarded`; JSON 5, 58 |
+
+#### D05.3 — Lost values and branch invariants (26)
+
+Adjacent statements, bounded literal gaps and syntactic predicates; reaching definitions, side effects, aliasing and path coverage unresolved.
+
+| Rule ID | Current source references | Existing fixture references (up to two named tests; JSON entries) |
+| --- | --- | --- |
+| `P-ANTI-SWALLOW` | `L::check_rules` | `examples::propagated_errors_are_not_reported_as_discarded`; `examples::identifies_unsupervised_task_spawns_without_flagging_supervised_or_tail_returns`; JSON 1, 8, 59 |
+| `P-RUST-SELF-COMPARISON` | `F::check_logic_binary` | `logic::reports_narrow_logic_candidates`; `logic::preserves_distinct_effectful_and_handled_expressions` |
+| `P-RUST-REPEATED-CONDITION` | `F::check_logic_binary`, `F::check_logic_if` | `logic::reports_narrow_logic_candidates`; `logic::preserves_distinct_effectful_and_handled_expressions`; +1 named references |
+| `P-RUST-CONTRADICTORY-CONDITION` | `F::check_logic_binary` | `logic::reports_narrow_logic_candidates`; `logic::preserves_distinct_effectful_and_handled_expressions`; +1 named references |
+| `P-RUST-IDENTICAL-VALUE-BRANCHES` | `F::check_logic_if` | `logic::reports_narrow_logic_candidates`; `logic::preserves_distinct_effectful_and_handled_expressions` |
+| `P-RUST-DISCARDED-CALCULATION` | `F::check_logic_statement` | `logic::reports_narrow_logic_candidates`; `logic::preserves_distinct_effectful_and_handled_expressions` |
+| `P-RUST-CONFIG-SHADOWED-BY-LITERAL` | `F::check_logic_block` | `logic::reports_narrow_logic_candidates`; `logic::preserves_distinct_effectful_and_handled_expressions`; +1 named references |
+| `P-RUST-IMMEDIATE-STATE-OVERWRITE` | `F::check_logic_block` | `logic::reports_narrow_logic_candidates`; `logic::preserves_distinct_effectful_and_handled_expressions` |
+| `P-RUST-CALCULATION-OVERWRITTEN` | `F::check_flow_pair` | `logic::reports_local_data_flow_and_ordering_candidates`; `logic::local_flow_rules_preserve_consumers_and_explicit_propagation`; +2 named references |
+| `P-RUST-INDEX-UPPER-BOUND-GAP` | `F::check_invariant_sequence` | `logic::detects_local_branch_and_invariant_candidates`; `logic::branch_and_invariant_rules_preserve_distinct_behaviors` |
+| `P-RUST-REQUIRED-FIELDS-CONJUNCTION` | `F::check_domain_guard` | `logic::detects_local_domain_invariant_candidates`; `logic::domain_invariant_rules_preserve_independent_checks_and_mappings` |
+| `P-RUST-IMPOSSIBLE-RANGE-REJECTION` | `F::check_domain_guard` | `logic::detects_local_domain_invariant_candidates`; `logic::domain_invariant_rules_preserve_independent_checks_and_mappings`; +1 named references |
+| `P-RUST-IDENTITY-RESET-ON-UPDATE` | `F::check_logic_struct` | `logic::detects_local_domain_invariant_candidates`; `logic::domain_invariant_rules_preserve_independent_checks_and_mappings`; +1 named references |
+| `P-RUST-RECIPROCAL-FIELD-MAPPING` | `F::check_logic_struct` | `logic::detects_local_domain_invariant_candidates`; `logic::domain_invariant_rules_preserve_independent_checks_and_mappings` |
+| `P-RUST-INVERTED-EMPTY-GUARD` | `F::check_domain_sequence` | `logic::detects_local_domain_invariant_candidates`; `logic::domain_invariant_rules_preserve_independent_checks_and_mappings` |
+| `P-RUST-PATCH-ABSENCE-DEFAULT-OVERWRITE` | `F::check_patch_assignment` | `logic::detects_local_data_integrity_candidates`; `logic::data_integrity_rules_preserve_explicit_update_and_boundary_contracts` |
+| `P-RUST-DATA-FIELD-RESET-ON-UPDATE` | `F::check_logic_struct` | `logic::detects_local_data_integrity_candidates`; `logic::data_integrity_rules_preserve_explicit_update_and_boundary_contracts` |
+| `P-RUST-JSON-STRING-DOUBLE-ENCODING` | `F::check_data_sequence` | `logic::detects_local_data_integrity_candidates`; `logic::data_integrity_rules_preserve_explicit_update_and_boundary_contracts` |
+| `P-RUST-FORWARDING-CONFIG-LITERAL` | `F::check_logic_forwarding` | `logic::detects_direct_delegation_and_error_boundary_candidates`; `logic::component_rules_preserve_distinct_calls_and_explicit_error_contracts` |
+| `P-RUST-FORWARDING-INPUT-OMITTED` | `F::check_logic_forwarding` | `logic::detects_direct_delegation_and_error_boundary_candidates`; `logic::component_rules_preserve_distinct_calls_and_explicit_error_contracts`; +1 named references |
+| `P-RUST-FORWARDING-ARGUMENT-ORDER` | `F::check_logic_forwarding` | `logic::detects_direct_delegation_and_error_boundary_candidates`; `logic::component_rules_preserve_distinct_calls_and_explicit_error_contracts`; +1 named references |
+| `P-RUST-FORWARDING-DUPLICATE-ARGUMENT` | `F::check_logic_forwarding` | `logic::detects_direct_delegation_and_error_boundary_candidates`; `logic::component_rules_preserve_distinct_calls_and_explicit_error_contracts`; +1 named references |
+| `P-RUST-IDENTICAL-CONSTANT-BRANCHES` | `R::visit_expr_if` | `examples::ast_rust_engineering_reviews_trivial_abstraction_boundaries`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-REDUNDANT-ZERO-FILL` | `R::visit_block` | `examples::ast_rust_engineering_reviews_raw_ownership_and_initialization`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-REPEATED-SORT` | `R::visit_block` | `examples::ast_rust_engineering_reviews_iterator_and_conversion_candidates`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-SORT-FOR-EXTREMUM` | `R::visit_block` | `examples::ast_rust_engineering_reviews_iterator_and_conversion_candidates`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+
+#### D05.4 — Execution contexts, ownership and resource facts (39)
+
+Lexical depth and AST visitor context, bounded local read-use and direct receiver shapes; precise captures, suspension, liveness and types unresolved.
+
+| Rule ID | Current source references | Existing fixture references (up to two named tests; JSON entries) |
+| --- | --- | --- |
+| `P-ATOMIC-BACKPRESSURE` | `L::check_rules` | No direct ID match; review fixtures |
+| `P-BATCH-QUERY` | `L::check_rules` | `examples::detects_queries_after_an_inner_loop`; JSON 3, 4 |
+| `P-BLOCKING-IO-IN-ASYNC` | `L::scan_crate_source_with_status`, `R::visit_expr_method_call`, `R::visit_expr_call` | `examples::identifies_blocking_io_in_async_code`; `examples::identifies_sync_process_command_in_async_fn`; +3 named references |
+| `P-CLIENT-PER-REQUEST` | `L::check_rules`, `R::visit_expr_call` | `examples::identifies_client_per_request_allocation_in_async_or_loops`; `examples::detects_real_channel_admin_client_per_request`; +2 named references |
+| `P-HOTPATH-ALLOC` | `L::check_rules` | JSON 10, 41 |
+| `P-LEPTOS-DEAD-SIGNAL` | `L::check_rules` | JSON 15, 16, 17, 18, 19, 20 |
+| `P-LOOP-HELPER-AWAIT` | `L::check_rules` | No direct ID match; review fixtures |
+| `P-ORPHAN-SPAWN` | `L::check_rules` | `examples::identifies_unsupervised_task_spawns_without_flagging_supervised_or_tail_returns` |
+| `P-RUST-ALLOCATING-TELEMETRY-HOTPATH` | `R::visit_macro` | `examples::ast_rust_engineering_reviews_api_and_async_mutex_candidates`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-ASYNC-BUSY-WAIT` | `R::report_async_spin` | `examples::ast_rust_engineering_reviews_concurrency_and_resource_bounds`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-ASYNC-MUTEX-OVERUSE` | `R::report_short_async_lock` | `examples::ast_rust_engineering_reviews_api_and_async_mutex_candidates`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-BLOCKING-TASK-CANCELLATION` | `R::report_blocking_task_cancellation` | `examples::ast_rust_engineering_reviews_drop_cancellation_and_fallbacks`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-BLOCK-ON-IN-ASYNC` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_capacity_and_async_boundaries`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-DROP-BLOCKING` | `R::visit_item_impl` | `examples::ast_rust_engineering_reviews_drop_cancellation_and_fallbacks`; `examples::production_ast_visitors_exclude_nested_test_only_expressions`; +1 named references |
+| `P-RUST-DROP-PANIC` | `R::visit_item_impl` | `examples::ast_rust_engineering_reviews_drop_cancellation_and_fallbacks`; `examples::production_ast_visitors_exclude_nested_test_only_expressions`; +1 named references |
+| `P-RUST-FFI-UNWIND-BOUNDARY` | `A::check_ffi_boundary` | `examples::ast_ffi_rule_only_flags_panic_risks_at_non_unwinding_boundaries`; `examples::production_ast_visitors_exclude_nested_test_only_expressions` |
+| `P-RUST-FILE-SYNC-IN-LOOP` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_stream_limits_and_repeated_io`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-FLUSH-IN-LOOP` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_io_and_timer_boundaries`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-HASHMAP-DOUBLE-LOOKUP` | `R::visit_expr_if` | `examples::ast_rust_engineering_reports_negated_contains_key_then_same_map_insert`; `examples::ast_rust_engineering_reviews_algorithmic_cost_and_same_key_lookup` |
+| `P-RUST-INTERVAL-RECREATED-IN-LOOP` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_io_and_timer_boundaries`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-LINEAR-DEDUP-LOOP` | `R::visit_expr_for_loop` | `examples::ast_rust_engineering_reviews_algorithmic_cost_and_same_key_lookup`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-OWNED-ARGUMENT-NOT-CONSUMED` | `R::visit_item_fn` | `examples::ast_rust_engineering_reviews_local_ownership_layout_and_scalar_locks`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-REFERENCE-COUNTING-OVERUSE` | `R::report_reference_counting` | `examples::ast_rust_engineering_reviews_local_ownership_layout_and_scalar_locks`; `examples::reference_counting_review_stops_on_shadowing_conditional_and_incomplete_uses`; +1 named references |
+| `P-RUST-REGEX-COMPILE-IN-LOOP` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_io_and_timer_boundaries`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-REPEATED-FILE-READ` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_stream_limits_and_repeated_io`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-REPEATED-SHRINK-TO-FIT` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_tracks_only_repeated_loop_regions` |
+| `P-RUST-REUSE-HOT-ALLOCATIONS` | `R::visit_local` | `examples::ast_rust_engineering_reviews_capacity_and_async_boundaries`; `examples::ast_execution_context_does_not_leak_into_nested_const_or_static_items`; +1 named references |
+| `P-RUST-RUNTIME-CREATION-IN-LOOP` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_concurrency_and_resource_bounds`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-SEQUENTIAL-HTTP-GET` | `R::visit_block` | `examples::ast_rust_engineering_reviews_stream_limits_and_repeated_io`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-SLICE-MEMBERSHIP-IN-LOOP` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_algorithmic_cost_and_same_key_lookup`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-STRING-REBUILD-IN-LOOP` | `R::visit_expr_assign` | `examples::ast_rust_engineering_reviews_iterator_and_conversion_candidates`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-THREAD-SPAWN-IN-LOOP` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_concurrency_and_resource_bounds`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-UNBOUNDED-TASK-FANOUT` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_capacity_and_async_boundaries`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-UNPLANNED-COLLECTION-GROWTH` | `R::visit_block` | `examples::ast_rust_engineering_reviews_capacity_and_async_boundaries`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-VEC-FRONT-REMOVE` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reports_front_removal_only_inside_loops`; `examples::ast_rust_engineering_tracks_only_repeated_loop_regions` |
+| `P-RUST-LOCK-ORDER-CYCLE` | `A::check_lock_order` | `examples::ast_lock_order_rule_requires_opposite_live_guard_order`; `examples::lock_order_index_uses_earlier_methods_and_respects_conditional_barriers`; +1 named references |
+| `P-SYNC-LOCK-AWAIT` | `L::scan_crate_source_with_status` | `examples::lock_order_requires_direct_lock_shaped_acquisition`; JSON 2, 48 |
+| `P-SYNC-SLEEP-AWAIT` | `L::scan_crate_source_with_status`, `R::visit_expr_call` | `examples::ast_execution_context_does_not_leak_into_nested_const_or_static_items`; `examples::ast_test_only_array_and_repeat_expressions_do_not_leak_into_production`; +1 named references; JSON 21, 22, 23, 24, 25, 26, 50 |
+| `P-UNBOUNDED-ALLOC-OOM` | `L::check_rules` | `examples::identifies_unbounded_network_buffer_allocation_and_respects_guards`; `examples::unrelated_checks_do_not_suppress_network_allocation_candidates` |
+
+#### D07 review — Security-specific shapes; retain native checks unless better local flow is demonstrated (30)
+
+Direct syntax or narrow safety contract; compiler/type/owner evidence needed for stronger claims. Revisit in security inventory, not a reason to rewrite syntax-only checks.
+
+| Rule ID | Current source references | Existing fixture references (up to two named tests; JSON entries) |
+| --- | --- | --- |
+| `P-BYTE-SLICE-PANIC` | `L::check_rules` | No direct ID match; review fixtures |
+| `P-ID-ENTROPY` | `L::check_rules` | JSON 12, 42 |
+| `P-LOG-RAW-PRINT` | `L::check_rules` | `examples::identifies_direct_print_in_production_code`; `examples::allows_direct_print_in_cli_and_tests` |
+| `P-PTR-ARG` | `L::scan_crate_source_with_status` | `examples::identifies_overly_restrictive_pointer_arguments`; `examples::detects_pointer_argument_in_fulfillment_fixture` |
+| `P-RUST-DISCARDED-RAW-OWNER` | `R::visit_stmt` | `examples::ast_rust_engineering_reviews_raw_ownership_and_initialization`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-ERROR-CAUSE-DISCARDED` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_input_independent_contracts_and_forwarding`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-FORGOTTEN-FRESH-OWNER` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_raw_ownership_and_initialization`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-FULL-STREAM-BUFFER` | `R::report_full_stream_buffer` | `examples::ast_rust_engineering_reviews_stream_limits_and_repeated_io`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-HTTP-FULL-BODY-BUFFER` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_io_and_timer_boundaries`; `examples::ast_rust_engineering_reviews_stream_limits_and_repeated_io`; +1 named references |
+| `P-RUST-IO-ERROR-DISCARDED` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_drop_cancellation_and_fallbacks`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-LIFETIME-ESCAPE-HACK` | `R::visit_expr_call` | `examples::ast_rust_engineering_reports_box_leak_but_not_other_box_ownership_transfers` |
+| `P-RUST-MAYBEUNINIT-PROOF` | `R::report_immediate_assume_init`, `R::visit_expr_method_call`, `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_unsafe_memory_operations_and_safety_comments`; `examples::ast_rust_engineering_reviews_raw_ownership_and_initialization` |
+| `P-RUST-PIN-UNSAFE-PROJECTION` | `R::visit_expr_method_call`, `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_unsafe_memory_operations_and_safety_comments`; `examples::ast_rust_engineering_does_not_treat_slice_get_unchecked_mut_as_pin_projection` |
+| `P-RUST-PACKED-LAYOUT-MISUSE` | `R::visit_item_struct`, `R::visit_item_union` | `examples::ast_rust_engineering_reports_packed_structs_and_unions_only` |
+| `P-RUST-POISON-RECOVERY` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_concurrency_and_resource_bounds`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-RAW-OWNER-ROUND-TRIP` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_raw_ownership_and_initialization`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-REDUNDANT-UNSAFE-BLOCK` | `R::visit_expr_unsafe` | `examples::ast_rust_engineering_reviews_raw_ownership_and_initialization`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-TRANSMUTE-OVERUSE` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_unsafe_memory_operations_and_safety_comments` |
+| `P-RUST-UNBOUNDED-CHANNEL` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_concurrency_and_resource_bounds`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-UNCHECKED-ALLOCATION-SIZE` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_numeric_integrity`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-UNSAFE-BLOCK-INVARIANT` | `R::visit_expr_unsafe` | `examples::ast_rust_engineering_reviews_unsafe_memory_operations_and_safety_comments`; `examples::ast_rust_engineering_accepts_safety_comments_inside_unsafe_blocks`; +1 named references |
+| `P-RUST-ZEROED-INVALID-TYPE` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_unsafe_memory_operations_and_safety_comments`; `examples::ast_rust_engineering_skips_test_only_scopes_and_ignores_comments_and_strings` |
+| `P-RUST-SELECT-CANCEL-UNSAFE` | `A::visit_macro` | `examples::ast_select_rule_only_checks_cancelled_branch_futures`; `examples::production_ast_visitors_exclude_nested_test_only_expressions`; +1 named references |
+| `P-RUST-UNSAFE-SEND-SYNC-CONTRACT` | `A::check_unsafe_send_sync` | `examples::ast_unsafe_send_sync_rule_skips_test_only_impls` |
+| `P-SQLITE-UNLOCKED-RACE` | `L::check_rules` | No direct ID match; review fixtures |
+| `P-STRUCTURED-TRACE` | `L::scan_crate_source_with_status` | JSON 41, 46, 48, 49 |
+| `P-TLS-DANGER-BYPASS` | `L::check_rules` | `examples::identifies_tls_danger_bypass` |
+| `P-TRY-FROM-LEN-PANIC` | `L::check_rules` | `examples::length_conversion_advice_preserves_the_target_type` |
+| `P-UNSAFE-VEC-SETLEN` | `L::check_rules` | `examples::identifies_unchecked_vec_set_len` |
+| `P-ZERO-PANIC-PROD` | `L::check_rules` | `examples::conventional_test_support_files_do_not_report_test_only_panics`; `examples::completed_constants_do_not_hide_panics_in_later_functions`; +4 named references; JSON 9, 27, 48, 49, 62 |
+
+#### Retain / D05.5 review — Independent syntax, local expression or catalog checks (78)
+
+Current lexical/AST evidence is shape-based, not type or whole-program proof. Preserve the producer; migrate only shared execution/identity mechanics if a concrete dependency is found.
+
+| Rule ID | Current source references | Existing fixture references (up to two named tests; JSON entries) |
+| --- | --- | --- |
+| `P-DEAD-TWIN` | `S::check_lint_level` | `examples::detects_lint_suppressions_by_scope_and_reason`; JSON 7 |
+| `P-DEV-DEP-PROD-LEAK` | `L::add`, `L::check_rules` | `examples::identifies_dev_dependency_leak_and_allows_cfg_test_usage`; `examples::honors_file_level_test_cfg_in_lexical_and_ast_checks`; +3 named references |
+| `P-DISTRIBUTED-LEASE-OWNER` | `L::check_rules` | `examples::lease_owner_format_is_a_review_candidate_not_proof_of_collision` |
+| `P-FILTER-DROPPED-ERROR` | `L::check_rules` | `examples::identifies_filter_map_that_converts_errors_to_none` |
+| `P-GRPC-DEADLINE-STATUS` | `L::check_rules` | `examples::identifies_grpc_deadline_exceeded_without_cancelled` |
+| `P-JSON-DECODE-DEFAULT` | `L::check_rules` | `examples::detects_direct_json_decode_defaults_without_flagging_handled_errors` |
+| `P-LINT-SUPPRESSION` | `S::check_lint_level` | `examples::detects_lint_suppressions_by_scope_and_reason`; `examples::reports_test_skips_that_exit_successfully`; +2 named references |
+| `P-LOSSY-JSON-NUMBER` | `L::check_rules` | No direct ID match; review fixtures |
+| `P-MAP-ERR-STRING-CONVERSION-MISMATCH` | `L::check_rules` | No direct ID match; review fixtures |
+| `P-MIGRATION-PANIC` | `L::add`, `L::scan_crate_source_with_status` | No direct ID match; review fixtures |
+| `P-RUST-ALLOCATING-SORT-KEY` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_algorithmic_cost_and_same_key_lookup`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-BOOLEAN-PARAMETER-TRAP` | `R::check_boolean_arguments` | `examples::ast_rust_engineering_reviews_api_and_async_mutex_candidates`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-BOXED-ASYNC-IMMEDIATE-AWAIT` | `R::visit_expr_await` | `examples::ast_rust_engineering_reviews_trivial_abstraction_boundaries`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-CLONE-BEFORE-FILTER` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_iterator_and_conversion_candidates`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-CLONE-BEFORE-SEARCH` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_algorithmic_cost_and_same_key_lookup`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-CONSTANT-ASYNC-FUNCTION` | `R::visit_item_fn` | `examples::ast_rust_engineering_reviews_trivial_abstraction_boundaries`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-CONSTANT-VALIDATION` | `R::check_input_independent_contract` | `examples::ast_rust_engineering_reviews_input_independent_contracts_and_forwarding`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-MATCH-ERROR-FALLBACK` | `F::check_logic_match` | `logic::detects_local_branch_and_invariant_candidates`; `logic::branch_and_invariant_rules_preserve_distinct_behaviors`; +1 named references |
+| `P-RUST-CONSTANT-QUANTIFIER` | `F::check_logic_method` | `logic::detects_local_branch_and_invariant_candidates`; `logic::branch_and_invariant_rules_preserve_distinct_behaviors`; +1 named references |
+| `P-RUST-FILTER-MAP-ALWAYS-NONE` | `F::check_logic_method` | `logic::detects_local_branch_and_invariant_candidates`; `logic::branch_and_invariant_rules_preserve_distinct_behaviors`; +1 named references |
+| `P-RUST-MIXED-NAMED-UNITS` | `F::check_numeric_binary` | `logic::detects_local_numeric_business_candidates`; `logic::numeric_business_rules_preserve_explicit_conversions_and_error_handling` |
+| `P-RUST-MONEY-MINOR-UNITS-FLOAT` | `F::check_logic_cast` | `logic::detects_local_numeric_business_candidates`; `logic::numeric_business_rules_preserve_explicit_conversions_and_error_handling` |
+| `P-RUST-PERCENT-DIVISION-BEFORE-FLOAT` | `F::check_logic_cast` | `logic::detects_local_numeric_business_candidates`; `logic::numeric_business_rules_preserve_explicit_conversions_and_error_handling` |
+| `P-RUST-MONEY-ROUNDED-BEFORE-SCALING` | `F::check_numeric_binding` | `logic::detects_local_numeric_business_candidates`; `logic::numeric_business_rules_preserve_explicit_conversions_and_error_handling` |
+| `P-RUST-PERCENT-SCALE-OMITTED` | `F::check_numeric_binding` | `logic::detects_local_numeric_business_candidates`; `logic::numeric_business_rules_preserve_explicit_conversions_and_error_handling` |
+| `P-RUST-REMAINING-ADDS-CONSUMPTION` | `F::check_numeric_binding` | `logic::detects_local_numeric_business_candidates`; `logic::numeric_business_rules_preserve_explicit_conversions_and_error_handling` |
+| `P-RUST-PAGINATION-OFFSET-OPERATOR` | `F::check_numeric_binding` | `logic::detects_local_numeric_business_candidates`; `logic::numeric_business_rules_preserve_explicit_conversions_and_error_handling` |
+| `P-RUST-REVERSED-ELAPSED-SUBTRACTION` | `F::check_numeric_binding` | `logic::detects_local_numeric_business_candidates`; `logic::numeric_business_rules_preserve_explicit_conversions_and_error_handling` |
+| `P-RUST-CHECKED-ARITHMETIC-ZERO-FALLBACK` | `F::check_logic_method` | `logic::detects_local_numeric_business_candidates`; `logic::numeric_business_rules_preserve_explicit_conversions_and_error_handling` |
+| `P-RUST-DISCARDED-ASYNC-BLOCK` | `F::check_logic_statement` | `logic::detects_local_async_and_state_consistency_candidates`; `logic::async_state_rules_preserve_propagation_order_and_distinct_effects` |
+| `P-RUST-CONSTANT-DEDUP-KEY` | `F::check_logic_method` | `logic::detects_local_data_integrity_candidates`; `logic::data_integrity_rules_preserve_explicit_update_and_boundary_contracts`; +1 named references |
+| `P-RUST-GRPC-ERROR-STATUS-MISMATCH` | `F::check_error_mapping` | `logic::detects_direct_delegation_and_error_boundary_candidates`; `logic::component_rules_preserve_distinct_calls_and_explicit_error_contracts` |
+| `P-RUST-COUNT-FOR-EXISTENCE` | `R::visit_expr_binary` | `examples::ast_rust_engineering_reviews_iterator_and_conversion_candidates`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-DURATION-UNIT-MISMATCH` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_numeric_integrity`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-EAGER-FALLBACK-ALLOCATION` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_drop_cancellation_and_fallbacks`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-EMPTY-LOOKUP-CONTRACT` | `R::check_input_independent_contract` | `examples::ast_rust_engineering_reviews_input_independent_contracts_and_forwarding`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-ERROR-TYPE-ERASURE` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_api_and_async_mutex_candidates`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-IDENTITY-CONVERSION` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_duplicate_bounds_and_identity_wrappers`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-IGNORED-ARGUMENT-SUCCESS` | `R::report_ignored_argument_success` | `examples::ast_rust_engineering_reviews_trivial_abstraction_boundaries`; `examples::ast_rust_engineering_reviews_input_independent_contracts_and_forwarding`; +1 named references |
+| `P-RUST-IMMEDIATE-CONSTANT-ASYNC` | `R::visit_expr_await` | `examples::ast_rust_engineering_reviews_trivial_abstraction_boundaries`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-INTEGER-DIVISION-BEFORE-FLOAT` | `R::visit_expr_cast` | `examples::ast_rust_engineering_reviews_numeric_integrity`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-INTERMEDIATE-COLLECT` | `R::report_intermediate_collect` | `examples::ast_rust_engineering_reviews_explicit_temporary_vec_collects`; `examples::ast_rust_engineering_reviews_iterator_and_conversion_candidates` |
+| `P-RUST-JSON-ROUND-TRIP` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_iterator_and_conversion_candidates`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-LARGE-STACK-ALLOCATION` | `R::visit_local` | `examples::ast_rust_engineering_reviews_local_ownership_layout_and_scalar_locks`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-LINEAR-MEMBERSHIP-FILTER` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_algorithmic_cost_and_same_key_lookup`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-LINKEDLIST-LOCALITY` | `R::visit_expr_call`, `R::visit_type_path` | `examples::ast_rust_engineering_reports_redundant_collection_indirection_and_linked_lists` |
+| `P-RUST-LITERAL-OVERFLOW-POLICY` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_numeric_integrity`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-LOCK-FOR-ATOMIC` | `R::visit_type_path` | `examples::ast_rust_engineering_reviews_local_ownership_layout_and_scalar_locks`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation`; JSON 2 |
+| `P-RUST-NAN-COMPARISON` | `R::visit_expr_binary` | `examples::ast_rust_engineering_reviews_numeric_integrity`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-OVERALIGNMENT` | `R::check_alignment` | `examples::ast_rust_engineering_reviews_local_ownership_layout_and_scalar_locks`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-OVERGENERALIZED-GENERICS` | `R::visit_generics` | `examples::ast_rust_engineering_reviews_duplicate_bounds_and_identity_wrappers`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-PASSTHROUGH-FUNCTION` | `R::visit_item_fn` | `examples::ast_rust_engineering_reviews_input_independent_contracts_and_forwarding`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-REDUNDANT-COW` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_duplicate_bounds_and_identity_wrappers`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-REDUNDANT-MANUALLYDROP` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_raw_ownership_and_initialization`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-REDUNDANT-PIN` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_duplicate_bounds_and_identity_wrappers`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-REDUNDANT-REFCELL` | `R::report_redundant_refcell` | `examples::ast_rust_engineering_reviews_duplicate_bounds_and_identity_wrappers`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-REVERSED-LITERAL-RANGE` | `R::visit_expr_for_loop` | `examples::ast_rust_engineering_reviews_numeric_integrity`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-SMALLVEC-OVERUSE` | `R::visit_type_path` | `examples::ast_rust_engineering_reviews_capacity_and_async_boundaries`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-STRINGLY-TYPED-API` | `R::check_string_dispatch` | `examples::ast_rust_engineering_reviews_api_and_async_mutex_candidates`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-STRING-FORMAT-ALLOCATION` | `R::check_string_format_append`, `R::visit_expr_binary` | `examples::ast_rust_engineering_reports_temporary_format_append_only`; `examples::ast_rust_engineering_reviews_numeric_integrity` |
+| `P-RUST-UNBUFFERED-FILE-BYTES` | `R::visit_expr_method_call`, `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_io_and_timer_boundaries`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-UNNECESSARY-BOXING` | `R::check_boxed_collection`, `R::visit_type_path` | `examples::ast_rust_engineering_reports_redundant_collection_indirection_and_linked_lists` |
+| `P-RUST-UNNECESSARY-CLONE` | `R::check_borrowed_conversion` | `examples::ast_rust_engineering_reports_borrowed_clone_and_owned_conversion_candidates`; `examples::ast_rust_engineering_skips_test_only_scopes_and_ignores_comments_and_strings`; +3 named references |
+| `P-RUST-UNNECESSARY-NESTED-INDIRECTION` | `R::visit_type_path` | `examples::ast_rust_engineering_reviews_local_ownership_layout_and_scalar_locks`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-UNNECESSARY-OWNED-CONVERSION` | `R::check_borrowed_conversion` | `examples::ast_rust_engineering_reports_borrowed_clone_and_owned_conversion_candidates` |
+| `P-RUST-UNNECESSARY-TASK-SPAWN` | `R::visit_expr_await` | `examples::ast_rust_engineering_reviews_capacity_and_async_boundaries`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-ZERO-COPY-OPPORTUNITY` | `R::check_zero_copy_deserialization` | `examples::ast_rust_engineering_reports_owned_deserialization_with_borrowed_input` |
+| `P-SHADOW-MACRO-HIJACK` | `L::check_rules` | `examples::include_scan_preserves_all_occurrences_on_the_same_line`; `examples::include_scan_preserves_multiline_positions_and_ignores_literal_text` |
+| `P-SLOP-COMMENT` | `L::scan_crate_source_with_status` | `examples::identifies_slop_comments_while_allowing_rationale_and_docs` |
+| `P-SPLIT-INHERENT-IMPL-HACK` | `A::check_split_inherent_impl` | `examples::detects_multiple_rust_includes_in_one_inherent_impl` |
+| `P-SQLSTATE-DISCRIM` | `L::check_rules` | JSON 43 |
+| `P-STALE-ALLOW-LINT` | `S::check_lint_level` | `examples::identifies_bare_allow_dead_code`; `examples::identifies_bare_allow_unused_imports_and_mut`; +2 named references; JSON 6, 7 |
+| `P-TEST-SKIP-AS-PASS` | `S::check_test_branch` | `examples::reports_test_skips_that_exit_successfully`; `examples::test_skip_requires_unconditional_log_and_success_shaped_return` |
+| `P-THISERROR-SOURCE-FIELD-COLLISION` | `A::check_thiserror_fields` | `examples::thiserror_sources_follow_field_selection_not_textual_proximity` |
+| `P-TRIGGER-ROW-CHANGE` | `L::scan_crate_source_with_status` | `examples::reviews_column_filtered_triggers_in_migration_literals`; `examples::reports_historical_and_rollback_trigger_definitions_as_candidates` |
+| `P-TYPED-DOMAIN-ERROR` | `L::check_rules` | `examples::identifies_bare_string_error_in_result`; `examples::identifies_bare_str_slice_error_in_result`; +2 named references |
+| `P-UNFINISHED-CODE` | `L::scan_crate_source_with_status` | `examples::vendored_paths_only_suppress_unfinished_markers`; `examples::incomplete_markers_in_inline_tests_are_excluded`; +1 named references; JSON 14 |
+| `P-ZERO-INCLUDE` | `L::add`, `L::check_rules` | `examples::vendored_paths_only_suppress_unfinished_markers`; `examples::detects_multiline_include_without_flagging_generated_sources`; +8 named references; JSON 13, 61 |
+
+#### Non-native coverage (preserve separate adapters/owner review)
+
+- `P-RUST-ARC-NONSEND-SYNC` — Compiler
+- `P-RUST-AWAIT-HOLDING-REFCELL` — Compiler
+- `P-RUST-LET-UNDERSCORE-FUTURE` — Compiler
+- `P-RUST-LET-UNDERSCORE-LOCK` — Compiler
+- `P-RUST-LOSSY-NUMERIC-CAST` — Compiler
+- `P-RUST-STATIC-MUT-REFERENCE` — Compiler
+- `P-RUST-UNUSED-IO-AMOUNT` — Compiler
+
+D06/D07 will classify the relevant external/owner-review evidence separately;
+native source coverage must not be inferred from imported or owner-only rules.
+
+### D00.3 — Parity evidence still pending
+
+Existing CLI fixtures cover baseline counts and renamed files, staged blobs and
+manifests, deterministic parallel reports, incomplete AST, patch application,
+compiler diagnostic path aliases, report destinations and exit codes.
+`benchmark_parallel_hygiene` is available as an ignored release-mode test.
+These are source-level inventory references only. Capture actual report bytes,
+representative corpus output, owner exemption cases and performance numbers
+when the project checkout/toolchain is available. D00.4 can proceed independently
+without claiming those measurements.
+
+### D00.4 — Internal data-flow contract (approved target, not shipped behavior)
+
+Source review revision: `0e5f59db2b40bdac4b2d0c8deb0b5ba185e825cb`. The core is private to
+Doctor; start with binding resolution in D01 and introduce the graph and
+solver only when their respective tasks need them. Do not publish a generic
+framework API or build speculative extensibility. Keep analysis per execution
+root, reusing one parsed Syn file and the existing source views.
+
+**Identity and supported syntax.** A binding has a deterministic dense local
+ID scoped to its execution root, not a name or line number. Each definition
+has a separate identity (including initial parameter values and subsequent
+writes). Record scope entry/exit, reads/writes and source origin. A use resolves
+to the innermost visible binding only for a simple unqualified local path;
+qualified paths, fields, indexing, unresolved names and indirect writes are
+not assumed to identify that binding. Handle parameters including self,
+ordinary let/pattern bindings, destructuring, match/for/if-let/while-let
+bindings, and let-else. Evaluate the initializer before adding its new
+bindings; bindings from a let-else exist only on its successful continuation.
+Alternative patterns share an identity only when their binding sets agree.
+Conditional declarations preserve alternatives: an optional shadow cannot
+hide an outer binding on every configuration. Unsupported binding constructs
+must not accidentally resolve to a same-named outer binding.
+
+**Execution and control flow.** Functions, methods, closures, async and
+const/static bodies are separate execution roots. Discover nested roots once,
+not on every solver iteration. Captures have conservative external/unknown
+provenance until a supported capture model exists; future/closure construction
+does not execute their bodies. Scope exit removes local bindings but not writes
+to an outer binding. Respect evaluation order, including same-line statements,
+assignment RHS before its write, short-circuit conditions, match guards and
+possible early exit through ?. Model zero-iteration loops where applicable,
+break/continue to the correct label, return, and reachable branch joins.
+Do not assume arbitrary calls return normally, diverge, or preserve mutable
+state; the supported normal continuation is a may-path. No branch is discarded
+because of a name-shaped condition. Only supported literal facts may prune a
+path. Treat cfg/cfg_attr as unknown alternatives unless the existing test-only
+contract excludes that code from production review; do not evaluate Cargo
+features or claim that macro-generated paths have been resolved.
+
+**Facts and uncertainty.** Keep reachability separate from data facts.
+Unreachable means no modeled predecessor path; unknown means insufficient
+knowledge on a reachable path. For each tracked fact distinguish:
+
+| Domain | Transfer and join contract |
+| --- | --- |
+| Reaching definitions | Strong write to a resolved local replaces its previous definitions; join unions reaching definition IDs. Unknown definitions are explicit, not an empty set. |
+| Constant value | Known literal survives a join only if all reachable inputs agree; differing or unknown input produces unknown. No arithmetic/type inference beyond explicitly supported operations. |
+| Must property (e.g. validated value) | Established only on relevant successful edges; retain only if every reachable predecessor establishes it for the same value/definition, or equivalent supported proof. |
+| May property (e.g. dynamic SQL) | Union supported positive evidence across paths; unknown is not a negative proof. Keep possible-positive evidence distinct from unknown-only state. |
+| Aliases | Direct local transfers can copy value facts; shared references may alias a tracked place. Clone is a modeled operation only for a rule's supported contract, not general alias proof. Unknown/escaping mutable aliases conservatively invalidate dependent must/constant facts. |
+
+A strong reset requires a resolved destination and supported replacement.
+Unknown assignment, compound write, mutable borrow, indirect mutation or
+call with potential access to a tracked place kills stale must/constant facts;
+it must not establish clean/sanitized data. Preserve possible hazard evidence
+where it can still reach the sink, and mark uncertain origins. Do not
+invalidate unrelated locals solely because an unrelated call exists; if the
+affected set cannot be bounded, widen the relevant facts or abandon the proof.
+Unknown macro semantics are an opaque effect, not an empty block. Rules own
+semantic source/sink/guard/sanitizer recognition and must not treat a spelling
+such as validate, clone, or clear as a universal type-resolved contract.
+
+**Initial deterministic resource budgets.** These are conservative engineering
+starting limits for D01–D03, not measured performance targets. Keep centralized
+private constants, allow lower limits in tests, and tune only with D09 evidence.
+
+| Resource (per execution root unless noted) | Initial ceiling |
+| --- | ---: |
+| Tracked bindings / scopes | 4,096 / 4,096 |
+| AST traversal nesting | 128 |
+| Lowered CFG nodes / edges | 8,192 / 32,768 |
+| Reaching definitions retained per binding fact | 32 |
+| Stored non-default fact entries across program points | 131,072 |
+| Worklist node visits / total transfer-and-join fact operations | 65,536 / 2,000,000 |
+| Evidence origins retained per reported fact | 8 |
+| Aggregate flow work per file | 500,000 node visits and 10,000,000 fact operations |
+
+Use checked accounting before allocations, growth or recursion; avoid a dense
+nodes-times-bindings matrix and cloned AST/source buffers. Stable traversal,
+ordered IDs/sets and a deduplicated worklist must yield deterministic results
+regardless of worker count. Per-file limits include nested roots. Bound the
+core's traversal independently of Syn parsing (parser recursion remains a
+separate D09 robustness concern). Widen a saturated individual fact to an
+explicit unknown/possible state. If an analysis cannot finish within a budget,
+stop that root, retain unrelated completed results and record incomplete
+coverage; never use a partial fixpoint to establish a must property, a
+definitely clean sink, or a high-confidence absence claim. Do not silently
+truncate graph edges or binding definitions and continue as if complete.
+
+**Evidence and integration.** Carry compact references to original source
+locations (root, definition, guard, transfer/invalidation and use/sink as
+needed), not copied source text or enumerated paths. Validate Syn location
+conversion against original UTF-8 source, including Unicode, BOM and CRLF;
+do not assume span column units without tests. Preserve diagnostic IDs and
+existing source/impact/confidence fields. Incomplete flow coverage is distinct
+from an ordinary unsupported local expression and from AST parse failure:
+surface it in text/JSON/Markdown and gate status when required by a selected
+flow rule. When integrated, a strict/threshold run that requires incomplete
+current or baseline flow analysis must return operational exit code 2, not
+a clean pass or a misleading new-finding count; non-gating scans can report
+completed findings alongside explicit coverage gaps. Preserve existing
+public library signatures through an internal status-bearing scan result
+where possible; document any additive report fields before shipping them.
+Do not include absolute source line numbers, local IDs, or unstable evidence
+paths in baseline diagnostic identity. Keep stable cause identity separate
+from human-readable provenance when migrating rules.
+
+**Tests and migration acceptance.** Unit-test binding resolution, transfer
+and join semantics independently, plus table-driven supported/unknown cases
+with exact IDs, spans and facts. Test evaluation order, lexical scope versus
+execution roots, conditional shadows, may/must joins, early exits, loops,
+opaque effects, failed parsing and each low injected budget. Verify monotone
+joins (commutative, associative, idempotent), convergence and order
+independence; use small hand-checked graph fixtures rather than requiring a
+new property-testing dependency. Then compare rule-level positive/negative
+fixtures, old/new corpus differences, baseline identity and serial/parallel
+report bytes. Do not remove an old producer until actual parity evidence
+exists. Document justified precision improvements instead of freezing every
+old false positive or false negative.
+
+**Known migration defects from source inspection (not runtime-tested).**
+
+- D04.1: SQL updates only the leading declaration/assignment/mutation of a
+  physical line and conflates unknown with false. Later writes on the same
+  line, conditional alternatives and unknown calls can lose or retain stale
+  evidence. Regressions must include same-line set/clear/execute ordering,
+  unknown RHS, and a clean-versus-dynamic branch merge.
+- D04.2/D05: neighboring-statement/name comparisons and lexical depth cannot
+  establish definition identity or dominance. Cover rebinds, intervening
+  mutations and partially terminating branches before claiming higher confidence.
+- D04.3/D09: baseline matching currently includes the full diagnostic message;
+  the lexical guard-across-await message includes a source line number.
+  A line shift may therefore change baseline identity without changing the
+  cause. Add a shifted-guard baseline regression and separate stable cause
+  from display provenance; do not globally discard diagnostic causes.
+- D05.5/D09: AST pattern visitors currently deduplicate by rule and line.
+  Repeated independent same-line findings require an explicit stable
+  occurrence policy, not a blanket deduplication removal.
+
+These are explicit migration acceptance cases, not new standalone heuristic
+projects. D00.3 remains pending actual toolchain execution; the contract
+permits D01 implementation and focused tests while that independent evidence
+is blocked, but not verified cutover.
+
+## Ordered work breakdown
+
+### D00 — Verified baseline and migration inventory
+
+- [x] D00.1 — Run or record blockers for the scoped verification commands below.
+  Reconcile existing failures, including recent regression fixtures, before
+  attributing changes to the redesign. Capture source revision and environment.
+- [x] D00.2 — Inventory every rule that models binding identity, uses, writes,
+  reachability, guard, async/loop/transaction state or taint. Record its current
+  evidence, unsupported syntax, canonical ID, owning code, fixtures, and planned
+  migration phase here or in a compact table in this plan. Inventory independent
+  lexical rules separately; do not migrate syntax-only rules unnecessarily.
+- [ ] D00.3 — Capture deterministic JSON/CSV/Markdown/annotations/patch and
+  baseline/strict parity fixtures, including CLI/xtask paths, staged manifests,
+  incomplete AST, and positive/negative owner exemptions. Capture a representative
+  repository report without exposing secrets. Run the benchmark and record
+  elapsed time, peak RSS, worker count, build profile, input and machine.
+- [x] D00.4 — Specify the core's supported subset, unknown/incomplete semantics,
+  resource budgets, test strategy and evidence contract. Identify known bugs
+  and intentional report differences so later comparisons are explainable.
+
+Exit: baseline and migration inventory documented; failing baseline checks
+resolved or explicitly blocked with no false verification claim.
+
+### D01 — Binding identity, execution scopes and source provenance
+
+- [ ] D01.1 — Implement private binding IDs independent of variable spelling,
+  source spans/locations and scope stack. Resolve parameters, receiver,
+  local declarations, let-else, destructuring, for patterns, match arms, if/while
+  let and shadowing; classify unsupported patterns as unknown.
+- [ ] D01.2 — Resolve reads, writes, moves, borrows and direct aliases at the
+  proper evaluation point: initializer before binding introduction, nearest
+  binding for assignments, scope exit, reused names and nested declarations.
+  Never assume an unknown call or alias preserves a fact.
+- [ ] D01.3 — Model independent execution roots (functions, impl/trait methods,
+  closures, async blocks, const/static and inline const bodies); do not leak
+  transaction, loop or async context into deferred or independent execution.
+  Preserve conservative captured-variable handling.
+- [ ] D01.4 — Use existing Syn/source spans to retain deterministic file/line
+  evidence and exact UTF-8 byte boundaries. Handle cfg/cfg_attr as conservative
+  alternatives; distinguish test-only from potentially production code.
+- [ ] D01.5 — Test same-line statements, Unicode, patterns, shadowing, nested
+  scopes, use-before-bind, captured names and unknown expressions.
+
+Exit: stable local identity and scope APIs; tests demonstrate no spelling-based
+identity conflation or context leaks.
+
+D01.1 slice note: the private table assigns IDs within one execution root,
+retains declaration origins, never reuses IDs after scope exit, treats opaque
+patterns as scope barriers, and checks declaration and scope limits before
+mutation. An optional shadow is conservatively unknown; precise alternatives
+belong to subsequent traversal/CFG work. Pattern names are syntactic
+candidates; ambiguous refutable PatIdent must not be promoted to proven
+binding identity by the future traversal. The module remains test-compiled only until a real production consumer
+exists, avoiding dead-code suppressions and changes to existing findings.
+The single-root traversal now records local path occurrences in evaluation
+order, including parameters/self, successful pattern scopes and let-else
+initializers; unsupported/refutable ambiguous names resolve conservatively.
+Nested items, closure/async bodies and unsupported expressions are recorded
+as opaque boundaries, not visited with the outer root's bindings. Statement
+macros invalidate visible identities in the current scope. Root discovery,
+aggregate budgets, shared test-only cfg handling, span conversion and actual
+verification remain open. D01.2 records ordered syntactic accesses and local
+value/borrow/clone-shaped transfers with both binding IDs; it does not infer
+Copy versus move, clone semantics, projected writes, alias lifetime or the
+type-dependent compound-assignment evaluation order. The latter and indirect
+places are opaque effects. Future CFG/solver work owns mutation invalidation
+and fact propagation, not this traversal. D01.1 is not checked
+off until its acceptance tests can be verified.
+
+### D02 — Control-flow graph and reachability
+
+- [ ] D02.1 — Lower supported statements and expressions into a small internal
+  CFG with stable node IDs, entry/exit and explicit normal/branch edges; retain
+  source origin without cloning the entire AST. Decide on std vs petgraph based
+  on actual need, not upfront dependency expansion.
+- [ ] D02.2 — Model if/else, match and guards, short-circuit boolean operators,
+  let-else and early return; handle ? as a possible early exit. Represent
+  unknown effects and conditional compilation explicitly.
+- [ ] D02.3 — Model loop headers/backedges, while/for/loop, break/continue
+  (including labels), zero-iteration paths and nested scopes. Deferred bodies
+  get their own graph; do not assume a future or closure executes when built.
+- [ ] D02.4 — Provide reachability, predecessor/successor queries and only
+  needed dominance/path queries for consumers. Bound graph size and traversal.
+- [ ] D02.5 — Test unreachable statements, rejecting guards, partially
+  terminating branches, nested loops, match guards and cfg alternatives.
+
+Exit: supported control flow represented without unsound unconditional
+reachability claims; unknown constructs degrade conservatively.
+
+### D03 — Shared data-flow facts and transfer engine
+
+- [ ] D03.1 — Implement def-use/use-def links and reaching definitions over
+  BindingId, including multiple possible definitions after joins.
+- [ ] D03.2 — Implement a small fact lattice with explicit unknown, known and
+  possible states, distinguishing may from must. Join only reachable paths;
+  a proof of validation/authorization must survive every relevant predecessor.
+- [ ] D03.3 — Add conservative constant propagation (literal values only,
+  bounded simple operations when justified), direct local alias propagation
+  and binding invalidation on replacement, compound assignment, mutation,
+  mutable borrow, escaping aliases, unknown calls and scope exits.
+- [ ] D03.4 — Implement bounded deterministic worklist/fixpoint over loops,
+  with explicit node/edge/iteration/fact limits, convergence and conservative
+  fallback. Never present exhausted analysis as proof of absence of defects.
+- [ ] D03.5 — Retain bounded source-to-use evidence (definition, transfer,
+  guard, invalidation and sink) only as needed by rules. Do not copy source
+  strings per node or enumerate all execution paths.
+- [ ] D03.6 — Test lattice joins, worklist order independence, loops, kills,
+  conflicting facts, unsupported effects, branch-local writes and exhaustion.
+
+Exit: common mechanics can serve at least two real consumers without
+domain-specific logic in the engine. Resource and uncertainty behavior is tested.
+
+### D04 — Migrate SQL and validation first
+
+- [ ] D04.1 — Migrate SQL interpolation from line/depth maps to local binding
+  and control-flow facts. Cover literal/raw formats, positional/named captures,
+  direct assignment, borrow/clone, append/clear, branch joins, same-line order,
+  nested scopes and shadowing. Preserve existing lexical behavior on failed AST
+  only as explicitly limited fallback; never report both producers as duplicates.
+- [ ] D04.2 — Migrate checked-value, stale validation, guard/target mismatch,
+  validation-result replacement/discard and check-then-unwrap candidates.
+  Differentiate current value identity from variable name; a changed value
+  invalidates an earlier check. Do not infer validator semantics from its name
+  alone or mistake postcondition checks for missing preconditions.
+- [ ] D04.3 — Compare old and new behavior over fixtures and the selected
+  repository corpus. Account for every intentional added/removed finding;
+  preserve rule IDs and actionable evidence. Test no loss of known positives.
+- [ ] D04.4 — Remove superseded SQL maps/duplicated sequence helpers only
+  after migration parity and scoped verification, retaining unsupported/parse
+  fallback coverage and documenting its limits.
+
+Exit: two production consumers use the shared engine end-to-end; regression
+checks pass and no permanent parallel analysis path exists for the same facts.
+
+### D05 — Migrate remaining flow-dependent analyses
+
+- [ ] D05.1 — Authorization, fail-open, tenant identity/isolation, filtered
+  query use and bounded owner facts: check final targets and all relevant
+  paths, preserve independent defense-in-depth and explicit owner policy.
+- [ ] D05.2 — Transaction lifetime/finalization, outbox, event and cache
+  ordering, retries, state transitions and mutation/result propagation:
+  distinguish deferred execution and changed identities; do not claim actual
+  transaction atomicity or external side effects from syntax.
+- [ ] D05.3 — Calculation overwrite, configuration shadowing, discarded
+  results, loss-of-value, guard/reachability and branch-completeness rules.
+  Preserve intentional defaults, recovery and side-effect evaluation.
+- [ ] D05.4 — Ownership/read-only-use and local resource/guard facts:
+  conservative moves/borrows/escapes, explicit drop and shadowing, async
+  suspension, lock order and loop cost contexts. Do not become a borrow checker.
+- [ ] D05.5 — Audit remaining inventory from D00; migrate every genuinely
+  flow-dependent rule or document a reason to retain independent syntax
+  analysis. Remove obsolete code, avoid duplicate finding producers.
+- [ ] D05.6 — Re-run parity, determinism, strict/baseline and resource tests.
+  Update per-rule evidence limitations in the owner contract/catalog.
+
+Exit: one local flow implementation for supported shared semantics, existing
+useful diagnostics preserved, verified defects fixed, no unnecessary new layers.
+
+### D06 — Code Security classification and reporting
+
+- [ ] D06.1 — Inventory existing source/compiler/owner-review security rules;
+  classify them in the canonical executable catalog without renumbering IDs
+  or duplicating rule definitions. Keep category orthogonal to severity,
+  confidence, and evidence. Define a deterministic primary category (and
+  additional tags only if useful), catalog coverage and compatibility tests.
+- [ ] D06.2 — Define evidence levels: confirmed defect only when the
+  applicable contract and evidence establish it; potential vulnerability
+  candidate when context is unresolved; review candidate for legitimate
+  hazardous operations needing owner verification. High confidence is not
+  automatically confirmed exploitability. Preserve existing confidence/impact
+  gate behavior; do not introduce a second competing severity model.
+- [ ] D06.3 — Add security selection in the shared CLI/library pipeline and
+  xtask adapter: target `doctor security --all`, `--changed --strict`,
+  `--crate product`, and compatible staged/diff/only-new selectors. Keep
+  hygiene inclusive; security is a filtered projection of the same findings,
+  not another scanner. Define behavior of coverage, ignore and other filters.
+- [ ] D06.4 — Extend text, JSON, CSV, Markdown, annotations and patch/report
+  consumers compatibly; preserve baseline identity and count semantics,
+  deterministic order, exit codes and incomplete analysis signaling. Ensure
+  secrets, untrusted control characters and source evidence are safely
+  rendered; never reproduce actual credential values in security findings,
+  suggestions, patches or logs. Use synthetic secret fixtures.
+- [ ] D06.5 — Test filtering parity with hygiene, mixed categories, empty
+  results, compiler adapters, legacy consumers and strict/baseline behavior.
+  Document security scope and gaps without claiming a clean scan proves safety.
+
+Exit: independently selectable security category, one diagnostic pipeline,
+stable rule IDs, verified compatibility and catalog completeness.
+
+### D07 — Security rules and coverage matrix
+
+For each family below: inventory existing rules, map their IDs and coverage,
+identify actual missing checks, add bounded evidence-backed rules only where
+justified, provide positive/negative/boundary fixtures and remediation advice.
+Do not duplicate compiler or owner review, invent broad high-confidence rules
+from names, or add a rule solely to fill a matrix cell.
+
+- [ ] D07.1 — Memory safety and Unsafe Rust: raw pointer lifetime,
+  use-after-free/double-free candidates, raw ownership transfer, bounds and
+  capacity, MaybeUninit, pinning, transmute/layout/alignment, unsafe Send/Sync,
+  documented safety invariants. Unsafe itself is not a defect.
+- [ ] D07.2 — FFI safety: ABI/unwinding, foreign ownership and pointer/length
+  contracts, allocator pairing, null/bounds and callback lifetimes.
+- [ ] D07.3 — Injection: SQL, command, path, template/HTML injection; distinguish
+  parameterization, structured arguments, contextual escaping and untrusted data.
+- [ ] D07.4 — Authorization, authentication and tenant isolation: fail-open
+  decisions, missing or stale guard candidates, scope/identity confusion,
+  credential/session and token validation misuse. Do not infer owner access
+  policy without evidence.
+- [ ] D07.5 — Cryptography and secrets: weak algorithms for security uses,
+  unsafe randomness, embedded credentials, secret logging/Debug/error exposure.
+  No scanning external services or testing real credentials.
+- [ ] D07.6 — Network and filesystem: SSRF candidates, TLS verification bypass,
+  untrusted URLs/redirects, path traversal, symlink/temp-file/permission risks.
+- [ ] D07.7 — Resource and concurrency safety: unbounded input/allocation,
+  denial-of-service, backpressure, deadlock/race/TOCTOU candidates, cancellation
+  and timeout behavior; actual runtime limits and schedules need owner evidence.
+- [ ] D07.8 — Error security: fail-open fallback, error swallowing, information
+  leakage; deliberate redaction, concealment and fail-closed policies stay valid.
+- [ ] D07.9 — Supply chain: classify existing dependency checks and establish
+  optional offline/imported evidence contract for RustSec/cargo-audit,
+  cargo-geiger, compiler diagnostics and Miri where appropriate. These are
+  distinct tools with distinct coverage; never treat unsafe count, advisory
+  absence or a passing Miri execution as universal safety proof. Do not run
+  external tools implicitly, execute untrusted code or require a network/build
+  for the native scanner.
+- [ ] D07.10 — Reconcile every security family against canonical catalog and
+  document native, compiler/external, owner-review and not-yet-covered cases.
+
+Exit: security inventory has explicit dispositions, supported rules and
+verified tests; uncovered semantics remain visible, not falsely marked safe.
+
+### D08 — Bounded local taint analysis and security evidence
+
+- [ ] D08.1 — Introduce rule-owned source/sink/sanitizer models over D03's
+  shared facts: explicit untrusted request/argument/input boundaries, sinks
+  for SQL/process/path/network/template operations, contextual validation
+  and transformations. Avoid declaring every argument untrusted or every
+  method named sanitize safe.
+- [ ] D08.2 — Track origin through direct assignments, local aliases, known
+  string operations and branch merges; distinguish unknown, possibly tainted
+  and established taint. Invalidate on mutations, unknown effects and escapes.
+  Preserve conservative may-flow; a must-sanitization proof must cover every
+  feasible relevant path. Bound provenance and loop convergence.
+- [ ] D08.3 — Implement SQL source-to-sink as the first vertical security
+  consumer, then extend only to narrowly supported command, path, SSRF and
+  template sinks where existing rule contracts/evidence justify it.
+  Parameter binding is not generic sanitization; escaping is context-specific.
+- [ ] D08.4 — Provide concise source/transfer/sink evidence without sensitive
+  payloads; report review candidates for unresolved types, call targets,
+  aliasing and macro semantics. Preserve existing lexical coverage on
+  unsupported/failed AST where explicitly contracted.
+- [ ] D08.5 — Test source/sink pairs, safe parameterization, different
+  contextual sanitizers, shadowing, partial branch sanitization, early exit,
+  unknown calls, aliases, nested/deferred execution and budget exhaustion.
+  Compare against D04/D07 results and eliminate competing SQL flow producers.
+
+Exit: bounded local taint analysis integrated into the existing pipeline with
+auditable evidence, negative fixtures, and no whole-program proof claims.
+
+### D09 — Performance, robustness and release stabilization
+
+- [ ] D09.1 — Audit actual call sites for repeated AST walks, quadratic suffix
+  scans, duplicate source/graph buffers, excessive fact clones, pathological
+  regular expressions, unbounded recursion and resource exhaustion. Fix
+  concrete defects; preserve precision when removing redundant work.
+- [ ] D09.2 — Measure synthetic and real-repository release workloads against
+  D00 with the same inputs, build profile and machine. Record one/two/four
+  workers (and meaningful additional counts), throughput, wall time and peak
+  RSS. Agree evidence-based budget before making it a regression threshold.
+- [ ] D09.3 — Add stress fixtures for large functions, deeply nested/malformed
+  source, dense CFGs, loops and branching, Unicode, generated/vendor exclusions,
+  mixed feature cfg, and many findings. Check bounded failure/unknown handling
+  and no panics on supported inputs.
+- [ ] D09.4 — Re-run CLI/library/xtask parity, all report and baseline formats,
+  security-only and inclusive hygiene results, all Git selectors and
+  deterministic output across worker counts. Review report redaction and
+  input/output safety. Verify optional compiler/external evidence semantics.
+- [ ] D09.5 — Run scoped verification, catalog coverage and remediation gate.
+  Resolve all known in-scope defects, record actual verification gaps rather
+  than mark complete. Update local README and owner contract to match code,
+  archive/remove obsolete implementation paths, and document remaining limits.
+
+Exit: all required checks executed successfully, benchmark results recorded,
+no known unresolved in-scope defects, all inventory entries accounted for, and
+the maintainer can make a production-readiness decision based on evidence.
+Do not keep adding rules indefinitely after the agreed scope is complete.
+
+## Verification contract
+
+Use the workspace toolchain and root directory. At minimum for affected code:
+
+```sh
+cargo check -p rustok-doctor
+cargo test -p rustok-doctor
+cargo clippy -p rustok-doctor --all-targets -- -D warnings
+cargo fmt --check -p rustok-doctor
+cargo xtask doctor coverage
+cargo xtask doctor hygiene --path crates/utils/rustok-doctor/src --json
+cargo xtask doctor hygiene --diff <base-sha> --only-new --strict
+python scripts/verify/verify-remediation-gate.py --files <changed-paths>
+```
+
+Replace placeholders with real inputs. Check xtask/standalone parity for any
+CLI changes; add security-mode invocations once implemented. Run repository
+documentation verification for plan/index updates as available. Full workspace
+tests and lengthy integration suites remain maintainer/CI work unless
+requested. A self-scan finding is not automatically a verified defect; assess
+the rule, evidence and contract, fix actual defects, document candidates.
+
+Manual performance procedure: see [owner contract](README.md#manual-performance-check).
+Record measurements, do not fabricate timing thresholds or claim speedups
+without comparable runs. All claims of tests, Clippy, gate or benchmarks must
+be grounded in actual command output.
+
+## Live evidence and blockers
+
+| Scope | Status | Evidence / next action |
+| --- | --- | --- |
+| Existing Doctor stabilization | Integrated, verification pending | Source history includes `b3c5cfa`, `ac83c88`, `23bdb2e`, `f8c40e6`, `0c659e2`, `1b08edb`, `3c80763`, `0c9c539`. Review current main, not historical snapshots. |
+| D00.1–D00.2 | Source inventory complete; verification blocked | Environment inspected; 217 native rule dispositions and fixture references recorded above. No Rust checks run. |
+| D00.3 | Pending execution | Capture actual parity and benchmark evidence when toolchain is available. |
+| D00.4 | Contract recorded | Supported semantics, initial resource ceilings, uncertainty, evidence and migration regressions specified; no code shipped. |
+| D01.1 | Implementation slice integrated; verification pending | Input main 8eff8026728a59bab92554dcf41681b54f9ba152. Single-root Syn traversal and conservative refutable/conditional pattern resolution added to binding table; fixtures cover evaluation order and scope isolation. No production cutover; Rust checks remain blocked. |
+| D01.2 | Implementation slice integrated; verification pending | Direct local access and transfer candidates recorded; three focused fixtures. Copy/move and alias semantics unresolved; opaque effects preserved. |
+| D01.3 | Next dependency-ready task | Discover independent roots and model captures conservatively; enforce aggregate budgets. |
+| D02–D09 redesign | Not started | Follow ordered tasks above and update this checkpoint as slices land. |
+
+No compiled/test/benchmark evidence was obtained while authoring this plan.
+The GitHub connector permits source and diff review but the project toolchain
+and checkout are unavailable in that execution context. Do not close pending
+verification until actual execution or maintainer-provided results exist.

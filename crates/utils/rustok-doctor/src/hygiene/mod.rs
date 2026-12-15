@@ -73,6 +73,8 @@ pub struct Finding {
 struct Scan<'a> {
     file: String,
     lines: &'a [source::SourceLine<'a>],
+    code: &'a str,
+    syntax: &'a str,
     findings: Vec<Finding>,
     test_file: bool,
     build_file: bool,
@@ -83,7 +85,29 @@ struct Scan<'a> {
     cli_file: bool,
 }
 
-impl Scan<'_> {
+impl<'a> Scan<'a> {
+    // Match the previous join("\n") semantics, without copying the lines or
+    // including the newline after the last selected line.
+    fn window_range(&self, index: usize, count: usize) -> std::ops::Range<usize> {
+        let end = index.saturating_add(count).min(self.lines.len());
+        let start = self.lines.get(index).map_or(self.syntax.len(), |line| line.start);
+        let finish = if index < end {
+            let last = &self.lines[end - 1];
+            last.start + last.original.len()
+        } else {
+            start
+        };
+        start..finish
+    }
+
+    fn syntax_window(&self, index: usize, count: usize) -> &'a str {
+        &self.syntax[self.window_range(index, count)]
+    }
+
+    fn code_window(&self, index: usize, count: usize) -> &'a str {
+        &self.code[self.window_range(index, count)]
+    }
+
     fn add(
         &mut self,
         line: usize,
@@ -119,17 +143,20 @@ impl Scan<'_> {
         for prev in self.lines[..index].iter().rev().take(8) {
             let code_trim = prev.syntax.trim();
             let comment_trim = prev.comment.trim();
-            if comment_trim.contains("INVARIANT:")
-                || comment_trim.contains("physically guaranteed:")
-            {
-                return true;
-            }
+            // A trailing explanation of an already completed statement
+            // cannot justify the next statement. Only unfinished method
+            // chains may carry a rationale on a line with actual code.
             if in_method_chain {
                 if code_trim.ends_with(';') || code_trim.ends_with('}') {
                     break;
                 }
-            } else if !code_trim.is_empty() {
+            } else if !prev.code.trim().is_empty() {
                 break;
+            }
+            if comment_trim.contains("INVARIANT:")
+                || comment_trim.contains("physically guaranteed:")
+            {
+                return true;
             }
         }
         false
@@ -285,24 +312,31 @@ fn unbounded_network_allocation(window: &[&str]) -> Option<String> {
     let captures = parse_len.captures(line)?;
     let var_name = captures[1].to_owned();
 
-    for following in window.iter().skip(1).take(8) {
-        if following.contains("MAX_")
-            || following.contains("ensure_")
-            || following.contains("validate_")
-            || following.contains(".min(")
-            || following.contains(".max(")
-            || following.contains(&format!("{var_name} >"))
-            || following.contains(&format!("{var_name} <"))
-            || following.contains(&format!("{var_name} =="))
-            || following.contains(&format!("contains(&{var_name})"))
-            || following.contains(&format!("contains(&&{var_name})"))
+    let allocation = re!(r"\b(?:vec!\s*\[[^;\]]*;\s*([A-Za-z_]\w*)\s*\]|Vec\s*::\s*with_capacity\s*\(\s*([A-Za-z_]\w*)\s*\))");
+    let ensure = re!(r"^\s*ensure_frame_size\s*\(\s*([A-Za-z_]\w*)\s*,\s*(?:[A-Za-z_]\w*|\d+)\s*\)\s*\?\s*;");
+    let upper = re!(r"^\s*if\s+([A-Za-z_]\w*)\s*>\s*(?:MAX_[A-Za-z_0-9]+|\d+)\s*\{\s*$");
+    let inline_upper = re!(r"^\s*if\s+([A-Za-z_]\w*)\s*>\s*(?:MAX_[A-Za-z_0-9]+|\d+)\s*\{\s*return\s+Err\s*\([^;]*\)\s*;\s*\}\s*$");
+    let reject = re!(r"^\s*return\s+Err\s*\([^;]*\)\s*;\s*$");
+    for (index, following) in window.iter().enumerate().skip(1).take(8) {
+        if ensure.captures(following).is_some_and(|c| c[1] == var_name)
+            || inline_upper.captures(following).is_some_and(|c| c[1] == var_name)
+            || (upper.captures(following).is_some_and(|c| c[1] == var_name)
+                && window.get(index + 1).is_some_and(|line| reject.is_match(line))
+                && window.get(index + 2).is_some_and(|line| line.trim() == "}"))
         {
             return None;
         }
-        if re!(r"\b(?:vec!\s*\[|Vec\s*::\s*with_capacity\s*\()").is_match(following)
-            && following.contains(&var_name)
+        if allocation.captures_iter(following).any(|c|
+            c.get(1).or_else(|| c.get(2)).is_some_and(|name| name.as_str() == var_name))
         {
             return Some(var_name);
+        }
+        // Do not associate the parsed length with a later function or binding.
+        if following.trim_start().starts_with('}')
+            || re!(r"^\s*let\s+(?:mut\s+)?([A-Za-z_]\w*)\b")
+                .captures(following).is_some_and(|c| c[1] == var_name)
+        {
+            break;
         }
     }
     None
@@ -524,10 +558,13 @@ pub(crate) fn scan_crate_source_with_status(
         || parts
             .iter()
             .any(|part| matches!(part.as_str(), "cli" | "bin" | "xtask" | "rustok-doctor"));
-    let lines = source::lines(content);
+    let views = source::lex(content);
+    let lines = views.lines();
     let mut scan = Scan {
         file,
         lines: &lines,
+        code: views.code.as_str(),
+        syntax: views.syntax.as_str(),
         findings: Vec::new(),
         test_file,
         build_file: name == "build.rs" || parts.iter().any(|part| part == "examples"),
@@ -541,39 +578,43 @@ pub(crate) fn scan_crate_source_with_status(
         error_file: name.contains("error"),
         cli_file,
     };
-    let syntax = scan
-        .lines
-        .iter()
-        .map(|line| line.syntax.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    let reactive = reactive_boundaries(&syntax);
-    let publications = transactional_publications(&syntax);
-    let has_unprepared_sql = syntax.contains("execute_unprepared");
-    let has_bounded_facts = re!(r"\b\w+_(?:present|length|len|non_nil|kind)\s*=").is_match(&syntax)
-        || re!(r"(?s)\btracing\s*::\s*(?:trace|debug|info|warn|error)!\s*\([^;]*\b\w+_(?:present|length|len|non_nil|kind)\b")
-            .is_match(&syntax);
-    let code = if scan.migration || syntax.contains("include") {
-        scan.lines
-            .iter()
-            .map(|line| line.code.as_str())
-            .collect::<Vec<_>>()
-            .join("\n")
+    let syntax = views.syntax.as_str();
+    let reactive = reactive_boundaries(syntax);
+    let publications = if parsed.is_none() || scan.vendored || scan.build_file {
+        transactional_publications(syntax)
     } else {
-        String::new()
+        Vec::new()
     };
-    let includes: BTreeMap<_, _> = re!(r#"\binclude\s*!\s*\(\s*"([^"\\]+\.rs)"\s*\)"#)
-        .captures_iter(&code)
-        .filter_map(|capture| {
-            let matched = capture.get(0)?;
-            let included = capture.get(1)?;
-            syntax.as_bytes().get(matched.start())
-                .is_some_and(|byte| !byte.is_ascii_whitespace())
-                .then_some((matched.start(), (matched.as_str(), included.as_str())))
+    let has_unprepared_sql = syntax.contains("execute_unprepared");
+    let has_bounded_facts = re!(r"\b\w+_(?:present|length|len|non_nil|kind)\s*=").is_match(syntax)
+        || re!(r"(?s)\btracing\s*::\s*(?:trace|debug|info|warn|error)!\s*\([^;]*\b\w+_(?:present|length|len|non_nil|kind)\b")
+            .is_match(syntax);
+    let code = if scan.migration || syntax.contains("include") {
+        views.code.as_str()
+    } else {
+        ""
+    };
+    // Match the invocation in the syntax view, then parse the original literal
+    // from the code view at the same byte offsets. Literal contents cannot
+    // introduce fake invocations or closing delimiters.
+    let includes: BTreeMap<_, _> = re!(r"\binclude\s*!\s*(?:\(\s*,?\s*\)|\[\s*,?\s*\]|\{\s*,?\s*\})")
+        .find_iter(syntax)
+        .filter_map(|matched| {
+            let invocation = code.get(matched.range())?;
+            let (_, arguments) = invocation.split_once('!')?;
+            let arguments = arguments.trim();
+            let argument = arguments.get(1..arguments.len().checked_sub(1)?)?.trim();
+            let argument = argument.strip_suffix(',').unwrap_or(argument).trim_end();
+            let literal = syn::parse_str::<syn::LitStr>(argument).ok()?;
+            if !literal.suffix().is_empty() {
+                return None;
+            }
+            let included = literal.value();
+            included.ends_with(".rs").then_some((matched.start(), (invocation, included)))
         })
         .collect();
     let trigger_candidates = if scan.migration {
-        sql::column_update_triggers(&code, &syntax)
+        sql::column_update_triggers(code, syntax)
     } else {
         Vec::new()
     };
@@ -597,8 +638,8 @@ pub(crate) fn scan_crate_source_with_status(
 
     for (index, line) in lines.iter().enumerate() {
         let line_number = index + 1;
-        let syntax_line = line.syntax.as_str();
-        let comment = line.comment.as_str();
+        let syntax_line = line.syntax;
+        let comment = line.comment;
         let code_part = syntax_line.trim();
         let line_start = offset;
         let statement_offset = line_start + syntax_line.len() - syntax_line.trim_start().len();
@@ -823,7 +864,9 @@ pub(crate) fn scan_crate_source_with_status(
             pending_async = false;
         }
         if async_depth.is_some() && !test_context {
-            if re!(r"\bstd::thread::sleep\s*\(").is_match(code_part) {
+            if (parsed.is_none() || scan.vendored || scan.build_file)
+                && re!(r"\bstd::thread::sleep\s*\(").is_match(code_part)
+            {
                 scan.add(
                     line_number,
                     SYNC_SLEEP_AWAIT,
@@ -836,7 +879,7 @@ pub(crate) fn scan_crate_source_with_status(
             let blocking_fs = re!(
                 r"\bstd::fs::(?:read|read_to_string|write|remove_file|remove_dir|remove_dir_all|create_dir|create_dir_all|copy|rename|File::open|File::create)\s*\("
             );
-            if blocking_fs.is_match(code_part) {
+            if (parsed.is_none() || scan.vendored || scan.build_file) && blocking_fs.is_match(code_part) {
                 scan.add(
                     line_number,
                     BLOCKING_IO_IN_ASYNC,
@@ -846,7 +889,9 @@ pub(crate) fn scan_crate_source_with_status(
                     "Use tokio::fs or execute blocking filesystem operations inside tokio::task::spawn_blocking.",
                 );
             }
-            if re!(r"\bstd::process::Command::new\s*\(").is_match(code_part) {
+            if (parsed.is_none() || scan.vendored || scan.build_file)
+                && re!(r"\bstd::process::Command::new\s*\(").is_match(code_part)
+            {
                 scan.add(
                     line_number,
                     BLOCKING_IO_IN_ASYNC,
@@ -856,14 +901,14 @@ pub(crate) fn scan_crate_source_with_status(
                     "Use tokio::process::Command or execute inside tokio::task::spawn_blocking.",
                 );
             }
-            if let Some(captures) = re!(r"\blet\s+(?:mut\s+)?([a-zA-Z_]\w*)\s*=\s*([^;\n]+?\.(?:lock|read|write)\s*\([^;\n]*\))").captures(code_part) {
+            if let Some(captures) = re!(r"\blet\s+(?:mut\s+)?([a-zA-Z_]\w*)\s*=\s*([^;\n]+?\.(?:lock|read|write)\s*\(\s*\))").captures(code_part) {
                 let acquisition = scan.lines[index..(index + 6).min(scan.lines.len())].iter().map(|line| line.syntax.trim()).collect::<Vec<_>>().join(" ");
                 if !code_part.contains("tokio::sync") && !acquisition.split(';').next().unwrap_or("").contains(".await") {
                     guards.insert(captures[1].to_owned(), (line_number, depth));
                 }
             }
             if let Some(captures) =
-                re!(r"^(?:std::mem::)?drop\s*\(\s*([A-Za-z_]\w*)\s*\)\s*;").captures(code_part)
+                re!(r"^(?:(?:std|core)::mem::)?drop\s*\(\s*([A-Za-z_]\w*)\s*\)\s*;").captures(code_part)
                 && guards
                     .get(&captures[1])
                     .is_some_and(|guard| guard.1 == depth)
@@ -897,7 +942,7 @@ pub(crate) fn scan_crate_source_with_status(
                 statement_offset,
                 reactive: &reactive,
                 publication: has_offset(&publications, line_start, offset),
-                include: includes.range(line_start..offset).next().map(|(_, value)| *value),
+                includes: &includes,
                 has_shadow_shim,
                 has_unprepared_sql,
                 has_bounded_facts,
@@ -972,7 +1017,7 @@ struct RuleContext<'a> {
     statement_offset: usize,
     reactive: &'a [usize],
     publication: bool,
-    include: Option<(&'a str, &'a str)>,
+    includes: &'a BTreeMap<usize, (&'a str, String)>,
     has_shadow_shim: bool,
     has_unprepared_sql: bool,
     has_bounded_facts: bool,
@@ -994,7 +1039,7 @@ fn check_rules(
         statement_offset,
         reactive,
         publication,
-        include,
+        includes,
         has_shadow_shim,
         has_unprepared_sql,
         has_bounded_facts,
@@ -1002,25 +1047,31 @@ fn check_rules(
     } = context;
     let number = index + 1;
     let lines = scan.lines;
-    let code = lines[index].code.as_str();
-    let syntax = lines[index].syntax.as_str();
+    let code = lines[index].code;
+    let syntax = lines[index].syntax;
     let text = syntax.trim();
 
-    if !test_context && !scan.build_file
-        && let Some((matched, included)) = include
-    {
-        let module = Path::new(included)
-            .file_stem()
-            .and_then(|value| value.to_str())
-            .unwrap_or(included);
-        scan.add(number, ZERO_INCLUDE, "Zero Include Slop", Severity::High,
-            format!("Forbidden file-stitching macro '{}'. Use canonical 'mod ...;' and public exports.", matched),
-            format!("Declare mod {module}; and expose only the required items."));
+    if !test_context && !scan.build_file {
+        let start = lines[index].start;
+        let end = start + lines[index].syntax.len() + 1;
+        for (_, (matched, included)) in includes.range(start..end) {
+            let suggestion = Path::new(included)
+                .file_stem()
+                .and_then(|value| value.to_str())
+                .filter(|module| syn::parse_str::<syn::Ident>(module).is_ok())
+                .map_or_else(
+                    || "Use a valid Rust module identifier and an explicit module path; expose only the required items.".to_owned(),
+                    |module| format!("Declare mod {module}; and expose only the required items."),
+                );
+            scan.add(number, ZERO_INCLUDE, "Zero Include Slop", Severity::High,
+                format!("Forbidden file-stitching macro '{}'. Use canonical 'mod ...;' and public exports.", matched),
+                suggestion);
 
-        if has_shadow_shim {
-            scan.add(number, SHADOW_MACRO_HIJACK, "Shadow Macro & Module Include Hijack", Severity::High,
-                format!("Possible ambient module or macro shadowing before include!('{}'). Verify whether the included source resolves through the local definition.", included),
-                "Verify name resolution and use explicit typed interfaces where ambient scope changes behavior.");
+            if has_shadow_shim {
+                scan.add(number, SHADOW_MACRO_HIJACK, "Shadow Macro & Module Include Hijack", Severity::High,
+                    format!("Possible ambient module or macro shadowing before include!('{}'). Verify whether the included source resolves through the local definition.", included),
+                    "Verify name resolution and use explicit typed interfaces where ambient scope changes behavior.");
+            }
         }
     }
 
@@ -1031,14 +1082,10 @@ fn check_rules(
                 .rev()
                 .take(5)
                 .take_while(|line| !line.syntax.contains(';'))
-                .any(|line| re!(r"^\s*let\s+_\s*=").is_match(&line.syntax));
-            let window = scan.lines[index..(index + 12).min(scan.lines.len())]
-                .iter()
-                .map(|line| line.syntax.as_str())
-                .collect::<Vec<_>>()
-                .join("\n");
+                .any(|line| re!(r"^\s*let\s+_\s*=").is_match(line.syntax));
+            let window = scan.syntax_window(index, 12);
             if let Some(capture) = re!(r"\b(?:transaction|txn|tx)\s*\.\s*(rollback|commit)\s*\(\s*\)\s*\.\s*await\s*\.\s*ok\s*\(\s*\)")
-                .captures(&window)
+                .captures(window)
                 .filter(|capture| capture.get(0).is_some_and(|found| found.start() < syntax.len()))
                 && !continuation_of_discarded
             {
@@ -1049,36 +1096,24 @@ fn check_rules(
             }
         }
         if syntax.contains("serde_json") {
-            let window = scan.lines[index..(index + 16).min(scan.lines.len())]
-                .iter()
-                .map(|line| line.syntax.as_str())
-                .collect::<Vec<_>>()
-                .join("\n");
-            if json_decode_defaults(&window, syntax.len()) {
+            let window = scan.syntax_window(index, 16);
+            if json_decode_defaults(window, syntax.len()) {
                 scan.add(number, JSON_DECODE_DEFAULT, "JSON Decode Failure Defaulted", Severity::High,
                     "JSON decode failure becomes a default value. Verify compatibility policy and whether invalid stored data must be surfaced.",
                     "Propagate a typed decode error, or explicitly handle and observe a documented compatibility fallback.");
             }
         }
         if syntax.contains("filter_map") {
-            let window = scan.lines[index..(index + 16).min(scan.lines.len())]
-                .iter()
-                .map(|line| line.syntax.as_str())
-                .collect::<Vec<_>>()
-                .join("\n");
-            if filter_discards_errors(&window, syntax.len()) {
+            let window = scan.syntax_window(index, 16);
+            if filter_discards_errors(window, syntax.len()) {
                 scan.add(number, FILTER_DROPPED_ERROR, "Fallible Items Silently Dropped", Severity::High,
                     "filter_map converts item errors to None. Check whether partial results or lost diagnostics are allowed by the owner.",
                     "Propagate item errors or explicitly record and handle rejected items under the owner contract.");
             }
         }
         if syntax.contains("spawn") {
-            let window = scan.lines[index..(index + 128).min(scan.lines.len())]
-                .iter()
-                .map(|line| line.syntax.as_str())
-                .collect::<Vec<_>>()
-                .join("\n");
-            if orphan_task_spawn(&window, syntax.len()) {
+            let window = scan.syntax_window(index, 128);
+            if orphan_task_spawn(window, syntax.len()) {
                 scan.add(number, ORPHAN_SPAWN, "Unsupervised Task Spawn", Severity::High,
                     "Unsupervised background task spawned without retaining its JoinHandle. Panics are silently swallowed and the task will not participate in lifecycle shutdown.",
                     "Bind to a JoinHandle, store in a JoinSet or task supervisor, or pass a CancellationToken to manage task lifecycle.");
@@ -1254,7 +1289,7 @@ fn check_rules(
         if syntax.contains("from_be_bytes") || syntax.contains("from_le_bytes") {
             let window: Vec<&str> = scan.lines[index..(index + 10).min(scan.lines.len())]
                 .iter()
-                .map(|l| l.syntax.as_str())
+                .map(|l| l.syntax)
                 .collect();
             if let Some(var) = unbounded_network_allocation(&window) {
                 scan.add(number, UNBOUNDED_ALLOC_OOM, "Unbounded Network Buffer Allocation", Severity::Critical,
@@ -1374,12 +1409,7 @@ fn check_rules(
         if (text.starts_with("if ") || text.starts_with("let "))
             && re!(r"\b(?:capacity|permits|in_flight|queue_depth)\s*\.\s*load\s*\(").is_match(text)
         {
-            let end = (index + 6).min(scan.lines.len());
-            let window = scan.lines[index..end]
-                .iter()
-                .map(|line| line.syntax.as_str())
-                .collect::<Vec<_>>()
-                .join("\n");
+            let window = scan.syntax_window(index, 6);
             if (window.contains("if ")
                 || window.contains(" < ")
                 || window.contains(" > ")
@@ -1403,12 +1433,7 @@ fn check_rules(
         if !test_context
             && re!(r"\bDbBackend::Sqlite\s*=>\s*[A-Za-z_]\w*(?:\(\s*\))?\s*,").is_match(text)
         {
-            let end = (index + 8).min(scan.lines.len());
-            let window = scan.lines[index..end]
-                .iter()
-                .map(|line| line.syntax.as_str())
-                .collect::<Vec<_>>()
-                .join("\n");
+            let window = scan.syntax_window(index, 8);
             if window.contains(".lock_exclusive()") && !scan.has_invariant(index, text) {
                 scan.add(
                     number,
@@ -1557,20 +1582,12 @@ fn check_rules(
     if has_unprepared_sql
         && !test_context
         && !scan.migration
-        && (syntax.contains("execute_unprepared") || text.contains('='))
+        && (syntax.contains("execute_unprepared") || text.contains('=')
+            || syntax.contains("push_str") || syntax.contains("clear"))
     {
-        let end = (index + 16).min(scan.lines.len());
-        let code_window = scan.lines[index..end]
-            .iter()
-            .map(|line| line.code.as_str())
-            .collect::<Vec<_>>()
-            .join("\n");
-        let syntax_window = scan.lines[index..end]
-            .iter()
-            .map(|line| line.syntax.as_str())
-            .collect::<Vec<_>>()
-            .join("\n");
-        if sql::check(&code_window, &syntax_window, depth, sql_bindings) {
+        let code_window = scan.code_window(index, 16);
+        let syntax_window = scan.syntax_window(index, 16);
+        if sql::check(code_window, syntax_window, depth, sql_bindings) {
             scan.add(number, RAW_SQL_INTERP, "Unprepared SQL Interpolation", Severity::Critical,
                 "Unprepared SQL contains formatted values. Verify their origin and parameterize query data.",
                 "Statement::from_sql_and_values(db.get_database_backend(), sql, values)");
@@ -1578,12 +1595,13 @@ fn check_rules(
     }
     if !test_context {
         let tenant = re!(
-            r"\btenant(?:_id)?(?:\s*\.\s*(?:as_ref|as_deref|copied|cloned)\s*\(\s*\))*\s*\.\s*unwrap_or(?:_default\s*\(\s*\)|_else\s*\(\s*(?:\|\|\s*)?(?:Uuid::nil|Uuid::default|Default::default)\s*(?:\(\s*\))?\s*\)|\s*\(\s*(?:Uuid::nil|Uuid::default|Default::default)\s*\(\s*\)\s*\))"
+            r"\btenant(?:_id)?(?:\s*\.\s*(?:as_ref|as_deref|copied|cloned)\s*\(\s*\))*\s*\.\s*unwrap_or(?:_default\s*\(\s*\)|_else\s*\(\s*(?:\|\|\s*)?(?:(?:uuid\s*::\s*)?Uuid\s*::\s*(?:nil|default)|(?:(?:std|core)\s*::\s*default\s*::\s*)?Default\s*::\s*default)\s*(?:\(\s*\))?\s*\)|\s*\(\s*(?:(?:uuid\s*::\s*)?Uuid\s*::\s*(?:nil|default)|(?:(?:std|core)\s*::\s*default\s*::\s*)?Default\s*::\s*default)\s*\(\s*\)\s*\))"
         );
         let binding = re!(
-            r"^\s*let\s+(?:mut\s+)?tenant_id(?:\s*:\s*[^=;]+)?\s*=\s*(?:[A-Za-z_]\w*\s*\.\s*)*[A-Za-z_]\w*(?:\s*\.\s*(?:as_ref|as_deref|copied|cloned)\s*\(\s*\))*\s*\.\s*unwrap_or(?:_default\s*\(\s*\)|_else\s*\(\s*(?:\|\|\s*)?(?:Uuid::nil|Uuid::default|Default::default)\s*(?:\(\s*\))?\s*\)|\s*\(\s*(?:Uuid::nil|Uuid::default|Default::default)\s*\(\s*\)\s*\))"
+            r"^\s*let\s+(?:mut\s+)?tenant_id(?:\s*:\s*[^=;]+)?\s*=\s*(?:[A-Za-z_]\w*\s*\.\s*)*[A-Za-z_]\w*(?:\s*\.\s*(?:as_ref|as_deref|copied|cloned)\s*\(\s*\))*\s*\.\s*unwrap_or(?:_default\s*\(\s*\)|_else\s*\(\s*(?:\|\|\s*)?(?:(?:uuid\s*::\s*)?Uuid\s*::\s*(?:nil|default)|(?:(?:std|core)\s*::\s*default\s*::\s*)?Default\s*::\s*default)\s*(?:\(\s*\))?\s*\)|\s*\(\s*(?:(?:uuid\s*::\s*)?Uuid\s*::\s*(?:nil|default)|(?:(?:std|core)\s*::\s*default\s*::\s*)?Default\s*::\s*default)\s*\(\s*\)\s*\))"
         );
-        if tenant.is_match(text) || binding.is_match(text) {
+        let tenant_binding = binding.is_match(text);
+        if tenant.is_match(text) || tenant_binding {
             scan.add(number, TENANT_FALLBACK_LEAK, "Tenant Fallback Leakage", Severity::Critical,
                 "Possible default tenant selector. Verify that missing tenant authority fails closed.",
                 "tenant_id.ok_or(DomainError::TenantNotFound)?");
@@ -1592,11 +1610,11 @@ fn check_rules(
             && !scan.has_invariant(index, text)
         {
             scan.add(number, TENANT_FALLBACK_LEAK, "Post-Hoc In-Memory Tenant Isolation", Severity::Critical,
-                "Entity tenant checked in memory after query. Queries must filter by tenant_id at the database level to ensure fail-closed isolation.",
-                "Add .filter(Column::TenantId.eq(tenant_id)) directly to the database query.");
+                "An in-memory tenant identity check is present. Verify whether the entity was loaded through an independently tenant-scoped query or supplied through an authorized boundary.",
+                "Keep the defensive check. If loading tenant-owned data, enforce tenant scope in the owner query or equivalent database policy as well.");
         }
         let identity_nil = re!(
-            r"\b(?:seller|actor|user|channel|account|order|organization|owner)(?:_id)?(?:\s*\.\s*(?:as_ref|as_deref|copied|cloned)\s*\(\s*\))*\s*\.\s*unwrap_or(?:_else\s*\(\s*(?:\|\|\s*)?(?:Uuid::nil|Uuid::default)\s*(?:\(\s*\))?\s*\)|\s*\(\s*(?:Uuid::nil|Uuid::default)\s*(?:\(\s*\))?\s*\))"
+            r"\b(?:seller|actor|user|channel|account|order|organization|owner)(?:_id)?(?:\s*\.\s*(?:as_ref|as_deref|copied|cloned)\s*\(\s*\))*\s*\.\s*unwrap_or(?:_else\s*\(\s*(?:\|\|\s*)?(?:(?:uuid\s*::\s*)?Uuid\s*::\s*(?:nil|default))\s*(?:\(\s*\))?\s*\)|\s*\(\s*(?:(?:uuid\s*::\s*)?Uuid\s*::\s*(?:nil|default))\s*(?:\(\s*\))?\s*\))"
         );
         let identity_default = re!(
             r"\b(?:seller|actor|user|channel|account|order|organization|owner)(?:_id)?(?:\s*\.\s*(?:as_ref|as_deref|copied|cloned)\s*\(\s*\))*\s*\.\s*unwrap_or_default\s*\(\s*\)"
@@ -1605,9 +1623,14 @@ fn check_rules(
             r"^\s*let\s+(?:mut\s+)?(?:seller|actor|user|channel|account|order|organization|owner)_id(?:\s*:\s*[^=;]+)?\s*=\s*(?:[A-Za-z_]\w*\s*\.\s*)*[A-Za-z_]\w*(?:\s*\.\s*(?:as_ref|as_deref|copied|cloned)\s*\(\s*\))*\s*\.\s*unwrap_or_default\s*\(\s*\)"
         );
         let is_ui = scan.file.contains("/admin/") || scan.file.contains("/storefront/");
-        if identity_nil.is_match(text)
-            || (!is_ui
-                && (identity_default.is_match(text) || identity_binding_default.is_match(text)))
+        // Prefer the specific tenant rule for one direct fallback assigned to
+        // tenant_id. Do not suppress other independent fallbacks on this line.
+        let single_tenant_fallback = tenant_binding
+            && re!(r"\.\s*unwrap_or(?:_else|_default)?\s*\(").find_iter(text).count() == 1;
+        if !single_tenant_fallback
+            && (identity_nil.is_match(text)
+                || (!is_ui
+                    && (identity_default.is_match(text) || identity_binding_default.is_match(text))))
         {
             scan.add(
                 number,
@@ -1617,9 +1640,6 @@ fn check_rules(
                 "Possible default identity fallback. Verify the value type and whether absence must fail closed.",
                 "Propagate missing required identity or preserve an explicitly documented optional/default identity contract.",
             );
-        }
-        if is_ui {
-            // UI code
         }
         if re!(r"\b(?:\*?[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*(?:==|!=)\s*(?:uuid::)?Uuid::nil\(\)")
             .is_match(text)
@@ -1655,7 +1675,7 @@ fn check_rules(
             {
                 let window = scan.lines[index..(index + 8).min(scan.lines.len())]
                     .iter()
-                    .map(|l| l.syntax.as_str())
+                    .map(|l| l.syntax)
                     .collect::<Vec<_>>()
                     .join(" ");
                 let raw_owner_field = re!(
@@ -1717,7 +1737,6 @@ fn check_rules(
                             "Move '{dev_crate}' to [dependencies] (with optional feature gating if needed) or gate the usage behind #[cfg(test)]."
                         ),
                     );
-                    break;
                 }
             }
         }
