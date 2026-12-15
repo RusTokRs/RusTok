@@ -4919,6 +4919,31 @@ runtime behavior. These patterns are not blanket bans.
 - **Canonical review:** use `VecDeque` for repeated front/back queue operations, or maintain a cursor/range over a Vec when consumed prefixes need not be physically removed immediately.
 - **Evidence:** [std::collections operation costs](https://doc.rust-lang.org/std/collections/index.html); [VecDeque](https://doc.rust-lang.org/std/collections/vec_deque/struct.VecDeque.html).
 
+### P-RUST-SLICE-MEMBERSHIP-IN-LOOP — Review repeated linear membership scans
+
+- **Category:** Algorithmic cost. **Failure:** repeated slice membership checks can scan a sequence for every query.
+- **Canonical review:** consider an appropriate reusable membership index for large workloads. Preserve equality, freshness, memory limits and small-input performance.
+
+### P-RUST-LINEAR-MEMBERSHIP-FILTER — Review nested membership work during filtering
+
+- **Category:** Collection processing. **Failure:** filtering one sequence with a linear membership test over another can require work proportional to their length product.
+- **Canonical review:** consider a set or other suitable index if ordering, duplicates, equality and update semantics allow it.
+
+### P-RUST-CLONE-BEFORE-SEARCH — Avoid cloning an entire collection before a short-circuiting search
+
+- **Category:** Ownership and iteration. **Failure:** cloning an owned collection before searching may allocate and copy elements that will never be examined.
+- **Canonical review:** search by reference and clone only the selected value where equivalent; preserve snapshots, predicate and destructor behavior.
+
+### P-RUST-ALLOCATING-SORT-KEY — Review repeated allocation in sort key evaluation
+
+- **Category:** Sorting cost. **Failure:** converting each key to a String during sorting may repeat formatting and allocation work.
+- **Canonical review:** consider borrowed keys or cached/precomputed keys when they preserve ordering, stability and memory budgets.
+
+### P-RUST-LINEAR-DEDUP-LOOP — Review linear membership checks during deduplication
+
+- **Category:** Algorithmic cost. **Failure:** checking a growing linear output collection before each push can require quadratic work.
+- **Canonical review:** use a separate membership index for larger inputs where first-occurrence order and equality remain correct; avoid unnecessary indexing for small bounded collections.
+
 ### P-RUST-HASHMAP-DOUBLE-LOOKUP — Use the entry API instead of repeating a key lookup
 
 - **Category:** Collection efficiency. **Failure:** `contains_key` followed by `insert`, or a separate lookup followed by insertion, can hash and probe the same key twice.
@@ -5203,7 +5228,7 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-INTERMEDIATE-COLLECT: detects explicit conventional collect::<Vec<_>>() immediately followed by into_iter(), len(), or is_empty(), or directly used as a chain/zip argument. Custom-qualified Vec spellings are excluded. It does not resolve aliases, prove allocation cost, or prove that lazy iteration preserves eager evaluation and destructor timing.
 - P-RUST-REPEATED-SHRINK-TO-FIT: detects argument-free shrink_to_fit() inside repeatedly evaluated loop regions. Receiver types, capacity changes, and workload are not resolved.
 - P-RUST-VEC-FRONT-REMOVE: detects .remove(0) in repeatedly evaluated loop regions. Receiver types and loop trip counts are not resolved. Both loop checks exclude the current for-loop iterable expression and reset inherited loop context for nested functions, closures, and async blocks; loops inside those bodies are checked independently.
-- P-RUST-HASHMAP-DOUBLE-LOOKUP: detects if !receiver.contains_key(..) followed by receiver.insert(..) on the same syntactic receiver in the then-branch. It does not prove the receiver is a HashMap or that replacing the branch with Entry preserves evaluation order.
+- P-RUST-HASHMAP-DOUBLE-LOOKUP: detects an if without else containing a negated contains_key and a sole immediate insert with matching simple path or literal keys (including a direct clone of a path key) on the same stable syntactic local/field receiver. Different keys, nested branches, intervening statements and method-derived receivers are excluded. It does not prove the receiver is a HashMap, Clone equivalence or that Entry preserves evaluation order.
 - P-RUST-UNNECESSARY-BOXING: detects Box<Vec<_>>, Box<String>, Vec<Box<_>>, and direct Box::new(Vec/String constructor) forms. Recursive layout, pinning, ABI, and stable-address requirements still need review.
 - P-RUST-PACKED-LAYOUT-MISUSE: detects repr(packed) and repr(C, packed(N)) on structs and unions. It does not inspect field accesses or prove undefined behavior; packed layouts may be required by a wire format or external ABI.
 - P-RUST-LINKEDLIST-LOCALITY: detects LinkedList type paths and constructors. It does not prove that the workload is sequential or that node splicing is unnecessary.
@@ -5291,6 +5316,12 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-REPEATED-FILE-READ: detects qualified std/Tokio read, read_to_string and File::open with a literal path in repeated loop regions. File freshness, cursor and replacement semantics remain unresolved.
 - P-RUST-FILE-SYNC-IN-LOOP: detects qualified std/Tokio File::sync_all and sync_data in repeated loop regions. Does not establish whether synchronization can be batched without weakening durability.
 - P-RUST-FULL-STREAM-BUFFER: detects direct read_to_end/read_to_string methods or qualified Read/AsyncReadExt calls on freshly opened standard/Tokio files or connected TCP streams with immediate ? (and await for Tokio). Stored readers, take adapters and other limits are not resolved.
+
+- P-RUST-SLICE-MEMBERSHIP-IN-LOOP: detects local as_slice().contains(...) calls in repeated loop regions. No input size, actual complexity or receiver type is established.
+- P-RUST-LINEAR-MEMBERSHIP-FILTER: detects iter().filter with a single-binding closure directly testing another local as_slice().contains(*binding). Indexed membership and unresolved predicates are excluded.
+- P-RUST-CLONE-BEFORE-SEARCH: detects clone().into_iter() immediately consumed by find, find_map, position, any or all. Collection and Clone costs are unresolved.
+- P-RUST-ALLOCATING-SORT-KEY: detects sort_by_key/sort_unstable_by_key closures returning binding.to_string(). Cached keys, other key expressions and actual allocation costs are unresolved.
+- P-RUST-LINEAR-DEDUP-LOOP: detects a direct for body with a sole if !output.contains(&item) and sole output.push(item). Does not resolve output type, input cardinality or equality semantics.
 
 General async mutex guard lifetimes, generic abstraction cost, Deref intent,
 Default domain invariants, dynamic dispatch hotness, CPU-bound workload cost,

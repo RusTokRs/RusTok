@@ -92,6 +92,8 @@ Native abstraction review also recognizes attribute-free private argument-free c
 
 Native I/O review additionally recognizes adjacent literal-URL reqwest GET requests awaited into distinct bindings, fixed-path file reads or opens in loops, qualified file durability sync calls in loops, and direct full-buffer reads on freshly opened files or connected TCP streams. The client-reuse check also covers repeated reqwest convenience get calls. These candidates do not establish request independence, file immutability, actual byte budgets or the required durability contract.
 
+Native algorithmic review additionally recognizes repeated as_slice().contains searches, direct iterator filters using another slice for membership, clone().into_iter() before search, item.to_string() sort-key closures, and a narrow contains-before-push deduplication loop. The map double-lookup review requires a matching simple key and an immediate insertion with a stable syntactic receiver. These are cost and correctness review candidates, not type-resolved complexity or equivalence proofs.
+
 The AST pass currently emits heuristic findings for cancellation-unsafe method
 calls in select! branch futures (excluding generic read/write names because
 those also identify cancellation-safe I/O methods), manual unsafe Send/Sync

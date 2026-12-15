@@ -808,6 +808,16 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
             self.visit_attribute(attribute);
         }
         self.visit_pat(&item.pat);
+        if let Some(line) = linear_dedup_loop(item) {
+            self.add(
+                line,
+                RUST_LINEAR_DEDUP_LOOP,
+                "Linear Membership Before Each Deduplication Push",
+                Severity::Medium,
+                "A for loop checks whether its accumulating output contains the current item before pushing it. If the output is a Vec or another linear sequence, this can require quadratic work.",
+                "For large inputs, consider a separate set of seen keys while preserving output order, equality semantics and memory limits. Keep linear scans when small input sizes justify them.",
+            );
+        }
         if reversed_literal_range(&item.expr) {
             self.add(
                 item.expr.span().start().line,
@@ -967,6 +977,55 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
             return;
         }
         let method = item.method.to_string();
+        if self.loop_depth > 0 && slice_membership(item) {
+            self.add(
+                item.span().start().line,
+                RUST_SLICE_MEMBERSHIP_IN_LOOP,
+                "Slice Membership Search in Loop",
+                Severity::Medium,
+                "A repeated region calls as_slice().contains(...). On an ordinary slice, each membership check can scan the sequence.",
+                "Review the collection size and query count. Consider a reusable membership index only when it preserves equality semantics, freshness and memory bounds.",
+            );
+        }
+        if method == "filter" && item.args.len() == 1 && item.turbofish.is_none()
+            && direct_iter(&item.receiver)
+            && item.args.first().is_some_and(slice_filter_predicate)
+        {
+            self.add(
+                item.span().start().line,
+                RUST_LINEAR_MEMBERSHIP_FILTER,
+                "Iterator Filter Searches Another Slice",
+                Severity::Medium,
+                "An iter().filter closure directly tests its element against another as_slice().contains(...) expression. Ordinary slice membership can scan the second sequence for each examined item.",
+                "Consider a membership index for sufficiently large inputs when ordering, duplicates, equality and index lifetime remain correct. Do not assume hashing is faster for small slices.",
+            );
+        }
+        if matches!(method.as_str(), "find" | "find_map" | "position" | "any" | "all")
+            && item.args.len() == 1 && item.turbofish.is_none()
+            && cloned_into_iter(&item.receiver)
+        {
+            self.add(
+                item.span().start().line,
+                RUST_CLONE_BEFORE_SEARCH,
+                "Owned Clone Before Iterator Search",
+                Severity::Medium,
+                "A clone().into_iter() chain is immediately searched or tested. For an owning collection, this may clone all elements even when the consumer stops early.",
+                "Review whether searching by reference and cloning only the selected value preserves ownership, predicate behavior and drop timing. Keep an independent snapshot if required.",
+            );
+        }
+        if matches!(method.as_str(), "sort_by_key" | "sort_unstable_by_key")
+            && item.args.len() == 1 && item.turbofish.is_none()
+            && item.args.first().is_some_and(string_sort_key)
+        {
+            self.add(
+                item.span().start().line,
+                RUST_ALLOCATING_SORT_KEY,
+                "String Conversion Repeated by Sort Key",
+                Severity::Medium,
+                "A sorting key closure directly converts its item to a String. Ordinary sort_by_key may evaluate the key repeatedly during sorting.",
+                "Review whether an equivalent borrowed key or cached/precomputed key is suitable. Preserve ordering, side effects, stability and memory requirements; do not substitute a stable sort for an unstable sort blindly.",
+            );
+        }
         if matches!(method.as_str(), "read_to_end" | "read_to_string")
             && item.args.len() == 1 && item.turbofish.is_none()
             && (direct_sync_reader(&item.receiver) || direct_async_reader(&item.receiver))
@@ -1743,22 +1802,15 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 "Review whether a missing branch-specific behavior is intended. Simplify only when condition evaluation, moves and side effects are preserved.",
             );
         }
-        if let Some(receiver) = negated_contains_key_receiver(&item.cond) {
-            let mut collector = InsertCollector {
-                receiver: receiver.clone(),
-                found: false,
-            };
-            collector.visit_block(&item.then_branch);
-            if collector.found {
-                self.add(
-                    item.span().start().line,
-                    RUST_HASHMAP_DOUBLE_LOOKUP,
-                    "contains_key Followed by insert",
-                    Severity::Medium,
-                    format!("The same receiver '{receiver}' is checked with !contains_key(...) and then inserted into in the branch. This hashes/probes the key twice and is a candidate for the entry API."),
-                    "Use entry(key).or_insert_with(...) or the appropriate Entry match when it preserves the current branch and evaluation semantics. Keep the separate operations when the intervening behavior is intentional.",
-                );
-            }
+        if let Some(receiver) = immediate_same_key_insert(item) {
+            self.add(
+                item.span().start().line,
+                RUST_HASHMAP_DOUBLE_LOOKUP,
+                "contains_key Followed by Same-Key insert",
+                Severity::Medium,
+                format!("The same syntactic receiver '{receiver}' is checked with !contains_key and immediately inserted into using a matching simple key or its clone. This is a candidate for the entry API."),
+                "Use entry(key).or_insert_with(...) or the appropriate Entry match when it preserves the branch and evaluation semantics. Receiver and key types, Clone behavior and aliasing are unresolved.",
+            );
         }
         visit::visit_expr_if(self, item);
     }
@@ -2895,73 +2947,178 @@ fn fixed_array_size(ty: &Type) -> Option<u64> {
 }
 
 #[derive(Default)]
-struct InsertCollector {
-    receiver: String,
-    found: bool,
-}
-
-impl<'ast> Visit<'ast> for InsertCollector {
-    fn visit_expr_method_call(&mut self, item: &'ast ExprMethodCall) {
-        if item.method == "insert"
-            && expr_identity(&item.receiver).as_deref() == Some(self.receiver.as_str())
-        {
-            self.found = true;
-        }
-        visit::visit_expr_method_call(self, item);
+// Keep the lookup candidate local: no intervening mutation, nested branch,
+// method-based receiver identity, or unrelated key is assumed equivalent.
+fn immediate_same_key_insert(expression: &ExprIf) -> Option<String> {
+    if expression.else_branch.is_some() {
+        return None;
     }
-
-    fn visit_expr_closure(&mut self, _item: &'ast syn::ExprClosure) {}
-
-    fn visit_expr_async(&mut self, _item: &'ast syn::ExprAsync) {}
-
-    fn visit_item_fn(&mut self, _item: &'ast syn::ItemFn) {}
-
-    fn visit_impl_item_fn(&mut self, _item: &'ast syn::ImplItemFn) {}
-}
-
-fn negated_contains_key_receiver(expression: &Expr) -> Option<String> {
-    match strip_parens(expression) {
-        Expr::Unary(unary) if matches!(&unary.op, UnOp::Not(_)) => {
-            let Expr::MethodCall(call) = strip_parens(&unary.expr) else {
-                return None;
-            };
-            (call.method == "contains_key")
-                .then(|| expr_identity(&call.receiver))
-                .flatten()
-        }
-        _ => None,
+    let Expr::Unary(negated) = strip_parens(&expression.cond) else {
+        return None;
+    };
+    if !matches!(&negated.op, UnOp::Not(_)) {
+        return None;
     }
+    let Expr::MethodCall(check) = strip_parens(&negated.expr) else {
+        return None;
+    };
+    if check.method != "contains_key" || !check.attrs.is_empty()
+        || check.args.len() != 1 || check.turbofish.is_some()
+    {
+        return None;
+    }
+    let [syn::Stmt::Expr(Expr::MethodCall(insert), _)] = expression.then_branch.stmts.as_slice() else {
+        return None;
+    };
+    if insert.method != "insert" || !insert.attrs.is_empty()
+        || insert.args.len() != 2 || insert.turbofish.is_some()
+    {
+        return None;
+    }
+    let receiver = stable_receiver(&check.receiver)?;
+    if stable_receiver(&insert.receiver)? != receiver {
+        return None;
+    }
+    let checked = match strip_parens(check.args.first()?) {
+        Expr::Reference(reference) if reference.mutability.is_none() => strip_parens(&reference.expr),
+        expression => expression,
+    };
+    let inserted = match strip_parens(insert.args.first()?) {
+        Expr::MethodCall(clone) if clone.method == "clone" && clone.args.is_empty()
+            && clone.turbofish.is_none() && clone.attrs.is_empty()
+            && local_path_name(&clone.receiver).is_some() => strip_parens(&clone.receiver),
+        expression => expression,
+    };
+    let same_key = match (local_path_name(checked), local_path_name(inserted)) {
+        (Some(left), Some(right)) => left == right,
+        _ => match (simple_literal_key(checked), simple_literal_key(inserted)) {
+            (Some(left), Some(right)) => left == right,
+            _ => false,
+        },
+    };
+    same_key.then_some(receiver)
 }
 
-fn expr_identity(expression: &Expr) -> Option<String> {
+fn stable_receiver(expression: &Expr) -> Option<String> {
     match strip_parens(expression) {
-        Expr::Path(ExprPath { path, .. }) => Some(
-            path.segments
-                .iter()
-                .map(|segment| segment.ident.to_string())
-                .collect::<Vec<_>>()
-                .join("::"),
-        ),
+        Expr::Path(path) if path.qself.is_none() => path.path.get_ident().map(ToString::to_string),
         Expr::Field(field) => {
-            let base = expr_identity(&field.base)?;
+            let base = stable_receiver(&field.base)?;
             let member = match &field.member {
                 Member::Named(ident) => ident.to_string(),
                 Member::Unnamed(index) => index.index.to_string(),
             };
             Some(format!("{base}.{member}"))
         }
-        Expr::Reference(reference) => expr_identity(&reference.expr),
-        Expr::Unary(unary) if matches!(&unary.op, UnOp::Deref(_)) => expr_identity(&unary.expr),
-        Expr::MethodCall(call)
-            if matches!(
-                call.method.to_string().as_str(),
-                "as_ref" | "as_mut" | "borrow" | "deref"
-            ) =>
-        {
-            expr_identity(&call.receiver)
-        }
         _ => None,
     }
+}
+
+fn simple_literal_key(expression: &Expr) -> Option<String> {
+    let Expr::Lit(literal) = strip_parens(expression) else {
+        return None;
+    };
+    if !literal.attrs.is_empty() {
+        return None;
+    }
+    match &literal.lit {
+        Lit::Str(value) => Some(format!("str:{:?}", value.value())),
+        Lit::Int(value) => Some(format!("int:{value}")),
+        Lit::Bool(value) => Some(format!("bool:{}", value.value)),
+        Lit::Char(value) => Some(format!("char:{:?}", value.value())),
+        Lit::Byte(value) => Some(format!("byte:{}", value.value())),
+        _ => None,
+    }
+}
+
+fn slice_membership(call: &ExprMethodCall) -> bool {
+    call.method == "contains" && call.args.len() == 1 && call.turbofish.is_none()
+        && call.attrs.is_empty()
+        && matches!(strip_parens(&call.receiver), Expr::MethodCall(view)
+            if view.method == "as_slice" && view.args.is_empty() && view.turbofish.is_none()
+                && view.attrs.is_empty() && local_path_name(&view.receiver).is_some())
+}
+
+fn slice_filter_predicate(expression: &Expr) -> bool {
+    let Expr::Closure(closure) = strip_parens(expression) else {
+        return false;
+    };
+    if closure.inputs.len() != 1 || closure.asyncness.is_some() || !closure.attrs.is_empty() {
+        return false;
+    }
+    let Some(binding) = closure.inputs.first().and_then(plain_binding) else {
+        return false;
+    };
+    let Expr::MethodCall(call) = strip_parens(&closure.body) else {
+        return false;
+    };
+    slice_membership(call)
+        && matches!(call.args.first().map(strip_parens), Some(Expr::Unary(deref))
+            if matches!(&deref.op, UnOp::Deref(_))
+                && local_path_name(&deref.expr) == Some(binding))
+        && matches!(strip_parens(&call.receiver), Expr::MethodCall(view)
+            if local_path_name(&view.receiver) != Some(binding))
+}
+
+fn cloned_into_iter(expression: &Expr) -> bool {
+    matches!(strip_parens(expression), Expr::MethodCall(iter)
+        if iter.method == "into_iter" && iter.args.is_empty() && iter.turbofish.is_none()
+            && iter.attrs.is_empty()
+            && matches!(strip_parens(&iter.receiver), Expr::MethodCall(clone)
+                if clone.method == "clone" && clone.args.is_empty() && clone.turbofish.is_none()
+                    && clone.attrs.is_empty()))
+}
+
+fn string_sort_key(expression: &Expr) -> bool {
+    let Expr::Closure(closure) = strip_parens(expression) else {
+        return false;
+    };
+    if closure.inputs.len() != 1 || closure.asyncness.is_some() || !closure.attrs.is_empty() {
+        return false;
+    }
+    let Some(binding) = closure.inputs.first().and_then(plain_binding) else {
+        return false;
+    };
+    matches!(strip_parens(&closure.body), Expr::MethodCall(call)
+        if call.method == "to_string" && call.args.is_empty() && call.turbofish.is_none()
+            && call.attrs.is_empty() && local_path_name(&call.receiver) == Some(binding))
+}
+
+fn linear_dedup_loop(loop_: &ExprForLoop) -> Option<usize> {
+    let binding = plain_binding(&loop_.pat)?;
+    let [syn::Stmt::Expr(Expr::If(branch), _)] = loop_.body.stmts.as_slice() else {
+        return None;
+    };
+    if !branch.attrs.is_empty() || branch.else_branch.is_some() {
+        return None;
+    }
+    let Expr::Unary(negated) = strip_parens(&branch.cond) else {
+        return None;
+    };
+    if !matches!(&negated.op, UnOp::Not(_)) {
+        return None;
+    }
+    let Expr::MethodCall(check) = strip_parens(&negated.expr) else {
+        return None;
+    };
+    let receiver = local_path_name(&check.receiver)?;
+    if receiver == binding || check.method != "contains" || check.args.len() != 1
+        || check.turbofish.is_some() || !check.attrs.is_empty()
+        || !matches!(check.args.first().map(strip_parens), Some(Expr::Reference(reference))
+            if reference.mutability.is_none() && local_path_name(&reference.expr) == Some(binding))
+    {
+        return None;
+    }
+    let [syn::Stmt::Expr(Expr::MethodCall(push), _)] = branch.then_branch.stmts.as_slice() else {
+        return None;
+    };
+    if push.method != "push" || push.args.len() != 1 || push.turbofish.is_some()
+        || !push.attrs.is_empty() || local_path_name(&push.receiver) != Some(receiver)
+        || push.args.first().and_then(local_path_name) != Some(binding)
+    {
+        return None;
+    }
+    Some(check.span().start().line)
 }
 
 fn receiver_mentions_pin(expression: &Expr) -> bool {

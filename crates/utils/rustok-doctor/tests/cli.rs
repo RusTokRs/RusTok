@@ -146,6 +146,15 @@ fn coverage_reports_the_repository_catalog_and_detects_missing_documentation() {
     ] {
         assert_eq!(report["patterns"][rule], "source", "{rule}");
     }
+    for rule in [
+        "P-RUST-SLICE-MEMBERSHIP-IN-LOOP",
+        "P-RUST-LINEAR-MEMBERSHIP-FILTER",
+        "P-RUST-CLONE-BEFORE-SEARCH",
+        "P-RUST-ALLOCATING-SORT-KEY",
+        "P-RUST-LINEAR-DEDUP-LOOP",
+    ] {
+        assert_eq!(report["patterns"][rule], "source", "{rule}");
+    }
     assert_eq!(report["patterns"]["P-RUST-LOCK-CONTENTION"], "owner_review");
     for rule in [
         "P-RUST-LARGE-STACK-ALLOCATION",

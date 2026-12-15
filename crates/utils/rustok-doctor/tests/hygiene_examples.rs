@@ -2673,3 +2673,75 @@ async fn fixture() {
         assert_eq!(actual, expected_lines, "{rule}");
     }
 }
+
+#[test]
+fn ast_rust_engineering_reviews_algorithmic_cost_and_same_key_lookup() {
+    let source = r#"
+fn collections() {
+    for key in keys {
+        let found = values.as_slice().contains(&key);
+        let indexed = set.contains(&key);
+        let deferred = || values.as_slice().contains(&key);
+    }
+    let once = values.as_slice().contains(&key);
+    let overlap = left.iter().filter(|item| right.as_slice().contains(*item));
+    let indexed = left.iter().filter(|item| set.contains(*item));
+    let unrelated = left.iter().filter(|item| right.as_slice().contains(&other));
+    let found = values.clone().into_iter().find(|item| matches(item));
+    let exists = values.clone().into_iter().any(|item| matches(item));
+    let borrowed = values.iter().find(|item| matches(item));
+    let needed = values.clone().into_iter().collect::<Vec<_>>();
+    values.sort_by_key(|item| item.to_string());
+    values.sort_unstable_by_key(|item| item.to_string());
+    values.sort_by_cached_key(|item| item.to_string());
+    values.sort_by_key(|item| item.id);
+    for item in source {
+        if !unique.contains(&item) { unique.push(item); } // dedup
+    }
+    for item in source {
+        if !unique.contains(&item) { other.push(item); }
+    }
+    for item in source {
+        if !unique.contains(&other) { unique.push(item); }
+    }
+    for item in source {
+        if seen.insert(item) { unique.push(item); }
+    }
+    if !map.contains_key(&key) { map.insert(key.clone(), value); } // same key
+    if !map.contains_key(&key) { map.insert(other_key, value); }
+    if !map.contains_key(&key) { mutate(); map.insert(key, value); }
+    if !map.contains_key(&key) { if ready { map.insert(key, value); } }
+    if !map.contains_key("literal") { map.insert("literal", value); } // same literal
+    if !map.contains_key("literal") { map.insert("different", value); }
+    if !map.contains_key(&key) { other.insert(key, value); }
+    if !map.as_ref().contains_key(&key) { map.as_mut().insert(key, value); }
+    if !map.contains_key(&key) { map.insert(key, value); } else { notify(); }
+}
+#[cfg(test)]
+fn fixture() {
+    for key in keys { values.as_slice().contains(&key); }
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/algorithms.rs"), source);
+    for (rule, expected) in [
+        ("P-RUST-SLICE-MEMBERSHIP-IN-LOOP", &["let found = values.as_slice()"][..]),
+        ("P-RUST-LINEAR-MEMBERSHIP-FILTER", &["let overlap ="][..]),
+        ("P-RUST-CLONE-BEFORE-SEARCH", &["let found = values.clone()", "let exists ="][..]),
+        ("P-RUST-ALLOCATING-SORT-KEY", &["values.sort_by_key(|item| item.to_string())", "values.sort_unstable_by_key(|item| item.to_string())"][..]),
+        ("P-RUST-LINEAR-DEDUP-LOOP", &["if !unique.contains(&item) { unique.push(item); } // dedup"][..]),
+        ("P-RUST-HASHMAP-DOUBLE-LOOKUP", &["if !map.contains_key(&key) { map.insert(key.clone(), value); } // same key", "if !map.contains_key(\"literal\") { map.insert(\"literal\", value); } // same literal"][..]),
+    ] {
+        let expected_lines: Vec<_> = source.lines().enumerate()
+            .filter(|(_, line)| expected.iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+            .map(|(index, _)| index + 1)
+            .collect();
+        let mut actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+            .map(|finding| {
+                assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+                assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+                finding.line
+            }).collect();
+        actual.sort_unstable();
+        assert_eq!(actual, expected_lines, "{rule}");
+    }
+}
