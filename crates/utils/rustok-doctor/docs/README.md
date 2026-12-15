@@ -4,6 +4,10 @@
 provides a reusable library and a standalone binary. `xtask` delegates its
 `doctor` command to the same library.
 
+The [implementation plan](implementation-plan.md) owns the redesign sequence,
+current checkpoint and remaining verification. This contract describes shipped
+behavior only; planned data-flow and security capabilities are not yet active.
+
 ## Checking catalog coverage
 
 Run `cargo xtask doctor coverage` from the repository. Use `--json` for

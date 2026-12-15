@@ -12,6 +12,10 @@ cargo xtask doctor hygiene --staged --strict
 cargo xtask doctor hotspots --all --top 20
 ```
 
+The live [implementation plan](docs/implementation-plan.md) tracks the approved
+shared data-flow and code-security redesign, verification checkpoints and next
+work. The behavior below describes the current implementation.
+
 The scanner combines lexical checks with a best-effort syn AST pass
 for the rules in the [hygiene catalog](../../../docs/standards/logic-hygiene-patterns.md).
 AST findings are heuristic: the scanner does not resolve Rust types, expand
