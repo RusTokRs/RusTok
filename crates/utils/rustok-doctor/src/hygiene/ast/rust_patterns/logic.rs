@@ -64,6 +64,9 @@ fn discarded(statement: &Stmt) -> Option<&Expr> {
 }
 
 fn call_name(expr: &Expr) -> Option<&Ident> {
+    if super::conditional_expression(expr) {
+        return None;
+    }
     match strip_parens(expr) {
         Expr::Await(awaited) if awaited.attrs.is_empty() => call_name(&awaited.base),
         Expr::MethodCall(call) if call.attrs.is_empty() => Some(&call.method),
@@ -158,6 +161,9 @@ struct SimpleCall<'a> {
 // Track only one simple argument and a simple receiver or unqualified function.
 // In particular, do not compare arbitrary expressions that can execute code.
 fn simple_call(expr: &Expr) -> Option<SimpleCall<'_>> {
+    if super::conditional_expression(expr) {
+        return None;
+    }
     match strip_parens(expr) {
         Expr::Await(awaited) if awaited.attrs.is_empty() => {
             let mut call = simple_call(&awaited.base)?;
@@ -379,6 +385,9 @@ fn retry_on_error(statement: &Stmt) -> Option<(&Ident, SimpleCall<'_>)> {
     let [retry] = guard.then_branch.stmts.as_slice() else {
         return None;
     };
+    if super::conditional_statement(retry) {
+        return None;
+    }
     Some((name(&check.receiver)?, fallible_mutation(retry)?))
 }
 
@@ -405,6 +414,9 @@ fn success_field_receiver(statement: &Stmt) -> Option<&Ident> {
 
 
 fn constructor_argument<'a>(expr: &'a Expr, constructor: &str) -> Option<&'a Expr> {
+    if super::conditional_expression(expr) {
+        return None;
+    }
     let Expr::Call(call) = strip_parens(expr) else {
         return None;
     };
@@ -826,16 +838,23 @@ fn result_spawn(expr: &Expr) -> bool {
     if !call.attrs.is_empty() || !super::is_tokio_spawn(call) {
         return false;
     }
-    let Some(Expr::Async(block)) = call.args.first().map(strip_parens) else {
+    let Some(argument) = call.args.first() else {
+        return false;
+    };
+    if super::conditional_expression(argument) {
+        return false;
+    }
+    let Expr::Async(block) = strip_parens(argument) else {
         return false;
     };
     if !block.attrs.is_empty() {
         return false;
     }
-    let Some(Stmt::Expr(tail, None)) = block.block.stmts.last() else {
+    let Some(statement @ Stmt::Expr(tail, None)) = block.block.stmts.last() else {
         return false;
     };
-    constructor_argument(tail, "Ok").is_some() || constructor_argument(tail, "Err").is_some()
+    !super::conditional_statement(statement)
+        && (constructor_argument(tail, "Ok").is_some() || constructor_argument(tail, "Err").is_some())
 }
 
 fn singly_joined(statement: &Stmt) -> Option<&Ident> {
@@ -1406,6 +1425,9 @@ impl RustPatternVisitor<'_> {
     }
 
     pub(super) fn check_logic_statement(&mut self, statement: &Stmt) {
+        if super::conditional_statement(statement) {
+            return;
+        }
         self.check_numeric_binding(statement);
         self.check_patch_assignment(statement);
         let Some(expr) = discarded(statement) else {
@@ -1708,9 +1730,13 @@ impl RustPatternVisitor<'_> {
                 "Verify the actual delegated parameter order and semantics. A deliberate adapter reorder is valid when the contracts differ.",
             );
         }
+        // With equally many input slots, every argument a named input, and
+        // at least one missing input, a repeated argument necessarily exists.
+        // For mixed literal/name arguments, compare only actual input slots;
+        // the accepted bare None constructor is not a forwarded parameter.
         if inputs.len() == args.len() && !missing.is_empty()
-            && args.iter().enumerate().any(|(index, arg)| name(arg).is_some_and(|binding|
-                args.iter().skip(index + 1).any(|other| name(other) == Some(binding))))
+            && args.iter().filter(|arg| name(arg).is_some_and(|binding|
+                binding != "None" || inputs.contains(&binding))).count() > inputs.len() - missing.len()
         {
             self.add(
                 line, RUST_FORWARDING_DUPLICATE_ARGUMENT, "Direct Delegation Repeats Input and Omits Another", super::Severity::Medium,
@@ -1818,10 +1844,13 @@ impl RustPatternVisitor<'_> {
                 "Confirm the actual return type and admission policy. Fail closed or propagate an unavailable decision unless an explicit owner policy permits acceptance.",
             );
         }
+        if super::conditional_expression(argument) {
+            return;
+        }
         let Expr::Closure(closure) = strip_parens(argument) else {
             return;
         };
-        if !closure.attrs.is_empty() || closure.inputs.len() != 1
+        if !closure.attrs.is_empty() || closure.asyncness.is_some() || closure.inputs.len() != 1
             || !closure.inputs.first().is_some_and(|pat| matches!(pat, Pat::Wild(wild) if wild.attrs.is_empty()))
         {
             return;

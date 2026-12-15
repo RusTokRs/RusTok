@@ -1185,3 +1185,68 @@ async fn update(key: Key) -> Result<(), Error> {
         assert_eq!(lines, expected, "{id}");
     }
 }
+
+#[test]
+fn nested_conditional_evidence_is_not_an_unconditional_flow() {
+    let source = r#"async fn conditional(input: Input) -> Result<(), Error> {
+    let saved = repo.save(input).await;
+    if saved.is_err() {
+        #[cfg(feature = "retry")]
+        repo.save(input).await?;
+    }
+    let handle = tokio::spawn(async {
+        #[cfg(feature = "result")]
+        (Ok(()))
+    });
+    handle.await?;
+    let _ = items.all(async |_| true);
+    let _ = items.filter_map(async |_| None);
+    let _ = items.dedup_by_key(async |_| 1);
+    Ok(())
+}
+async fn unconditional(input: Input) -> Result<(), Error> {
+    let saved = repo.save(input).await;
+    if saved.is_err() { repo.save(input).await?; }
+    let handle = tokio::spawn(async { Ok(()) });
+    handle.await?;
+    let _ = items.all(|_| true);
+    let _ = items.filter_map(|_| None);
+    let _ = items.dedup_by_key(|_| 1);
+    Ok(())
+}
+"#;
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    for (rule, expected) in [
+        ("P-RUST-RETRY-UNCLASSIFIED-MUTATION", &[19][..]),
+        ("P-RUST-JOIN-INNER-RESULT-DISCARDED", &[21][..]),
+        ("P-RUST-CONSTANT-QUANTIFIER", &[22][..]),
+        ("P-RUST-FILTER-MAP-ALWAYS-NONE", &[23][..]),
+        ("P-RUST-CONSTANT-DEDUP-KEY", &[24][..]),
+    ] {
+        let actual: Vec<_> = findings.iter().filter(|f| f.pattern_id == rule)
+            .map(|f| f.line).collect();
+        assert_eq!(actual, expected, "{rule}");
+    }
+}
+
+#[test]
+fn forwarding_duplicate_arguments_distinguish_literals_from_repeated_names() {
+    let source = r#"fn duplicate(source: Id, target: Id, timeout_ms: u64) -> Result<(), Error> {
+    backend::duplicate(source, source, 100)
+}
+fn literal_only(source: Id, target: Id, timeout_ms: u64) -> Result<(), Error> {
+    backend::literal_only(source, target, 100)
+}
+fn two_literals(source: Id, target: Id, timeout_ms: u64) -> Result<(), Error> {
+    backend::two_literals(source, 100, 100)
+}
+fn none_defaults(source: Id, target: Id, timeout_ms: u64) -> Result<(), Error> {
+    backend::none_defaults(source, None, None)
+}
+"#;
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    let duplicates: Vec<_> = findings.iter()
+        .filter(|f| f.pattern_id == "P-RUST-FORWARDING-DUPLICATE-ARGUMENT")
+        .map(|f| f.line).collect();
+    assert_eq!(duplicates, [1]);
+}
