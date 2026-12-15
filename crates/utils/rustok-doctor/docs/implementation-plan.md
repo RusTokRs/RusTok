@@ -365,6 +365,14 @@ target work and evidence, not functionality that already exists.
   match in the existing guard window. Apply endpoint compatibility to all
   nine rules; missing or ambiguous evidence blocks readiness. Two regression
   fixtures authored, unrun. Input main: `5deb426b8dec2beb4968fa36057197d1b6b23903`.
+- D04.3 full-record handoff rehearsal: retain the original complete public
+  Finding stream from the single legacy observation. Associate preview
+  witnesses only for approved rules with an exact one-to-one match of
+  selected keys, public occurrences and eligible witnesses; otherwise keep
+  the whole rule on legacy. Preserve order, unrelated findings, metadata
+  and multiplicity. JSON/CSV and missing/duplicate handoff fixtures authored,
+  unrun. Test-only; no production selector or producer switch. Input main:
+  `1c5f1bcabbcc64a7846142cceec769989ef66bec`.
 - Next implementation task: D04.3 — execute scoped checks and corpus runner,
   identify representative verified production positives for missing rules,
   review remaining diagnostic-anchor and semantic deltas, and record per-rule
@@ -373,7 +381,7 @@ target work and evidence, not functionality that already exists.
   actual corpus results remain outstanding. The rehearsal is not a
   production selector, and no rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D04.3 lexical endpoint reconciliation (see above).
+- Latest implementation slice: D04.3 full-record handoff rehearsal (see above).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.

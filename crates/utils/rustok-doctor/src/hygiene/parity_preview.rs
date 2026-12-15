@@ -3,7 +3,7 @@ use std::{collections::{BTreeMap, BTreeSet}, ops::Range, path::Path};
 
 use crate::catalog::rule::RAW_SQL_INTERP;
 
-use super::{sql::flow_preview, validation_preview};
+use super::{Finding, sql::flow_preview, validation_preview};
 
 pub(super) type Key = (&'static str, usize);
 type LegacyOccurrence = (Option<usize>, Option<(Range<usize>, Range<usize>)>);
@@ -60,6 +60,10 @@ pub(super) struct Observed {
 
 impl Observed {
     pub(super) fn scan(path: &Path, original: &str) -> Self {
+        Self::scan_with_findings(path, original).0
+    }
+
+    fn scan_with_findings(path: &Path, original: &str) -> (Self, Vec<Finding>) {
         let mut result = Self {
             legacy: BTreeSet::new(), legacy_multiple: BTreeMap::new(),
             legacy_anchors: BTreeMap::new(), legacy_endpoints: BTreeMap::new(), sql: BTreeSet::new(),
@@ -79,7 +83,7 @@ impl Observed {
                     result.legacy_endpoints.entry((rule, line)).or_default().push((anchor, endpoints));
                 }
             });
-        for finding in findings.into_iter().filter(|finding|
+        for finding in findings.iter().filter(|finding|
             finding.pattern_id == RAW_SQL_INTERP.id()
                 || validation_preview::RULES.contains(&finding.pattern_id))
         {
@@ -93,7 +97,7 @@ impl Observed {
         }
         result.legacy_multiple.retain(|_, count| *count > 1);
         result.parse_failed = parse_error.is_some();
-        result
+        (result, findings)
     }
 }
 
@@ -271,12 +275,54 @@ impl Report {
     }
 }
 
+// The next integration boundary is the full public record, not its key.
+// Retain the original Finding as compatibility payload and attach a preview
+// witness only after a complete, bijective rule handoff. This test-only
+// result is not a production producer or a new evidence kind.
+fn rehearse_findings<'a>(report: &'a Report, findings: &'a [Finding], approved: &BTreeSet<&str>)
+    -> (BTreeMap<&'static str, Producer>, Vec<(&'a Finding, Option<&'a Witness>)>)
+{
+    let (mut owners, selected) = report.rehearsal(approved);
+    let mut public_counts = BTreeMap::<Key, usize>::new();
+    for finding in findings {
+        *public_counts.entry((finding.pattern_id, finding.line)).or_default() += 1;
+    }
+    let mut candidates = BTreeMap::<Key, Vec<&Witness>>::new();
+    for witness in report.witnesses.iter().filter(|witness| !witness.excluded) {
+        candidates.entry(witness.key).or_default().push(witness);
+    }
+    for (&rule, owner) in &mut owners {
+        if *owner != Producer::Preview { continue; }
+        let expected: BTreeSet<_> = selected.iter().copied().filter(|(id, _)| *id == rule).collect();
+        let actual: BTreeSet<_> = public_counts.keys().copied().filter(|(id, _)| *id == rule).collect();
+        let available: BTreeSet<_> = candidates.keys().copied().filter(|(id, _)| *id == rule).collect();
+        if expected != actual || expected != available || expected.iter().any(|key|
+            public_counts.get(key) != Some(&1) || candidates.get(key).map(Vec::len) != Some(1))
+        {
+            *owner = Producer::Legacy;
+        }
+    }
+    // Keep ordering and every public field, including unselected rules
+    // and multiple legacy occurrences. Never merge the two producers.
+    let records = findings.iter().map(|finding| {
+        let key = (finding.pattern_id, finding.line);
+        let witness = if owners.get(key.0) == Some(&Producer::Preview) {
+            candidates.get(&key).and_then(|entries| entries.first()).copied()
+        } else { None };
+        (finding, witness)
+    }).collect();
+    (owners, records)
+}
+
 fn compare(path: &Path, original: &str) -> Report {
-    let observed = Observed::scan(path, original);
+    compare_observed(original, &Observed::scan(path, original))
+}
+
+fn compare_observed(original: &str, observed: &Observed) -> Report {
     let mut report = Report { parse_failed: observed.parse_failed,
         legacy_multiple: observed.legacy_multiple.clone(), ..Report::default() };
     let sql_rule = RAW_SQL_INTERP.id();
-    match flow_preview::compare_observed(original, &observed) {
+    match flow_preview::compare_observed(original, observed) {
         Ok(sql) => {
             report.sql_incomplete = sql.incomplete;
             report.shared.extend(sql.shared.into_iter().map(|line| (sql_rule, line)));
@@ -296,7 +342,7 @@ fn compare(path: &Path, original: &str) -> Report {
                 .filter(|(rule, _)| *rule == sql_rule), true);
         }
     }
-    let validation = validation_preview::compare_observed(original, &observed);
+    let validation = validation_preview::compare_observed(original, observed);
     report.validation_incomplete = validation.incomplete;
     report.conditional_validation = validation.conditional;
     report.shared.extend(validation.shared);
@@ -308,8 +354,8 @@ fn compare(path: &Path, original: &str) -> Report {
     report.multiple_evidence.sort_unstable();
     ordered_witnesses(&mut report.witnesses);
     report.reconcile_witnesses(original);
-    report.reconcile_anchors(&observed);
-    report.reconcile_endpoints(&observed);
+    report.reconcile_anchors(observed);
+    report.reconcile_endpoints(observed);
     // Hints never move keys between categories, including incomplete groups.
     let missing = report.legacy_only.union(&report.unassessed_legacy).copied().collect();
     report.possible_anchor_deltas = alternate_anchors(original, &report.witnesses,
@@ -960,4 +1006,61 @@ fn lexical_ambiguous_origins_and_sinks_do_not_claim_endpoint_parity() {
         assert!(observed.legacy.contains(&key));
         assert!(observed.legacy_endpoints[&key][0].1.is_none());
     }
+}
+
+#[test]
+fn full_finding_handoff_preserves_public_metadata_and_unselected_rules() {
+    let source = r#"fn f(db: Db, input: i32, option: Option<u8>) {
+    db.execute_unprepared(&format!("SELECT {}", input));
+    if option.is_some() { option.unwrap(); }
+    validate(input);
+    let _ = async { consume(); };
+}"#;
+    let path = Path::new("src/service.rs");
+    let (observed, findings) = Observed::scan_with_findings(path, source);
+    let report = compare_observed(source, &observed);
+    let sql = RAW_SQL_INTERP.id();
+    let ignored = "P-RUST-IGNORED-VALIDATION-RESULT";
+    let guard = "P-CHECK-THEN-UNWRAP";
+    // Approve only SQL and ignored validation; all other findings must
+    // survive regardless of the preview's coverage of the async block.
+    let (owners, records) = rehearse_findings(&report, &findings, &BTreeSet::from([sql, ignored]));
+    assert_eq!(owners[guard], Producer::Legacy);
+    assert!(findings.iter().any(|f| f.pattern_id == crate::catalog::rule::RUST_DISCARDED_ASYNC_BLOCK.id()));
+    assert_eq!(records.iter().map(|(finding, _)| *finding).collect::<Vec<_>>(),
+        findings.iter().collect::<Vec<_>>());
+    for (finding, witness) in &records {
+        if owners.get(finding.pattern_id) == Some(&Producer::Preview) {
+            assert_eq!(witness.unwrap().key, (finding.pattern_id, finding.line));
+        } else {
+            assert!(witness.is_none());
+        }
+    }
+    let expected = serde_json::to_value(&findings).unwrap();
+    let projected = records.iter().map(|(finding, _)| *finding).collect::<Vec<_>>();
+    assert_eq!(serde_json::to_value(&projected).unwrap(), expected);
+    assert_eq!(crate::report::csv(&findings).unwrap(),
+        crate::report::csv(&projected.into_iter().cloned().collect::<Vec<_>>()).unwrap());
+}
+
+#[test]
+fn full_finding_handoff_falls_back_for_whole_rule_on_missing_or_duplicate_record() {
+    let source = "fn f() {\n    validate();\n    authorize();\n}";
+    let path = Path::new("src/service.rs");
+    let rule = "P-RUST-IGNORED-VALIDATION-RESULT";
+    let (observed, findings) = Observed::scan_with_findings(path, source);
+    let mut report = compare_observed(source, &observed);
+    let approved = BTreeSet::from([rule]);
+    assert_eq!(rehearse_findings(&report, &findings, &approved).0[rule], Producer::Preview, "{report:?}");
+    let mut duplicated = findings.clone();
+    duplicated.push(findings.iter().find(|f| f.pattern_id == rule).unwrap().clone());
+    let (owners, records) = rehearse_findings(&report, &duplicated, &approved);
+    assert_eq!(owners[rule], Producer::Legacy);
+    assert_eq!(records.len(), duplicated.len());
+    assert!(records.iter().all(|(_, witness)| witness.is_none()));
+    report.witnesses.retain(|w| w.key != (rule, 2));
+    let (owners, records) = rehearse_findings(&report, &findings, &approved);
+    assert_eq!(owners[rule], Producer::Legacy);
+    assert_eq!(records.len(), findings.len());
+    assert!(records.iter().all(|(_, witness)| witness.is_none()));
 }
