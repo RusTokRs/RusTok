@@ -11,6 +11,7 @@ mod hotspots;
 mod hygiene;
 mod report;
 mod source;
+mod syntax;
 
 pub use cli::run;
 pub use hygiene::{

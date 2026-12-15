@@ -6,7 +6,6 @@ mod suppressions;
 use std::collections::{BTreeMap, BTreeSet};
 
 use proc_macro2::{Spacing, TokenTree};
-use syn::parse::Parser;
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
@@ -16,6 +15,7 @@ use syn::{
 };
 
 use super::Severity;
+pub(super) use crate::syntax::is_test_item;
 use rust_patterns::{
     conditional_attributes, conditional_statement, expression_attributes, statement_attributes,
 };
@@ -467,51 +467,6 @@ pub(super) fn test_attribute_lines(file: &syn::File) -> BTreeSet<usize> {
     let mut visitor = TestAttributes::default();
     visitor.visit_file(file);
     visitor.0
-}
-
-pub(super) fn is_test_item(attributes: &[Attribute]) -> bool {
-    attributes.iter().any(|attribute| {
-        if attribute
-            .path()
-            .segments
-            .last()
-            .is_some_and(|segment| segment.ident == "test")
-        {
-            return true;
-        }
-
-        if !attribute.path().is_ident("cfg") {
-            return false;
-        }
-
-        let Meta::List(list) = &attribute.meta else {
-            return false;
-        };
-        let parser = Punctuated::<Meta, Token![,]>::parse_terminated;
-        parser
-            .parse2(list.tokens.clone())
-            .map(|nested| nested.iter().any(meta_contains_test))
-            .unwrap_or(false)
-    })
-}
-
-fn meta_contains_test(meta: &Meta) -> bool {
-    match meta {
-        Meta::Path(path) => path.is_ident("test"),
-        Meta::List(list) => {
-            let parser = Punctuated::<Meta, Token![,]>::parse_terminated;
-            parser.parse2(list.tokens.clone()).is_ok_and(|nested| {
-                if list.path.is_ident("all") {
-                    nested.iter().any(meta_contains_test)
-                } else if list.path.is_ident("any") {
-                    !nested.is_empty() && nested.iter().all(meta_contains_test)
-                } else {
-                    false
-                }
-            })
-        }
-        _ => false,
-    }
 }
 
 fn derives_error(attrs: &[Attribute]) -> bool {

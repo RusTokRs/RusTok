@@ -8,6 +8,7 @@ use proc_macro2::{Ident, Span};
 use syn::{Attribute, BinOp, Block, Expr, FnArg, Pat, Signature, Stmt, spanned::Spanned, visit::{self, Visit}};
 
 use super::bindings::{BindingId, Bindings, Limit, Limits, Resolution};
+use crate::syntax::{conditional_attributes as conditional, expression_attributes, is_test_item, statement_attributes};
 
 const MAX_TRAVERSAL_NODES: usize = 8_192;
 const MAX_FILE_WORK: usize = 500_000;
@@ -27,6 +28,7 @@ struct Occurrence {
     origin: Span,
     resolution: Resolution,
     access: Access,
+    optional: bool,
 }
 
 /// Syntactic transfer shape only. A clone candidate is not a proven
@@ -55,12 +57,10 @@ struct Root {
     depth: usize,
     nesting: usize,
     external: bool,
+    optional: bool,
     failure: Option<Limit>,
 }
 
-fn conditional(attrs: &[Attribute]) -> bool {
-    attrs.iter().any(|attr| attr.path().is_ident("cfg") || attr.path().is_ident("cfg_attr"))
-}
 
 // Strip only transparent, attribute-free wrappers. Limit the helper walk
 // independently of the main visitor.
@@ -116,6 +116,7 @@ impl Root {
             depth: 0,
             nesting: limits.nesting,
             external: false,
+            optional: false,
             failure: None,
         }
     }
@@ -137,15 +138,28 @@ impl Root {
             }
             match argument {
                 FnArg::Receiver(receiver) => {
+                    if is_test_item(&receiver.attrs) { continue; }
                     let name = Ident::new("self", receiver.span());
                     let result = self.bindings.declare_ident(&name, conditional(&receiver.attrs));
                     self.record(result);
                 }
                 FnArg::Typed(argument) => {
-                    self.declare(&argument.pat, conditional(&argument.attrs), false);
+                    if !is_test_item(&argument.attrs) {
+                        self.declare(&argument.pat, conditional(&argument.attrs), false);
+                    }
                 }
             }
         }
+    }
+
+    fn with_attrs(&mut self, attrs: &[Attribute], run: impl FnOnce(&mut Self)) {
+        if self.failure.is_some() || is_test_item(attrs) {
+            return;
+        }
+        let previous = self.optional;
+        self.optional |= conditional(attrs);
+        run(self);
+        self.optional = previous;
     }
 
     fn record(&mut self, result: Result<(), Limit>) {
@@ -196,7 +210,7 @@ impl Root {
         if self.failure.is_some() {
             return;
         }
-        let result = self.bindings.declare_bounded(pattern, optional, refutable, &mut self.remaining);
+        let result = self.bindings.declare_bounded(pattern, optional || self.optional, refutable, &mut self.remaining);
         self.record(result);
     }
 
@@ -219,13 +233,13 @@ impl Root {
         } else {
             resolution
         };
-        self.uses.push(Occurrence { origin: path.span(), resolution, access });
+        self.uses.push(Occurrence { origin: path.span(), resolution, access, optional: self.optional || conditional(&path.attrs) });
     }
 
     // Projections are not whole-binding replacements. The index is a value
     // use; a dereference or arbitrary place remains an opaque effect.
     fn place(&mut self, expression: &Expr, access: Access) {
-        self.nested(|this| match expression {
+        self.with_attrs(expression_attributes(expression), |this| this.nested(|this| match expression {
             Expr::Path(path) => this.path_access(path, access),
             Expr::Paren(value) if value.attrs.is_empty() => this.place(&value.expr, access),
             Expr::Group(value) if value.attrs.is_empty() => this.place(&value.expr, access),
@@ -242,10 +256,11 @@ impl Root {
                 this.opaque(expression.span());
                 this.visit_expr(expression);
             }
-        });
+        }));
     }
 
     fn transfer_source(&self, expression: &Expr) -> Option<(BindingId, TransferKind)> {
+        if self.optional { return None; }
         let expression = transparent(expression, self.nesting)?;
         let (operand, kind) = match expression {
             Expr::Reference(value) if value.attrs.is_empty() => (
@@ -278,19 +293,19 @@ impl Root {
     // Let chains expose bindings only on the successful continuation of
     // each && operand. No declaration escapes a then/while scope.
     fn condition(&mut self, expression: &Expr) {
-        self.nested(|this| match expression {
+        self.with_attrs(expression_attributes(expression), |this| this.nested(|this| match expression {
             Expr::Let(value) => {
                 this.visit_expr(&value.expr);
                 this.declare(&value.pat, conditional(&value.attrs), true);
             }
-            Expr::Binary(value) if matches!(&value.op, BinOp::And(_)) && !conditional(&value.attrs) => {
+            Expr::Binary(value) if matches!(&value.op, BinOp::And(_)) => {
                 this.condition(&value.left);
                 this.condition(&value.right);
             }
-            Expr::Paren(value) if !conditional(&value.attrs) => this.condition(&value.expr),
-            Expr::Group(value) if !conditional(&value.attrs) => this.condition(&value.expr),
+            Expr::Paren(value) => this.condition(&value.expr),
+            Expr::Group(value) => this.condition(&value.expr),
             _ => this.visit_expr(expression),
-        });
+        }));
     }
 }
 
@@ -310,35 +325,35 @@ impl<'ast> Visit<'ast> for Root {
         if !self.charge() {
             return;
         }
-        match statement {
+        self.with_attrs(statement_attributes(statement), |this| match statement {
             Stmt::Local(local) => {
                 let mut source = None;
                 if let Some(init) = &local.init {
-                    self.visit_expr(&init.expr);
+                    this.visit_expr(&init.expr);
                     if let Some((_, diverge)) = &init.diverge {
-                        self.visit_expr(diverge);
+                        this.visit_expr(diverge);
                     } else if !conditional(&local.attrs) {
                         // Resolve the old name before introducing the shadow.
-                        source = self.transfer_source(&init.expr);
+                        source = this.transfer_source(&init.expr);
                     }
                 }
                 // The diverging else block cannot see the new pattern.
-                self.declare(&local.pat, conditional(&local.attrs),
+                this.declare(&local.pat, conditional(&local.attrs),
                     local.init.as_ref().is_some_and(|init| init.diverge.is_some()));
-                self.transfer(local.span(), source, direct_pattern(&local.pat, self.nesting));
+                this.transfer(local.span(), source, direct_pattern(&local.pat, this.nesting));
             }
-            Stmt::Expr(expression, _) => self.visit_expr(expression),
-            Stmt::Item(item) => self.visit_item(item),
+            Stmt::Expr(expression, _) => this.visit_expr(expression),
+            Stmt::Item(item) => this.visit_item(item),
             Stmt::Macro(item) => {
-                self.opaque(item.span());
+                this.opaque(item.span());
                 // A statement macro can introduce new local declarations.
-                self.bindings.opaque_declaration();
+                this.bindings.opaque_declaration();
             }
-        }
+        });
     }
 
     fn visit_expr(&mut self, expression: &'ast Expr) {
-        self.nested(|this| match expression {
+        self.with_attrs(expression_attributes(expression), |this| this.nested(|this| match expression {
             Expr::Path(path) => this.visit_expr_path(path),
             Expr::If(value) => {
                 this.scoped(|this| {
@@ -366,13 +381,13 @@ impl<'ast> Visit<'ast> for Root {
                     if !this.charge() {
                         break;
                     }
-                    this.scoped(|this| {
+                    this.with_attrs(&arm.attrs, |this| this.scoped(|this| {
                         this.declare(&arm.pat, conditional(&arm.attrs), true);
                         if let Some((_, guard)) = &arm.guard {
                             this.visit_expr(guard);
                         }
                         this.visit_expr(&arm.body);
-                    });
+                    }));
                 }
             }
             // Simple assignment evaluates RHS before the destination place.
@@ -414,10 +429,10 @@ impl<'ast> Visit<'ast> for Root {
             | Expr::Repeat(_) | Expr::Return(_) | Expr::Struct(_)
             | Expr::Try(_) | Expr::Tuple(_) | Expr::Unary(_) | Expr::Unsafe(_) =>
                 visit::visit_expr(this, expression),
-            // Future Syn variants, inline const and unsupported constructs
+            // Future Syn variants and unsupported constructs
             // are opaque instead of being traversed under the wrong root.
             _ => this.opaque(expression.span()),
-        });
+        }));
     }
 
     fn visit_expr_path(&mut self, path: &'ast syn::ExprPath) {
@@ -425,7 +440,11 @@ impl<'ast> Visit<'ast> for Root {
     }
 
     fn visit_item(&mut self, item: &'ast syn::Item) {
-        self.opaque(item.span());
+        if !is_test_item(item_attrs(item)) { self.opaque(item.span()); }
+    }
+
+    fn visit_field_value(&mut self, field: &'ast syn::FieldValue) {
+        self.with_attrs(&field.attrs, |this| this.visit_expr(&field.expr));
     }
 
     fn visit_pat(&mut self, _: &'ast Pat) {}
@@ -454,10 +473,23 @@ enum Body<'ast> {
     Expression(&'ast Expr),
 }
 
+fn item_attrs(item: &syn::Item) -> &[Attribute] {
+    match item {
+        syn::Item::Fn(value) => &value.attrs,
+        syn::Item::Const(value) => &value.attrs,
+        syn::Item::Static(value) => &value.attrs,
+        syn::Item::Mod(value) => &value.attrs,
+        syn::Item::Impl(value) => &value.attrs,
+        syn::Item::Trait(value) => &value.attrs,
+        _ => &[],
+    }
+}
+
 struct Spec<'ast> {
     kind: RootKind,
     origin: Span,
     parent: Option<usize>,
+    optional: bool,
     body: Body<'ast>,
 }
 
@@ -467,10 +499,19 @@ struct Discovery<'ast> {
     remaining: usize,
     depth: usize,
     nesting: usize,
+    optional: bool,
     failure: Option<Limit>,
 }
 
 impl<'ast> Discovery<'ast> {
+    fn with_attrs(&mut self, attrs: &[Attribute], run: impl FnOnce(&mut Self)) {
+        if self.failure.is_some() || is_test_item(attrs) { return; }
+        let previous = self.optional;
+        self.optional |= conditional(attrs);
+        run(self);
+        self.optional = previous;
+    }
+
     fn nested(&mut self, run: impl FnOnce(&mut Self)) {
         if self.failure.is_some() {
             return;
@@ -493,7 +534,7 @@ impl<'ast> Discovery<'ast> {
         self.nested(|this| {
             let previous = this.parent;
             let index = this.roots.len();
-            this.roots.push(Spec { kind, origin, parent: previous, body });
+            this.roots.push(Spec { kind, origin, parent: previous, optional: this.optional, body });
             this.parent = Some(index);
             match body {
                 Body::Function(_, block) | Body::Block(block) => this.visit_block(block),
@@ -507,7 +548,7 @@ impl<'ast> Discovery<'ast> {
 
 impl<'ast> Visit<'ast> for Discovery<'ast> {
     fn visit_item(&mut self, item: &'ast syn::Item) {
-        self.nested(|this| match item {
+        self.with_attrs(item_attrs(item), |this| this.nested(|this| match item {
             syn::Item::Fn(value) => this.root(RootKind::Function, value.span(),
                 Body::Function(&value.sig, &value.block)),
             syn::Item::Const(value) => this.root(RootKind::Const, value.span(),
@@ -515,6 +556,7 @@ impl<'ast> Visit<'ast> for Discovery<'ast> {
             syn::Item::Static(value) => this.root(RootKind::Static, value.span(),
                 Body::Expression(&value.expr)),
             syn::Item::Mod(value) => {
+                if matches!(value.ident.to_string().as_str(), "test" | "tests") { return; }
                 if let Some((_, items)) = &value.content {
                     for item in items {
                         if this.failure.is_some() { break; }
@@ -526,10 +568,10 @@ impl<'ast> Visit<'ast> for Discovery<'ast> {
                 for item in &value.items {
                     if this.failure.is_some() { break; }
                     this.nested(|this| match item {
-                        syn::ImplItem::Fn(value) => this.root(RootKind::Method, value.span(),
-                            Body::Function(&value.sig, &value.block)),
-                        syn::ImplItem::Const(value) => this.root(RootKind::Const, value.span(),
-                            Body::Expression(&value.expr)),
+                        syn::ImplItem::Fn(value) => this.with_attrs(&value.attrs, |this| this.root(RootKind::Method, value.span(),
+                            Body::Function(&value.sig, &value.block))),
+                        syn::ImplItem::Const(value) => this.with_attrs(&value.attrs, |this| this.root(RootKind::Const, value.span(),
+                            Body::Expression(&value.expr))),
                         _ => {}
                     });
                 }
@@ -538,42 +580,50 @@ impl<'ast> Visit<'ast> for Discovery<'ast> {
                 for item in &value.items {
                     if this.failure.is_some() { break; }
                     this.nested(|this| match item {
-                        syn::TraitItem::Fn(value) => {
+                        syn::TraitItem::Fn(value) => this.with_attrs(&value.attrs, |this| {
                             if let Some(block) = &value.default {
                                 this.root(RootKind::Method, value.span(),
                                     Body::Function(&value.sig, block));
                             }
-                        }
-                        syn::TraitItem::Const(value) => {
+                        }),
+                        syn::TraitItem::Const(value) => this.with_attrs(&value.attrs, |this| {
                             if let Some((_, expression)) = &value.default {
                                 this.root(RootKind::Const, value.span(),
                                     Body::Expression(expression));
                             }
-                        }
+                        }),
                         _ => {}
                     });
                 }
             }
             _ => {}
-        });
+        }));
     }
 
     fn visit_block(&mut self, block: &'ast Block) {
         self.nested(|this| {
             for statement in &block.stmts {
                 if this.failure.is_some() { break; }
-                this.nested(|this| visit::visit_stmt(this, statement));
+                this.nested(|this| this.with_attrs(statement_attributes(statement), |this| visit::visit_stmt(this, statement)));
             }
         });
     }
 
     fn visit_expr(&mut self, expression: &'ast Expr) {
-        self.nested(|this| match expression {
+        self.with_attrs(expression_attributes(expression), |this| this.nested(|this| match expression {
             Expr::Closure(value) => this.root(RootKind::Closure, value.span(), Body::Closure(value)),
             Expr::Async(value) => this.root(RootKind::Async, value.span(), Body::Block(&value.block)),
             Expr::Const(value) => this.root(RootKind::InlineConst, value.span(), Body::Block(&value.block)),
             _ => visit::visit_expr(this, expression),
-        });
+        }));
+    }
+
+    fn visit_arm(&mut self, arm: &'ast syn::Arm) {
+        self.with_attrs(&arm.attrs, |this| visit::visit_arm(this, arm));
+    }
+
+    fn visit_field_value(&mut self, field: &'ast syn::FieldValue) {
+        self.with_attrs(&field.attrs, |this| this.visit_expr(&field.expr));
     }
 
     // Macro tokens, type-level expressions and patterns are outside the
@@ -589,6 +639,7 @@ struct AnalyzedRoot {
     kind: RootKind,
     origin: Span,
     parent: Option<usize>,
+    optional: bool,
     result: Result<Root, Limit>,
 }
 
@@ -610,12 +661,15 @@ impl FileAnalysis {
             remaining: work,
             depth: 0,
             nesting: limits.nesting,
+            optional: false,
             failure: None,
         };
-        for item in &file.items {
-            if discovery.failure.is_some() { break; }
-            discovery.visit_item(item);
-        }
+        discovery.with_attrs(&file.attrs, |this| {
+            for item in &file.items {
+                if this.failure.is_some() { break; }
+                this.visit_item(item);
+            }
+        });
         let mut remaining = discovery.remaining;
         let mut result = Self { roots: Vec::new(), incomplete: discovery.failure };
         for spec in discovery.roots {
@@ -651,7 +705,7 @@ impl FileAnalysis {
                 None => Ok(root),
             };
             result.roots.push(AnalyzedRoot {
-                kind: spec.kind, origin: spec.origin, parent: spec.parent, result: analysis,
+                kind: spec.kind, origin: spec.origin, parent: spec.parent, optional: spec.optional, result: analysis,
             });
             if result.incomplete == Some(Limit::FileWork) { break; }
         }
@@ -889,7 +943,7 @@ trait Contract {
         let file = syn::parse_file("fn first() {} fn second() { let (a, b, c) = (1, 2, 3); }").unwrap();
         let mut discovery = Discovery {
             roots: Vec::new(), parent: None, remaining: 1000, depth: 0,
-            nesting: Limits::default().nesting, failure: None,
+            nesting: Limits::default().nesting, optional: false, failure: None,
         };
         for item in &file.items { discovery.visit_item(item); }
         assert_eq!(discovery.failure, None);
@@ -908,6 +962,50 @@ trait Contract {
         root.parameters(&item.sig);
         assert_eq!(root.failure, Some(Limit::TraversalNodes));
         assert_eq!(root.remaining, 0);
+    }
+
+    #[test]
+    fn cfg_test_roots_and_statements_are_excluded_without_hiding_outer_names() {
+        let file = syn::parse_file(r#"fn run(value: u8) {
+    #[cfg(test)] let value = 1;
+    observe(value);
+    #[cfg(all(test, feature = "extra"))] { observe(value); let f = || 0; }
+    #[cfg(any(test, feature = "extra"))] { observe(value); let f = || 1; }
+    observe(value);
+    #[cfg(feature = "extra")] let value = 2;
+    observe(value);
+}
+#[cfg(test)] mod fixtures { fn hidden() {} }
+#[cfg(feature = "extra")] mod optional { fn shown() {} }
+"#).unwrap();
+        let analysis = FileAnalysis::analyze(&file, Limits::default());
+        assert_eq!(analysis.incomplete, None);
+        assert_eq!(analysis.roots.iter().map(|r| (r.kind, r.optional)).collect::<Vec<_>>(),
+            [(RootKind::Function, false), (RootKind::Closure, true), (RootKind::Function, true)]);
+        let root = analysis.roots[0].result.as_ref().unwrap();
+        assert_eq!(declaration_lines(root, 3), [None, Some(1)]);
+        assert!(declaration_lines(root, 4).is_empty());
+        assert!(root.uses.iter().filter(|u| u.origin.start().line == 5).all(|u| u.optional));
+        assert!(root.uses.iter().filter(|u| u.origin.start().line == 6).all(|u| !u.optional));
+        assert_eq!(root.uses.iter().filter(|u| u.origin.start().line == 8).last().unwrap().resolution, Resolution::Unknown);
+    }
+
+    #[test]
+    fn cfg_optional_assignment_is_not_an_unconditional_transfer() {
+        let root = resolve(r#"fn run(mut value: u8, other: u8) {
+    #[cfg(feature = "extra")] { value = other; }
+    value = other;
+    match value {
+        #[cfg(test)] _ => observe(other),
+        #[cfg_attr(feature = "extra", cfg(test))] _ => observe(other),
+        _ => observe(value),
+    }
+}"#);
+        assert_eq!(root.transfers.len(), 1);
+        assert_eq!(root.transfers[0].origin.start().line, 3);
+        assert!(root.uses.iter().filter(|u| u.origin.start().line == 2).all(|u| u.optional));
+        assert!(declaration_lines(&root, 5).is_empty());
+        assert!(root.uses.iter().filter(|u| u.origin.start().line == 6).all(|u| u.optional));
     }
 
     #[test]
