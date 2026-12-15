@@ -52,6 +52,15 @@ bounded timeout; observed invalidation, drift or owner failure closes the
 connection through the existing reconnect path. HTTP retains its coalesced
 TTL cache. This adds an owner-policy read per WebSocket authority revalidation,
 not per HTTP request; mounted runtime verification remains pending.
+
+Tenant locale generation handles the shared platform-wide and wildcard keys
+as global invalidations. An unknown or nil tenant coordinate also clears all
+local locale snapshots before acknowledging the verified generation; it does
+not leave unrelated policies stale or require a listener restart. Owner reads
+have an enforced two-second I/O budget, including HTTP cache fills and
+unready-listener bypasses. Event publication remains asynchronous after the
+owner transaction; cache reconciliation does not promise transactional
+cross-replica visibility.
 Repeated HTTP Accept-Language fields share one byte/range budget and one quality order. Explicit query/header/cookie choices remain single preferences; otherwise the host tries ranked browser preferences against one tenant policy snapshot before using the site default. Browser negotiation retains canonical exclusions and ranked wildcards. The most specific named range controls exclusion, duplicate identities retain highest quality, and only unmatched enabled locales qualify for a positive wildcard. If every installed language is excluded, language negotiation remains advisory and the host serves the site default.
 
 RBAC generation-watchdog pre-migration diagnostics distinguish the

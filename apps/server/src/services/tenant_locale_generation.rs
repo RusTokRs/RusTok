@@ -19,7 +19,7 @@ use crate::middleware::locale::{
 use crate::services::server_runtime_context::ServerRuntimeContext;
 use crate::services::stop_handle::{StopHandle, await_worker_startup_or_stop, run_until_stopped};
 use crate::services::tenant_cache_generation::{
-    TENANT_CACHE_BACKEND_PREFIX, TENANT_CACHE_GENERATION_CHANNEL,
+    PLATFORM_POLICY_INVALIDATION_KEY, TENANT_CACHE_BACKEND_PREFIX, TENANT_CACHE_GENERATION_CHANNEL,
 };
 
 const TENANT_LOCALE_LISTENER_RESTART_DELAY: Duration = Duration::from_secs(1);
@@ -261,16 +261,21 @@ impl TenantLocaleGenerationListener {
                     return Ok(());
                 }
 
-                if event.key == "*" {
+                if event.key == "*" || event.key == PLATFORM_POLICY_INVALIDATION_KEY {
                     invalidate_all_tenant_locale_cache(&self.ctx).await;
-                } else {
-                    let tenant_id = Uuid::parse_str(event.key.trim()).map_err(|_| {
-                        Error::Validation(
-                            "tenant locale generation key must contain a tenant UUID or *"
-                                .to_string(),
-                        )
-                    })?;
+                } else if let Ok(tenant_id) = Uuid::parse_str(&event.key)
+                    && !tenant_id.is_nil()
+                {
                     invalidate_tenant_locale_cache(&self.ctx, tenant_id).await;
+                } else {
+                    // A durable generation with unknown coordinates cannot
+                    // prove which tenant changed. Clear before acknowledging,
+                    // just as the tenant effective-policy listener does.
+                    invalidate_all_tenant_locale_cache(&self.ctx).await;
+                    tracing::warn!(
+                        error_code = "tenant_locale_generation_invalid_key",
+                        "Invalid tenant locale generation key; invalidated all locale policies"
+                    );
                 }
                 acknowledge_locale_applied(&self.tracker, generation)?;
             }

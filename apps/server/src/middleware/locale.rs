@@ -392,12 +392,15 @@ async fn read_tenant_locale_policy(
         format!("tenant-locale-policy:{tenant_id}"),
     )
     .with_deadline(TENANT_LOCALE_PORT_TIMEOUT);
-    service.read_locale_policy(context).await.map_err(|error| {
-        sea_orm::DbErr::Custom(format!(
-            "tenant locale policy port failed [{}]: {}",
-            error.code, error.message
-        ))
-    })
+    tokio::time::timeout(TENANT_LOCALE_PORT_TIMEOUT, service.read_locale_policy(context))
+        .await
+        .map_err(|_| sea_orm::DbErr::Custom("tenant locale policy read timed out".into()))?
+        .map_err(|error| {
+            sea_orm::DbErr::Custom(format!(
+                "tenant locale policy port failed [{}]: {}",
+                error.code, error.message
+            ))
+        })
 }
 
 async fn load_tenant_locales(
@@ -473,12 +476,7 @@ pub(crate) async fn resolve_ws_locale_policy(
         let Some(local_version) = cache.tenant_version(tenant_id) else {
             break;
         };
-        let policy = tokio::time::timeout(
-            TENANT_LOCALE_PORT_TIMEOUT,
-            read_tenant_locale_policy(ctx, tenant_id),
-        )
-        .await
-        .map_err(|_| sea_orm::DbErr::Custom("tenant locale policy read timed out".into()))??;
+        let policy = read_tenant_locale_policy(ctx, tenant_id).await?;
         if cache.tenant_version(tenant_id) != Some(local_version) {
             continue;
         }
