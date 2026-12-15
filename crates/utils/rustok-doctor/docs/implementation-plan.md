@@ -8,8 +8,10 @@ target work and evidence, not functionality that already exists.
 ## Resume here
 
 - Active phase: **D00 — establish the verified baseline and migration inventory**.
-- Next unchecked task: D00.1. Read the current source, inventory existing
-  flow-dependent rules and their tests, and record the actual toolchain/check results.
+- D00.1: environment/blockers recorded; D00.2: source inventory recorded below.
+- Next dependency-ready task: D00.4 — specify the bounded core contract,
+  resource limits, uncertainty and evidence. D00.3 remains blocked on a
+  checkout/toolchain for real report and performance evidence.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
 - Last completed source slice: `0c9c539` (direct SQL string mutations).
 - Implementation of the new common data-flow core and security selection has not
@@ -127,14 +129,353 @@ The neutral core must not depend on SQL, authorization, security rule IDs,
 reports, or CLI options. Domain rule consumers own fact meaning and diagnostic
 messages; common transfer/merge mechanics have one implementation.
 
+## D00 baseline evidence and rule migration inventory
+
+Source revision: `f515659394bbe869b49c595f04a0a37f1c10cf9c`. Inventory is a source-reference
+inspection, not a successful compilation, execution, or proof of correctness.
+
+### D00.1 — Available verification
+
+The execution environment was inspected on 2026-12-15: Linux x86_64,
+`pwd` returned `/`; `command -v` found Git and Python 3, but not cargo,
+rustc, rustfmt, CodeGraph or GitNexus; `git rev-parse --show-toplevel` did not
+resolve a checkout. GitHub file/tree/commit access is available. The following
+checks are **blocked, not passed**: cargo check/test/clippy/fmt, xtask coverage
+and self-scan/strict parity, remediation gate, documentation verifier and
+release benchmark. No runtime baseline, throughput or peak RSS is available.
+Record maintainer-provided or local execution results when obtained; resolve
+actual baseline failures before claiming parity or removing old code. Do not
+repeat environment-only checks on every conversation when the environment
+has not changed.
+
+### D00.2 — Source-rule inventory
+
+The executable catalog at the recorded revision has 217 native
+source rules and 7 compiler/owner-review rules.
+All native IDs below are accounted for exactly once by their primary planned
+disposition. D05.5 reviews retained rules before cutover; D06/D07 may also
+classify any rule for security without changing its ID. D08 builds on SQL
+and security consumers rather than creating a second producer.
+
+Owner keys: L = `src/hygiene/mod.rs` (lexical; SQL delegates to
+`src/hygiene/sql.rs`); A = `src/hygiene/ast.rs`; R =
+`src/hygiene/ast/rust_patterns.rs`; F =
+`src/hygiene/ast/rust_patterns/logic.rs`; S =
+`src/hygiene/ast/suppressions.rs`. Function references are source-token
+references, including helper/de-duplication sites, not guaranteed exclusive
+emission sites. Fixture keys: logic = `tests/logic.rs`; examples =
+`tests/hygiene_examples.rs`; cli = `tests/cli.rs`; JSON = one-based entry
+in `tests/hygiene_examples.json`. Named test references were obtained from
+literal rule-ID mentions; they may assert positive or negative behavior.
+An absent direct match is an inventory gap, not proof that no test exists.
+Review exact assertions and add missing positive/negative fixtures during
+migration. No fixture was executed in this environment.
+
+#### D04.1 — SQL direct local flow (1)
+
+Line/depth maps, format/alias/append/clear evidence; same-line ordering, branch merges and unknown calls unresolved.
+
+| Rule ID | Current source references | Existing fixture references (up to two named tests; JSON entries) |
+| --- | --- | --- |
+| `P-RAW-SQL-INTERP` | `L::check_rules` | `examples::sql_interpolation_tracks_direct_appends_and_scope_sensitive_clears`; `examples::sql_interpolation_follows_direct_aliases_and_nearest_shadow`; +1 named references; JSON 30, 31, 44 |
+
+#### D04.2 — Validation and value identity (8)
+
+Adjacent statement/name guards and bounded windows; no reaching definitions or dominance.
+
+| Rule ID | Current source references | Existing fixture references (up to two named tests; JSON entries) |
+| --- | --- | --- |
+| `P-CHECK-THEN-UNWRAP` | `L::check_rules` | `examples::identifies_check_then_unwrap_pattern`; `examples::identifies_check_then_expect_pattern`; +1 named references |
+| `P-RUST-INVERTED-RESULT-GUARD` | `F::check_logic_if` | `logic::reports_narrow_logic_candidates`; `logic::preserves_distinct_effectful_and_handled_expressions` |
+| `P-RUST-IGNORED-VALIDATION-RESULT` | `F::check_logic_statement` | `logic::reports_narrow_logic_candidates`; `logic::preserves_distinct_effectful_and_handled_expressions` |
+| `P-RUST-VALIDATION-BEFORE-SUCCESS` | `F::check_flow_pair` | `logic::reports_local_data_flow_and_ordering_candidates`; `logic::local_flow_rules_preserve_consumers_and_explicit_propagation`; +4 named references |
+| `P-RUST-GUARD-TARGET-MISMATCH` | `F::check_flow_pair` | `logic::reports_local_data_flow_and_ordering_candidates`; `logic::local_flow_rules_preserve_consumers_and_explicit_propagation` |
+| `P-RUST-MUTATION-BEFORE-VALIDATION` | `F::check_flow_pair` | `logic::reports_local_data_flow_and_ordering_candidates`; `logic::local_flow_rules_preserve_consumers_and_explicit_propagation` |
+| `P-RUST-VALIDATION-RESULT-REPLACED` | `F::check_effect_pair` | `logic::detects_bounded_flow_and_effect_lifecycle_candidates`; `logic::bounded_flow_stops_at_uses_unknown_effects_and_new_validation` |
+| `P-RUST-STALE-VALIDATION` | `F::check_stale_validation` | `logic::detects_bounded_flow_and_effect_lifecycle_candidates`; `logic::bounded_flow_stops_at_uses_unknown_effects_and_new_validation`; +2 named references |
+
+#### D05.1 — Authority, identity and guarded query facts (13)
+
+Named roles, guard/fallback shapes and adjacent query use; owner policy, actual types and path coverage unresolved.
+
+| Rule ID | Current source references | Existing fixture references (up to two named tests; JSON entries) |
+| --- | --- | --- |
+| `P-BOUNDED-OWNER-FACTS` | `L::check_rules` | `examples::identifies_raw_owner_fields_alongside_bounded_facts` |
+| `P-FAIL-CLOSED` | `L::check_rules` | `cli::invalid_ref_and_thresholds_preserve_exit_codes`; JSON 32, 33, 34, 35, 40 |
+| `P-NIL-IDENTITY-FALLBACK` | `L::check_rules` | `examples::tenant_fallback_prefers_specific_diagnostic_without_hiding_independent_identity`; JSON 51 |
+| `P-NIL-UUID-COMPARE` | `L::check_rules` | `examples::nil_uuid_comparison_is_an_idiom_review_not_a_proven_defect` |
+| `P-RELEASE-SECURITY-MODE-DRIFT` | `L::check_rules` | `examples::identifies_debug_assertions_outside_canonical_settings_owner` |
+| `P-RUST-VALIDATION-FAIL-OPEN` | `F::check_logic_method` | `logic::detects_local_branch_and_invariant_candidates`; `logic::branch_and_invariant_rules_preserve_distinct_behaviors` |
+| `P-RUST-IDENTITY-FIELD-SELF-CHECK` | `F::check_domain_guard` | `logic::detects_local_domain_invariant_candidates`; `logic::domain_invariant_rules_preserve_independent_checks_and_mappings` |
+| `P-RUST-TENANT-FIELD-IDENTITY-MISMATCH` | `F::check_logic_struct` | `logic::detects_local_domain_invariant_candidates`; `logic::domain_invariant_rules_preserve_independent_checks_and_mappings`; +1 named references |
+| `P-RUST-FILTERED-QUERY-NOT-EXECUTED` | `F::check_data_sequence` | `logic::detects_local_data_integrity_candidates`; `logic::data_integrity_rules_preserve_explicit_update_and_boundary_contracts` |
+| `P-RUST-FORWARDING-AUTHORITY-OMITTED` | `F::check_logic_forwarding` | `logic::detects_direct_delegation_and_error_boundary_candidates`; `logic::component_rules_preserve_distinct_calls_and_explicit_error_contracts`; +1 named references |
+| `P-RUST-FORWARDING-QUERY-PARAMETER-OMITTED` | `F::check_logic_forwarding` | `logic::detects_direct_delegation_and_error_boundary_candidates`; `logic::component_rules_preserve_distinct_calls_and_explicit_error_contracts` |
+| `P-RUST-AUTH-ERROR-AS-NOT-FOUND` | `F::check_error_mapping` | `logic::detects_direct_delegation_and_error_boundary_candidates`; `logic::component_rules_preserve_distinct_calls_and_explicit_error_contracts`; +1 named references |
+| `P-TENANT-FALLBACK-LEAK` | `L::check_rules` | `examples::identifies_post_hoc_in_memory_tenant_checks`; `examples::tenant_fallback_prefers_specific_diagnostic_without_hiding_independent_identity`; JSON 51, 52, 53, 54, 55 |
+
+#### D05.2 — Mutation, lifecycle and effect ordering (22)
+
+Adjacent effects, local transaction evidence and call names; external effects, resource identity, compensation, and deferred execution unresolved.
+
+| Rule ID | Current source references | Existing fixture references (up to two named tests; JSON entries) |
+| --- | --- | --- |
+| `P-OUTBOX-DETACHED` | `L::check_rules`, `R::finish_transaction_scope` | `examples::transactional_publications_respect_deferred_execution_scopes`; JSON 29 |
+| `P-RUST-MUTATION-BEFORE-SUCCESS` | `F::check_flow_pair` | `logic::reports_local_data_flow_and_ordering_candidates`; `logic::local_flow_rules_preserve_consumers_and_explicit_propagation`; +3 named references |
+| `P-RUST-REPEATED-MUTATION` | `F::check_flow_pair` | `logic::reports_local_data_flow_and_ordering_candidates`; `logic::local_flow_rules_preserve_consumers_and_explicit_propagation`; +2 named references |
+| `P-RUST-PARTIAL-MUTATION-SEQUENCE` | `F::check_effect_pair` | `logic::detects_bounded_flow_and_effect_lifecycle_candidates`; `logic::bounded_flow_stops_at_uses_unknown_effects_and_new_validation`; +1 named references |
+| `P-RUST-TRANSACTION-AFTER-FINALIZATION` | `F::check_effect_pair` | `logic::detects_bounded_flow_and_effect_lifecycle_candidates`; `logic::bounded_flow_stops_at_uses_unknown_effects_and_new_validation` |
+| `P-RUST-RETRY-UNCLASSIFIED-MUTATION` | `F::check_effect_pair` | `logic::detects_bounded_flow_and_effect_lifecycle_candidates`; `logic::bounded_flow_stops_at_uses_unknown_effects_and_new_validation`; +1 named references |
+| `P-RUST-SUCCESS-BEFORE-MUTATION` | `F::check_effect_pair` | `logic::detects_bounded_flow_and_effect_lifecycle_candidates`; `logic::bounded_flow_stops_at_uses_unknown_effects_and_new_validation` |
+| `P-RUST-PRE-MUTATION-SNAPSHOT-RETURNED` | `F::check_invariant_sequence` | `logic::detects_local_branch_and_invariant_candidates`; `logic::branch_and_invariant_rules_preserve_distinct_behaviors`; +1 named references |
+| `P-RUST-LOOP-FIRST-SUCCESS` | `F::check_logic_for` | `logic::detects_local_branch_and_invariant_candidates`; `logic::branch_and_invariant_rules_preserve_distinct_behaviors`; +1 named references |
+| `P-RUST-JOIN-INNER-RESULT-DISCARDED` | `F::check_async_state_sequence` | `logic::detects_local_async_and_state_consistency_candidates`; `logic::async_state_rules_preserve_propagation_order_and_distinct_effects`; +1 named references |
+| `P-RUST-EVENT-BEFORE-MUTATION` | `F::check_async_state_sequence` | `logic::detects_local_async_and_state_consistency_candidates`; `logic::async_state_rules_preserve_propagation_order_and_distinct_effects` |
+| `P-RUST-REPEATED-EVENT-PUBLICATION` | `F::check_async_state_sequence` | `logic::detects_local_async_and_state_consistency_candidates`; `logic::async_state_rules_preserve_propagation_order_and_distinct_effects` |
+| `P-RUST-CACHE-INVALIDATION-BEFORE-MUTATION` | `F::check_async_state_sequence` | `logic::detects_local_async_and_state_consistency_candidates`; `logic::async_state_rules_preserve_propagation_order_and_distinct_effects`; +1 named references |
+| `P-RUST-CACHED-PRE-MUTATION-RETURNED` | `F::check_async_state_sequence` | `logic::detects_local_async_and_state_consistency_candidates`; `logic::async_state_rules_preserve_propagation_order_and_distinct_effects` |
+| `P-RUST-RESOURCE-USED-AFTER-CLOSE` | `F::check_async_state_sequence` | `logic::detects_local_async_and_state_consistency_candidates`; `logic::async_state_rules_preserve_propagation_order_and_distinct_effects` |
+| `P-RUST-COLLECTION-COUNTER-DIRECTION` | `F::check_async_state_sequence` | `logic::detects_local_async_and_state_consistency_candidates`; `logic::async_state_rules_preserve_propagation_order_and_distinct_effects` |
+| `P-RUST-ZERO-AFFECTED-ROWS-SUCCESS` | `F::check_data_sequence` | `logic::detects_local_data_integrity_candidates`; `logic::data_integrity_rules_preserve_explicit_update_and_boundary_contracts` |
+| `P-RUST-AFFECTED-ROWS-DISCARDED` | `F::check_data_sequence` | `logic::detects_local_data_integrity_candidates`; `logic::data_integrity_rules_preserve_explicit_update_and_boundary_contracts` |
+| `P-RUST-VERSION-CONFLICT-ON-EQUALITY` | `F::check_version_guard` | `logic::detects_local_data_integrity_candidates`; `logic::data_integrity_rules_preserve_explicit_update_and_boundary_contracts` |
+| `P-RUST-RETRY-WITHOUT-BOUND` | `R::visit_expr_loop` | `examples::ast_rust_engineering_reviews_concurrency_and_resource_bounds`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-SILENT-EVENT-DISCARD` | `L::check_rules` | `examples::event_discard_is_advisory_and_excludes_propagated_results` |
+| `P-TXN-ROLLBACK-SWALLOW` | `L::check_rules` | `examples::identifies_transaction_error_to_option_without_duplicate_let_findings`; `examples::propagated_errors_are_not_reported_as_discarded`; JSON 5, 58 |
+
+#### D05.3 — Lost values and branch invariants (26)
+
+Adjacent statements, bounded literal gaps and syntactic predicates; reaching definitions, side effects, aliasing and path coverage unresolved.
+
+| Rule ID | Current source references | Existing fixture references (up to two named tests; JSON entries) |
+| --- | --- | --- |
+| `P-ANTI-SWALLOW` | `L::check_rules` | `examples::propagated_errors_are_not_reported_as_discarded`; `examples::identifies_unsupervised_task_spawns_without_flagging_supervised_or_tail_returns`; JSON 1, 8, 59 |
+| `P-RUST-SELF-COMPARISON` | `F::check_logic_binary` | `logic::reports_narrow_logic_candidates`; `logic::preserves_distinct_effectful_and_handled_expressions` |
+| `P-RUST-REPEATED-CONDITION` | `F::check_logic_binary`, `F::check_logic_if` | `logic::reports_narrow_logic_candidates`; `logic::preserves_distinct_effectful_and_handled_expressions`; +1 named references |
+| `P-RUST-CONTRADICTORY-CONDITION` | `F::check_logic_binary` | `logic::reports_narrow_logic_candidates`; `logic::preserves_distinct_effectful_and_handled_expressions`; +1 named references |
+| `P-RUST-IDENTICAL-VALUE-BRANCHES` | `F::check_logic_if` | `logic::reports_narrow_logic_candidates`; `logic::preserves_distinct_effectful_and_handled_expressions` |
+| `P-RUST-DISCARDED-CALCULATION` | `F::check_logic_statement` | `logic::reports_narrow_logic_candidates`; `logic::preserves_distinct_effectful_and_handled_expressions` |
+| `P-RUST-CONFIG-SHADOWED-BY-LITERAL` | `F::check_logic_block` | `logic::reports_narrow_logic_candidates`; `logic::preserves_distinct_effectful_and_handled_expressions`; +1 named references |
+| `P-RUST-IMMEDIATE-STATE-OVERWRITE` | `F::check_logic_block` | `logic::reports_narrow_logic_candidates`; `logic::preserves_distinct_effectful_and_handled_expressions` |
+| `P-RUST-CALCULATION-OVERWRITTEN` | `F::check_flow_pair` | `logic::reports_local_data_flow_and_ordering_candidates`; `logic::local_flow_rules_preserve_consumers_and_explicit_propagation`; +2 named references |
+| `P-RUST-INDEX-UPPER-BOUND-GAP` | `F::check_invariant_sequence` | `logic::detects_local_branch_and_invariant_candidates`; `logic::branch_and_invariant_rules_preserve_distinct_behaviors` |
+| `P-RUST-REQUIRED-FIELDS-CONJUNCTION` | `F::check_domain_guard` | `logic::detects_local_domain_invariant_candidates`; `logic::domain_invariant_rules_preserve_independent_checks_and_mappings` |
+| `P-RUST-IMPOSSIBLE-RANGE-REJECTION` | `F::check_domain_guard` | `logic::detects_local_domain_invariant_candidates`; `logic::domain_invariant_rules_preserve_independent_checks_and_mappings`; +1 named references |
+| `P-RUST-IDENTITY-RESET-ON-UPDATE` | `F::check_logic_struct` | `logic::detects_local_domain_invariant_candidates`; `logic::domain_invariant_rules_preserve_independent_checks_and_mappings`; +1 named references |
+| `P-RUST-RECIPROCAL-FIELD-MAPPING` | `F::check_logic_struct` | `logic::detects_local_domain_invariant_candidates`; `logic::domain_invariant_rules_preserve_independent_checks_and_mappings` |
+| `P-RUST-INVERTED-EMPTY-GUARD` | `F::check_domain_sequence` | `logic::detects_local_domain_invariant_candidates`; `logic::domain_invariant_rules_preserve_independent_checks_and_mappings` |
+| `P-RUST-PATCH-ABSENCE-DEFAULT-OVERWRITE` | `F::check_patch_assignment` | `logic::detects_local_data_integrity_candidates`; `logic::data_integrity_rules_preserve_explicit_update_and_boundary_contracts` |
+| `P-RUST-DATA-FIELD-RESET-ON-UPDATE` | `F::check_logic_struct` | `logic::detects_local_data_integrity_candidates`; `logic::data_integrity_rules_preserve_explicit_update_and_boundary_contracts` |
+| `P-RUST-JSON-STRING-DOUBLE-ENCODING` | `F::check_data_sequence` | `logic::detects_local_data_integrity_candidates`; `logic::data_integrity_rules_preserve_explicit_update_and_boundary_contracts` |
+| `P-RUST-FORWARDING-CONFIG-LITERAL` | `F::check_logic_forwarding` | `logic::detects_direct_delegation_and_error_boundary_candidates`; `logic::component_rules_preserve_distinct_calls_and_explicit_error_contracts` |
+| `P-RUST-FORWARDING-INPUT-OMITTED` | `F::check_logic_forwarding` | `logic::detects_direct_delegation_and_error_boundary_candidates`; `logic::component_rules_preserve_distinct_calls_and_explicit_error_contracts`; +1 named references |
+| `P-RUST-FORWARDING-ARGUMENT-ORDER` | `F::check_logic_forwarding` | `logic::detects_direct_delegation_and_error_boundary_candidates`; `logic::component_rules_preserve_distinct_calls_and_explicit_error_contracts`; +1 named references |
+| `P-RUST-FORWARDING-DUPLICATE-ARGUMENT` | `F::check_logic_forwarding` | `logic::detects_direct_delegation_and_error_boundary_candidates`; `logic::component_rules_preserve_distinct_calls_and_explicit_error_contracts`; +1 named references |
+| `P-RUST-IDENTICAL-CONSTANT-BRANCHES` | `R::visit_expr_if` | `examples::ast_rust_engineering_reviews_trivial_abstraction_boundaries`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-REDUNDANT-ZERO-FILL` | `R::visit_block` | `examples::ast_rust_engineering_reviews_raw_ownership_and_initialization`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-REPEATED-SORT` | `R::visit_block` | `examples::ast_rust_engineering_reviews_iterator_and_conversion_candidates`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-SORT-FOR-EXTREMUM` | `R::visit_block` | `examples::ast_rust_engineering_reviews_iterator_and_conversion_candidates`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+
+#### D05.4 — Execution contexts, ownership and resource facts (39)
+
+Lexical depth and AST visitor context, bounded local read-use and direct receiver shapes; precise captures, suspension, liveness and types unresolved.
+
+| Rule ID | Current source references | Existing fixture references (up to two named tests; JSON entries) |
+| --- | --- | --- |
+| `P-ATOMIC-BACKPRESSURE` | `L::check_rules` | No direct ID match; review fixtures |
+| `P-BATCH-QUERY` | `L::check_rules` | `examples::detects_queries_after_an_inner_loop`; JSON 3, 4 |
+| `P-BLOCKING-IO-IN-ASYNC` | `L::scan_crate_source_with_status`, `R::visit_expr_method_call`, `R::visit_expr_call` | `examples::identifies_blocking_io_in_async_code`; `examples::identifies_sync_process_command_in_async_fn`; +3 named references |
+| `P-CLIENT-PER-REQUEST` | `L::check_rules`, `R::visit_expr_call` | `examples::identifies_client_per_request_allocation_in_async_or_loops`; `examples::detects_real_channel_admin_client_per_request`; +2 named references |
+| `P-HOTPATH-ALLOC` | `L::check_rules` | JSON 10, 41 |
+| `P-LEPTOS-DEAD-SIGNAL` | `L::check_rules` | JSON 15, 16, 17, 18, 19, 20 |
+| `P-LOOP-HELPER-AWAIT` | `L::check_rules` | No direct ID match; review fixtures |
+| `P-ORPHAN-SPAWN` | `L::check_rules` | `examples::identifies_unsupervised_task_spawns_without_flagging_supervised_or_tail_returns` |
+| `P-RUST-ALLOCATING-TELEMETRY-HOTPATH` | `R::visit_macro` | `examples::ast_rust_engineering_reviews_api_and_async_mutex_candidates`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-ASYNC-BUSY-WAIT` | `R::report_async_spin` | `examples::ast_rust_engineering_reviews_concurrency_and_resource_bounds`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-ASYNC-MUTEX-OVERUSE` | `R::report_short_async_lock` | `examples::ast_rust_engineering_reviews_api_and_async_mutex_candidates`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-BLOCKING-TASK-CANCELLATION` | `R::report_blocking_task_cancellation` | `examples::ast_rust_engineering_reviews_drop_cancellation_and_fallbacks`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-BLOCK-ON-IN-ASYNC` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_capacity_and_async_boundaries`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-DROP-BLOCKING` | `R::visit_item_impl` | `examples::ast_rust_engineering_reviews_drop_cancellation_and_fallbacks`; `examples::production_ast_visitors_exclude_nested_test_only_expressions`; +1 named references |
+| `P-RUST-DROP-PANIC` | `R::visit_item_impl` | `examples::ast_rust_engineering_reviews_drop_cancellation_and_fallbacks`; `examples::production_ast_visitors_exclude_nested_test_only_expressions`; +1 named references |
+| `P-RUST-FFI-UNWIND-BOUNDARY` | `A::check_ffi_boundary` | `examples::ast_ffi_rule_only_flags_panic_risks_at_non_unwinding_boundaries`; `examples::production_ast_visitors_exclude_nested_test_only_expressions` |
+| `P-RUST-FILE-SYNC-IN-LOOP` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_stream_limits_and_repeated_io`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-FLUSH-IN-LOOP` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_io_and_timer_boundaries`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-HASHMAP-DOUBLE-LOOKUP` | `R::visit_expr_if` | `examples::ast_rust_engineering_reports_negated_contains_key_then_same_map_insert`; `examples::ast_rust_engineering_reviews_algorithmic_cost_and_same_key_lookup` |
+| `P-RUST-INTERVAL-RECREATED-IN-LOOP` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_io_and_timer_boundaries`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-LINEAR-DEDUP-LOOP` | `R::visit_expr_for_loop` | `examples::ast_rust_engineering_reviews_algorithmic_cost_and_same_key_lookup`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-OWNED-ARGUMENT-NOT-CONSUMED` | `R::visit_item_fn` | `examples::ast_rust_engineering_reviews_local_ownership_layout_and_scalar_locks`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-REFERENCE-COUNTING-OVERUSE` | `R::report_reference_counting` | `examples::ast_rust_engineering_reviews_local_ownership_layout_and_scalar_locks`; `examples::reference_counting_review_stops_on_shadowing_conditional_and_incomplete_uses`; +1 named references |
+| `P-RUST-REGEX-COMPILE-IN-LOOP` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_io_and_timer_boundaries`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-REPEATED-FILE-READ` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_stream_limits_and_repeated_io`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-REPEATED-SHRINK-TO-FIT` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_tracks_only_repeated_loop_regions` |
+| `P-RUST-REUSE-HOT-ALLOCATIONS` | `R::visit_local` | `examples::ast_rust_engineering_reviews_capacity_and_async_boundaries`; `examples::ast_execution_context_does_not_leak_into_nested_const_or_static_items`; +1 named references |
+| `P-RUST-RUNTIME-CREATION-IN-LOOP` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_concurrency_and_resource_bounds`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-SEQUENTIAL-HTTP-GET` | `R::visit_block` | `examples::ast_rust_engineering_reviews_stream_limits_and_repeated_io`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-SLICE-MEMBERSHIP-IN-LOOP` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_algorithmic_cost_and_same_key_lookup`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-STRING-REBUILD-IN-LOOP` | `R::visit_expr_assign` | `examples::ast_rust_engineering_reviews_iterator_and_conversion_candidates`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-THREAD-SPAWN-IN-LOOP` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_concurrency_and_resource_bounds`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-UNBOUNDED-TASK-FANOUT` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_capacity_and_async_boundaries`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-UNPLANNED-COLLECTION-GROWTH` | `R::visit_block` | `examples::ast_rust_engineering_reviews_capacity_and_async_boundaries`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-VEC-FRONT-REMOVE` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reports_front_removal_only_inside_loops`; `examples::ast_rust_engineering_tracks_only_repeated_loop_regions` |
+| `P-RUST-LOCK-ORDER-CYCLE` | `A::check_lock_order` | `examples::ast_lock_order_rule_requires_opposite_live_guard_order`; `examples::lock_order_index_uses_earlier_methods_and_respects_conditional_barriers`; +1 named references |
+| `P-SYNC-LOCK-AWAIT` | `L::scan_crate_source_with_status` | `examples::lock_order_requires_direct_lock_shaped_acquisition`; JSON 2, 48 |
+| `P-SYNC-SLEEP-AWAIT` | `L::scan_crate_source_with_status`, `R::visit_expr_call` | `examples::ast_execution_context_does_not_leak_into_nested_const_or_static_items`; `examples::ast_test_only_array_and_repeat_expressions_do_not_leak_into_production`; +1 named references; JSON 21, 22, 23, 24, 25, 26, 50 |
+| `P-UNBOUNDED-ALLOC-OOM` | `L::check_rules` | `examples::identifies_unbounded_network_buffer_allocation_and_respects_guards`; `examples::unrelated_checks_do_not_suppress_network_allocation_candidates` |
+
+#### D07 review — Security-specific shapes; retain native checks unless better local flow is demonstrated (30)
+
+Direct syntax or narrow safety contract; compiler/type/owner evidence needed for stronger claims. Revisit in security inventory, not a reason to rewrite syntax-only checks.
+
+| Rule ID | Current source references | Existing fixture references (up to two named tests; JSON entries) |
+| --- | --- | --- |
+| `P-BYTE-SLICE-PANIC` | `L::check_rules` | No direct ID match; review fixtures |
+| `P-ID-ENTROPY` | `L::check_rules` | JSON 12, 42 |
+| `P-LOG-RAW-PRINT` | `L::check_rules` | `examples::identifies_direct_print_in_production_code`; `examples::allows_direct_print_in_cli_and_tests` |
+| `P-PTR-ARG` | `L::scan_crate_source_with_status` | `examples::identifies_overly_restrictive_pointer_arguments`; `examples::detects_pointer_argument_in_fulfillment_fixture` |
+| `P-RUST-DISCARDED-RAW-OWNER` | `R::visit_stmt` | `examples::ast_rust_engineering_reviews_raw_ownership_and_initialization`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-ERROR-CAUSE-DISCARDED` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_input_independent_contracts_and_forwarding`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-FORGOTTEN-FRESH-OWNER` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_raw_ownership_and_initialization`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-FULL-STREAM-BUFFER` | `R::report_full_stream_buffer` | `examples::ast_rust_engineering_reviews_stream_limits_and_repeated_io`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-HTTP-FULL-BODY-BUFFER` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_io_and_timer_boundaries`; `examples::ast_rust_engineering_reviews_stream_limits_and_repeated_io`; +1 named references |
+| `P-RUST-IO-ERROR-DISCARDED` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_drop_cancellation_and_fallbacks`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-LIFETIME-ESCAPE-HACK` | `R::visit_expr_call` | `examples::ast_rust_engineering_reports_box_leak_but_not_other_box_ownership_transfers` |
+| `P-RUST-MAYBEUNINIT-PROOF` | `R::report_immediate_assume_init`, `R::visit_expr_method_call`, `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_unsafe_memory_operations_and_safety_comments`; `examples::ast_rust_engineering_reviews_raw_ownership_and_initialization` |
+| `P-RUST-PIN-UNSAFE-PROJECTION` | `R::visit_expr_method_call`, `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_unsafe_memory_operations_and_safety_comments`; `examples::ast_rust_engineering_does_not_treat_slice_get_unchecked_mut_as_pin_projection` |
+| `P-RUST-PACKED-LAYOUT-MISUSE` | `R::visit_item_struct`, `R::visit_item_union` | `examples::ast_rust_engineering_reports_packed_structs_and_unions_only` |
+| `P-RUST-POISON-RECOVERY` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_concurrency_and_resource_bounds`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-RAW-OWNER-ROUND-TRIP` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_raw_ownership_and_initialization`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-REDUNDANT-UNSAFE-BLOCK` | `R::visit_expr_unsafe` | `examples::ast_rust_engineering_reviews_raw_ownership_and_initialization`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-TRANSMUTE-OVERUSE` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_unsafe_memory_operations_and_safety_comments` |
+| `P-RUST-UNBOUNDED-CHANNEL` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_concurrency_and_resource_bounds`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-UNCHECKED-ALLOCATION-SIZE` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_numeric_integrity`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-UNSAFE-BLOCK-INVARIANT` | `R::visit_expr_unsafe` | `examples::ast_rust_engineering_reviews_unsafe_memory_operations_and_safety_comments`; `examples::ast_rust_engineering_accepts_safety_comments_inside_unsafe_blocks`; +1 named references |
+| `P-RUST-ZEROED-INVALID-TYPE` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_unsafe_memory_operations_and_safety_comments`; `examples::ast_rust_engineering_skips_test_only_scopes_and_ignores_comments_and_strings` |
+| `P-RUST-SELECT-CANCEL-UNSAFE` | `A::visit_macro` | `examples::ast_select_rule_only_checks_cancelled_branch_futures`; `examples::production_ast_visitors_exclude_nested_test_only_expressions`; +1 named references |
+| `P-RUST-UNSAFE-SEND-SYNC-CONTRACT` | `A::check_unsafe_send_sync` | `examples::ast_unsafe_send_sync_rule_skips_test_only_impls` |
+| `P-SQLITE-UNLOCKED-RACE` | `L::check_rules` | No direct ID match; review fixtures |
+| `P-STRUCTURED-TRACE` | `L::scan_crate_source_with_status` | JSON 41, 46, 48, 49 |
+| `P-TLS-DANGER-BYPASS` | `L::check_rules` | `examples::identifies_tls_danger_bypass` |
+| `P-TRY-FROM-LEN-PANIC` | `L::check_rules` | `examples::length_conversion_advice_preserves_the_target_type` |
+| `P-UNSAFE-VEC-SETLEN` | `L::check_rules` | `examples::identifies_unchecked_vec_set_len` |
+| `P-ZERO-PANIC-PROD` | `L::check_rules` | `examples::conventional_test_support_files_do_not_report_test_only_panics`; `examples::completed_constants_do_not_hide_panics_in_later_functions`; +4 named references; JSON 9, 27, 48, 49, 62 |
+
+#### Retain / D05.5 review — Independent syntax, local expression or catalog checks (78)
+
+Current lexical/AST evidence is shape-based, not type or whole-program proof. Preserve the producer; migrate only shared execution/identity mechanics if a concrete dependency is found.
+
+| Rule ID | Current source references | Existing fixture references (up to two named tests; JSON entries) |
+| --- | --- | --- |
+| `P-DEAD-TWIN` | `S::check_lint_level` | `examples::detects_lint_suppressions_by_scope_and_reason`; JSON 7 |
+| `P-DEV-DEP-PROD-LEAK` | `L::add`, `L::check_rules` | `examples::identifies_dev_dependency_leak_and_allows_cfg_test_usage`; `examples::honors_file_level_test_cfg_in_lexical_and_ast_checks`; +3 named references |
+| `P-DISTRIBUTED-LEASE-OWNER` | `L::check_rules` | `examples::lease_owner_format_is_a_review_candidate_not_proof_of_collision` |
+| `P-FILTER-DROPPED-ERROR` | `L::check_rules` | `examples::identifies_filter_map_that_converts_errors_to_none` |
+| `P-GRPC-DEADLINE-STATUS` | `L::check_rules` | `examples::identifies_grpc_deadline_exceeded_without_cancelled` |
+| `P-JSON-DECODE-DEFAULT` | `L::check_rules` | `examples::detects_direct_json_decode_defaults_without_flagging_handled_errors` |
+| `P-LINT-SUPPRESSION` | `S::check_lint_level` | `examples::detects_lint_suppressions_by_scope_and_reason`; `examples::reports_test_skips_that_exit_successfully`; +2 named references |
+| `P-LOSSY-JSON-NUMBER` | `L::check_rules` | No direct ID match; review fixtures |
+| `P-MAP-ERR-STRING-CONVERSION-MISMATCH` | `L::check_rules` | No direct ID match; review fixtures |
+| `P-MIGRATION-PANIC` | `L::add`, `L::scan_crate_source_with_status` | No direct ID match; review fixtures |
+| `P-RUST-ALLOCATING-SORT-KEY` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_algorithmic_cost_and_same_key_lookup`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-BOOLEAN-PARAMETER-TRAP` | `R::check_boolean_arguments` | `examples::ast_rust_engineering_reviews_api_and_async_mutex_candidates`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-BOXED-ASYNC-IMMEDIATE-AWAIT` | `R::visit_expr_await` | `examples::ast_rust_engineering_reviews_trivial_abstraction_boundaries`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-CLONE-BEFORE-FILTER` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_iterator_and_conversion_candidates`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-CLONE-BEFORE-SEARCH` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_algorithmic_cost_and_same_key_lookup`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-CONSTANT-ASYNC-FUNCTION` | `R::visit_item_fn` | `examples::ast_rust_engineering_reviews_trivial_abstraction_boundaries`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-CONSTANT-VALIDATION` | `R::check_input_independent_contract` | `examples::ast_rust_engineering_reviews_input_independent_contracts_and_forwarding`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-MATCH-ERROR-FALLBACK` | `F::check_logic_match` | `logic::detects_local_branch_and_invariant_candidates`; `logic::branch_and_invariant_rules_preserve_distinct_behaviors`; +1 named references |
+| `P-RUST-CONSTANT-QUANTIFIER` | `F::check_logic_method` | `logic::detects_local_branch_and_invariant_candidates`; `logic::branch_and_invariant_rules_preserve_distinct_behaviors`; +1 named references |
+| `P-RUST-FILTER-MAP-ALWAYS-NONE` | `F::check_logic_method` | `logic::detects_local_branch_and_invariant_candidates`; `logic::branch_and_invariant_rules_preserve_distinct_behaviors`; +1 named references |
+| `P-RUST-MIXED-NAMED-UNITS` | `F::check_numeric_binary` | `logic::detects_local_numeric_business_candidates`; `logic::numeric_business_rules_preserve_explicit_conversions_and_error_handling` |
+| `P-RUST-MONEY-MINOR-UNITS-FLOAT` | `F::check_logic_cast` | `logic::detects_local_numeric_business_candidates`; `logic::numeric_business_rules_preserve_explicit_conversions_and_error_handling` |
+| `P-RUST-PERCENT-DIVISION-BEFORE-FLOAT` | `F::check_logic_cast` | `logic::detects_local_numeric_business_candidates`; `logic::numeric_business_rules_preserve_explicit_conversions_and_error_handling` |
+| `P-RUST-MONEY-ROUNDED-BEFORE-SCALING` | `F::check_numeric_binding` | `logic::detects_local_numeric_business_candidates`; `logic::numeric_business_rules_preserve_explicit_conversions_and_error_handling` |
+| `P-RUST-PERCENT-SCALE-OMITTED` | `F::check_numeric_binding` | `logic::detects_local_numeric_business_candidates`; `logic::numeric_business_rules_preserve_explicit_conversions_and_error_handling` |
+| `P-RUST-REMAINING-ADDS-CONSUMPTION` | `F::check_numeric_binding` | `logic::detects_local_numeric_business_candidates`; `logic::numeric_business_rules_preserve_explicit_conversions_and_error_handling` |
+| `P-RUST-PAGINATION-OFFSET-OPERATOR` | `F::check_numeric_binding` | `logic::detects_local_numeric_business_candidates`; `logic::numeric_business_rules_preserve_explicit_conversions_and_error_handling` |
+| `P-RUST-REVERSED-ELAPSED-SUBTRACTION` | `F::check_numeric_binding` | `logic::detects_local_numeric_business_candidates`; `logic::numeric_business_rules_preserve_explicit_conversions_and_error_handling` |
+| `P-RUST-CHECKED-ARITHMETIC-ZERO-FALLBACK` | `F::check_logic_method` | `logic::detects_local_numeric_business_candidates`; `logic::numeric_business_rules_preserve_explicit_conversions_and_error_handling` |
+| `P-RUST-DISCARDED-ASYNC-BLOCK` | `F::check_logic_statement` | `logic::detects_local_async_and_state_consistency_candidates`; `logic::async_state_rules_preserve_propagation_order_and_distinct_effects` |
+| `P-RUST-CONSTANT-DEDUP-KEY` | `F::check_logic_method` | `logic::detects_local_data_integrity_candidates`; `logic::data_integrity_rules_preserve_explicit_update_and_boundary_contracts`; +1 named references |
+| `P-RUST-GRPC-ERROR-STATUS-MISMATCH` | `F::check_error_mapping` | `logic::detects_direct_delegation_and_error_boundary_candidates`; `logic::component_rules_preserve_distinct_calls_and_explicit_error_contracts` |
+| `P-RUST-COUNT-FOR-EXISTENCE` | `R::visit_expr_binary` | `examples::ast_rust_engineering_reviews_iterator_and_conversion_candidates`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-DURATION-UNIT-MISMATCH` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_numeric_integrity`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-EAGER-FALLBACK-ALLOCATION` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_drop_cancellation_and_fallbacks`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-EMPTY-LOOKUP-CONTRACT` | `R::check_input_independent_contract` | `examples::ast_rust_engineering_reviews_input_independent_contracts_and_forwarding`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-ERROR-TYPE-ERASURE` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_api_and_async_mutex_candidates`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-IDENTITY-CONVERSION` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_duplicate_bounds_and_identity_wrappers`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-IGNORED-ARGUMENT-SUCCESS` | `R::report_ignored_argument_success` | `examples::ast_rust_engineering_reviews_trivial_abstraction_boundaries`; `examples::ast_rust_engineering_reviews_input_independent_contracts_and_forwarding`; +1 named references |
+| `P-RUST-IMMEDIATE-CONSTANT-ASYNC` | `R::visit_expr_await` | `examples::ast_rust_engineering_reviews_trivial_abstraction_boundaries`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-INTEGER-DIVISION-BEFORE-FLOAT` | `R::visit_expr_cast` | `examples::ast_rust_engineering_reviews_numeric_integrity`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-INTERMEDIATE-COLLECT` | `R::report_intermediate_collect` | `examples::ast_rust_engineering_reviews_explicit_temporary_vec_collects`; `examples::ast_rust_engineering_reviews_iterator_and_conversion_candidates` |
+| `P-RUST-JSON-ROUND-TRIP` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_iterator_and_conversion_candidates`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-LARGE-STACK-ALLOCATION` | `R::visit_local` | `examples::ast_rust_engineering_reviews_local_ownership_layout_and_scalar_locks`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-LINEAR-MEMBERSHIP-FILTER` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_algorithmic_cost_and_same_key_lookup`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-LINKEDLIST-LOCALITY` | `R::visit_expr_call`, `R::visit_type_path` | `examples::ast_rust_engineering_reports_redundant_collection_indirection_and_linked_lists` |
+| `P-RUST-LITERAL-OVERFLOW-POLICY` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_numeric_integrity`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-LOCK-FOR-ATOMIC` | `R::visit_type_path` | `examples::ast_rust_engineering_reviews_local_ownership_layout_and_scalar_locks`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation`; JSON 2 |
+| `P-RUST-NAN-COMPARISON` | `R::visit_expr_binary` | `examples::ast_rust_engineering_reviews_numeric_integrity`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-OVERALIGNMENT` | `R::check_alignment` | `examples::ast_rust_engineering_reviews_local_ownership_layout_and_scalar_locks`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-OVERGENERALIZED-GENERICS` | `R::visit_generics` | `examples::ast_rust_engineering_reviews_duplicate_bounds_and_identity_wrappers`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-PASSTHROUGH-FUNCTION` | `R::visit_item_fn` | `examples::ast_rust_engineering_reviews_input_independent_contracts_and_forwarding`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-REDUNDANT-COW` | `R::visit_expr_method_call` | `examples::ast_rust_engineering_reviews_duplicate_bounds_and_identity_wrappers`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-REDUNDANT-MANUALLYDROP` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_raw_ownership_and_initialization`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-REDUNDANT-PIN` | `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_duplicate_bounds_and_identity_wrappers`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-REDUNDANT-REFCELL` | `R::report_redundant_refcell` | `examples::ast_rust_engineering_reviews_duplicate_bounds_and_identity_wrappers`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-REVERSED-LITERAL-RANGE` | `R::visit_expr_for_loop` | `examples::ast_rust_engineering_reviews_numeric_integrity`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-SMALLVEC-OVERUSE` | `R::visit_type_path` | `examples::ast_rust_engineering_reviews_capacity_and_async_boundaries`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-STRINGLY-TYPED-API` | `R::check_string_dispatch` | `examples::ast_rust_engineering_reviews_api_and_async_mutex_candidates`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-STRING-FORMAT-ALLOCATION` | `R::check_string_format_append`, `R::visit_expr_binary` | `examples::ast_rust_engineering_reports_temporary_format_append_only`; `examples::ast_rust_engineering_reviews_numeric_integrity` |
+| `P-RUST-UNBUFFERED-FILE-BYTES` | `R::visit_expr_method_call`, `R::visit_expr_call` | `examples::ast_rust_engineering_reviews_io_and_timer_boundaries`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-UNNECESSARY-BOXING` | `R::check_boxed_collection`, `R::visit_type_path` | `examples::ast_rust_engineering_reports_redundant_collection_indirection_and_linked_lists` |
+| `P-RUST-UNNECESSARY-CLONE` | `R::check_borrowed_conversion` | `examples::ast_rust_engineering_reports_borrowed_clone_and_owned_conversion_candidates`; `examples::ast_rust_engineering_skips_test_only_scopes_and_ignores_comments_and_strings`; +3 named references |
+| `P-RUST-UNNECESSARY-NESTED-INDIRECTION` | `R::visit_type_path` | `examples::ast_rust_engineering_reviews_local_ownership_layout_and_scalar_locks`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-UNNECESSARY-OWNED-CONVERSION` | `R::check_borrowed_conversion` | `examples::ast_rust_engineering_reports_borrowed_clone_and_owned_conversion_candidates` |
+| `P-RUST-UNNECESSARY-TASK-SPAWN` | `R::visit_expr_await` | `examples::ast_rust_engineering_reviews_capacity_and_async_boundaries`; `cli::coverage_reports_the_repository_catalog_and_detects_missing_documentation` |
+| `P-RUST-ZERO-COPY-OPPORTUNITY` | `R::check_zero_copy_deserialization` | `examples::ast_rust_engineering_reports_owned_deserialization_with_borrowed_input` |
+| `P-SHADOW-MACRO-HIJACK` | `L::check_rules` | `examples::include_scan_preserves_all_occurrences_on_the_same_line`; `examples::include_scan_preserves_multiline_positions_and_ignores_literal_text` |
+| `P-SLOP-COMMENT` | `L::scan_crate_source_with_status` | `examples::identifies_slop_comments_while_allowing_rationale_and_docs` |
+| `P-SPLIT-INHERENT-IMPL-HACK` | `A::check_split_inherent_impl` | `examples::detects_multiple_rust_includes_in_one_inherent_impl` |
+| `P-SQLSTATE-DISCRIM` | `L::check_rules` | JSON 43 |
+| `P-STALE-ALLOW-LINT` | `S::check_lint_level` | `examples::identifies_bare_allow_dead_code`; `examples::identifies_bare_allow_unused_imports_and_mut`; +2 named references; JSON 6, 7 |
+| `P-TEST-SKIP-AS-PASS` | `S::check_test_branch` | `examples::reports_test_skips_that_exit_successfully`; `examples::test_skip_requires_unconditional_log_and_success_shaped_return` |
+| `P-THISERROR-SOURCE-FIELD-COLLISION` | `A::check_thiserror_fields` | `examples::thiserror_sources_follow_field_selection_not_textual_proximity` |
+| `P-TRIGGER-ROW-CHANGE` | `L::scan_crate_source_with_status` | `examples::reviews_column_filtered_triggers_in_migration_literals`; `examples::reports_historical_and_rollback_trigger_definitions_as_candidates` |
+| `P-TYPED-DOMAIN-ERROR` | `L::check_rules` | `examples::identifies_bare_string_error_in_result`; `examples::identifies_bare_str_slice_error_in_result`; +2 named references |
+| `P-UNFINISHED-CODE` | `L::scan_crate_source_with_status` | `examples::vendored_paths_only_suppress_unfinished_markers`; `examples::incomplete_markers_in_inline_tests_are_excluded`; +1 named references; JSON 14 |
+| `P-ZERO-INCLUDE` | `L::add`, `L::check_rules` | `examples::vendored_paths_only_suppress_unfinished_markers`; `examples::detects_multiline_include_without_flagging_generated_sources`; +8 named references; JSON 13, 61 |
+
+#### Non-native coverage (preserve separate adapters/owner review)
+
+- `P-RUST-ARC-NONSEND-SYNC` — Compiler
+- `P-RUST-AWAIT-HOLDING-REFCELL` — Compiler
+- `P-RUST-LET-UNDERSCORE-FUTURE` — Compiler
+- `P-RUST-LET-UNDERSCORE-LOCK` — Compiler
+- `P-RUST-LOSSY-NUMERIC-CAST` — Compiler
+- `P-RUST-STATIC-MUT-REFERENCE` — Compiler
+- `P-RUST-UNUSED-IO-AMOUNT` — Compiler
+
+D06/D07 will classify the relevant external/owner-review evidence separately;
+native source coverage must not be inferred from imported or owner-only rules.
+
+### D00.3 — Parity evidence still pending
+
+Existing CLI fixtures cover baseline counts and renamed files, staged blobs and
+manifests, deterministic parallel reports, incomplete AST, patch application,
+compiler diagnostic path aliases, report destinations and exit codes.
+`benchmark_parallel_hygiene` is available as an ignored release-mode test.
+These are source-level inventory references only. Capture actual report bytes,
+representative corpus output, owner exemption cases and performance numbers
+when the project checkout/toolchain is available. D00.4 can proceed independently
+without claiming those measurements.
+
 ## Ordered work breakdown
 
 ### D00 — Verified baseline and migration inventory
 
-- [ ] D00.1 — Run or record blockers for the scoped verification commands below.
+- [x] D00.1 — Run or record blockers for the scoped verification commands below.
   Reconcile existing failures, including recent regression fixtures, before
   attributing changes to the redesign. Capture source revision and environment.
-- [ ] D00.2 — Inventory every rule that models binding identity, uses, writes,
+- [x] D00.2 — Inventory every rule that models binding identity, uses, writes,
   reachability, guard, async/loop/transaction state or taint. Record its current
   evidence, unsupported syntax, canonical ID, owning code, fixtures, and planned
   migration phase here or in a compact table in this plan. Inventory independent
@@ -425,7 +766,9 @@ be grounded in actual command output.
 | Scope | Status | Evidence / next action |
 | --- | --- | --- |
 | Existing Doctor stabilization | Integrated, verification pending | Source history includes `b3c5cfa`, `ac83c88`, `23bdb2e`, `f8c40e6`, `0c659e2`, `1b08edb`, `3c80763`, `0c9c539`. Review current main, not historical snapshots. |
-| D00 baseline | Not verified | Obtain scoped build/test/Clippy/gate and benchmark output; inventory consumers. |
+| D00.1–D00.2 | Source inventory complete; verification blocked | Environment inspected; 217 native rule dispositions and fixture references recorded above. No Rust checks run. |
+| D00.3 | Pending execution | Capture actual parity and benchmark evidence when toolchain is available. |
+| D00.4 | Next dependency-ready task | Specify supported core semantics, uncertainty and resource budgets. |
 | D01–D09 redesign | Not started | Follow ordered tasks above and update this checkpoint as slices land. |
 
 No compiled/test/benchmark evidence was obtained while authoring this plan.
