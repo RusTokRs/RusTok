@@ -485,16 +485,27 @@ projection independent of localized labels and the query's filterability,
 effective category policy, channel, stock and price predicates. Those predicates
 require their own current authority before selection or aggregation.
 
-ProductVariant Index v2 currently has no typed axis pair field. Do not change
-a registered schema or replay payload under an existing source version/event
-identity. A new projection contract requires a coordinated schema-version change,
-updated Product links and consumer admission, complete replay/rebuild evidence,
-and explicit withdrawal of unsupported shapes. The existing v2 contract stays
-unchanged until that cutover. Search consumes owner projections and retains
-variant correlation through ranked predicates and facets; it does not restore
-retired Index tables or query Product private storage. The common owner SQL
-assignment relation is a building block, not a new serving plan or sufficient
-visibility/freshness evidence.
+Product is in initial development: extend the single current ProductVariant
+schema and replay contract in place, with no legacy adapter, versioned DTO,
+dual-write path or parallel schema. Retain the numeric routing key required by
+Index core and the existing Product links; it is not an application version.
+The replay payload requires ordered typed axis pairs (no missing-field default).
+Index represents each pair as one atomic, canonical
+`<attribute UUID>:<option UUID>` string in the Variant's filterable
+`axis_terms` field, not independent attribute and option arrays.
+Validate the bounded complete tuple and reject nil, duplicate or unordered
+attributes. Empty tuples are legitimate only for zero configured axes.
+
+A previously materialized incompatible development Index must be rebuilt from
+current owners into a clean Index store, including schema registrations,
+delivery deduplication and readiness state. Do not mutate a registered
+fingerprint, bypass stale-data protection, auto-delete owner data or claim
+old materialization is compatible. Deploy owner and consumers together;
+no rolling-compatibility requirement. Search consumes owner projections and
+retains variant correlation through ranked predicates and facets; it does not
+restore retired Index tables or query Product private storage. The common
+owner SQL assignment relation is a building block, not a new serving plan
+or sufficient visibility/freshness evidence.
 
 ### 12. Events and observability
 
