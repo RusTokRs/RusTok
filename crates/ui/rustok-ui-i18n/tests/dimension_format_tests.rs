@@ -658,3 +658,69 @@ field = Field
     let valid = fluent_args!(n = 1);
     assert_eq!(prepared.try_format(Some("de"), "number", Some(&valid)).unwrap().replace(['\u{2068}', '\u{2069}'], ""), "Prefix 1 suffix");
 }
+
+#[test]
+fn exact_dimension_scale_boundaries_distinguish_rust_from_intl() {
+    const SOURCE: &str = r#"
+money = { CURRENCY($n, currency: "USD") }
+percent = { PERCENT($n) }
+percent-floor = { PERCENT($n, minimumFractionDigits: 2) }
+percent-max = { PERCENT($n, maximumFractionDigits: 3) }
+percent-literal = { PERCENT(0.1250) }
+percent-nested = { PERCENT(NUMBER($n, minimumFractionDigits: 4)) }
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en-US", SOURCE)];
+    let eager = UiMessages::new("en-US", BUNDLES);
+    let lazy = LazyUiMessages::new("en-US", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    for (key, n, expected) in [
+        ("money", "12.3400", "$12.3400"),
+        ("money", "12", "$12"),
+        ("percent", "0.1250", "12.50%"),
+        ("percent-floor", "0.125678", "12.5678%"),
+        ("percent-max", "0.12000", "12.000%"),
+        ("percent-max", "0.1250", "12.50%"),
+        ("percent-max", "0.125678", "12.568%"),
+    ] {
+        let args = fluent_args!(n = n);
+        for result in [
+            eager.try_format(Some("en-US"), key, Some(&args)),
+            lazy.try_format(Some("en-US"), key, Some(&args)),
+            prepared.try_format(Some("en-US"), key, Some(&args)),
+        ] {
+            assert_eq!(result.unwrap(), expected, "{key}: {n}");
+        }
+    }
+    let args = fluent_args!(n = 0.125);
+    for key in ["percent-literal", "percent-nested"] {
+        for result in [
+            eager.try_format(Some("en-US"), key, Some(&args)),
+            lazy.try_format(Some("en-US"), key, Some(&args)),
+            prepared.try_format(Some("en-US"), key, Some(&args)),
+        ] {
+            assert_eq!(result.unwrap(), "12.50%", "{key}");
+        }
+    }
+    // Intl supports at most 100 fractional digits; Rust's exact decimal
+    // domain can represent a wider scale without implicit rounding.
+    for scale in [100, 101] {
+        let amount = format!("0.{}1", "0".repeat(scale - 1));
+        let ratio = format!("0.{}1", "0".repeat(scale + 1));
+        let money = format!("${amount}");
+        let percent = format!("{amount}%");
+        let money_args = fluent_args!(n = amount.as_str());
+        let percent_args = fluent_args!(n = ratio.as_str());
+        for (key, args, expected) in [
+            ("money", &money_args, money.as_str()),
+            ("percent", &percent_args, percent.as_str()),
+        ] {
+            for result in [
+                eager.try_format(Some("en-US"), key, Some(args)),
+                lazy.try_format(Some("en-US"), key, Some(args)),
+                prepared.try_format(Some("en-US"), key, Some(args)),
+            ] {
+                assert_eq!(result.unwrap(), expected, "{key}: scale {scale}");
+            }
+        }
+    }
+}

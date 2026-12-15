@@ -964,3 +964,18 @@ At the time of this entry, the source commit is on main and its CI run
 is pending; artifact synchronization, scoped build checks and all regression
 results are unverified. Do not report the published dist runtime or full
 cross-runtime parity as verified until those gates are observed.
+
+### Exact display defaults aligned in Next source
+
+Next source commit `89695f42e41c91ac26fd1a9ae66e007f27864ee3`
+now preserves supplied currency scale and scaled percent precision by default,
+instead of using Intl minor-unit/integer defaults. An explicit minimum is a
+padding floor; an explicit maximum is a rounding ceiling. Shared Rust/Next
+regressions cover exact strings, trailing zeroes, literal and nested percent
+operands, and the 100-fraction-digit common output boundary. Rust preserves
+wider exact scales (within its input bound); Next rejects output scales above
+100 unless explicit rounding makes them representable. The Next-specific
+currency precision options, alternate display styles and numeric/bigint
+currency inputs remain extensions, not part of the portable FTL subset.
+Next generated output and scoped verification remain pending. No Rust
+runtime change is needed for these default-scale semantics.
