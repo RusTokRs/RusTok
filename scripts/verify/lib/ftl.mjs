@@ -145,21 +145,29 @@ function scanPattern(pattern) {
   const messages = new Set();
   const terms = new Set();
   const variables = new Set();
-  if (!pattern) return { messages, terms, variables };
+  const problems = [];
+  if (!pattern) return { messages, terms, variables, problems };
   const modes = [];
   const identifier = /(\$|-)?([a-zA-Z][a-zA-Z0-9_-]*)(?:\.([a-zA-Z][a-zA-Z0-9_-]*))?/y;
   const number = /-?[0-9]+(?:\.[0-9]+)?/y;
   for (let i = 0; i < pattern.length;) {
     const ch = pattern[i];
     if (ch === "{") { modes.push("expression"); i++; continue; }
-    if (ch === "}") { modes.pop(); i++; continue; }
+    if (ch === "}") {
+      if (modes.length === 0) problems.push("unmatched closing brace");
+      else modes.pop();
+      i++;
+      continue;
+    }
     if (modes.at(-1) !== "expression") { i++; continue; }
     if (ch === '"') {
       i++;
+      let closed = false;
       while (i < pattern.length) {
         if (pattern[i] === "\\") i += 2;
-        else if (pattern[i++] === '"') break;
+        else if (pattern[i++] === '"') { closed = true; break; }
       }
+      if (!closed) problems.push("unterminated string literal");
       continue;
     }
     if (pattern.startsWith("->", i)) {
@@ -181,7 +189,8 @@ function scanPattern(pattern) {
     if (prefix === "-") terms.add(target);
     else if (pattern[next] !== "(" && pattern[next] !== ":") messages.add(target);
   }
-  return { messages, terms, variables };
+  if (modes.length > 0) problems.push("unclosed placeable");
+  return { messages, terms, variables, problems };
 }
 
 const MAX_SCHEMA_EXPANSION_UNITS = 16 * 1024 * 1024;
@@ -209,17 +218,25 @@ export function analyzeReferenceGraph(entries) {
         problems.push("duplicate attribute '" + owner + "." + attribute + "'");
       }
     }
+    if (entry.value === null && (entry.kind === "term" || entry.attributes.size === 0)) {
+      problems.push("'" + owner + "' requires a " + (entry.kind === "term" ? "term value" : "value or attribute"));
+    }
     for (const { part, pattern } of entryPatterns(entry)) {
       const key = owner + (part === "value" ? "" : part);
-      const { messages, terms, variables } = scanPattern(pattern);
+      if (pattern.trim() === "") {
+        problems.push("'" + key + "' has an empty pattern");
+        continue;
+      }
+      const { messages, terms, variables, problems: patternProblems } = scanPattern(pattern);
+      for (const problem of patternProblems) problems.push("'" + key + "': " + problem);
       graph.set(key, {
         targets: new Set([...messages, ...Array.from(terms, term => "-" + term)]),
         variables,
       });
     }
   }
-  // An invalid identity graph must not export schemas or diagnose edges
-  // against an arbitrary winner of a duplicate declaration.
+  // Malformed patterns and duplicate identities must not export schemas
+  // or produce misleading dependency diagnostics against incomplete input.
   if (problems.length > 0) return { problems, schemas: null };
   for (const [key, { targets }] of graph) {
     for (const target of targets) {

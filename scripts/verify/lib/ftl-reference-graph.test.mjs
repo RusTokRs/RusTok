@@ -108,3 +108,26 @@ test("duplicate attributes cannot leak a merged caller schema", () => {
   assert.equal(result.schemas, null);
   assert.deepEqual(result.problems, ["duplicate attribute 'app-label.hint'"]);
 });
+
+test("structurally malformed patterns do not export caller schemas", () => {
+  for (const [source, diagnostic] of [
+    ["empty =\n", /requires a value or attribute/],
+    ["-brand =\n    .label = Label\n", /requires a term value/],
+    ["app-label = Label\n    .hint =\n", /empty pattern/],
+    ["app-label = { $name\n", /unclosed placeable/],
+    ["app-label = Text }\n", /unmatched closing brace/],
+    ['app-label = { FUNC("unterminated) }\n', /unterminated string literal/],
+  ]) {
+    const result = analyzeReferenceGraph(parseFtl(source).entries);
+    assert.equal(result.schemas, null, source);
+    assert.match(result.problems.join("\n"), diagnostic, source);
+  }
+});
+
+test("quoted braces and attribute-only messages remain valid", () => {
+  const source = 'app-label =\n    .hint = { "}" } { "{" } { $name }\n';
+  const { problems, schemas } = analyzeReferenceGraph(parseFtl(source).entries);
+  assert.deepEqual(problems, []);
+  assert.deepEqual([...schemas.get("app-label.hint")], ["name"]);
+  assert.equal(schemas.has("app-label"), false);
+});
