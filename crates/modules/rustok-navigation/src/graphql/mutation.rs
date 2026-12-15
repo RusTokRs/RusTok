@@ -6,10 +6,12 @@ use crate::{
 use async_graphql::{Context, ErrorExtensions, FieldError, Object, Result};
 use rustok_api::{
     AuthContext, Permission, RequestContext, TenantContext,
-    graphql::{GraphQLError, require_module_enabled, resolve_graphql_locale},
+    graphql::{GraphQLError, GraphqlRuntimeInputs, require_module_enabled, resolve_graphql_locale},
     has_any_effective_permission,
 };
+use rustok_channel_ports::ChannelActiveIdentityReadPort;
 use sea_orm::DatabaseConnection;
+use std::sync::Arc;
 
 const MODULE_SLUG: &str = "navigation";
 const CHANNEL_CONTEXT_REQUIRED: &str = "CHANNEL_CONTEXT_REQUIRED";
@@ -68,22 +70,26 @@ impl NavigationMutation {
         let auth = require_navigation_permission(ctx, Permission::NAVIGATION_UPDATE)?;
         let tenant = ctx.data::<TenantContext>()?;
         ensure_current_tenant(tenant, &auth)?;
-        let channel_id = ctx
+        let request = ctx
             .data_opt::<RequestContext>()
-            .and_then(|request| request.channel_id)
+            .filter(|request| request.channel_id.is_some())
             .ok_or_else(|| {
                 async_graphql::Error::new("Active menu binding requires a resolved current channel")
                     .extend_with(|_, extensions| extensions.set("code", CHANNEL_CONTEXT_REQUIRED))
             })?;
-        if channel_id.is_nil() {
+        if request.channel_id.is_some_and(|id| id.is_nil()) {
             return Err(async_graphql::Error::new("Channel ID must not be nil")
                 .extend_with(|_, extensions| extensions.set("code", CHANNEL_CONTEXT_REQUIRED)));
         }
+        let channels = ctx
+            .data_opt::<GraphqlRuntimeInputs>()
+            .and_then(|inputs| inputs.shared_get::<Arc<dyn ChannelActiveIdentityReadPort>>());
         MenuBindingService::new(db.clone())
+            .with_active_channel_reader(channels)
             .bind(
                 tenant.id,
                 security(&auth),
-                channel_id,
+                request,
                 input.location.into(),
                 input.menu_id,
             )
@@ -150,6 +156,7 @@ fn map_error(error: NavigationError) -> async_graphql::Error {
         NavigationError::Validation(_) => "BAD_REQUEST",
         NavigationError::Forbidden(_) => "NAVIGATION_PERMISSION_DENIED",
         NavigationError::Database(_) => "INTERNAL_SERVER_ERROR",
+        NavigationError::ChannelUnavailable => "NAVIGATION_CHANNEL_UNAVAILABLE",
         NavigationError::Rich(rich) => rich
             .error_code
             .as_deref()

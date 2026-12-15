@@ -1,6 +1,7 @@
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
 use uuid::Uuid;
 
+use rustok_api::RequestContext;
 use rustok_core::SecurityContext;
 use rustok_navigation::dto::{
     CreateMenuInput, MenuItemInput, MenuItemTranslationInput, MenuLocation, MenuTranslationInput,
@@ -86,12 +87,24 @@ pub async fn import_navigation(
             .find(|channel| channel.is_default)
             .or_else(|| channels.first());
         if let Some(channel) = target_channel {
-            let binding_service = rustok_navigation::services::MenuBindingService::new(db.clone());
+            let request = RequestContext {
+                tenant_id,
+                user_id: security.user_id,
+                channel_id: Some(channel.id),
+                channel_slug: Some(channel.slug.clone()),
+                channel_resolution_source: None,
+                locale: locale.to_owned(),
+                correlation_id: format!("starter-navigation-{}", created_menu.id),
+            };
+            let binding_service = rustok_navigation::services::MenuBindingService::new(db.clone())
+                .with_active_channel_reader(Some(
+                    rustok_channel::ports::in_process_active_identity_read_port(db.clone()),
+                ));
             binding_service
                 .bind(
                     tenant_id,
                     security.clone(),
-                    channel.id,
+                    &request,
                     location,
                     created_menu.id,
                 )

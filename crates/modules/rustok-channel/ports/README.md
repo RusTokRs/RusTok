@@ -30,3 +30,11 @@ error, not an absent identity. An unknown slug, inactive
 channel or explicit denial returns false. An active channel without an explicit
 module binding allows the module. Calls require a service actor, the public
 module-read claim and a bounded deadline.
+
+`ChannelActiveIdentityReadPort` checks one exact Channel UUID against the
+tenant in a trusted service context. Inactive, missing and foreign IDs return
+the same negative result. The check uses the dedicated
+`channel:active_identity:read` claim, not storefront module policy, so
+authorized administrators can configure a Channel before public enablement.
+The embedded provider is available in the shared host runtime; no remote
+transport is advertised for this port.

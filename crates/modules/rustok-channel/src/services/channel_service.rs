@@ -3831,13 +3831,13 @@ mod tests {
         CreateChannelTargetInput, ReorderChannelResolutionRulesInput,
         UpdateChannelResolutionRuleInput, UpdateChannelTargetInput,
     };
-    use crate::migrations;
+    use crate::{entities::channel_resolution_policy_rule, migrations};
     use crate::{
         ChannelBootstrapRequest, ChannelError, ChannelResolutionRuleDefinition, ResolutionAction,
         ResolutionPredicate,
     };
     use rustok_test_utils::setup_test_db;
-    use sea_orm::{ConnectionTrait, DatabaseConnection, Statement};
+    use sea_orm::{ConnectionTrait, DatabaseConnection, EntityTrait, Statement};
     use sea_orm_migration::SchemaManager;
     use uuid::Uuid;
 

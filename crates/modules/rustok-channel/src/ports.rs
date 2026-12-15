@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use rustok_channel_ports::{CHANNEL_ACTIVE_IDENTITY_READ_CLAIM, ChannelActiveIdentityReadPort};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -53,6 +54,54 @@ pub fn in_process_channel_read_port(
     db: sea_orm::DatabaseConnection,
 ) -> std::sync::Arc<dyn ChannelReadPort> {
     std::sync::Arc::new(crate::ChannelService::new(db))
+}
+
+/// Build the owner-controlled adapter for active Channel identity checks.
+pub fn in_process_active_identity_read_port(
+    db: sea_orm::DatabaseConnection,
+) -> std::sync::Arc<dyn ChannelActiveIdentityReadPort> {
+    std::sync::Arc::new(crate::ChannelService::new(db))
+}
+
+#[async_trait]
+impl ChannelActiveIdentityReadPort for crate::ChannelService {
+    async fn is_channel_active(
+        &self,
+        context: PortContext,
+        channel_id: Uuid,
+    ) -> Result<bool, PortError> {
+        context.require_read_semantics()?;
+        if context.actor.kind != rustok_api::PortActorKind::Service
+            || context.actor.id.trim().is_empty()
+            || !context
+                .claims
+                .iter()
+                .any(|claim| claim == CHANNEL_ACTIVE_IDENTITY_READ_CLAIM)
+        {
+            return Err(PortError::forbidden(
+                "channel.active_identity_forbidden",
+                "Active Channel identity reads require the dedicated service grant",
+            ));
+        }
+        let tenant_id = parse_tenant_id(&context)?;
+        let budget = deadline_budget(&context);
+        if channel_id.is_nil() || budget > std::time::Duration::from_secs(30) {
+            return Err(PortError::validation(
+                "channel.active_identity_request_invalid",
+                "Active Channel identity requires a non-nil ID and a deadline within 30 seconds",
+            ));
+        }
+        match within_deadline(
+            budget,
+            self.ensure_channel_for_tenant(tenant_id, channel_id),
+        )
+        .await
+        {
+            Ok(channel) => Ok(channel.is_active),
+            Err(error) if error.kind == PortErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
 }
 
 /// Transport-neutral owner boundary for channel read projections.

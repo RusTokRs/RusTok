@@ -677,3 +677,50 @@ async fn a_lookup_inside_the_budget_keeps_the_owner_result() {
             .expect("an in-budget read must keep the owner result");
     assert_eq!(value, 7);
 }
+
+#[tokio::test]
+async fn active_identity_port_is_tenant_scoped_and_independent_of_public_module_policy() {
+    use rustok_channel_ports::CHANNEL_ACTIVE_IDENTITY_READ_CLAIM;
+    use sea_orm::{ConnectionTrait, Statement};
+    use std::time::Duration;
+
+    let db = setup_db_for_port_tests().await;
+    let tenant = Uuid::new_v4();
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "INSERT INTO tenants (id, name, slug) VALUES (?, 'Tenant', 'tenant')",
+        [tenant.into()],
+    ))
+    .await
+    .unwrap();
+    let owner = crate::ChannelService::new(db.clone());
+    let channel = owner.create_channel(crate::CreateChannelInput {
+        tenant_id: tenant,
+        slug: "web".into(),
+        name: "Web".into(),
+        settings: None,
+    }).await.unwrap();
+    owner.bind_module(channel.id, crate::BindChannelModuleInput {
+        module_slug: "navigation".into(),
+        is_enabled: false,
+        settings: None,
+    }).await.unwrap();
+
+    let port = in_process_active_identity_read_port(db);
+    let context = |tenant: Uuid| PortContext::new(
+        tenant.to_string(), PortActor::service("navigation"), "en", "active-identity-test",
+    ).with_claim(CHANNEL_ACTIVE_IDENTITY_READ_CLAIM).with_deadline(Duration::from_secs(2));
+    let trusted = context(tenant);
+    let mut no_claim = trusted.clone();
+    no_claim.claims.clear();
+    assert_eq!(port.is_channel_active(no_claim, channel.id).await.unwrap_err().kind, PortErrorKind::Forbidden);
+    let mut no_deadline = trusted.clone();
+    no_deadline.deadline_ms = None;
+    assert_eq!(port.is_channel_active(no_deadline, channel.id).await.unwrap_err().kind, PortErrorKind::Timeout);
+    assert_eq!(port.is_channel_active(trusted.clone(), Uuid::nil()).await.unwrap_err().kind, PortErrorKind::Validation);
+    assert!(port.is_channel_active(trusted.clone(), channel.id).await.unwrap());
+    assert!(!port.is_channel_active(context(Uuid::new_v4()), channel.id).await.unwrap());
+    assert!(!port.is_channel_active(trusted.clone(), Uuid::new_v4()).await.unwrap());
+    owner.set_channel_active(tenant, channel.id, false).await.unwrap();
+    assert!(!port.is_channel_active(trusted, channel.id).await.unwrap());
+}

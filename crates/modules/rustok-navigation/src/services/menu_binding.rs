@@ -1,6 +1,8 @@
+use std::{sync::Arc, time::Duration};
+
 use chrono::Utc;
-use rustok_api::{Action, Resource};
-use rustok_channel::{ChannelError, ChannelService};
+use rustok_api::{Action, PortActor, PortContext, RequestContext, Resource};
+use rustok_channel_ports::{CHANNEL_ACTIVE_IDENTITY_READ_CLAIM, ChannelActiveIdentityReadPort};
 use rustok_core::SecurityContext;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait,
@@ -17,24 +19,41 @@ use crate::services::rbac::enforce_scope;
 
 pub struct MenuBindingService {
     db: DatabaseConnection,
+    channels: Option<Arc<dyn ChannelActiveIdentityReadPort>>,
 }
 
 impl MenuBindingService {
     pub fn new(db: DatabaseConnection) -> Self {
-        Self { db }
+        Self { db, channels: None }
+    }
+
+    pub fn with_active_channel_reader(
+        mut self,
+        channels: Option<Arc<dyn ChannelActiveIdentityReadPort>>,
+    ) -> Self {
+        self.channels = channels;
+        self
     }
 
     pub async fn bind(
         &self,
         tenant_id: Uuid,
         security: SecurityContext,
-        channel_id: Uuid,
+        request: &RequestContext,
         location: MenuLocation,
         menu_id: Uuid,
     ) -> NavigationResult<ActiveMenuBindingResponse> {
         if tenant_id.is_nil() {
             return Err(NavigationError::validation("Tenant ID must not be nil"));
         }
+        if request.tenant_id != tenant_id {
+            return Err(NavigationError::forbidden(
+                "Channel request tenant mismatch",
+            ));
+        }
+        let channel_id = request.channel_id.ok_or_else(|| {
+            NavigationError::validation("Active menu binding requires a resolved current channel")
+        })?;
         if channel_id.is_nil() {
             return Err(NavigationError::validation("Channel ID must not be nil"));
         }
@@ -42,7 +61,7 @@ impl MenuBindingService {
             return Err(NavigationError::validation("Menu ID must not be nil"));
         }
         enforce_scope(&security, Resource::Navigation, Action::Update)?;
-        self.ensure_channel_scope(tenant_id, channel_id).await?;
+        self.ensure_channel_scope(request, channel_id).await?;
 
         let now = Utc::now();
         let storage_location = menu_location_to_storage(location);
@@ -158,44 +177,31 @@ impl MenuBindingService {
 
     async fn ensure_channel_scope(
         &self,
-        tenant_id: Uuid,
+        request: &RequestContext,
         channel_id: Uuid,
     ) -> NavigationResult<()> {
-        if tenant_id.is_nil() {
-            return Err(NavigationError::validation("Tenant ID must not be nil"));
-        }
-        if channel_id.is_nil() {
-            return Err(NavigationError::validation("Channel ID must not be nil"));
-        }
-        let channel = match ChannelService::new(self.db.clone())
-            .get_channel_for_tenant(tenant_id, channel_id)
-            .await
-        {
-            Ok(channel) => channel,
-            Err(ChannelError::NotFound(_)) => {
-                return Err(NavigationError::validation(format!(
-                    "Channel `{channel_id}` does not exist for active menu binding in tenant `{tenant_id}`"
-                )));
-            }
-            Err(ChannelError::Database(error)) => return Err(NavigationError::Database(error)),
+        let channels = self
+            .channels
+            .as_deref()
+            .ok_or(NavigationError::ChannelUnavailable)?;
+        let context = PortContext::new(
+            request.tenant_id.to_string(),
+            PortActor::service("navigation"),
+            request.locale.as_str(),
+            request.correlation_id.as_str(),
+        )
+        .with_claim(CHANNEL_ACTIVE_IDENTITY_READ_CLAIM)
+        .with_deadline(Duration::from_secs(2));
+        match channels.is_channel_active(context, channel_id).await {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(NavigationError::validation(
+                "Active menu binding requires an active channel in the current tenant",
+            )),
             Err(error) => {
-                return Err(NavigationError::validation(format!(
-                    "Unable to validate channel `{channel_id}` for active menu binding: {error}"
-                )));
+                tracing::warn!(code = %error.code, %channel_id, "Channel identity provider denied or failed the binding check");
+                Err(NavigationError::ChannelUnavailable)
             }
-        };
-        // INVARIANT: Channel belongs to tenant_id via database-level filtering in get_channel_for_tenant.
-        if channel.tenant_id != tenant_id {
-            return Err(NavigationError::validation(format!(
-                "Channel `{channel_id}` does not belong to tenant `{tenant_id}`"
-            )));
         }
-        if !channel.is_active {
-            return Err(NavigationError::validation(format!(
-                "Channel `{channel_id}` is inactive"
-            )));
-        }
-        Ok(())
     }
 }
 
