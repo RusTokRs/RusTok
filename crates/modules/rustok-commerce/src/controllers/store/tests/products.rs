@@ -2,6 +2,41 @@ use super::*;
 use crate::controllers::store::line_item_resolution::resolve_store_line_item_input;
 
 #[tokio::test]
+async fn storefront_channel_rest_rejects_missing_provider_without_channel_tables() {
+    let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+    let tenant_id = Uuid::new_v4();
+    let tenant = TenantContext {
+        id: tenant_id,
+        name: "Test tenant".into(),
+        slug: "test-tenant".into(),
+        domain: None,
+        settings: json!({}),
+        default_locale: "en".into(),
+        is_active: true,
+    };
+    let mut channel = sample_channel_context("web");
+    channel.tenant_id = tenant_id;
+    let mut runtime = test_app_context(db);
+    runtime.channel_public_module_read_port = None;
+    let app = commerce_transport_router_with_context(runtime, tenant, None, Some(channel));
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/store/products")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let envelope = String::from_utf8(body.to_vec()).unwrap();
+    assert!(envelope.contains("commerce_store_channel_unavailable"));
+    assert!(!envelope.contains("ChannelPublicModuleReadPort"));
+}
+
+#[tokio::test]
 async fn store_products_transport_rejects_disabled_channel_module() {
     let db = setup_test_db().await;
     support::ensure_commerce_schema(&db).await;

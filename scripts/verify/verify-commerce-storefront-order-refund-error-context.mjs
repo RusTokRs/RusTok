@@ -100,7 +100,7 @@ for (const [value, label] of [
 ]) requireText(ownership, value, label);
 
 for (const [value, label] of [
-  ['super::ensure_storefront_channel_enabled_for_db(runtime.db(), &request_context).await?;', 'channel guard'],
+  ['super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;', 'channel guard'],
   ['let customer_id = ensure_customer_owns_order(', 'verified customer binding'],
   ['"list_order_refunds_access"', 'ownership operation'],
   ['let payment_context = storefront_order_read_port_context(', 'Payment context construction'],

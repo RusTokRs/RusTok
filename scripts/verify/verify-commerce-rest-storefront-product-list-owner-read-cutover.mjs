@@ -35,7 +35,7 @@ for (const [value, label] of [
 ]) requireText(router, value, label);
 
 for (const [value, label] of [
-  ['ensure_storefront_channel_enabled_for_db(runtime.db(), &request_context).await?;', 'channel guard'],
+  ['ensure_storefront_channel_enabled(&runtime, &request_context).await?;', 'channel guard'],
   ['let page = pagination.page.max(1);', 'page normalization'],
   ['let per_page = pagination.limit();', '100-row REST clamp'],
   ['unwrap_or(request_context.locale.as_str())', 'effective locale'],

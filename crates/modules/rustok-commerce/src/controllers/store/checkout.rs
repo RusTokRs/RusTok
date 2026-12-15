@@ -195,7 +195,7 @@ pub async fn create_payment_collection(
         "handling create_payment_collection"
     );
 
-    super::ensure_storefront_channel_enabled_for_db(runtime.db(), &request_context).await?;
+    super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;
 
     let actor_id = super::checkout_actor_id(auth.0.as_ref());
     let customer_id =
@@ -356,7 +356,7 @@ pub async fn complete_cart_checkout(
         "handling complete_cart_checkout"
     );
 
-    super::ensure_storefront_channel_enabled_for_db(runtime.db(), &request_context).await?;
+    super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;
     let idempotency_key = required_idempotency_key(&headers)?;
     let actor_id = super::checkout_actor_id(auth.0.as_ref());
     let checkout_input = CompleteCheckoutInput {

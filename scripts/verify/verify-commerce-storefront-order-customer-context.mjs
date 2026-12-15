@@ -189,7 +189,7 @@ for (const [content, values, label] of [
   [
     getMe,
     [
-      "super::ensure_storefront_channel_enabled_for_db(runtime.db(), &request_context).await?;",
+      "super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;",
       "let customer_context = super::storefront_customer_port_context(tenant.id, auth.user_id);",
       "read_customer_projection_by_user(",
       "customer_context.clone(),",

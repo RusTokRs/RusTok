@@ -364,7 +364,7 @@ pub async fn list_products(
     request_context: RequestContext,
     Query(params): Query<StoreListProductsParams>,
 ) -> HttpResult<Json<PaginatedResponse<ProductListItem>>> {
-    super::ensure_storefront_channel_enabled_for_db(runtime.db(), &request_context).await?;
+    super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;
 
     let pagination = params.pagination.unwrap_or_default();
     let page = pagination.page.max(1);
@@ -470,7 +470,7 @@ pub async fn show_product(
         "handling show_product"
     );
 
-    super::ensure_storefront_channel_enabled_for_db(runtime.db(), &request_context).await?;
+    super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;
 
     let public_channel_slug = public_channel_slug_from_request(&request_context);
     let port_context = storefront_product_port_context(
@@ -533,7 +533,7 @@ pub async fn list_regions(
         "handling list_regions with bounded diagnostics"
     );
 
-    super::ensure_storefront_channel_enabled_for_db(runtime.db(), &request_context).await?;
+    super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;
 
     let regions = rustok_region::in_process_region_read_port(runtime.db_clone())
         .list_regions_for_tenant(
@@ -599,7 +599,7 @@ pub async fn list_shipping_options(
         "handling list_shipping_options with bounded diagnostics"
     );
 
-    super::ensure_storefront_channel_enabled_for_db(runtime.db(), &request_context).await?;
+    super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;
 
     let customer_id =
         super::current_customer_id_for_db(runtime.db(), tenant.id, auth.0.as_ref()).await?;

@@ -17,7 +17,7 @@ use rustok_api::{
 };
 use sea_orm::DatabaseConnection;
 
-use crate::storefront_channel::is_module_enabled_for_request_channel;
+use crate::storefront_channel::public_channel_modules_available;
 
 #[cfg(feature = "marketplace-financial")]
 pub use marketplace_financial::{
@@ -232,8 +232,13 @@ pub(crate) async fn require_storefront_channel_enabled(ctx: &Context<'_>) -> Res
     };
 
     let diagnostic_context = CommerceGraphqlChannelDiagnosticContext::from(request_context);
-    let db = ctx.data::<DatabaseConnection>()?;
-    let enabled = is_module_enabled_for_request_channel(db, request_context, MODULE_SLUG)
+    let host = ctx
+        .data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
+        .map(|inputs| inputs.host());
+    let tenant_id = ctx
+        .data_opt::<TenantContext>()
+        .map_or(request_context.tenant_id, |tenant| tenant.id);
+    let enabled = public_channel_modules_available(host, tenant_id, request_context, &[MODULE_SLUG])
         .await
         .map_err(|_error| {
             let error = CommerceGraphqlChannelDiagnosticError;
@@ -294,6 +299,75 @@ mod tests {
             requested: Option<Uuid>,
         ) -> async_graphql::Result<Uuid> {
             current_tenant_scope(ctx, requested, "test")
+        }
+
+        async fn storefront_channel(
+            &self,
+            ctx: &async_graphql::Context<'_>,
+        ) -> async_graphql::Result<bool> {
+            super::require_storefront_channel_enabled(ctx).await?;
+            Ok(true)
+        }
+    }
+
+    struct ChannelOwner(Uuid, Uuid);
+
+    #[async_trait::async_trait]
+    impl rustok_channel_ports::ChannelPublicModuleReadPort for ChannelOwner {
+        async fn is_public_module_available(
+            &self,
+            context: rustok_api::PortContext,
+            request: rustok_channel_ports::ReadChannelPublicModule,
+        ) -> std::result::Result<bool, rustok_api::PortError> {
+            assert_eq!(context.tenant_id, self.0.to_string());
+            assert_eq!(request.module_slug, "commerce");
+            Ok(request.channel
+                == rustok_channel_ports::ChannelPublicModuleSelector::IdAndSlug {
+                    id: self.1,
+                    slug: "web".into(),
+                })
+        }
+    }
+
+    #[tokio::test]
+    async fn storefront_channel_graphql_uses_the_host_port_without_channel_tables() {
+        use rustok_api::{HostRuntimeContext, RequestContext, graphql::GraphqlRuntimeInputs};
+
+        let tenant_id = Uuid::new_v4();
+        let channel_id = Uuid::new_v4();
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let provider: std::sync::Arc<dyn rustok_channel_ports::ChannelPublicModuleReadPort> =
+            std::sync::Arc::new(ChannelOwner(tenant_id, channel_id));
+        let host = HostRuntimeContext::new(db).with_shared_value(provider);
+        let schema = Schema::build(Query, EmptyMutation, EmptySubscription)
+            .data(GraphqlRuntimeInputs::new(host))
+            .finish();
+
+        for (id, slug, expected) in [
+            (Some(channel_id), Some("web"), true),
+            (Some(channel_id), Some("other"), false),
+            (None, Some("web"), false),
+            (None, None, true),
+        ] {
+            let request = RequestContext {
+                tenant_id,
+                user_id: None,
+                channel_id: id,
+                channel_slug: slug.map(str::to_owned),
+                channel_resolution_source: None,
+                locale: "en".into(),
+                correlation_id: "commerce-graphql-channel-test".into(),
+            };
+            let response = schema
+                .execute(async_graphql::Request::new("{ storefrontChannel }").data(request))
+                .await;
+            assert_eq!(response.errors.is_empty(), expected, "{:?}", response.errors);
+            if !expected {
+                assert_eq!(
+                    response.errors[0].extensions.as_ref().unwrap().get("code"),
+                    Some(&async_graphql::Value::from("MODULE_NOT_ENABLED")),
+                );
+            }
         }
     }
 

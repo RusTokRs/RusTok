@@ -118,7 +118,7 @@ pub async fn create_cart(
     }
     log_storefront_cart_route_entry("create_cart", tenant.id, None, None);
 
-    super::ensure_storefront_channel_enabled_for_db(runtime.db(), &request_context).await?;
+    super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;
 
     let customer_id =
         super::current_customer_id_for_db(runtime.db(), tenant.id, auth.0.as_ref()).await?;
@@ -221,7 +221,7 @@ pub async fn get_cart(
     }
     log_storefront_cart_route_entry("get_cart", tenant.id, Some(id), None);
 
-    super::ensure_storefront_channel_enabled_for_db(runtime.db(), &request_context).await?;
+    super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;
 
     let customer_id =
         super::current_customer_id_for_db(runtime.db(), tenant.id, auth.0.as_ref()).await?;
@@ -290,7 +290,7 @@ pub async fn update_cart_context(
     }
     log_storefront_cart_route_entry("update_cart_context", tenant.id, Some(id), None);
 
-    super::ensure_storefront_channel_enabled_for_db(runtime.db(), &request_context).await?;
+    super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;
 
     let customer_id =
         super::current_customer_id_for_db(runtime.db(), tenant.id, auth.0.as_ref()).await?;
@@ -378,7 +378,7 @@ pub async fn add_cart_line_item(
     }
     log_storefront_cart_route_entry("add_cart_line_item", tenant.id, Some(id), None);
 
-    super::ensure_storefront_channel_enabled_for_db(runtime.db(), &request_context).await?;
+    super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;
 
     let customer_id =
         super::current_customer_id_for_db(runtime.db(), tenant.id, auth.0.as_ref()).await?;
@@ -482,7 +482,7 @@ pub async fn update_cart_line_item(
     }
     log_storefront_cart_route_entry("update_cart_line_item", tenant.id, Some(id), Some(line_id));
 
-    super::ensure_storefront_channel_enabled_for_db(runtime.db(), &request_context).await?;
+    super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;
 
     let customer_id =
         super::current_customer_id_for_db(runtime.db(), tenant.id, auth.0.as_ref()).await?;
@@ -594,7 +594,7 @@ pub async fn remove_cart_line_item(
     }
     log_storefront_cart_route_entry("remove_cart_line_item", tenant.id, Some(id), Some(line_id));
 
-    super::ensure_storefront_channel_enabled_for_db(runtime.db(), &request_context).await?;
+    super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;
 
     let customer_id =
         super::current_customer_id_for_db(runtime.db(), tenant.id, auth.0.as_ref()).await?;

@@ -444,7 +444,7 @@ const storefrontChannelMapper = functionBody(
 );
 requireText(
   storefrontChannelMapper,
-  "ChannelError::Conflict(_) =>",
+  "PortErrorKind::Conflict =>",
   "the commerce storefront must map the typed channel conflict explicitly",
 );
 requireText(
@@ -454,13 +454,9 @@ requireText(
 );
 requirePattern(
   storefrontChannelMapper,
-  /ChannelError::Conflict\(_\) => \(\s*StatusCode::SERVICE_UNAVAILABLE/,
+  /PortErrorKind::Conflict => \(\s*StatusCode::SERVICE_UNAVAILABLE/,
   "a channel conflict on a storefront read is a retry, not a 500 or a 409",
 );
-if (/\|\s*ChannelError::Conflict\(_\)\s*\n\s*\|\s*ChannelError::Serialization/.test(commerceStore)) {
-  problems.push("the channel conflict must not fall through to the 500 catch-all arm");
-}
-
 // ---------------------------------------------------------------------------
 // Runtime proof: the SQLite suite that must actually execute these invariants.
 // ---------------------------------------------------------------------------

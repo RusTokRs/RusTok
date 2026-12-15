@@ -1,7 +1,6 @@
 use std::{sync::Arc, time::Duration};
 
 use rustok_api::{HostRuntimeContext, PortActor, PortContext, PortError, PortErrorKind, RequestContext};
-use rustok_channel::{ChannelService, error::ChannelError};
 use rustok_channel_ports::{
     ActiveChannelSelectionPort, CHANNEL_ACTIVE_SELECTION_CLAIM, CHANNEL_PUBLIC_MODULE_READ_CLAIM,
     ChannelPublicModuleReadPort, ChannelPublicModuleSelector, ChannelSelection, ReadChannelPublicModule,
@@ -20,6 +19,16 @@ pub(crate) async fn public_channel_modules_available(
     request: &RequestContext,
     modules: &[&str],
 ) -> Result<bool, PortError> {
+    let provider = host.and_then(|host| host.shared_get::<Arc<dyn ChannelPublicModuleReadPort>>());
+    public_channel_modules_available_with_port(provider.as_deref(), tenant_id, request, modules).await
+}
+
+pub(crate) async fn public_channel_modules_available_with_port(
+    provider: Option<&dyn ChannelPublicModuleReadPort>,
+    tenant_id: Uuid,
+    request: &RequestContext,
+    modules: &[&str],
+) -> Result<bool, PortError> {
     if tenant_id.is_nil() || request.tenant_id != tenant_id {
         return Ok(false);
     }
@@ -33,14 +42,12 @@ pub(crate) async fn public_channel_modules_available(
         }
         _ => return Ok(false),
     };
-    let provider = host
-        .and_then(|host| host.shared_get::<Arc<dyn ChannelPublicModuleReadPort>>())
-        .ok_or_else(|| {
-            PortError::unavailable(
-                "commerce.channel_provider_unavailable",
-                "Storefront channel availability is temporarily unavailable",
-            )
-        })?;
+    let provider = provider.ok_or_else(|| {
+        PortError::unavailable(
+            "commerce.channel_provider_unavailable",
+            "Storefront channel availability is temporarily unavailable",
+        )
+    })?;
     let context = PortContext::new(
         tenant_id.to_string(),
         PortActor::service("commerce"),
@@ -64,20 +71,6 @@ pub(crate) async fn public_channel_modules_available(
         }
     }
     Ok(true)
-}
-
-pub(crate) async fn is_module_enabled_for_request_channel(
-    db: &DatabaseConnection,
-    request_context: &RequestContext,
-    module_slug: &str,
-) -> Result<bool, ChannelError> {
-    let Some(channel_id) = request_context.channel_id else {
-        return Ok(true);
-    };
-
-    ChannelService::new(db.clone())
-        .is_module_enabled_for_tenant(request_context.tenant_id, channel_id, module_slug)
-        .await
 }
 
 pub(crate) fn normalize_public_channel_slug(value: Option<&str>) -> Option<String> {

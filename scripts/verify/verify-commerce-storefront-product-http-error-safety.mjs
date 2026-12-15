@@ -72,7 +72,7 @@ for (const [value, label] of [
 ]) requireText(router, value, label);
 
 for (const [value, label] of [
-  ['ensure_storefront_channel_enabled_for_db(runtime.db(), &request_context).await?;', 'list channel guard'],
+  ['ensure_storefront_channel_enabled(&runtime, &request_context).await?;', 'list channel guard'],
   ['.product_storefront_http_read_port()', 'host-selected optional list owner capability'],
   ['.list_legacy_storefront_http_products(', 'list owner call'],
   ['LegacyStorefrontHttpProductsRequest {', 'typed list request'],
@@ -130,7 +130,7 @@ forbidText(detailHandler, 'tenant_id = %tenant.id', 'bounded mounted detail diag
 forbidText(detailHandler, 'product_id = %id', 'bounded mounted detail diagnostic');
 
 for (const [value, label] of [
-  ['ensure_storefront_channel_enabled_for_db(runtime.db(), &request_context).await?;', 'detail channel guard'],
+  ['ensure_storefront_channel_enabled(&runtime, &request_context).await?;', 'detail channel guard'],
   ['runtime\n        .product_catalog_read_port()', 'detail host-selected Product read port'],
   ['.read_storefront_product_projection(', 'detail owner read'],
   ['StorefrontProductProjectionSubject::ProductId { product_id: id }', 'detail Product identity'],

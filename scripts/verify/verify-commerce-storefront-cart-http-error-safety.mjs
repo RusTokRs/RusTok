@@ -199,7 +199,7 @@ for (const [value, label] of [
   ["pub async fn add_cart_line_item(", "add line handler"],
   ["pub async fn update_cart_line_item(", "update line handler"],
   ["pub async fn remove_cart_line_item(", "remove line handler"],
-  ["ensure_storefront_channel_enabled_for_db(", "channel guard"],
+  ["ensure_storefront_channel_enabled(", "channel guard"],
   ["current_customer_id_for_db(", "customer lookup"],
   ["ensure_store_cart_access(", "cart ownership guard"],
   [

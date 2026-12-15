@@ -153,7 +153,7 @@ for (const [value, label] of [
 forbidRawContextLogging(failures, shippingPortMapper, 'storefront shipping port mapper');
 
 for (const [value, label] of [
-  ['ensure_storefront_channel_enabled_for_db(', 'region channel guard'],
+  ['ensure_storefront_channel_enabled(', 'region channel guard'],
   ['.list_regions_for_tenant(', 'region port operation'],
   ['PortActor::service("commerce.store-regions")', 'region actor'],
   ['with_deadline(std::time::Duration::from_secs(3))', 'region deadline'],
@@ -161,7 +161,7 @@ for (const [value, label] of [
 ]) requireText(regionHandler, value, label);
 
 for (const [value, label] of [
-  ['ensure_storefront_channel_enabled_for_db(', 'shipping channel guard'],
+  ['ensure_storefront_channel_enabled(', 'shipping channel guard'],
   ['current_customer_id_for_db(', 'customer lookup'],
   ['let requested_cart_id = query.cart_id;', 'cart identity'],
   ['in_process_cart_storefront_port(runtime.db_clone())', 'cart port'],

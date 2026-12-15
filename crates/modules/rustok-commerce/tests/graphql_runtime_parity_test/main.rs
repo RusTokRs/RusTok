@@ -484,6 +484,9 @@ fn build_schema(
     auth: Option<AuthContext>,
 ) -> CommerceSchema {
     let event_bus = mock_transactional_event_bus();
+    let host = rustok_api::HostRuntimeContext::new(db.clone())
+        .with_shared_value(rustok_channel::in_process_public_module_read_port(db.clone()))
+        .with_shared_value(rustok_channel::ports::in_process_active_selection_port(db.clone()));
     let mut builder = Schema::build(
         CommerceQuery,
         CommerceMutation::default(),
@@ -491,6 +494,7 @@ fn build_schema(
     )
     .data(db.clone())
     .data(event_bus)
+    .data(rustok_api::graphql::GraphqlRuntimeInputs::new(host))
     .data(tenant)
     .data(request_context)
     // Fixtures use random variant ids without inventory reservations; stock movement is covered

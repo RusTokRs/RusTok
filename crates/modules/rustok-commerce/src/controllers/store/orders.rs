@@ -596,7 +596,7 @@ pub async fn get_me(
         None,
     );
 
-    super::ensure_storefront_channel_enabled_for_db(runtime.db(), &request_context).await?;
+    super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;
 
     let customer_context = super::storefront_customer_port_context(tenant.id, auth.user_id);
     let customer = in_process_customer_read_port(runtime.db_clone())
@@ -659,7 +659,7 @@ pub async fn get_order(
         Some(id),
     );
 
-    super::ensure_storefront_channel_enabled_for_db(runtime.db(), &request_context).await?;
+    super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;
 
     let customer_id = current_storefront_customer_id(&runtime, tenant.id, &auth, "get_order")
         .await?
@@ -740,7 +740,7 @@ pub async fn create_order_return(
         Some(id),
     );
 
-    super::ensure_storefront_channel_enabled_for_db(runtime.db(), &request_context).await?;
+    super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;
 
     let customer_id = ensure_customer_owns_order(
         &runtime,
@@ -836,7 +836,7 @@ pub async fn list_order_returns(
         Some(id),
     );
 
-    super::ensure_storefront_channel_enabled_for_db(runtime.db(), &request_context).await?;
+    super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;
 
     let customer_id = ensure_customer_owns_order(
         &runtime,
@@ -941,7 +941,7 @@ pub async fn list_order_refunds(
         Some(id),
     );
 
-    super::ensure_storefront_channel_enabled_for_db(runtime.db(), &request_context).await?;
+    super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;
 
     let customer_id = ensure_customer_owns_order(
         &runtime,
@@ -1045,7 +1045,7 @@ pub async fn list_order_changes(
         Some(id),
     );
 
-    super::ensure_storefront_channel_enabled_for_db(runtime.db(), &request_context).await?;
+    super::ensure_storefront_channel_enabled(&runtime, &request_context).await?;
 
     let customer_id = ensure_customer_owns_order(
         &runtime,
