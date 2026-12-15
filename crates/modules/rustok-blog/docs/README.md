@@ -208,6 +208,17 @@ and post `blog_posts:*` permissions do not grant Blog Category access.
 - `rustok-blog/admin` embeds the owner-side post SEO panel through the shared
   `rustok-seo` capability contract.
 
+### Newsletter content source
+
+Blog contributes `blog` through the public
+[`rustok-newsletter-ports`](../../rustok-newsletter/ports/README.md) registration
+hook. It has no runtime dependency on Newsletter. The source returns only
+currently published, tenant-wide articles, newest publication first regardless
+of pin state. It excludes channel-restricted articles and returns the effective
+locale after Blog's existing fallback rules. It never returns full article bodies.
+A tenant-wide request has no public storefront origin: the source omits article
+links and any root-relative images rather than constructing incomplete email URLs.
+
 ## Verification
 
 Current focused contracts cover, among other Blog behavior:

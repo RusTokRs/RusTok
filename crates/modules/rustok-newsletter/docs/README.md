@@ -32,7 +32,7 @@ The server does not need to know the source's implementation.
 ### Dependencies
 
 - `rustok-email` — transport (`EmailDeliveryPort`)
-- `rustok-newsletter-api` — cross-boundary contracts
+- `rustok-newsletter-ports` — cross-boundary contracts
 
 ## Database Schema
 
@@ -180,7 +180,7 @@ src/
 - Workspace integration
 
 ⏳ **Next Steps:**
-- Content provider implementations (blog, forum, commerce)
+- Remaining content provider implementations (Forum and Commerce)
 - Email template system integration
 - Campaign scheduler worker
 - Admin UI package (`rustok-newsletter-admin`)
@@ -189,7 +189,7 @@ src/
 
 - Uses `EmailDeliveryPort` from `rustok-email` for email delivery transport.
 - Subscriber and campaign publication through the shared Events writer remains pending.
-- Reads content from enabled, registered native sources via `NewsletterContentProvider`. Built-in Blog, Forum, and Commerce providers are not yet implemented.
+- Reads content from enabled, registered native sources via `NewsletterContentProvider`. Blog registers the `blog` source for tenant-wide public posts. Forum and Commerce providers are not yet implemented.
 
 ## Verification
 

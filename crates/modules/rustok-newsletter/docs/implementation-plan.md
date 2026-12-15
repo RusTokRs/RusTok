@@ -233,7 +233,7 @@ impl NewsletterContentProvider for CommerceContentProvider {
 
 ### Optional
 
-- `rustok-blog` — blog content provider
+- Blog registers `blog` via the published Newsletter ports; Newsletter has no dependency on the Blog implementation.
 - `rustok-forum` — forum content provider
 - `rustok-commerce` — commerce content provider
 

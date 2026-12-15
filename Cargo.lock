@@ -13223,6 +13223,7 @@ dependencies = [
  "rustok-events",
  "rustok-migrations",
  "rustok-modules",
+ "rustok-newsletter-ports",
  "rustok-outbox",
  "rustok-outbox-storage",
  "rustok-profiles-ports",

@@ -9,7 +9,7 @@ use rustok_reactions::register_reaction_subject_provider_factory;
 use rustok_seo_targets::register_seo_target_provider;
 use sea_orm_migration::MigrationTrait;
 
-use crate::integrations::{reaction_subject, seo_targets};
+use crate::integrations::{newsletter, reaction_subject, seo_targets};
 use crate::{migrations, services};
 
 pub struct BlogModule;
@@ -94,6 +94,7 @@ impl RusToKModule for BlogModule {
                 "blog search projection source registration failed: {error}"
             ))
         })?;
+        newsletter::register(extensions)?;
         #[cfg(feature = "runtime")]
         {
             let registrations = extensions

@@ -404,19 +404,7 @@ impl PostService {
             });
         }
 
-        // A post with no translation cannot produce a public summary. Exclude
-        // such damaged rows *before* keyset LIMIT/cursor calculation; filtering
-        // them only in summarize_posts can otherwise return an empty page while
-        // intact posts remain beyond its cursor.
-        let translated_post_ids = Query::select()
-            .column(blog_post_translation::Column::PostId)
-            .from(blog_post_translation::Entity)
-            .to_owned();
-        let mut select = blog_post::Entity::find()
-            .filter(blog_post::Column::TenantId.eq(tenant_id))
-            .filter(blog_post::Column::Status.eq(status_to_storage(BlogPostStatus::Published)))
-            .filter(blog_post::Column::PublishedAt.is_not_null())
-            .filter(blog_post::Column::Id.in_subquery(translated_post_ids));
+        let mut select = published_listing(tenant_id);
 
         if let Some(ref tag) = query.tag {
             let Some(tag_id) = resolve_tag_id_for_posts(
@@ -475,6 +463,32 @@ impl PostService {
             )
             .await?;
         Ok(PublicPostPage { items, next_cursor })
+    }
+
+    /// Newest public posts for a tenant-wide audience. Channel-targeted posts
+    /// are ineligible because the consumer has no channel context. Unlike the
+    /// storefront list, a digest ignores the mutable pin order.
+    pub(crate) async fn latest_global_public_posts(
+        &self,
+        tenant_id: Uuid,
+        locale: Option<&str>,
+        since: Option<chrono::DateTime<chrono::Utc>>,
+        limit: usize,
+    ) -> BlogResult<Vec<PostSummary>> {
+        let locale = normalize_locale(locale.unwrap_or(PLATFORM_FALLBACK_LOCALE))?;
+        let mut select =
+            apply_public_post_channel_filter(published_listing(tenant_id), tenant_id, None);
+        if let Some(since) = since {
+            select = select.filter(blog_post::Column::PublishedAt.gt(since.fixed_offset()));
+        }
+
+        let posts = order_published_post_scan(select)
+            .limit(limit.min(100) as u64)
+            .all(&self.db)
+            .await
+            .map_err(BlogError::from)?;
+        self.summarize_posts(tenant_id, posts, locale, None, true, None)
+            .await
     }
 
     /// Keyset scan of the published corpus ordered by `id`, for bulk and sitemap jobs.
@@ -541,7 +555,10 @@ impl PostService {
 
         let mut items = Vec::with_capacity(posts.len());
         for post in posts {
-            if versions.get(&post.id).is_none_or(|stamp| stamp.version != post.version) {
+            if versions
+                .get(&post.id)
+                .is_none_or(|stamp| stamp.version != post.version)
+            {
                 continue;
             }
             // `published_at` is stamped by every path that enters the published
@@ -770,4 +787,18 @@ impl PostService {
             created_at: post.created_at.into(),
         })
     }
+}
+
+/// Shared candidate set for reader-facing lists. Exclude untranslated rows
+/// before applying limits so they do not consume a public result slot.
+fn published_listing(tenant_id: Uuid) -> Select<blog_post::Entity> {
+    let translated_post_ids = Query::select()
+        .column(blog_post_translation::Column::PostId)
+        .from(blog_post_translation::Entity)
+        .to_owned();
+    blog_post::Entity::find()
+        .filter(blog_post::Column::TenantId.eq(tenant_id))
+        .filter(blog_post::Column::Status.eq(status_to_storage(BlogPostStatus::Published)))
+        .filter(blog_post::Column::PublishedAt.is_not_null())
+        .filter(blog_post::Column::Id.in_subquery(translated_post_ids))
 }

@@ -501,6 +501,7 @@ mod tests {
             post_id,
             author_id: Some(Uuid::new_v4()),
             content_preview: "cached".to_string(),
+            revision: 1,
             status: "approved".to_string(),
             parent_comment_id: None,
             created_at: "2026-08-09T00:00:00Z".to_string(),
