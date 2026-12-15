@@ -33,8 +33,22 @@ function production(text) {
 
 const contract = read("crates/modules/rustok-forum/src/attachment_relation.rs");
 const lib = read("crates/modules/rustok-forum/src/lib.rs");
-const mediaPorts = read("crates/modules/rustok-media/src/ports.rs");
-const mediaDto = read("crates/modules/rustok-media/src/dto.rs");
+const mediaPorts = read("crates/modules/rustok-media/ports/src/ports.rs");
+const mediaDto = read("crates/modules/rustok-media/ports/src/dto.rs");
+const forumCargo = read("crates/modules/rustok-forum/Cargo.toml");
+const normalDependencies = forumCargo.split(/^\[dependencies\]$/m)[1]?.split(/^\[/m)[0] ?? "";
+need(normalDependencies, "rustok-media-ports =", "Forum production Media dependency");
+forbid(normalDependencies, "rustok-media =", "Forum production Media dependency");
+forbid(forumCargo, '"dep:rustok-media"', "Forum production Media feature");
+for (const path of [
+  "graphql/runtime_data.rs",
+  "services/attachment_relation.rs",
+  "services/attachment_hold_reconciliation.rs",
+]) {
+  const source = production(read(`crates/modules/rustok-forum/src/${path}`));
+  need(source, "rustok_media_ports::", path);
+  forbid(source, "rustok_media::", path);
+}
 // `src/category_presentation.rs` was removed when Taxonomy took canonical Category presentation
 // (CAT-5 cutover); the guard asked for a "persistence remains disabled" note inside that file, so
 // the check could only pass by resurrecting a retired path. The contract is now the negative one.

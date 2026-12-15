@@ -47,13 +47,14 @@ rustok-profiles-ports = { workspace = true, optional = true }
 rustok-reactions = { workspace = true, default-features = false, optional = true }
 rustok-seo-targets = { workspace = true, features = ["server"], optional = true }
 rustok-translation-targets = { workspace = true, optional = true }
-rustok-media = { workspace = true, optional = true }
+rustok-media-ports = { workspace = true, optional = true }
 rustok-web = { workspace = true, optional = true }
 sea-orm = { workspace = true, optional = true }
 sea-orm-migration = { workspace = true, optional = true }
 url = { workspace = true, optional = true }
 
 [dev-dependencies]
+rustok-media.workspace = true
 tracing.workspace = true
 rustok-outbox.workspace = true
 rustok-taxonomy.workspace = true
@@ -98,7 +99,7 @@ server = [
     "dep:rustok-reactions",
     "dep:rustok-seo-targets",
     "dep:rustok-translation-targets",
-    "dep:rustok-media",
+    "dep:rustok-media-ports",
     "dep:rustok-web",
     "dep:url",
 ]

@@ -2,7 +2,7 @@ use std::{collections::HashMap, sync::Arc, time::Instant};
 
 use rustok_api::{Action, PortContext, PortError, Resource};
 use rustok_core::SecurityContext;
-use rustok_media::{
+use rustok_media_ports::{
     MediaAssetReadPort, MediaAssetReferenceListPage, MediaAssetReferenceListRequest,
     MediaAssetReferenceLookupRequest, MediaAssetReferenceLookupResult,
 };
@@ -516,7 +516,7 @@ fn validate_media_page(
 }
 
 fn validate_media_reference(
-    reference: &rustok_media::MediaAssetReference,
+    reference: &rustok_media_ports::MediaAssetReference,
     tenant_id: Uuid,
 ) -> ForumResult<()> {
     // INVARIANT: fail-closed validation of cross-module media asset references ensures caller tenant matches forum tenant.
@@ -610,17 +610,17 @@ mod tests {
     #[test]
     fn media_page_validation_rejects_unbounded_duplicate_or_invalid_cursor() {
         let tenant_id = Uuid::new_v4();
-        let first = rustok_media::MediaAssetReference {
+        let first = rustok_media_ports::MediaAssetReference {
             media_id: Uuid::new_v4(),
             tenant_id,
             owner_module: "forum".to_string(),
             reference_id: Uuid::from_u128(1),
         };
-        let duplicate = rustok_media::MediaAssetReference {
+        let duplicate = rustok_media_ports::MediaAssetReference {
             reference_id: first.reference_id,
             ..first.clone()
         };
-        let lower = rustok_media::MediaAssetReference {
+        let lower = rustok_media_ports::MediaAssetReference {
             media_id: Uuid::new_v4(),
             tenant_id,
             owner_module: "forum".to_string(),
@@ -673,7 +673,7 @@ mod tests {
         };
 
         let unrequested = MediaAssetReferenceLookupResult {
-            references: vec![rustok_media::MediaAssetReference {
+            references: vec![rustok_media_ports::MediaAssetReference {
                 media_id: Uuid::new_v4(),
                 tenant_id,
                 owner_module: "forum".to_string(),
@@ -685,7 +685,7 @@ mod tests {
                 .is_err()
         );
 
-        let duplicate = rustok_media::MediaAssetReference {
+        let duplicate = rustok_media_ports::MediaAssetReference {
             media_id: relation.media_id,
             tenant_id,
             owner_module: "forum".to_string(),
@@ -700,7 +700,7 @@ mod tests {
     #[test]
     fn media_reference_boundary_rejects_foreign_tenant_and_owner() {
         let tenant_id = Uuid::new_v4();
-        let foreign = rustok_media::MediaAssetReference {
+        let foreign = rustok_media_ports::MediaAssetReference {
             media_id: Uuid::new_v4(),
             tenant_id: Uuid::new_v4(),
             owner_module: "forum".to_string(),
@@ -708,7 +708,7 @@ mod tests {
         };
         assert!(validate_media_reference(&foreign, tenant_id).is_err());
 
-        let wrong_owner = rustok_media::MediaAssetReference {
+        let wrong_owner = rustok_media_ports::MediaAssetReference {
             media_id: Uuid::new_v4(),
             tenant_id,
             owner_module: "blog".to_string(),

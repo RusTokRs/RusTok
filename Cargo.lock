@@ -14741,6 +14741,7 @@ dependencies = [
  "rustok-core",
  "rustok-events",
  "rustok-media",
+ "rustok-media-ports",
  "rustok-moderation",
  "rustok-notifications",
  "rustok-outbox",

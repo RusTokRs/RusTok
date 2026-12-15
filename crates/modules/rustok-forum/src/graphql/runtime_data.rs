@@ -6,7 +6,7 @@ use rustok_api::{
     graphql::GraphqlRuntimeInputs,
 };
 use rustok_core::events::TransactionalEventBus;
-use rustok_media::MediaAssetReadPort;
+use rustok_media_ports::MediaAssetReadPort;
 use rustok_notifications::{
     NotificationInboxReconciliationInspectPort, NotificationInboxReconciliationInspectPortFactory,
 };
