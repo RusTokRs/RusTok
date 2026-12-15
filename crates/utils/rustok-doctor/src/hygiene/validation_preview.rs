@@ -3219,6 +3219,22 @@ fn branch(flag: bool) -> Result<(), E> {
     if flag { state.saved = true; }
     repo.save(target)?;
     Ok(())
+}
+fn aliased_receiver() -> Result<(), E> {
+    let mut state = 1;
+    let repo = &state;
+    let target = 1;
+    state.saved = true;
+    repo.save(target)?;
+    Ok(())
+}
+fn unknown_receiver() -> Result<(), E> {
+    let mut state = 1;
+    let repo = unknown_repo();
+    let target = 1;
+    state.saved = true;
+    repo.save(target)?;
+    Ok(())
 }"#;
     let (witnesses, _) = success_before_mutation_preview(Path::new("src/service.rs"), source);
     assert!(witnesses.is_empty(), "{witnesses:?}");

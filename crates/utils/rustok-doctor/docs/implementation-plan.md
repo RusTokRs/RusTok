@@ -697,9 +697,10 @@ Adjacent effects, local transaction evidence and call names; external effects, r
   The test-only success-before-mutation preview links a true success-shaped
   field write to a later ?-propagated mutation only when the write dominates,
   the base is not rebound, any method receiver remains the same singleton
-  local definition and does not observably alias the success base, and no
+  local definition with a known disjoint local alias set, and no
   intervening call, await, fallible operation, opaque effect or field write
-  exists. Direct free-function and awaited method forms are covered. Three
+  exists. Unknown aliases suppress candidates. Direct free-function and awaited
+  method forms are covered. Three
   regression fixtures plus a CFG residual-edge fixture authored, unrun;
   preview is not activated. Input main: `3a6ba8a87822e0a55137b36d0e29340bc2d9433e`.
 #### D05.3 — Lost values and branch invariants (26)
