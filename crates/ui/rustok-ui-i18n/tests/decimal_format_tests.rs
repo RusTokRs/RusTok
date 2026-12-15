@@ -749,3 +749,61 @@ fn raw_plural_resolution_reports_unnormalized_rounding_options() {
         FluentError::ResolverError(ResolverError::InvalidNumber)
     )));
 }
+
+#[test]
+fn raw_resolver_rejects_lossy_literals_and_numeric_only_selector_bypasses() {
+    use fluent_bundle::resolver::ResolverError;
+    use fluent_bundle::types::{FluentNumber, FluentNumberOptions};
+    use fluent_bundle::{FluentArgs, FluentBundle, FluentError, FluentResource};
+
+    const SOURCE: &str = r#"
+literal = { 1.0000000000000001 }
+key = { $n ->
+    [1.0000000000000001] wrong
+   *[other] other
+}
+exact = { $n ->
+    [1] exact
+   *[other] other
+}
+default-only = { $n ->
+   *[other] other
+}
+valid = { $n ->
+    [1.00] exact
+   *[other] other
+}
+"#;
+    let resource = FluentResource::try_new(SOURCE.to_string()).unwrap();
+    let mut bundle = FluentBundle::new(vec!["en".parse().unwrap()]);
+    bundle.add_resource(resource).unwrap();
+    let mut args = FluentArgs::new();
+    args.set("n", 1);
+    for key in ["literal", "key"] {
+        let pattern = bundle.get_message(key).unwrap().value().unwrap();
+        let mut errors = Vec::new();
+        let _ = bundle.format_pattern(pattern, Some(&args), &mut errors);
+        assert!(errors.iter().any(|error| matches!(
+            error,
+            FluentError::ResolverError(ResolverError::InvalidNumber)
+        )), "{key}");
+    }
+    let pattern = bundle.get_message("valid").unwrap().value().unwrap();
+    let mut errors = Vec::new();
+    assert_eq!(bundle.format_pattern(pattern, Some(&args), &mut errors), "exact");
+    assert!(errors.is_empty());
+
+    args.set("n", FluentNumber::new(1.0, FluentNumberOptions {
+        maximum_fraction_digits: Some(0),
+        ..Default::default()
+    }));
+    for key in ["exact", "default-only"] {
+        let pattern = bundle.get_message(key).unwrap().value().unwrap();
+        let mut errors = Vec::new();
+        let _ = bundle.format_pattern(pattern, Some(&args), &mut errors);
+        assert!(errors.iter().any(|error| matches!(
+            error,
+            FluentError::ResolverError(ResolverError::InvalidNumber)
+        )), "{key}");
+    }
+}

@@ -10,7 +10,7 @@ use fluent_syntax::unicode::unescape_unicode;
 use crate::entry::GetEntry;
 use crate::memoizer::MemoizerKind;
 use crate::resource::FluentResource;
-use crate::types::FluentValue;
+use crate::types::{FluentNumber, FluentValue};
 
 impl<'bundle> WriteValue<'bundle> for ast::InlineExpression<&'bundle str> {
     fn write<'ast, 'args, 'errors, W, R, M>(
@@ -55,7 +55,7 @@ impl<'bundle> WriteValue<'bundle> for ast::InlineExpression<&'bundle str> {
                     scope.write_ref_error(w, self)
                 }
             }
-            Self::NumberLiteral { value } => FluentValue::try_number(value).write(w, scope),
+            Self::NumberLiteral { .. } => self.resolve(scope).write(w, scope),
             Self::TermReference {
                 id,
                 attribute,
@@ -195,7 +195,14 @@ impl<'bundle> ResolveValue<'bundle> for ast::InlineExpression<&'bundle str> {
                     FluentValue::Error
                 }
             }
-            Self::NumberLiteral { value } => FluentValue::try_number(value),
+            Self::NumberLiteral { value } => match FluentNumber::try_exact_literal(value) {
+                Ok(number) => FluentValue::Number(number),
+                Err(_) => {
+                    scope.add_error(ResolverError::InvalidNumber);
+                    scope.dirty = true;
+                    FluentValue::Error
+                }
+            },
             Self::VariableReference { id } => {
                 if let Some(local_args) = &scope.local_args {
                     if let Some(arg) = local_args.get(id.name) {

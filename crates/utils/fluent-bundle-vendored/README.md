@@ -138,3 +138,10 @@ comparisons/default scans and attribute comparisons against a shared 4096-step
 budget. Exhaustion reports `ResolutionLimitExceeded` once and stops further
 resolution; raw formatting discards the result and streaming returns an error.
 This is a counted-work proxy, not a bound on arbitrary callback runtime.
+
+The raw resolver now validates authored numeric literals before binary64
+conversion can hide a decimal change. Numeric selectors are admitted before
+any exact or category variant is compared, even when no plural categories are
+present. The high-level UI catalog validator still checks all branches and
+duplicate variants at catalog admission; the raw resolver checks evaluated
+expressions and reached variant keys.

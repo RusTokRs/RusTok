@@ -5,11 +5,12 @@ use std::borrow::Borrow;
 use std::fmt;
 
 use fluent_syntax::ast;
+use icu_plurals::PluralOperands;
 
 use crate::memoizer::MemoizerKind;
 use crate::resolver::{ResolveValue, ResolverError};
 use crate::resource::FluentResource;
-use crate::types::FluentValue;
+use crate::types::{FluentNumber, FluentValue};
 
 impl<'bundle> WriteValue<'bundle> for ast::Expression<&'bundle str> {
     fn write<'ast, 'args, 'errors, W, R, M>(
@@ -29,6 +30,15 @@ impl<'bundle> WriteValue<'bundle> for ast::Expression<&'bundle str> {
                 if scope.dirty {
                     return Ok(());
                 }
+                // Numeric-only/default-only selects also need admission:
+                // an exact match must not bypass the numeric operand guard.
+                if let FluentValue::Number(ref number) = selector
+                    && PluralOperands::try_from(number).is_err()
+                {
+                    scope.add_error(ResolverError::InvalidNumber);
+                    scope.dirty = true;
+                    return Ok(());
+                }
                 match selector {
                     FluentValue::String(_) | FluentValue::Number(_) => {
                         for variant in variants {
@@ -38,7 +48,14 @@ impl<'bundle> WriteValue<'bundle> for ast::Expression<&'bundle str> {
                             let key = match variant.key {
                                 ast::VariantKey::Identifier { name } => name.into(),
                                 ast::VariantKey::NumberLiteral { value } => {
-                                    FluentValue::try_number(value)
+                                    match FluentNumber::try_exact_literal(value) {
+                                        Ok(number) => FluentValue::Number(number),
+                                        Err(_) => {
+                                            scope.add_error(ResolverError::InvalidNumber);
+                                            scope.dirty = true;
+                                            return Ok(());
+                                        }
+                                    }
                                 }
                             };
                             match key.try_matches(&selector, scope) {

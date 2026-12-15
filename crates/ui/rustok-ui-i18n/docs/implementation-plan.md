@@ -604,3 +604,10 @@ visible scale normalization. Regression sources cover signed operands, the
 19-digit boundary, cardinal/ordinal categories across en/ru/ar/ja, and source
 catalog fallback. Exact large decimal selection and compact/exponent operands
 are outside the supported Fluent numeric contract. Verification is pending.
+
+Exact numeric admission follow-up: raw vendored Fluent now rejects lossy
+source literals when resolved and validates numeric selectors before any
+variant matching, including exact-only/default-only selects. High-level
+catalog admission continues to inspect all branches and detect duplicate
+numeric variant keys. No new dependency or numeric engine is introduced.
+Regression execution remains pending.

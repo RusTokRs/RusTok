@@ -187,6 +187,34 @@ impl FromStr for FluentNumber {
     }
 }
 
+impl FluentNumber {
+    // FTL syntax has already validated the decimal grammar. Check the
+    // authored spelling before the raw resolver loses it to binary64.
+    pub(crate) fn try_exact_literal(raw: &str) -> Result<Self, &'static str> {
+        if raw.len() > 256 {
+            return Err("FTL numeric literal is too long");
+        }
+        let number: Self = raw.parse().map_err(|_| "Invalid FTL numeric literal")?;
+        PluralOperands::try_from(&number)?;
+
+        fn decimal_parts(value: &str) -> (bool, &str, &str) {
+            let negative = value.starts_with('-');
+            let unsigned = value.strip_prefix('-').unwrap_or(value);
+            let (integer, fraction) = unsigned.split_once('.').unwrap_or((unsigned, ""));
+            (
+                negative,
+                integer.trim_start_matches('0'),
+                fraction.trim_end_matches('0'),
+            )
+        }
+
+        if decimal_parts(raw) != decimal_parts(&number.value.to_string()) {
+            return Err("FTL numeric literal changes during binary64 conversion");
+        }
+        Ok(number)
+    }
+}
+
 impl From<FluentNumber> for FluentValue<'_> {
     fn from(input: FluentNumber) -> Self {
         FluentValue::Number(input)
