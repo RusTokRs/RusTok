@@ -161,6 +161,8 @@ These rules emit heuristic findings. Feature evaluation, macro
 expansion, Cargo lint configuration, and cross-function skip propagation are
 outside the source check.
 
+Unprepared SQL interpolation tracks direct formatted local bindings. Nested assignment updates the nearest tracked binding; a nested literal assignment does not erase potential dynamic evidence on an unproven path. Equality comparisons do not change binding state, and multiple execution calls on one line are all considered. String arguments must parse as single Rust string literals, not merely start and end with quotes. This remains a bounded lexical heuristic, not SQL taint analysis.
+
 The column-filtered update-trigger heuristic inspects migration SQL literals.
 It cannot establish which migrations are active, whether a BEFORE trigger
 changes a watched column, or whether a rollback definition is currently in use.

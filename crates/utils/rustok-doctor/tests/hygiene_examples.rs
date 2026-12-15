@@ -3234,3 +3234,31 @@ fn select_review_requires_a_call_in_a_tokio_shaped_macro() {
         .map(|f| f.line).collect();
     assert_eq!(lines, [2]);
 }
+
+#[test]
+fn sql_interpolation_preserves_outer_assignments_and_scans_all_calls_on_a_line() {
+    let source = r##"fn write(db: Db, input: &str) {
+    let mut sql = format!("SELECT {}", input);
+    sql == "SELECT 1";
+    db.execute_unprepared(&sql);
+    {
+        sql = "SELECT 1".to_owned();
+    }
+    db.execute_unprepared(&sql);
+    sql = "SELECT 1".to_owned();
+    db.execute_unprepared(&sql);
+    {
+        sql = alloc::format!("SELECT {}", input);
+    }
+    db.execute_unprepared(&sql);
+    let safe = format!("SELECT {}", 1);
+    db.execute_unprepared(&safe); db.execute_unprepared(&format!("SELECT {}", input));
+    db.execute_unprepared(&format!("SELECT {}", "prefix".to_owned() + input + "suffix"));
+    db.execute_unprepared(&format!("SELECT {}", r#"items"#));
+}
+"##;
+    let findings = rustok_doctor::scan_source(Path::new("src/sql.rs"), source);
+    let lines: Vec<_> = findings.iter().filter(|f| f.pattern_id == "P-RAW-SQL-INTERP")
+        .map(|f| f.line).collect();
+    assert_eq!(lines, [4, 8, 14, 16, 17]);
+}
