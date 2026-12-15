@@ -64,7 +64,7 @@ pub use category_delete::{TaxonomyCategoryDeleteCleanupPort, delete_module_leaf_
 #[cfg(feature = "server")]
 pub use category_hierarchy::{MAX_TAXONOMY_CATEGORY_DEPTH, lock_category_hierarchy_writer_in_tx};
 #[cfg(feature = "server")]
-pub use category_media_assignments::PreparedCategoryMediaAssignments;
+pub use category_media_assignments::{CategoryMediaRetainAttempt, CategoryMediaRetainPage, CategoryMediaRetainState, PreparedCategoryMediaAssignments};
 #[cfg(feature = "server")]
 pub use category_media_audit::{CategoryMediaAuditCursor, CategoryMediaAuditIssue, CategoryMediaAuditIssueKind, CategoryMediaAuditPage, CategoryMediaHold, CategoryMediaHoldPage, TaxonomyCategoryMediaAuditPort, MAX_CATEGORY_MEDIA_AUDIT_PAGE};
 #[cfg(feature = "server")]

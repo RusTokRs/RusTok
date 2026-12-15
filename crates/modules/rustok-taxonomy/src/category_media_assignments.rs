@@ -430,6 +430,161 @@ async fn ensure_unused_generation(txn: &DatabaseTransaction, id: Uuid) -> Taxono
     Ok(())
 }
 
+/// A local journal observation, never authority to release a Media hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CategoryMediaRetainState {
+    PendingCurrent,
+    PendingStale,
+    Committed,
+    InvalidEvidence,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CategoryMediaRetainAttempt {
+    pub assignment_id: Uuid,
+    pub category_id: Uuid,
+    pub media_id: Uuid,
+    pub presentation_revision: i64,
+    /// 0 is thumbnail, 1 is cover.
+    pub slot: i32,
+    pub state: CategoryMediaRetainState,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CategoryMediaRetainPage {
+    pub attempts: Vec<CategoryMediaRetainAttempt>,
+    pub next_after: Option<Uuid>,
+}
+
+fn observe_attempt(
+    attempt: &CategoryMediaRetainAttempt,
+    committed: bool,
+    intent: &str,
+    owner: Option<&taxonomy_term::Model>,
+    row: Option<&taxonomy_category_presentation::Model>,
+) -> CategoryMediaRetainState {
+    use CategoryMediaRetainState::*;
+    if attempt.assignment_id.is_nil() || attempt.category_id.is_nil()
+        || attempt.media_id.is_nil() || attempt.presentation_revision < 0
+        || !matches!(attempt.slot, 0 | 1)
+    {
+        return InvalidEvidence;
+    }
+    let Ok(intent) = serde_json::from_str::<serde_json::Value>(intent) else {
+        return InvalidEvidence;
+    };
+    let Some(before) = intent.get("before") else { return InvalidEvidence; };
+    if before.get("revision").and_then(serde_json::Value::as_i64)
+        != Some(attempt.presentation_revision)
+        || intent.get("actor").is_none()
+        || intent.get("backfill").and_then(serde_json::Value::as_bool).is_none()
+        || intent.get("input").is_none()
+        || intent.get("scope_type").is_none()
+        || intent.get("scope_value").and_then(serde_json::Value::as_str).is_none()
+        || intent.get("canonical_key").and_then(serde_json::Value::as_str).is_none()
+        || intent.get("owner_created_at").and_then(serde_json::Value::as_str).is_none()
+    {
+        return InvalidEvidence;
+    }
+    // A committed mark is historical evidence even after the category or
+    // assignment disappears. It says nothing about the current Media hold.
+    if committed {
+        return Committed;
+    }
+    let Some(owner) = owner else { return PendingStale; };
+    if owner.kind != TaxonomyTermKind::Category
+        || intent.get("scope_type") != Some(&serde_json::json!(owner.scope_type))
+        || intent.get("scope_value") != Some(&serde_json::json!(&owner.scope_value))
+        || intent.get("canonical_key") != Some(&serde_json::json!(&owner.canonical_key))
+        || intent.get("owner_created_at") != Some(&serde_json::json!(owner.created_at))
+    {
+        return PendingStale;
+    }
+    let Ok(current) = Snapshot::from_row(row) else { return InvalidEvidence; };
+    let Ok(current_json) = serde_json::to_value(current) else { return InvalidEvidence; };
+    if *before != current_json {
+        return PendingStale;
+    }
+    PendingCurrent
+}
+
+impl crate::TaxonomyService {
+    /// Bounded local inventory for an admitted tenant-wide operator. No intent,
+    /// actor or request payload is returned. A page is observational, not a
+    /// transaction fence; concurrent writers can change its classification.
+    pub async fn list_category_media_retain_attempts(
+        &self,
+        tenant: Uuid,
+        security: &rustok_core::SecurityContext,
+        context: &PortContext,
+        after: Option<Uuid>,
+        limit: u16,
+    ) -> TaxonomyResult<CategoryMediaRetainPage> {
+        use rustok_api::{Action, Resource};
+        use rustok_core::PermissionScope;
+        use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+        use std::collections::{BTreeMap, BTreeSet};
+
+        if security.get_scope(Resource::Taxonomy, Action::Read) != PermissionScope::All
+            || tenant.is_nil() || Uuid::parse_str(&context.tenant_id).ok() != Some(tenant)
+        {
+            return Err(TaxonomyError::forbidden("Category Media retain inventory requires tenant-wide read authority"));
+        }
+        if limit == 0 || limit > crate::MAX_CATEGORY_MEDIA_AUDIT_PAGE {
+            return Err(TaxonomyError::validation("Invalid Category Media retain inventory limit"));
+        }
+        let db = self.database();
+        let backend = db.get_database_backend();
+        let (sql, values) = match after {
+            Some(id) => (
+                "SELECT assignment_id, term_id, media_id, presentation_revision, slot, intent, committed
+                 FROM taxonomy_category_media_retain_attempts WHERE tenant_id=$1 AND assignment_id>$2
+                 ORDER BY assignment_id LIMIT $3",
+                vec![tenant.into(), id.into(), (i64::from(limit) + 1).into()],
+            ),
+            None => (
+                "SELECT assignment_id, term_id, media_id, presentation_revision, slot, intent, committed
+                 FROM taxonomy_category_media_retain_attempts WHERE tenant_id=$1
+                 ORDER BY assignment_id LIMIT $2",
+                vec![tenant.into(), (i64::from(limit) + 1).into()],
+            ),
+        };
+        let mut records = db.query_all_raw(Statement::from_sql_and_values(backend, sql, values)).await?;
+        let more = records.len() > usize::from(limit);
+        records.truncate(usize::from(limit));
+        let ids = records.iter().map(|r| r.try_get::<Uuid>("", "term_id"))
+            .collect::<Result<BTreeSet<_>, _>>()?;
+        if ids.is_empty() {
+            return Ok(CategoryMediaRetainPage { attempts: Vec::new(), next_after: None });
+        }
+        let owners: BTreeMap<_, _> = taxonomy_term::Entity::find()
+            .filter(taxonomy_term::Column::TenantId.eq(tenant))
+            .filter(taxonomy_term::Column::Id.is_in(ids.iter().copied()))
+            .all(db).await?.into_iter().map(|owner| (owner.id, owner)).collect();
+        let presentations: BTreeMap<_, _> = taxonomy_category_presentation::Entity::find()
+            .filter(taxonomy_category_presentation::Column::TenantId.eq(tenant))
+            .filter(taxonomy_category_presentation::Column::TermId.is_in(ids.iter().copied()))
+            .all(db).await?.into_iter().map(|row| (row.term_id, row)).collect();
+        let mut attempts = Vec::with_capacity(records.len());
+        for record in records {
+            let mut attempt = CategoryMediaRetainAttempt {
+                assignment_id: record.try_get("", "assignment_id")?,
+                category_id: record.try_get("", "term_id")?,
+                media_id: record.try_get("", "media_id")?,
+                presentation_revision: record.try_get("", "presentation_revision")?,
+                slot: record.try_get("", "slot")?,
+                state: CategoryMediaRetainState::InvalidEvidence,
+            };
+            let intent: String = record.try_get("", "intent")?;
+            attempt.state = observe_attempt(&attempt, record.try_get("", "committed")?, &intent,
+                owners.get(&attempt.category_id), presentations.get(&attempt.category_id));
+            attempts.push(attempt);
+        }
+        let next_after = if more { attempts.last().map(|a| a.assignment_id) } else { None };
+        Ok(CategoryMediaRetainPage { attempts, next_after })
+    }
+}
+
 /// Capture only real protected generations. Legacy assets have no hold
 /// identity and cannot produce a release fact.
 pub(crate) fn category_delete_detachments(
@@ -470,6 +625,33 @@ mod tests {
             image_media_id: image.map(Into::into), cover_media_id: cover.map(Into::into),
             expected_revision: Some(revision),
         }
+    }
+
+    #[test]
+    fn retain_inventory_distinguishes_current_stale_and_historical_attempts() {
+        use CategoryMediaRetainState::*;
+        let mut owner = owner(Uuid::new_v4(), Uuid::new_v4());
+        let asset = Uuid::new_v4();
+        let attempt = CategoryMediaRetainAttempt {
+            assignment_id: Uuid::new_v4(), category_id: owner.id, media_id: asset,
+            presentation_revision: 0, slot: 0, state: InvalidEvidence,
+        };
+        let intent = serde_json::json!({
+            "actor": rustok_api::PortActor::service("test"),
+            "scope_type": owner.scope_type,
+            "scope_value": &owner.scope_value,
+            "canonical_key": &owner.canonical_key,
+            "owner_created_at": owner.created_at,
+            "before": Snapshot::default(),
+            "input": input(0, Some(asset), None),
+            "backfill": false,
+        }).to_string();
+        assert_eq!(observe_attempt(&attempt, false, &intent, Some(&owner), None), PendingCurrent);
+        assert_eq!(observe_attempt(&attempt, false, &intent, None, None), PendingStale);
+        assert_eq!(observe_attempt(&attempt, true, &intent, None, None), Committed);
+        owner.canonical_key = "other".into();
+        assert_eq!(observe_attempt(&attempt, false, &intent, Some(&owner), None), PendingStale);
+        assert_eq!(observe_attempt(&attempt, false, "{}", Some(&owner), None), InvalidEvidence);
     }
 
     #[test]

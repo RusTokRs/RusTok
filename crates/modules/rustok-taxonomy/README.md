@@ -260,3 +260,14 @@ rollback refuses to discard any journal evidence. Existing transports and
 the temporary SQL fence remain unchanged. Source regressions are unrun.
 
 Embedded tenant hard-delete admission is now conservatively fenced by each owner when the local `tenants` relation exists at migration time. Taxonomy refuses deletion with legacy/protected Media slots or any retain journal history (including committed attempts until explicit retirement evidence is available). Media refuses native tenant cascades with live `taxonomy` holds. PostgreSQL uses nonwaiting relation/parent locks, read-committed visibility and RLS checks for parent admission; SQLite serializes writes. PostgreSQL tenant TRUNCATE is refused. New local Media-bearing rows/attempts cannot target a missing tenant. No cross-owner private-table query, synchronous release, or automatic tenant purge is added. Extracted profiles or a later-installed Tenant schema require separate coordinated retirement admission and verification; absence of a local trigger is not proof of safety. Existing temporary slot fence remains. Regression definitions are unrun.
+
+Staged administrative journal inventory now exposes a bounded, tenant-wide
+read-only Taxonomy service page with assignment UUID keyset continuation.
+It distinguishes pending attempts whose recorded owner and presentation
+snapshot still match, stale pending attempts, committed history and malformed
+evidence. It returns no stored intent or actor payload. The owner and
+presentation reads are observational, not a distributed or locked snapshot;
+no state grants release authority or proves a current Media hold. Administrative
+resolution, terminal-receipt recovery, transport wiring and tenant retirement
+remain open. The temporary SQL fence is unchanged. Regression definitions
+are unrun.
