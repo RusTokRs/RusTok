@@ -32,6 +32,7 @@ use rustok_channel::{
     CreateChannelTargetInput, ReorderChannelResolutionRulesInput, RequestFacts, ResolutionAction,
     ResolutionPredicate, UpdateChannelInput, UpdateChannelResolutionRuleInput, UpdateChannelTargetInput,
 };
+use rustok_channel_ports::{ChannelSelection, ChannelWriteReferenceError};
 use rustok_test_utils::{
     connect_postgres, create_postgres_database, drop_postgres_database_if_exists,
     postgres_database_url, unique_postgres_database_name,
@@ -900,6 +901,27 @@ async fn verify_oauth_binding_tenant_scope(db: &DatabaseConnection) -> TestResul
     Ok(())
 }
 
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database (RUSTOK_MIGRATION_SMOKE_ADMIN_URL)"]
+async fn channel_write_reference_port_pins_identity_until_consumer_commit() -> TestResult {
+    let admin_url = env::var("RUSTOK_MIGRATION_SMOKE_ADMIN_URL")?;
+    let admin = connect_postgres(&admin_url).await?;
+    let name = unique_postgres_database_name("channel_write_reference");
+    create_postgres_database(&admin, &name).await?;
+
+    let result = async {
+        let url = postgres_database_url(&admin_url, &name);
+        let db = connect_postgres(&url).await?;
+        install_owner_schema(&db).await?;
+        verify_consumer_identity_write_fence(&db).await
+    }
+    .await;
+    let cleanup = drop_postgres_database_if_exists(&admin, &name).await;
+    result?;
+    cleanup?;
+    Ok(())
+}
+
 async fn verify_consumer_identity_write_fence(db: &DatabaseConnection) -> TestResult {
     let tenant = Uuid::new_v4();
     seed_tenant(db, tenant, "consumer-identity-fence").await?;
@@ -914,12 +936,27 @@ async fn verify_consumer_identity_write_fence(db: &DatabaseConnection) -> TestRe
         .await?
         .id;
 
+    let reference = rustok_channel::ports::in_process_channel_write_reference_port();
+    let inactive = service
+        .create_channel(CreateChannelInput {
+            tenant_id: tenant,
+            slug: "retired".into(),
+            name: "Retired".into(),
+            settings: None,
+        })
+        .await?
+        .id;
+    service.set_channel_active(tenant, inactive, false).await?;
+    let retiring_write = db.begin().await?;
+    let retired = reference
+        .lock_channel_reference(&retiring_write, tenant, ChannelSelection::Id(inactive))
+        .await?;
+    assert_eq!(retired.slug, "retired");
+    retiring_write.rollback().await?;
     let consumer = db.begin().await?;
-    let identity = ChannelService::resolve_channel_identity_for_write_in_tx(
-        &consumer, tenant, None, Some("consumer"),
-    )
-    .await?
-    .ok_or("missing admitted identity")?;
+    let identity = reference
+        .lock_channel_reference(&consumer, tenant, ChannelSelection::Slug("consumer".into()))
+        .await?;
     assert_eq!(identity.id, channel_id);
     assert_eq!(identity.slug, "consumer");
 
@@ -941,25 +978,31 @@ async fn verify_consumer_identity_write_fence(db: &DatabaseConnection) -> TestRe
         [channel_id.into()],
     )).await?;
     let consumer = db.begin().await?;
-    assert!(ChannelService::resolve_channel_identity_for_write_in_tx(
-        &consumer, tenant, None, None,
-    ).await?.is_none());
     let refused = tokio::time::timeout(
         Duration::from_secs(3),
-        ChannelService::resolve_channel_identity_for_write_in_tx(
-            &consumer, tenant, Some(channel_id), Some("consumer"),
+        reference.lock_channel_reference(
+            &consumer,
+            tenant,
+            ChannelSelection::IdAndSlug {
+                id: channel_id,
+                slug: "consumer".into(),
+            },
         ),
-    ).await?;
-    assert!(matches!(refused, Err(ChannelError::Conflict(_))));
+    )
+    .await?;
+    assert!(matches!(
+        refused,
+        Err(ChannelWriteReferenceError::RetryTransaction(_))
+    ));
     consumer.rollback().await?;
     deleting.commit().await?;
 
     let retry = db.begin().await?;
     assert!(matches!(
-        ChannelService::resolve_channel_identity_for_write_in_tx(
-            &retry, tenant, Some(channel_id), None,
-        ).await,
-        Err(ChannelError::Validation(_))
+        reference
+            .lock_channel_reference(&retry, tenant, ChannelSelection::Id(channel_id),)
+            .await,
+        Err(ChannelWriteReferenceError::InvalidReference(_))
     ));
     retry.rollback().await?;
     Ok(())

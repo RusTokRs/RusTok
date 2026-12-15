@@ -3,6 +3,7 @@
 //! Provides transactional price authoring/cleanup and catalog price projections without
 //! exposing private Pricing persistence entities or table structures to Product.
 use rust_decimal::Decimal;
+use rustok_channel_ports::ChannelWriteReferencePort;
 use rustok_core::events::TransactionalEventBus;
 use rustok_core::events::ValidateEvent;
 use rustok_events::DomainEvent;
@@ -116,12 +117,18 @@ fn canonicalize_initial_price_channel_scope(
 /// Adapter providing ProductPricingPort backed by the native Pricing database.
 pub struct PricingProductPricingPortAdapter {
     _db: DatabaseConnection,
+    channel_write_reference: Arc<dyn ChannelWriteReferencePort>,
     event_bus: TransactionalEventBus,
 }
 
 impl PricingProductPricingPortAdapter {
     pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
-        Self { _db: db, event_bus }
+        Self {
+            _db: db,
+            channel_write_reference: rustok_channel::ports::in_process_channel_write_reference_port(
+            ),
+            event_bus,
+        }
     }
 
     async fn publish_price_updated_in_tx(
@@ -179,6 +186,7 @@ impl ProductPricingPort for PricingProductPricingPortAdapter {
                 entry.insert(variant_product_id);
             }
             let channel_scope = crate::services::pricing::scope::resolve_channel_scope_in_tx(
+                self.channel_write_reference.as_ref(),
                 txn,
                 tenant_id,
                 price.channel_id,
@@ -513,7 +521,7 @@ async fn resolve_storefront_list_channel(
     conn: &impl sea_orm::ConnectionTrait,
     variant_id: Uuid,
     slug: &str,
-) -> Result<Option<rustok_channel::ChannelIdentity>, ProductError> {
+) -> Result<Option<rustok_channel_ports::ChannelIdentity>, ProductError> {
     let tenant_id = rustok_product::services::catalog_references::variant_tenant_in_conn(
         conn, variant_id,
     )

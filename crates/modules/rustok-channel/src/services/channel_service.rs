@@ -11,6 +11,7 @@ use tracing::instrument;
 use uuid::Uuid;
 
 use rustok_api::{RuntimeLocale, TenantLocale, locale::resolve_by_locale_with_fallback};
+use rustok_channel_ports::ChannelIdentity;
 use rustok_core::{
     events::TransactionalEventBus, generate_id, resilience::retry::PostgresTransactionConflict,
 };
@@ -88,12 +89,6 @@ fn admin_catalog_page(requested: u32, total: u64) -> ChannelAdminPage {
         per_page: ADMIN_CATALOG_PAGE_SIZE,
         total,
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChannelIdentity {
-    pub id: Uuid,
-    pub slug: String,
 }
 
 /// A host-admitted publication capability. The writer still selects the transport.
@@ -3036,7 +3031,7 @@ impl ChannelService {
     /// PostgreSQL pins both FK-parent identities until commit without waiting
     /// for a competing destructive writer under the consumer's own row locks.
     /// This guarantees admission through commit, not perpetual existence.
-    pub async fn resolve_channel_identity_for_write_in_tx(
+    pub(crate) async fn resolve_channel_identity_for_write_in_tx(
         txn: &DatabaseTransaction,
         tenant_id: Uuid,
         channel_id: Option<Uuid>,

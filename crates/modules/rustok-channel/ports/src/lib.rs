@@ -19,6 +19,7 @@ mod active_selection;
 mod admin_options;
 mod public_module;
 mod public_options;
+mod write_reference;
 
 pub use active_identity::{CHANNEL_ACTIVE_IDENTITY_READ_CLAIM, ChannelActiveIdentityReadPort};
 pub use active_selection::{
@@ -38,6 +39,10 @@ pub use public_module::{
 pub use public_options::{
     ActiveChannelOption, CHANNEL_PUBLIC_OPTIONS_READ_CLAIM, ChannelPublicOptionsReadPort,
 };
+
+pub use write_reference::ChannelIdentity;
+#[cfg(feature = "embedded-write")]
+pub use write_reference::{ChannelWriteReferenceError, ChannelWriteReferencePort};
 
 #[cfg(any(feature = "grpc-client", feature = "grpc-server"))]
 pub mod grpc;

@@ -632,7 +632,7 @@ pub(crate) async fn resolve_requested_price_list_id(
 
 /// Base price identity is the tenant-resolved Channel, not its wire spelling.
 pub(super) fn base_price_channel_filter(
-    channel: Option<&rustok_channel::ChannelIdentity>,
+    channel: Option<&rustok_channel_ports::ChannelIdentity>,
 ) -> Condition {
     match channel {
         Some(channel) => Condition::any()

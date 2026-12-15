@@ -70,3 +70,17 @@ IDs are indistinguishable; an inconsistent pair is rejected. Callers use the
 trusted `channel:active_selection:read` service grant and bound the deadline.
 No selector means the caller selects its own unscoped behavior without invoking
 the port. This read is not the write-time channel identity lock.
+
+## Embedded write reference
+
+Enable `embedded-write` to use `ChannelWriteReferencePort`. It accepts the
+actual transaction of an authorized caller, a trusted tenant and an explicit
+ID, slug or pair. The Channel owner resolves that reference and retains its
+identity lock through the caller's commit or rollback. Active and inactive
+references are valid for management writes. An unscoped write does not call the
+port. A conflict requires rolling back and retrying the whole transaction;
+attempting to recover locally inside the failed transaction is not supported.
+
+This port is co-located and uses the optional SeaORM transaction type. It
+does not advertise a remote adapter. Read-only consumers do not need the
+`embedded-write` feature.

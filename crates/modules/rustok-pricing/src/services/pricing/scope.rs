@@ -5,7 +5,10 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
-use rustok_channel::{ChannelError, ChannelIdentity, ChannelService};
+use rustok_channel::{ChannelError, ChannelService};
+use rustok_channel_ports::{
+    ChannelIdentity, ChannelSelection, ChannelWriteReferenceError, ChannelWriteReferencePort,
+};
 use rustok_commerce_foundation::error::{CommerceError, CommerceResult};
 use rustok_core::error::{ErrorKind, RichError};
 
@@ -13,28 +16,16 @@ use super::resolution::{self, ResolutionError};
 use super::types::normalize_channel_slug;
 use crate::entities;
 
-/// Resolves an optional channel identity inside the caller transaction and verifies
-/// that every supplied identifier belongs to the supplied tenant.
-pub(crate) async fn resolve_channel_id_in_tx(
-    txn: &DatabaseTransaction,
-    tenant_id: Uuid,
-    channel_id: Option<Uuid>,
-    channel_slug: Option<&str>,
-) -> CommerceResult<Option<Uuid>> {
-    resolve_channel_identity_for_write(txn, tenant_id, channel_id, channel_slug)
-        .await
-        .map(|channel| channel.map(|model| model.id))
-}
-
 /// Resolves both persisted channel aliases so transaction participants cannot
 /// store an ID-only or slug-only scope that downstream projections cannot match.
 pub(crate) async fn resolve_channel_scope_in_tx(
+    owner: &dyn ChannelWriteReferencePort,
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
     channel_id: Option<Uuid>,
     channel_slug: Option<&str>,
 ) -> CommerceResult<Option<(Uuid, String)>> {
-    resolve_channel_identity_for_write(txn, tenant_id, channel_id, channel_slug)
+    resolve_channel_identity_for_write(owner, txn, tenant_id, channel_id, channel_slug)
         .await
         .map(|channel| channel.map(|model| (model.id, model.slug)))
 }
@@ -59,20 +50,51 @@ pub(crate) async fn resolve_channel_identity<C: ConnectionTrait>(
 
 /// Keep the owner identity alive until the Pricing write commits.
 pub(crate) async fn resolve_channel_identity_for_write(
+    owner: &dyn ChannelWriteReferencePort,
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
     channel_id: Option<Uuid>,
     channel_slug: Option<&str>,
 ) -> CommerceResult<Option<ChannelIdentity>> {
-    let normalized_slug = normalize_channel_slug(channel_slug);
-    ChannelService::resolve_channel_identity_for_write_in_tx(
-        txn,
-        tenant_id,
-        channel_id,
-        normalized_slug.as_deref(),
-    )
-    .await
-    .map_err(map_channel_error)
+    if tenant_id.is_nil() || channel_id.is_some_and(|id| id.is_nil()) {
+        return Err(CommerceError::Validation(
+            "Channel write scope requires non-nil tenant and channel IDs".into(),
+        ));
+    }
+    let slug = normalize_channel_slug(channel_slug);
+    let selector = match (channel_id, slug.clone()) {
+        (Some(id), Some(slug)) => ChannelSelection::IdAndSlug { id, slug },
+        (Some(id), None) => ChannelSelection::Id(id),
+        (None, Some(slug)) => ChannelSelection::Slug(slug),
+        (None, None) => return Ok(None),
+    };
+    let identity = owner
+        .lock_channel_reference(txn, tenant_id, selector)
+        .await
+        .map_err(|error| match error {
+            ChannelWriteReferenceError::InvalidReference(message) => {
+                CommerceError::Validation(message)
+            }
+            ChannelWriteReferenceError::RetryTransaction(message) => {
+                RichError::new(ErrorKind::Conflict, message)
+                    .with_error_code("PRICING_CHANNEL_WRITE_CONFLICT")
+                    .into()
+            }
+            ChannelWriteReferenceError::Storage(error) => CommerceError::Database(error),
+        })?;
+    if identity.id.is_nil()
+        || channel_id.is_some_and(|id| id != identity.id)
+        || normalize_channel_slug(Some(&identity.slug))
+            .is_none_or(|actual| slug.as_ref().is_some_and(|expected| expected != &actual))
+    {
+        return Err(RichError::new(
+            ErrorKind::Internal,
+            "Channel write reference returned an inconsistent identity",
+        )
+        .with_error_code("PRICING_CHANNEL_WRITE_REFERENCE_INVALID")
+        .into());
+    }
+    Ok(Some(identity))
 }
 
 fn map_channel_error(error: ChannelError) -> CommerceError {
@@ -87,12 +109,13 @@ fn map_channel_error(error: ChannelError) -> CommerceError {
 }
 
 pub(crate) async fn validate_channel_scope_in_tx(
+    owner: &dyn ChannelWriteReferencePort,
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
     channel_id: Option<Uuid>,
     channel_slug: Option<&str>,
 ) -> CommerceResult<()> {
-    resolve_channel_id_in_tx(txn, tenant_id, channel_id, channel_slug)
+    resolve_channel_identity_for_write(owner, txn, tenant_id, channel_id, channel_slug)
         .await
         .map(|_| ())
 }
@@ -247,3 +270,7 @@ pub(crate) fn validate_or_inherit_price_list_scope(
 
     Ok((channel_id, channel_slug))
 }
+
+#[cfg(test)]
+#[path = "write_reference_tests.rs"]
+mod write_reference_tests;

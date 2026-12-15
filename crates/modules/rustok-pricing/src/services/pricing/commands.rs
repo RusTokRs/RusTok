@@ -218,13 +218,18 @@ impl PricingService {
         }
         let txn = self.db.begin().await?;
         let price_list = resolve_active_price_list_tx(&txn, tenant_id, price_list_id).await?;
-        let (channel_id, channel_slug) =
-            match resolve_channel_scope_in_tx(&txn, tenant_id, channel_id, channel_slug.as_deref())
-                .await?
-            {
-                Some((id, slug)) => (Some(id), Some(slug)),
-                None => (None, None),
-            };
+        let (channel_id, channel_slug) = match resolve_channel_scope_in_tx(
+            self.channel_write_reference.as_ref(),
+            &txn,
+            tenant_id,
+            channel_id,
+            channel_slug.as_deref(),
+        )
+        .await?
+        {
+            Some((id, slug)) => (Some(id), Some(slug)),
+            None => (None, None),
+        };
 
         let mut active_price_list: entities::price_list::ActiveModel = price_list.clone().into();
         active_price_list.channel_id = Set(channel_id);
@@ -667,6 +672,7 @@ impl PricingService {
                     ));
                 }
                 validate_channel_scope_in_tx(
+                    self.channel_write_reference.as_ref(),
                     txn,
                     tenant_id,
                     price_list.channel_id,
@@ -684,9 +690,14 @@ impl PricingService {
             None => (None, channel_id, normalized_channel_slug),
         };
 
-        let resolved_channel =
-            resolve_channel_identity_for_write(txn, tenant_id, channel_id, channel_slug.as_deref())
-                .await?;
+        let resolved_channel = resolve_channel_identity_for_write(
+            self.channel_write_reference.as_ref(),
+            txn,
+            tenant_id,
+            channel_id,
+            channel_slug.as_deref(),
+        )
+        .await?;
         let scope = if price_list_id.is_none() {
             super::queries::base_price_channel_filter(resolved_channel.as_ref())
         } else {
@@ -874,6 +885,7 @@ impl PricingService {
             let normalized_channel_slug =
                 normalize_channel_slug(price_input.channel_slug.as_deref());
             let resolved_channel = resolve_channel_identity_for_write(
+                self.channel_write_reference.as_ref(),
                 &txn,
                 tenant_id,
                 price_input.channel_id,

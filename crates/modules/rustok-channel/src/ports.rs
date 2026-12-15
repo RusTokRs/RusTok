@@ -8,6 +8,9 @@ use rustok_channel_ports::{
     ActiveChannelSelection, ActiveChannelSelectionPort, CHANNEL_ACTIVE_SELECTION_CLAIM,
     ChannelSelection, normalize_channel_selection_slug,
 };
+use rustok_channel_ports::{
+    ChannelIdentity, ChannelWriteReferenceError, ChannelWriteReferencePort,
+};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -312,6 +315,58 @@ impl ActiveChannelSelectionPort for crate::ChannelService {
             tenant_id,
             id,
             slug: canonical_slug,
+        })
+    }
+}
+
+/// Embedded Channel participant in a caller-owned database transaction.
+pub fn in_process_channel_write_reference_port() -> std::sync::Arc<dyn ChannelWriteReferencePort> {
+    std::sync::Arc::new(EmbeddedChannelWriteReference)
+}
+
+struct EmbeddedChannelWriteReference;
+
+#[async_trait]
+impl ChannelWriteReferencePort for EmbeddedChannelWriteReference {
+    async fn lock_channel_reference(
+        &self,
+        transaction: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+        selector: ChannelSelection,
+    ) -> Result<ChannelIdentity, ChannelWriteReferenceError> {
+        use crate::ChannelError;
+
+        let (id, slug) = match &selector {
+            ChannelSelection::Id(id) => (Some(*id), None),
+            ChannelSelection::Slug(slug) => (None, Some(slug.as_str())),
+            ChannelSelection::IdAndSlug { id, slug } => (Some(*id), Some(slug.as_str())),
+        };
+        if slug.is_some_and(|slug| slug.trim().is_empty()) {
+            return Err(ChannelWriteReferenceError::InvalidReference(
+                "Channel write reference requires a non-empty slug".into(),
+            ));
+        }
+        crate::ChannelService::resolve_channel_identity_for_write_in_tx(
+            transaction,
+            tenant_id,
+            id,
+            slug,
+        )
+        .await
+        .map_err(|error| match error {
+            ChannelError::Conflict(message) => {
+                ChannelWriteReferenceError::RetryTransaction(message)
+            }
+            ChannelError::Database(error) => ChannelWriteReferenceError::Storage(error),
+            ChannelError::Validation(message) => {
+                ChannelWriteReferenceError::InvalidReference(message)
+            }
+            other => ChannelWriteReferenceError::InvalidReference(other.to_string()),
+        })?
+        .ok_or_else(|| {
+            ChannelWriteReferenceError::InvalidReference(
+                "Channel write reference is missing".into(),
+            )
         })
     }
 }
