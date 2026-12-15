@@ -563,3 +563,11 @@ not an instruction to erase a literal or nested NUMBER's visible fractional
 scale. Preserve inherited scale up to the explicit maximum before normalizing
 the selector. Regression sources exercise eager, lazy and prepared lookup,
 maximum clamping and plural selection. Runtime verification remains open.
+
+### Targeted DateTime / TimeZone parity follow-up
+
+IANA time-zone names now accept ASCII case variations in both the direct formatter
+and Fluent DATETIME admission/runtime, matching Intl identifier comparison. The
+bounded bundled chrono-tz database remains the authority; invalid zones and DST
+ambiguities remain typed failures. Direct and catalog regressions were added.
+Scoped Rust verification is pending maintainer execution.

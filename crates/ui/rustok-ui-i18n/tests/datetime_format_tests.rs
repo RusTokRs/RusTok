@@ -257,6 +257,34 @@ fn time_zone_conversion_handles_date_rollover_fractional_offsets_and_negative_in
 }
 
 #[test]
+fn iana_zone_names_are_ascii_case_insensitive() {
+    let formatter = UiDateTimeFormatter::new("en", Some(UiDateStyle::Long), Some(UiTimeStyle::Short))
+        .unwrap();
+    for (canonical, spelling) in [
+        ("America/New_York", "america/new_york"),
+        ("Asia/Kathmandu", "ASIA/KATHMANDU"),
+        ("UTC", "utc"),
+    ] {
+        assert_eq!(
+            formatter.format_unix_millis_in_time_zone(0, spelling).unwrap(),
+            formatter.format_unix_millis_in_time_zone(0, canonical).unwrap()
+        );
+        assert_eq!(
+            formatter.format_in_time_zone("2025-01-01T00:00:00Z", spelling).unwrap(),
+            formatter.format_in_time_zone("2025-01-01T00:00:00Z", canonical).unwrap()
+        );
+    }
+    assert_eq!(
+        formatter.format_in_time_zone("2025-03-09T02:30:00", "america/new_york"),
+        Err(DateTimeFormatError::NonexistentLocalTime)
+    );
+    assert_eq!(
+        formatter.format_in_time_zone("2025-11-02T01:30:00", "america/new_york"),
+        Err(DateTimeFormatError::AmbiguousLocalTime)
+    );
+}
+
+#[test]
 fn zoned_input_is_bounded_strict_and_never_infers_a_host_zone() {
     let formatter = UiDateTimeFormatter::new("en", Some(UiDateStyle::Long), None).unwrap();
     for zone in ["", " Europe/Paris", "Unknown/Zone", "../UTC", "UTC\n", "é"] {
@@ -309,7 +337,7 @@ fn fluent_datetime_zone_is_explicit_across_catalog_modes_and_uses_style_cache() 
 new-york = { DATETIME($instant, dateStyle: "long", timeStyle: "short", timeZone: "America/New_York") }
 tokyo = { DATETIME($instant, dateStyle: "long", timeStyle: "short", timeZone: "Asia/Tokyo") }
 utc = { DATETIME($instant, dateStyle: "long", timeStyle: "short", timeZone: "UTC") }
-literal = { DATETIME("2025-03-09T07:00:00Z", timeStyle: "medium", timeZone: "America/New_York") }
+literal = { DATETIME("2025-03-09T07:00:00Z", timeStyle: "medium", timeZone: "america/new_york") }
 field = Event
     .label = { DATETIME($instant, dateStyle: "long", timeStyle: "short", timeZone: "Asia/Tokyo") }
 "#;

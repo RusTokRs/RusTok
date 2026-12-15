@@ -301,9 +301,16 @@ fn parse_time_zone(value: &str) -> Result<Tz, DateTimeFormatError> {
     if value.is_empty() || value.len() > MAX_TIME_ZONE_LEN || !value.is_ascii() {
         return Err(DateTimeFormatError::InvalidTimeZone);
     }
-    value
-        .parse::<Tz>()
-        .map_err(|_| DateTimeFormatError::InvalidTimeZone)
+    // IANA identifiers are ASCII case-insensitive for ECMA-402 consumers.
+    // Preserve the fast canonical lookup; only noncanonical spelling needs
+    // to search the finite, compiled database (never the host environment).
+    value.parse::<Tz>().or_else(|_| {
+        chrono_tz::TZ_VARIANTS
+            .iter()
+            .copied()
+            .find(|zone| zone.name().eq_ignore_ascii_case(value))
+            .ok_or(DateTimeFormatError::InvalidTimeZone)
+    })
 }
 
 fn valid_year(datetime: NaiveDateTime) -> Result<NaiveDateTime, DateTimeFormatError> {

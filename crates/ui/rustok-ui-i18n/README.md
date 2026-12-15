@@ -256,7 +256,8 @@ and are **not** implemented by the current runtime:
   No options means medium date. Without a zone the existing ISO wall-time/UTC
   behavior is unchanged. An explicit IANA `timeZone` or Rust
   `format_in_time_zone` / `format_unix_millis_in_time_zone` uses bundled chrono-tz
-  rules, including DST and historical offsets. Zoned strings accept Z, ±HH:MM and
+  rules, including DST and historical offsets. IANA identifiers are ASCII case-insensitive.
+  Zoned strings accept Z, ±HH:MM and
   optional 1–9 fractional digits. Offset-free local times in gaps or overlaps
   are rejected; date-only values are not instants. The host chooses the zone.
   Localized zone-name display, fractional-second display, individual ECMA-402

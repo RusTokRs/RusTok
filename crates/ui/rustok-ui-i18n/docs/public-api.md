@@ -188,7 +188,7 @@ and wall times; `format_unix_millis` displays UTC instants. `DateTimeFormatError
 input. Fluent `DATETIME($date, dateStyle: "long", timeStyle: "short")` uses the source catalog
 locale, with numeric values interpreted as UTC milliseconds. No machine time-zone inference.
 
-For an explicit IANA zone, use `format_in_time_zone(value, zone)` or
+For an explicit IANA zone (ASCII case-insensitive identifier), use `format_in_time_zone(value, zone)` or
 `format_unix_millis_in_time_zone(millis, zone)`, or `DATETIME($instant, timeZone: "Europe/Paris")`.
 The latter takes a catalog-literal zone; dynamically chosen user zones use the Rust API.
 Zoned strings require time fields, and may include Z, ±HH:MM and 1–9 fractional digits.
