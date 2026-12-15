@@ -332,6 +332,43 @@ async fn media_validator_rejects_non_public_or_cross_tenant_reference() {
 }
 
 #[tokio::test]
+async fn presentation_rejects_nil_in_either_media_slot_even_with_permissive_validator() {
+    let (_db, service) = setup().await;
+    let tenant_id = Uuid::new_v4();
+    let category_id = create_term(&service, tenant_id, TaxonomyTermKind::Category, "Nil media").await;
+    let nil = Uuid::nil();
+    let valid = Uuid::new_v4();
+    // Deliberately permissive to prove the canonical owner performs this check.
+    let validator = FakeMediaValidator::new(tenant_id, [nil, valid]);
+    for (image, cover) in [
+        (Some(nil), None),
+        (None, Some(nil)),
+        (Some(valid), Some(nil)),
+        (Some(nil), Some(valid)),
+    ] {
+        let error = service.set_category_presentation(
+            tenant_id,
+            admin(),
+            category_id,
+            SetTaxonomyCategoryPresentationInput {
+                icon_key: None,
+                color: None,
+                image_media_id: image.map(Into::into),
+                cover_media_id: cover.map(Into::into),
+                expected_revision: Some(0),
+            },
+            Some(&validator),
+        ).await.expect_err("nil Media identity must not be admitted");
+        assert!(matches!(error, TaxonomyError::Validation(_)));
+    }
+    let current = service.get_category_presentation(tenant_id, admin(), category_id)
+        .await.expect("presentation read");
+    assert_eq!(current.revision, 0);
+    assert!(current.image_media_id.is_none());
+    assert!(current.cover_media_id.is_none());
+}
+
+#[tokio::test]
 async fn storage_boundary_rejects_tag_and_non_positive_revision() {
     let (db, service) = setup().await;
     let tenant_id = Uuid::new_v4();

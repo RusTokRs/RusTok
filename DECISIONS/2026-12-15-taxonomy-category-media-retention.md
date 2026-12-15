@@ -1,0 +1,136 @@
+# Durable Media retention for Taxonomy Category presentation
+
+- Date: 2026-12-15
+- Decision status: Proposed
+- Implementation status: Not started
+- Owners: rustok-taxonomy and rustok-media maintainers; Product and other Category consumers
+- Extends: [Product image Media reference retention](./2026-10-17-product-image-media-reference-retention.md), [Owner-local operations](./2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md), [Contract-first Fluid Architecture](./2026-12-13-contract-first-fluid-architecture.md)
+- Supersedes: None
+- Superseded by: None
+
+## Context
+
+Taxonomy owns the thumbnail and cover in `taxonomy_category_presentations`.
+The generic presentation writer and Product image adapter validate public Media
+delivery before a local presentation CAS. That read does not retain the asset.
+Media can delete it between validation and commit or after commit. Product image
+holds protect `product_images` only; they cannot represent a Taxonomy slot.
+The same risk applies to two slots sharing one asset and to category deletion.
+
+## Decision
+
+Reuse Media's existing durable reference protocol. Give each committed thumbnail
+or cover assignment its own server-allocated, never-reused UUID. Taxonomy owns
+the attachment and its identity; Media owns the exact hold. Acquire and confirm
+the hold before publishing an assignment. Release replaced or detached holds
+only on positive evidence of committed removal. The host selects paired Media
+admission and retention ports from the same authority. No new delivery backend
+or Product-specific retention queue.
+
+## Sources of truth and ownership
+
+Taxonomy owns slot state, attachment identity and presentation revision. Media
+owns assets, public delivery and the durable hold keyed by tenant, owner module
+`taxonomy`, assignment UUID and asset UUID. Product owns consumer membership
+and its authorization, not the hold. Distribution may compose the owner ports;
+no cross-owner private-table access or embedded fallback for a selected remote
+Media authority. SEO and storefront URLs remain derived projections.
+
+## Invariants
+
+### Allowed states
+
+- An empty slot has no live assignment; a populated protected slot has its own
+  exact matching hold. Two slots sharing an asset have distinct assignment IDs.
+- An unchanged attachment keeps its identity when presentation text changes.
+- A failed or ambiguous local commit may leave a conservative orphan hold until
+  reconciliation. It must never cause early release.
+
+### Forbidden states
+
+- Using a Category ID, slot name, revision or asset ID alone as a reusable hold
+  identity. In particular A → B → A must allocate a new identity for the last A.
+- Using a Product image reference identity or accepting a client-supplied UUID.
+- Publishing an unconfirmed hold, treating a historical receipt as live proof,
+  or releasing a potentially live or provisionally retained attachment.
+- Requiring synchronous Media availability to clear an existing slot or delete
+  an otherwise admissible Category.
+
+## Non-goals
+
+No changes to upload transport, SEO routes, image rendition, hierarchy,
+Product image retention, frontend contract, or category deletion policy.
+No distributed SQL transaction and no new module-specific outbox.
+
+## Data, transaction, and concurrency boundary
+
+After owner admission and public-image validation, allocate assignment IDs for
+changed nonempty slots and retain them using the selected Media owner. Confirm
+current holds by exact lookup before the local write. A resumable idempotent
+attempt must preserve its prepared IDs and may not replay a released generation.
+
+Serialize the local mutation on the canonical Category row. Revalidate Product
+membership where applicable and presentation CAS/slot identity under the
+existing lock order. Persist slot UUID and asset together and preserve the other
+slot. Capture removed assignment facts in the same transaction. A losing writer
+must not release its candidate during unwind. Clear and deletion capture removal
+without synchronous Media calls; existing Product deletion blockers still apply.
+All canonical writers, including generic Taxonomy presentation and deletion,
+must participate before enforcement.
+
+## Context dimensions
+
+Tenant, actor, delegation, effective module policy, trace, deadline and attempt
+identity come from admitted context. Locale and channel affect public delivery,
+not hold identity. Timezone and currency do not participate. Media must authorize
+the exact Taxonomy owner namespace for retain, confirm and release.
+
+## Events and projections
+
+Use the selected transactional Events writer to publish a typed committed
+detachment fact only when the named Media release consumer and replay contract
+are wired. The consumer releases the exact old hold and acknowledges only after
+confirming its absence. Never release based on a single orphan scan. Provide
+bounded owner reconciliation for missing, mismatched and orphan holds; repair
+requires positive removal evidence or authorized quiescent recovery. No search
+or SEO projection is authoritative for retention.
+
+## Failure semantics
+
+Missing or inconsistent retention authority refuses new assignments. Timeout or
+unknown commit leaves the candidate conservatively retained. A failed asynchronous
+release must not report a committed local clear as failed. Missing public
+delivery omits the image; a hold is not a visibility or delivery guarantee.
+
+## Migration and cutover
+
+Use new migrations, not edits to shipped migrations. Add assignment identities
+and paired-slot constraints in a staged rollout. Before enforcing, quiesce old
+writers and destructive Media operations for the cutover, inventory legacy
+references, retain and confirm each existing assignment, and reconcile exact
+coverage. Do not silently clear missing assets or guess their identities. Enable
+enforcement only with all writers and the release subscriber wired; verify both
+embedded and admitted remote Media profiles. No readiness claim from nullable
+columns, descriptors or partial code. Rollback must not allow unprotected writes.
+
+## Alternatives considered
+
+Read-only public validation cannot prevent deletion. Category-level or asset-level
+stable reference IDs have ABA hazards. A foreign key into Media storage does not
+work with independently deployed owners. Copying the Product release queue
+would duplicate durable delivery without a new requirement.
+
+## Verification
+
+Require PostgreSQL integration for retain/delete races, concurrent replacements,
+same-asset dual slots, A → B → A, repeated and ambiguous attempts, failed release
+and replay, clear without Media, category deletion, tenant isolation, and
+legacy backfill/reconciliation. Verify actual Media hold identity and deletion
+refusal through each admitted profile. Source-only checks do not prove runtime
+coverage.
+
+## Consequences
+
+This proposal introduces a cross-owner lifecycle contract, not active retention.
+Until accepted and implemented with the complete cutover, existing Category
+image commands remain public-image validation plus local CAS only.

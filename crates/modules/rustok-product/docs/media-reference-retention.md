@@ -213,3 +213,7 @@ no durable hold is established by this path. A valid asset can disappear after
 validation, leaving an unavailable reference. Category cover/thumbnail slot
 retention requires its own Taxonomy owner identity and reconciliation contract;
 never reuse Product image IDs or claim category retention from this workflow.
+
+The proposed [Taxonomy Category Media retention ADR](../../../../DECISIONS/2026-12-15-taxonomy-category-media-retention.md)
+records the owner boundary and required all-writer cutover. It is not an active
+retention capability.

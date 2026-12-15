@@ -172,10 +172,6 @@ impl TaxonomyService {
             ));
         }
 
-        if input.image_media_id.is_some_and(|id| id.into_uuid().is_nil()) {
-            return Err(TaxonomyError::validation("Category image identity cannot be nil"));
-        }
-
         // Before asking Media, reject a target outside this owner or tenant.
         load_module_category_for_image(self.database(), tenant_id, target, None).await?;
         validate_media_references(media_validator, tenant_id, input.image_media_id, None).await?;
@@ -340,6 +336,15 @@ async fn validate_media_references(
     image_media_id: Option<TaxonomyCategoryMediaId>,
     cover_media_id: Option<TaxonomyCategoryMediaId>,
 ) -> TaxonomyResult<()> {
+    // A permissive or incorrectly configured external validator cannot turn
+    // a nil UUID into a valid canonical presentation reference.
+    if image_media_id.is_some_and(|id| id.into_uuid().is_nil())
+        || cover_media_id.is_some_and(|id| id.into_uuid().is_nil())
+    {
+        return Err(TaxonomyError::validation(
+            "Category Media reference identity cannot be nil",
+        ));
+    }
     if image_media_id.is_none() && cover_media_id.is_none() {
         return Ok(());
     }
