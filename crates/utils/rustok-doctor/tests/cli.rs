@@ -614,6 +614,42 @@ fn staged_scan_uses_index_manifests() {
     }
 }
 
+#[test]
+fn malformed_selected_manifests_fail_the_scan() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    fs::create_dir(root.join("owner")).unwrap();
+    fs::write(root.join("owner/lib.rs"), "use helper::Fixture;\n").unwrap();
+    let manifest = root.join("owner/Cargo.toml");
+    fs::write(&manifest, "[dev-dependencies]\nhelper = \"1\"\n").unwrap();
+    git(root, &["add", "owner"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor Test",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "baseline",
+        ],
+    );
+    fs::write(&manifest, "[dev-dependencies\n").unwrap();
+    for selector in [&["--diff", "HEAD", "--only-new"][..], &["--path", "owner"]] {
+        let args = [selector, &["--json"]].concat();
+        let output = doctor(root, &args);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty());
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            stderr.contains(&Path::new("owner").join("Cargo.toml").display().to_string()),
+            "{stderr}"
+        );
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn git_root_preserves_native_path_bytes() {

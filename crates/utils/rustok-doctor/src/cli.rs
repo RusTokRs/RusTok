@@ -276,7 +276,9 @@ fn load_dev_only_crates_by_manifest(
                     None => discovery::read_manifest(root, &path)?,
                 };
                 if let Some(content) = content {
-                    manifests.insert(path, parse_dev_only_crates(&content));
+                    let dev_only = parse_dev_only_crates(&content)
+                        .map_err(|error| format!("{}: {error}", path.display()))?;
+                    manifests.insert(path, dev_only);
                     break;
                 }
                 absent.insert(path);

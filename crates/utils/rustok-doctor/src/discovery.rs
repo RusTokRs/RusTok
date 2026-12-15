@@ -303,8 +303,13 @@ fn changed_manifest_dirs(
             .get(&path)
             .map(|target| read(root, target))
             .transpose()?;
-        if current.as_deref().map(parse_dev_only_crates)
-            != previous.as_deref().map(parse_dev_only_crates)
+        let dev_only = |manifest: Option<&str>| {
+            manifest
+                .map(parse_dev_only_crates)
+                .transpose()
+                .map_err(|error| format!("{}: {error}", path.display()))
+        };
+        if dev_only(current.as_deref())? != dev_only(previous.as_deref())?
             && let Some(parent) = path.parent()
         {
             changed.insert(parent.to_path_buf());
