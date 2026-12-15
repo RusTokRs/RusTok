@@ -510,16 +510,16 @@ pub(crate) fn scan_crate_source_with_status(
     content: &str,
     dev_only_crates: &BTreeSet<String>,
 ) -> (Vec<Finding>, Option<String>) {
-    scan_crate_source_observed(path, content, dev_only_crates, |_| {})
+    scan_crate_source_observed(path, content, dev_only_crates, |_, _, _, _| {})
 }
 
-// The migration fixture observer sees the same SQL scope eligibility as
-// the production rule. It does not publish or alter findings.
+// Migration fixtures observe the scanner's existing SQL, lexical guard
+// and AST file eligibility. The observer never publishes findings.
 fn scan_crate_source_observed(
     path: &Path,
     content: &str,
     dev_only_crates: &BTreeSet<String>,
-    mut observe_sql_line: impl FnMut(usize),
+    mut observe_line: impl FnMut(usize, bool, bool, bool),
 ) -> (Vec<Finding>, Option<String>) {
     let file = source::report_path(path);
     let name = path
@@ -749,9 +749,10 @@ fn scan_crate_source_observed(
             pending_test = true;
         }
         let test_context = scan.test_file || !test_scopes.is_empty() || pending_test;
-        if sql_scope_eligible(has_unprepared_sql, test_context, scan.migration) {
-            observe_sql_line(line_number);
-        }
+        observe_line(line_number,
+            sql_scope_eligible(has_unprepared_sql, test_context, scan.migration),
+            !test_context && !scan.build_file,
+            !scan.test_file && !scan.build_file && !scan.vendored);
         if pending_test {
             if opens > 0 {
                 test_scopes.push(depth);

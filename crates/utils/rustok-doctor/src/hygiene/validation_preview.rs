@@ -1,5 +1,5 @@
 //! D04.2 fixture consumer. The production lexical rule is not replaced.
-use std::ops::Range;
+use std::{collections::{BTreeMap, BTreeSet}, ops::Range, path::Path};
 
 use syn::{Expr, spanned::Spanned};
 
@@ -153,14 +153,31 @@ fn operation_name(name: &syn::Ident, prefixes: &[&str]) -> bool {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CheckKind { Admission, Validation, OptionResult }
 
-fn rejecting_target(guard: &syn::ExprIf) -> Option<(CheckKind, &Expr)> {
+fn rejecting_condition(guard: &syn::ExprIf) -> Option<&Expr> {
     if !guard.attrs.is_empty() || guard.else_branch.is_some() { return None; }
     let [syn::Stmt::Expr(Expr::Return(ret), _)] = guard.then_branch.stmts.as_slice() else { return None; };
     if !ret.attrs.is_empty() { return None; }
     let rejected = ret.expr.as_deref().and_then(result_status) == Some(false)
         || matches!(ret.expr.as_deref(), Some(Expr::Path(path))
             if path.attrs.is_empty() && path.qself.is_none() && path.path.is_ident("None"));
-    if !rejected { return None; }
+    rejected.then_some(guard.cond.as_ref())
+}
+
+fn rejecting_decision(guard: &syn::ExprIf) -> Option<&Expr> {
+    let Expr::Unary(negated) = rejecting_condition(guard)? else { return None; };
+    if !negated.attrs.is_empty() || !matches!(&negated.op, syn::UnOp::Not(_)) { return None; }
+    let Expr::Path(path) = negated.expr.as_ref() else { return None; };
+    (path.attrs.is_empty() && path.qself.is_none() && path.path.get_ident().is_some())
+        .then_some(negated.expr.as_ref())
+}
+
+fn validation_target(expr: &Expr) -> Option<&Expr> {
+    let (name, target) = target_call(expr)?;
+    super::ast::predicate_method_name(&name.to_string()).then_some(target)
+}
+
+fn rejecting_target(guard: &syn::ExprIf) -> Option<(CheckKind, &Expr)> {
+    rejecting_condition(guard)?;
     if let Some((call, positive)) = predicate(&guard.cond)
         && !positive
     {
@@ -237,9 +254,12 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
         });
     result.incomplete |= lifecycle_incomplete;
     let targets_incomplete = dataflow::visit_ordered_targets(&file,
-        |guard| rejecting_target(guard).map(|(_, target)| target), operation_target,
+        |guard| rejecting_target(guard).map(|(_, target)| target),
+        rejecting_decision, validation_target, operation_target,
         |guard, operation, relation| {
-            let Some((kind, _)) = rejecting_target(guard) else { return; };
+            let kind = if let Some((kind, _)) = rejecting_target(guard) { kind }
+                else if rejecting_decision(guard).is_some() { CheckKind::Validation }
+                else { return; };
             let mutation = matches!(operation, Expr::Try(_));
             let rule_id = match relation {
                 TargetRelation::GuardBeforeDifferentBinding
@@ -295,6 +315,79 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
     result.candidates.sort_by_key(|candidate| (candidate.sink.start, candidate.guard.start));
     result.candidates.dedup();
     Ok(result)
+}
+
+const RULES: [&str; 8] = [
+    "P-CHECK-THEN-UNWRAP", "P-RUST-INVERTED-RESULT-GUARD",
+    "P-RUST-IGNORED-VALIDATION-RESULT", "P-RUST-VALIDATION-BEFORE-SUCCESS",
+    "P-RUST-GUARD-TARGET-MISMATCH", "P-RUST-MUTATION-BEFORE-VALIDATION",
+    "P-RUST-VALIDATION-RESULT-REPLACED", "P-RUST-STALE-VALIDATION",
+];
+
+type Key = (&'static str, usize);
+
+#[derive(Debug, Default)]
+struct Parity {
+    shared: Vec<Key>,
+    legacy_only: Vec<Key>,
+    preview_only: Vec<Key>,
+    excluded: Vec<Key>,
+    multiple_evidence: Vec<(Key, usize)>,
+    incomplete: bool,
+}
+
+// Compare rule ID and the legacy-oriented source anchor, not just line.
+// Preserve the raw byte ranges in Preview and count multiple witnesses
+// separately. Anchor differences are visible deltas, never coerced matches.
+fn compare_fixture_at(path: &Path, original: &str) -> Parity {
+    let mut lexical = BTreeSet::new();
+    let mut ast = BTreeSet::new();
+    let (findings, parse_error) = super::scan_crate_source_observed(
+        path, original, &BTreeSet::new(), |line, _, guard, production_ast| {
+            if guard { lexical.insert(line); }
+            if production_ast { ast.insert(line); }
+        });
+    let legacy: BTreeSet<Key> = findings.into_iter()
+        .filter(|finding| RULES.contains(&finding.pattern_id))
+        .map(|finding| (finding.pattern_id, finding.line)).collect();
+    let Ok(preview) = preview(original) else {
+        return Parity { legacy_only: legacy.into_iter().collect(), incomplete: true,
+            ..Parity::default() };
+    };
+    let starts: Vec<_> = std::iter::once(0)
+        .chain(original.match_indices('\n').map(|(offset, _)| offset + 1)).collect();
+    let line_at = |offset| starts.partition_point(|start| *start <= offset);
+    let mut counts = BTreeMap::new();
+    let mut excluded = BTreeSet::new();
+    let mut record = |rule, offset| {
+        let line = line_at(offset);
+        let key = (rule, line);
+        let eligible = if rule == CHECK_THEN_UNWRAP.id() { &lexical } else { &ast };
+        if eligible.contains(&line) {
+            *counts.entry(key).or_insert(0usize) += 1;
+        } else { excluded.insert(key); }
+    };
+    for candidate in preview.candidates {
+        record(candidate.rule_id, candidate.guard.start);
+    }
+    for candidate in preview.lifecycle.into_iter().chain(preview.replacements) {
+        record(candidate.rule_id, candidate.success.map_or(candidate.source.start, |range| range.start));
+    }
+    for candidate in preview.targets {
+        let anchor = if candidate.rule_id == RUST_MUTATION_BEFORE_VALIDATION.id() {
+            candidate.guard.start
+        } else { candidate.operation.start };
+        record(candidate.rule_id, anchor);
+    }
+    let projected: BTreeSet<_> = counts.keys().copied().collect();
+    Parity {
+        shared: legacy.intersection(&projected).copied().collect(),
+        legacy_only: legacy.difference(&projected).copied().collect(),
+        preview_only: projected.difference(&legacy).copied().collect(),
+        excluded: excluded.into_iter().collect(),
+        multiple_evidence: counts.into_iter().filter(|(_, count)| *count > 1).collect(),
+        incomplete: preview.incomplete || parse_error.is_some(),
+    }
 }
 
 #[test]
@@ -719,4 +812,72 @@ fn same_value_self_assignment_is_not_selected_as_stale() {
 }"#;
     assert!(preview(text).unwrap().targets.iter().all(|candidate|
         candidate.rule_id != RUST_STALE_VALIDATION.id()));
+}
+
+#[test]
+fn named_validation_decision_retains_original_target_version() {
+    let text = r#"fn f(mut input: Input, other: Input) -> Result<(), E> {
+    let decision = validate(input);
+    input = other;
+    if !decision { return Err(error); }
+    save(input)?;
+    Ok(())
+}"#;
+    let result = preview(text).unwrap();
+    assert!(result.targets.iter().any(|candidate| candidate.rule_id == RUST_STALE_VALIDATION.id()));
+    let parity = compare_fixture_at(Path::new("src/service.rs"), text);
+    assert!(parity.shared.contains(&(RUST_STALE_VALIDATION.id(), 5)), "{parity:?}");
+}
+
+#[test]
+fn named_decision_recomputed_for_final_target_is_not_stale() {
+    let text = r#"fn f(mut input: Input, other: Input) -> Result<(), E> {
+    let mut decision = validate(input);
+    input = other;
+    decision = validate(input);
+    if !decision { return Err(error); }
+    save(input)?;
+    Ok(())
+}"#;
+    assert!(preview(text).unwrap().targets.iter().all(|candidate|
+        candidate.rule_id != RUST_STALE_VALIDATION.id()));
+}
+
+#[test]
+fn parity_separates_lexical_and_ast_scope_eligibility() {
+    let text = r#"fn f(value: Option<u8>) {
+    if value.is_some() { value.unwrap(); }
+    validate();
+}"#;
+    let normal = compare_fixture_at(Path::new("src/service.rs"), text);
+    assert!(normal.shared.contains(&(CHECK_THEN_UNWRAP.id(), 2)));
+    assert!(normal.shared.contains(&(RUST_IGNORED_VALIDATION_RESULT.id(), 3)));
+    let vendored = compare_fixture_at(Path::new("src/vendored/service.rs"), text);
+    assert!(vendored.shared.contains(&(CHECK_THEN_UNWRAP.id(), 2)));
+    assert!(vendored.excluded.contains(&(RUST_IGNORED_VALIDATION_RESULT.id(), 3)));
+    for path in ["build.rs", "tests/service.rs"] {
+        let parity = compare_fixture_at(Path::new(path), text);
+        assert!(parity.shared.is_empty() && parity.preview_only.is_empty());
+        assert_eq!(parity.excluded.len(), 2);
+    }
+}
+
+#[test]
+fn parity_retains_same_line_witness_count_and_parse_failure() {
+    let text = "fn f() { validate(); authorize(); }";
+    let parity = compare_fixture_at(Path::new("src/service.rs"), text);
+    assert_eq!(parity.shared, [(RUST_IGNORED_VALIDATION_RESULT.id(), 1)]);
+    assert_eq!(parity.multiple_evidence, [((RUST_IGNORED_VALIDATION_RESULT.id(), 1), 2)]);
+    assert!(compare_fixture_at(Path::new("src/service.rs"), "fn f( {").incomplete);
+}
+
+#[test]
+fn parity_does_not_erase_legacy_only_or_preview_only_candidates() {
+    let text = r#"fn f(value: Option<u8>, other: Option<u8>) {
+    if value.is_some() { let value = other; value.unwrap(); }
+    if other.is_none() { other.unwrap(); }
+}"#;
+    let parity = compare_fixture_at(Path::new("src/service.rs"), text);
+    assert!(parity.legacy_only.contains(&(CHECK_THEN_UNWRAP.id(), 2)));
+    assert!(parity.preview_only.contains(&(CHECK_THEN_UNWRAP.id(), 3)));
 }

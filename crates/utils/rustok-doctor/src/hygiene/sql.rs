@@ -470,7 +470,9 @@ mod flow_preview {
     fn compare_fixture_at(path: &std::path::Path, original: &str) -> Result<Parity, syn::Error> {
         let mut eligible = BTreeSet::new();
         let (legacy, parse_error) = super::super::scan_crate_source_observed(
-            path, original, &BTreeSet::new(), |line| { eligible.insert(line); });
+            path, original, &BTreeSet::new(), |line, sql, _, _| {
+                if sql { eligible.insert(line); }
+            });
         let legacy: BTreeSet<_> = legacy.into_iter()
             .filter(|finding| finding.pattern_id == RAW_SQL_INTERP.id())
             .map(|finding| finding.line).collect();

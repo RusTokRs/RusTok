@@ -645,6 +645,8 @@ pub(crate) fn visit_result_lifecycle(
 pub(crate) fn visit_ordered_targets(
     file: &syn::File,
     mut select_guard: impl for<'a> FnMut(&'a syn::ExprIf) -> Option<&'a syn::Expr>,
+    mut select_decision: impl for<'a> FnMut(&'a syn::ExprIf) -> Option<&'a syn::Expr>,
+    mut select_validation: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
     mut select_operation: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
     mut visit: impl FnMut(&syn::ExprIf, &syn::Expr, TargetRelation),
 ) -> bool {
@@ -682,11 +684,36 @@ pub(crate) fn visit_ordered_targets(
             if !solution.at(id).is_some_and(State::is_reachable) { continue; }
             match &node.kind {
                 NodeKind::IfFalse(owner) => {
-                    let Some(target) = select_guard(owner) else { continue; };
-                    match operand(target, &mut work) {
-                        Ok(Some(identity)) => guards.push((id, *owner, identity)),
-                        Ok(None) => incomplete = true,
-                        Err(_) => return true,
+                    if let Some(target) = select_guard(owner) {
+                        match operand(target, &mut work) {
+                            Ok(Some(identity)) => guards.push((id, *owner, identity, id, false)),
+                            Ok(None) => incomplete = true,
+                            Err(_) => return true,
+                        }
+                    } else if let Some(decision) = select_decision(owner) {
+                        // Resolve the decision at its condition operand,
+                        // then recover the original validation argument.
+                        let (decision_binding, version, decision_node) = match operand(decision, &mut work) {
+                            Ok(Some(identity)) => identity,
+                            Ok(None) => { incomplete = true; continue; }
+                            Err(_) => return true,
+                        };
+                        let Some(definition) = analysis.definitions.get(version.0) else { return true; };
+                        if definition.kind != super::DefinitionKind::Declaration { continue; }
+                        let Some(node) = analysis.graph.node(definition.node) else { return true; };
+                        let Some(value) = rhs(&node.kind, definition.kind) else { continue; };
+                        let Some(target) = select_validation(value) else { continue; };
+                        let identity = match operand(target, &mut work) {
+                            Ok(Some(identity)) => identity,
+                            Ok(None) => { incomplete = true; continue; }
+                            Err(_) => return true,
+                        };
+                        if identity.0 == decision_binding { continue; }
+                        match analysis.graph.dominates(definition.node, decision_node, &mut work) {
+                            Ok(true) => guards.push((id, *owner, identity, definition.node, true)),
+                            Ok(false) => {}
+                            Err(_) => return true,
+                        }
                     }
                 }
                 NodeKind::Try(expression) | NodeKind::Call(expression) => {
@@ -700,10 +727,10 @@ pub(crate) fn visit_ordered_targets(
                 _ => {}
             }
         }
-        for &(continuation, guard, (checked, checked_definition, check_node)) in &guards {
+        for &(continuation, guard, (checked, checked_definition, check_node), validated_at, named) in &guards {
             for &(operation, expression, (target, target_definition, target_node)) in &operations {
                 if work.charge(1).is_err() { return true; }
-                if checked == target && checked_definition == target_definition
+                if !named && checked == target && checked_definition == target_definition
                     && matches!(expression, syn::Expr::Try(_))
                 {
                     match analysis.graph.dominates(operation, check_node, &mut work) {
@@ -730,14 +757,15 @@ pub(crate) fn visit_ordered_targets(
                     };
                     if !replacement { continue; }
                     // Never emit from a branch-local replacement.
-                    match (analysis.graph.dominates(continuation, definition.node, &mut work),
-                        analysis.graph.dominates(definition.node, target_node, &mut work)) {
-                        (Ok(true), Ok(true)) => {}
-                        (Ok(_), Ok(_)) => continue,
+                    match (analysis.graph.dominates(validated_at, definition.node, &mut work),
+                        analysis.graph.dominates(definition.node, target_node, &mut work),
+                        analysis.graph.dominates(continuation, operation, &mut work)) {
+                        (Ok(true), Ok(true), Ok(true)) => {}
+                        (Ok(_), Ok(_), Ok(_)) => continue,
                         _ => return true,
                     }
                     let mut rechecked = false;
-                    for &(fresh, _, (binding, version, _)) in &guards {
+                    for &(fresh, _, (binding, version, _), _, _) in &guards {
                         if work.charge(1).is_err() { return true; }
                         if binding != target || version != target_definition { continue; }
                         // A possible fresh check on a route to the operation
@@ -752,7 +780,7 @@ pub(crate) fn visit_ordered_targets(
                     if !rechecked {
                         visit(guard, expression, TargetRelation::GuardBeforeReplacement);
                     }
-                } else if checked != target {
+                } else if !named && checked != target {
                     match analysis.graph.dominates(continuation, operation, &mut work) {
                         Ok(true) => {}
                         Ok(false) => continue,

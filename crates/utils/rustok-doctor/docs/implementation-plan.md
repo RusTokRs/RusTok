@@ -192,15 +192,24 @@ target work and evidence, not functionality that already exists.
   target replacements dominating a propagated mutation; possible fresh
   checks suppress stale candidates. Five fixtures authored, unrun.
   Input main: `4d70d6c2d86523b9b4a4c05ed0262b50a448b6f6`.
-- Next implementation task: D04.2 — reconcile the eight fixture producers
-  (including named-decision stale guards, repeated loop checks and opaque
-  consumers), establish the acceptance matrix and compare legacy findings
-  before D04.3. Nested success expressions, alias completeness, type and
+- D04.2 reconciliation slice: named rejecting decisions recover the
+  selected declaration and original validated operand via definition identity;
+  the old version must precede the explicit replacement and the rejecting
+  continuation must dominate the mutation. Fixture comparison projects all
+  eight rule IDs to legacy-oriented line anchors, preserves multiple
+  witnesses and separate exclusions, and retains parse/coverage failure.
+  Existing scanner eligibility is observed independently for SQL, lexical
+  guard and AST file rules. Five fixtures authored, unrun.
+  Input main: `0aa30197ccd79a023dd05bd46700d06317774ad8`.
+- Next implementation task: D04.2 — refine repeated-loop guard outcomes and
+  opaque consumer coverage, audit remaining fixture assertions and complete
+  the acceptance matrix before D04.3 corpus reconciliation. Named decision
+  reassignment, nested success expressions, alias completeness, type and
   predicate resolution, suspension and arbitrary mutations remain limited.
   D04.1 verification, D03 real-consumer exit evidence, D04.3 corpus parity
   and scoped verification remain outstanding; no verified closure or cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D04.2 validation invalidation fixture projection (see above).
+- Latest implementation slice: D04.2 validation comparison and named decisions (see above).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
