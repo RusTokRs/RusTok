@@ -3,6 +3,8 @@
 //! A bounded reverse walk stops at whole-binding definitions; unknown effects
 //! remain visible and never erase uncertainty from the returned answer.
 
+mod transfer;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use proc_macro2::Span;
@@ -159,6 +161,16 @@ impl<'ast> Analysis<'ast> {
                     } else {
                         barrier[index] = true;
                     }
+                    continue;
+                }
+                NodeKind::Borrow(reference) => {
+                    let Some(syn::Expr::Path(path)) = super::transparent(&reference.expr, super::MAX_DEPTH) else {
+                        return Err(Error::Identity);
+                    };
+                    if let Some(&usage) = paths.get(&std::ptr::from_ref(path)) {
+                        self.attach(usage, node)?;
+                    }
+                    barrier[index] = reference.mutability.is_some();
                     continue;
                 }
                 NodeKind::Assign(assignment) => {

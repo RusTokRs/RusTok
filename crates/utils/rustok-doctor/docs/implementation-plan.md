@@ -60,10 +60,15 @@ target work and evidence, not functionality that already exists.
   copy, conservative clone candidates, local may-alias facts and mutation/
   escape/scope-exit transfer primitives. Seven focused fixtures authored, unrun.
   Input main: `c70968145d9a9f23b80ce1cfd28dffc9d5ce6815`.
-- Next implementation task: finish D03.3 by adapting CFG operations and
-  binding occurrences to transfers, including scope-exit and call effects;
-  then D03.4 worklist and aggregate accounting. D03.1/D03.2 verification
-  remains pending. No verified phase closure or production cutover.
+- D03.3 CFG adapter slice: precomputed definition-to-transfer mapping,
+  direct local borrows and shared AST scope identities; edge-local cleanup
+  for fallthrough, break, continue and return. Unknown calls and unsupported
+  mutations conservatively widen facts; precise escape/call summaries remain
+  unsupported. Five focused fixtures authored, unrun. Input main: `7cb4beb1024e7d14f875551e3a659e314bbd1851`.
+- Next implementation task: D03.4 — bounded worklist and aggregate accounting,
+  consuming the node/edge transfer adapter. D03.1–3 implementation present
+  within documented syntax limits; verification remains pending. No verified
+  phase closure or production cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
 - Last completed source slice: `0c9c539` (direct SQL string mutations).
 - Initial binding core exists, compiled only in unit-test builds until the
@@ -875,8 +880,12 @@ open, but D03 implementation can begin.
   recognition, conservative local value copies, local may-alias sets and
   positive-evidence-preserving invalidation. Unsupported clone semantics
   remain unknown; no type/ownership/lifetime or arbitrary arithmetic proof.
-  CFG operation mapping, scope-exit edges and call-effect selection remain
-  pending. Seven fixtures authored, unrun.
+  CFG adapter maps definitions to literal/local/borrow/clone/unknown transfers
+  once per root, and applies scope-exit cleanup on edges using shared lexical
+  AST identities. Unknown calls, compound/indirect mutations, deferred
+  construction and unsupported effects widen conservatively; no precise escape
+  summaries or Drop semantics are established. Twelve fixtures authored, unrun.
+  D03.4 connects the adapter to the worklist and accounts for total work.
 - [ ] D03.4 — Implement bounded deterministic worklist/fixpoint over loops,
   with explicit node/edge/iteration/fact limits, convergence and conservative
   fallback. Never present exhausted analysis as proof of absence of defects.

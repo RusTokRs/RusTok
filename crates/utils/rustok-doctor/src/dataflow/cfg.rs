@@ -6,6 +6,8 @@ pub(super) mod reaching;
 use proc_macro2::Span;
 use syn::{BinOp, Block, Expr, Local, Pat, Stmt, spanned::Spanned};
 
+use super::traversal::{ScopeKey, transparent};
+
 use crate::syntax::{conditional_attributes, expression_attributes, is_test_item, statement_attributes};
 
 const MAX_NODES: usize = 8_192;
@@ -51,6 +53,7 @@ enum NodeKind<'ast> {
     /// Direct syntactic local-place write after evaluating the RHS.
     Assign(&'ast syn::ExprAssign),
     Bind(&'ast Local),
+    Borrow(&'ast syn::ExprReference),
     Deferred(&'ast Expr),
     Condition(&'ast Expr),
     Pattern(&'ast Pat),
@@ -73,6 +76,7 @@ struct Node<'ast> {
     origin: Option<Span>,
     successors: Vec<Edge>,
     predecessors: Vec<Edge>,
+    scopes: Vec<ScopeKey>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,8 +123,8 @@ impl<'ast> Graph<'ast> {
         }
         Ok(Self {
             nodes: vec![
-                Node { kind: NodeKind::Entry, origin: None, successors: Vec::new(), predecessors: Vec::new() },
-                Node { kind: NodeKind::Exit, origin: None, successors: Vec::new(), predecessors: Vec::new() },
+                Node { kind: NodeKind::Entry, origin: None, successors: Vec::new(), predecessors: Vec::new(), scopes: Vec::new() },
+                Node { kind: NodeKind::Exit, origin: None, successors: Vec::new(), predecessors: Vec::new(), scopes: Vec::new() },
             ],
             entry: NodeId(0),
             exit: NodeId(1),
@@ -134,7 +138,7 @@ impl<'ast> Graph<'ast> {
             return Err(GraphError::Nodes);
         }
         let id = NodeId(self.nodes.len());
-        self.nodes.push(Node { kind, origin, successors: Vec::new(), predecessors: Vec::new() });
+        self.nodes.push(Node { kind, origin, successors: Vec::new(), predecessors: Vec::new(), scopes: Vec::new() });
         Ok(id)
     }
 
@@ -271,6 +275,7 @@ struct Target<'ast> {
 struct Lower<'ast> {
     graph: Graph<'ast>,
     targets: Vec<Target<'ast>>,
+    scopes: Vec<ScopeKey>,
     remaining: usize,
 }
 
@@ -283,7 +288,7 @@ impl<'ast> Lower<'ast> {
         limits: Limits,
         lower_body: impl FnOnce(&mut Self, NodeId) -> Result<NodeId, GraphError>,
     ) -> Result<Graph<'ast>, GraphError> {
-        let mut lower = Self { graph: Graph::new(limits)?, targets: Vec::new(), remaining: limits.work };
+        let mut lower = Self { graph: Graph::new(limits)?, targets: Vec::new(), scopes: Vec::new(), remaining: limits.work };
         let entry = lower.graph.entry;
         let tail = lower_body(&mut lower, entry)?;
         let exit = lower.graph.exit;
@@ -304,7 +309,7 @@ impl<'ast> Lower<'ast> {
         use super::traversal::Body;
         let limits = Limits { work: work.remaining.min(MAX_LOWERING_WORK), ..Limits::default() };
         work.charge(1)?;
-        let mut lower = Self { graph: Graph::new(limits)?, targets: Vec::new(), remaining: limits.work };
+        let mut lower = Self { graph: Graph::new(limits)?, targets: Vec::new(), scopes: Vec::new(), remaining: limits.work };
         let entry = lower.graph.entry;
         let tail = match body {
             Body::Function(_, block) | Body::Block(block) => lower.statements(block, entry, limits.depth),
@@ -316,6 +321,7 @@ impl<'ast> Lower<'ast> {
         let result = tail.and_then(|tail| lower.graph.connect(tail, exit, EdgeKind::Normal));
         work.charge(lower.graph.nodes.len())?;
         work.charge(lower.graph.edge_count)?;
+        for node in &lower.graph.nodes { work.charge(node.scopes.len())?; }
         result?;
         Ok(lower.graph)
     }
@@ -331,9 +337,28 @@ impl<'ast> Lower<'ast> {
         kind: NodeKind<'ast>,
         origin: Span,
     ) -> Result<NodeId, GraphError> {
-        let next = self.graph.add(kind, Some(origin))?;
+        let next = self.add(kind, origin)?;
         self.graph.connect(from, next, EdgeKind::Normal)?;
         Ok(next)
+    }
+
+    fn add(&mut self, kind: NodeKind<'ast>, origin: Span) -> Result<NodeId, GraphError> {
+        let id = self.graph.add(kind, Some(origin))?;
+        self.graph.nodes[id.0].scopes.clone_from(&self.scopes);
+        Ok(id)
+    }
+
+    fn with_scope<R>(
+        &mut self, key: ScopeKey,
+        lower: impl FnOnce(&mut Self) -> Result<R, GraphError>,
+    ) -> Result<R, GraphError> {
+        if self.scopes.len() >= self.graph.limits.depth {
+            return Err(GraphError::Nesting);
+        }
+        self.scopes.push(key);
+        let result = lower(self);
+        let _popped = self.scopes.pop();
+        result
     }
 
     fn opaque(&mut self, from: NodeId, origin: Span) -> Result<NodeId, GraphError> {
@@ -360,7 +385,7 @@ impl<'ast> Lower<'ast> {
     }
 
     fn join(&mut self, origin: Span) -> Result<NodeId, GraphError> {
-        self.graph.add(NodeKind::Join, Some(origin))
+        self.add(NodeKind::Join, origin)
     }
 
     fn terminate(&mut self, from: NodeId, kind: EdgeKind, origin: Span) -> Result<NodeId, GraphError> {
@@ -425,8 +450,8 @@ impl<'ast> Lower<'ast> {
         lower: impl FnOnce(&mut Self, NodeId) -> Result<NodeId, GraphError>,
     ) -> Result<NodeId, GraphError> {
         let branch = self.append(from, NodeKind::Cfg, origin)?;
-        let enabled = self.graph.add(NodeKind::Join, Some(origin))?;
-        let join = self.graph.add(NodeKind::Join, Some(origin))?;
+        let enabled = self.add(NodeKind::Join, origin)?;
+        let join = self.add(NodeKind::Join, origin)?;
         self.graph.connect(branch, enabled, EdgeKind::CfgEnabled)?;
         self.graph.connect(branch, join, EdgeKind::CfgDisabled)?;
         let tail = lower(self, enabled)?;
@@ -437,10 +462,12 @@ impl<'ast> Lower<'ast> {
     fn statements(&mut self, block: &'ast Block, mut tail: NodeId, depth: usize) -> Result<NodeId, GraphError> {
         self.charge()?;
         let depth = depth.checked_sub(1).ok_or(GraphError::Nesting)?;
-        for statement in &block.stmts {
-            tail = self.statement(statement, tail, depth)?;
-        }
-        Ok(tail)
+        self.with_scope(ScopeKey::Block(std::ptr::from_ref(block)), |this| {
+            for statement in &block.stmts {
+                tail = this.statement(statement, tail, depth)?;
+            }
+            Ok(tail)
+        })
     }
 
     fn statement(&mut self, stmt: &'ast Stmt, from: NodeId, depth: usize) -> Result<NodeId, GraphError> {
@@ -592,27 +619,29 @@ impl<'ast> Lower<'ast> {
                 continue;
             }
             let rejected = self.join(arm.span())?;
-            let matched = self.join(arm.pat.span())?;
-            let start = if conditional_attributes(&arm.attrs) {
-                let cfg = self.append(next, NodeKind::Cfg, arm.span())?;
-                let enabled = self.join(arm.span())?;
-                self.graph.connect(cfg, enabled, EdgeKind::CfgEnabled)?;
-                self.graph.connect(cfg, rejected, EdgeKind::CfgDisabled)?;
-                enabled
-            } else {
-                next
-            };
-            self.pattern(&arm.pat, start, matched, rejected)?;
-            let bound = self.append(matched, NodeKind::PatternBind(&arm.pat), arm.pat.span())?;
-            let body_start = if let Some((_, guard)) = &arm.guard {
-                let accepted = self.join(arm.body.span())?;
-                self.condition(guard, bound, accepted, rejected, depth)?;
-                accepted
-            } else {
-                bound
-            };
-            let tail = self.expr(&arm.body, body_start, depth)?;
-            self.graph.connect(tail, join, EdgeKind::Normal)?;
+            self.with_scope(ScopeKey::Arm(std::ptr::from_ref(arm)), |this| {
+                let matched = this.join(arm.pat.span())?;
+                let start = if conditional_attributes(&arm.attrs) {
+                    let cfg = this.append(next, NodeKind::Cfg, arm.span())?;
+                    let enabled = this.join(arm.span())?;
+                    this.graph.connect(cfg, enabled, EdgeKind::CfgEnabled)?;
+                    this.graph.connect(cfg, rejected, EdgeKind::CfgDisabled)?;
+                    enabled
+                } else {
+                    next
+                };
+                this.pattern(&arm.pat, start, matched, rejected)?;
+                let bound = this.append(matched, NodeKind::PatternBind(&arm.pat), arm.pat.span())?;
+                let body_start = if let Some((_, guard)) = &arm.guard {
+                    let accepted = this.join(arm.body.span())?;
+                    this.condition(guard, bound, accepted, rejected, depth)?;
+                    accepted
+                } else {
+                    bound
+                };
+                let tail = this.expr(&arm.body, body_start, depth)?;
+                this.graph.connect(tail, join, EdgeKind::Normal)
+            })?;
             next = rejected;
         }
         // Exhaustiveness generally requires type resolution. Do not
@@ -657,11 +686,13 @@ impl<'ast> Lower<'ast> {
             Expr::While(value) => {
                 let header = self.append(from, NodeKind::LoopHeader, expr.span())?;
                 let exit = self.join(expr.span())?;
-                let body = self.join(value.body.span())?;
                 let target = Target { label: value.label.as_ref().map(|label| &label.name), exit, header: Some(header) };
                 let tail = self.with_target(target, |this| {
-                    this.condition(&value.cond, header, body, exit, depth)?;
-                    this.statements(&value.body, body, depth)
+                    this.with_scope(ScopeKey::While(std::ptr::from_ref(value)), |this| {
+                        let body = this.join(value.body.span())?;
+                        this.condition(&value.cond, header, body, exit, depth)?;
+                        this.statements(&value.body, body, depth)
+                    })
                 })?;
                 self.graph.connect(tail, header, EdgeKind::Backedge)?;
                 Ok(exit)
@@ -672,14 +703,16 @@ impl<'ast> Lower<'ast> {
                 let header = self.append(tail, NodeKind::LoopHeader, expr.span())?;
                 let exit = self.join(expr.span())?;
                 let next = self.append(header, NodeKind::IteratorNext, expr.span())?;
-                let item = self.join(value.pat.span())?;
-                self.graph.connect(next, item, EdgeKind::IteratorItem)?;
                 self.graph.connect(next, exit, EdgeKind::IteratorExhausted)?;
                 // IteratorNext represents unknown iterator effects too.
                 self.graph.connect(next, self.graph.exit, EdgeKind::UnknownExit)?;
-                let body = self.append(item, NodeKind::PatternBind(&value.pat), value.pat.span())?;
                 let target = Target { label: value.label.as_ref().map(|label| &label.name), exit, header: Some(header) };
-                self.loop_body(&value.body, body, target, depth)
+                self.with_scope(ScopeKey::For(std::ptr::from_ref(value)), |this| {
+                    let item = this.join(value.pat.span())?;
+                    this.graph.connect(next, item, EdgeKind::IteratorItem)?;
+                    let body = this.append(item, NodeKind::PatternBind(&value.pat), value.pat.span())?;
+                    this.loop_body(&value.body, body, target, depth)
+                })
             }
             Expr::Break(value) => {
                 let tail = if let Some(operand) = &value.expr {
@@ -713,13 +746,18 @@ impl<'ast> Lower<'ast> {
                 let tail = self.expr(&value.right, from, depth)?;
                 self.append(tail, NodeKind::Assign(value), expr.span())
             }
+            Expr::Reference(value) if matches!(transparent(&value.expr, MAX_DEPTH),
+                Some(Expr::Path(path)) if path.qself.is_none() && path.path.get_ident().is_some() && path.attrs.is_empty()) =>
+                self.append(from, NodeKind::Borrow(value), expr.span()),
             Expr::Closure(_) | Expr::Async(_) => self.append(from, NodeKind::Deferred(expr), expr.span()),
             Expr::If(value) => {
-                let yes = self.join(value.then_branch.span())?;
                 let no = self.join(value.span())?;
                 let join = self.join(value.span())?;
-                self.condition(&value.cond, from, yes, no, depth)?;
-                let then_tail = self.statements(&value.then_branch, yes, depth)?;
+                let then_tail = self.with_scope(ScopeKey::If(std::ptr::from_ref(value)), |this| {
+                    let yes = this.join(value.then_branch.span())?;
+                    this.condition(&value.cond, from, yes, no, depth)?;
+                    this.statements(&value.then_branch, yes, depth)
+                })?;
                 self.graph.connect(then_tail, join, EdgeKind::Normal)?;
                 let else_tail = if let Some((_, alternative)) = &value.else_branch {
                     self.expr(alternative, no, depth)?

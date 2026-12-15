@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use proc_macro2::{Ident, Span};
 use syn::{Attribute, BinOp, Block, Expr, FnArg, Pat, Signature, Stmt, spanned::Spanned, visit::{self, Visit}};
 
-use super::bindings::{BindingId, Bindings, Limit, Limits, Resolution};
+use super::bindings::{BindingId, Bindings, Limit, Limits, Resolution, ScopeId};
 use crate::syntax::{conditional_attributes as conditional, expression_attributes, is_test_item, statement_attributes};
 
 const MAX_TRAVERSAL_NODES: usize = 8_192;
@@ -52,11 +52,22 @@ struct Transfer {
     kind: TransferKind,
 }
 
+/// Identity of an AST-owned lexical scope, shared with CFG lowering.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum ScopeKey {
+    Block(*const Block),
+    If(*const syn::ExprIf),
+    While(*const syn::ExprWhile),
+    For(*const syn::ExprForLoop),
+    Arm(*const syn::Arm),
+}
+
 pub(super) struct Root {
     pub(super) bindings: Bindings,
     pub(super) uses: Vec<Occurrence>,
     pub(super) pattern_defs: BTreeMap<*const Pat, Vec<BindingId>>,
     pub(super) parameter_count: usize,
+    pub(super) scopes: BTreeMap<ScopeKey, ScopeId>,
     transfers: Vec<Transfer>,
     opaque: Vec<Span>,
     remaining: usize,
@@ -71,7 +82,7 @@ pub(super) struct Root {
 
 // Strip only transparent, attribute-free wrappers. Limit the helper walk
 // independently of the main visitor.
-fn transparent(mut expression: &Expr, limit: usize) -> Option<&Expr> {
+pub(super) fn transparent(mut expression: &Expr, limit: usize) -> Option<&Expr> {
     for _ in 0..limit {
         match expression {
             Expr::Paren(value) if value.attrs.is_empty() => expression = &value.expr,
@@ -92,7 +103,7 @@ fn direct_ident(expression: &Expr, limit: usize) -> Option<&Ident> {
     path.path.get_ident()
 }
 
-fn direct_pattern(mut pattern: &Pat, limit: usize) -> Option<&Ident> {
+pub(super) fn direct_pattern(mut pattern: &Pat, limit: usize) -> Option<&Ident> {
     for _ in 0..limit {
         match pattern {
             Pat::Type(value) if value.attrs.is_empty() => pattern = &value.pat,
@@ -119,6 +130,7 @@ impl Root {
             uses: Vec::new(),
             pattern_defs: BTreeMap::new(),
             parameter_count: 0,
+            scopes: BTreeMap::new(),
             transfers: Vec::new(),
             opaque: Vec::new(),
             remaining: nodes,
@@ -231,14 +243,18 @@ impl Root {
         self.depth -= 1;
     }
 
-    fn scoped(&mut self, run: impl FnOnce(&mut Self)) {
+    fn scoped(&mut self, key: ScopeKey, run: impl FnOnce(&mut Self)) {
         if self.failure.is_some() {
             return;
         }
-        if let Err(limit) = self.bindings.enter() {
-            self.failure = Some(limit);
-            return;
-        }
+        let scope = match self.bindings.enter() {
+            Ok(scope) => scope,
+            Err(limit) => {
+                self.failure = Some(limit);
+                return;
+            }
+        };
+        let _previous = self.scopes.insert(key, scope);
         // A new lexical scope only exists on the paths that enter it. An
         // enclosing cfg does not by itself make declarations in it optional
         // relative to uses in the same scope.
@@ -358,7 +374,7 @@ impl Root {
 
 impl<'ast> Visit<'ast> for Root {
     fn visit_block(&mut self, block: &'ast Block) {
-        self.nested(|this| this.scoped(|this| {
+        self.nested(|this| this.scoped(ScopeKey::Block(std::ptr::from_ref(block)), |this| {
             for statement in &block.stmts {
                 if this.failure.is_some() {
                     break;
@@ -403,7 +419,7 @@ impl<'ast> Visit<'ast> for Root {
         self.with_attrs(expression_attributes(expression), |this| this.nested(|this| match expression {
             Expr::Path(path) => this.visit_expr_path(path),
             Expr::If(value) => {
-                this.scoped(|this| {
+                this.scoped(ScopeKey::If(std::ptr::from_ref(value)), |this| {
                     this.condition(&value.cond);
                     this.visit_block(&value.then_branch);
                 });
@@ -411,13 +427,13 @@ impl<'ast> Visit<'ast> for Root {
                     this.visit_expr(alternative);
                 }
             }
-            Expr::While(value) => this.scoped(|this| {
+            Expr::While(value) => this.scoped(ScopeKey::While(std::ptr::from_ref(value)), |this| {
                 this.condition(&value.cond);
                 this.visit_block(&value.body);
             }),
             Expr::ForLoop(value) => {
                 this.visit_expr(&value.expr);
-                this.scoped(|this| {
+                this.scoped(ScopeKey::For(std::ptr::from_ref(value)), |this| {
                     this.declare(&value.pat, false, false);
                     this.visit_block(&value.body);
                 });
@@ -428,7 +444,7 @@ impl<'ast> Visit<'ast> for Root {
                     if !this.charge() {
                         break;
                     }
-                    this.with_attrs(&arm.attrs, |this| this.scoped(|this| {
+                    this.with_attrs(&arm.attrs, |this| this.scoped(ScopeKey::Arm(std::ptr::from_ref(arm)), |this| {
                         this.declare(&arm.pat, false, true);
                         if let Some((_, guard)) = &arm.guard {
                             this.visit_expr(guard);

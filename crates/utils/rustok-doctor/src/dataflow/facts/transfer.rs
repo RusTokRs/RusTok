@@ -51,6 +51,7 @@ impl Literal {
 /// A replacement generates a new definition. Source value copies retain
 /// syntactic literal and may evidence, never a must proof for the new ID.
 /// A shared or mutable reference describes a place, not its stored value.
+#[derive(Clone)]
 pub(in crate::dataflow) enum Value {
     Unknown,
     Literal(Literal),
@@ -175,6 +176,8 @@ impl<P: Clone + Ord> State<Literal, P> {
             }
             Effect::Unknown => next.invalidate(&[], true)?,
             Effect::ScopeExit(binding) => {
+                // A sparse missing entry does not exclude an alias to that
+                // place, so invalidate possible observers even in that case.
                 next.invalidate(&[binding], false)?;
                 next.replace(binding, BindingFacts::unknown())?;
             }
