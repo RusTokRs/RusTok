@@ -4,6 +4,8 @@
 //! transfer candidates, not resolved types, ownership or CFG reachability.
 //! Nested execution roots are discovered separately and never inherit local IDs.
 
+use std::collections::BTreeMap;
+
 use proc_macro2::{Ident, Span};
 use syn::{Attribute, BinOp, Block, Expr, FnArg, Pat, Signature, Stmt, spanned::Spanned, visit::{self, Visit}};
 
@@ -15,7 +17,7 @@ const MAX_FILE_WORK: usize = 500_000;
 
 /// A value use may copy or move; without type information neither is proven.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Access {
+pub(super) enum Access {
     Value,
     Write,
     ReadWrite,
@@ -24,11 +26,13 @@ enum Access {
     IndirectPlace,
 }
 
-struct Occurrence {
-    origin: Span,
-    resolution: Resolution,
-    access: Access,
-    optional: bool,
+pub(super) struct Occurrence {
+    pub(super) origin: Span,
+    // Identity only, never dereferenced. Link construction uses the same live AST.
+    pub(super) path: *const syn::ExprPath,
+    pub(super) resolution: Resolution,
+    pub(super) access: Access,
+    pub(super) optional: bool,
 }
 
 /// Syntactic transfer shape only. A clone candidate is not a proven
@@ -48,9 +52,11 @@ struct Transfer {
     kind: TransferKind,
 }
 
-struct Root {
-    bindings: Bindings,
-    uses: Vec<Occurrence>,
+pub(super) struct Root {
+    pub(super) bindings: Bindings,
+    pub(super) uses: Vec<Occurrence>,
+    pub(super) pattern_defs: BTreeMap<*const Pat, Vec<BindingId>>,
+    pub(super) parameter_count: usize,
     transfers: Vec<Transfer>,
     opaque: Vec<Span>,
     remaining: usize,
@@ -111,6 +117,8 @@ impl Root {
         Self {
             bindings: Bindings::new(limits),
             uses: Vec::new(),
+            pattern_defs: BTreeMap::new(),
+            parameter_count: 0,
             transfers: Vec::new(),
             opaque: Vec::new(),
             remaining: nodes,
@@ -124,12 +132,36 @@ impl Root {
     }
 
     fn function(sig: &Signature, block: &Block, limits: Limits) -> Result<Self, Limit> {
+        Self::for_body(Body::Function(sig, block), false, limits)
+    }
+
+    pub(super) fn for_body(body: Body<'_>, external: bool, limits: Limits) -> Result<Self, Limit> {
         let mut root = Self::new(limits, MAX_TRAVERSAL_NODES);
-        root.parameters(sig);
-        root.visit_block(block);
+        root.external = external;
+        root.visit_body(body);
         match root.failure {
             Some(limit) => Err(limit),
             None => Ok(root),
+        }
+    }
+
+    fn visit_body(&mut self, body: Body<'_>) {
+        match body {
+            Body::Function(sig, block) => {
+                self.parameters(sig);
+                self.parameter_count = self.bindings.len();
+                self.visit_block(block);
+            }
+            Body::Closure(closure) => {
+                for parameter in &closure.inputs {
+                    if !self.charge() { break; }
+                    self.declare(parameter, false, false);
+                }
+                self.parameter_count = self.bindings.len();
+                self.visit_expr(&closure.body);
+            }
+            Body::Block(block) => self.visit_block(block),
+            Body::Expression(expression) => self.visit_expr(expression),
         }
     }
 
@@ -221,7 +253,11 @@ impl Root {
         if self.failure.is_some() {
             return;
         }
+        let start = self.bindings.len();
         let result = self.bindings.declare_bounded(pattern, optional || self.optional_binding, refutable, &mut self.remaining);
+        if result.is_ok() {
+            let _previous = self.pattern_defs.insert(std::ptr::from_ref(pattern), self.bindings.ids_from(start).collect());
+        }
         self.record(result);
     }
 
@@ -244,7 +280,7 @@ impl Root {
         } else {
             resolution
         };
-        self.uses.push(Occurrence { origin: path.span(), resolution, access, optional: self.optional || conditional(&path.attrs) });
+        self.uses.push(Occurrence { origin: path.span(), path: std::ptr::from_ref(path), resolution, access, optional: self.optional || conditional(&path.attrs) });
     }
 
     // Projections are not whole-binding replacements. The index is a value
@@ -477,7 +513,7 @@ enum RootKind {
 }
 
 #[derive(Clone, Copy)]
-enum Body<'ast> {
+pub(super) enum Body<'ast> {
     Function(&'ast Signature, &'ast Block),
     Closure(&'ast syn::ExprClosure),
     Block(&'ast Block),
@@ -691,21 +727,7 @@ impl FileAnalysis {
             let allowance = remaining.min(MAX_TRAVERSAL_NODES);
             let mut root = Root::new(limits, allowance);
             root.external = matches!(spec.kind, RootKind::Closure | RootKind::Async);
-            match spec.body {
-                Body::Function(sig, block) => {
-                    root.parameters(sig);
-                    root.visit_block(block);
-                }
-                Body::Closure(closure) => {
-                    for parameter in &closure.inputs {
-                        if !root.charge() { break; }
-                        root.declare(parameter, false, false);
-                    }
-                    root.visit_expr(&closure.body);
-                }
-                Body::Block(block) => root.visit_block(block),
-                Body::Expression(expression) => root.visit_expr(expression),
-            }
+            root.visit_body(spec.body);
             remaining -= allowance - root.remaining;
             let analysis = match root.failure {
                 Some(Limit::TraversalNodes) if allowance < MAX_TRAVERSAL_NODES => {

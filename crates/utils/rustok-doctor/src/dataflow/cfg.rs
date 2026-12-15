@@ -1,6 +1,8 @@
 //! Bounded, root-local control-flow graph. Edges represent possible paths
 //! through supported syntax, not proofs of runtime feasibility.
 
+mod reaching;
+
 use proc_macro2::Span;
 use syn::{BinOp, Block, Expr, Local, Pat, Stmt, spanned::Spanned};
 

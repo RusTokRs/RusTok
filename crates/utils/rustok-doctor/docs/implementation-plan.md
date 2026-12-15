@@ -40,9 +40,15 @@ target work and evidence, not functionality that already exists.
 - D02.5 source review: calls/method calls lower operands before unknown call
   effects; direct syntactic assignment lowers RHS before write; lowering work
   includes skipped statements/arms. Four regression fixtures added, not executed.
-- Next implementation task: D03.1 — map definitions and uses onto CFG nodes
-  and compute reaching definitions. D01/D02 verification remains pending;
-  no verified phase closure or production cutover.
+- D03.1 implementation slice: root-local AST identity links between binding
+  occurrences/declarations and CFG nodes, bidirectional definition/use indices,
+  bounded reverse reaching-definition queries, explicit unreachable, unmapped,
+  unresolved and unknown-effect outcomes. Six fixtures authored, not executed.
+  Input main: `e72e51cf05246cacf4c92baabb77cd1e9b4d8a3d`.
+- Next implementation task: finish D03.1 integration with file-root discovery
+  and aggregate analysis limits; review unsupported effects and optional paths,
+  then proceed to D03.2 fact states. No verified phase closure or production
+  cutover; D01/D02 checks remain pending.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
 - Last completed source slice: `0c9c539` (direct SQL string mutations).
 - Initial binding core exists, compiled only in unit-test builds until the
@@ -820,6 +826,16 @@ open, but D03 implementation can begin.
 
 - [ ] D03.1 — Implement def-use/use-def links and reaching definitions over
   BindingId, including multiple possible definitions after joins.
+  Initial root-local slice implemented; verification and file-root integration
+  pending. Uses are linked by identity within one live AST, not by spans or
+  names. Parameters, initialized/uninitialized declarations, pattern binds and
+  direct writes generate definitions; reverse traversal stops at the most
+  recent whole-binding definition on each reachable path, handles cycles and
+  excludes detached nodes. Unknown effects preserve possible syntactic origins
+  but mark uncertainty. Unsupported/unmapped reads do not establish evidence.
+  No general mutation, alias, drop, move or type semantics are inferred; D03.2–4
+  own fact preservation, invalidation and the shared fixpoint. Six regression
+  fixtures are authored, unrun.
 - [ ] D03.2 — Implement a small fact lattice with explicit unknown, known and
   possible states, distinguishing may from must. Join only reachable paths;
   a proof of validation/authorization must survive every relevant predecessor.
