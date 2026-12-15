@@ -47,7 +47,7 @@
   - `ChannelIndexIdentityReadPort` reads generation and UUID membership from
     one tenant snapshot. The typed contract and gRPC adapters live under
     [ports](ports/README.md).
-  - `PostgresChannelIndexIdentity::read_in` uses the same query with the
+  - `ChannelIndexIdentityTransactionReadPort` uses the same query with the
     embedded resolver's existing PostgreSQL transaction.
 - **Cache Invalidation & Generation**:
   - `read_resolution_invalidation_generation` and `CHANNEL_RESOLUTION_INVALIDATION_SCOPE`.

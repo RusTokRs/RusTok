@@ -95,7 +95,7 @@ rustok-manifest = { workspace = true, optional = true }
 rustok-auth.workspace = true
 rustok-cache.workspace = true
 rustok-channel.workspace = true
-rustok-channel-ports = { workspace = true, features = ["postgres-projection"] }
+rustok-channel-ports = { workspace = true, features = ["postgres-projection", "embedded-read"] }
 rustok-email.workspace = true
 rustok-index.workspace = true
 rustok-index-ports.workspace = true

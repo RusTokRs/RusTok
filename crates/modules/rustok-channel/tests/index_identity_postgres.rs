@@ -13,7 +13,7 @@ use std::{env, error::Error, time::Duration};
 use rustok_api::{PortActor, PortContext, PortErrorKind};
 use rustok_channel::{
     CHANNEL_INDEX_IDENTITY_READ_CLAIM, ChannelIndexIdentityReadPort, ChannelIndexIdentitySelector,
-    PostgresChannelIndexIdentity,
+    PostgresChannelIndexIdentity, in_process_index_identity_transaction_read_port,
 };
 use rustok_channel_ports::grpc::GrpcChannelIndexIdentity;
 use rustok_core::MigrationSource;
@@ -110,7 +110,8 @@ async fn verify_canonical_slug_migration(db: &DatabaseConnection) -> TestResult 
         .ok_or("missing Channel canonical identity migration")?;
     let manager = SchemaManager::new(db);
     migration.up(&manager).await?;
-    let read = |selector| PostgresChannelIndexIdentity::read_in(db, tenant, selector);
+    let reader = PostgresChannelIndexIdentity::new(db.clone());
+    let read = |selector| reader.read_index_identity(context(tenant), selector);
 
     assert_eq!(read(GenerationOnly).await?.generation, 4);
     for (slug, id) in [("web", web), ("Ä", upper), ("ä", lower)] {
@@ -276,8 +277,10 @@ async fn verify_observations(
             Some(AccessMode::ReadOnly),
         )
         .await?;
-    let before =
-        PostgresChannelIndexIdentity::read_in(&shared_snapshot, TENANT, selector.clone()).await?;
+    let embedded = in_process_index_identity_transaction_read_port();
+    let before = embedded
+        .read_index_identity_in(&shared_snapshot, context(TENANT), selector.clone())
+        .await?;
     assert_eq!(
         before,
         remote
@@ -309,7 +312,9 @@ async fn verify_observations(
     assert!(after.channel_ids.is_empty());
     assert_eq!(
         before,
-        PostgresChannelIndexIdentity::read_in(&shared_snapshot, TENANT, selector).await?
+        embedded
+            .read_index_identity_in(&shared_snapshot, context(TENANT), selector)
+            .await?
     );
     shared_snapshot.commit().await?;
 

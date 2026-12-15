@@ -21,6 +21,13 @@ the gRPC deadline; the server independently bounds the owner call. Both use
 the existing workspace Tokio runtime only when the gRPC feature is enabled.
 These are source changes; execution evidence remains pending. See [standalone Channel configuration](../README.md#standalone-index-identity-service).
 
+For an embedded resolver that already holds a PostgreSQL transaction, enable
+`embedded-read` and use `ChannelIndexIdentityTransactionReadPort`. It reuses that
+transaction and applies the same service grant, tenant and deadline as the
+regular identity port. The caller chooses the isolation level: use repeatable
+read to share one snapshot with earlier reads. The port does not manage the
+transaction.
+
 ## Public module availability
 
 `ChannelPublicModuleReadPort` observes active state and explicit module

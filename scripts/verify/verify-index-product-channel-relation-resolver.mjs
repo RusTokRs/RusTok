@@ -56,7 +56,9 @@ const resolver = requireMarkers(resolverPath, [
 requireMarkers('crates/modules/rustok-distribution/src/product_index/channel_relation_resolver.rs', [
   'IsolationLevel::RepeatableRead',
   'AccessMode::ReadOnly',
-  'PostgresChannelIndexIdentity::read_in(',
+  'ChannelIndexIdentityTransactionReadPort',
+  '.read_index_identity_in(',
+  '.with_claim(CHANNEL_INDEX_IDENTITY_READ_CLAIM)',
   'bind_channel_observation(',
 ]);
 for (const forbidden of [

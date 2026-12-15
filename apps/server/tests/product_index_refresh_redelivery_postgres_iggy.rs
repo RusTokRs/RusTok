@@ -1004,13 +1004,21 @@ INSERT INTO product_variants (id, product_id, tenant_id, sku) VALUES
 }
 
 async fn reconcile_product_channels(db: &DatabaseConnection) -> TestResult<()> {
+    use rustok_api::{PortActor, PortContext};
+    use rustok_channel::{CHANNEL_INDEX_IDENTITY_READ_CLAIM, ChannelIndexIdentityReadPort};
+
     let (visibility, revision) = load_product_visibility(db, TENANT_ID, PRODUCT_ID).await?;
-    let channel_snapshot = rustok_channel::PostgresChannelIndexIdentity::read_in(
-        db,
-        TENANT_ID,
-        channel_identity_selector(&visibility),
+    let context = PortContext::new(
+        TENANT_ID.to_string(),
+        PortActor::service("test-index"),
+        "und",
+        PRODUCT_ID.to_string(),
     )
-    .await;
+    .with_claim(CHANNEL_INDEX_IDENTITY_READ_CLAIM)
+    .with_deadline(RECEIVE_TIMEOUT);
+    let channel_snapshot = rustok_channel::PostgresChannelIndexIdentity::new(db.clone())
+        .read_index_identity(context, channel_identity_selector(&visibility))
+        .await;
     let observation = bind_channel_observation(TENANT_ID, revision, visibility, channel_snapshot)?;
     ProductSalesChannelIndexRelationStore::new(db.clone())
         .commit_observation(TENANT_ID, PRODUCT_ID, &observation)

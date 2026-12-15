@@ -1,7 +1,11 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use rustok_channel::PostgresChannelIndexIdentity;
+use rustok_api::{PortActor, PortContext};
+use rustok_channel_ports::{
+    CHANNEL_INDEX_IDENTITY_READ_CLAIM, ChannelIndexIdentityTransactionReadPort,
+    MAX_CHANNEL_INDEX_READ_DEADLINE,
+};
 use rustok_product::ProductSalesChannelIndexRelationObservation;
 use rustok_product::services::{
     ProductSalesChannelObservationSource, ProductSalesChannelRelationResolver,
@@ -16,12 +20,16 @@ pub(super) fn embedded_relation_resolver(
 ) -> ProductSalesChannelRelationResolver {
     ProductSalesChannelRelationResolver::new(
         db.clone(),
-        Arc::new(EmbeddedProductChannelObservation { db }),
+        Arc::new(EmbeddedProductChannelObservation {
+            db,
+            channel: rustok_channel::in_process_index_identity_transaction_read_port(),
+        }),
     )
 }
 
 struct EmbeddedProductChannelObservation {
     db: DatabaseConnection,
+    channel: Arc<dyn ChannelIndexIdentityTransactionReadPort>,
 }
 
 #[async_trait]
@@ -44,12 +52,22 @@ impl ProductSalesChannelObservationSource for EmbeddedProductChannelObservation 
         let result = async {
             let (visibility, product_source_version) =
                 load_product_visibility(&transaction, tenant_id, product_id).await?;
-            let snapshot = PostgresChannelIndexIdentity::read_in(
-                &transaction,
-                tenant_id,
-                channel_identity_selector(&visibility),
+            let context = PortContext::new(
+                tenant_id.to_string(),
+                PortActor::service("product.index-channel-convergence"),
+                "und",
+                product_id.to_string(),
             )
-            .await;
+            .with_claim(CHANNEL_INDEX_IDENTITY_READ_CLAIM)
+            .with_deadline(MAX_CHANNEL_INDEX_READ_DEADLINE);
+            let snapshot = self
+                .channel
+                .read_index_identity_in(
+                    &transaction,
+                    context,
+                    channel_identity_selector(&visibility),
+                )
+                .await;
             bind_channel_observation(tenant_id, product_source_version, visibility, snapshot)
         }
         .await;
