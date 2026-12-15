@@ -180,6 +180,28 @@ function literalOf(argument) {
   return match ? match[1] : null;
 }
 
+// Only recognize names that can be proved from the source. In the arrow
+// form even a bare identifier is a dynamic expression, not a literal name.
+function macroArgumentName(argument) {
+  const assignment = /^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*=(?!=|>)/.exec(argument);
+  if (assignment) return assignment[1];
+  const arrow = /^\s*"([a-zA-Z][a-zA-Z0-9_-]*)"\s*=>/.exec(argument);
+  return arrow ? arrow[1] : null;
+}
+
+function looksLikeNamedArgument(argument) {
+  return macroArgumentName(argument) !== null
+    || /^\s*[a-zA-Z_][a-zA-Z0-9_]*\s*=>/.test(argument);
+}
+
+function macroArgumentNames(args) {
+  const names = args.map(macroArgumentName);
+  return {
+    known: names.filter(name => name !== null),
+    complete: names.every(name => name !== null),
+  };
+}
+
 const CALL_RE = /\b([a-zA-Z_][a-zA-Z0-9_]*)\s*(!?)\s*\(/g;
 
 function extractOccurrences(source) {
@@ -190,12 +212,29 @@ function extractOccurrences(source) {
   let match;
   while ((match = CALL_RE.exec(code)) !== null) {
     const [, name, bang] = match;
-    const spec = bang ? MACRO_CALLS.get(name) : FUNCTION_CALLS.get(name);
+    let spec = bang ? MACRO_CALLS.get(name) : FUNCTION_CALLS.get(name);
     if (!spec) continue;
 
     const openParenIndex = code.indexOf("(", match.index + name.length);
     const parsed = splitArguments(code, openParenIndex);
     if (!parsed) continue;
+
+    // t!(translator, key, fallback, ...) is distinct from the unbound
+    // t!(catalog, locale, key, fallback, ...) form.
+    if (bang && name === "t") {
+      if (parsed.args.length === 3
+          || (parsed.args.length > 3 && looksLikeNamedArgument(parsed.args[3]))) {
+        spec = { key: 1, fallback: 2, argumentsFrom: 3 };
+      } else if (parsed.args.length < 4) {
+        continue;
+      } else if (literalOf(parsed.args[1]) !== null
+          && literalOf(parsed.args[2]) !== null
+          && literalOf(parsed.args[3]) === null) {
+        // An expression-valued fallback or dynamic argument name may be
+        // ambiguous. Do not invent a key for this unsupported call shape.
+        continue;
+      }
+    }
 
     const key = literalOf(parsed.args[spec.key]);
     if (key === null) continue;
@@ -218,6 +257,8 @@ function extractOccurrences(source) {
       // The macro forms carry arguments only when pairs follow the fallback.
       // Function forms with an argument slot are not statically checked for
       // individual argument names.
+      argumentNames: spec.argumentsFrom === undefined
+        ? null : macroArgumentNames(parsed.args.slice(spec.argumentsFrom)),
       suppliesArguments: spec.argumentsFrom !== undefined
         ? parsed.args.length > spec.argumentsFrom
         : spec.acceptsArguments === true,
@@ -401,6 +442,34 @@ for (const pkg of packages) {
       const patternKey = message.id + (occurrence.attribute === null
         ? "" : "." + occurrence.attribute);
       const variables = schemas?.get(patternKey);
+      // Keep the existing no-argument legacy ratchet separate. For named
+      // macro arguments compare the statically known names to the same
+      // declared schema used by type generation. Dynamic name expressions
+      // prevent a sound missing-name conclusion.
+      if (variables && occurrence.suppliesArguments && occurrence.argumentNames) {
+        const { known, complete } = occurrence.argumentNames;
+        const seen = new Set();
+        const duplicates = new Set();
+        const unknown = new Set();
+        for (const name of known) {
+          if (seen.has(name)) duplicates.add(name);
+          seen.add(name);
+          if (!variables.has(name)) unknown.add(name);
+        }
+        const absent = complete ? [...variables].filter(name => !seen.has(name)) : [];
+        const issues = [
+          ...(duplicates.size ? ["duplicate arguments [" + [...duplicates].sort().join(", ") + "]"] : []),
+          ...(unknown.size ? ["unknown arguments [" + [...unknown].sort().join(", ") + "]"] : []),
+          ...(absent.length ? ["missing declared arguments [" + absent.sort().join(", ") + "]"] : []),
+        ];
+        if (issues.length) {
+          missing.push({
+            file: path.relative(workspaceRoot, filePath),
+            line: occurrence.line,
+            detail: `"${occurrence.key}" ${issues.join("; ")} in \`${occurrence.call}\``,
+          });
+        }
+      }
       if (variables?.size > 0 && !occurrence.suppliesArguments) {
         const baselineId = `${pkg.name} ${occurrence.key}`;
         if (argumentBaseline.has(baselineId)) {

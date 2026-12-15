@@ -68,3 +68,46 @@ test("invalid reference graphs fail the strict key gate", () => {
   assert.equal(result.status, 1, result.output);
   assert.match(result.output, /cyclic reference/);
 });
+
+test("bound and unbound t macros check transitive declared argument names", () => {
+  const catalog = "app-label = { base-label }\nbase-label = { $name } { $group }\n";
+  for (const call of [
+    't!(translator, "app-label", "Label", name = user, group = group)',
+    't!(MESSAGES, locale, "app-label", "Label", "name" => user, "group" => group)',
+    'module_t!(locale, "app-label", "Label", name = user, group = group)',
+  ]) {
+    const result = run(catalog, "fn render() { " + call + "; }");
+    assert.equal(result.status, 0, result.output);
+  }
+  const result = run(catalog,
+    'fn render() { t!(translator, "app-label", "Label", name = user); }');
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /missing declared arguments \[group\]/);
+});
+
+test("duplicate and unknown static names are diagnosed together", () => {
+  const result = run(
+    "app-label = { $name }\n",
+    'fn render() { module_t!(locale, "app-label", "Label", "name" => a, "name" => b, "wrong" => c); }',
+  );
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /duplicate arguments \[name\]/);
+  assert.match(result.output, /unknown arguments \[wrong\]/);
+});
+
+test("dynamic arrow names do not imply absent declared arguments", () => {
+  const result = run(
+    "app-label = { $name }\n",
+    'fn render() { module_t!(locale, "app-label", "Label", dynamic_name => value); }',
+  );
+  assert.equal(result.status, 0, result.output);
+});
+
+test("bound no-argument macro checks its actual key", () => {
+  const result = run(
+    "app-label = { $name }\n",
+    'fn render() { t!(translator, "app-label", "Label"); }',
+  );
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /declares Fluent variables \[name\]/);
+});
