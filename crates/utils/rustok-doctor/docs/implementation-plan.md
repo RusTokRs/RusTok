@@ -75,9 +75,14 @@ target work and evidence, not functionality that already exists.
   FIFO. File result retention bounded to 524,288 entries in addition to
   per-root ceilings; unavailable roots consume file work. Four regression
   fixtures authored, unrun. Input main: `fed3b3b529d757e0f9710f3392d04ceaa8508bc2`.
-- Next implementation task: D03.5 — bounded evidence. D03.4 implementation
-  present, verification pending; no verified phase closure or production
-  cutover.
+- D03.5 initial evidence slice: on-demand root-local definition and direct
+  transfer sites, possible invalidation barriers, rule-selected structural
+  guard candidates and sink byte ranges. Eight supporting sites maximum;
+  ambiguity, unknown provenance, truncation and query exhaustion are explicit.
+  Six fixtures authored, unrun. Input main: `a5a7e58060ce01ebbd112db7fab7beff3cf6ab0e`.
+- Next implementation task: D03.5 review evidence against completed solver
+  facts and optional root coverage, then D03.6 regression stabilization.
+  No verified phase closure or production cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
 - Last completed source slice: `0c9c539` (direct SQL string mutations).
 - Initial binding core exists, compiled only in unit-test builds until the
@@ -913,6 +918,13 @@ open, but D03 implementation can begin.
 - [ ] D03.5 — Retain bounded source-to-use evidence (definition, transfer,
   guard, invalidation and sink) only as needed by rules. Do not copy source
   strings per node or enumerate all execution paths.
+  Initial on-demand collector in `cfg/reaching/evidence.rs` records up to
+  eight supporting sites plus the sink, using existing definition/use links,
+  bounded reverse walks and checked source ranges. Guards are rule-selected
+  structural candidates, never semantic proofs. Alternatives, unknown
+  provenance and truncation are separate; query exhaustion returns an error.
+  Six fixtures authored, unrun. Completed-solver and optional-root evidence
+  integration review remains pending.
 - [ ] D03.6 — Test lattice joins, worklist order independence, loops, kills,
   conflicting facts, unsupported effects, branch-local writes and exhaustion.
 

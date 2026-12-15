@@ -6,13 +6,13 @@ use proc_macro2::Span;
 
 /// The AST must have been parsed from this exact source using parse_file.
 /// Syn strips a leading BOM and the shebang text (but not its newline).
-struct SourceMap<'a> {
+pub(super) struct SourceMap<'a> {
     original: &'a str,
     prefix: usize,
 }
 
 impl<'a> SourceMap<'a> {
-    fn new(original: &'a str, file: &syn::File) -> Option<Self> {
+    pub(super) fn new(original: &'a str, file: &syn::File) -> Option<Self> {
         let bom = if original.starts_with('\u{feff}') { '\u{feff}'.len_utf8() } else { 0 };
         let mut prefix = bom;
         if let Some(shebang) = &file.shebang {
@@ -25,7 +25,7 @@ impl<'a> SourceMap<'a> {
 
     /// Request only when producing evidence, not for every AST node.
     /// Synthetic, missing or mismatching spans are not valid source evidence.
-    fn range(&self, span: Span) -> Option<Range<usize>> {
+    pub(super) fn range(&self, span: Span) -> Option<Range<usize>> {
         let bytes = span.byte_range();
         if bytes.is_empty() { return None; }
         let start = self.prefix.checked_add(bytes.start)?;
