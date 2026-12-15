@@ -58,7 +58,7 @@ enum NodeKind<'ast> {
     Borrow(&'ast syn::ExprReference),
     Deferred(&'ast Expr),
     Condition(&'ast Expr),
-    Pattern(&'ast Pat),
+    Pattern,
     PatternBind(&'ast Pat),
     Return(&'ast Expr),
     Try(&'ast Expr),
@@ -624,7 +624,7 @@ impl<'ast> Lower<'ast> {
         success: NodeId,
         failure: NodeId,
     ) -> Result<(), GraphError> {
-        let test = self.append(from, NodeKind::Pattern(pat), pat.span())?;
+        let test = self.append(from, NodeKind::Pattern, pat.span())?;
         self.graph.connect(test, success, EdgeKind::Match)?;
         // A plain wildcard cannot reject a value. Other patterns may
         // require type/item resolution, so preserve both alternatives.
