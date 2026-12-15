@@ -1559,6 +1559,38 @@ impl CommerceCatalogMutation {
         Ok(true)
     }
 
+    /// Replace both Product-owned SEO fields for one locale, including complete clear.
+    async fn update_catalog_category_seo(
+        &self,
+        ctx: &Context<'_>,
+        idempotency_key: String,
+        input: UpdateCatalogCategorySeoInput,
+    ) -> Result<GqlCatalogCategorySeoSnapshot> {
+        require_module_enabled(ctx, MODULE_SLUG).await?;
+        require_commerce_permission(
+            ctx,
+            &[Permission::PRODUCTS_MANAGE],
+            "Permission denied: products:manage required",
+        )?;
+        let (tenant_id, user_id) = product_mutation_actor(ctx)?;
+        let port_context = product_schema_write_context(
+            ctx, (tenant_id, user_id), Some(input.category_id), idempotency_key,
+            "update_category_seo",
+        )?;
+        let domain_input = rustok_product::services::UpdateCatalogCategorySeoInput {
+            category_id: input.category_id,
+            locale: input.locale,
+            expected_resource_revision: input.expected_resource_revision,
+            meta_title: input.meta_title,
+            meta_description: input.meta_description,
+        };
+        product_schema_write_port(ctx, &port_context)?
+            .update_category_seo(port_context.clone(), domain_input)
+            .await
+            .map(Into::into)
+            .map_err(|error| product_command_port_error(&port_context, error, "update_category_seo"))
+    }
+
     /// Replace one exact locale's canonical copy without changing hierarchy, image or SEO.
     async fn update_catalog_category_copy(
         &self,

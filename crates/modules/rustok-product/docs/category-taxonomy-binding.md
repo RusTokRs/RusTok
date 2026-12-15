@@ -482,4 +482,7 @@ field; two empty fields delete the locale row, not the category. Absence retains
 aggregate revision. PostgreSQL's installed SEO revision trigger, Product owner row lock and
 existing transactional category event/Translation journal handle mutations including last-copy
 removal; unchanged copy does not emit an event. Taxonomy copy and SEO-module overrides are
-independent. GraphQL/Native exposure, effective SEO projection and runtime evidence are open.
+independent. Commerce GraphQL exposes `catalogCategorySeo` and `updateCatalogCategorySeo`.
+The opaque resource revision travels unchanged as text; `copy: null` means no exact-locale
+SEO record. The mutation replaces both fields (omitted/null/blank clears each field), not
+a partial patch. Native exposure, effective SEO projection and runtime evidence are open.

@@ -2166,6 +2166,41 @@ impl CommerceQuery {
         })
     }
 
+    /// Exact Product-owned SEO fields; no effective SEO override or locale fallback.
+    async fn catalog_category_seo(
+        &self,
+        ctx: &Context<'_>,
+        tenant_id: Uuid,
+        category_id: Uuid,
+        locale: String,
+    ) -> Result<GqlCatalogCategorySeoSnapshot> {
+        require_module_enabled(ctx, PRODUCT_MODULE_SLUG).await?;
+        let tenant_id = product_query_tenant(ctx, tenant_id)?;
+        let auth = require_commerce_permission(
+            ctx,
+            &[Permission::PRODUCTS_READ],
+            "Permission denied: products:read required",
+        )?;
+        let mut context = product_schema_read_port_context(
+            ctx, tenant_id, rustok_api::PortActor::user(auth.user_id.to_string()),
+            &locale, "catalog_category_seo",
+        );
+        for permission in &auth.permissions {
+            context = context.with_claim(permission.to_string());
+        }
+        let db = ctx.data::<DatabaseConnection>()?;
+        let event_bus = ctx.data::<TransactionalEventBus>()?;
+        product_schema_read_port(db, event_bus, &context, "catalog_category_seo")?
+            .read_category_seo(context.clone(), category_id)
+            .await
+            .map(Into::into)
+            .map_err(|error| FieldError::from(
+                crate::graphql::product_catalog::product_catalog_port_error(
+                    &context, error, "catalog_category_seo",
+                ),
+            ))
+    }
+
     /// Current exact localized category copy, including an absent locale and owner revision.
     async fn catalog_category_copy(
         &self,

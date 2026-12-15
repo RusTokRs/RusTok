@@ -20,7 +20,7 @@ No compilation, tests, database or browser runs in this pass. Source presence is
 | Category tree and ordering | Taxonomy hierarchy → Product directory | Snapshot, ordering and cycle checks inspected; mutation review pending |
 | Category edit, reparent, delete | Taxonomy + Product lifecycle and dependent references | Embedded move and exact-locale copy read/write exposed through GraphQL; Native transport, hierarchy revision and destructive semantics pending; no UI controls |
 | Category image set/replace/remove | Product admission → Taxonomy presentation → Media | Admission source inspected; owner retention, revision and delivery review pending |
-| Category SEO read/edit/clear, SEO overrides | Product category SEO / SEO owner | Embedded exact-locale SEO read/replace/clear and receipt port added; GraphQL/Native, route metadata, overrides and sitemap review pending |
+| Category SEO read/edit/clear, SEO overrides | Product category SEO / SEO owner | Exact-locale SEO read/replace/clear exposed through GraphQL and receipt-backed owner ports; Native, route metadata, overrides and sitemap review pending |
 | Product create/update/delete, publish/unpublish/archive | CatalogService, command port, receipts, events | Entry points identified; full mutation chain pending |
 | Variant create/update/delete, axes, sparse combinations | Product SKU/axis owner, Pricing, Inventory | Entry points identified; full mutation and combination review pending |
 | Product images, attributes, categories, tags, brands, related items, bundles | Product and selected owner ports | Pending |
@@ -94,8 +94,11 @@ Do not change UI code; record any client-only defect separately for maintainer r
   trigger, exact readback, no-op receipt and transactional category event/Translation
   journal. Removing the last locale uses the established journal tombstone path.
   Separate Taxonomy copy and SEO-module overrides are untouched. Unit source scenarios
-  cover normalization, field bounds and exact-locale absence. PostgreSQL integration,
-  GraphQL/Native exposure, effective SEO precedence, route/sitemap fanout remain pending.
+  cover normalization, field bounds and exact-locale absence. GraphQL exposes
+  catalogCategorySeo and updateCatalogCategorySeo through the selected owner ports,
+  with opaque revision text, explicit absence and full-locale replacement semantics.
+  Foreign-tenant/actor and root-field source regressions extended, unrun. PostgreSQL
+  integration, Native exposure, effective SEO precedence and route/sitemap fanout remain pending.
 - Next backend slice: establish Product-authorized category mutation admission,
   exact current owner revision, descendant/schema impact under the existing tenant
   fence, dependent membership/deletion refusal, SEO and Media cleanup, and selected

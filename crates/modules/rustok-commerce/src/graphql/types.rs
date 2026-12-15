@@ -307,6 +307,36 @@ pub struct GqlCatalogCategorySummary {
 }
 
 #[derive(SimpleObject)]
+pub struct GqlCatalogCategorySeoCopy {
+    pub meta_title: Option<String>,
+    pub meta_description: Option<String>,
+}
+
+#[derive(SimpleObject)]
+pub struct GqlCatalogCategorySeoSnapshot {
+    pub category_id: Uuid,
+    pub locale: String,
+    /// Opaque Product SEO resource revision, even if the exact locale has no copy.
+    pub resource_revision: String,
+    /// Null denotes absence, not fallback or an unavailable owner.
+    pub copy: Option<GqlCatalogCategorySeoCopy>,
+}
+
+impl From<rustok_product::services::CatalogCategorySeoSnapshot> for GqlCatalogCategorySeoSnapshot {
+    fn from(value: rustok_product::services::CatalogCategorySeoSnapshot) -> Self {
+        Self {
+            category_id: value.category_id,
+            locale: value.locale,
+            resource_revision: value.resource_revision,
+            copy: value.copy.map(|copy| GqlCatalogCategorySeoCopy {
+                meta_title: copy.meta_title,
+                meta_description: copy.meta_description,
+            }),
+        }
+    }
+}
+
+#[derive(SimpleObject)]
 pub struct GqlCatalogCategoryCopy {
     pub name: String,
     pub slug: String,
@@ -1299,6 +1329,19 @@ pub struct CreateCatalogCategoryInput {
     pub rule_json: Option<String>,
     pub name: String,
     pub description: Option<String>,
+}
+
+/// Replace both Product-owned SEO fields of one exact locale.
+#[derive(InputObject)]
+pub struct UpdateCatalogCategorySeoInput {
+    pub category_id: Uuid,
+    pub locale: String,
+    /// Pass resourceRevision from catalogCategorySeo unchanged.
+    pub expected_resource_revision: String,
+    /// Null, omitted or blank clears the title.
+    pub meta_title: Option<String>,
+    /// Null, omitted or blank clears the description.
+    pub meta_description: Option<String>,
 }
 
 /// Complete replacement of the copy of one exact locale, not a partial patch.

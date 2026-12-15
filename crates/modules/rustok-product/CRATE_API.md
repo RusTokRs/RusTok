@@ -303,4 +303,5 @@ retention, visibility and delivery path; no additional Media reference is held.
 
 - `ProductCatalogSchemaReadPort::read_category_seo` reads the exact locale and opaque aggregate revision, even when no SEO copy exists.
 - `ProductCatalogSchemaWritePort::update_category_seo` replaces both fields of one locale using the observed resource revision, with receipt-backed authorization and PostgreSQL owner serialization. Blank/null clears a field; clearing both removes the locale row. The installed SEO revision trigger and existing category event/Translation journal are reused.
-- No fallback, Taxonomy copy changes or SEO-module override writes. Mounted GraphQL/Native, effective SEO projection and PostgreSQL runtime verification remain pending.
+- Commerce GraphQL `catalogCategorySeo(tenantId, categoryId, locale)` requires products:read; `updateCatalogCategorySeo(idempotencyKey, input)` requires products:manage. Both return categoryId, locale, opaque resourceRevision and optional exact-locale copy. The mutation input contains categoryId, locale, expectedResourceRevision, metaTitle and metaDescription (omitted/null/blank clears each field). No fallback, Taxonomy copy changes or SEO-module override writes.
+- Native transport, effective SEO projection and PostgreSQL runtime verification remain pending.
