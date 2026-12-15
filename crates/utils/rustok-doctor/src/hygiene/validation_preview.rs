@@ -1032,6 +1032,98 @@ fn ordered_mutations_preview(path: &Path, original: &str) -> (Vec<super::parity_
     (witnesses, flow_incomplete || incomplete.get())
 }
 
+
+// D05.2: a success-shaped named field write before a distinct fallible
+// mutation. The CFG query requires stable local identities, no observed
+// receiver alias and no intervening effects; names remain advisory only.
+#[cfg(test)]
+fn success_before_mutation_preview(path: &Path, original: &str) -> (Vec<super::parity_preview::Witness>, bool) {
+    use crate::catalog::rule::RUST_SUCCESS_BEFORE_MUTATION;
+
+    fn peel(mut expr: &Expr) -> Option<&Expr> {
+        for _ in 0..128 {
+            match expr {
+                Expr::Paren(value) if value.attrs.is_empty() => expr = &value.expr,
+                Expr::Group(value) if value.attrs.is_empty() => expr = &value.expr,
+                _ => return Some(expr),
+            }
+        }
+        None
+    }
+    fn name(expr: &Expr) -> Option<&syn::Ident> {
+        let Expr::Path(path) = peel(expr)? else { return None; };
+        if !path.attrs.is_empty() || path.qself.is_some() { return None; }
+        path.path.get_ident()
+    }
+    fn mutation_name(method: &syn::Ident) -> bool {
+        let method = method.to_string();
+        ["save", "insert", "update", "delete", "remove", "persist"]
+            .iter().any(|prefix| method == *prefix
+                || method.strip_prefix(*prefix).is_some_and(|suffix| suffix.starts_with('_')))
+    }
+    fn success(assign: &syn::ExprAssign) -> Option<&Expr> {
+        if !assign.attrs.is_empty()
+            || !matches!(peel(&assign.right), Some(Expr::Lit(value))
+                if value.attrs.is_empty() && matches!(&value.lit, syn::Lit::Bool(value) if value.value)) {
+            return None;
+        }
+        let Expr::Field(field) = peel(&assign.left)? else { return None; };
+        let syn::Member::Named(member) = &field.member else { return None; };
+        if !field.attrs.is_empty()
+            || !matches!(member.to_string().as_str(),
+                "completed" | "committed" | "saved" | "success" | "is_complete" | "is_saved")
+            || name(&field.base).is_none() {
+            return None;
+        }
+        Some(&field.base)
+    }
+    fn mutation(expr: &Expr) -> Option<(&Expr, Option<&Expr>, Option<&Expr>)> {
+        let Expr::Try(tried) = peel(expr)? else { return None; };
+        if !tried.attrs.is_empty() { return None; }
+        let mut inner = peel(&tried.expr)?;
+        let awaited = if let Expr::Await(value) = inner {
+            if !value.attrs.is_empty() { return None; }
+            let outer = inner;
+            inner = peel(&value.base)?;
+            Some(outer)
+        } else { None };
+        let (method, target, receiver) = match inner {
+            Expr::Call(call) if call.attrs.is_empty() && call.args.len() == 1 =>
+                (name(&call.func)?, call.args.first()?, None),
+            Expr::MethodCall(call) if call.attrs.is_empty() && call.turbofish.is_none()
+                && call.args.len() == 1 =>
+                (&call.method, call.args.first()?, Some(call.receiver.as_ref())),
+            _ => return None,
+        };
+        if name(target).is_none() || receiver.is_some_and(|receiver| name(receiver).is_none())
+            || !mutation_name(method) {
+            return None;
+        }
+        Some((inner, awaited, receiver))
+    }
+
+    let Ok(file) = syn::parse_file(original) else { return (Vec::new(), true); };
+    let Some(map) = SourceMap::new(original, &file) else { return (Vec::new(), true); };
+    let observed = super::parity_preview::Observed::scan(path, original);
+    let starts: Vec<_> = std::iter::once(0)
+        .chain(original.match_indices('\n').map(|(offset, _)| offset + 1)).collect();
+    let mut witnesses = Vec::new();
+    let flow_incomplete = dataflow::visit_success_before_mutations(&file, success, mutation,
+        |source, sink, conditional| {
+            let (Some(source), Some(sink)) = (map.range(source.span()), map.range(sink.span()))
+            else { return; };
+            let line = starts.partition_point(|start| *start <= sink.start);
+            witnesses.push(super::parity_preview::Witness {
+                key: (RUST_SUCCESS_BEFORE_MUTATION.id(), line),
+                source, anchor: sink.start, sink,
+                excluded: !observed.ast.contains(&line), conditional, guard_uncertain: None,
+            });
+        });
+    witnesses.sort_by_key(|w| (w.key, w.anchor, w.source.start, w.source.end, w.sink.end));
+    witnesses.dedup();
+    (witnesses, flow_incomplete || observed.parse_failed)
+}
+
 // D05.2: transaction finalization followed by another operation on the
 // same root-local transaction binding. This is a lifecycle review candidate,
 // not a resolved transaction type or proof of an invalid API reuse.
@@ -3058,6 +3150,112 @@ fn f(repo: Repo, target: Id) -> Result<(), E> {
     assert_eq!(excluded.len(), 2);
     assert!(excluded.iter().all(|w| w.excluded));
     assert!(ordered_mutations_preview(Path::new("src/service.rs"), "fn broken(").1);
+}
+
+#[test]
+fn success_before_mutation_preview_tracks_direct_async_and_nonadjacent_pairs() {
+    use crate::catalog::rule::RUST_SUCCESS_BEFORE_MUTATION;
+    let source = r#"fn direct() -> Result<(), E> {
+    let mut object = State {};
+    let mut store = Store {};
+    let state = &mut object;
+    let repo = &mut store;
+    let target = 1;
+    state.saved = true;
+    let marker = 1;
+    repo.save(target)?;
+    Ok(())
+}
+async fn asynchronous() -> Result<(), E> {
+    let mut object = State {};
+    let mut store = Store {};
+    let state = &mut object;
+    let repo = &mut store;
+    let target = 1;
+    state.completed = true;
+    repo.save(target).await?;
+    Ok(())
+}
+fn free_function() -> Result<(), E> {
+    let mut object = State {};
+    let state = &mut object;
+    let target = 1;
+    state.success = true;
+    persist(target)?;
+    Ok(())
+}"#;
+    let (witnesses, _) = success_before_mutation_preview(Path::new("src/service.rs"), source);
+    assert_eq!(witnesses.iter().filter(|w| !w.excluded).map(|w| w.key.1).collect::<BTreeSet<_>>(),
+        BTreeSet::from([9, 18, 26]), "{witnesses:?}");
+    assert!(witnesses.iter().all(|w| w.key.0 == RUST_SUCCESS_BEFORE_MUTATION.id()));
+}
+
+#[test]
+fn success_before_mutation_preview_rejects_same_receiver_resets_and_intervening_effects() {
+    let source = r#"fn same() -> Result<(), E> {
+    let mut object = State {};
+    let state = &mut object;
+    let target = 1;
+    state.saved = true;
+    state.save(target)?;
+    Ok(())
+}
+fn reset() -> Result<(), E> {
+    let mut object = State {};
+    let mut store = Store {};
+    let state = &mut object;
+    let repo = &mut store;
+    let target = 1;
+    state.saved = true;
+    state.saved = false;
+    repo.save(target)?;
+    Ok(())
+}
+fn effect() -> Result<(), E> {
+    let mut object = State {};
+    let mut store = Store {};
+    let state = &mut object;
+    let repo = &mut store;
+    let target = 1;
+    state.saved = true;
+    audit()?;
+    repo.save(target)?;
+    Ok(())
+}
+fn branch(flag: bool) -> Result<(), E> {
+    let mut object = State {};
+    let mut store = Store {};
+    let state = &mut object;
+    let repo = &mut store;
+    let target = 1;
+    if flag { state.saved = true; }
+    repo.save(target)?;
+    Ok(())
+}"#;
+    let (witnesses, _) = success_before_mutation_preview(Path::new("src/service.rs"), source);
+    assert!(witnesses.is_empty(), "{witnesses:?}");
+}
+
+#[test]
+fn success_before_mutation_preview_preserves_cfg_and_test_scope() {
+    let source = r#"#[cfg(feature = "storage")]
+fn f() -> Result<(), E> {
+    let mut object = State {};
+    let mut store = Store {};
+    let state = &mut object;
+    let repo = &mut store;
+    let target = 1;
+    state.saved = true;
+    repo.save(target)?;
+    Ok(())
+}"#;
+    let (witnesses, _) = success_before_mutation_preview(Path::new("src/service.rs"), source);
+    assert_eq!(witnesses.len(), 1);
+    assert!(witnesses[0].conditional && !witnesses[0].excluded);
+    let (excluded, _) = success_before_mutation_preview(Path::new("tests/service.rs"), source);
+    assert_eq!(excluded.len(), 1);
+    assert!(excluded[0].excluded);
+    assert!(success_before_mutation_preview(Path::new("src/service.rs"), "fn broken(").1);
 }
 
 #[test]
