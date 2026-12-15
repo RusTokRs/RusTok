@@ -7,7 +7,7 @@ use super::{
     Analysis, DefinitionId, Error, FileFlow, NodeId, QueryBudget, UseLink,
     evidence::{Evidence, EvidenceError}, transfer::{Mutation, Transfers},
 };
-use crate::dataflow::{Classification, MutationPolicy, bindings::Resolution, traversal::{Access, transparent}};
+use crate::dataflow::{Classification, GuardOutcome, MutationPolicy, bindings::{BindingId, Resolution}, traversal::{Access, transparent}};
 use crate::dataflow::facts::{FactError, MAX_FACT_ENTRIES, State, transfer::Literal};
 
 const ROOT_VISITS: usize = 65_536;
@@ -372,6 +372,108 @@ pub(crate) fn visit_completed_calls<P: Clone + Ord>(
                 }
             }
             if !properties.is_empty() { visit(expression, properties, conditional); }
+        }
+    }
+    incomplete
+}
+
+/// Project rule-selected condition/use pairs from completed roots. The
+/// receiver must resolve to the same root-local binding and singleton
+/// candidate definition at both operand nodes. Unknown effects deliberately
+/// prevent interpreting this relation as a preserved-value or safety proof.
+/// Return true on incomplete coverage or exhausted shared query budget.
+pub(crate) fn visit_guarded_receivers(
+    file: &syn::File,
+    mut guard: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
+    mut sink: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
+    mut visit: impl FnMut(&syn::Expr, &syn::Expr, GuardOutcome, bool),
+) -> bool {
+    use super::super::EdgeKind;
+    use super::NodeKind;
+
+    let flow = FileFlow::analyze(file);
+    let solved = FileSolutions::<()>::solve(&flow);
+    let mut incomplete = solved.incomplete;
+    let mut work = QueryBudget::default();
+    for (root, solution) in flow.roots.iter().zip(&solved.roots) {
+        let (Ok(analysis), Ok(solution)) = (&root.result, solution) else { continue; };
+        if work.charge(analysis.root.uses.len()).is_err() { return true; }
+        let paths: BTreeMap<_, _> = analysis.root.uses.iter().enumerate()
+            .map(|(index, usage)| (usage.path, index)).collect();
+        // Read at the receiver operand, not the later condition or call
+        // effect. Only singleton syntactic origins are accepted here.
+        let receiver = |expr: &syn::Expr, work: &mut QueryBudget|
+            -> Result<Option<(BindingId, DefinitionId, bool)>, super::GraphError> {
+            work.charge(128)?;
+            let Some(syn::Expr::Path(path)) = transparent(expr, 128) else { return Ok(None); };
+            let Some(&index) = paths.get(&std::ptr::from_ref(path)) else { return Ok(None); };
+            let usage = &analysis.root.uses[index];
+            let Resolution::Local(binding) = usage.resolution else { return Ok(None); };
+            if usage.access != Access::Value { return Ok(None); }
+            let Some(node) = analysis.use_nodes[index] else { return Ok(None); };
+            let Some(state) = solution.at(node) else { return Ok(None); };
+            work.charge(state.entries() + 1)?;
+            let Some(origins) = state.origins_for(binding) else { return Ok(None); };
+            let Some(ids) = origins.candidates() else { return Ok(None); };
+            if ids.len() != 1 { return Ok(None); }
+            Ok(ids.first().copied().map(|id|
+                (binding, id, origins.has_unknown() || usage.optional)))
+        };
+
+        let mut guards = BTreeMap::<BindingId, Vec<_>>::new();
+        for (index, node) in analysis.graph.nodes.iter().enumerate() {
+            if work.charge(1).is_err() { return true; }
+            let NodeKind::Condition(expression) = &node.kind else { continue; };
+            if !solution.at(NodeId(index)).is_some_and(State::is_reachable) { continue; }
+            let Some(operand) = guard(expression) else { continue; };
+            match receiver(operand, &mut work) {
+                Ok(Some((binding, definition, uncertain))) => {
+                    guards.entry(binding).or_default().push((NodeId(index), *expression, definition, uncertain));
+                }
+                Ok(None) => incomplete = true,
+                Err(_) => return true,
+            }
+        }
+
+        for (index, node) in analysis.graph.nodes.iter().enumerate() {
+            if work.charge(1).is_err() { return true; }
+            let NodeKind::Call(expression) = &node.kind else { continue; };
+            let use_node = NodeId(index);
+            if !solution.at(use_node).is_some_and(State::is_reachable) { continue; }
+            let Some(operand) = sink(expression) else { continue; };
+            let (binding, definition, uncertain) = match receiver(operand, &mut work) {
+                Ok(Some(value)) => value,
+                Ok(None) => { incomplete = true; continue; }
+                Err(_) => return true,
+            };
+            let Some(candidates) = guards.get(&binding) else { continue; };
+            for &(condition, checked, checked_definition, checked_uncertain) in candidates {
+                if work.charge(1).is_err() { return true; }
+                if checked_definition != definition { continue; }
+                match analysis.graph.dominates(condition, use_node, &mut work) {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    Err(_) => return true,
+                }
+                let Some(branch) = analysis.graph.node(condition) else { return true; };
+                let mut outcome = GuardOutcome::Merged;
+                for edge in &branch.successors {
+                    if work.charge(1).is_err() { return true; }
+                    let selected = match edge.kind {
+                        EdgeKind::True => GuardOutcome::True,
+                        EdgeKind::False => GuardOutcome::False,
+                        _ => continue,
+                    };
+                    match analysis.graph.dominates(edge.target, use_node, &mut work) {
+                        Ok(true) => { outcome = selected; break; }
+                        Ok(false) => {}
+                        Err(_) => return true,
+                    }
+                }
+                // Even exact static definition IDs cannot prove a value is
+                // unchanged across a loop, a custom predicate or a call.
+                visit(checked, expression, outcome, uncertain || checked_uncertain || root.optional);
+            }
         }
     }
     incomplete

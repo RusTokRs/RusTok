@@ -7,7 +7,7 @@ mod traversal;
 mod positions;
 
 // Internal consumer boundary, currently built only for migration fixtures.
-pub(crate) use cfg::reaching::visit_completed_calls;
+pub(crate) use cfg::reaching::{visit_completed_calls, visit_guarded_receivers};
 pub(crate) use positions::SourceMap;
 
 /// Rule-owned syntax contract for a possible append or a direct reset.
@@ -37,4 +37,13 @@ impl<P> Classification<P> {
             Self::Independent(property) => property,
         }
     }
+}
+
+/// Structural relation of selected condition outcomes to a reachable use.
+/// This does not assert that a predicate is pure or that unwrap is safe.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GuardOutcome {
+    True,
+    False,
+    Merged,
 }

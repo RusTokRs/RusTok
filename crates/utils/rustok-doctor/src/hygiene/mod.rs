@@ -2,6 +2,8 @@ use crate::catalog::{Rule, rule::*};
 
 mod ast;
 mod sql;
+#[cfg(test)]
+mod validation_preview;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

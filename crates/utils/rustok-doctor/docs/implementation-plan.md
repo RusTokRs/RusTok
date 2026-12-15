@@ -152,15 +152,24 @@ target work and evidence, not functionality that already exists.
   call identities distinguish nested cfg calls from unconditional ones.
   Four new regression fixtures and one revised fixture, unrun. Input main:
   `be7ca0117ae0027e8aa6fb0b9e83147f025672bf`.
-- Next implementation task: D04.2 — prepare fixture-only validation consumer
-  using the same identity/CFG/fact boundaries, while D04.1 verification
-  remains pending. Explicit reset coverage, compound operand order, arbitrary
-  mutations, opaque reference creation, macro expansion, type resolution and
-  full parity remain limited or unverified. D03 real-consumer exit evidence,
-  D04.3 corpus parity, and scoped verification remain outstanding; no verified
+- D04.2 initial check-then-unwrap slice: a neutral completed-root
+  guard/receiver projection compares exact root-local binding and singleton
+  candidate definition identities at operand nodes, requires structural
+  condition dominance, and distinguishes true/false/merged branch outcomes.
+  Fixture-only P-CHECK-THEN-UNWRAP candidates retain guard/sink source ranges
+  and uncertainty. Changed definitions and shadowing do not pair; unresolved
+  or ambiguous receiver provenance marks incomplete. Five regression
+  fixtures authored, unrun. Input main: `bfaf5a1ab1be4e40bc41465a8d2aad828cfe6fb4`.
+- Next implementation task: D04.2 — support negated predicates and refine
+  guard/outcome and invalidation evidence, then migrate inverted-result and
+  ignored-validation candidates. The initial projection is not a purity,
+  preserved-value or safety proof; repeated loop definitions, unresolved
+  predicates/types and opaque effects remain limitations. D04.1 explicit
+  reset/mutation coverage and verification, D03 real-consumer exit evidence,
+  D04.3 corpus parity and scoped verification remain outstanding; no verified
   phase closure or cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D04.1 SQL conditional reconciliation (see above).
+- Latest implementation slice: D04.2 check-then-unwrap fixture projection (see above).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
