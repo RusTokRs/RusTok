@@ -761,9 +761,11 @@ def configure_smtp_readiness(config, smtp_port, smtp_ca):
         f"        port: {smtp_port}\n        ca_pem: {json.dumps(smtp_ca)}"))
 
 
-def stock_install(profile, binary, work, db, env, pg_bin, lease_test, tls_fixture):
+def stock_install(profile, binary, work, db, env, pg_bin, lease_test, tls_fixture, *,
+                  other_server=None, stock_cli=None):
     """Run only the signed stock CLI path; no host seed, demo or commerce simulation."""
-    stock_cli = os.environ["RUSTOK_STOCK_INSTALL_CLI_BINARY"]
+    if stock_cli is None:
+        stock_cli = os.environ["RUSTOK_STOCK_INSTALL_CLI_BINARY"]
     controller = os.environ["RUSTOK_PREPARED_CORE_TEST_CONTROLLER"]
     agent = os.environ["RUSTOK_NATIVE_FIRST_INSTALL_AGENT_BINARY"]
     names = ("RUSTOK_ENV", "RUSTOK_CONFIG_DIR", "RUSTOK_JWT_KEYRING_FILE",
@@ -784,13 +786,45 @@ def stock_install(profile, binary, work, db, env, pg_bin, lease_test, tls_fixtur
         RUSTOK_NATIVE_STARTUP_PROBE_TEST_BINARY=str(binary),
         RUSTOK_NATIVE_SERVING_TEST_ENV_FILE=str(fixture),
     )
-    run(lease_test, "prepared_core_submits_only_for_the_verified_postgres_target",
-        "--ignored", "--exact", env=test_env)
+    if other_server is not None:
+        test_env["RUSTOK_STOCK_INSTALL_OTHER_PROFILE_SERVER"] = str(other_server)
+    try:
+        result = run(lease_test, "prepared_core_submits_only_for_the_verified_postgres_target",
+                     "--ignored", "--exact", "--nocapture", env=test_env, output=True)
+    except subprocess.CalledProcessError as error:
+        if error.stdout:
+            print(error.stdout, file=sys.stderr, end="")
+        raise
+    require(
+        "PASS: repeat stock apply refused before writes; existing Active rollout still serves" in result,
+        "stock installer fixture did not report the expected installation and refusal evidence",
+    )
+    receipt_evidence = f"PASS: {profile} deployment receipt matches the signed bundle and Active role"
+    require(receipt_evidence in result, "stock installer fixture did not verify the deployment receipt")
+    print(receipt_evidence, flush=True)
+    if other_server is not None:
+        evidence = f"PASS: {profile} rejected the other signed composition before target writes"
+        require(evidence in result, "stock installer fixture did not exercise the other profile")
+        print(evidence, flush=True)
     print(f"PASS: {profile} stock install apply, Active, and administrator login", flush=True)
 
 
+def run_stock_profile(profile, binary, work, pg_bin, pg_share, lease_test, tls_fixture, *,
+                      other_server=None, stock_cli=None):
+    work.mkdir(mode=0o700)
+    jwt = work / "jwt.json"
+    run(sys.executable, ROOT / "scripts/dev/provision-jwt-keyring.py", "--output", jwt)
+    config = work / "config"
+    env = pilot_environment(work, config, jwt, "Unused-Aa1!" + secrets.token_hex(16))
+    env["RUSTOK_MODULES_MANIFEST"] = str(ROOT / MANIFESTS[profile])
+    with smtp_readiness_fixture(work) as (smtp_port, smtp_ca, _), postgres(pg_bin, pg_share, work) as db:
+        configure_smtp_readiness(config, smtp_port, smtp_ca)
+        stock_install(profile, binary, work, db, env, pg_bin, lease_test, tls_fixture,
+                      other_server=other_server, stock_cli=stock_cli)
+
+
 def core_readiness(binary, work, db, config, jwt, pg_bin, smtp_port, smtp_ca, smtp_enabled,
-                   lease_test=None, tls_fixture=None):
+                   lease_test=None, tls_fixture=None, *, other_server=None):
     require(sys.platform == "linux", "exact process validation requires Linux /proc")
     password = "Pilot-Aa1!" + secrets.token_hex(16)
     env = pilot_environment(work, config, jwt, password)
@@ -851,6 +885,13 @@ def core_readiness(binary, work, db, config, jwt, pg_bin, smtp_port, smtp_ca, sm
     print(f"[core] exact binary ready ({state}), login and foreign-listener rejection passed", flush=True)
 
     if lease_test:
+        # The fixture's migrator must match the exact Core executable's journal,
+        # not the wider inventory of a default-feature test build.
+        journal = work / "core-migration-journal.json"
+        journal.write_text(pilot_sql(
+            pg_bin, work, db, "core",
+            "SELECT json_agg(version ORDER BY version) FROM public.seaql_migrations",
+        ))
         # The real owner test must install into a second clean target with
         # the installer schema ports, not reuse the warm-up Core's database.
         for database in ("managed_core", "managed_wrong"):
@@ -865,6 +906,7 @@ def core_readiness(binary, work, db, config, jwt, pg_bin, smtp_port, smtp_ca, sm
         fixture.chmod(0o600)
         test_env = fixture_environment()
         test_env.update(
+            RUSTOK_CORE_PILOT_JOURNAL_FILE=str(journal),
             RUSTOK_NATIVE_AGENT_TEST_TLS_DIR=str(tls_fixture),
             RUSTOK_NATIVE_SERVING_TEST_ENV_FILE=str(fixture),
             RUSTOK_NATIVE_STARTUP_PROBE_TEST_BINARY=str(binary),
@@ -875,7 +917,8 @@ def core_readiness(binary, work, db, config, jwt, pg_bin, smtp_port, smtp_ca, sm
             "--ignored", "--exact", env=test_env)
         check_scoped_schema(pg_bin, work, db, "core", database="managed_core")
         if os.environ.get("RUSTOK_STOCK_INSTALL_CLI_BINARY"):
-            stock_install("core", binary, work, db, env, pg_bin, lease_test, tls_fixture)
+            stock_install("core", binary, work, db, env, pg_bin, lease_test, tls_fixture,
+                          other_server=other_server)
 
     # This is the already-initialized database, so restart must not require DDL.
     env["DATABASE_AUTO_MIGRATE"] = "false"
@@ -1111,22 +1154,62 @@ def main():
     binaries.add_argument("--save-binaries", type=Path, help="save built binaries to a new directory for a repeat run")
     binaries.add_argument("--core-readiness-binary", type=Path,
                           help="verify an existing Core binary, isolated candidate and PostgreSQL failure")
+    binaries.add_argument("--core-install-binary", type=Path,
+                          help="verify only stock Core installation with a built server")
     binaries.add_argument("--digital-case-install-binary", type=Path,
                           help="verify only stock Digital Case installation with a built server")
+    binaries.add_argument("--stock-install-pair", type=Path, nargs=3,
+                          metavar=("SERVER_DIR", "CORE_CLI", "DIGITAL_CASE_CLI"),
+                          help="verify both stock installs and both crossed receipts on separate databases")
     parser.add_argument("--managed-lease-test", type=Path,
                         help="run a compiled native-agent lease test after the Core fixture is drained")
     parser.add_argument("--native-tls-fixture", type=Path,
                         help="disposable certificate fixture for --managed-lease-test")
+    parser.add_argument("--other-profile-server", type=Path,
+                        help="also require rejection of a signed receipt for this other server build")
     args = parser.parse_args()
-    if args.managed_lease_test or args.native_tls_fixture or args.digital_case_install_binary:
-        if not ((args.core_readiness_binary or args.digital_case_install_binary)
-                and args.managed_lease_test and args.native_tls_fixture):
+    stock_install_binary = args.core_install_binary or args.digital_case_install_binary
+    stock_server = stock_install_binary or args.core_readiness_binary
+    pair = args.stock_install_pair
+    if args.managed_lease_test or args.native_tls_fixture or stock_install_binary or pair:
+        if not ((stock_server or pair) and args.managed_lease_test and args.native_tls_fixture):
             parser.error("managed install verification requires a server, test binary and TLS fixture")
-    if args.digital_case_install_binary and not all(os.environ.get(key) for key in (
-        "RUSTOK_STOCK_INSTALL_CLI_BINARY", "RUSTOK_PREPARED_CORE_TEST_CONTROLLER",
-        "RUSTOK_NATIVE_FIRST_INSTALL_AGENT_BINARY",
-    )):
-        parser.error("Digital Case install verification requires the built CLI, controller and agent")
+    other_server = None
+    if args.other_profile_server is not None:
+        if pair:
+            parser.error("--stock-install-pair already supplies both profile servers")
+        if not (stock_server and args.managed_lease_test and args.native_tls_fixture):
+            parser.error("--other-profile-server requires a stock install mode, test binary and TLS fixture")
+        if not stock_server.is_file() or not args.other_profile_server.is_file():
+            parser.error("both server builds must be existing regular files")
+        if stock_server.samefile(args.other_profile_server):
+            parser.error("--other-profile-server must not point to the primary server build")
+        other_server = args.other_profile_server.resolve(strict=True)
+    stock_runs = []
+    if pair:
+        directory, core_cli, digital_cli = pair
+        core = directory / binary_name("core")
+        digital = directory / binary_name("digital_case")
+        for binary in (core, digital, core_cli, digital_cli):
+            if not binary.is_file():
+                parser.error(f"stock install pair requires an existing binary: {binary}")
+        if core.samefile(digital) or core_cli.samefile(digital_cli):
+            parser.error("stock install pair requires distinct server and CLI files for each profile")
+        stock_runs = [
+            ("core", core.resolve(), digital.resolve(), core_cli.resolve()),
+            ("digital_case", digital.resolve(), core.resolve(), digital_cli.resolve()),
+        ]
+    elif stock_install_binary:
+        if not stock_install_binary.is_file():
+            parser.error("stock install requires an existing server binary")
+        profile = "core" if args.core_install_binary else "digital_case"
+        stock_runs = [(profile, stock_install_binary.resolve(), other_server, None)]
+    if stock_runs or other_server is not None:
+        needed = ["RUSTOK_PREPARED_CORE_TEST_CONTROLLER", "RUSTOK_NATIVE_FIRST_INSTALL_AGENT_BINARY"]
+        if not pair:
+            needed.append("RUSTOK_STOCK_INSTALL_CLI_BINARY")
+        if not all(os.environ.get(key) for key in needed):
+            parser.error("stock install verification requires the built CLI, controller and agent")
     if args.dependency_audit:
         if args.pg_bin or args.pg_share:
             parser.error("PostgreSQL options do not apply to --dependency-audit")
@@ -1152,20 +1235,17 @@ def main():
     require(not private_tmp.is_relative_to(ROOT), "pilot runtime data must stay outside the repository")
     with tempfile.TemporaryDirectory(dir=private_tmp, prefix="rustok-digital-pilot-") as directory:
         work = Path(directory)
+        if stock_runs:
+            lease_test = args.managed_lease_test.resolve(strict=True)
+            tls_fixture = args.native_tls_fixture.resolve(strict=True)
+            for profile, binary, opposite, cli in stock_runs:
+                run_stock_profile(profile, binary, work / profile, pg_bin, args.pg_share,
+                                  lease_test, tls_fixture, other_server=opposite, stock_cli=cli)
+            if pair:
+                print("PASS: both stock installs and crossed receipts on separate PostgreSQL targets", flush=True)
+            return
         jwt = work / "jwt.json"
         run(sys.executable, ROOT / "scripts/dev/provision-jwt-keyring.py", "--output", jwt)
-        if args.digital_case_install_binary:
-            binary = args.digital_case_install_binary.resolve(strict=True)
-            require(binary.is_file(), "Digital Case binary must be a regular file")
-            config = work / "config"
-            env = pilot_environment(work, config, jwt, "Unused-Aa1!" + secrets.token_hex(16))
-            env["RUSTOK_MODULES_MANIFEST"] = str(ROOT / MANIFESTS["digital_case"])
-            with smtp_readiness_fixture(work) as (smtp_port, smtp_ca, _), postgres(pg_bin, args.pg_share, work) as db:
-                configure_smtp_readiness(config, smtp_port, smtp_ca)
-                stock_install("digital_case", binary, work, db, env, pg_bin,
-                              args.managed_lease_test.resolve(strict=True),
-                              args.native_tls_fixture.resolve(strict=True))
-            return
         if args.core_readiness_binary:
             binary = args.core_readiness_binary.resolve(strict=True)
             require(binary.is_file(), "Core binary must be a regular file")
@@ -1173,7 +1253,7 @@ def main():
                 lease_test = args.managed_lease_test.resolve(strict=True) if args.managed_lease_test else None
                 tls_fixture = args.native_tls_fixture.resolve(strict=True) if args.native_tls_fixture else None
                 core_readiness(binary, work, db, work / "config", jwt, pg_bin, smtp_port,
-                               smtp_ca, smtp_enabled, lease_test, tls_fixture)
+                               smtp_ca, smtp_enabled, lease_test, tls_fixture, other_server=other_server)
             return
         bins = (args.binaries or args.save_binaries or work).resolve()
         if args.save_binaries:

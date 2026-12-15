@@ -1,0 +1,44 @@
+# Content release build: editorial owners with no automatic tenant enablement.
+schema = 2
+app = "rustok-server"
+
+[build]
+target = "x86_64-unknown-linux-gnu"
+profile = "release"
+
+[build.server]
+embed_admin = false
+embed_storefront = false
+
+[build.admin]
+stack = "next"
+public_url = "http://localhost:3000"
+redirect_uris = ["http://localhost:3000/auth/callback"]
+
+[modules]
+auth = { crate = "rustok-auth", source = "path", path = "crates/modules/rustok-auth", required = true }
+cache = { crate = "rustok-cache", source = "path", path = "crates/modules/rustok-cache", required = true }
+channel = { crate = "rustok-channel", source = "path", path = "crates/modules/rustok-channel", required = true }
+email = { crate = "rustok-email", source = "path", path = "crates/modules/rustok-email", required = true }
+index = { crate = "rustok-index", source = "path", path = "crates/modules/rustok-index", required = true }
+search = { crate = "rustok-search", source = "path", path = "crates/modules/rustok-search", required = true }
+outbox = { crate = "rustok-outbox", source = "path", path = "crates/modules/rustok-outbox", required = true }
+tenant = { crate = "rustok-tenant", source = "path", path = "crates/modules/rustok-tenant", required = true }
+rbac = { crate = "rustok-rbac", source = "path", path = "crates/modules/rustok-rbac", required = true }
+translation = { crate = "rustok-translation", source = "path", path = "crates/modules/rustok-translation", required = true }
+modules = { crate = "rustok-modules", source = "path", path = "crates/modules/rustok-modules", required = true }
+events = { crate = "rustok-events-module", source = "path", path = "crates/modules/rustok-events-module", required = true }
+iggy_connector = { crate = "rustok-iggy-connector", source = "path", path = "crates/modules/rustok-iggy-connector", required = true }
+
+content = { crate = "rustok-content", source = "path", path = "crates/modules/rustok-content" }
+pages = { crate = "rustok-pages", source = "path", path = "crates/modules/rustok-pages", depends_on = ["content", "events", "page_builder"] }
+page_builder = { crate = "rustok-page-builder", source = "path", path = "crates/modules/rustok-page-builder" }
+blog = { crate = "rustok-blog", source = "path", path = "crates/modules/rustok-blog", depends_on = ["content", "events", "taxonomy", "channel"] }
+comments = { crate = "rustok-comments", source = "path", path = "crates/modules/rustok-comments" }
+forms = { crate = "rustok-forms", source = "path", path = "crates/modules/rustok-forms", depends_on = ["email"] }
+seo = { crate = "rustok-seo", source = "path", path = "crates/modules/rustok-seo", depends_on = ["content"] }
+media = { crate = "rustok-media", source = "path", path = "crates/modules/rustok-media" }
+taxonomy = { crate = "rustok-taxonomy", source = "path", path = "crates/modules/rustok-taxonomy", depends_on = ["events"] }
+
+[settings]
+default_enabled = []

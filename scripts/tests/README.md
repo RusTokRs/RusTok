@@ -6,6 +6,7 @@ Local smoke/contract tests for operational scripts.
 
 ```bash
 python scripts/ci/test_check_dependabot_directories.py
+python scripts/tests/test_digital_keys_pilot.py
 scripts/tests/check_lifecycle_runbook_doc_links_test.sh
 scripts/tests/auth_release_gate_test.sh
 scripts/tests/page_builder_fba_verify_test.sh

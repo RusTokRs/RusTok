@@ -87,7 +87,32 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target() -> Result
         time::{sleep, timeout},
     };
 
+    async fn probe_composition(
+        binary: &std::path::Path,
+    ) -> Result<rustok_runtime::NativeStartupProbeResponse, Box<dyn Error>> {
+        let nonce = Uuid::new_v4();
+        let output = timeout(
+            StdDuration::from_secs(15),
+            Command::new(binary)
+                .env_clear()
+                .args([rustok_runtime::NATIVE_STARTUP_PROBE_COMMAND, &nonce.to_string()])
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await??;
+        assert!(output.status.success(), "offline composition identity failed");
+        let identity: rustok_runtime::NativeStartupProbeResponse =
+            serde_json::from_slice(&output.stdout)?;
+        assert!(identity.matches_challenge(nonce));
+        Ok(identity)
+    }
+
     let stock_cli = std::env::var_os("RUSTOK_STOCK_INSTALL_CLI_BINARY").map(PathBuf::from);
+    let other_server = std::env::var_os("RUSTOK_STOCK_INSTALL_OTHER_PROFILE_SERVER")
+        .map(PathBuf::from);
+    if other_server.is_some() && stock_cli.is_none() {
+        return Err("the other profile check requires the stock installer CLI".into());
+    }
     let profile = std::env::var("RUSTOK_STOCK_INSTALL_PROFILE").unwrap_or_else(|_| "core".into());
     let digital_case = match profile.as_str() {
         "core" => false,
@@ -104,22 +129,7 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target() -> Result
                 .ok_or("Core agent binary missing")?,
         );
         let fixture = native_handoff::Fixture::from_executable(core.clone())?;
-        let nonce = Uuid::new_v4();
-        let output = Command::new(&core)
-            .env_clear()
-            .args([
-                rustok_runtime::NATIVE_STARTUP_PROBE_COMMAND,
-                &nonce.to_string(),
-            ])
-            .output()
-            .await?;
-        assert!(
-            output.status.success(),
-            "offline composition identity failed"
-        );
-        let identity: rustok_runtime::NativeStartupProbeResponse =
-            serde_json::from_slice(&output.stdout)?;
-        assert!(identity.matches_challenge(nonce));
+        let identity = probe_composition(&core).await?;
         Some((core, agent, fixture, identity))
     } else {
         None
@@ -341,7 +351,7 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target() -> Result
             reconciler,
             agent,
         };
-        if let (Some(cli), Some((_, _, native, _))) = (&stock_cli, &stock) {
+        if let (Some(cli), Some((_, _, native, identity))) = (&stock_cli, &stock) {
             use std::collections::BTreeMap;
             let layout = rustok_runtime::InstanceLayout::resolve(plan.placement.clone(), tmp.path())?;
             rustok_runtime::prepare_instance_layout(&layout)?;
@@ -371,15 +381,16 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target() -> Result
             let password = format!("Pilot-Aa1!{}", Uuid::new_v4());
             let root = layout.root().to_owned();
             let fixture_db = target_db.clone();
-            native.verify_supervised(owner.static_distribution_agent(), layout, &env, tools.agent, |ingress| async move {
-                use sea_orm::{ConnectionTrait, DbBackend, Statement};
+            let apply_command = |instance_root: &std::path::Path,
+                                 signed_receipt: &std::path::Path,
+                                 signer_key: &str| {
                 let mut command = Command::new(cli);
                 command.env_clear()
-                    .env("RUSTOK_PILOT_TARGET_DSN", db_url)
+                    .env("RUSTOK_PILOT_TARGET_DSN", &db_url)
                     .env("RUSTOK_PILOT_ADMIN_PASSWORD", &password)
-                    .env("RUSTOK_INSTALL_PREPARED_CORE_CONFIG", config_path)
-                    .env("RUSTOK_INSTALL_BASE_DISTRIBUTION_RECEIPT", receipt_path)
-                    .env("RUSTOK_INSTALL_BASE_DISTRIBUTION_PUBLIC_KEY", base_key)
+                    .env("RUSTOK_INSTALL_PREPARED_CORE_CONFIG", &config_path)
+                    .env("RUSTOK_INSTALL_BASE_DISTRIBUTION_RECEIPT", signed_receipt)
+                    .env("RUSTOK_INSTALL_BASE_DISTRIBUTION_PUBLIC_KEY", signer_key)
                     .env("RUSTOK_INSTALL_CONTROLLER_CLIENT_CERT_PEM", tls.join("allowed.crt"))
                     .env("RUSTOK_INSTALL_CONTROLLER_CLIENT_KEY_PEM", tls.join("allowed.key"))
                     .env("RUSTOK_INSTALL_CONTROLLER_SERVER_CA_PEM", tls.join("ca.crt"))
@@ -390,18 +401,77 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target() -> Result
                         "--admin-email", "installer@example.invalid",
                         "--database-secret-ref", "env:RUSTOK_PILOT_TARGET_DSN",
                         "--admin-password-ref", "env:RUSTOK_PILOT_ADMIN_PASSWORD", "--root"])
-                    .arg(&root)
+                    .arg(instance_root)
                     .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped())
                     .kill_on_drop(true);
+                command
+            };
+
+            if let Some(other_server) = other_server {
+                let other_identity = probe_composition(&other_server).await?;
+                assert_ne!(
+                    other_identity.composition_hash, identity.composition_hash,
+                    "the two fixture binaries must represent distinct compositions"
+                );
+                let other = native_handoff::Fixture::from_executable(other_server)?;
+                let (other_binding, other_key) = signed_base_distribution_for(
+                    other.digest,
+                    &other_identity.composition_revision,
+                    &other_identity.composition_hash,
+                )?;
+                let other_receipt = other_binding.bootstrap_receipt.ok_or("missing crossed receipt")?;
+                let other_receipt_path = tmp.path().join("signed-other-profile-receipt.json");
+                std::fs::write(&other_receipt_path, serde_json::to_vec(&other_receipt)?)?;
+                let refused_root = tmp.path().join("refused-profile-instance");
+                let tables = ["seaql_migrations", "install_sessions", "users"];
+                assert!(!refused_root.try_exists()?);
+                for table in tables {
+                    assert_postgres_table_missing(&target_db, table).await?;
+                }
+                let refused = timeout(
+                    StdDuration::from_secs(15),
+                    apply_command(&refused_root, &other_receipt_path, &other_key).output(),
+                )
+                .await??;
+                assert!(!refused.status.success(), "installer accepted another composition");
+                assert!(refused.stdout.is_empty(), "failed apply emitted an installation receipt");
+                let diagnostic = String::from_utf8_lossy(&refused.stderr);
+                assert!(
+                    diagnostic.contains(
+                        "signed base-distribution receipt is not compatible with this installer executable"
+                    ),
+                    "{diagnostic}"
+                );
+                assert!(!refused_root.try_exists()?, "failed apply created an instance root");
+                for table in tables {
+                    assert_postgres_table_missing(&target_db, table).await?;
+                }
+                println!("PASS: {profile} rejected the other signed composition before target writes");
+            }
+
+            let mut command = apply_command(&root, &receipt_path, &base_key);
+            native.verify_supervised(owner.static_distribution_agent(), layout, &env, tools.agent, |ingress| async move {
+                use sea_orm::{ConnectionTrait, DbBackend, Statement};
                 let output = timeout(StdDuration::from_secs(65), command.output()).await??;
                 if !output.status.success() {
                     return Err(format!("stock install apply did not finish: {}", String::from_utf8_lossy(&output.stderr)).into());
                 }
                 let stdout = String::from_utf8(output.stdout)?;
                 assert!(stdout.starts_with("Installer apply completed\n"));
-                let result: serde_json::Value = serde_json::from_str(stdout.split_once('\n').ok_or("apply JSON missing")?.1)?;
-                assert_eq!(result["status"], "completed");
-                assert!(result["deployment_receipt"].is_object());
+                let result: rustok_installer::InstallApplyOutput =
+                    serde_json::from_str(stdout.split_once('\n').ok_or("apply JSON missing")?.1)?;
+                assert_eq!(result.status, "completed");
+                let deployment_receipt = &result.deployment_receipt;
+                let deployment = &deployment_receipt.deployment;
+                assert_eq!(deployment.distribution, binding);
+                assert_eq!(deployment.composition.revision, identity.composition_revision);
+                assert_eq!(deployment.composition.hash, identity.composition_hash);
+                let [observation] = deployment.observations.as_slice() else {
+                    return Err("stock receipt must contain one monolith observation".into());
+                };
+                assert_eq!(observation.role, rustok_installer::InstallRole::Monolith);
+                assert_eq!(observation.artifact_digest, native.digest);
+                assert!(!observation.health_evidence_reference.trim().is_empty());
                 native_handoff::Fixture::verify_local_http(ingress).await?;
                 native_handoff::Fixture::verify_installed_login(ingress, &password).await
                     .map_err(|error| format!("initial Active installation: {error}"))?;
@@ -412,7 +482,32 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target() -> Result
                 let owner = ModuleControlPlane::new(fixture_db.clone())
                     .static_distribution_rollout(FixtureAuthority(actor), MonolithFixtureTopology);
                 let installed = owner.state().await?;
-                assert!(installed.converged_id().is_some());
+                assert_eq!(installed.converged_id(), Some(deployment.rollout_id));
+                let rollout = owner.get(deployment.rollout_id).await?;
+                assert_eq!(rollout.status, ModuleStaticDistributionRolloutStatus::Converged);
+                assert_eq!(rollout.distribution_release_id, binding.distribution_release_id);
+                let [assignment] = rollout.assignments.as_slice() else {
+                    return Err("stock rollout must contain one monolith assignment".into());
+                };
+                assert_eq!(assignment.role, ModuleStaticDistributionRole::Monolith);
+                assert_eq!(assignment.phase, ModuleReconciliationPhase::Active);
+                assert_eq!(assignment.candidate_artifact_digest, observation.artifact_digest);
+                let owner_health = assignment.health_evidence.as_ref().ok_or("Active role has no health evidence")?;
+                assert_eq!(owner_health.reference, observation.health_evidence_reference);
+
+                let receipts = rustok_installer_persistence::InstallerPersistenceService::new(fixture_db.clone())
+                    .list_receipts(result.session_id)
+                    .await?;
+                let mut deploy_receipts = receipts.iter().filter(|receipt| receipt.step == "deploy");
+                let stored = deploy_receipts.next().ok_or("stock deploy receipt was not persisted")?;
+                assert!(deploy_receipts.next().is_none(), "stock deploy persisted multiple receipts");
+                assert_eq!(stored.id, deployment_receipt.receipt_id);
+                assert_eq!(stored.outcome, "success");
+                assert_eq!(stored.input_checksum, deployment_receipt.receipt_checksum);
+                assert_eq!(stored.diagnostics["rollout_id"], serde_json::to_value(deployment.rollout_id)?);
+                assert_eq!(stored.diagnostics["observations"], serde_json::to_value(&deployment.observations)?);
+                println!("PASS: {profile} deployment receipt matches the signed bundle and Active role");
+
                 let snapshot = || async {
                     let row = fixture_db.query_one_raw(Statement::from_string(
                         DbBackend::Postgres,
@@ -611,6 +706,16 @@ async fn postgres_owner_assignment_launches_real_managed_core() -> Result<(), Bo
     {
         return Err("managed owner test requires the disposable pilot Core database".into());
     }
+    let journal_path = std::env::var_os("RUSTOK_CORE_PILOT_JOURNAL_FILE")
+        .ok_or("Core pilot migration journal missing")?;
+    let core_journal: Vec<String> = serde_json::from_slice(&std::fs::read(journal_path)?)?;
+    let inventory = rustok_migrations::InstallationSchema::Standard.inventory()?;
+    validate_journal(&core_journal, inventory.migrations()).map_err(|error| {
+        format!(
+            "managed Core fixture migration inventory differs from the Core server; {hint}: {error}",
+            hint = "rebuild rustok-installer-persistence with --no-default-features",
+        )
+    })?;
     let executable = PathBuf::from(
         std::env::var_os("RUSTOK_NATIVE_STARTUP_PROBE_TEST_BINARY").ok_or("Core image missing")?,
     );

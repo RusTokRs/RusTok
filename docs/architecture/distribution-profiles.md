@@ -136,85 +136,62 @@ RusToK defines 6 standard platform distribution profiles:
 
 ---
 
-## 4. Technical Implementation Mechanisms
+## 4. Native builds and the installer hand-off
 
-RusToK implements profile builds via a **two-tier architecture**:
+The workload profiles in sections 2–3 describe intended distributions. They
+are not a list of installable artifacts or Cargo feature names. For a native
+build, select a reviewed manifest snapshot. The
+[release composition resolver](../../crates/libs/rustok-manifest/src/bin/rustok-release-composition.rs)
+derives the server Cargo features from that snapshot and rejects an effective
+module graph that includes modules absent from it. Native release builders
+and manual builds use `RUSTOK_MODULES_MANIFEST` to select the snapshot; they
+do not rewrite the checked-in `modules.toml` to switch builds.
 
-### 4.1 Tier 1: Cargo Feature Bundles in `apps/server`
+The [Core and Digital Case pilot](../../scripts/verify/verify-digital-keys-pilot.py)
+provides two separate native server builds, with the matching CLI builds
+documented in the [installer CLI guide](../../crates/utils/rustok-installer-cli/README.md#core-build).
+Core and Digital Case have recorded pre-provisioned Linux first-install
+results with a separate controller, executor, and loopback ingress. Those
+results do not establish public ingress, Windows installation, multi-node
+installation, or replacement and recovery. The
+[Windows workflow](../../.github/workflows/native-deployment-windows.yml)
+links both server binaries and probes their composition offline; it does not
+run the installer against PostgreSQL.
 
-The server host provides top-level meta-features representing each profile:
+Installation is a separate operation. Before preflight, the trusted host
+binds one exact admitted role bundle or verifies a signed base-distribution
+receipt for a fresh installation. Apply consumes that bundle; it does not
+invoke Cargo, publish artifacts, or select a release by a profile name.
+Selecting a build also does not activate its modules for a tenant.
+The [installer plan](../../crates/utils/rustok-installer/docs/implementation-plan.md#target-topology-contract)
+owns the install and rollout steps.
 
-```toml
-# apps/server/Cargo.toml
+### Content build input
 
-[features]
-default = ["profile-core"] # Safe minimal default
+[The Content release manifest](../../modules.content.toml) adds the editorial
+owners to the current Core composition: Content, Pages, Page Builder, Blog,
+Comments, Forms, SEO, Media, and Taxonomy. Translation is already in Core;
+Storage is a library, not a separate entry in this manifest. The input
+selects the native server with no embedded UI and does not change tenant
+enablement. It does not select a setup-wizard preset or prove an installable
+release.
 
-# Profile Meta-Features
-profile-core = [
-    "redis-cache",
-    "mod-auth", "mod-tenant", "mod-rbac", "mod-channel",
-    "mod-cache", "mod-outbox", "mod-events", "mod-email",
-    "mod-index", "mod-search",
-]
+Resolve its reviewed Cargo features without rewriting the default manifest:
 
-profile-ecommerce = [
-    "profile-core",
-    "mod-product", "mod-brand", "mod-product_relations", "mod-product_bundles",
-    "mod-pricing", "mod-inventory", "mod-region",
-    "mod-cart", "mod-customer", "mod-order", "mod-payment", "mod-fulfillment",
-    "mod-commerce", "mod-media", "mod-notifications",
-]
-
-profile-content = [
-    "profile-core",
-    "mod-content", "mod-pages", "mod-page_builder", "mod-blog",
-    "mod-comments", "mod-forms", "mod-seo", "mod-media", "mod-translation",
-]
-
-profile-social = [
-    "profile-core",
-    "mod-profiles", "mod-social_graph", "mod-groups", "mod-reactions",
-    "mod-forum", "mod-comments", "mod-moderation", "mod-notifications",
-]
-
-profile-superapp = [
-    "profile-core",
-    "mod-messenger", "mod-docs", "mod-calls", "mod-calendar", "mod-tasks",
-    "mod-profiles", "mod-social_graph", "mod-reactions", "mod-notifications",
-    "mod-ai", "mod-mcp", "mod-media",
-]
-
-profile-global = [
-    "profile-ecommerce",
-    "profile-content",
-    "profile-social",
-    "profile-superapp",
-    "mod-marketplace", "mod-accounting", "mod-workflow", "mod-alloy",
-]
+```sh
+cargo run --locked --quiet -p rustok-manifest --bin rustok-release-composition -- \
+  server modules.content.toml apps/server/Cargo.toml
 ```
 
-### 4.2 Tier 2: Manifest Presets (`modules.<profile>.toml`)
-
-Runtime registry and UI embedding contracts are configured through manifest presets:
-- `modules.core.toml`
-- `modules.ecommerce.toml`
-- `modules.content.toml`
-- `modules.superapp.toml`
-- `modules.global.toml` (canonical `modules.toml`)
-
-Developers and operators select a profile using `xtask`:
-```powershell
-cargo xtask profile apply ecommerce
-# Automatically updates active modules.toml and validates dependency graphs
-```
+The next installation gate is a matching Content CLI and migration inventory,
+then one admitted signed bundle tested through the production installer.
 
 ### Marketplace build
 
 The checked-in `modules.toml` and plain server Cargo defaults exclude the
-Marketplace family. Use the Marketplace preset in the installer, or the
-checked-in [extended composition](../../modules.marketplace.toml) for a manual
-native build. Keep the same manifest for compilation and startup:
+Marketplace family. Use the checked-in
+[extended composition](../../modules.marketplace.toml) for a manual native
+server build. Keep the same manifest for compilation and startup:
 
 ```bash
 export RUSTOK_MODULES_MANIFEST="$PWD/modules.marketplace.toml"
@@ -223,31 +200,87 @@ cargo run --locked -p rustok-server --no-default-features --features "$features"
 ```
 
 This selects server modules, not tenant activation or the optional
-`commerce-marketplace-financial` runtime. Use the existing release builder
-for packaged admin and storefront assets.
+`commerce-marketplace-financial` runtime. Use the existing release builder for
+packaged admin and storefront assets. A manual build is not a signed installer
+bundle.
 
----
+## 5. Local verification and next acceptance step
 
-## 5. Developer & AI Agent Workflows
+When working on one module, use checks at its crate boundary rather than
+compiling a full distribution. When verifying composition, build the two native
+server variants into a new output directory:
 
-### 5.1 Scoped Verification First
-When working on an individual module, developers and agents **MUST NOT** compile the full profile.
-Instead, verify strictly at the crate boundary:
-```powershell
-# Fast local check: ~2-5 seconds
-cargo check -p rustok-messenger
-cargo test -p rustok-messenger --lib
+```sh
+python3 scripts/verify/verify-digital-keys-pilot.py --build-only /path/to/new/build-output
 ```
 
-### 5.2 Compiling a Specific Server Profile
-When verifying server composition for a specific workload:
-```powershell
-# Check Ecommerce server only (does not pull blog, forum, messenger, etc.)
-cargo check -p rustok-server --no-default-features --features profile-ecommerce
+This checks build composition and produces linked binaries, but does not prove
+installation. Once the two builds are available, verify each with its matching
+CLI and independently staged signed bundle on a separate disposable
+PostgreSQL target. Record the source commit, target, exact bundle and role-set
+digests, and the deployment receipt; confirm that the corresponding server
+remains healthy after the CLI exits.
 
-# Check SuperApp server only (does not pull ecommerce checkout, order, catalog)
-cargo check -p rustok-server --no-default-features --features profile-superapp
+To exercise both directions in one invocation, supply the directory containing
+`core` and `digital_case`, and the two matching CLI binaries in that order.
+Configure the local controller and agent as described in the
+[native agent fixture guide](../../crates/workers/rustok-artifact-node-agent/docs/README.md).
+Each run gets its own disposable PostgreSQL cluster and instance state:
+
+```sh
+python3 scripts/verify/verify-digital-keys-pilot.py \
+  --stock-install-pair /path/to/servers /path/to/core-cli /path/to/digital-case-cli \
+  --pg-bin /path/to/postgresql/bin --managed-lease-test /path/to/fixture \
+  --native-tls-fixture /path/to/tls
 ```
+
+For a single direction, add `--other-profile-server` to a stock run:
+with `--core-install-binary`, pass the Digital Case server; with
+`--digital-case-install-binary`, pass the Core server. In both runs provide
+`--managed-lease-test` and `--native-tls-fixture`. Set
+`RUSTOK_STOCK_INSTALL_CLI_BINARY` to the CLI matching the primary server, and
+provide the built controller and agent as described in the
+[native agent fixture guide](../../crates/workers/rustok-artifact-node-agent/docs/README.md).
+The runner fails unless the fixture reports that it exercised the rejection.
+It probes the other server offline, signs a test receipt for the distinct
+composition, and checks that `install apply` rejects it without creating the
+instance root, migration journal, installer session table, or users table.
+The same run then exercises the matching receipt. It checks that the returned
+deployment receipt matches the signed fixture bundle, the selected binary's
+digest and the Active role's health evidence, and that the deployment receipt
+ID and checksum match what the installer persisted. Keep the
+[content distribution production scenario](../../crates/utils/rustok-installer/docs/implementation-plan.md#first-production-distribution-scenario)
+open until it has its own evidence; neither pilot substitutes for it.
+
+### Core managed readiness fixture
+
+The stock-only modes do not run the separate Core readiness and simulated
+owner hand-off scenarios. For the latter, build its test executable with the
+minimal Core migration inventory before passing it as `--managed-lease-test`:
+
+```sh
+cargo test --locked -p rustok-installer-persistence --no-default-features \
+  --test postgres_base_distribution_import --no-run
+```
+
+The fixture compares its compiled migration inventory with the journal
+observed from the real Core server before preparing the managed target.
+
+### Local Linux acceptance evidence
+
+On base `30a6a87ed9` plus the local pilot changes, both native builds linked
+and both stock-only installs passed on separate disposable PostgreSQL 16.13
+targets. Each refused the other build's validly signed fixture receipt before
+creating the instance root or the checked database tables, then accepted its
+matching receipt, reached `Active`, and authenticated the administrator.
+The native server SHA-256 digests were
+`75be3552839c735552e44a0232f5a85b5755a94a712355df2345f248bf90016c` (Core)
+and `da0cb49ce15195208069ae4d6e468e2bdcc3fdfdb404531e0406506abb91c056`
+(Digital Case). The separate Core readiness run also passed with the minimal
+migration fixture: the supervised process reached `Active`, renewed its
+lease, shut down cleanly, and the pilot verified restart and PostgreSQL-loss
+recovery. The default-feature fixture was separately refused before the
+managed target was prepared, with an explicit migration-inventory diagnostic.
 
 ---
 

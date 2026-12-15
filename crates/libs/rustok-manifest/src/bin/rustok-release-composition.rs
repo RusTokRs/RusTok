@@ -158,6 +158,53 @@ mod tests {
     }
 
     #[test]
+    fn content_release_selects_only_core_and_editorial_owners() {
+        use std::collections::BTreeSet;
+
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let core = rustok_manifest::load_modules_manifest(root.join("modules.browser-smoke.toml"))
+            .unwrap();
+        let content = rustok_manifest::load_modules_manifest(root.join("modules.content.toml"))
+            .unwrap();
+        let source = rustok_manifest::load_modules_manifest(root.join("modules.toml")).unwrap();
+        validate_modules_manifest(&content).unwrap();
+        let cargo = include_str!("../../../../../apps/server/Cargo.toml");
+        let graph = native_build::ServerFeatureGraph::from_cargo_toml(cargo).unwrap();
+        let select = |manifest: &rustok_manifest::ModulesManifest| {
+            let roots = server_features(cargo, |slug| manifest.modules.contains_key(slug)).unwrap();
+            graph.effective_module_slugs(&roots).unwrap()
+        };
+
+        let editorial: BTreeSet<_> = [
+            "blog", "comments", "content", "forms", "media", "page_builder", "pages", "seo",
+            "taxonomy",
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(
+            content.modules.keys().map(String::as_str).collect::<BTreeSet<_>>(),
+            core.modules.keys().map(String::as_str).chain(editorial.iter().copied()).collect()
+        );
+        for slug in &editorial {
+            assert_eq!(content.modules[*slug].depends_on, source.modules[*slug].depends_on, "{slug}");
+        }
+        for (slug, spec) in &core.modules {
+            assert_eq!(content.modules[slug].required, spec.required, "{slug}");
+        }
+        let base = select(&core);
+        let actual = select(&content);
+        assert!(base.is_subset(&actual));
+        assert_eq!(
+            actual.difference(&base).map(String::as_str).collect::<BTreeSet<_>>(),
+            editorial
+        );
+        assert_eq!(
+            content.settings.and_then(|settings| settings.default_enabled),
+            Some(Vec::new())
+        );
+    }
+
+    #[test]
     fn ai_defaults_round_trip_without_installing_a_pair() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         for (file, inherited_media) in [
@@ -166,6 +213,7 @@ mod tests {
             ("modules.runtime-local.toml", Some(true)),
             ("modules.marketplace.toml", Some(true)),
             ("modules.digital-case.toml", None),
+            ("modules.content.toml", None),
             ("modules.browser-smoke.toml", None),
         ] {
             let manifest = rustok_manifest::load_modules_manifest(root.join(file)).unwrap();

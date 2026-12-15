@@ -1,0 +1,133 @@
+"""Contract tests for the stock installation pilot runner."""
+
+import contextlib
+import importlib.util
+import io
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+SCRIPT = Path(__file__).resolve().parents[1] / "verify" / "verify-digital-keys-pilot.py"
+SPEC = importlib.util.spec_from_file_location("digital_keys_pilot", SCRIPT)
+pilot = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(pilot)
+
+STOCK_EVIDENCE = "PASS: repeat stock apply refused before writes; existing Active rollout still serves"
+CROSS_EVIDENCE = "PASS: core rejected the other signed composition before target writes"
+RECEIPT_EVIDENCE = "PASS: core deployment receipt matches the signed bundle and Active role"
+
+
+class StockInstallPilotTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.work = Path(folder.name)
+        self.files = {name: self.work / name for name in ("core", "digital_case", "cli", "controller", "agent")}
+        for path in self.files.values():
+            path.touch()
+        self.host_env = dict.fromkeys(
+            ("RUSTOK_ENV", "RUSTOK_CONFIG_DIR", "RUSTOK_JWT_KEYRING_FILE", "JWT_ISSUER", "RUSTOK_MODULES_MANIFEST"),
+            "fixture",
+        )
+        self.process_env = {
+            "RUSTOK_STOCK_INSTALL_CLI_BINARY": str(self.files["cli"]),
+            "RUSTOK_PREPARED_CORE_TEST_CONTROLLER": str(self.files["controller"]),
+            "RUSTOK_NATIVE_FIRST_INSTALL_AGENT_BINARY": str(self.files["agent"]),
+        }
+
+    def run_stock(self, fixture_output):
+        with (
+            patch.dict(os.environ, self.process_env, clear=True),
+            patch.object(pilot, "run", return_value=fixture_output) as run,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            pilot.stock_install(
+                "core", self.files["core"], self.work, "postgres://fixture@127.0.0.1:1",
+                self.host_env, self.work, self.work / "test-binary", self.work,
+                other_server=self.files["digital_case"],
+            )
+            return run.call_args
+
+    def test_zero_discovered_tests_is_not_a_successful_install(self):
+        with self.assertRaisesRegex(RuntimeError, "did not report the expected installation"):
+            self.run_stock("running 0 tests\ntest result: ok. 0 passed")
+
+    def test_install_success_alone_does_not_prove_receipt_verification(self):
+        with self.assertRaisesRegex(RuntimeError, "did not verify the deployment receipt"):
+            self.run_stock(f"{CROSS_EVIDENCE}\n{STOCK_EVIDENCE}")
+
+    def test_install_success_alone_does_not_prove_crossed_profile_rejection(self):
+        with self.assertRaisesRegex(RuntimeError, "did not exercise the other profile"):
+            self.run_stock(f"{RECEIPT_EVIDENCE}\n{STOCK_EVIDENCE}")
+
+    def test_both_results_are_required_and_other_server_reaches_fixture(self):
+        call = self.run_stock(f"{CROSS_EVIDENCE}\n{RECEIPT_EVIDENCE}\n{STOCK_EVIDENCE}\n")
+        self.assertIn("--exact", call.args)
+        self.assertIn("--nocapture", call.args)
+        self.assertEqual(
+            call.kwargs["env"]["RUSTOK_STOCK_INSTALL_OTHER_PROFILE_SERVER"],
+            str(self.files["digital_case"]),
+        )
+
+    def test_stock_core_mode_requires_the_test_and_tls_fixtures(self):
+        args = [str(SCRIPT), "--core-install-binary", str(self.files["core"])]
+        stderr = io.StringIO()
+        with (
+            patch.object(pilot.sys, "argv", args),
+            contextlib.redirect_stderr(stderr),
+            self.assertRaises(SystemExit) as error,
+        ):
+            pilot.main()
+        self.assertEqual(error.exception.code, 2)
+        self.assertIn("requires a server, test binary and TLS fixture", stderr.getvalue())
+
+    def test_pair_uses_its_own_cli_and_the_other_server_in_each_run(self):
+        fixture = self.work / "test-binary"
+        fixture.touch()
+        digital_cli = self.work / "digital-cli"
+        digital_cli.touch()
+        args = [
+            str(SCRIPT), "--pg-bin", str(self.work),
+            "--stock-install-pair", str(self.work), str(self.files["cli"]), str(digital_cli),
+            "--managed-lease-test", str(fixture), "--native-tls-fixture", str(self.work),
+        ]
+        process_env = self.process_env.copy()
+        del process_env["RUSTOK_STOCK_INSTALL_CLI_BINARY"]
+        with (
+            patch.object(pilot.sys, "argv", args),
+            patch.dict(os.environ, process_env, clear=True),
+            patch.object(pilot, "run_stock_profile") as run_profile,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            pilot.main()
+        first, second = run_profile.call_args_list
+        self.assertEqual(first.args[:2], ("core", self.files["core"]))
+        self.assertEqual(second.args[:2], ("digital_case", self.files["digital_case"]))
+        self.assertNotEqual(first.args[2], second.args[2])
+        self.assertEqual(first.kwargs, {"other_server": self.files["digital_case"], "stock_cli": self.files["cli"]})
+        self.assertEqual(second.kwargs, {"other_server": self.files["core"], "stock_cli": digital_cli})
+
+    def test_same_server_is_rejected_before_provisioning(self):
+        args = [
+            str(SCRIPT), "--core-readiness-binary", str(self.files["core"]),
+            "--other-profile-server", str(self.files["core"]),
+            "--managed-lease-test", str(self.work / "test-binary"),
+            "--native-tls-fixture", str(self.work),
+        ]
+        stderr = io.StringIO()
+        with (
+            patch.object(pilot.sys, "argv", args),
+            patch.object(pilot, "postgres") as postgres,
+            contextlib.redirect_stderr(stderr),
+            self.assertRaises(SystemExit) as error,
+        ):
+            pilot.main()
+        self.assertEqual(error.exception.code, 2)
+        self.assertIn("must not point to the primary server build", stderr.getvalue())
+        postgres.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
