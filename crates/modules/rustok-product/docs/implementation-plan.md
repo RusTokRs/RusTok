@@ -332,6 +332,21 @@ work.
   compact list-membership contract or budget change is justified.
   Actual `cargo check -p rustok-distribution` and focused integration test
   both failed to start (exit 127; Cargo missing). No runtime evidence.
+- Search owner facts continuation (2026-12-15): ADR §11c
+  (`a9e79d5477bf9c9047b00fbeeaecb12132177ba2`) specifies bounded complete
+  actual SKU tuples and separate current filterability/audience admission.
+  `CatalogService::project_search_variant_axes_in` reads one published
+  Product in an explicit channel/locale, retains its real Variant identities
+  and source revisions, validates the full canonical tuple against configured
+  axes before reducing it to the filterable effective form, and retains
+  localized option labels. Missing/invisible Product is None; invalid or
+  oversized tuples refuse rather than silently truncate. A unit regression
+  covers complete-before-filtering validation. The existing Search document
+  writer and ranked SQL remain unchanged; this owner read is not a serving
+  route or proof of projection freshness. The clean-schema Search migration,
+  bounded driver integration, category/attribute sort and facet parity,
+  invalidation, and pricing/stock overlays remain open. Cargo unavailable;
+  source-only, no compilation or runtime result.
 - Next: verify effective category admission from the existing schema resolver,
   verify selected channel/Variant visibility and the owner list with real
   PostgreSQL fixtures, then connect scope-specific facet operations before totals,

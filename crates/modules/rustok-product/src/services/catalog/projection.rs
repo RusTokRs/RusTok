@@ -289,6 +289,128 @@ pub async fn load_variant_axis_values<C: ConnectionTrait>(
     Ok(result)
 }
 
+#[derive(FromQueryResult)]
+struct SearchAxisDefinitionRow {
+    attribute_id: Uuid,
+    is_filterable: bool,
+}
+
+#[derive(FromQueryResult)]
+struct SearchAxisVariantRow {
+    id: Uuid,
+    index_revision: i64,
+}
+
+impl super::CatalogService {
+    /// Read bounded Product-owned Search facts in the supplied repeatable-read
+    /// snapshot. The caller must authorize the explicit public channel and locale.
+    /// These facts do not authorize a different audience or certify later
+    /// projection freshness. No Search or Index storage is consulted.
+    pub async fn project_search_variant_axes_in(
+        &self,
+        txn: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+        product_id: Uuid,
+        locale: &str,
+        fallback_locale: &str,
+        public_channel_slug: Option<&str>,
+    ) -> CommerceResult<Option<crate::ProductSearchAxisFacts>> {
+        use crate::search_consistency::{
+            ProductSearchAxisFacts, ProductSearchVariantAxisFacts, filter_complete_search_axis_tuple,
+        };
+        if tenant_id.is_nil() || product_id.is_nil() {
+            return Err(CommerceError::Validation("Invalid Search Product identity".into()));
+        }
+        if txn.get_database_backend() != DbBackend::Postgres {
+            return Err(CoreError::External("Search axis facts require PostgreSQL".into()).into());
+        }
+        let product = entities::product::Entity::find()
+            .filter(entities::product::Column::TenantId.eq(tenant_id))
+            .filter(entities::product::Column::Id.eq(product_id))
+            .filter(entities::product::Column::Status.eq(entities::product::ProductStatus::Active))
+            .filter(entities::product::Column::PublishedAt.is_not_null())
+            .one(txn).await?;
+        let Some(product) = product.filter(|product| {
+            is_metadata_visible_for_public_channel(&product.metadata, public_channel_slug)
+        }) else {
+            return Ok(None);
+        };
+        let configured = SearchAxisDefinitionRow::find_by_statement(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            format!(
+                "SELECT axis.attribute_id, COALESCE(a.is_filterable, FALSE) AS is_filterable
+                 FROM product_variant_axes axis
+                 LEFT JOIN product_attributes a ON a.tenant_id = axis.tenant_id
+                    AND a.id = axis.attribute_id AND a.archived_at IS NULL
+                    AND a.value_type = 'select' AND a.scope IN ('variant', 'both')
+                 WHERE axis.tenant_id = $1 AND axis.product_id = $2
+                 ORDER BY axis.attribute_id LIMIT {}",
+                MAX_VARIANT_AXES + 1,
+            ),
+            [tenant_id.into(), product_id.into()],
+        )).all(txn).await?;
+        if configured.len() > MAX_VARIANT_AXES
+            || configured.iter().any(|row| row.attribute_id.is_nil())
+            || configured.windows(2).any(|pair| pair[0].attribute_id >= pair[1].attribute_id)
+        {
+            return Err(CommerceError::Validation("Invalid Search axis configuration".into()));
+        }
+        let variant_limit = MAX_STOREFRONT_PRODUCT_VARIANTS as usize;
+        let variants = SearchAxisVariantRow::find_by_statement(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            format!(
+                "SELECT id, index_revision FROM product_variants
+                 WHERE tenant_id = $1 AND product_id = $2 ORDER BY id LIMIT {}",
+                variant_limit + 1,
+            ),
+            [tenant_id.into(), product_id.into()],
+        )).all(txn).await?;
+        if variants.len() > variant_limit {
+            return Err(CommerceError::Validation("Search SKU projection exceeds its read bound".into()));
+        }
+        let configured_ids = configured.iter().map(|row| row.attribute_id).collect::<Vec<_>>();
+        let mut filterable = HashSet::new();
+        if let Some(category_id) = product.primary_category_id.filter(|_| !configured.is_empty()) {
+            let admission = self.load_catalog_axis_admission_in(
+                txn, tenant_id, &rustok_product_ports::ProductVariantAxisSelection::default(),
+            ).await?;
+            for row in &configured {
+                if row.is_filterable && admission.allows_attribute(category_id, row.attribute_id) {
+                    filterable.insert(row.attribute_id);
+                }
+            }
+        }
+        let variant_ids = variants.iter().map(|row| row.id).collect::<Vec<_>>();
+        let mut values = load_variant_axis_values(
+            txn, tenant_id, &variant_ids, locale, fallback_locale, true,
+        ).await?;
+        let mut projected = Vec::with_capacity(variants.len());
+        for variant in variants {
+            let source_version = u64::try_from(variant.index_revision).ok()
+                .filter(|revision| *revision > 0)
+                .ok_or_else(|| CoreError::Internal("Invalid Search SKU source revision".into()))?;
+            if variant.id.is_nil() {
+                return Err(CoreError::Internal("Invalid Search SKU identity".into()).into());
+            }
+            let axis_values = filter_complete_search_axis_tuple(
+                &configured_ids, values.remove(&variant.id).unwrap_or_default(), &filterable,
+            )?;
+            projected.push(ProductSearchVariantAxisFacts {
+                variant_id: variant.id, source_version, axis_values,
+            });
+        }
+        if !values.is_empty() {
+            return Err(CoreError::Internal("Foreign SKU assignments in Search projection".into()).into());
+        }
+        Ok(Some(ProductSearchAxisFacts {
+            tenant_id, product_id, primary_category_id: product.primary_category_id,
+            locale: locale.to_owned(),
+            channel_slug: public_channel_slug.map(str::to_owned),
+            variants: projected,
+        }))
+    }
+}
+
 #[derive(Debug, FromQueryResult)]
 struct VariantTitlePartRow {
     variant_id: Uuid,

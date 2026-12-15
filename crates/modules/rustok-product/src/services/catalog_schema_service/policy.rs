@@ -38,6 +38,11 @@ fn catalog_axis_eligible_categories(
 pub(crate) struct CatalogAxisCategoryAdmission(AxisPolicySnapshot);
 
 impl CatalogAxisCategoryAdmission {
+    pub(crate) fn allows_attribute(&self, category_id: Uuid, attribute_id: Uuid) -> bool {
+        self.0.get(&category_id).and_then(|attributes| attributes.get(&attribute_id))
+            .is_some_and(|policy| *policy != VariantAxisPolicy::Forbidden)
+    }
+
     pub(crate) fn categories_for_attributes(&self, attribute_ids: &[Uuid]) -> Vec<Uuid> {
         catalog_axis_categories_for_attributes(&self.0, attribute_ids)
     }

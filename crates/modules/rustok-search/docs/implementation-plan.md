@@ -21,6 +21,17 @@ authoritative on every request. No Query Graph strategy can restore the retired 
 | Populate Search documents | Ranked filtering must work without runtime SQL against another module's storage. | Full rebuild and incremental refresh produce identical eligible documents after changes and deletes. |
 | Replace all query paths together | Results, counts and facets must use the same eligible set. | Clean-schema regression, transport parity and negative dependency checks pass. |
 
+Product axis owner-read checkpoint (2026-12-15): Product now exposes
+`CatalogService::project_search_variant_axes_in` for a bounded, explicit
+channel/locale read of actual Variant tuples, source revisions and localized
+option labels after current dictionary/effective-category filterability
+admission. Complete tuple validation precedes visibility reduction. This is
+only one building block for owner-backed documents; it is not yet wired into
+SearchProjectionDriver, does not cover root attributes, all category
+memberships, price/stock or channel overrides, and does not remove the retired
+table references below. No public query or existing document writer changes,
+and no runtime verification (Cargo unavailable).
+
 - [ ] Record the source of each supported category membership, including
       Taxonomy changes. Product resolves schema and channel overrides,
       explicit false flags, localized values and typed numeric sort keys.
