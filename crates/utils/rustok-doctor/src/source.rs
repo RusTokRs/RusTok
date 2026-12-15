@@ -14,6 +14,7 @@ pub(crate) fn report_path(path: &std::path::Path) -> String {
 /// a string cannot change the surrounding scope. Every mask preserves byte positions.
 pub(crate) struct SourceLine<'a> {
     pub original: &'a str,
+    pub start: usize,
     pub code: &'a str,
     pub syntax: &'a str,
     pub comment: &'a str,
@@ -29,16 +30,16 @@ pub(crate) struct SourceViews<'a> {
 
 impl SourceViews<'_> {
     pub(crate) fn lines(&self) -> Vec<SourceLine<'_>> {
+        let mut start = 0;
         self.original
             .split('\n')
             .zip(self.code.split('\n'))
             .zip(self.syntax.split('\n'))
             .zip(self.comments.split('\n'))
-            .map(|(((original, code), syntax), comment)| SourceLine {
-                original,
-                code,
-                syntax,
-                comment,
+            .map(|(((original, code), syntax), comment)| {
+                let line = SourceLine { original, start, code, syntax, comment };
+                start += original.len() + 1;
+                line
             })
             .collect()
     }
@@ -226,6 +227,10 @@ mod tests {
         assert_eq!(buffers.code.len(), source.len());
         assert_eq!(buffers.syntax.len(), source.len());
         for line in &views {
+            let range = line.start..line.start + line.original.len();
+            assert_eq!(&source[range.clone()], line.original);
+            assert_eq!(&buffers.code[range.clone()], line.code);
+            assert_eq!(&buffers.syntax[range], line.syntax);
             assert_eq!(line.original.len(), line.code.len());
             assert_eq!(line.original.len(), line.syntax.len());
             assert_eq!(line.original.len(), line.comment.len());

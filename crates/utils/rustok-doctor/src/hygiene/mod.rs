@@ -73,6 +73,8 @@ pub struct Finding {
 struct Scan<'a> {
     file: String,
     lines: &'a [source::SourceLine<'a>],
+    code: &'a str,
+    syntax: &'a str,
     findings: Vec<Finding>,
     test_file: bool,
     build_file: bool,
@@ -83,7 +85,29 @@ struct Scan<'a> {
     cli_file: bool,
 }
 
-impl Scan<'_> {
+impl<'a> Scan<'a> {
+    // Match the previous join("\n") semantics, without copying the lines or
+    // including the newline after the last selected line.
+    fn window_range(&self, index: usize, count: usize) -> std::ops::Range<usize> {
+        let end = index.saturating_add(count).min(self.lines.len());
+        let start = self.lines.get(index).map_or(self.syntax.len(), |line| line.start);
+        let finish = if index < end {
+            let last = &self.lines[end - 1];
+            last.start + last.original.len()
+        } else {
+            start
+        };
+        start..finish
+    }
+
+    fn syntax_window(&self, index: usize, count: usize) -> &'a str {
+        &self.syntax[self.window_range(index, count)]
+    }
+
+    fn code_window(&self, index: usize, count: usize) -> &'a str {
+        &self.code[self.window_range(index, count)]
+    }
+
     fn add(
         &mut self,
         line: usize,
@@ -119,17 +143,20 @@ impl Scan<'_> {
         for prev in self.lines[..index].iter().rev().take(8) {
             let code_trim = prev.syntax.trim();
             let comment_trim = prev.comment.trim();
-            if comment_trim.contains("INVARIANT:")
-                || comment_trim.contains("physically guaranteed:")
-            {
-                return true;
-            }
+            // A trailing explanation of an already completed statement
+            // cannot justify the next statement. Only unfinished method
+            // chains may carry a rationale on a line with actual code.
             if in_method_chain {
                 if code_trim.ends_with(';') || code_trim.ends_with('}') {
                     break;
                 }
-            } else if !code_trim.is_empty() {
+            } else if !prev.code.trim().is_empty() {
                 break;
+            }
+            if comment_trim.contains("INVARIANT:")
+                || comment_trim.contains("physically guaranteed:")
+            {
+                return true;
             }
         }
         false
@@ -536,6 +563,8 @@ pub(crate) fn scan_crate_source_with_status(
     let mut scan = Scan {
         file,
         lines: &lines,
+        code: views.code.as_str(),
+        syntax: views.syntax.as_str(),
         findings: Vec::new(),
         test_file,
         build_file: name == "build.rs" || parts.iter().any(|part| part == "examples"),
@@ -1039,13 +1068,9 @@ fn check_rules(
                 .take(5)
                 .take_while(|line| !line.syntax.contains(';'))
                 .any(|line| re!(r"^\s*let\s+_\s*=").is_match(line.syntax));
-            let window = scan.lines[index..(index + 12).min(scan.lines.len())]
-                .iter()
-                .map(|line| line.syntax)
-                .collect::<Vec<_>>()
-                .join("\n");
+            let window = scan.syntax_window(index, 12);
             if let Some(capture) = re!(r"\b(?:transaction|txn|tx)\s*\.\s*(rollback|commit)\s*\(\s*\)\s*\.\s*await\s*\.\s*ok\s*\(\s*\)")
-                .captures(&window)
+                .captures(window)
                 .filter(|capture| capture.get(0).is_some_and(|found| found.start() < syntax.len()))
                 && !continuation_of_discarded
             {
@@ -1056,36 +1081,24 @@ fn check_rules(
             }
         }
         if syntax.contains("serde_json") {
-            let window = scan.lines[index..(index + 16).min(scan.lines.len())]
-                .iter()
-                .map(|line| line.syntax)
-                .collect::<Vec<_>>()
-                .join("\n");
-            if json_decode_defaults(&window, syntax.len()) {
+            let window = scan.syntax_window(index, 16);
+            if json_decode_defaults(window, syntax.len()) {
                 scan.add(number, JSON_DECODE_DEFAULT, "JSON Decode Failure Defaulted", Severity::High,
                     "JSON decode failure becomes a default value. Verify compatibility policy and whether invalid stored data must be surfaced.",
                     "Propagate a typed decode error, or explicitly handle and observe a documented compatibility fallback.");
             }
         }
         if syntax.contains("filter_map") {
-            let window = scan.lines[index..(index + 16).min(scan.lines.len())]
-                .iter()
-                .map(|line| line.syntax)
-                .collect::<Vec<_>>()
-                .join("\n");
-            if filter_discards_errors(&window, syntax.len()) {
+            let window = scan.syntax_window(index, 16);
+            if filter_discards_errors(window, syntax.len()) {
                 scan.add(number, FILTER_DROPPED_ERROR, "Fallible Items Silently Dropped", Severity::High,
                     "filter_map converts item errors to None. Check whether partial results or lost diagnostics are allowed by the owner.",
                     "Propagate item errors or explicitly record and handle rejected items under the owner contract.");
             }
         }
         if syntax.contains("spawn") {
-            let window = scan.lines[index..(index + 128).min(scan.lines.len())]
-                .iter()
-                .map(|line| line.syntax)
-                .collect::<Vec<_>>()
-                .join("\n");
-            if orphan_task_spawn(&window, syntax.len()) {
+            let window = scan.syntax_window(index, 128);
+            if orphan_task_spawn(window, syntax.len()) {
                 scan.add(number, ORPHAN_SPAWN, "Unsupervised Task Spawn", Severity::High,
                     "Unsupervised background task spawned without retaining its JoinHandle. Panics are silently swallowed and the task will not participate in lifecycle shutdown.",
                     "Bind to a JoinHandle, store in a JoinSet or task supervisor, or pass a CancellationToken to manage task lifecycle.");
@@ -1381,12 +1394,7 @@ fn check_rules(
         if (text.starts_with("if ") || text.starts_with("let "))
             && re!(r"\b(?:capacity|permits|in_flight|queue_depth)\s*\.\s*load\s*\(").is_match(text)
         {
-            let end = (index + 6).min(scan.lines.len());
-            let window = scan.lines[index..end]
-                .iter()
-                .map(|line| line.syntax)
-                .collect::<Vec<_>>()
-                .join("\n");
+            let window = scan.syntax_window(index, 6);
             if (window.contains("if ")
                 || window.contains(" < ")
                 || window.contains(" > ")
@@ -1410,12 +1418,7 @@ fn check_rules(
         if !test_context
             && re!(r"\bDbBackend::Sqlite\s*=>\s*[A-Za-z_]\w*(?:\(\s*\))?\s*,").is_match(text)
         {
-            let end = (index + 8).min(scan.lines.len());
-            let window = scan.lines[index..end]
-                .iter()
-                .map(|line| line.syntax)
-                .collect::<Vec<_>>()
-                .join("\n");
+            let window = scan.syntax_window(index, 8);
             if window.contains(".lock_exclusive()") && !scan.has_invariant(index, text) {
                 scan.add(
                     number,
@@ -1566,18 +1569,9 @@ fn check_rules(
         && !scan.migration
         && (syntax.contains("execute_unprepared") || text.contains('='))
     {
-        let end = (index + 16).min(scan.lines.len());
-        let code_window = scan.lines[index..end]
-            .iter()
-            .map(|line| line.code)
-            .collect::<Vec<_>>()
-            .join("\n");
-        let syntax_window = scan.lines[index..end]
-            .iter()
-            .map(|line| line.syntax)
-            .collect::<Vec<_>>()
-            .join("\n");
-        if sql::check(&code_window, &syntax_window, depth, sql_bindings) {
+        let code_window = scan.code_window(index, 16);
+        let syntax_window = scan.syntax_window(index, 16);
+        if sql::check(code_window, syntax_window, depth, sql_bindings) {
             scan.add(number, RAW_SQL_INTERP, "Unprepared SQL Interpolation", Severity::Critical,
                 "Unprepared SQL contains formatted values. Verify their origin and parameterize query data.",
                 "Statement::from_sql_and_values(db.get_database_backend(), sql, values)");

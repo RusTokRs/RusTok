@@ -3345,3 +3345,52 @@ fn tenant_fallback_prefers_specific_diagnostic_without_hiding_independent_identi
         .map(|f| f.line).collect();
     assert_eq!(identities, [3]);
 }
+
+#[test]
+fn invariant_comments_do_not_leak_from_completed_statements() {
+    let source = r#"fn run() {
+    let first = parse("fixed").expect("fixed"); // INVARIANT: first only
+    let second = parse(input).expect("dynamic");
+    // INVARIANT: known input
+    let third = parse("fixed").expect("fixed");
+    let fourth = parse(other) // INVARIANT: fourth only
+        .expect("known");
+    let unrelated = ready(); // INVARIANT: unrelated statement
+    let fifth = parse(input)
+        .expect("dynamic");
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
+    let lines: Vec<_> = findings.iter().filter(|f| f.pattern_id == "P-ZERO-PANIC-PROD")
+        .map(|f| f.line).collect();
+    assert_eq!(lines, [2, 3, 10]);
+}
+
+#[test]
+fn test_skip_requires_unconditional_log_and_success_shaped_return() {
+    let source = r#"fn scenario() {
+    if absent() {
+        #[cfg(feature = "log")]
+        eprintln!("skipping");
+        return Ok(());
+    }
+    if absent() {
+        eprintln!("skipping");
+        #[cfg(feature = "early")]
+        return Ok(());
+    }
+    if absent() {
+        eprintln!("skipping");
+        return custom::Ok(());
+    }
+    if absent() {
+        eprintln!("skipping");
+        return core::result::Result::Ok(core::option::Option::None);
+    }
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("tests/skip.rs"), source);
+    let lines: Vec<_> = findings.iter().filter(|f| f.pattern_id == "P-TEST-SKIP-AS-PASS")
+        .map(|f| f.line).collect();
+    assert_eq!(lines, [18]);
+}
