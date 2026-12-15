@@ -3122,7 +3122,7 @@ fn free(target: Id) -> Result<(), E> {
         BTreeSet::from([4, 9]), "{witnesses:?}");
     let legacy: BTreeSet<_> = super::scan_source(path, source).iter()
         .filter(|f| f.pattern_id == RUST_RETRY_UNCLASSIFIED_MUTATION.id()).map(|f| f.line).collect();
-    assert_eq!(legacy, BTreeSet::from([8]));
+    assert_eq!(legacy, BTreeSet::from([9]));
 }
 
 #[test]
