@@ -128,6 +128,7 @@ fn commerce_graphql_module_keeps_expected_root_fields() {
     for required in [
         "async fn product(",
         "async fn products(",
+        "async fn catalog_category_placement(",
         "async fn brand(",
         "async fn brand_by_slug(",
         "async fn brands(",
@@ -170,6 +171,7 @@ fn commerce_graphql_module_keeps_expected_root_fields() {
         "async fn create_storefront_payment_collection(",
         "async fn complete_storefront_checkout(",
         "async fn create_product(",
+        "async fn move_catalog_category(",
         "async fn update_product(",
         "async fn create_refund(",
         "async fn complete_refund(",

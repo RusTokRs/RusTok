@@ -2164,6 +2164,41 @@ impl CommerceQuery {
         })
     }
 
+    /// Current exact owner placement for a subsequent category move.
+    async fn catalog_category_placement(
+        &self,
+        ctx: &Context<'_>,
+        tenant_id: Uuid,
+        category_id: Uuid,
+    ) -> Result<GqlCatalogCategoryPlacement> {
+        require_module_enabled(ctx, PRODUCT_MODULE_SLUG).await?;
+        let tenant_id = product_query_tenant(ctx, tenant_id)?;
+        let auth = require_commerce_permission(
+            ctx,
+            &[Permission::PRODUCTS_READ],
+            "Permission denied: products:read required",
+        )?;
+        let tenant = ctx.data::<TenantContext>()?;
+        let mut context = product_schema_read_port_context(
+            ctx, tenant_id, rustok_api::PortActor::user(auth.user_id.to_string()),
+            &tenant.default_locale, "catalog_category_placement",
+        );
+        for permission in &auth.permissions {
+            context = context.with_claim(permission.to_string());
+        }
+        let db = ctx.data::<DatabaseConnection>()?;
+        let event_bus = ctx.data::<TransactionalEventBus>()?;
+        product_schema_read_port(db, event_bus, &context, "catalog_category_placement")?
+            .read_category_placement(context.clone(), category_id)
+            .await
+            .map(Into::into)
+            .map_err(|error| FieldError::from(
+                crate::graphql::product_catalog::product_catalog_port_error(
+                    &context, error, "catalog_category_placement",
+                ),
+            ))
+    }
+
     async fn product_attribute_schemas(
         &self,
         ctx: &Context<'_>,

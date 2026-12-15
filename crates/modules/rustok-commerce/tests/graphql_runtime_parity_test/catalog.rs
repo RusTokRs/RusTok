@@ -21,6 +21,7 @@ async fn admin_graphql_rejects_product_read_tenant_substitution() {
               products(tenantId: "{substituted_tenant_id}", locale: "en", filter: {{ page: 1, perPage: 20 }}) {{ total }}
               productAttributes(tenantId: "{substituted_tenant_id}", locale: "en") {{ total }}
               catalogCategories(tenantId: "{substituted_tenant_id}", locale: "en") {{ total }}
+              catalogCategoryPlacement(tenantId: "{substituted_tenant_id}", categoryId: "{product_id}") {{ categoryId }}
               productAttributeSchemas(tenantId: "{substituted_tenant_id}", locale: "en") {{ total }}
               productEffectiveForm(tenantId: "{substituted_tenant_id}", productId: "{product_id}", locale: "en") {{ categoryId }}
               productAttributeValues(tenantId: "{substituted_tenant_id}", productId: "{product_id}", locale: "en") {{ attributeId }}
@@ -32,7 +33,7 @@ async fn admin_graphql_rejects_product_read_tenant_substitution() {
         )))
         .await;
 
-    assert_eq!(response.errors.len(), 9, "{:#?}", response.errors);
+    assert_eq!(response.errors.len(), 10, "{:#?}", response.errors);
     let messages = response
         .errors
         .into_iter()
@@ -43,7 +44,7 @@ async fn admin_graphql_rejects_product_read_tenant_substitution() {
             .iter()
             .filter(|message| message.as_str() == "Product reads must use the current tenant")
             .count(),
-        7,
+        8,
         "{messages:#?}"
     );
     assert_eq!(
@@ -144,6 +145,13 @@ async fn admin_graphql_rejects_foreign_actor_for_every_product_mutation() {
                 kind: "structural"
                 name: "Blocked"
               }})
+              moveCategory: moveCatalogCategory(idempotencyKey: "foreign-actor-move-category-all", input: {{
+                categoryId: "{id}"
+                expectedParentId: null
+                expectedPosition: 0
+                parentId: null
+                position: 0
+              }}) {{ categoryId }}
               createSchema: createProductAttributeSchema(idempotencyKey: "foreign-actor-create-schema-all", locale: "en", input: {{
                 code: "blocked"
                 name: "Blocked"
@@ -194,7 +202,7 @@ async fn admin_graphql_rejects_foreign_actor_for_every_product_mutation() {
         )))
         .await;
 
-    assert_eq!(response.errors.len(), 15, "{:#?}", response.errors);
+    assert_eq!(response.errors.len(), 16, "{:#?}", response.errors);
     assert!(
         response
             .errors

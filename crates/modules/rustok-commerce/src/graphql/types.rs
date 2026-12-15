@@ -307,6 +307,19 @@ pub struct GqlCatalogCategorySummary {
 }
 
 #[derive(SimpleObject)]
+pub struct GqlCatalogCategoryPlacement {
+    pub category_id: Uuid,
+    pub parent_id: Option<Uuid>,
+    pub position: i32,
+}
+
+impl From<rustok_product::services::CatalogCategoryPlacementRecord> for GqlCatalogCategoryPlacement {
+    fn from(value: rustok_product::services::CatalogCategoryPlacementRecord) -> Self {
+        Self { category_id: value.category_id, parent_id: value.parent_id, position: value.position }
+    }
+}
+
+#[derive(SimpleObject)]
 pub struct GqlProductCatalogSearchOption {
     pub value: String,
     pub label: String,
@@ -1252,6 +1265,15 @@ pub struct CreateCatalogCategoryInput {
     pub rule_json: Option<String>,
     pub name: String,
     pub description: Option<String>,
+}
+
+#[derive(InputObject)]
+pub struct MoveCatalogCategoryInput {
+    pub category_id: Uuid,
+    pub expected_parent_id: Option<Uuid>,
+    pub expected_position: i32,
+    pub parent_id: Option<Uuid>,
+    pub position: i32,
 }
 
 #[derive(InputObject)]

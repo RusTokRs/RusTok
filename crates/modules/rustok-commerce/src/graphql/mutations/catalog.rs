@@ -1559,6 +1559,37 @@ impl CommerceCatalogMutation {
         Ok(true)
     }
 
+    /// Move a category under the Product schema-policy fence; return the saved placement.
+    async fn move_catalog_category(
+        &self,
+        ctx: &Context<'_>,
+        idempotency_key: String,
+        input: MoveCatalogCategoryInput,
+    ) -> Result<GqlCatalogCategoryPlacement> {
+        require_module_enabled(ctx, MODULE_SLUG).await?;
+        require_commerce_permission(
+            ctx,
+            &[Permission::PRODUCTS_MANAGE],
+            "Permission denied: products:manage required",
+        )?;
+        let (tenant_id, user_id) = product_mutation_actor(ctx)?;
+        let port_context = product_schema_write_context(
+            ctx, (tenant_id, user_id), Some(input.category_id), idempotency_key, "move_category",
+        )?;
+        let domain_input = rustok_product::services::MoveCatalogCategoryInput {
+            category_id: input.category_id,
+            expected_parent_id: input.expected_parent_id,
+            expected_position: input.expected_position,
+            parent_id: input.parent_id,
+            position: input.position,
+        };
+        product_schema_write_port(ctx, &port_context)?
+            .move_category(port_context.clone(), domain_input)
+            .await
+            .map(Into::into)
+            .map_err(|error| product_command_port_error(&port_context, error, "move_category"))
+    }
+
     async fn create_product_attribute_schema(
         &self,
         ctx: &Context<'_>,

@@ -276,3 +276,18 @@ preserve the current choice, set it to an attachment UUID, or send null to use
 the Product cover. Removing an attachment clears every dependent Variant in
 the same Product transaction. Variant images share the gallery's Media
 retention, visibility and delivery path; no additional Media reference is held.
+
+### Category placement and move
+
+- `ProductCatalogSchemaReadPort::read_category_placement` returns the exact live owner
+  parent and sibling position for a Product category. Requires read policy and a Product
+  read/manage claim; unsupported selected providers return unavailable.
+- `ProductCatalogSchemaWritePort::move_category` compares the observed placement, checks
+  effective schema policy impacts and commits the scoped Taxonomy move, events and receipt.
+- Commerce GraphQL exposes `catalogCategoryPlacement(tenantId, categoryId)` (products:read)
+  and `moveCatalogCategory(idempotencyKey, input)` (products:manage). The mutation obtains
+  the tenant and actor from authenticated context; input carries categoryId, expectedParentId,
+  expectedPosition, parentId and position. A null parent means root. Both return categoryId,
+  parentId and position. Selected capability unavailability is not a local fallback.
+- Placement comparison is not a monotonic hierarchy revision or destination sibling-set CAS.
+  Native UI transport, remote profile and runtime verification remain pending.
