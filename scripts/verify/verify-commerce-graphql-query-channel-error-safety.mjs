@@ -12,6 +12,8 @@ const read = (relativePath) => readFileSync(new URL(relativePath, root), 'utf8')
 const commerce = 'crates/modules/rustok-commerce/src/graphql/';
 const query = read(`${commerce}query.rs`);
 const safeSource = read(`${commerce}safe_query/source.rs`);
+const safeQuery = read(`${commerce}safe_query.rs`);
+const pricingShim = read(`${commerce}safe_query/source/rustok_pricing_shim.rs`);
 const boundary = read(`${commerce}safe_query/query_error_boundary.rs`);
 const channel = read('crates/modules/rustok-channel/src/ports.rs');
 const failures = [];
@@ -42,7 +44,7 @@ requires(resolver, [
   'require_module_enabled(ctx, MODULE_SLUG).await?',
   'tenant_id.is_some_and(|id| id != tenant.id)',
   'request.tenant_id != tenant.id',
-  'super::require_storefront_channel_enabled(ctx).await?',
+  'super::require_pricing_storefront_channel_enabled(ctx).await?',
   'inputs.shared_get::<std::sync::Arc<dyn ChannelPublicOptionsReadPort>>()',
   'PortActor::service(MODULE_SLUG)',
   '.with_claim(CHANNEL_PUBLIC_OPTIONS_READ_CLAIM)',
@@ -53,7 +55,7 @@ requires(resolver, [
 const readMarker = 'provider.list_active_channel_options(context)';
 if (resolver.split(readMarker).length !== 2 ||
     resolver.indexOf('request.tenant_id != tenant.id') > resolver.indexOf(readMarker) ||
-    resolver.indexOf('require_storefront_channel_enabled(ctx).await?') > resolver.indexOf(readMarker)) {
+    resolver.indexOf('require_pricing_storefront_channel_enabled(ctx).await?') > resolver.indexOf(readMarker)) {
   failures.push('Pricing directory must read the selected provider once after tenant and channel admission');
 }
 
@@ -71,6 +73,42 @@ requires(mapper, [
   'BoundaryError::public(message, code, retryable)',
 ], 'Static Channel directory error envelope');
 forbids(mapper, /ChannelError|error\.(message|code|metadata|to_string)/, 'Provider detail exposure');
+
+const mountedGate = between(
+  safeQuery,
+  'async fn require_pricing_storefront_channel_enabled(',
+  'async fn require_storefront_cart_enabled(',
+);
+requires(mountedGate, [
+  'data_opt::<::rustok_api::graphql::GraphqlRuntimeInputs>()',
+  'require_catalog_channel_enabled(ctx).await',
+  'else {',
+  'require_storefront_channel_enabled(ctx).await',
+], 'Mounted Pricing channel admission');
+const pricingFactory = between(
+  pricingShim,
+  'fn in_process_pricing_read_port(',
+  '#[::async_trait::async_trait]',
+);
+requires(pricingFactory, [
+  'Some(inputs) =>',
+  '.with_channel_selection(inputs.shared_get::<Arc<dyn ActiveChannelSelectionPort>>())',
+  'None => ::rustok_pricing::in_process_pricing_read_port(db, event_bus, product_runtime)',
+], 'Hosted Pricing channel selection');
+forbids(pricingFactory, /unwrap_or|or_else/, 'Hosted Pricing embedded fallback');
+
+for (const [resolverName, end] of [
+  ['storefront_active_price_lists', 'storefront_pricing_catalog'],
+  ['storefront_pricing_catalog', 'storefront_pricing_product'],
+  ['storefront_pricing_product', 'storefront_'],
+]) {
+  const body = between(query, `async fn ${resolverName}(`, `async fn ${end}`);
+  requires(body, [
+    'super::require_pricing_storefront_channel_enabled(ctx).await?',
+    'ctx.data_opt::<GraphqlRuntimeInputs>(),',
+  ], resolverName);
+  forbids(body, /require_storefront_channel_enabled\(/, resolverName);
+}
 
 if (failures.length > 0) {
   console.error('Commerce GraphQL channel error-safety verification failed:');

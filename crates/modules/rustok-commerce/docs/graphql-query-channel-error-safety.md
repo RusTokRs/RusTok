@@ -8,6 +8,14 @@ Commerce tenant/module and request-channel admission checks still apply.
 The directory call uses the trusted tenant, a service actor, a dedicated read
 claim and a two-second deadline.
 
+Mounted Pricing storefront queries use the selected
+`ChannelPublicModuleReadPort` for the request channel's Commerce admission.
+Pricing catalog, product, quote, and price-list reads use the host-selected
+`ActiveChannelSelectionPort` for canonical Pricing scope. A missing provider
+does not fall back to local Channel storage or silently broaden a scoped
+request. Detached schemas retain the explicit embedded composition.
+Cart/checkout admission and price writes are unchanged.
+
 The port owns ordering, active filtering, and tenant display names. GraphQL
 preserves that ordering and the existing `id`, `slug`, `name`, `isDefault`,
 `isActive`, and `status` fields. Each returned row is active. Pricing admin,

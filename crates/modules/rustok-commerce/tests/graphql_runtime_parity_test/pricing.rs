@@ -10,7 +10,10 @@ use rustok_api::{
     },
 };
 use rustok_channel_ports::{
-    ActiveChannelOption, CHANNEL_PUBLIC_OPTIONS_READ_CLAIM, ChannelPublicOptionsReadPort,
+    ActiveChannelOption, ActiveChannelSelection, ActiveChannelSelectionPort,
+    CHANNEL_ACTIVE_SELECTION_CLAIM, CHANNEL_PUBLIC_MODULE_READ_CLAIM,
+    CHANNEL_PUBLIC_OPTIONS_READ_CLAIM, ChannelPublicModuleReadPort, ChannelPublicModuleSelector,
+    ChannelPublicOptionsReadPort, ChannelSelection, ReadChannelPublicModule,
 };
 
 struct CommerceAvailable;
@@ -34,17 +37,161 @@ impl ModuleEffectivePolicyReader for CommerceAvailable {
     }
 }
 
+fn pricing_graphql_host(db: &DatabaseConnection) -> HostRuntimeContext {
+    HostRuntimeContext::new(db.clone()).with_shared_value(SharedModuleEffectivePolicyReader(
+        Arc::new(CommerceAvailable),
+    ))
+}
+
 fn pricing_graphql_inputs(
     db: &DatabaseConnection,
     port: Option<Arc<dyn ChannelPublicOptionsReadPort>>,
 ) -> GraphqlRuntimeInputs {
-    let mut host = HostRuntimeContext::new(db.clone()).with_shared_value(
-        SharedModuleEffectivePolicyReader(Arc::new(CommerceAvailable)),
-    );
+    let mut host = pricing_graphql_host(db);
     if let Some(port) = port {
         host = host.with_shared_value(port);
     }
     GraphqlRuntimeInputs::new(host)
+}
+
+struct SelectedPricingChannel {
+    tenant: Uuid,
+    id: Uuid,
+    allow: bool,
+    identity_calls: std::sync::atomic::AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl ChannelPublicModuleReadPort for SelectedPricingChannel {
+    async fn is_public_module_available(
+        &self,
+        context: PortContext,
+        request: ReadChannelPublicModule,
+    ) -> Result<bool, PortError> {
+        assert_eq!(context.tenant_id, self.tenant.to_string());
+        assert_eq!(context.claims, [CHANNEL_PUBLIC_MODULE_READ_CLAIM]);
+        assert_eq!(request.module_slug, "commerce");
+        assert_eq!(
+            request.channel,
+            ChannelPublicModuleSelector::IdAndSlug {
+                id: self.id,
+                slug: "web".into()
+            },
+        );
+        Ok(self.allow)
+    }
+}
+
+#[async_trait::async_trait]
+impl ActiveChannelSelectionPort for SelectedPricingChannel {
+    async fn resolve_active_selection(
+        &self,
+        context: PortContext,
+        selector: ChannelSelection,
+    ) -> Result<ActiveChannelSelection, PortError> {
+        self.identity_calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(context.tenant_id, self.tenant.to_string());
+        assert_eq!(context.claims, [CHANNEL_ACTIVE_SELECTION_CLAIM]);
+        assert_eq!(
+            selector,
+            ChannelSelection::IdAndSlug {
+                id: self.id,
+                slug: "web".into()
+            }
+        );
+        Ok(ActiveChannelSelection {
+            tenant_id: self.tenant,
+            id: self.id,
+            slug: "web".into(),
+        })
+    }
+}
+
+#[tokio::test]
+async fn storefront_graphql_pricing_uses_host_channel_admission_and_selection() {
+    use std::sync::atomic::Ordering;
+
+    // Only Pricing tables are present. Neither admission nor selection can use
+    // locally constructed Channel services on the host's database.
+    let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+    rustok_pricing::ensure_pricing_tables(&db).await.unwrap();
+    let tenant = Uuid::new_v4();
+    let channel = Uuid::new_v4();
+    let sale =
+        seed_active_price_list(&db, tenant, "Web sale", Some(channel), Some("web"), None).await;
+    seed_active_price_list(
+        &db,
+        tenant,
+        "Other sale",
+        Some(Uuid::new_v4()),
+        Some("other"),
+        None,
+    )
+    .await;
+    let schema = build_schema(
+        &db,
+        tenant_context(tenant),
+        request_context_with_channel(tenant, "en", channel, "web"),
+        None,
+    );
+    let selected = Arc::new(SelectedPricingChannel {
+        tenant,
+        id: channel,
+        allow: true,
+        identity_calls: Default::default(),
+    });
+    let denied = Arc::new(SelectedPricingChannel {
+        tenant,
+        id: channel,
+        allow: false,
+        identity_calls: Default::default(),
+    });
+    let admission: Arc<dyn ChannelPublicModuleReadPort> = selected.clone();
+    let identity: Arc<dyn ActiveChannelSelectionPort> = selected.clone();
+    let denied_admission: Arc<dyn ChannelPublicModuleReadPort> = denied.clone();
+    let host = pricing_graphql_host(&db);
+    let document = "{ storefrontActivePriceLists { id channelSlug } }";
+    let execute =
+        |host| schema.execute(Request::new(document).data(GraphqlRuntimeInputs::new(host)));
+
+    let success = execute(
+        host.clone()
+            .with_shared_value(admission.clone())
+            .with_shared_value(identity.clone()),
+    )
+    .await;
+    assert!(success.errors.is_empty(), "{:?}", success.errors);
+    let data = success.data.into_json().unwrap();
+    assert_eq!(
+        data["storefrontActivePriceLists"],
+        serde_json::json!([
+            {"id": sale, "channelSlug": "web"}
+        ])
+    );
+    assert_eq!(selected.identity_calls.load(Ordering::Relaxed), 1);
+
+    for (host, message) in [
+        (
+            host.clone()
+                .with_shared_value(denied_admission)
+                .with_shared_value(identity.clone()),
+            "Commerce is not enabled for the current channel",
+        ),
+        (
+            host.clone().with_shared_value(identity),
+            "Commerce availability could not be verified",
+        ),
+        (
+            host.with_shared_value(admission),
+            "Pricing data is temporarily unavailable",
+        ),
+    ] {
+        let refused = execute(host).await;
+        assert_eq!(refused.errors.len(), 1, "{:?}", refused.errors);
+        assert_eq!(refused.errors[0].message, message);
+    }
+    assert_eq!(selected.identity_calls.load(Ordering::Relaxed), 1);
 }
 
 struct PricingDirectory {
@@ -284,9 +431,11 @@ async fn storefront_graphql_pricing_helpers_respect_explicit_channel_override() 
               mobileSlugOnly: storefrontActivePriceLists(channelSlug: "mobile-app") {{ id channelSlug }}
             }}
             "#
-        )).data(pricing_graphql_inputs(
-            &db,
-            Some(rustok_channel::ports::in_process_public_options_read_port(db.clone())),
+        )).data(GraphqlRuntimeInputs::new(
+            pricing_graphql_host(&db)
+                .with_shared_value(rustok_channel::ports::in_process_public_options_read_port(db.clone()))
+                .with_shared_value(rustok_channel::in_process_public_module_read_port(db.clone()))
+                .with_shared_value(rustok_channel::ports::in_process_active_selection_port(db.clone())),
         )))
         .await;
     assert!(

@@ -259,6 +259,7 @@ impl CommerceQuery {
                 db.clone(),
                 event_bus.clone(),
             ),
+            ctx.data_opt::<GraphqlRuntimeInputs>(),
         );
         let detail = match pricing_read_port
             .read_admin_product_pricing_projection(
@@ -325,7 +326,7 @@ impl CommerceQuery {
                 "Storefront catalog reads must use the current tenant",
             ));
         }
-        super::require_storefront_channel_enabled(ctx).await?;
+        super::require_pricing_storefront_channel_enabled(ctx).await?;
 
         let map_error = super::query_error_boundary::pricing_channel_options_port_error;
         let provider = ctx
@@ -365,7 +366,7 @@ impl CommerceQuery {
         channel_slug: Option<String>,
     ) -> Result<Vec<GqlActivePriceListOption>> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
-        super::require_storefront_channel_enabled(ctx).await?;
+        super::require_pricing_storefront_channel_enabled(ctx).await?;
 
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
@@ -395,6 +396,7 @@ impl CommerceQuery {
                 db.clone(),
                 event_bus.clone(),
             ),
+            ctx.data_opt::<GraphqlRuntimeInputs>(),
         );
         let items = pricing_read_port
             .list_active_price_list_projections(
@@ -428,7 +430,7 @@ impl CommerceQuery {
         per_page: Option<u64>,
     ) -> Result<GqlStorefrontPricingCatalog> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
-        super::require_storefront_channel_enabled(ctx).await?;
+        super::require_pricing_storefront_channel_enabled(ctx).await?;
         let tenant = ctx.data::<TenantContext>()?;
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
@@ -459,6 +461,7 @@ impl CommerceQuery {
                 db.clone(),
                 event_bus.clone(),
             ),
+            ctx.data_opt::<GraphqlRuntimeInputs>(),
         )
         .list_storefront_product_pricing(
             context,
@@ -495,7 +498,7 @@ impl CommerceQuery {
         tenant_id: Option<Uuid>,
     ) -> Result<Option<GqlPricingProductDetail>> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
-        super::require_storefront_channel_enabled(ctx).await?;
+        super::require_pricing_storefront_channel_enabled(ctx).await?;
 
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
@@ -543,6 +546,7 @@ impl CommerceQuery {
                 db.clone(),
                 event_bus.clone(),
             ),
+            ctx.data_opt::<GraphqlRuntimeInputs>(),
         );
         let detail = pricing_read_port
             .read_storefront_product_pricing_projection(

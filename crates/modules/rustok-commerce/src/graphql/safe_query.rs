@@ -47,6 +47,20 @@ pub(crate) async fn require_storefront_channel_enabled(
         .map_err(Into::into)
 }
 
+pub(crate) async fn require_pricing_storefront_channel_enabled(
+    ctx: &::async_graphql::Context<'_>,
+) -> Result<(), query_error_boundary::BoundaryError> {
+    if ctx
+        .data_opt::<::rustok_api::graphql::GraphqlRuntimeInputs>()
+        .is_some()
+    {
+        require_catalog_channel_enabled(ctx).await
+    } else {
+        // Detached schemas retain the explicit local fixture admission.
+        require_storefront_channel_enabled(ctx).await
+    }
+}
+
 pub(crate) async fn require_storefront_cart_enabled(
     ctx: &::async_graphql::Context<'_>,
 ) -> Result<(), query_error_boundary::BoundaryError> {
