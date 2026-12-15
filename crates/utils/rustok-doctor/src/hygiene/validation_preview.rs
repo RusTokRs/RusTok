@@ -317,39 +317,38 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
     Ok(result)
 }
 
-const RULES: [&str; 8] = [
+pub(super) const RULES: [&str; 8] = [
     "P-CHECK-THEN-UNWRAP", "P-RUST-INVERTED-RESULT-GUARD",
     "P-RUST-IGNORED-VALIDATION-RESULT", "P-RUST-VALIDATION-BEFORE-SUCCESS",
     "P-RUST-GUARD-TARGET-MISMATCH", "P-RUST-MUTATION-BEFORE-VALIDATION",
     "P-RUST-VALIDATION-RESULT-REPLACED", "P-RUST-STALE-VALIDATION",
 ];
 
-type Key = (&'static str, usize);
+use super::parity_preview::{Key, Observed};
 
 #[derive(Debug, Default)]
-struct Parity {
-    shared: Vec<Key>,
-    legacy_only: Vec<Key>,
-    preview_only: Vec<Key>,
-    excluded: Vec<Key>,
-    multiple_evidence: Vec<(Key, usize)>,
-    incomplete: bool,
+pub(super) struct Parity {
+    pub(super) shared: Vec<Key>,
+    pub(super) legacy_only: Vec<Key>,
+    pub(super) preview_only: Vec<Key>,
+    pub(super) excluded: Vec<Key>,
+    pub(super) multiple_evidence: Vec<(Key, usize)>,
+    pub(super) incomplete: bool,
 }
 
 // Compare rule ID and the legacy-oriented source anchor, not just line.
 // Preserve the raw byte ranges in Preview and count multiple witnesses
 // separately. Anchor differences are visible deltas, never coerced matches.
 fn compare_fixture_at(path: &Path, original: &str) -> Parity {
-    let mut lexical = BTreeSet::new();
-    let mut ast = BTreeSet::new();
-    let (findings, parse_error) = super::scan_crate_source_observed(
-        path, original, &BTreeSet::new(), |line, _, guard, production_ast| {
-            if guard { lexical.insert(line); }
-            if production_ast { ast.insert(line); }
-        });
-    let legacy: BTreeSet<Key> = findings.into_iter()
-        .filter(|finding| RULES.contains(&finding.pattern_id))
-        .map(|finding| (finding.pattern_id, finding.line)).collect();
+    let observed = Observed::scan(path, original);
+    compare_observed(original, &observed)
+}
+
+pub(super) fn compare_observed(original: &str, observed: &Observed) -> Parity {
+    let lexical = &observed.lexical_guard;
+    let ast = &observed.ast;
+    let legacy: BTreeSet<Key> = observed.legacy.iter().copied()
+        .filter(|(rule, _)| RULES.contains(rule)).collect();
     let Ok(preview) = preview(original) else {
         return Parity { legacy_only: legacy.into_iter().collect(), incomplete: true,
             ..Parity::default() };
@@ -362,7 +361,7 @@ fn compare_fixture_at(path: &Path, original: &str) -> Parity {
     let mut record = |rule, offset| {
         let line = line_at(offset);
         let key = (rule, line);
-        let eligible = if rule == CHECK_THEN_UNWRAP.id() { &lexical } else { &ast };
+        let eligible = if rule == CHECK_THEN_UNWRAP.id() { lexical } else { ast };
         if eligible.contains(&line) {
             *counts.entry(key).or_insert(0usize) += 1;
         } else { excluded.insert(key); }
@@ -386,7 +385,7 @@ fn compare_fixture_at(path: &Path, original: &str) -> Parity {
         preview_only: projected.difference(&legacy).copied().collect(),
         excluded: excluded.into_iter().collect(),
         multiple_evidence: counts.into_iter().filter(|(_, count)| *count > 1).collect(),
-        incomplete: preview.incomplete || parse_error.is_some(),
+        incomplete: preview.incomplete || observed.parse_failed,
     }
 }
 

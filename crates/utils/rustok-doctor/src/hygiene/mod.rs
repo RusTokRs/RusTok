@@ -4,6 +4,8 @@ mod ast;
 mod sql;
 #[cfg(test)]
 mod validation_preview;
+#[cfg(test)]
+mod parity_preview;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

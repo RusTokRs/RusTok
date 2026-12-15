@@ -220,7 +220,7 @@ pub(super) fn check(
 // D04.1 migration fixture producer. It deliberately does not enter the
 // public finding pipeline; the lexical rule remains the sole reporter.
 #[cfg(test)]
-mod flow_preview {
+pub(super) mod flow_preview {
     use crate::{catalog::rule::RAW_SQL_INTERP, dataflow};
     use std::{cell::Cell, collections::{BTreeMap, BTreeSet}, ops::Range};
     use syn::{Expr, parse::Parser, punctuated::Punctuated, spanned::Spanned};
@@ -452,15 +452,15 @@ mod flow_preview {
     // per sink span. Compare at their common rule/line granularity and
     // retain multiplicity separately. Never merge these into public findings.
     #[derive(Debug, PartialEq, Eq)]
-    struct Parity {
-        legacy_only: Vec<usize>,
-        preview_only: Vec<usize>,
-        shared: Vec<usize>,
-        multiple_preview_sinks: Vec<(usize, usize)>,
-        excluded_preview_lines: Vec<usize>,
-        conditional_lines: Vec<usize>,
-        split_call_lines: Vec<(usize, usize)>,
-        incomplete: bool,
+    pub(in crate::hygiene) struct Parity {
+        pub(in crate::hygiene) legacy_only: Vec<usize>,
+        pub(in crate::hygiene) preview_only: Vec<usize>,
+        pub(in crate::hygiene) shared: Vec<usize>,
+        pub(in crate::hygiene) multiple_preview_sinks: Vec<(usize, usize)>,
+        pub(in crate::hygiene) excluded_preview_lines: Vec<usize>,
+        pub(in crate::hygiene) conditional_lines: Vec<usize>,
+        pub(in crate::hygiene) split_call_lines: Vec<(usize, usize)>,
+        pub(in crate::hygiene) incomplete: bool,
     }
 
     fn compare_fixture(original: &str) -> Result<Parity, syn::Error> {
@@ -468,14 +468,17 @@ mod flow_preview {
     }
 
     fn compare_fixture_at(path: &std::path::Path, original: &str) -> Result<Parity, syn::Error> {
-        let mut eligible = BTreeSet::new();
-        let (legacy, parse_error) = super::super::scan_crate_source_observed(
-            path, original, &BTreeSet::new(), |line, sql, _, _| {
-                if sql { eligible.insert(line); }
-            });
-        let legacy: BTreeSet<_> = legacy.into_iter()
-            .filter(|finding| finding.pattern_id == RAW_SQL_INTERP.id())
-            .map(|finding| finding.line).collect();
+        let observed = super::super::parity_preview::Observed::scan(path, original);
+        compare_observed(original, &observed)
+    }
+
+    pub(in crate::hygiene) fn compare_observed(
+        original: &str, observed: &super::super::parity_preview::Observed,
+    ) -> Result<Parity, syn::Error> {
+        let eligible = &observed.sql;
+        let legacy: BTreeSet<_> = observed.legacy.iter()
+            .filter(|(rule, _)| *rule == RAW_SQL_INTERP.id())
+            .map(|(_, line)| *line).collect();
         let preview = preview(original)?;
         let starts: Vec<_> = std::iter::once(0)
             .chain(original.match_indices('\n').map(|(index, _)| index + 1)).collect();
@@ -510,7 +513,7 @@ mod flow_preview {
             excluded_preview_lines: excluded.into_iter().collect(),
             conditional_lines: optional.into_iter().collect(),
             split_call_lines: split.into_iter().collect(),
-            incomplete: preview.incomplete || parse_error.is_some(),
+            incomplete: preview.incomplete || observed.parse_failed,
         })
     }
 

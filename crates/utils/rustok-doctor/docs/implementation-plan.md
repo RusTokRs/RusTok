@@ -208,15 +208,23 @@ target work and evidence, not functionality that already exists.
   replacement or success now suppress narrow unconsumed candidates and
   mark coverage incomplete. Unit tuples are explicit non-opaque evaluation
   nodes. Five regression fixtures authored, unrun. Input main: `325d5c1b3d9ef0ff9927a6965aac90cf5a933a02`.
-- Next implementation task: D04.3 — corpus reconciliation of SQL and all
-  eight validation rules, including explicit scope/anchor/coverage deltas.
+- D04.3 first comparison slice: shared test-only legacy observation for
+  SQL and all eight validation rules; deterministic rule/line keys,
+  partitioned legacy coverage, excluded candidates, witness multiplicity,
+  SQL conditional and split-anchor metadata. Missing legacy keys in an
+  incomplete producer are unassessed rather than confirmed differences.
+  Three focused fixtures and an explicit ignored selected-corpus runner
+  authored, unrun. Input main: `9c425e0ad1ed734e6b61edb7314064c426807ff3`.
+- Next implementation task: D04.3 — review the corpus selection and known
+  fixture deltas, distinguish anchor-only changes from semantic differences,
+  and reconcile unsupported/fallback coverage and baseline identity.
   Named decision reassignment, nested success expressions, capture and
   macro expansion, alias completeness, type and predicate resolution,
   suspension and arbitrary mutations remain limited. D04.1/D04.2 scoped
-  verification, D03 real-consumer exit evidence and D04.3 corpus parity
+  verification, D03 real-consumer exit evidence and actual corpus results
   remain outstanding; no verified closure or cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D04.2 validation hardening and acceptance matrix (see above).
+- Latest implementation slice: D04.3 unified fixture and corpus comparison (see above).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
@@ -1137,6 +1145,16 @@ domain-specific logic in the engine. Resource and uncertainty behavior is tested
 - [ ] D04.3 — Compare old and new behavior over fixtures and the selected
   repository corpus. Account for every intentional added/removed finding;
   preserve rule IDs and actionable evidence. Test no loss of known positives.
+  Initial fixed corpus: Outbox Storage transactional source, Taxonomy
+  category delete/presentation, route-key migration and Doctor logic tests
+  (test-path scope control). See `src/hygiene/parity_preview.rs` for exact
+  paths and size limits. Run explicitly with
+  `cargo test -p rustok-doctor compare_selected_repository_corpus -- --ignored --nocapture`
+  in a checkout and retain revision plus per-file output. This runner reports
+  observations; a passing runner is not a parity approval. Review all
+  shared/legacy-only/preview-only/unassessed keys, exclusions and multiplicity.
+  Expand the selected corpus with representative known production positives
+  before acceptance. No corpus execution or measured parity is recorded yet.
 - [ ] D04.4 — Remove superseded SQL maps/duplicated sequence helpers only
   after migration parity and scoped verification, retaining unsupported/parse
   fallback coverage and documenting its limits.
