@@ -667,17 +667,16 @@ impl DateComponents {
         };
         // Column alignment applies to all numeric fields in the pattern.
         // Do not silently change one requested width to match another.
-        if let (Some(month), Some(day_padded)) = (self.month, self.day) {
-            if matches!(month, MonthWidth::Numeric | MonthWidth::TwoDigit)
-                && (month == MonthWidth::TwoDigit) != day_padded
-            {
-                return None;
-            }
+        if let (Some(month), Some(day_padded)) = (self.month, self.day)
+            && matches!(month, MonthWidth::Numeric | MonthWidth::TwoDigit)
+            && (month == MonthWidth::TwoDigit) != day_padded
+        {
+            return None;
         }
-        if let (Some(_), Some(long_weekday)) = (self.month, self.weekday) {
-            if long_weekday != (length == Length::Long) {
-                return None;
-            }
+        if let (Some(_), Some(long_weekday)) = (self.month, self.weekday)
+            && long_weekday != (length == Length::Long)
+        {
+            return None;
         }
         let alignment = if self.month == Some(MonthWidth::TwoDigit) || self.day == Some(true) {
             Alignment::Column
