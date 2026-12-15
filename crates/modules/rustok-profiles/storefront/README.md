@@ -32,6 +32,7 @@ Module-owned storefront surface for public profiles and follow/unfollow controls
 - missing `RUSTOK_UI_TRANSPORT_PROFILE` deliberately selects Native, while explicit values are limited to `native` and `graphql`; unknown configured values fail closed instead of silently changing transport;
 - optimistic revisions are retained after successful writes and revision-bearing reads;
 - after a failed write, the UI performs one read-only state refresh and never retries the mutation automatically;
+- selecting and assigning an avatar calls the host-supplied `MediaOwnReadyImageReadPort`. Clearing an avatar remains available without that provider.
 - avatar/banner presentation calls `MediaPublicImageReadPort`, then Profiles revalidates tenant, uploader, and image MIME before rendering;
 - server composition selects one `MediaPublicImageProvider` and publishes the same wrapper through `ModuleRuntimeExtensions` to GraphQL and native server-function `HostRuntimeContext`;
 - at host composition, an explicitly configured remote provider wins over an existing extension provider, which wins over the embedded Media owner service. The consumer never constructs its own provider; an absent provider leaves the profile visible without images;

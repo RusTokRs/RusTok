@@ -680,3 +680,10 @@ mod tests {
         );
     }
 }
+
+/// Selection-only metadata: no object keys, URLs, or other users' information.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnMediaImageChoice {
+    pub id: Uuid,
+    pub original_name: String,
+}

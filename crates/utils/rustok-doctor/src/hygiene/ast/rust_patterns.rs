@@ -2,6 +2,7 @@ use super::{AstFinding, Severity, is_test_item};
 
 mod logic;
 use crate::catalog::rule::*;
+pub(super) use crate::syntax::{conditional_attributes, expression_attributes, statement_attributes};
 use std::collections::BTreeSet;
 
 use syn::punctuated::Punctuated;
@@ -39,62 +40,6 @@ struct TransactionEvidence {
     publications: Vec<usize>,
 }
 
-
-// Inspect outer attributes on the expression shapes used by the local
-// sequence rules. Do not walk a subtree here: nested cfg inside a closure or
-// block is not a cfg on the enclosing statement.
-pub(super) fn expression_attributes(expr: &Expr) -> &[syn::Attribute] {
-    match expr {
-        Expr::Array(expr) => &expr.attrs,
-        Expr::Assign(expr) => &expr.attrs,
-        Expr::Async(expr) => &expr.attrs,
-        Expr::Await(expr) => &expr.attrs,
-        Expr::Binary(expr) => &expr.attrs,
-        Expr::Block(expr) => &expr.attrs,
-        Expr::Break(expr) => &expr.attrs,
-        Expr::Call(expr) => &expr.attrs,
-        Expr::Cast(expr) => &expr.attrs,
-        Expr::Closure(expr) => &expr.attrs,
-        Expr::Continue(expr) => &expr.attrs,
-        Expr::Field(expr) => &expr.attrs,
-        Expr::ForLoop(expr) => &expr.attrs,
-        Expr::Group(expr) => &expr.attrs,
-        Expr::If(expr) => &expr.attrs,
-        Expr::Index(expr) => &expr.attrs,
-        Expr::Let(expr) => &expr.attrs,
-        Expr::Lit(expr) => &expr.attrs,
-        Expr::Loop(expr) => &expr.attrs,
-        Expr::Macro(expr) => &expr.attrs,
-        Expr::Match(expr) => &expr.attrs,
-        Expr::MethodCall(expr) => &expr.attrs,
-        Expr::Paren(expr) => &expr.attrs,
-        Expr::Path(expr) => &expr.attrs,
-        Expr::Range(expr) => &expr.attrs,
-        Expr::Reference(expr) => &expr.attrs,
-        Expr::Repeat(expr) => &expr.attrs,
-        Expr::Return(expr) => &expr.attrs,
-        Expr::Struct(expr) => &expr.attrs,
-        Expr::Try(expr) => &expr.attrs,
-        Expr::Tuple(expr) => &expr.attrs,
-        Expr::Unary(expr) => &expr.attrs,
-        Expr::Unsafe(expr) => &expr.attrs,
-        Expr::While(expr) => &expr.attrs,
-        _ => &[],
-    }
-}
-
-pub(super) fn statement_attributes(statement: &syn::Stmt) -> &[syn::Attribute] {
-    match statement {
-        syn::Stmt::Local(local) => &local.attrs,
-        syn::Stmt::Expr(expr, _) => expression_attributes(expr),
-        syn::Stmt::Macro(item) => &item.attrs,
-        syn::Stmt::Item(_) => &[],
-    }
-}
-
-pub(super) fn conditional_attributes(attrs: &[syn::Attribute]) -> bool {
-    attrs.iter().any(|attr| attr.path().is_ident("cfg") || attr.path().is_ident("cfg_attr"))
-}
 
 pub(super) fn conditional_expression(mut expr: &Expr) -> bool {
     loop {

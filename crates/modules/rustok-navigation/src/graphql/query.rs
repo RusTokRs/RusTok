@@ -1,14 +1,18 @@
 use super::types::*;
-use crate::services::{MENU_LOCALE_NOT_FOUND_ERROR_CODE, MENU_TRANSLATION_INTEGRITY_ERROR_CODE};
+use crate::services::{
+    MENU_LOCALE_NOT_FOUND_ERROR_CODE, MENU_TRANSLATION_INTEGRITY_ERROR_CODE,
+    channel_availability::public_menu_channel_available,
+};
 use crate::{MenuBindingService, MenuService, NavigationError};
 use async_graphql::{Context, ErrorExtensions, Object, Result};
 use rustok_api::{
     AuthContext, RequestContext, TenantContext,
-    graphql::{require_module_enabled, resolve_graphql_locale},
+    graphql::{GraphqlRuntimeInputs, require_module_enabled, resolve_graphql_locale},
 };
-use rustok_channel::ChannelService;
+use rustok_channel_ports::ChannelPublicModuleReadPort;
 use rustok_core::SecurityContext;
 use sea_orm::DatabaseConnection;
+use std::sync::Arc;
 use uuid::Uuid;
 
 const MODULE_SLUG: &str = "navigation";
@@ -118,14 +122,14 @@ async fn require_public_channel_enabled(ctx: &Context<'_>) -> Result<()> {
     let Some(request) = ctx.data_opt::<RequestContext>() else {
         return Ok(());
     };
-    let Some(channel_id) = request.channel_id else {
-        return Ok(());
-    };
-    let enabled = ChannelService::new(ctx.data::<DatabaseConnection>()?.clone())
-        .is_module_enabled_for_tenant(request.tenant_id, channel_id, MODULE_SLUG)
+    let tenant = ctx.data::<TenantContext>()?;
+    let channels = ctx.data_opt::<GraphqlRuntimeInputs>()
+        .and_then(|inputs| inputs.shared_get::<Arc<dyn ChannelPublicModuleReadPort>>());
+    let enabled = public_menu_channel_available(channels.as_deref(), tenant.id, request)
         .await
         .map_err(|error| {
-            async_graphql::Error::new(format!("Channel module check failed: {error}"))
+            tracing::warn!(channel_id = ?request.channel_id, code = %error.code, "navigation channel gate unavailable");
+            async_graphql::Error::new("Unable to evaluate channel availability")
                 .extend_with(|_, extensions| extensions.set("code", "INTERNAL_SERVER_ERROR"))
         })?;
     if enabled {

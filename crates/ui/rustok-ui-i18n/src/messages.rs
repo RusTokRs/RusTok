@@ -603,6 +603,30 @@ fn insert_schema_node(
 /// measured heap bytes. The budget is independent of reference-chain depth.
 pub const MAX_SCHEMA_EXPANSION_UNITS: usize = 16 * 1024 * 1024;
 
+/// Aggregate retained variable-schema budget for a strict multi-locale catalog.
+pub(crate) const MAX_CATALOG_SCHEMA_UNITS: usize = 64 * 1024 * 1024;
+
+pub(crate) fn charge_retained_catalog_schema(
+    locale: &str,
+    remaining: &mut usize,
+    schemas: &LocaleSchema,
+) -> Result<(), BundleBuildError> {
+    for entry in schemas.values() {
+        for schema in entry.value.iter().chain(entry.attributes.values()) {
+            for variable in &schema.variables {
+                let cost = 64usize.saturating_add(variable.len());
+                *remaining = remaining.checked_sub(cost).ok_or_else(|| {
+                    BundleBuildError::SchemaExpansionLimit {
+                        locale: locale.to_string(),
+                        max_units: MAX_CATALOG_SCHEMA_UNITS,
+                    }
+                })?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn charge_schema_variable(
     locale: &str,
     remaining: &mut usize,
@@ -927,6 +951,7 @@ pub fn validate_catalog_schemas(
     let normalized_default = normalize_default_locale(default_locale)?;
     check_catalog_limits(bundles)?;
     let mut locale_schemas = CatalogSchemas::new();
+    let mut remaining = MAX_CATALOG_SCHEMA_UNITS;
 
     for (locale_tag, ftl_source) in bundles {
         let langid = parse_language_identifier(locale_tag)?;
@@ -935,6 +960,7 @@ pub fn validate_catalog_schemas(
             return Err(BundleBuildError::DuplicateLocale { locale: normalized });
         }
         let schemas = parse_locale_entry_schemas_for_normalized_locale(&normalized, ftl_source)?;
+        charge_retained_catalog_schema(&normalized, &mut remaining, &schemas)?;
         locale_schemas.insert(normalized, schemas);
     }
 
@@ -1771,5 +1797,33 @@ pub(crate) fn resolve_candidates_with_provider<'bundle, 'args>(
             tracing::warn!(%error, "Fluent message resolution failed");
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod retained_schema_budget_tests {
+    use super::*;
+
+    #[test]
+    fn retained_budget_counts_values_and_attributes_across_locales() {
+        let schema = MessageSchema {
+            variables: BTreeSet::from([String::from("name")]),
+        };
+        let entries = BTreeMap::from([(
+            String::from("message"),
+            MessageEntrySchema {
+                value: Some(schema.clone()),
+                attributes: BTreeMap::from([(String::from("label"), schema)]),
+            },
+        )]);
+        let mut remaining = 4 * (64 + 4);
+        charge_retained_catalog_schema("en", &mut remaining, &entries).unwrap();
+        charge_retained_catalog_schema("fr", &mut remaining, &entries).unwrap();
+        assert_eq!(remaining, 0);
+        assert!(matches!(
+            charge_retained_catalog_schema("de", &mut remaining, &entries),
+            Err(BundleBuildError::SchemaExpansionLimit { locale, max_units })
+                if locale == "de" && max_units == MAX_CATALOG_SCHEMA_UNITS
+        ));
     }
 }

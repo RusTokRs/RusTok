@@ -23,18 +23,18 @@ async fn active_menu_native(
     #[cfg(feature = "ssr")]
     {
         use leptos::prelude::expect_context;
-        use rustok_api::{HostRuntimeContext, PLATFORM_FALLBACK_LOCALE};
-        use rustok_channel::ChannelService;
+        use rustok_api::HostRuntimeContext;
         use rustok_core::SecurityContext;
         use rustok_navigation::{
             MENU_LOCALE_NOT_FOUND_ERROR_CODE, MenuBindingService, MenuLocation, NavigationError,
+            public_menu_available_from_host,
         };
         use rustok_tenant::TenantService;
         let runtime = expect_context::<HostRuntimeContext>();
-        let request = leptos_axum::extract::<rustok_api::RequestContext>()
-            .await
-            .ok();
-        let Some(channel_id) = request.as_ref().and_then(|ctx| ctx.channel_id) else {
+        let Ok(request) = leptos_axum::extract::<rustok_api::RequestContext>().await else {
+            return Ok(None);
+        };
+        let Some(channel_id) = request.channel_id else {
             return Ok(None);
         };
         if channel_id.is_nil() {
@@ -43,11 +43,11 @@ async fn active_menu_native(
         let tenant = leptos_axum::extract::<rustok_api::TenantContext>()
             .await
             .ok();
-        let (tenant_id, fallback) = if let Some(tenant) = tenant.as_ref() {
+        let tenant_id = if let Some(tenant) = tenant.as_ref() {
             if tenant.id.is_nil() {
                 return Err(ServerFnError::new("Tenant context ID must not be nil"));
             }
-            (tenant.id, tenant.default_locale.clone())
+            tenant.id
         } else {
             let slug = tenant_slug
                 .as_deref()
@@ -65,20 +65,14 @@ async fn active_menu_native(
             if tenant.id.is_nil() {
                 return Err(ServerFnError::new("Resolved tenant ID must not be nil"));
             }
-            let fallback = request
-                .as_ref()
-                .map(|ctx| ctx.locale.clone())
-                .filter(|value| !value.trim().is_empty())
-                .unwrap_or_else(|| PLATFORM_FALLBACK_LOCALE.to_string());
-            (tenant.id, fallback)
+            tenant.id
         };
         // The channel gate is tenant-scoped: a channel id alone must not decide
         // module availability, because a channel id can arrive from the request
         // even when the host does not resolve one.
-        if !ChannelService::new(runtime.db_clone())
-            .is_module_enabled_for_tenant(tenant_id, channel_id, "navigation")
+        if !public_menu_available_from_host(&runtime, tenant_id, &request)
             .await
-            .map_err(ServerFnError::new)?
+            .map_err(|_| ServerFnError::new("Unable to evaluate channel availability"))?
         {
             return Ok(None);
         }
@@ -87,8 +81,7 @@ async fn active_menu_native(
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .map(ToOwned::to_owned)
-            .or_else(|| request.as_ref().map(|ctx| ctx.locale.clone()))
-            .unwrap_or(fallback);
+            .unwrap_or_else(|| request.locale.clone());
         let location = match location {
             StorefrontMenuLocation::Header => MenuLocation::Header,
             StorefrontMenuLocation::Footer => MenuLocation::Footer,

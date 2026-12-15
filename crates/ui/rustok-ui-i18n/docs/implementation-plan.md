@@ -790,3 +790,11 @@ also a failed call. Neither can silently select a default or invoke a parent
 callback. Unused optional values, empty strings and omitted term-local
 selectors retain their semantics. Added cross-facade alias, attribute and
 terminal fallback regressions plus raw callback regressions. Verification pending.
+
+### Aggregate retained schema budget
+
+Strict catalog construction and schema parity validation charge retained public
+value and attribute variable sets across locales against a 64 Mi-unit budget.
+This supplements the independent per-resource expansion budget without adding
+new error variants or changing lazy/lenient admission. Units are a retention
+proxy, not an exact heap measurement. Verification pending.

@@ -20,7 +20,7 @@ The same owner, DDL, journal entries and dependencies are used in both modes.
 - Provide batched profile summary lookup for downstream author/member presentation without per-user fan-out; each profile keeps its own preferred-locale step during one batched tag vocabulary read.
 - Provide a tenant-scoped base-row privacy read adapter whose decisions do not depend on localized copy, tags, or media joins.
 - Resolve active `followers_only` access through bounded Social Graph owner reads before presentation summaries are loaded.
-- Validate avatar/banner references through the Media owner read port before self-service profile writes.
+- Validate avatar/banner references through the host-selected `MediaOwnReadyImageReadPort` before self-service writes. Clearing an image does not require a Media call.
 - Consume Media-selected direct or immutable capability image descriptors without inventing storage or proxy URLs.
 - Use the Media-owned `MediaPublicImageProvider` for embedded or extracted public image presentation.
 - Provide explicit backfill helpers for provisioning missing profiles from existing user/customer data.

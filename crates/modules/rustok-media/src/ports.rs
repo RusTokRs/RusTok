@@ -1,6 +1,8 @@
 use async_trait::async_trait;
 use rustok_api::{PortActorKind, PortCallPolicy, PortContext, PortError, PortErrorKind};
-use rustok_media_ports::{MediaAdminPort, MediaUsageSnapshot};
+use rustok_media_ports::{
+    MediaAdminPort, MediaUsageSnapshot, OwnMediaImageChoice,
+};
 use rustok_outbox_storage::idempotency;
 use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, TransactionTrait};
 use serde::Serialize;
@@ -19,7 +21,8 @@ use crate::{
 pub use rustok_media_ports::{
     MEDIA_OWNER_STREAMING_UPLOAD_PATH, MediaAssetPorts, MediaAssetReadPort,
     MediaAssetReferenceListPage, MediaAssetReferenceListRequest, MediaAssetReferenceLookupRequest,
-    MediaAssetReferenceLookupResult, MediaAssetWritePort, MediaPublicImageReadPort,
+    MediaAssetReferenceLookupResult, MediaAssetWritePort, MediaOwnReadyImageProvider,
+    MediaOwnReadyImageReadPort, MediaPublicImageReadPort,
     MediaReconciliationRequest, MediaUploadRequest, MediaUploadTarget, MediaUploadTransport,
 };
 
@@ -86,6 +89,66 @@ impl MediaAdminPort for MediaService {
             .await
             .map_err(media_error_to_port_error)
     }
+}
+
+#[async_trait]
+impl MediaOwnReadyImageReadPort for MediaService {
+    async fn list_own_ready_images(
+        &self,
+        context: PortContext,
+    ) -> Result<Vec<OwnMediaImageChoice>, PortError> {
+        let (tenant_id, actor_id, budget) = own_ready_image_scope(&context)?;
+        tokio::time::timeout(budget, self.list_own_ready_images(tenant_id, actor_id))
+            .await
+            .map_err(|_| own_ready_image_timeout())?
+            .map_err(media_error_to_port_error)
+    }
+
+    async fn get_own_ready_image(
+        &self,
+        context: PortContext,
+        media_id: Uuid,
+    ) -> Result<MediaItem, PortError> {
+        let (tenant_id, actor_id, budget) = own_ready_image_scope(&context)?;
+        if media_id.is_nil() {
+            return Err(PortError::validation(
+                "media.nil_media_id",
+                "media_id cannot be nil",
+            ));
+        }
+        tokio::time::timeout(
+            budget,
+            self.get_own_ready_image(tenant_id, actor_id, media_id),
+        )
+        .await
+        .map_err(|_| own_ready_image_timeout())?
+        .map_err(media_error_to_port_error)
+    }
+}
+
+fn own_ready_image_scope(
+    context: &PortContext,
+) -> Result<(Uuid, Uuid, std::time::Duration), PortError> {
+    require_media_read_policy(context)?;
+    let tenant_id = parse_tenant_id(context)?;
+    let actor_id = match context.actor.kind {
+        PortActorKind::User => Uuid::parse_str(&context.actor.id)
+            .ok()
+            .filter(|id| !id.is_nil()),
+        PortActorKind::Service | PortActorKind::System => None,
+    }
+    .ok_or_else(|| {
+        PortError::forbidden(
+            "media.own_image_user_required",
+            "Own image selection requires a verified user",
+        )
+    })?;
+    let budget = std::time::Duration::from_millis(context.deadline_ms.unwrap_or_default().min(2_000));
+    Ok((tenant_id, actor_id, budget))
+}
+
+fn own_ready_image_timeout() -> PortError {
+    PortError::timeout("media.own_image_timeout", "Own image lookup timed out")
 }
 
 #[async_trait]

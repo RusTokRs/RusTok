@@ -26,6 +26,11 @@ pub(super) fn register_profile_media_public_image_provider(
             MediaPublicImageProvider, MediaPublicImageReadPort, MediaPublicImageService,
         };
 
+        if let Some(owned_images) = select_own_ready_image_provider(ctx, extensions) {
+            extensions.insert(owned_images.clone());
+            ctx.shared_insert(owned_images);
+        }
+
         let selected = ctx
             .shared_get::<MediaPublicImageProvider>()
             .or_else(|| extensions.get::<MediaPublicImageProvider>().cloned())
@@ -51,6 +56,23 @@ pub(super) fn register_profile_media_public_image_provider(
     {
         let _ = (ctx, extensions);
     }
+}
+
+#[cfg(feature = "mod-media")]
+fn select_own_ready_image_provider(
+    ctx: &ServerRuntimeContext,
+    extensions: &ModuleRuntimeExtensions,
+) -> Option<rustok_media::MediaOwnReadyImageProvider> {
+    use rustok_media::{MediaOwnReadyImageProvider, MediaService};
+
+    ctx.shared_get::<MediaOwnReadyImageProvider>()
+        .or_else(|| extensions.get::<MediaOwnReadyImageProvider>().cloned())
+        .or_else(|| {
+            ctx.shared_get::<rustok_storage::StorageRuntime>()
+                .map(|storage| {
+                    MediaOwnReadyImageProvider(Arc::new(MediaService::new(ctx.db_clone(), storage)))
+                })
+        })
 }
 
 #[cfg(all(test, feature = "mod-media"))]
@@ -125,5 +147,14 @@ mod tests {
 
         assert!(extensions.contains::<MediaPublicImageProvider>());
         assert!(runtime.shared_get::<MediaPublicImageProvider>().is_some());
+        let host =
+            extensions.apply_to_host_runtime(rustok_api::HostRuntimeContext::new(runtime.db_clone()));
+        let graph = extensions
+            .get::<rustok_media::MediaOwnReadyImageProvider>()
+            .unwrap();
+        let native = host
+            .shared_get::<rustok_media::MediaOwnReadyImageProvider>()
+            .unwrap();
+        assert!(Arc::ptr_eq(&graph.0, &native.0));
     }
 }

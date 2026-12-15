@@ -331,7 +331,11 @@ a pattern merge its variables once. Private term values and attributes still
 participate in missing-reference and cycle validation, but their local variable
 sets are not materialized or charged as public caller schemas. Exceeding the budget produces
 `BundleBuildError::SchemaExpansionLimit`; it is not a measured memory cap or
-a limit on reference depth, catalog count, or raw FTL source size.
+a limit on reference depth, catalog count, or raw FTL source size. Strict
+multi-locale validation and construction also share a 67,108,864-unit budget
+for retained public variable sets across all locale schemas, with the same
+64-plus-name-length accounting. The per-resource expansion budget remains
+independent; lazy and lenient construction do not retain all locale schemas.
 
 The patched Fluent resolver reports failed registered functions as
 `ResolverError::FunctionFailed` even through raw bundle interpolation and

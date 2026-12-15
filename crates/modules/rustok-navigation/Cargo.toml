@@ -23,6 +23,7 @@ server = [
     "dep:chrono",
     "dep:rustok-api",
     "dep:rustok-channel",
+    "dep:rustok-channel-ports",
     "dep:rustok-outbox-storage",
     "dep:rustok-translation-targets",
     "dep:rustok-web",
@@ -40,6 +41,7 @@ axum = { workspace = true, optional = true }
 chrono = { workspace = true, optional = true }
 rustok-api = { workspace = true, features = ["server"], optional = true }
 rustok-channel = { workspace = true, optional = true }
+rustok-channel-ports = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
 rustok-outbox-storage = { workspace = true, optional = true }
 rustok-translation-targets = { workspace = true, optional = true }

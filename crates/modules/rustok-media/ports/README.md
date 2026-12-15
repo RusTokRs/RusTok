@@ -17,3 +17,12 @@ Media create and update claims, a deadline and a stable idempotency key.
 Retry the same request with the same key to recover the committed asset and
 translation. Media rejects a different fingerprint under the same key.
 Remote users upload through the streaming or presigned transport.
+
+## Own ready image selection
+
+`media.own_ready_images` serves authenticated image pickers and profile image
+reference validation. The trusted host supplies tenant and verified user in `PortContext`;
+service/system actors are not accepted. Listing returns at most 50 choices
+without storage paths or URLs. Lookup rejects foreign, non-image and non-ready
+assets. The embedded owner caps its query budget at two seconds. No gRPC
+operation is provided for this capability.

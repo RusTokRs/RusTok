@@ -1,4 +1,7 @@
-use crate::services::{MENU_LOCALE_NOT_FOUND_ERROR_CODE, MENU_TRANSLATION_INTEGRITY_ERROR_CODE};
+use crate::services::{
+    MENU_LOCALE_NOT_FOUND_ERROR_CODE, MENU_TRANSLATION_INTEGRITY_ERROR_CODE,
+    channel_availability::public_menu_available,
+};
 use crate::{
     ActiveMenuBindingResponse, BindActiveMenuInput, CreateMenuInput, MenuBindingService,
     MenuLocation, MenuResponse, MenuService, NavigationError,
@@ -10,12 +13,13 @@ use axum::{
 };
 use rustok_api::{
     AuthContext, HostRuntimeContext, Permission, RequestContext, TenantContext,
-    has_any_effective_permission,
+    has_any_effective_permission, module_policy::SharedModuleEffectivePolicyReader,
 };
-use rustok_channel::ChannelService;
+use rustok_channel_ports::ChannelPublicModuleReadPort;
 use rustok_web::{HttpError, HttpResult};
 use sea_orm::DatabaseConnection;
 use serde::Deserialize;
+use std::sync::Arc;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
@@ -31,11 +35,15 @@ pub struct CreateMenuParams {
 #[derive(Clone)]
 pub struct NavigationHttpRuntime {
     db: DatabaseConnection,
+    channels: Option<Arc<dyn ChannelPublicModuleReadPort>>,
+    module_policy: Option<SharedModuleEffectivePolicyReader>,
 }
 impl NavigationHttpRuntime {
     fn from_host(runtime: &HostRuntimeContext) -> Self {
         Self {
             db: runtime.db_clone(),
+            channels: runtime.shared_get::<Arc<dyn ChannelPublicModuleReadPort>>(),
+            module_policy: runtime.shared_get::<SharedModuleEffectivePolicyReader>(),
         }
     }
 }
@@ -69,7 +77,7 @@ pub async fn get_menu(
             "Menu ID must not be nil",
         ));
     }
-    ensure_enabled(&runtime, &request).await?;
+    ensure_enabled(&runtime, &tenant, &request).await?;
     let locale = params
         .locale
         .as_deref()
@@ -114,7 +122,7 @@ pub async fn get_active_menu(
             "Channel ID must not be nil",
         ));
     }
-    ensure_enabled(&runtime, &request).await?;
+    ensure_enabled(&runtime, &tenant, &request).await?;
     let locale = params
         .locale
         .as_deref()
@@ -258,19 +266,18 @@ pub fn axum_router(runtime: &HostRuntimeContext) -> Result<axum::Router, Navigat
 
 async fn ensure_enabled(
     runtime: &NavigationHttpRuntime,
+    tenant: &TenantContext,
     request: &RequestContext,
 ) -> HttpResult<()> {
-    let Some(channel_id) = request.channel_id else {
-        return Ok(());
-    };
-    if channel_id.is_nil() {
-        return Ok(());
-    }
-    let enabled = ChannelService::new(runtime.db.clone())
-        .is_module_enabled_for_tenant(request.tenant_id, channel_id, "navigation")
+    let enabled = public_menu_available(
+        runtime.module_policy.as_ref(),
+        runtime.channels.as_deref(),
+        tenant.id,
+        request,
+    )
         .await
         .map_err(|error| {
-            tracing::error!(%channel_id, %error, "navigation channel gate failed");
+            tracing::warn!(channel_id = ?request.channel_id, code = %error.code, "navigation channel gate unavailable");
             HttpError::internal("Unable to evaluate channel availability")
         })?;
     if enabled {
@@ -312,5 +319,243 @@ fn map_error(error: NavigationError) -> HttpError {
         }
         NavigationError::Database(_) => HttpError::internal(message),
         _ => HttpError::bad_request("navigation_operation_failed", message),
+    }
+}
+
+#[cfg(test)]
+mod public_channel_tests {
+    use super::*;
+    use async_graphql::{EmptyMutation, EmptySubscription, Schema, Value};
+    use axum::response::IntoResponse;
+    use rustok_api::{
+        ModuleEffectivePolicyDecisionView, ModuleEffectivePolicySelectionSource,
+        ModuleEffectivePolicyView, PortActorKind, PortContext, PortError,
+        graphql::GraphqlRuntimeInputs,
+        module_policy::{ModuleEffectivePolicyReader, ModuleEffectivePolicyReaderError},
+    };
+    use rustok_channel_ports::{
+        CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleSelector, ReadChannelPublicModule,
+    };
+    use rustok_core::{MigrationSource, SecurityContext};
+    use sea_orm_migration::SchemaManager;
+
+    struct ModulePolicy(Uuid, bool);
+
+    #[async_trait::async_trait]
+    impl ModuleEffectivePolicyReader for ModulePolicy {
+        async fn resolve(
+            &self,
+            tenant_id: Uuid,
+        ) -> Result<ModuleEffectivePolicyView, ModuleEffectivePolicyReaderError> {
+            assert_eq!(tenant_id, self.0);
+            Ok(ModuleEffectivePolicyView {
+                policy_revision: "test".into(),
+                decisions: vec![ModuleEffectivePolicyDecisionView {
+                    module_slug: "navigation".into(),
+                    enabled: self.1,
+                    selection_source: ModuleEffectivePolicySelectionSource::ManifestDefault,
+                    policy_revision: "test".into(),
+                    denial_reasons: Vec::new(),
+                }],
+            })
+        }
+    }
+
+    struct ChannelReply {
+        tenant_id: Uuid,
+        channel_id: Uuid,
+        result: Result<bool, PortError>,
+    }
+
+    #[async_trait::async_trait]
+    impl ChannelPublicModuleReadPort for ChannelReply {
+        async fn is_public_module_available(
+            &self,
+            context: PortContext,
+            request: ReadChannelPublicModule,
+        ) -> Result<bool, PortError> {
+            assert_eq!(context.tenant_id, self.tenant_id.to_string());
+            assert_eq!(context.actor.kind, PortActorKind::Service);
+            assert_eq!(context.correlation_id, "menu-request");
+            assert!(
+                context
+                    .claims
+                    .iter()
+                    .any(|claim| claim == CHANNEL_PUBLIC_MODULE_READ_CLAIM)
+            );
+            assert_eq!(context.deadline_ms, Some(2_000));
+            assert_eq!(
+                request.channel,
+                ChannelPublicModuleSelector::Id(self.channel_id)
+            );
+            assert_eq!(request.module_slug, "navigation");
+            self.result.clone()
+        }
+    }
+
+    #[tokio::test]
+    async fn menu_reads_use_the_same_host_channel_decision_without_channel_tables() {
+        let db = rustok_test_utils::db::setup_test_db().await;
+        let schema = SchemaManager::new(&db);
+        for migration in crate::NavigationModule.migrations() {
+            migration.up(&schema).await.unwrap();
+        }
+        let tenant_id = Uuid::new_v4();
+        let channel_id = Uuid::new_v4();
+        let tenant = TenantContext {
+            id: tenant_id,
+            name: "Example".into(),
+            slug: "example".into(),
+            domain: None,
+            settings: Default::default(),
+            default_locale: "en".into(),
+            is_active: true,
+        };
+        let menu = MenuService::new(db.clone())
+            .create(
+                tenant_id,
+                SecurityContext::system(),
+                "en",
+                CreateMenuInput {
+                    translations: vec![crate::dto::MenuTranslationInput {
+                        locale: "en".into(),
+                        name: "Main".into(),
+                    }],
+                    location: MenuLocation::Header,
+                    items: Vec::new(),
+                },
+            )
+            .await
+            .unwrap();
+        let request = RequestContext {
+            tenant_id,
+            user_id: None,
+            channel_id: Some(channel_id),
+            channel_slug: None,
+            channel_resolution_source: None,
+            locale: "en".into(),
+            correlation_id: "menu-request".into(),
+        };
+
+        for (tenant_enabled, reply, request, status, code) in [
+            (true, Some(Ok(true)), request.clone(), StatusCode::OK, None),
+            (
+                false,
+                None,
+                request.clone(),
+                StatusCode::NOT_FOUND,
+                Some("MODULE_NOT_ENABLED"),
+            ),
+            (
+                true,
+                Some(Ok(false)),
+                request.clone(),
+                StatusCode::NOT_FOUND,
+                Some("MODULE_NOT_ENABLED"),
+            ),
+            (
+                true,
+                Some(Err(PortError::not_found(
+                    "channel.missing",
+                    "Unknown channel",
+                ))),
+                request.clone(),
+                StatusCode::NOT_FOUND,
+                Some("MODULE_NOT_ENABLED"),
+            ),
+            (
+                true,
+                None,
+                request.clone(),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Some("INTERNAL_SERVER_ERROR"),
+            ),
+            (
+                true,
+                None,
+                RequestContext {
+                    tenant_id: Uuid::new_v4(),
+                    ..request.clone()
+                },
+                StatusCode::NOT_FOUND,
+                Some("MODULE_NOT_ENABLED"),
+            ),
+            (
+                true,
+                None,
+                RequestContext {
+                    channel_id: None,
+                    ..request.clone()
+                },
+                StatusCode::OK,
+                None,
+            ),
+        ] {
+            let mut host = HostRuntimeContext::new(db.clone()).with_shared_value(
+                SharedModuleEffectivePolicyReader(Arc::new(ModulePolicy(
+                    tenant_id,
+                    tenant_enabled,
+                ))),
+            );
+            if let Some(result) = reply {
+                let port: Arc<dyn ChannelPublicModuleReadPort> = Arc::new(ChannelReply {
+                    tenant_id,
+                    channel_id,
+                    result,
+                });
+                host = host.with_shared_value(port);
+            }
+
+            let result = get_menu(
+                State(NavigationHttpRuntime::from_host(&host)),
+                tenant.clone(),
+                request.clone(),
+                Path(menu.id),
+                Query(GetMenuParams { locale: None }),
+            )
+            .await;
+            if status == StatusCode::OK {
+                assert_eq!(result.unwrap().0.name, "Main");
+            } else {
+                assert_eq!(
+                    result
+                        .err()
+                        .expect("gate must deny the menu")
+                        .into_response()
+                        .status(),
+                    status
+                );
+            }
+
+            let schema = Schema::build(
+                crate::graphql::NavigationQuery,
+                EmptyMutation,
+                EmptySubscription,
+            )
+            .data(db.clone())
+            .data(tenant.clone())
+            .data(request)
+            .data(GraphqlRuntimeInputs::new(host))
+            .finish();
+            let response = schema
+                .execute(format!(r#"{{ menu(id: "{}") {{ name }} }}"#, menu.id))
+                .await;
+            if let Some(code) = code {
+                assert_eq!(response.errors.len(), 1);
+                assert_eq!(
+                    response.errors[0]
+                        .extensions
+                        .as_ref()
+                        .and_then(|ext| ext.get("code")),
+                    Some(&Value::from(code)),
+                );
+            } else {
+                assert!(response.errors.is_empty(), "{:?}", response.errors);
+                assert_eq!(
+                    response.data,
+                    async_graphql::value!({"menu": {"name": "Main"}})
+                );
+            }
+        }
     }
 }

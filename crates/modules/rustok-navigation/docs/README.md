@@ -19,7 +19,13 @@ The module owns `menus`, localized menu copies, nested items and active location
 
 ## Integration
 
-GraphQL and HTTP use tenant and channel contexts resolved by the host. Storefront components are contributed through the generic `header_navigation` and `footer_navigation` slots.
+GraphQL, HTTP and native storefront use tenant and channel contexts resolved
+by the host. Public menu reads require effective tenant enablement; channel-scoped reads also ask the host-supplied
+`ChannelPublicModuleReadPort`. A disabled, inactive or foreign channel cannot
+expose the menu, and a missing provider fails closed. Requests without a
+resolved channel retain tenant-scoped reads by menu ID. Navigation admits
+only its own public read scope; writes still require their existing grants.
+Administrative menu binding is unchanged. Storefront components are contributed through the generic `header_navigation` and `footer_navigation` slots.
 
 ## Known Limitations
 

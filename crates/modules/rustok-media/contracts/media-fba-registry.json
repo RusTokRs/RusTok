@@ -74,6 +74,16 @@
         "media_owned_streaming_rest",
         "presigned_object_store"
       ]
+    },
+    {
+      "name": "MediaOwnReadyImageReadPort",
+      "owner": "media",
+      "contract_id": "media.own_ready_images",
+      "operations": ["list_own_ready_images", "get_own_ready_image"],
+      "context": "rustok_api::ports::PortContext",
+      "error": "rustok_api::ports::PortError",
+      "idempotency_required": false,
+      "deadline_required": true
     }
   ],
   "consumers": [
