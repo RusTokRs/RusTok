@@ -27,7 +27,9 @@ use icu_experimental::dimension::currency::{
     long_formatter::LongCurrencyFormatter,
     options::Width,
 };
-use icu_experimental::dimension::percent::formatter::{PercentFormatter, PercentFormatterPreferences};
+use icu_experimental::dimension::percent::formatter::{
+    PercentFormatter, PercentFormatterPreferences,
+};
 use icu_experimental::dimension::percent::options::Display;
 use icu_experimental::dimension::units::{formatter::UnitsFormatter, options::Width as UnitWidth};
 use icu_locale::Locale;
@@ -62,10 +64,7 @@ impl UiPercentFormatter {
     }
 
     /// Construct a formatter with an explicit grouping policy.
-    pub fn new_with_grouping(
-        locale: &str,
-        use_grouping: bool,
-    ) -> Result<Self, DecimalFormatError> {
+    pub fn new_with_grouping(locale: &str, use_grouping: bool) -> Result<Self, DecimalFormatError> {
         let locale = display_locale(locale)?;
         let prefs: PercentFormatterPreferences = (&locale).into();
         let mut options = DecimalFormatterOptions::default();
@@ -243,9 +242,26 @@ fn parse_currency_code(currency: &str) -> Result<CurrencyCode, DecimalFormatErro
 // Shared simple ECMA-402 units with native ICU4X display data. Compound
 // units and conversion are deliberately outside this formatting contract.
 const SUPPORTED_UNITS: &[&str] = &[
-    "byte", "celsius", "centimeter", "day", "fahrenheit", "gigabyte", "gram",
-    "hour", "kilobyte", "kilogram", "kilometer", "liter", "megabyte", "meter",
-    "milliliter", "millimeter", "millisecond", "minute", "second", "week",
+    "byte",
+    "celsius",
+    "centimeter",
+    "day",
+    "fahrenheit",
+    "gigabyte",
+    "gram",
+    "hour",
+    "kilobyte",
+    "kilogram",
+    "kilometer",
+    "liter",
+    "megabyte",
+    "meter",
+    "milliliter",
+    "millimeter",
+    "millisecond",
+    "minute",
+    "second",
+    "week",
 ];
 
 fn unit_identifier(value: &str) -> Option<&'static str> {
@@ -297,9 +313,7 @@ fn parse_options(named: &FluentArgs<'_>, implicit_style: Option<&str>) -> Option
             (_, "style", FluentValue::String(_)) => {}
             (_, "useGrouping", FluentValue::String(value)) if value.as_ref() == "true" => {}
             (_, "useGrouping", value) if bounded_integer(value, 1, 1).is_some() => {}
-            ("percent", "useGrouping", FluentValue::String(value))
-                if value.as_ref() == "false" =>
-            {
+            ("percent", "useGrouping", FluentValue::String(value)) if value.as_ref() == "false" => {
                 grouping = false;
             }
             ("percent", "useGrouping", value) if bounded_integer(value, 0, 0).is_some() => {
@@ -385,8 +399,7 @@ fn parse_input(value: &FluentValue<'_>, options: &DimensionOptions) -> Option<De
             if matches!(
                 options,
                 DimensionOptions::Percent { .. } | DimensionOptions::Unit { .. }
-            )
-                && is_shared_number_operand(number) =>
+            ) && is_shared_number_operand(number) =>
         {
             let mut decimal = parse_exact_decimal(&number.value.to_string()).ok()?;
             // A Fluent numeric literal can carry a visible fractional scale.
@@ -491,7 +504,9 @@ impl DimensionCache {
                     sign_display,
                 } => {
                     let formatter = self.percent[usize::from(grouping)]
-                        .get_or_init(|| UiPercentFormatter::new_with_grouping(&self.locale, grouping))
+                        .get_or_init(|| {
+                            UiPercentFormatter::new_with_grouping(&self.locale, grouping)
+                        })
                         .as_ref()
                         .ok()?;
                     Some(formatter.format_ratio(

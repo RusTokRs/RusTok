@@ -1080,7 +1080,11 @@ signed = { UNIT($n, unit: "meter", signDisplay: "always") }
         ("long", "2.00", "2.00 meters"),
         ("short", "12345.6700", "12,345.6700 m"),
         ("narrow", "2", "2m"),
-        ("alias", "9007199254740993.2500", "9,007,199,254,740,993.2500 meters"),
+        (
+            "alias",
+            "9007199254740993.2500",
+            "9,007,199,254,740,993.2500 meters",
+        ),
         ("signed", "2.00", "+2.00 m"),
     ] {
         let args = fluent_args!(n = value);
@@ -1098,7 +1102,9 @@ signed = { UNIT($n, unit: "meter", signDisplay: "always") }
     }
     let args = fluent_args!(n = 2);
     assert_eq!(
-        prepared.try_format(Some("en-US"), "long", Some(&args)).unwrap(),
+        prepared
+            .try_format(Some("en-US"), "long", Some(&args))
+            .unwrap(),
         "2 meters"
     );
 }
