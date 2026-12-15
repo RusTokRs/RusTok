@@ -1,7 +1,7 @@
 use rustok_brand::dto::{BrandFilter, BrandTranslationInput, CreateBrandInput, UpdateBrandInput};
 use rustok_brand::error::BrandError;
 use rustok_brand::migrations::Migrator;
-use rustok_brand::ports::BrandPort;
+use rustok_brand::ports::{BrandPort, BrandReadPort};
 use rustok_brand::services::BrandService;
 use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
@@ -1439,4 +1439,45 @@ async fn brand_logo_writes_require_public_same_tenant_media_before_persisting() 
         without_media.delete_brand(tenant, brand.id).await,
         Err(BrandError::NotFound(id)) if id == brand.id
     ));
+}
+
+#[tokio::test]
+async fn storefront_directory_searches_display_names_without_crossing_tenants_or_showing_inactive_rows() {
+    let db = setup_test_db().await;
+    let owner = BrandService::new(db);
+    let tenant = Uuid::new_v4();
+    let other_tenant = Uuid::new_v4();
+    let input = |slug: &str, active: bool, fr: &str| CreateBrandInput {
+        slug: slug.to_owned(),
+        logo_media_id: None,
+        banner_media_id: None,
+        website_url: None,
+        is_active: Some(active),
+        metadata: None,
+        translations: vec![
+            BrandTranslationInput { locale: "en".into(), name: "English title".into(), description: None },
+            BrandTranslationInput { locale: "fr".into(), name: fr.to_owned(), description: None },
+        ],
+    };
+    let visible = owner.create_brand(tenant, input("acme", true, "Lumière 100%"))
+        .await.unwrap();
+    owner.create_brand(tenant, input("other-brand", false, "Lumière 100%")).await.unwrap();
+    owner.create_brand(other_tenant, input("foreign-brand", true, "Lumière 100%")).await.unwrap();
+    let local = owner.storefront_directory(tenant, "fr", Some("100%")).await.unwrap();
+    assert_eq!(local.entries, vec![rustok_brand::StorefrontBrandOption {
+        id: visible.id, name: "Lumière 100%".into(),
+    }]);
+    assert!(!local.has_more);
+    assert!(owner.storefront_directory(tenant, "fr", Some("English title"))
+        .await.unwrap().entries.is_empty());
+    assert!(owner.storefront_directory(tenant, "fr", Some("100_"))
+        .await.unwrap().entries.is_empty());
+
+    for index in 0..24 {
+        let slug = format!("brand-{index:02}");
+        owner.create_brand(tenant, input(&slug, true, &slug)).await.unwrap();
+    }
+    let bounded = owner.storefront_directory(tenant, "fr", None).await.unwrap();
+    assert_eq!(bounded.entries.len(), 24);
+    assert!(bounded.has_more);
 }

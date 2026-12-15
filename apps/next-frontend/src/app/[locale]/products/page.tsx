@@ -23,6 +23,7 @@ import { resolveSeoPageContextForRoute } from "@/shared/seo/runtime";
 import {
   buildCatalogFacetCodes,
   CatalogCategoryHeader,
+  CatalogBrandDirectory,
   CatalogReadUnavailable,
   fetchStorefrontCatalogFacets,
   loadStorefrontCatalog,
@@ -113,6 +114,8 @@ export default async function ProductsCatalogPage({
   const catalogQuery = catalogNavigationParams({
     categoryId: categoryId ?? "", tagId, brandId, currencyCode, sortBy, sortDirection,
   }, serializeAttributeFilters(attributeFilters), search);
+  const brandDirectoryControls = new URLSearchParams(catalogQuery);
+  if (page > 1) brandDirectoryControls.set("page", String(page));
   const retryPath = products.status === "rejected" && await readStorefrontLocaleMode() === "shopper"
     ? cleanStorefrontHref(catalogPath, locale)
     : catalogPath;
@@ -171,6 +174,12 @@ export default async function ProductsCatalogPage({
               currentCategory={categoryId}
               currentTag={tagId}
               currentBrand={brandId}
+              brandDirectory={
+                <Suspense fallback={null}>
+                  <CatalogBrandDirectory locale={locale} tenantSlug={tenantSlug} path={catalogPath}
+                    controls={brandDirectoryControls.toString()} currentBrand={brandId} rawSearch={query.brand_search} />
+                </Suspense>
+              }
               currentSortBy={sortBy}
               currentSortDirection={sortDirection}
               currentAttributeFilters={attributeFilters}

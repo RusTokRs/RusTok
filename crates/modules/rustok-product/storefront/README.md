@@ -116,7 +116,10 @@ wires Cart SSR and the optional buyer assets explicitly.
   it on narrower ones, and leaves no sidebar when empty.
   The admitted primary Brand name opens the exact Brand scope. Listing and
   attribute counts share Product membership, and Brand can be removed separately
-  even when the old selection is no longer available.
+  even when the old selection is no longer available. The optional sidebar
+  directory searches up to 24 active Brand names per response. Its
+  `brand_search` affects that picker only; selecting a Brand applies
+  `brand_id` to the Product grid and attribute facets.
   The scoped buyer island updates the Product Relations rails after explicit currency changes:
   stale prices vanish immediately, links retain the new currency, and only
   identity-matched quotes from the live Cart/auth scope can be displayed.

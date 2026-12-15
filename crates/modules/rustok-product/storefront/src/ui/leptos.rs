@@ -107,6 +107,18 @@ pub fn ProductView() -> impl IntoView {
     let options_locale = route_input.locale.clone().unwrap_or_default();
     let facet_route_base = route_context
         .module_route_base(resolve_route_segment(route_context.route_segment.as_deref()).as_str());
+    let brand_search = crate::core::catalog_brand_search(route_context.query_value("brand_search"));
+    let brand_base = facet_route_base.clone();
+    let facet_route_base = apply_ui_query_pairs(&facet_route_base, &[("brand_search", brand_search.clone())]);
+    let page = parse_catalog_page(route_context.query_value("page"));
+    let catalog_only = route_input.product_id.is_none() && route_input.handle.is_none();
+    let brand_directory_context = StoredValue::new((brand_base, catalog_input.clone(), brand_search.clone(), route_input.locale.clone()));
+    let brand_directory = Resource::new(
+        move || brand_directory_context.with_value(|(_, _, search, locale)| (locale.clone(), search.clone())),
+        move |(locale, search)| async move {
+            if catalog_only { transport::fetch_catalog_brands(locale, search).await } else { Ok(None) }
+        },
+    );
     let facet_labels = build_catalog_facet_labels(route_input.locale.as_deref());
     let filters_label = facet_labels.title.clone();
     let reset_label = facet_labels.clear_label.clone();
@@ -188,7 +200,6 @@ pub fn ProductView() -> impl IntoView {
     let fetch_request = build_fetch_request(&route_input);
 
     let breadcrumb_route = StoredValue::new(route_context.clone());
-    let page = parse_catalog_page(route_context.query_value("page"));
     let catalog_retry = StoredValue::new(
         (route_input.product_id.is_none() && route_input.handle.is_none()).then(|| {
             (
@@ -378,6 +389,7 @@ pub fn ProductView() -> impl IntoView {
                             />
                             <p class="text-xs text-muted-foreground">{attribute_filters_help}</p>
                         </div>
+                        {brand_search.map(|value| view! { <input type="hidden" name="brand_search" value=value /> })}
                         {current_brand_id.map(|value| view! { <input type="hidden" name="brand_id" value=value /> })}
                         {current_tag_id.map(|value| view! { <input type="hidden" name="tag_id" value=value /> })}
                         <input type="hidden" name="sort_by" value=current_sort_by />
@@ -422,6 +434,13 @@ pub fn ProductView() -> impl IntoView {
                             })
                         }}
                     </Suspense>
+                    <Suspense fallback=|| ()>
+                        {move || Suspend::new(async move {
+                            let directory = brand_directory.await.ok().flatten()?;
+                            let (base, controls, search, locale) = brand_directory_context.get_value();
+                            Some(view! { <CatalogBrandPanel directory base controls search locale page /> })
+                        })}
+                    </Suspense>
                 </aside>
                 <div id="product-results" tabindex="-1" class="min-w-0 scroll-mt-24 aria-busy:opacity-60">
                     <Suspense fallback=|| view! { <div class="grid grid-cols-2 gap-3 sm:grid-cols-3"><div class="h-48 animate-pulse rounded-lg bg-muted"></div><div class="h-48 animate-pulse rounded-lg bg-muted"></div></div> }>
@@ -459,6 +478,72 @@ pub fn ProductView() -> impl IntoView {
                     </Suspense>
                 </div>
             </div>
+        </section>
+    }.into_any()
+}
+
+#[component]
+fn CatalogBrandPanel(
+    directory: crate::model::CatalogBrandDirectory,
+    base: String,
+    controls: crate::catalog_controls::CatalogListInput,
+    page: u64,
+    #[prop(optional_no_strip)] search: Option<String>,
+    #[prop(optional_no_strip)] locale: Option<String>,
+) -> impl IntoView {
+    use rustok_ui_leptos::{Button, Input, Label};
+    let locale = locale.as_deref();
+    let heading = t(locale, "product-list-brand-filter", "Brand");
+    let search_label = t(locale, "product-list-brand-search", "Search brands");
+    let truncated = t(locale, "product-list-brand-truncated", "More brands are available. Search by name to narrow the list.");
+    let empty = t(locale, "product-list-brand-empty", "No brands match this search.");
+    if directory.entries.len() > 24 {
+        return ().into_any();
+    }
+    let has_more = directory.has_more;
+    let mut seen = std::collections::HashSet::new();
+    let entries = directory.entries.into_iter().filter(|entry| {
+        !entry.id.is_nil() && !entry.name.trim().is_empty() && seen.insert(entry.id)
+    }).collect::<Vec<_>>();
+    let show_empty = entries.is_empty();
+    let scoped = apply_ui_query_pairs(&base, &[("brand_search", search.clone())]);
+    let fields = crate::core::catalog_brand_search_fields(&controls);
+    let remove_brand = crate::core::clear_catalog_brand_href(&scoped, &controls);
+    let remove_label = t(locale, "product-list-remove-brand", "Remove brand");
+    view! {
+        <section aria-label=heading.clone() class="min-w-0 space-y-2 border-t border-border pt-3">
+            <h3 class="text-sm font-semibold">{heading}</h3>
+            <form method="get" action=base data-product-catalog-form="" class="space-y-2">
+                {fields.into_iter().filter_map(|(field, value)| value.map(|value| view! {
+                    <input type="hidden" name=field value=value />
+                })).collect_view()}
+                {(page > 1).then(|| view! { <input type="hidden" name="page" value=page.to_string() /> })}
+                <Label r#for="product-catalog-brand-search">{search_label.clone()}</Label>
+                <Input r#type="search" id="product-catalog-brand-search" name="brand_search"
+                    default_value=search render_value=true attr:maxlength="128" />
+                <Button r#type="submit" variant=ButtonVariant::Outline size=Size::Sm>{search_label}</Button>
+            </form>
+            {show_empty.then(|| view! { <p class="text-sm text-muted-foreground">{empty}</p> })}
+            <ul class="space-y-1">
+                {entries.into_iter().map(|entry| {
+                    let href = crate::core::select_catalog_brand_href(&scoped, &controls, entry.id);
+                    view! {
+                        <li>
+                            <a data-product-catalog-link="" href=href
+                                aria-current=(controls.brand_id == Some(entry.id)).then_some("true")
+                                class=button_classes(ButtonVariant::Link, Size::Sm,
+                                    Some("h-auto min-w-0 max-w-full whitespace-normal p-0 text-start underline [overflow-wrap:anywhere]"))>
+                                <bdi dir="auto">{entry.name.trim().to_owned()}</bdi>
+                            </a>
+                        </li>
+                    }
+                }).collect_view()}
+            </ul>
+            {has_more.then(|| view! { <p class="text-xs text-muted-foreground">{truncated}</p> })}
+            {remove_brand.map(|href| view! {
+                <a data-product-catalog-link="" href=href
+                    class=button_classes(ButtonVariant::Outline, Size::Sm, None)>{remove_label}</a>
+            })}
         </section>
     }.into_any()
 }
@@ -1302,6 +1387,9 @@ fn CatalogRail(
     let locale = route_context.locale.clone();
     let route_segment = resolve_route_segment(route_context.route_segment.as_deref());
     let module_route_base = route_context.module_route_base(route_segment.as_str());
+    let discovery_base = apply_ui_query_pairs(&module_route_base, &[
+        ("brand_search", crate::core::catalog_brand_search(route_context.query_value("brand_search"))),
+    ]);
     let view_model = build_catalog_rail_view_model(
         module_route_base.as_str(),
         &catalog.items,
@@ -1321,8 +1409,8 @@ fn CatalogRail(
         previous.map(|target| catalog_page_href(&route_context, &module_route_base, target));
     let next = next.map(|target| catalog_page_href(&route_context, &module_route_base, target));
     let pagination = catalog_pagination_labels(locale.as_deref());
-    let reset_filters = crate::core::catalog_zero_match_reset_href(&module_route_base, &controls, catalog.total);
-    let applied_search = crate::core::applied_catalog_search(&module_route_base, &controls).map(|applied| {
+    let reset_filters = crate::core::catalog_zero_match_reset_href(&discovery_base, &controls, catalog.total);
+    let applied_search = crate::core::applied_catalog_search(&discovery_base, &controls).map(|applied| {
         let label = t(locale.as_deref(), "product-list-applied-search", "Search");
         let clear = t(locale.as_deref(), "product-list-clear-search", "Clear search");
         view! {
@@ -1338,7 +1426,7 @@ fn CatalogRail(
         }
     });
 
-    let tag_filter = crate::core::clear_catalog_tag_href(&module_route_base, &controls).map(|href| {
+    let tag_filter = crate::core::clear_catalog_tag_href(&discovery_base, &controls).map(|href| {
         let label = t(locale.as_deref(), "product-list-tag-filter", "Tag");
         let remove = t(locale.as_deref(), "product-list-remove-tag", "Remove tag");
         view! {
@@ -1350,7 +1438,7 @@ fn CatalogRail(
             </a>
         }
     });
-    let brand_filter = crate::core::clear_catalog_brand_href(&module_route_base, &controls).map(|href| {
+    let brand_filter = crate::core::clear_catalog_brand_href(&discovery_base, &controls).map(|href| {
         let label = t(locale.as_deref(), "product-list-brand-filter", "Brand");
         let remove = t(locale.as_deref(), "product-list-remove-brand", "Remove brand");
         view! {
@@ -1365,7 +1453,7 @@ fn CatalogRail(
     let active_filters = if controls.attribute_filters.is_empty() {
         None
     } else {
-        let input = StoredValue::new((module_route_base.clone(), controls, locale.clone()));
+        let input = StoredValue::new((discovery_base, controls, locale.clone()));
         let fallback = move || input.with_value(|(base, controls, locale)| {
             active_attribute_filter_links(
                 crate::core::active_catalog_attribute_filters(base, controls, &[], &[]),

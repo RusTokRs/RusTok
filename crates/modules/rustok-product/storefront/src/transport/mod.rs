@@ -204,6 +204,23 @@ pub async fn fetch_catalog_facets(
     .await
 }
 
+pub(crate) async fn fetch_catalog_brands(
+    locale: Option<String>,
+    search: Option<String>,
+) -> TransportResult<Option<crate::model::CatalogBrandDirectory>> {
+    let native_locale = locale.clone();
+    let native_search = search.clone();
+    execute_selected_transport(
+        "product",
+        selected_transport_path(),
+        move || native_server_adapter::fetch_catalog_brands(native_locale, native_search),
+        move || async move {
+            let context = graphql_error_safety::GraphqlCallContext::fetch_catalog_brands(locale.as_deref(), search.as_deref());
+            graphql_adapter::fetch_catalog_brands(locale, search).await.map_err(|error| context.map_error(error))
+        },
+    ).await
+}
+
 pub async fn fetch_catalog_search_options(
     locale: String,
 ) -> TransportResult<ProductCatalogSearchOptions> {

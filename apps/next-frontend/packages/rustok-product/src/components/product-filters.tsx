@@ -10,6 +10,7 @@
 
 "use client";
 
+import type { ReactNode } from "react";
 import { useId, useTransition } from "react";
 import { useTranslations } from "@rustok/next-fluent/client";
 import { Input, Label, NativeSelect } from "@rustok/ui-controls";
@@ -40,6 +41,7 @@ interface ProductFiltersProps {
   currentCategory?: string;
   currentTag?: string;
   currentBrand?: string;
+  brandDirectory?: ReactNode;
   currentSortBy?: string;
   currentSortDirection?: string;
   currentAttributeFilters?: string[];
@@ -56,6 +58,7 @@ export function ProductFilters({
   currentCategory = "",
   currentTag,
   currentBrand,
+  brandDirectory,
   currentSortBy = "published_at",
   currentSortDirection = "desc",
   currentAttributeFilters = [],
@@ -315,6 +318,7 @@ export function ProductFilters({
           )}
         </div>
       )}
+      {brandDirectory}
     </aside>
   );
 }

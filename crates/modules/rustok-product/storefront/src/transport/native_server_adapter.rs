@@ -724,46 +724,102 @@ async fn read_recommendations_for_detail(
 }
 
 #[cfg(feature = "ssr")]
+async fn storefront_brand_scope_enabled(scope: &ProductBuyerScope) -> Result<bool, ServerFnError> {
+    use rustok_api::module_policy::SharedModuleEffectivePolicyReader;
+    const REQUIRED_MODULES: [&str; 2] = ["product", "brand"];
+
+    let reader = scope.host.shared_get::<SharedModuleEffectivePolicyReader>()
+        .ok_or_else(map_product_internal_error)?;
+    let policy = reader.0.resolve(scope.tenant.id).await.map_err(|_| map_product_internal_error())?;
+    if !REQUIRED_MODULES.into_iter().all(|slug| {
+        policy.decisions.iter().any(|decision| decision.module_slug == slug && decision.enabled)
+    }) {
+        return Ok(false);
+    }
+
+    match (scope.request.channel_id, scope.request.channel_slug.as_deref()) {
+        (Some(channel_id), Some(channel_slug)) if !channel_id.is_nil() && !channel_slug.trim().is_empty() => {
+            let channels = rustok_channel::ChannelService::new(scope.host.db_clone());
+            for slug in REQUIRED_MODULES {
+                if !channels.is_module_enabled_for_tenant(scope.tenant.id, channel_id, slug)
+                    .await.map_err(|_| map_product_internal_error())?
+                {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        }
+        (None, None) => Ok(true),
+        // Never fall back to the unscoped directory for incomplete trusted context.
+        _ => Err(map_product_internal_error()),
+    }
+}
+
+#[cfg(feature = "ssr")]
 async fn read_admitted_storefront_brand(
     scope: &ProductBuyerScope,
     brand_id: uuid::Uuid,
     locale: &str,
 ) -> Option<rustok_brand::BrandDto> {
-    use rustok_api::module_policy::SharedModuleEffectivePolicyReader;
     use rustok_brand::BrandReadPort;
 
     tokio::time::timeout_at(scope.deadline, async {
-        let reader = scope.host.shared_get::<SharedModuleEffectivePolicyReader>()?;
-        let policy = reader.0.resolve(scope.tenant.id).await.ok()?;
-        const REQUIRED_MODULES: [&str; 2] = ["product", "brand"];
-        if !REQUIRED_MODULES.into_iter().all(|slug| {
-            policy.decisions.iter().any(|decision| decision.module_slug == slug && decision.enabled)
-        }) {
+        if !storefront_brand_scope_enabled(scope).await.ok()? {
             return None;
         }
-
-        match (scope.request.channel_id, scope.request.channel_slug.as_deref()) {
-            (Some(channel_id), Some(channel_slug)) if !channel_id.is_nil() && !channel_slug.trim().is_empty() => {
-                let channels = rustok_channel::ChannelService::new(scope.host.db_clone());
-                for slug in REQUIRED_MODULES {
-                    if !channels.is_module_enabled_for_tenant(scope.tenant.id, channel_id, slug)
-                        .await.ok()?
-                    {
-                        return None;
-                    }
-                }
-            }
-            (None, None) => {}
-            // Never treat an incomplete trusted channel selector as an unscoped Brand read.
-            _ => return None,
-        }
-
         let brand_owner = rustok_brand::BrandService::new(scope.host.db_clone());
         let brand = BrandReadPort::get_brand(&brand_owner, scope.tenant.id, brand_id, Some(locale))
             .await.ok().flatten()?;
         (brand.tenant_id == scope.tenant.id && brand.id == brand_id && brand.is_active)
             .then_some(brand)
     }).await.ok().flatten()
+}
+
+pub(super) async fn fetch_catalog_brands(
+    locale: Option<String>,
+    search: Option<String>,
+) -> Result<Option<crate::model::CatalogBrandDirectory>, ApiError> {
+    storefront_catalog_brands_native(locale, search).await.map_err(ApiError::from)
+}
+
+#[server(
+    prefix = "/api/fn",
+    endpoint = "product/storefront/catalog-brands",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
+)]
+async fn storefront_catalog_brands_native(
+    locale: Option<String>,
+    search: Option<String>,
+) -> Result<Option<crate::model::CatalogBrandDirectory>, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use rustok_brand::{BrandReadPort, BrandService};
+        let scope = product_buyer_scope("storefront_catalog_brands").await?;
+        tokio::time::timeout_at(scope.deadline, async {
+            if !storefront_brand_scope_enabled(&scope).await? {
+                return Ok(None);
+            }
+            let locale = scope.locale(locale.as_deref());
+            let owner = BrandService::new(scope.host.db_clone());
+            let directory = BrandReadPort::storefront_directory(&owner, scope.tenant.id, &locale, search.as_deref())
+                .await
+                .map_err(|err| match err {
+                    rustok_brand::BrandError::InvalidInput(_) => ServerFnError::new("Invalid Brand directory search"),
+                    _ => ServerFnError::new("Brand directory is unavailable"),
+                })?;
+            Ok(Some(crate::model::CatalogBrandDirectory {
+                entries: directory.entries.into_iter().map(|entry| crate::model::CatalogBrandOption {
+                    id: entry.id, name: entry.name,
+                }).collect(),
+                has_more: directory.has_more,
+            }))
+        }).await.map_err(|_| ServerFnError::new("Brand directory read exceeded its request budget"))?
+    }
+    #[cfg(not(feature = "ssr"))]
+    {
+        let _ = (locale, search);
+        Err(ServerFnError::new("Product catalog brands requires the SSR server"))
+    }
 }
 
 #[cfg(feature = "ssr")]

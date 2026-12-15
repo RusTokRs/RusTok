@@ -639,11 +639,82 @@ async fn load_storefront_recommendations(
     }).await.map_err(|_| async_graphql::Error::new("Related products are temporarily unavailable"))?
 }
 
+#[derive(SimpleObject)]
+struct GqlStorefrontCatalogBrandOption {
+    id: Uuid,
+    name: String,
+}
+
+#[derive(SimpleObject)]
+struct GqlStorefrontCatalogBrandDirectory {
+    entries: Vec<GqlStorefrontCatalogBrandOption>,
+    has_more: bool,
+}
+
 #[derive(Default)]
 pub struct ProductCatalogQuery;
 
 #[Object]
 impl ProductCatalogQuery {
+    /// The optional Brand directory does not change the Product list's filters.
+    async fn storefront_catalog_brands(
+        &self,
+        ctx: &Context<'_>,
+        locale: Option<String>,
+        search: Option<String>,
+    ) -> Result<Option<GqlStorefrontCatalogBrandDirectory>> {
+        use rustok_brand::{BrandReadPort, BrandService};
+
+        const OPERATION: &str = "storefront_catalog_brands";
+        let tenant = ctx.data::<TenantContext>()?;
+        let request = ctx.data_opt::<RequestContext>();
+        let locale = storefront_catalog_locale(ctx, locale.as_deref(), tenant);
+        let context = PortContext::new(
+            tenant.id.to_string(),
+            PortActor::service("commerce-storefront-graphql"),
+            &locale,
+            product_catalog_correlation_id(request),
+        );
+        let db = ctx.data::<DatabaseConnection>()?;
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            let admitted = async {
+                require_module_enabled(ctx, PRODUCT_MODULE_SLUG).await?;
+                require_storefront_channel_enabled(ctx).await?;
+                admit_storefront_brand_scope(ctx, tenant, request, &context, OPERATION).await
+            }.await;
+            if let Err(error) = admitted {
+                let code = error.extensions.as_ref().and_then(|values| values.get("code"));
+                if code == Some(&async_graphql::Value::from("MODULE_NOT_ENABLED")) {
+                    return Ok(None);
+                }
+                return Err(error);
+            }
+
+            let owner = BrandService::new(db.clone());
+            let directory = BrandReadPort::storefront_directory(&owner, tenant.id, &locale, search.as_deref())
+                .await
+                .map_err(|error| {
+                    let public = match error {
+                        rustok_brand::BrandError::InvalidInput(_) => PortError::validation(
+                            "brand.directory_search_invalid", "Invalid Brand directory search",
+                        ),
+                        _ => PortError::unavailable("brand.directory_unavailable", "Brand directory is unavailable"),
+                    };
+                    product_catalog_port_error(&context, public, OPERATION)
+                })?;
+            Ok(Some(GqlStorefrontCatalogBrandDirectory {
+                entries: directory.entries.into_iter().map(|entry| GqlStorefrontCatalogBrandOption {
+                    id: entry.id, name: entry.name,
+                }).collect(),
+                has_more: directory.has_more,
+            }))
+        }).await.map_err(|_| product_catalog_port_error(
+            &context,
+            PortError::timeout("brand.directory_timeout", "Brand directory read exceeded its request budget"),
+            OPERATION,
+        ))?
+    }
+
     async fn storefront_product_catalog(
         &self,
         ctx: &Context<'_>,

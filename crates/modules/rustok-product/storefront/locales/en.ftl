@@ -155,3 +155,6 @@ product-list-ajax-error = Could not update the catalog. The previous results are
 product-list-brand-filter = Brand
 product-list-remove-brand = Remove brand
 product-list-invalid-brand = This brand filter is invalid.
+product-list-brand-search = Search brands
+product-list-brand-truncated = More brands are available. Search by name to narrow the list.
+product-list-brand-empty = No brands match this search.

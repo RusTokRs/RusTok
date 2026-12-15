@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use uuid::Uuid;
 
 use crate::dto::{
-    BrandCategoryDto, BrandDto, BrandFilter, BrandListResponse, CreateBrandInput, UpdateBrandInput,
+    BrandCategoryDto, BrandDto, BrandFilter, BrandListResponse, CreateBrandInput, StorefrontBrandDirectory, UpdateBrandInput,
 };
 use crate::error::BrandResult;
 
@@ -74,6 +74,14 @@ pub trait BrandPort: Send + Sync {
 /// Cross-boundary read port consumed by other modules (such as rustok-product).
 #[async_trait]
 pub trait BrandReadPort: Send + Sync {
+    /// Bounded active directory; callers admit the tenant and channel first.
+    async fn storefront_directory(
+        &self,
+        tenant_id: Uuid,
+        locale: &str,
+        search: Option<&str>,
+    ) -> BrandResult<StorefrontBrandDirectory>;
+
     /// Validates a list of brand IDs against the specified tenant, returning
     /// only the IDs that exist and are active.
     async fn validate_brand_ids(

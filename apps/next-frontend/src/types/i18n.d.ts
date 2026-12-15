@@ -242,6 +242,14 @@ export type AppMessageKey =
   | 'Catalog.attributeFiltersHelp'
   | 'Catalog-attributeFiltersLabel'
   | 'Catalog.attributeFiltersLabel'
+  | 'Catalog-brandDirectoryEmpty'
+  | 'Catalog.brandDirectoryEmpty'
+  | 'Catalog-brandDirectoryMore'
+  | 'Catalog.brandDirectoryMore'
+  | 'Catalog-brandDirectorySearch'
+  | 'Catalog.brandDirectorySearch'
+  | 'Catalog-brandDirectoryTitle'
+  | 'Catalog.brandDirectoryTitle'
   | 'Catalog-bundleBadge'
   | 'Catalog.bundleBadge'
   | 'Catalog-categoryNavigation'
@@ -1398,6 +1406,14 @@ export interface AppMessageArgs {
   'Catalog.attributeFiltersHelp'?: Record<string, never>;
   'Catalog-attributeFiltersLabel'?: Record<string, never>;
   'Catalog.attributeFiltersLabel'?: Record<string, never>;
+  'Catalog-brandDirectoryEmpty'?: Record<string, never>;
+  'Catalog.brandDirectoryEmpty'?: Record<string, never>;
+  'Catalog-brandDirectoryMore'?: Record<string, never>;
+  'Catalog.brandDirectoryMore'?: Record<string, never>;
+  'Catalog-brandDirectorySearch'?: Record<string, never>;
+  'Catalog.brandDirectorySearch'?: Record<string, never>;
+  'Catalog-brandDirectoryTitle'?: Record<string, never>;
+  'Catalog.brandDirectoryTitle'?: Record<string, never>;
   'Catalog-bundleBadge'?: Record<string, never>;
   'Catalog.bundleBadge'?: Record<string, never>;
   'Catalog-categoryNavigation'?: Record<string, never>;
@@ -2555,6 +2571,14 @@ export interface AppMessages {
   'Catalog.attributeFiltersHelp': Record<string, never>;
   'Catalog-attributeFiltersLabel': Record<string, never>;
   'Catalog.attributeFiltersLabel': Record<string, never>;
+  'Catalog-brandDirectoryEmpty': Record<string, never>;
+  'Catalog.brandDirectoryEmpty': Record<string, never>;
+  'Catalog-brandDirectoryMore': Record<string, never>;
+  'Catalog.brandDirectoryMore': Record<string, never>;
+  'Catalog-brandDirectorySearch': Record<string, never>;
+  'Catalog.brandDirectorySearch': Record<string, never>;
+  'Catalog-brandDirectoryTitle': Record<string, never>;
+  'Catalog.brandDirectoryTitle': Record<string, never>;
   'Catalog-bundleBadge': Record<string, never>;
   'Catalog.bundleBadge': Record<string, never>;
   'Catalog-categoryNavigation': Record<string, never>;

@@ -271,6 +271,24 @@ fn catalog_facets_filter(controls: &CatalogListInput) -> StorefrontProductsFilte
     }
 }
 
+pub(super) async fn fetch_catalog_brands(
+    locale: Option<String>,
+    search: Option<String>,
+) -> Result<Option<crate::model::CatalogBrandDirectory>, ApiError> {
+    #[derive(Serialize)]
+    struct Variables { locale: Option<String>, search: Option<String> }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Response { storefront_catalog_brands: Option<crate::model::CatalogBrandDirectory> }
+
+    let response: Response = request(
+        "query StorefrontCatalogBrands($locale: String, $search: String) { storefrontCatalogBrands(locale: $locale, search: $search) { entries { id name } hasMore } }",
+        Variables { locale, search },
+    ).await?;
+    Ok(response.storefront_catalog_brands)
+}
+
 pub async fn fetch_catalog_facets(
     locale: Option<String>,
     controls: CatalogListInput,

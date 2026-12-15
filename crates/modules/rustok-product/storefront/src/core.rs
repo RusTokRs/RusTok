@@ -1014,7 +1014,7 @@ pub fn catalog_page_href(route: &UiRouteContext, base: &str, page: u64) -> Strin
     if tag_id.is_some() || brand_id.is_some() {
         // A tag-scoped catalog visit is discovery state, not a buyer handoff.
         params.retain(|key, _| matches!(key.as_str(),
-            "search" | "category_id" | "tag_id" | "brand_id" | "sort_by" | "sort_direction" | "attribute_filters" | "currency"));
+            "search" | "category_id" | "tag_id" | "brand_id" | "sort_by" | "sort_direction" | "attribute_filters" | "currency" | "brand_search"));
         if let Some(id) = tag_id { params.insert("tag_id".to_owned(), id.to_string()); }
         if let Some(id) = brand_id { params.insert("brand_id".to_owned(), id.to_string()); }
     }
@@ -1244,28 +1244,42 @@ pub fn build_catalog_facet_clear_query(
     build_catalog_query_with_filters(module_route_base, controls, Vec::new())
 }
 
+pub(crate) fn catalog_brand_search(raw: Option<&str>) -> Option<String> {
+    raw.map(str::trim).filter(|value| !value.is_empty() && value.len() <= 128 && !value.chars().any(char::is_control))
+        .map(str::to_owned)
+}
+
+pub(crate) fn catalog_brand_search_fields(controls: &CatalogListInput) -> Vec<(&'static str, Option<String>)> {
+    catalog_discovery_fields(controls, controls.attribute_filters.as_slice())
+}
+
+pub(crate) fn select_catalog_brand_href(base: &str, controls: &CatalogListInput, brand: uuid::Uuid) -> String {
+    let mut controls = controls.clone();
+    controls.brand_id = Some(brand);
+    let filters = std::mem::take(&mut controls.attribute_filters);
+    build_catalog_query_with_filters(base, &controls, filters)
+}
+
+fn catalog_discovery_fields(controls: &CatalogListInput, filters: &[String]) -> Vec<(&'static str, Option<String>)> {
+    let serialized = serialize_attribute_filters(filters);
+    vec![
+        ("search", controls.search.clone()),
+        ("category_id", controls.category_id.clone()),
+        ("tag_id", controls.tag_id.map(|id| id.to_string())),
+        ("brand_id", controls.brand_id.map(|id| id.to_string())),
+        ("sort_by", controls.sort_by.clone()),
+        ("sort_direction", controls.sort_direction.clone()),
+        ("attribute_filters", (!serialized.is_empty()).then_some(serialized)),
+        ("currency", controls.currency_code.clone()),
+    ]
+}
+
 fn build_catalog_query_with_filters(
     module_route_base: &str,
     controls: &CatalogListInput,
     filters: Vec<String>,
 ) -> String {
-    let serialized = serialize_attribute_filters(filters.as_slice());
-    apply_ui_query_pairs(
-        module_route_base,
-        &[
-            ("search", controls.search.clone()),
-            ("category_id", controls.category_id.clone()),
-            ("tag_id", controls.tag_id.map(|id| id.to_string())),
-            ("brand_id", controls.brand_id.map(|id| id.to_string())),
-            ("sort_by", controls.sort_by.clone()),
-            ("sort_direction", controls.sort_direction.clone()),
-            (
-                "attribute_filters",
-                (!serialized.is_empty()).then_some(serialized),
-            ),
-            ("currency", controls.currency_code.clone()),
-        ],
-    )
+    apply_ui_query_pairs(module_route_base, &catalog_discovery_fields(controls, &filters))
 }
 
 pub fn build_catalog_facet_filters_view_model(

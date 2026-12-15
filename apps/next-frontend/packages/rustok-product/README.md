@@ -66,6 +66,8 @@ Next.js storefront client package for the `rustok-product` module (`crates/modul
   The admitted primary Brand name opens a clean, exact `brand_id` catalog filter.
   The result grid and attribute counts share that scope, and removing Brand keeps
   the other catalog controls. The filter never uses vendor text as membership.
+  The optional Brand directory searches active owner names and renders at
+  most 24 results; `brand_search` is sidebar state, not a Product filter.
 - Product detail breadcrumbs use clean localized Home and Catalog routes, plus the Product
   owner's primary Category only when the live catalog options supply its exact label. Missing
   taxonomy leaves the basic trail intact; the separate catalog return keeps discovery filters.

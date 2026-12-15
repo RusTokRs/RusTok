@@ -154,3 +154,6 @@ product-list-ajax-error = Не удалось обновить каталог. �
 product-list-brand-filter = Бренд
 product-list-remove-brand = Снять фильтр по бренду
 product-list-invalid-brand = Этот фильтр по бренду недействителен.
+product-list-brand-search = Поиск брендов
+product-list-brand-truncated = Есть другие бренды. Уточните название в поиске.
+product-list-brand-empty = Бренды по этому запросу не найдены.

@@ -5,7 +5,7 @@ const formSelector = "form[data-product-catalog-form]";
 const linkSelector = "a[data-product-catalog-link]";
 const controlsSelector = "[data-product-catalog-controls]";
 const allowedKeys = new Set([
-    "search", "category_id", "tag_id", "brand_id", "attribute_filters", "sort_by", "sort_direction", "page", "currency",
+    "search", "category_id", "tag_id", "brand_id", "brand_search", "attribute_filters", "sort_by", "sort_direction", "page", "currency",
 ]);
 
 const route = new URL(location.href);

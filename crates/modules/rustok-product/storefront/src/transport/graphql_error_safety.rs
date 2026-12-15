@@ -79,6 +79,16 @@ impl GraphqlCallContext {
         }
     }
 
+    pub(super) fn fetch_catalog_brands(locale: Option<&str>, search: Option<&str>) -> Self {
+        Self {
+            owner_operation: "fetch_catalog_brands",
+            correlation_id: correlation_id("fetch_catalog_brands"),
+            locale_length: text_length(locale),
+            search_length: text_length(search),
+            ..Self::fetch_catalog_search_options("")
+        }
+    }
+
     pub(super) fn fetch_catalog_facets(
         locale: Option<&str>,
         controls: &CatalogListInput,

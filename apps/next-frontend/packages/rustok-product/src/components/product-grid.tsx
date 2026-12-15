@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 /*
  * Copyright (c) 2026 RusTokRs.
  *
@@ -43,6 +44,7 @@ interface ProductGridProps {
   currentCategory?: string;
   currentTag?: string;
   currentBrand?: string;
+  brandDirectory?: ReactNode;
   currentSortBy?: string;
   currentSortDirection?: string;
   currentAttributeFilters?: string[];
@@ -67,6 +69,7 @@ export async function ProductGrid({
   currentCategory = "",
   currentTag,
   currentBrand,
+  brandDirectory,
   currentSortBy = "published_at",
   currentSortDirection = "desc",
   currentAttributeFilters = [],
@@ -122,6 +125,7 @@ export async function ProductGrid({
           currentCategory={currentCategory}
           currentTag={currentTag}
           currentBrand={currentBrand}
+          brandDirectory={brandDirectory}
           currentSortBy={currentSortBy}
           currentSortDirection={currentSortDirection}
           currentAttributeFilters={currentAttributeFilters}

@@ -325,3 +325,18 @@ pub struct ProductVariantAxisValue {
     #[serde(rename = "optionId")]
     pub option_id: String,
 }
+
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogBrandDirectory {
+    pub entries: Vec<CatalogBrandOption>,
+    pub has_more: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogBrandOption {
+    pub id: uuid::Uuid,
+    pub name: String,
+}

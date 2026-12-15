@@ -112,3 +112,5 @@ registerStorefrontModule({
 });
 
 export * from "./catalog/buyer";
+
+export { CatalogBrandDirectory } from "./components/catalog-brand-directory";

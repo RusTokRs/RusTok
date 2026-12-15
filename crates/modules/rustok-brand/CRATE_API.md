@@ -67,6 +67,7 @@ Canonical public contract and domain architecture specification for `rustok-bran
   ```rust
   #[async_trait]
   pub trait BrandReadPort: Send + Sync {
+      async fn storefront_directory(&self, tenant_id: Uuid, locale: &str, search: Option<&str>) -> BrandResult<StorefrontBrandDirectory>;
       async fn validate_brand_ids(&self, tenant_id: Uuid, brand_ids: &[Uuid]) -> BrandResult<Vec<Uuid>>;
       async fn get_brand(&self, tenant_id: Uuid, id: Uuid, locale: Option<&str>) -> BrandResult<Option<BrandDto>>;
       async fn get_brands_batch(&self, tenant_id: Uuid, brand_ids: &[Uuid], locale: Option<&str>) -> BrandResult<Vec<BrandDto>>;
@@ -75,6 +76,13 @@ Canonical public contract and domain architecture specification for `rustok-bran
   ```
 
 ---
+
+The storefront directory returns at most 24 active tenant Brands with only
+their public ID and localized display name. Its optional search matches the
+displayed name or the owner slug literally. `has_more` means the display page
+was bounded, not that any item has a product in the current result grid. Both
+storefront transports admit the Brand and Product modules for the channel
+before requesting this selector projection.
 
 ### Input DTOs/Commands
 
