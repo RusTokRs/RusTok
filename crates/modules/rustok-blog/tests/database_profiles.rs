@@ -495,7 +495,8 @@ async fn newsletter_content_contract(db: DatabaseConnection) {
     use rustok_api::HostRuntimeContext;
     use rustok_core::ModuleRegistry;
     use rustok_newsletter_ports::{
-        ContentFetchRequest, ContentSourceSlug, embedded::NewsletterContentSources,
+        ContentFetchRequest, ContentSourceSlug, NewsletterStorefrontBase,
+        embedded::NewsletterContentSources,
     };
 
     support::apply_blog_schema(&db).await.unwrap();
@@ -596,8 +597,9 @@ async fn newsletter_content_contract(db: DatabaseConnection) {
     );
     assert_eq!(
         route
-            .resolve_on("https://store.example.test/store/fr")
-            .unwrap()
+            .resolve_on(
+                &NewsletterStorefrontBase::new("https://store.example.test/store/fr").unwrap()
+            )
             .as_str(),
         "https://store.example.test/store/fr/modules/blog?slug=newest-public-post",
     );

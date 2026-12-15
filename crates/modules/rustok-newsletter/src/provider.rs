@@ -2,7 +2,7 @@ use rustok_api::{
     HostRuntimeContext, PortError, RuntimeLocale, module_policy::ModuleEffectivePolicyView,
 };
 use rustok_newsletter_ports::{
-    ContentFetchRequest, ContentSourceSlug, NewsletterContentItem,
+    ContentFetchRequest, ContentSourceSlug, NewsletterContentItem, NewsletterStorefrontBase,
     embedded::NewsletterContentSources,
 };
 use uuid::Uuid;
@@ -15,6 +15,7 @@ pub(crate) async fn fetch_for_sources(
     tenant_id: Uuid,
     slugs: &[ContentSourceSlug],
     locale: &RuntimeLocale,
+    storefront: Option<&NewsletterStorefrontBase>,
 ) -> Result<Vec<NewsletterContentItem>, PortError> {
     let sources = host
         .shared_get::<NewsletterContentSources>()
@@ -75,7 +76,12 @@ pub(crate) async fn fetch_for_sources(
         {
             return Err(content_contract_violation(slug));
         }
-        items.extend(fetched);
+        items.extend(fetched.into_iter().map(|mut item| {
+            if let Some((route, base)) = item.storefront_route.as_ref().zip(storefront) {
+                item.url = Some(route.resolve_on(base).into());
+            }
+            item
+        }));
     }
     items.sort_by_key(|item| std::cmp::Reverse(item.published_at));
     Ok(items)

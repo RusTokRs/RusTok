@@ -49,10 +49,13 @@ pub trait NewsletterCampaignPort: Send + Sync {
     ///
     /// Uses the caller's valid, canonicalized request locale for the preview.
     /// Sources choose their own fallback and report the effective item locale.
+    /// Pass the explicitly selected, trusted storefront base to resolve routes
+    /// into absolute URLs. Without a selection, only source-provided URLs remain.
     async fn fetch_campaign_content(
         &self,
         context: PortContext,
         campaign_id: Uuid,
+        storefront: Option<&NewsletterStorefrontBase>,
     ) -> Result<Vec<NewsletterContentItem>, PortError>;
 }
 
@@ -150,13 +153,31 @@ impl NewsletterStorefrontRoute {
         self.0.as_str()
     }
 
-    /// Resolve on the explicitly selected storefront's canonical-route base.
-    ///
-    /// `storefront_base` must come from trusted deployment configuration, not
-    /// request headers or content. Its path is a mount prefix (including a locale
-    /// segment if required). This does not select a storefront or map a custom
-    /// route layout.
-    pub fn resolve_on(&self, storefront_base: &str) -> Result<url::Url, NewsletterApiError> {
+    /// Resolve this route on the selected storefront's canonical route mount.
+    pub fn resolve_on(&self, storefront: &NewsletterStorefrontBase) -> url::Url {
+        let mut destination = storefront.0.clone();
+        let (owner_path, query) = self
+            .as_str()
+            .split_once('?')
+            .map_or((self.as_str(), None), |(path, query)| (path, Some(query)));
+        let mounted_path = format!("{}{owner_path}", destination.path().trim_end_matches('/'));
+        // Set only path and query; the content route can never replace the authority.
+        destination.set_path(&mounted_path);
+        destination.set_query(query);
+        destination
+    }
+}
+
+/// Base URL of a storefront selected by the trusted host. The path is the
+/// canonical route mount, including a locale prefix when required. This does
+/// not authorize a storefront or select a route layout.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewsletterStorefrontBase(url::Url);
+
+impl NewsletterStorefrontBase {
+    /// Construct from trusted configuration, never an admin URL, a request
+    /// header, or an address supplied by a content provider.
+    pub fn new(storefront_base: &str) -> Result<Self, NewsletterApiError> {
         let invalid = || NewsletterApiError::InvalidStorefrontBase;
         let authority = storefront_base
             .strip_prefix("https://")
@@ -173,7 +194,7 @@ impl NewsletterStorefrontRoute {
         {
             return Err(invalid());
         }
-        let mut destination = url::Url::parse(storefront_base).map_err(|_| invalid())?;
+        let destination = url::Url::parse(storefront_base).map_err(|_| invalid())?;
         if !destination.has_host()
             || !destination.username().is_empty()
             || destination.password().is_some()
@@ -182,15 +203,7 @@ impl NewsletterStorefrontRoute {
         {
             return Err(invalid());
         }
-        let (owner_path, query) = self
-            .as_str()
-            .split_once('?')
-            .map_or((self.as_str(), None), |(path, query)| (path, Some(query)));
-        let mounted_path = format!("{}{owner_path}", destination.path().trim_end_matches('/'));
-        // Set only path and query; the content route can never replace the authority.
-        destination.set_path(&mounted_path);
-        destination.set_query(query);
-        Ok(destination)
+        Ok(Self(destination))
     }
 }
 
@@ -284,13 +297,17 @@ mod tests {
                 "https://second.example.test/store/fr/modules/blog?slug=release%2Dnotes",
             ),
         ] {
-            assert_eq!(route.resolve_on(base).unwrap().as_str(), expected);
+            assert_eq!(
+                route
+                    .resolve_on(&NewsletterStorefrontBase::new(base).unwrap())
+                    .as_str(),
+                expected
+            );
         }
     }
 
     #[test]
     fn storefront_route_rejects_bad_bases_without_selecting_a_fallback() {
-        let route = NewsletterStorefrontRoute::new("/modules/blog?slug=release-notes").unwrap();
         for base in [
             "",
             "/store/fr",
@@ -306,7 +323,7 @@ mod tests {
         ] {
             assert!(
                 matches!(
-                    route.resolve_on(base),
+                    NewsletterStorefrontBase::new(base),
                     Err(NewsletterApiError::InvalidStorefrontBase)
                 ),
                 "{base:?}"

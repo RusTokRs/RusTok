@@ -17,7 +17,9 @@ use uuid::Uuid;
 use crate::dto::{CreateCampaignInput, ScheduleCampaignInput, SubscribeInput};
 use crate::model::SubscriberStatus;
 use crate::services::{CampaignService, SubscriberService};
-use rustok_newsletter_ports::{ContentSourceSlug, NewsletterCampaignPort, NewsletterContentItem};
+use rustok_newsletter_ports::{
+    ContentSourceSlug, NewsletterCampaignPort, NewsletterContentItem, NewsletterStorefrontBase,
+};
 
 /// Typed port for subscriber management operations.
 ///
@@ -520,6 +522,7 @@ impl NewsletterCampaignPort for CampaignPortImpl {
         &self,
         context: PortContext,
         campaign_id: Uuid,
+        storefront: Option<&NewsletterStorefrontBase>,
     ) -> Result<Vec<NewsletterContentItem>, PortError> {
         let deadline = CampaignDeadline::from_context(&context)?;
         deadline
@@ -558,8 +561,10 @@ impl NewsletterCampaignPort for CampaignPortImpl {
                     })
                     .collect::<Result<Vec<_>, _>>()?;
 
-                crate::provider::fetch_for_sources(&self.host, &policy, tenant_id, &slugs, &locale)
-                    .await
+                crate::provider::fetch_for_sources(
+                    &self.host, &policy, tenant_id, &slugs, &locale, storefront,
+                )
+                .await
             })
             .await
     }
@@ -782,7 +787,7 @@ mod campaign_port_tests {
                 port.cancel_campaign(context.clone(), campaign_id)
                     .await
                     .unwrap_err(),
-                port.fetch_campaign_content(context, campaign_id)
+                port.fetch_campaign_content(context, campaign_id, None)
                     .await
                     .unwrap_err(),
             ];
@@ -812,7 +817,7 @@ mod campaign_port_tests {
                 .await
                 .unwrap_err()
                 .code,
-            port.fetch_campaign_content(context, campaign_id)
+            port.fetch_campaign_content(context, campaign_id, None)
                 .await
                 .unwrap_err()
                 .code,
@@ -1020,7 +1025,7 @@ mod campaign_port_tests {
             request: ContentFetchRequest,
         ) -> Result<Vec<NewsletterContentItem>, NewsletterApiError> {
             assert_eq!(request.tenant_id, self.tenant);
-            Ok(vec![NewsletterContentItem {
+            let item = NewsletterContentItem {
                 source_id: Uuid::new_v4(),
                 source_slug: request.source_slug,
                 title: "Fixture article".into(),
@@ -1036,7 +1041,16 @@ mod campaign_port_tests {
                 published_at: chrono::Utc::now(),
                 locale: request.locale.expect("campaign preview supplies a locale"),
                 metadata: None,
-            }])
+            };
+            let absolute_only = NewsletterContentItem {
+                source_id: Uuid::new_v4(),
+                title: "Provider-hosted article".into(),
+                url: Some("https://provider.example.test/article".into()),
+                storefront_route: None,
+                published_at: item.published_at - chrono::Duration::hours(1),
+                ..item.clone()
+            };
+            Ok(vec![item, absolute_only])
         }
 
         async fn has_content(&self, tenant_id: Uuid) -> bool {
@@ -1095,7 +1109,7 @@ mod campaign_port_tests {
             .unwrap_err();
         assert_eq!(foreign.kind, PortErrorKind::NotFound);
         let content = port
-            .fetch_campaign_content(operator(tenant), id)
+            .fetch_campaign_content(operator(tenant), id, None)
             .await
             .unwrap_err();
         assert_eq!(content.code, "newsletter.content_source_unavailable");
@@ -1104,7 +1118,7 @@ mod campaign_port_tests {
             .await
             .unwrap();
         assert!(
-            port.fetch_campaign_content(operator(tenant), empty)
+            port.fetch_campaign_content(operator(tenant), empty, None)
                 .await
                 .unwrap()
                 .is_empty()
@@ -1119,7 +1133,7 @@ mod campaign_port_tests {
             .apply_to_host_runtime(runtime);
         let unready = campaign_port_from_host(&runtime)
             .unwrap()
-            .fetch_campaign_content(operator(tenant), id)
+            .fetch_campaign_content(operator(tenant), id, None)
             .await
             .unwrap_err();
         assert_eq!(unready.code, "newsletter.content_source_unavailable");
@@ -1141,7 +1155,7 @@ mod campaign_port_tests {
             .await
             .unwrap();
         let disabled = port
-            .fetch_campaign_content(operator(disabled_source_tenant), disabled_campaign)
+            .fetch_campaign_content(operator(disabled_source_tenant), disabled_campaign, None)
             .await
             .unwrap_err();
         assert_eq!(disabled.code, "newsletter.content_source_disabled");
@@ -1159,7 +1173,7 @@ mod campaign_port_tests {
             .await
             .unwrap();
         let missing = port
-            .fetch_campaign_content(operator(tenant), missing)
+            .fetch_campaign_content(operator(tenant), missing, None)
             .await
             .unwrap_err();
         assert_eq!(missing.code, "newsletter.content_source_unavailable");
@@ -1171,7 +1185,10 @@ mod campaign_port_tests {
         for invalid_locale in ["", "und", "invalid locale!"] {
             let mut caller = operator(tenant);
             caller.locale = invalid_locale.into();
-            let error = port.fetch_campaign_content(caller, id).await.unwrap_err();
+            let error = port
+                .fetch_campaign_content(caller, id, None)
+                .await
+                .unwrap_err();
             assert_eq!(error.kind, PortErrorKind::Validation);
             assert_eq!(error.code, "newsletter.invalid_content_locale");
         }
@@ -1182,28 +1199,53 @@ mod campaign_port_tests {
 
         let mut caller = operator(tenant);
         caller.locale = "FR-ca-u-nu-latn".into();
-        let items = port.fetch_campaign_content(caller, id).await.unwrap();
-        assert_eq!(items.len(), 1);
+        let items = port.fetch_campaign_content(caller, id, None).await.unwrap();
+        assert_eq!(items.len(), 2);
         assert_eq!(items[0].title, "Fixture article");
         assert_eq!(items[0].locale, "fr-CA");
         assert_eq!(
             items[0].storefront_route.as_ref().unwrap().as_str(),
             "/fixture?slug=article"
         );
+        assert!(items[0].url.is_none());
+        assert_eq!(
+            items[1].url.as_deref(),
+            Some("https://provider.example.test/article")
+        );
+        for (base, expected) in [
+            (
+                "https://preview.example.test",
+                "https://preview.example.test/fixture?slug=article",
+            ),
+            (
+                "https://another.example.test/store/fr/",
+                "https://another.example.test/store/fr/fixture?slug=article",
+            ),
+        ] {
+            let storefront = NewsletterStorefrontBase::new(base).unwrap();
+            let linked = port
+                .fetch_campaign_content(operator(tenant), id, Some(&storefront))
+                .await
+                .unwrap();
+            assert_eq!(linked[0].url.as_deref(), Some(expected));
+            assert_eq!(linked[0].storefront_route, items[0].storefront_route);
+            assert_eq!(linked[1].url, items[1].url);
+        }
         source_enabled.store(false, std::sync::atomic::Ordering::Relaxed);
         let revoked = port
-            .fetch_campaign_content(operator(tenant), id)
+            .fetch_campaign_content(operator(tenant), id, None)
             .await
             .unwrap_err();
         assert_eq!(revoked.code, "newsletter.content_source_disabled");
+        let storefront = NewsletterStorefrontBase::new("https://preview.example.test").unwrap();
         let foreign_read = port
-            .fetch_campaign_content(operator(Uuid::new_v4()), id)
+            .fetch_campaign_content(operator(Uuid::new_v4()), id, Some(&storefront))
             .await
             .unwrap_err();
         assert_eq!(foreign_read.kind, PortErrorKind::NotFound);
         assert_eq!(
             initializations.load(std::sync::atomic::Ordering::Relaxed),
-            1
+            3
         );
 
         port.schedule_campaign(
