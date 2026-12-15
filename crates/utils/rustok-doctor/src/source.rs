@@ -111,6 +111,48 @@ fn char_literal_end(bytes: &[u8], pos: usize) -> Option<usize> {
     (bytes.get(cursor) == Some(&b'\'')).then_some(cursor + 1)
 }
 
+// Return the end of a possibly nested block comment, or EOF if unterminated.
+fn block_comment_end(bytes: &[u8], start: usize) -> usize {
+    let mut cursor = start + 2;
+    let mut depth = 1;
+    while cursor < bytes.len() && depth > 0 {
+        if bytes.get(cursor..cursor + 2) == Some(b"/*") {
+            depth += 1;
+            cursor += 2;
+        } else if bytes.get(cursor..cursor + 2) == Some(b"*/") {
+            depth -= 1;
+            cursor += 2;
+        } else {
+            cursor += 1;
+        }
+    }
+    cursor
+}
+
+// Rust distinguishes an inner attribute from a shebang by the first token
+// after #!, ignoring whitespace and ordinary (non-documentation) comments.
+fn starts_inner_attribute(mut rest: &str) -> bool {
+    loop {
+        rest = rest.trim_start();
+        if rest.starts_with("//")
+            && !rest.starts_with("//!")
+            && (!rest.starts_with("///") || rest.starts_with("////"))
+        {
+            let Some((_, tail)) = rest.split_once('\n') else {
+                return false;
+            };
+            rest = tail;
+        } else if rest.starts_with("/*")
+            && !rest.starts_with("/*!")
+            && (!rest.starts_with("/**") || rest.starts_with("/***") || rest.starts_with("/**/"))
+        {
+            rest = &rest[block_comment_end(rest.as_bytes(), 0)..];
+        } else {
+            return rest.starts_with('[');
+        }
+    }
+}
+
 pub(crate) fn lex(source: &str) -> SourceViews<'_> {
     let bytes = source.as_bytes();
     let mut code = bytes.to_vec();
@@ -126,7 +168,7 @@ pub(crate) fn lex(source: &str) -> SourceViews<'_> {
     }
     // A script shebang is not Rust syntax. Inner attributes start with #![.
     if bytes.get(cursor..cursor + 2) == Some(b"#!")
-        && !source[cursor + 2..].trim_start().starts_with('[')
+        && !starts_inner_attribute(&source[cursor + 2..])
     {
         let start = cursor;
         while cursor < bytes.len() && bytes[cursor] != b'\n' {
@@ -147,19 +189,7 @@ pub(crate) fn lex(source: &str) -> SourceViews<'_> {
             mask(&mut code, start, cursor);
             mask(&mut syntax, start, cursor);
         } else if bytes.get(cursor..cursor + 2) == Some(b"/*") {
-            cursor += 2;
-            let mut depth = 1;
-            while cursor < bytes.len() && depth > 0 {
-                if bytes.get(cursor..cursor + 2) == Some(b"/*") {
-                    depth += 1;
-                    cursor += 2;
-                } else if bytes.get(cursor..cursor + 2) == Some(b"*/") {
-                    depth -= 1;
-                    cursor += 2;
-                } else {
-                    cursor += 1;
-                }
-            }
+            cursor = block_comment_end(bytes, start);
             comments[start..cursor].copy_from_slice(&bytes[start..cursor]);
             mask(&mut code, start, cursor);
             mask(&mut syntax, start, cursor);
@@ -240,6 +270,30 @@ mod tests {
         assert!(views[2].comment.contains("SAFETY: real"));
         assert!(!views[2].syntax.contains('🦀'));
         assert!(views[4].syntax.contains("panic!"));
+    }
+
+    #[test]
+    fn inner_attributes_ignore_ordinary_comments_after_hash_bang() {
+        for attribute in [
+            "#! /* nested /* 🦀 */ comment */ [cfg(test)]",
+            "#! // ordinary comment\n[cfg(test)]",
+            "#! /**/ [cfg(test)]",
+            "#! /*** ordinary */ [cfg(test)]",
+        ] {
+            let source = format!("{attribute}\nfn test() {{}}\n");
+            let views = lex(&source);
+            assert!(views.syntax.starts_with("#!"), "{attribute}");
+            assert!(views.syntax.contains("[cfg(test)]"), "{attribute}");
+            assert_eq!(views.syntax.len(), source.len());
+        }
+        for source in [
+            "#!/bin/rust\nfn run() {}",
+            "#! /// doc [cfg(test)]\nfn run() {}",
+            "#! /*! doc */ [cfg(test)]\nfn run() {}",
+        ] {
+            let views = lex(source);
+            assert!(views.lines()[0].syntax.trim().is_empty(), "{source}");
+        }
     }
 
     #[test]

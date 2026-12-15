@@ -216,7 +216,9 @@ JSON, CSV, Markdown, annotations, and patches include every selected finding.
 Console and Markdown group by pattern, severity and diagnostic name so one
 pattern cannot mislabel a different impact or diagnostic variant. The lexical
 views preserve byte offsets and distinguish real line/block comments from
-literals; nearby unsafe rationale is accepted only from real comments, not
+literals. Ordinary comments after a leading `#!` do not hide inner attributes,
+and all recognized literal `include!` occurrences on a line are reported.
+Nearby unsafe rationale is accepted only from real comments, not
 string content or comments on later lines outside the block.
 JSON includes an `evidence` object on each finding. Its `kind` is `lexical`, `ast`,
 `rustc`, or `clippy`. Compiler findings also include the lint `code` and the

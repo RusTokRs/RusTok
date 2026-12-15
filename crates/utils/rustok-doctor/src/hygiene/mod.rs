@@ -933,7 +933,7 @@ pub(crate) fn scan_crate_source_with_status(
                 statement_offset,
                 reactive: &reactive,
                 publication: has_offset(&publications, line_start, offset),
-                include: includes.range(line_start..offset).next().map(|(_, value)| *value),
+                includes: &includes,
                 has_shadow_shim,
                 has_unprepared_sql,
                 has_bounded_facts,
@@ -1008,7 +1008,7 @@ struct RuleContext<'a> {
     statement_offset: usize,
     reactive: &'a [usize],
     publication: bool,
-    include: Option<(&'a str, &'a str)>,
+    includes: &'a BTreeMap<usize, (&'a str, &'a str)>,
     has_shadow_shim: bool,
     has_unprepared_sql: bool,
     has_bounded_facts: bool,
@@ -1030,7 +1030,7 @@ fn check_rules(
         statement_offset,
         reactive,
         publication,
-        include,
+        includes,
         has_shadow_shim,
         has_unprepared_sql,
         has_bounded_facts,
@@ -1042,21 +1042,23 @@ fn check_rules(
     let syntax = lines[index].syntax;
     let text = syntax.trim();
 
-    if !test_context && !scan.build_file
-        && let Some((matched, included)) = include
-    {
-        let module = Path::new(included)
-            .file_stem()
-            .and_then(|value| value.to_str())
-            .unwrap_or(included);
-        scan.add(number, ZERO_INCLUDE, "Zero Include Slop", Severity::High,
-            format!("Forbidden file-stitching macro '{}'. Use canonical 'mod ...;' and public exports.", matched),
-            format!("Declare mod {module}; and expose only the required items."));
+    if !test_context && !scan.build_file {
+        let start = lines[index].start;
+        let end = start + lines[index].syntax.len() + 1;
+        for (_, &(matched, included)) in includes.range(start..end) {
+            let module = Path::new(included)
+                .file_stem()
+                .and_then(|value| value.to_str())
+                .unwrap_or(included);
+            scan.add(number, ZERO_INCLUDE, "Zero Include Slop", Severity::High,
+                format!("Forbidden file-stitching macro '{}'. Use canonical 'mod ...;' and public exports.", matched),
+                format!("Declare mod {module}; and expose only the required items."));
 
-        if has_shadow_shim {
-            scan.add(number, SHADOW_MACRO_HIJACK, "Shadow Macro & Module Include Hijack", Severity::High,
-                format!("Possible ambient module or macro shadowing before include!('{}'). Verify whether the included source resolves through the local definition.", included),
-                "Verify name resolution and use explicit typed interfaces where ambient scope changes behavior.");
+            if has_shadow_shim {
+                scan.add(number, SHADOW_MACRO_HIJACK, "Shadow Macro & Module Include Hijack", Severity::High,
+                    format!("Possible ambient module or macro shadowing before include!('{}'). Verify whether the included source resolves through the local definition.", included),
+                    "Verify name resolution and use explicit typed interfaces where ambient scope changes behavior.");
+            }
         }
     }
 

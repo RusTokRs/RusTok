@@ -2984,6 +2984,25 @@ fn length_conversion_advice_preserves_the_target_type() {
 }
 
 #[test]
+fn include_scan_preserves_all_occurrences_on_the_same_line() {
+    let source = r##"const SAMPLE: &str = r#"include!("fake.rs");"#;
+include!("first.rs"); include!("second.rs"); include!("first.rs");
+mod pricing_shim {}
+include!("third.rs"); include!("fourth.rs");
+"##;
+    let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
+    let includes: Vec<_> = findings.iter()
+        .filter(|finding| finding.pattern_id == "P-ZERO-INCLUDE")
+        .collect();
+    assert_eq!(includes.iter().map(|finding| finding.line).collect::<Vec<_>>(), [2, 2, 2, 4, 4]);
+    for (finding, name) in includes.iter().zip(["first", "second", "first", "third", "fourth"]) {
+        assert!(finding.message.contains(&format!("{name}.rs")));
+        assert_eq!(finding.confidence, rustok_doctor::Confidence::High);
+    }
+    assert_eq!(findings.iter().filter(|finding| finding.pattern_id == "P-SHADOW-MACRO-HIJACK").count(), 2);
+}
+
+#[test]
 fn include_scan_preserves_multiline_positions_and_ignores_literal_text() {
     let source = r##"const EXAMPLE: &str = r#"include!("fake.rs");"#;
 fn unrelated() { let unrelated_shim = 1; }
