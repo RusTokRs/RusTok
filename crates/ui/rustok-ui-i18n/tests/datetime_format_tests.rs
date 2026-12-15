@@ -1337,13 +1337,25 @@ nested = { DATETIME(DATETIME($date, hour: "2-digit", minute: "2-digit", hourCycl
     for (key, instant, expected) in [
         ("short", "2025-01-15T12:00:00Z", "07:00 EST"),
         ("short", "2025-07-15T12:00:00Z", "08:00 EDT"),
-        ("long", "2025-01-15T12:00:00Z", "07:00 Eastern Standard Time"),
-        ("long", "2025-07-15T12:00:00Z", "08:00 Eastern Daylight Time"),
+        (
+            "long",
+            "2025-01-15T12:00:00Z",
+            "07:00 Eastern Standard Time",
+        ),
+        (
+            "long",
+            "2025-07-15T12:00:00Z",
+            "08:00 Eastern Daylight Time",
+        ),
         ("short-generic", "2025-01-15T12:00:00Z", "07:00 ET"),
         ("long-generic", "2025-07-15T12:00:00Z", "08:00 Eastern Time"),
         ("short", "2025-11-02T01:30:00-04:00", "01:30 EDT"),
         ("short", "2025-11-02T01:30:00-05:00", "01:30 EST"),
-        ("nested", "2025-07-15T12:00:00Z", "05:00 Pacific Daylight Time"),
+        (
+            "nested",
+            "2025-07-15T12:00:00Z",
+            "05:00 Pacific Daylight Time",
+        ),
     ] {
         let args = fluent_args!(date = instant);
         for result in [

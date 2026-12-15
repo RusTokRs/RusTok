@@ -27,7 +27,9 @@ use icu_datetime::fieldsets::zone::{
     SpecificShort,
 };
 use icu_datetime::fieldsets::{Combo, D, DE, E, M, MD, MDE, T, Y, YM, YMD, YMDE, YMDET, YMDT};
-use icu_datetime::input::{Date, DateTime, Time, TimeZone as IcuTimeZone, UtcOffset, ZonedDateTime};
+use icu_datetime::input::{
+    Date, DateTime, Time, TimeZone as IcuTimeZone, UtcOffset, ZonedDateTime,
+};
 use icu_datetime::options::{Alignment, Length, SubsecondDigits, YearStyle};
 use icu_datetime::{DateTimeFormatter, DateTimeFormatterPreferences, NoCalendarFormatter};
 use icu_locale::Locale;

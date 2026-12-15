@@ -173,9 +173,9 @@ impl UiCurrencyFormatter {
     ) -> Result<String, DecimalFormatError> {
         decimal.trim_start();
         match &self.formatter {
-            CurrencyDisplayFormatter::Symbol(formatter) => {
-                Ok(formatter.format_fixed_decimal(&decimal, currency).to_string())
-            }
+            CurrencyDisplayFormatter::Symbol(formatter) => Ok(formatter
+                .format_fixed_decimal(&decimal, currency)
+                .to_string()),
             CurrencyDisplayFormatter::Name(prefs) => {
                 // ICU loads currency-specific name data. Do not retain an
                 // unbounded cache keyed by caller-controlled currency codes.
@@ -380,7 +380,9 @@ impl DimensionCache {
                         UiCurrencyDisplay::Name => 2,
                     };
                     let formatter = self.currency[index]
-                        .get_or_init(|| UiCurrencyFormatter::new_with_display(&self.locale, display))
+                        .get_or_init(|| {
+                            UiCurrencyFormatter::new_with_display(&self.locale, display)
+                        })
                         .as_ref()
                         .ok()?;
                     formatter.format_amount(decimal, &currency).ok()

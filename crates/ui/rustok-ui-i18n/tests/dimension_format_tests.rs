@@ -965,11 +965,35 @@ alias = { NUMBER($amount, style: "currency", currency: "USD", currencyDisplay: "
     let lazy = LazyUiMessages::new("en-US", BUNDLES);
     let prepared = eager.prepare().unwrap();
     for (key, amount, expected, code, display) in [
-        ("symbol", "12.3400", "CA$12.3400", "CAD", UiCurrencyDisplay::Symbol),
-        ("narrow", "12.3400", "$12.3400", "CAD", UiCurrencyDisplay::NarrowSymbol),
+        (
+            "symbol",
+            "12.3400",
+            "CA$12.3400",
+            "CAD",
+            UiCurrencyDisplay::Symbol,
+        ),
+        (
+            "narrow",
+            "12.3400",
+            "$12.3400",
+            "CAD",
+            UiCurrencyDisplay::NarrowSymbol,
+        ),
         ("name", "1", "1 US dollar", "USD", UiCurrencyDisplay::Name),
-        ("name", "2.00", "2.00 US dollars", "USD", UiCurrencyDisplay::Name),
-        ("alias", "9007199254740993.2500", "9,007,199,254,740,993.2500 US dollars", "USD", UiCurrencyDisplay::Name),
+        (
+            "name",
+            "2.00",
+            "2.00 US dollars",
+            "USD",
+            UiCurrencyDisplay::Name,
+        ),
+        (
+            "alias",
+            "9007199254740993.2500",
+            "9,007,199,254,740,993.2500 US dollars",
+            "USD",
+            UiCurrencyDisplay::Name,
+        ),
     ] {
         let direct = UiCurrencyFormatter::new_with_display("en-US", display)
             .unwrap()
