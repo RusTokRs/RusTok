@@ -1067,7 +1067,7 @@ fn sql_scope_eligible(has_unprepared_sql: bool, test_context: bool, migration: b
 fn check_rules(
     scan: &mut Scan<'_>,
     context: RuleContext<'_>,
-    sql_bindings: &mut BTreeMap<usize, BTreeMap<String, bool>>,
+    sql_bindings: &mut BTreeMap<usize, BTreeMap<String, sql::FormatOrigin>>,
     observe_occurrence: &mut impl FnMut(usize, &'static str, Option<usize>, Option<(std::ops::Range<usize>, std::ops::Range<usize>)>),
 ) {
     let RuleContext {
@@ -1284,9 +1284,26 @@ fn check_rules(
             let unwrap_pattern = format!("{var}.unwrap()");
             let expect_prefix = format!("{var}.expect(");
             if window.contains(&unwrap_pattern) || window.contains(&expect_prefix) {
-                let anchor = captures.get(1).map(|predicate|
-                    lines[index].start + syntax.len() - syntax.trim_start().len() + predicate.start());
-                observe_occurrence(number, CHECK_THEN_UNWRAP.id(), anchor, None);
+                let guard = captures.get(1).map(|predicate| {
+                    let base = lines[index].start + syntax.len() - syntax.trim_start().len();
+                    base + predicate.start()..base + predicate.end()
+                });
+                // The lexical window matches literal receiver/method text.
+                // A unique match maps to original bytes; multiple matches
+                // are ambiguous, not evidence of a particular unwrap.
+                let mut sinks = scan.lines[index..index.saturating_add(6).min(scan.lines.len())]
+                    .iter().flat_map(|line| {
+                        let methods = [(&unwrap_pattern, "unwrap"), (&expect_prefix, "expect")];
+                        methods.into_iter().flat_map(move |(pattern, method)| {
+                            line.syntax.match_indices(pattern.as_str()).map(move |(offset, _)| {
+                                let start = line.start + offset + var.len() + 1;
+                                start..start + method.len()
+                            })
+                        })
+                    });
+                let sink = sinks.next().filter(|_| sinks.next().is_none());
+                let anchor = guard.as_ref().map(|range| range.start);
+                observe_occurrence(number, CHECK_THEN_UNWRAP.id(), anchor, guard.zip(sink));
                 scan.add(
                     number,
                     CHECK_THEN_UNWRAP,
@@ -1629,8 +1646,8 @@ fn check_rules(
     {
         let code_window = scan.code_window(index, 16);
         let syntax_window = scan.syntax_window(index, 16);
-        if let Some(anchor) = sql::check(code_window, syntax_window, depth, sql_bindings) {
-            observe_occurrence(number, RAW_SQL_INTERP.id(), Some(lines[index].start + anchor), None);
+        if let Some((anchor, endpoints)) = sql::check(code_window, syntax_window, depth, lines[index].start, sql_bindings) {
+            observe_occurrence(number, RAW_SQL_INTERP.id(), Some(anchor), endpoints);
             scan.add(number, RAW_SQL_INTERP, "Unprepared SQL Interpolation", Severity::Critical,
                 "Unprepared SQL contains formatted values. Verify their origin and parameterize query data.",
                 "Statement::from_sql_and_values(db.get_database_backend(), sql, values)");

@@ -194,7 +194,6 @@ impl Report {
             outer.start <= inner.start && inner.end <= outer.end && inner.start < inner.end
         };
         for &key in &self.shared {
-            if key.0 == RAW_SQL_INTERP.id() || key.0 == "P-CHECK-THEN-UNWRAP" { continue; }
             let legacy = observed.legacy_endpoints.get(&key).cloned().unwrap_or_default();
             let preview: Vec<_> = self.witnesses.iter()
                 .filter(|w| w.key == key && !w.excluded).collect();
@@ -450,7 +449,7 @@ impl CorpusRow {
         if self.multiple_sql_origins != 0 { blockers.push("multiple SQL origins"); }
         if self.uncertain_guards != 0 { blockers.push("uncertain guard evidence"); }
         if self.anchor_deltas != 0 { blockers.push("different or unavailable primary anchors"); }
-        if self.endpoint_deltas != 0 { blockers.push("different or unavailable AST endpoints"); }
+        if self.endpoint_deltas != 0 { blockers.push("different or unavailable source/sink endpoints"); }
         if self.incomplete_files != 0 { blockers.push("incomplete files"); }
         blockers
     }
@@ -915,5 +914,50 @@ fn matching_primary_anchor_does_not_hide_a_different_validation_source() {
     assert_eq!(report.rehearsal(&BTreeSet::from([rule])).0[rule], Producer::Legacy);
     let mut row = CorpusRow::default();
     row.observe(rule, &report, false);
-    assert!(row.blockers().contains(&"different or unavailable AST endpoints"));
+    assert!(row.blockers().contains(&"different or unavailable source/sink endpoints"));
+}
+
+#[test]
+fn lexical_endpoints_follow_alias_origin_and_unique_guard_sink() {
+    let source = r#"fn f(db: Db, value: i32, option: Option<u8>) {
+    let sql = format!("SELECT {}", value);
+    let alias = sql.clone();
+    db.execute_unprepared(&alias);
+    if option.is_some() { option.unwrap(); }
+}"#;
+    let path = Path::new("src/service.rs");
+    let observed = Observed::scan(path, source);
+    let sql = (RAW_SQL_INTERP.id(), 4);
+    let guard = ("P-CHECK-THEN-UNWRAP", 5);
+    for (key, origin, sink) in [(sql, "format!(\"SELECT {}\", value)", "execute_unprepared"),
+        (guard, "option.is_some()", "unwrap")] {
+        let entries = &observed.legacy_endpoints[&key];
+        assert_eq!(entries.len(), 1);
+        let (from, to) = entries[0].1.as_ref().unwrap();
+        assert_eq!(&source[from.clone()], origin);
+        assert_eq!(&source[to.clone()], sink);
+    }
+    let mut report = compare(path, source);
+    assert!(report.shared.contains(&sql) && report.shared.contains(&guard), "{report:?}");
+    assert!(!report.endpoint_deltas.contains_key(&sql) && !report.endpoint_deltas.contains_key(&guard), "{report:?}");
+    let witness = report.witnesses.iter_mut().find(|w| w.key == sql).unwrap();
+    let unrelated = source.find("alias").unwrap();
+    witness.source = unrelated..unrelated + "alias".len();
+    report.reconcile_endpoints(&observed);
+    assert!(report.endpoint_deltas.contains_key(&sql));
+}
+
+#[test]
+fn lexical_ambiguous_origins_and_sinks_do_not_claim_endpoint_parity() {
+    let source = r#"fn f(db: Db, value: i32, option: Option<u8>) {
+    let mut sql = format!("SELECT {}", value);
+    sql.push_str(&format!("{}", value));
+    db.execute_unprepared(&sql);
+    if option.is_some() { option.unwrap(); option.unwrap(); }
+}"#;
+    let observed = Observed::scan(Path::new("src/service.rs"), source);
+    for key in [(RAW_SQL_INTERP.id(), 4), ("P-CHECK-THEN-UNWRAP", 5)] {
+        assert!(observed.legacy.contains(&key));
+        assert!(observed.legacy_endpoints[&key][0].1.is_none());
+    }
 }

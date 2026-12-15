@@ -358,6 +358,13 @@ target work and evidence, not functionality that already exists.
   block rehearsal and corpus readiness. Scope containment is not semantic
   proof; lexical rules still have primary-anchor comparison only. One
   regression authored, unrun. Input main: `92a5b9306ef66b98efc8e3f751c58acec6ee2793`.
+- D04.3 lexical endpoint reconciliation slice: preserve one original SQL
+  format origin through lexical assignments, aliases and appends; multiple
+  possible origins are explicit ambiguity, retaining the previous positive
+  reporting policy. Capture the actual SQL method and unique unwrap/expect
+  match in the existing guard window. Apply endpoint compatibility to all
+  nine rules; missing or ambiguous evidence blocks readiness. Two regression
+  fixtures authored, unrun. Input main: `5deb426b8dec2beb4968fa36057197d1b6b23903`.
 - Next implementation task: D04.3 — execute scoped checks and corpus runner,
   identify representative verified production positives for missing rules,
   review remaining diagnostic-anchor and semantic deltas, and record per-rule
@@ -366,7 +373,7 @@ target work and evidence, not functionality that already exists.
   actual corpus results remain outstanding. The rehearsal is not a
   production selector, and no rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D04.3 AST endpoint reconciliation (see above).
+- Latest implementation slice: D04.3 lexical endpoint reconciliation (see above).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
