@@ -253,6 +253,9 @@ and are **not** implemented by the current runtime:
   Fluent `DATETIME` support ISO dates, ISO wall times (optionally UTC Z), and UTC Unix
   milliseconds (integral numeric literals such as `0.0` are also accepted), with date styles
   short/medium/long/full and time styles short/medium.
+  Literal Fluent options `calendar`, `hourCycle` and `numberingSystem` override the
+  corresponding source-catalog preferences; the input remains ISO Gregorian.
+  A bounded per-bundle preference/style cache isolates these overrides.
   No options means medium date. Without a zone, offset-free wall times retain
   their fields and offset-bearing timestamps are converted to UTC, like Unix
   milliseconds. Both paths accept 1–9 fractional digits. An explicit IANA `timeZone` or Rust

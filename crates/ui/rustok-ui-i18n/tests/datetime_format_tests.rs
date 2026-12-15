@@ -655,3 +655,68 @@ fn invalid_datetime_preferences_do_not_silently_use_locale_defaults() {
         UiDateTimeFormatter::new("en-u-co-phonebk", Some(UiDateStyle::Long), None).is_ok()
     );
 }
+
+#[test]
+fn fluent_calendar_preferences_match_direct_formatting_and_isolate_cache() {
+    const SOURCE: &str = r#"
+gregorian = { DATETIME($instant, dateStyle: "long", calendar: "gregory") }
+buddhist = { DATETIME($instant, dateStyle: "long", calendar: "buddhist") }
+persian = { DATETIME($instant, dateStyle: "long", calendar: "persian") }
+arabic = { DATETIME($instant, timeStyle: "short", hourCycle: "h23", numberingSystem: "arab") }
+latin = { DATETIME($instant, timeStyle: "short", hourCycle: "h23", numberingSystem: "latn") }
+twelve = { DATETIME($instant, timeStyle: "short", hourCycle: "h12", numberingSystem: "latn") }
+default = { DATETIME($instant, dateStyle: "long") }
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en", SOURCE), ("de", SOURCE)];
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    let instant = "2025-01-15T16:09:00Z";
+    let args = fluent_args!(instant = instant);
+    for base in ["en", "de"] {
+        for (key, extension, date, time) in [
+            ("gregorian", "-u-ca-gregory", Some(UiDateStyle::Long), None),
+            ("buddhist", "-u-ca-buddhist", Some(UiDateStyle::Long), None),
+            ("persian", "-u-ca-persian", Some(UiDateStyle::Long), None),
+            ("arabic", "-u-hc-h23-nu-arab", None, Some(UiTimeStyle::Short)),
+            ("latin", "-u-hc-h23-nu-latn", None, Some(UiTimeStyle::Short)),
+            ("twelve", "-u-hc-h12-nu-latn", None, Some(UiTimeStyle::Short)),
+            ("default", "", Some(UiDateStyle::Long), None),
+            ("buddhist", "-u-ca-buddhist", Some(UiDateStyle::Long), None),
+        ] {
+            let locale = format!("{base}{extension}");
+            let expected = UiDateTimeFormatter::new(&locale, date, time)
+                .unwrap()
+                .format(instant)
+                .unwrap();
+            for result in [
+                eager.try_format(Some(base), key, Some(&args)),
+                lazy.try_format(Some(base), key, Some(&args)),
+                prepared.try_format(Some(base), key, Some(&args)),
+            ] {
+                assert_eq!(strip_isolates(&result.unwrap()), expected, "{locale}");
+            }
+        }
+    }
+}
+
+#[test]
+fn fluent_calendar_preferences_are_validated_during_catalog_admission() {
+    use rustok_ui_i18n::{build_fluent_bundle, extract_locale_entry_schemas};
+    for source in [
+        "value = { DATETIME($instant, calendar: \"unknown\") }",
+        "value = { DATETIME($instant, calendar: \"gregory-hc-h23\") }",
+        "value = { DATETIME($instant, hourCycle: \"h99\") }",
+        "value = { DATETIME($instant, numberingSystem: \"\") }",
+        "value = { DATETIME($instant, calendar: 123) }",
+    ] {
+        assert!(matches!(
+            build_fluent_bundle("en", source),
+            Err(BundleBuildError::InvalidDateTime { .. })
+        ), "{source}");
+        assert!(matches!(
+            extract_locale_entry_schemas("en", source),
+            Err(BundleBuildError::InvalidDateTime { .. })
+        ), "{source}");
+    }
+}

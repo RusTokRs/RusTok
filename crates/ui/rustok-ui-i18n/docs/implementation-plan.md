@@ -590,3 +590,9 @@ values (this does not prove support for every syntactically valid numbering syst
 were added. The catalog locale remains extension-free; Fluent calendar overrides
 and exact cross-engine calendar/data parity are not implemented by this change.
 Scoped verification is pending.
+
+Fluent calendar preference follow-up: literal calendar, hourCycle and numberingSystem
+options use ICU4X's typed preferences in admission and runtime. Overrides preserve the
+source-catalog language. The default style cache is unchanged; an additional bounded
+64-entry per-bundle preference cache releases its lock before ICU construction and
+formatting. Exact supported data and runtime verification remain pending.
