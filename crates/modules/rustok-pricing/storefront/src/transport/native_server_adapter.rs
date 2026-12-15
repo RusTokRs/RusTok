@@ -268,14 +268,14 @@ fn map_native_effective_price(value: rustok_pricing::ResolvedPrice) -> PricingEf
 }
 
 #[cfg(feature = "ssr")]
-fn map_channel_option(value: rustok_channel::ChannelResponse) -> PricingChannelOption {
+fn map_channel_option(value: rustok_channel_ports::ActiveChannelOption) -> PricingChannelOption {
     PricingChannelOption {
         id: value.id.to_string(),
         slug: value.slug,
         name: value.name,
-        is_active: value.is_active,
+        is_active: true,
         is_default: value.is_default,
-        status: value.status.as_str().to_string(),
+        status: "active".into(),
     }
 }
 
@@ -287,7 +287,7 @@ async fn storefront_pricing_native(
     {
         use leptos::prelude::expect_context;
         use rustok_api::HostRuntimeContext;
-        use rustok_channel::ChannelService;
+        use rustok_channel_ports::{CHANNEL_PUBLIC_OPTIONS_READ_CLAIM, ChannelPublicOptionsReadPort};
         use rustok_core::events::TransactionalEventBus;
         use rustok_pricing::{
             PriceResolutionContext, ResolveProductPricesRequest,
@@ -383,16 +383,29 @@ async fn storefront_pricing_native(
                     )
                 }),
         );
-        let channel_service = ChannelService::new(db);
-        let available_channels = channel_service
-            .list_channel_options(tenant.id, false)
+        let trusted = request_context
+            .as_ref()
+            .ok_or_else(|| map_runtime_dependency_error("RequestContext"))?;
+        if tenant.id.is_nil() || trusted.tenant_id != tenant.id {
+            return Err(map_runtime_dependency_error("Channel tenant scope"));
+        }
+        let channels = runtime_ctx
+            .shared_get::<std::sync::Arc<dyn ChannelPublicOptionsReadPort>>()
+            .ok_or_else(|| map_runtime_dependency_error("ChannelPublicOptionsReadPort"))?;
+        let channel_context = rustok_api::PortContext::new(
+            tenant.id.to_string(),
+            rustok_api::PortActor::service("rustok-pricing.storefront"),
+            requested_locale.clone(),
+            trusted.correlation_id.clone(),
+        )
+        .with_claim(CHANNEL_PUBLIC_OPTIONS_READ_CLAIM)
+        .with_deadline(std::time::Duration::from_secs(2));
+        let available_channels = channels
+            .list_active_channel_options(channel_context)
             .await
             .map_err(|error| {
                 map_owner_runtime_error("list_channels", tenant.id, request_context.as_ref(), error)
             })?;
-        let trusted = request_context
-            .as_ref()
-            .ok_or_else(|| map_runtime_dependency_error("RequestContext"))?;
         let mut active_context = rustok_api::PortContext::new(
             tenant.id.to_string(),
             trusted

@@ -16,7 +16,7 @@ hydrate = ["leptos/hydrate"]
 ssr = [
   "leptos/ssr",
   "dep:leptos_axum",
-  "dep:rustok-channel",
+  "dep:rustok-channel-ports",
   "dep:rustok-pricing",
   "dep:rustok-core",
     "dep:rustok-product",
@@ -33,7 +33,7 @@ rustok-api = { workspace = true, default-features = false }
 rustok-ui-transport.workspace = true
 
 rustok-ui-i18n.workspace = true
-rustok-channel = { workspace = true, optional = true }
+rustok-channel-ports = { workspace = true, optional = true }
 rustok-pricing = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
 rustok-product = { workspace = true, optional = true }

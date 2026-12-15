@@ -16,12 +16,17 @@ use uuid::Uuid;
 
 mod active_identity;
 mod public_module;
+mod public_options;
 
 pub use active_identity::{CHANNEL_ACTIVE_IDENTITY_READ_CLAIM, ChannelActiveIdentityReadPort};
 
 pub use public_module::{
     CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleReadPort, ChannelPublicModuleSelector,
     ReadChannelPublicModule,
+};
+
+pub use public_options::{
+    ActiveChannelOption, CHANNEL_PUBLIC_OPTIONS_READ_CLAIM, ChannelPublicOptionsReadPort,
 };
 
 #[cfg(any(feature = "grpc-client", feature = "grpc-server"))]

@@ -38,3 +38,12 @@ the same negative result. The check uses the dedicated
 authorized administrators can configure a Channel before public enablement.
 The embedded provider is available in the shared host runtime; no remote
 transport is advertised for this port.
+
+## Public channel options
+
+`ChannelPublicOptionsReadPort` supplies the active tenant-owned directory for
+public selectors. It returns only ID, slug, display name and default status,
+without settings, targets, or inactive rows. One owner snapshot preserves
+the existing display locale and ordering, with no pagination truncation. The
+host-selected provider requires the `channel:public_options:read` service
+claim and a bounded deadline. It does not replace module admission.

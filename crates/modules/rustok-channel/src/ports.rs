@@ -1,5 +1,8 @@
 use async_trait::async_trait;
-use rustok_channel_ports::{CHANNEL_ACTIVE_IDENTITY_READ_CLAIM, ChannelActiveIdentityReadPort};
+use rustok_channel_ports::{
+    ActiveChannelOption, CHANNEL_ACTIVE_IDENTITY_READ_CLAIM, CHANNEL_PUBLIC_OPTIONS_READ_CLAIM,
+    ChannelActiveIdentityReadPort, ChannelPublicOptionsReadPort,
+};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -101,6 +104,47 @@ impl ChannelActiveIdentityReadPort for crate::ChannelService {
             Err(error) if error.kind == PortErrorKind::NotFound => Ok(false),
             Err(error) => Err(error),
         }
+    }
+}
+
+/// Build the owner-controlled adapter for storefront Channel selectors.
+pub fn in_process_public_options_read_port(
+    db: sea_orm::DatabaseConnection,
+) -> std::sync::Arc<dyn ChannelPublicOptionsReadPort> {
+    std::sync::Arc::new(crate::ChannelService::new(db))
+}
+
+#[async_trait]
+impl ChannelPublicOptionsReadPort for crate::ChannelService {
+    async fn list_active_channel_options(
+        &self,
+        context: PortContext,
+    ) -> Result<Vec<ActiveChannelOption>, PortError> {
+        context.require_read_semantics()?;
+        if context.actor.kind != rustok_api::PortActorKind::Service
+            || context.actor.id.trim().is_empty()
+            || !context.claims.iter().any(|claim| claim == CHANNEL_PUBLIC_OPTIONS_READ_CLAIM)
+        {
+            return Err(PortError::forbidden(
+                "channel.public_options_forbidden",
+                "Channel options require the dedicated service grant",
+            ));
+        }
+        let tenant_id = parse_tenant_id(&context)?;
+        let budget = deadline_budget(&context);
+        if budget > std::time::Duration::from_secs(30) {
+            return Err(PortError::validation(
+                "channel.public_options_deadline_invalid",
+                "Channel options deadline exceeds 30 seconds",
+            ));
+        }
+        let options = within_deadline(budget, self.list_channel_options(tenant_id, false)).await?;
+        Ok(options.into_iter().map(|channel| ActiveChannelOption {
+            id: channel.id,
+            slug: channel.slug,
+            name: channel.name,
+            is_default: channel.is_default,
+        }).collect())
     }
 }
 

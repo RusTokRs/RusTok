@@ -777,3 +777,60 @@ async fn public_module_port_checks_exact_id_slug_pair_and_current_module_binding
     owner.set_channel_active(tenant, channel.id, false).await.unwrap();
     assert!(!check(tenant, channel.id, "web", "commerce").await.unwrap());
 }
+
+#[tokio::test]
+async fn public_options_port_preserves_complete_active_tenant_directory() {
+    use rustok_channel_ports::CHANNEL_PUBLIC_OPTIONS_READ_CLAIM;
+    use sea_orm::{ConnectionTrait, Statement};
+    use std::time::Duration;
+
+    let db = setup_db_for_port_tests().await;
+    let tenant = Uuid::new_v4();
+    let foreign_tenant = Uuid::new_v4();
+    for (id, slug) in [(tenant, "primary"), (foreign_tenant, "foreign")] {
+        db.execute_raw(Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "INSERT INTO tenants (id, name, slug) VALUES (?, ?, ?)",
+            [id.into(), slug.into(), slug.into()],
+        ))
+        .await
+        .unwrap();
+    }
+    let owner = crate::ChannelService::new(db.clone());
+    let create = |tenant_id, slug: String, name: String| {
+        owner.create_channel(crate::CreateChannelInput { tenant_id, slug, name, settings: None })
+    };
+    let primary = create(tenant, "web".into(), "Web catalog".into()).await.unwrap();
+    let inactive = create(tenant, "hidden".into(), "Hidden".into()).await.unwrap();
+    let foreign = create(foreign_tenant, "web".into(), "Foreign catalog".into()).await.unwrap();
+    owner.set_channel_active(tenant, inactive.id, false).await.unwrap();
+    for index in 0..250 {
+        create(tenant, format!("channel-{index}"), format!("Channel {index}"))
+            .await.unwrap();
+    }
+
+    let port = in_process_public_options_read_port(db);
+    let context = |tenant: Uuid| PortContext::new(
+        tenant.to_string(), PortActor::service("test-storefront"), "fr", "public-options-test",
+    ).with_claim(CHANNEL_PUBLIC_OPTIONS_READ_CLAIM).with_deadline(Duration::from_secs(5));
+    let mut untrusted = context(tenant);
+    untrusted.actor = PortActor::user("browser");
+    assert_eq!(port.list_active_channel_options(untrusted).await.unwrap_err().kind, PortErrorKind::Forbidden);
+    let mut missing_claim = context(tenant);
+    missing_claim.claims.clear();
+    assert_eq!(port.list_active_channel_options(missing_claim).await.unwrap_err().kind, PortErrorKind::Forbidden);
+    let mut missing_deadline = context(tenant);
+    missing_deadline.deadline_ms = None;
+    assert_eq!(port.list_active_channel_options(missing_deadline).await.unwrap_err().kind, PortErrorKind::Timeout);
+    assert_eq!(
+        port.list_active_channel_options(context(Uuid::nil())).await.unwrap_err().kind,
+        PortErrorKind::Validation,
+    );
+    let options = port.list_active_channel_options(context(tenant)).await.unwrap();
+    assert_eq!(options.len(), 251);
+    assert_eq!(options[0].id, primary.id);
+    assert!(options[0].is_default);
+    assert_eq!(options[0].name, "Web catalog");
+    assert!(options.iter().all(|option| option.id != inactive.id && option.id != foreign.id));
+    assert_eq!(port.list_active_channel_options(context(foreign_tenant)).await.unwrap()[0].id, foreign.id);
+}
