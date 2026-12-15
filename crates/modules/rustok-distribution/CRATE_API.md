@@ -130,3 +130,17 @@ enforce them before receipt replay; the standalone bearer needs explicit
 authorization. Existing deployment-wide bearer trust is unchanged. No writer,
 protected assignment, digest admission or production activation is implied.
 Regression definitions are unrun.
+
+Staged Category Media reconciliation is read-only and walks independent
+Category and Media-hold pages (maximum 50 rows each; up to 100 exact hold
+identities per Category page). The selected Media pair supplies exact lookup
+and namespace-scoped list. Audit reports legacy slots, missing/mismatched
+holds, duplicate assignment observations, invalid local slots and orphan
+candidates. It rejects out-of-scope, duplicate or non-progressing Media
+responses, and bounds reverse lookup results. An orphan observation is not
+positive committed-detachment evidence: in-flight retain, partial backfill
+and ambiguous commits remain possible. Neither scan is a distributed
+snapshot; run both under quiescence for cutover evidence. No repair, release,
+durable pending-attempt recovery or runtime operator endpoint is enabled.
+Index/plan verification and owner-real integration remain pending. Source
+regression definitions are unrun.

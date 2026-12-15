@@ -11,11 +11,12 @@ use rustok_core::{
 use rustok_events::{ContractEventEnvelope, ContractEventPayload};
 use rustok_media_ports::{
     MediaAssetPorts, MediaAssetReference, MediaAssetReferenceInput,
-    MediaAssetReferenceLookupRequest, MediaPublicImageProvider, TAXONOMY_MEDIA_REFERENCE_OWNER,
+    MediaAssetReferenceListRequest, MediaAssetReferenceLookupRequest, MediaPublicImageProvider, TAXONOMY_MEDIA_REFERENCE_OWNER,
     TAXONOMY_MEDIA_REFERENCE_READ, TAXONOMY_MEDIA_REFERENCE_RELEASE, TAXONOMY_MEDIA_REFERENCE_RETAIN,
     parse_tenant_id,
 };
 use rustok_taxonomy::{
+    CategoryMediaHold, CategoryMediaHoldPage, TaxonomyCategoryMediaAuditPort,
     TaxonomyCategoryMediaId, TaxonomyCategoryMediaReleaseListener, TaxonomyCategoryMediaRetentionPort,
 };
 use uuid::Uuid;
@@ -82,6 +83,11 @@ impl TaxonomyCategoryMediaRuntime {
 
     pub fn retention(&self) -> Arc<dyn TaxonomyCategoryMediaRetentionPort> {
         self.retention.clone()
+    }
+
+    /// Read-only audit from the same selected Media pair. No release authority.
+    pub fn audit(&self) -> Arc<dyn TaxonomyCategoryMediaAuditPort> {
+        Arc::new(TaxonomyCategoryMediaRetentionAdapter::new(self.assets.clone()))
     }
 
     /// The host must register this only for the same admitted authority and
@@ -165,6 +171,41 @@ impl TaxonomyCategoryMediaRetentionPort for TaxonomyCategoryMediaRetentionAdapte
         ).await?;
         confirm_reference(&expected, &current.references)
         // Never release on an error: the owner may have committed the hold.
+    }
+}
+
+fn project_audit_hold(tenant: Uuid, reference: MediaAssetReference) -> Result<CategoryMediaHold, PortError> {
+    if reference.owner_module != OWNER || reference.tenant_id != tenant
+        || reference.reference_id.is_nil() || reference.media_id.is_nil()
+    {
+        return Err(PortError::invariant_violation("taxonomy.category_media_audit_scope",
+            "Category Media hold is outside the requested scope"));
+    }
+    Ok(CategoryMediaHold { tenant_id: tenant, assignment_id: reference.reference_id, media_id: reference.media_id })
+}
+
+#[async_trait]
+impl TaxonomyCategoryMediaAuditPort for TaxonomyCategoryMediaRetentionAdapter {
+    async fn lookup(&self, context: PortContext, ids: Vec<Uuid>) -> Result<Vec<CategoryMediaHold>, PortError> {
+        let tenant = parse_tenant_id(&context)?;
+        let result = self.media.read().lookup_asset_references(
+            context.with_claim(TAXONOMY_MEDIA_REFERENCE_READ),
+            MediaAssetReferenceLookupRequest { owner_module: OWNER.to_owned(), reference_ids: ids },
+        ).await?;
+        result.references.into_iter().map(|reference| project_audit_hold(tenant, reference)).collect()
+    }
+
+    async fn list(&self, context: PortContext, after: Option<Uuid>, limit: u16) -> Result<CategoryMediaHoldPage, PortError> {
+        let tenant = parse_tenant_id(&context)?;
+        let page = self.media.read().list_asset_references(
+            context.with_claim(TAXONOMY_MEDIA_REFERENCE_READ),
+            MediaAssetReferenceListRequest { owner_module: OWNER.to_owned(), after_reference_id: after, limit: u64::from(limit) },
+        ).await?;
+        Ok(CategoryMediaHoldPage {
+            holds: page.references.into_iter().map(|reference| project_audit_hold(tenant, reference)).collect::<Result<_, _>>()?,
+            next_after: page.next_reference_id,
+            has_more: page.has_more,
+        })
     }
 }
 

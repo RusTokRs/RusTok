@@ -10,6 +10,8 @@ mod category_hierarchy;
 #[cfg(feature = "server")]
 mod category_media_assignments;
 #[cfg(feature = "server")]
+mod category_media_audit;
+#[cfg(feature = "server")]
 mod category_presentation;
 #[cfg(feature = "server")]
 pub mod dto;
@@ -63,6 +65,8 @@ pub use category_delete::{TaxonomyCategoryDeleteCleanupPort, delete_module_leaf_
 pub use category_hierarchy::{MAX_TAXONOMY_CATEGORY_DEPTH, lock_category_hierarchy_writer_in_tx};
 #[cfg(feature = "server")]
 pub use category_media_assignments::PreparedCategoryMediaAssignments;
+#[cfg(feature = "server")]
+pub use category_media_audit::{CategoryMediaAuditCursor, CategoryMediaAuditIssue, CategoryMediaAuditIssueKind, CategoryMediaAuditPage, CategoryMediaHold, CategoryMediaHoldPage, TaxonomyCategoryMediaAuditPort, MAX_CATEGORY_MEDIA_AUDIT_PAGE};
 #[cfg(feature = "server")]
 pub use category_presentation::{
     CategoryMediaBackfillFailure, CategoryMediaBackfillFailureKind, CategoryMediaBackfillPage,
