@@ -1594,6 +1594,34 @@ fn CatalogRail(
             </a>
         }
     });
+    let price_filter = standalone.then(|| {
+        let currency = controls.currency_code.as_deref()?;
+        let min = controls.min_price.as_deref();
+        let max = controls.max_price.as_deref();
+        let (key, fallback) = match (min, max) {
+            (Some(min), Some(max)) => ("product-list-applied-price-between", format!("Price: {min}–{max} {currency}")),
+            (Some(min), None) => ("product-list-applied-price-min", format!("Price: from {min} {currency}")),
+            (None, Some(max)) => ("product-list-applied-price-max", format!("Price: up to {max} {currency}")),
+            (None, None) => return None,
+        };
+        let label = crate::i18n::format(locale.as_deref(), key, Some(&rustok_ui_i18n::fluent_args!(
+            "min" => min.unwrap_or_default().to_owned(),
+            "max" => max.unwrap_or_default().to_owned(),
+            "currency" => currency.to_owned(),
+        )), &fallback);
+        let clear = crate::i18n::format(locale.as_deref(), "product-list-remove-applied-price",
+            Some(&rustok_ui_i18n::fluent_args!("range" => label.clone())),
+            &format!("Clear price range: {label}"));
+        let href = crate::core::clear_catalog_price_href(&discovery_base, &controls);
+        Some(view! {
+            <a data-product-catalog-link="" href=href aria-label=clear
+                class=button_classes(ButtonVariant::Outline, Size::Sm,
+                    Some("h-auto max-w-full whitespace-normal text-start"))>
+                <bdi class="min-w-0 [overflow-wrap:anywhere]">{label}</bdi>
+                <span aria-hidden="true"><Icon name=IconName::X size=14 class="shrink-0" /></span>
+            </a>
+        })
+    }).flatten();
     let controls_page_size = standalone
         .then(|| controls.per_page.unwrap_or(crate::core::CATALOG_PER_PAGE));
     let active_filters = if controls.attribute_filters.is_empty() {
@@ -1688,6 +1716,7 @@ fn CatalogRail(
                 {applied_search}
                 {tag_filter}
                 {brand_filter}
+                {price_filter}
                 {active_filters}
                 {toolbar}
                 <article class="space-y-2 rounded-3xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
@@ -1749,6 +1778,7 @@ fn CatalogRail(
             {applied_search}
             {tag_filter}
             {brand_filter}
+            {price_filter}
             {active_filters}
             {toolbar}
             <CatalogCardGrid items=view_model.items locale price_missing_label

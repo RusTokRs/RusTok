@@ -234,6 +234,12 @@ export type AppMessageKey =
   | 'Catalog.allCategories'
   | 'Catalog-appliedFilters'
   | 'Catalog.appliedFilters'
+  | 'Catalog-appliedPriceBetween'
+  | 'Catalog.appliedPriceBetween'
+  | 'Catalog-appliedPriceFrom'
+  | 'Catalog.appliedPriceFrom'
+  | 'Catalog-appliedPriceThrough'
+  | 'Catalog.appliedPriceThrough'
   | 'Catalog-appliedSearchLabel'
   | 'Catalog.appliedSearchLabel'
   | 'Catalog-applyAttributeFilters'
@@ -310,6 +316,8 @@ export type AppMessageKey =
   | 'Catalog.recoverEmptyResults'
   | 'Catalog-removeAppliedFilter'
   | 'Catalog.removeAppliedFilter'
+  | 'Catalog-removeAppliedPrice'
+  | 'Catalog.removeAppliedPrice'
   | 'Catalog-removeBrandFilter'
   | 'Catalog.removeBrandFilter'
   | 'Catalog-removeTagFilter'
@@ -1430,6 +1438,12 @@ export interface AppMessageArgs {
   'Catalog.allCategories'?: Record<string, never>;
   'Catalog-appliedFilters'?: Record<string, never>;
   'Catalog.appliedFilters'?: Record<string, never>;
+  'Catalog-appliedPriceBetween': { 'currency': string | number | Date; 'max': string | number | Date; 'min': string | number | Date };
+  'Catalog.appliedPriceBetween': { 'currency': string | number | Date; 'max': string | number | Date; 'min': string | number | Date };
+  'Catalog-appliedPriceFrom': { 'currency': string | number | Date; 'min': string | number | Date };
+  'Catalog.appliedPriceFrom': { 'currency': string | number | Date; 'min': string | number | Date };
+  'Catalog-appliedPriceThrough': { 'currency': string | number | Date; 'max': string | number | Date };
+  'Catalog.appliedPriceThrough': { 'currency': string | number | Date; 'max': string | number | Date };
   'Catalog-appliedSearchLabel'?: Record<string, never>;
   'Catalog.appliedSearchLabel'?: Record<string, never>;
   'Catalog-applyAttributeFilters'?: Record<string, never>;
@@ -1506,6 +1520,8 @@ export interface AppMessageArgs {
   'Catalog.recoverEmptyResults'?: Record<string, never>;
   'Catalog-removeAppliedFilter': { 'attribute': string | number | Date; 'value': string | number | Date };
   'Catalog.removeAppliedFilter': { 'attribute': string | number | Date; 'value': string | number | Date };
+  'Catalog-removeAppliedPrice': { 'price': string | number | Date };
+  'Catalog.removeAppliedPrice': { 'price': string | number | Date };
   'Catalog-removeBrandFilter'?: Record<string, never>;
   'Catalog.removeBrandFilter'?: Record<string, never>;
   'Catalog-removeTagFilter'?: Record<string, never>;
@@ -2627,6 +2643,12 @@ export interface AppMessages {
   'Catalog.allCategories': Record<string, never>;
   'Catalog-appliedFilters': Record<string, never>;
   'Catalog.appliedFilters': Record<string, never>;
+  'Catalog-appliedPriceBetween': { 'currency': string | number | Date; 'max': string | number | Date; 'min': string | number | Date };
+  'Catalog.appliedPriceBetween': { 'currency': string | number | Date; 'max': string | number | Date; 'min': string | number | Date };
+  'Catalog-appliedPriceFrom': { 'currency': string | number | Date; 'min': string | number | Date };
+  'Catalog.appliedPriceFrom': { 'currency': string | number | Date; 'min': string | number | Date };
+  'Catalog-appliedPriceThrough': { 'currency': string | number | Date; 'max': string | number | Date };
+  'Catalog.appliedPriceThrough': { 'currency': string | number | Date; 'max': string | number | Date };
   'Catalog-appliedSearchLabel': Record<string, never>;
   'Catalog.appliedSearchLabel': Record<string, never>;
   'Catalog-applyAttributeFilters': Record<string, never>;
@@ -2703,6 +2725,8 @@ export interface AppMessages {
   'Catalog.recoverEmptyResults': Record<string, never>;
   'Catalog-removeAppliedFilter': { 'attribute': string | number | Date; 'value': string | number | Date };
   'Catalog.removeAppliedFilter': { 'attribute': string | number | Date; 'value': string | number | Date };
+  'Catalog-removeAppliedPrice': { 'price': string | number | Date };
+  'Catalog.removeAppliedPrice': { 'price': string | number | Date };
   'Catalog-removeBrandFilter': Record<string, never>;
   'Catalog.removeBrandFilter': Record<string, never>;
   'Catalog-removeTagFilter': Record<string, never>;

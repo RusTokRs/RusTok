@@ -32,10 +32,12 @@ import {
   verifiedCatalogLastPage,
   catalogSortOptions,
   clearCatalogSearchHref,
+  clearCatalogPriceHref,
   catalogAppliedAttributesHref,
   recoverEmptyCatalogHref,
   type CatalogQuery,
 } from "../catalog/pagination";
+import { parseCatalogPriceRange } from "../catalog/price-range";
 import { appliedCatalogAttributeChips, serializeAttributeFilters, toggleAttributeFilter } from "../catalog/facets";
 import { CatalogPageLink, CatalogResultsNavigation } from "./catalog-results-navigation";
 import { ProductCard } from "./product-card";
@@ -144,6 +146,17 @@ export async function ProductGrid({
     sortBy: currentSortBy,
     sortDirection: currentSortDirection,
   };
+  // A fulfilled scoped list is the admission proof for active bounds. The capability probe
+  // only answers whether the sidebar should offer a new price filter.
+  const price = pagination?.standalone && showFilters ? parseCatalogPriceRange(minPrice, maxPrice, currencyCode) : null;
+  let appliedPrice: string | null = null;
+  if (price?.kind === "active" && currencyCode) {
+    const { minPrice: min, maxPrice: max } = price.range;
+    if (min !== undefined && max !== undefined)
+      appliedPrice = t("appliedPriceBetween", { min, max, currency: currencyCode });
+    else if (min !== undefined) appliedPrice = t("appliedPriceFrom", { min, currency: currencyCode });
+    else if (max !== undefined) appliedPrice = t("appliedPriceThrough", { max, currency: currencyCode });
+  }
   const clearSearchHref = pagination && showFilters && appliedSearch
     ? clearCatalogSearchHref(pagination.path, recoveryContext, serializeAttributeFilters(currentAttributeFilters))
     : null;
@@ -202,10 +215,25 @@ export async function ProductGrid({
             </Button>
           </div>
         )}
-        {pagination && (appliedChips.length > 0 || (showFilters && (currentTag || currentBrand))) && (
+        {pagination && (appliedPrice || appliedChips.length > 0 || (showFilters && (currentTag || currentBrand))) && (
           <section aria-labelledby="catalog-applied-filters" className="space-y-2 rounded-lg border border-border bg-card px-4 py-3">
             <h2 id="catalog-applied-filters" className="text-sm font-medium">{t("appliedFilters")}</h2>
             <ul className="flex min-w-0 list-none flex-wrap gap-2">
+              {appliedPrice && (
+                <li className="min-w-0 max-w-full">
+                  <Button asChild variant="outline" size="sm" className="h-auto min-h-8 max-w-full whitespace-normal text-start">
+                    <Link
+                      aria-label={t("removeAppliedPrice", { price: appliedPrice })}
+                      href={clearCatalogPriceHref(pagination.path, recoveryContext,
+                        serializeAttributeFilters(currentAttributeFilters), appliedSearch)}
+                      prefetch={false}
+                    >
+                      <bdi className="min-w-0 [overflow-wrap:anywhere]">{appliedPrice}</bdi>
+                      <X aria-hidden="true" className="size-3.5 shrink-0" />
+                    </Link>
+                  </Button>
+                </li>
+              )}
               {currentTag && (
                 <li>
                   <Button asChild variant="outline" size="sm">

@@ -167,6 +167,10 @@ product-list-price-max = Maximum price
 product-list-price-currency = Currency code
 product-list-price-apply = Apply price range
 product-list-price-clear = Clear price range
+product-list-applied-price-between = Price: { $min }–{ $max } { $currency }
+product-list-applied-price-min = Price: from { $min } { $currency }
+product-list-applied-price-max = Price: up to { $max } { $currency }
+product-list-remove-applied-price = Clear price range: { $range }
 product-list-price-invalid = Enter a valid price range and currency.
 
 product-list-view-grid = Grid

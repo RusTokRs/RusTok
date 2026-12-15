@@ -246,6 +246,11 @@ export function clearCatalogSearchHref(path: string, context: CatalogRecoveryCon
   return catalogAppliedAttributesHref(path, context, attributeFilters);
 }
 
+/** Drop both price bounds and pagination, leaving the explicit currency and other controls. */
+export function clearCatalogPriceHref(path: string, context: CatalogRecoveryContext, attributeFilters: string, search?: string): string {
+  return catalogAppliedAttributesHref(path, { ...context, minPrice: undefined, maxPrice: undefined }, attributeFilters, search);
+}
+
 /** Keep clean scoped discovery controls; omit page to start a fresh result set. */
 export function catalogNavigationParams(context: CatalogRecoveryContext, attributeFilters: string, search?: string, page = 1): URLSearchParams {
   const params = catalogRecoveryParams(context, search);

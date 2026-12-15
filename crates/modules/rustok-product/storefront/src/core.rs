@@ -1349,7 +1349,12 @@ pub(crate) fn catalog_brand_search(raw: Option<&str>) -> Option<String> {
 
 pub(crate) fn clear_catalog_price_href(base: &str, controls: &CatalogListInput) -> String {
     let mut fields = catalog_brand_search_fields(controls);
-    fields.retain(|(key, _)| !matches!(*key, "min_price" | "max_price"));
+    for (field, value) in &mut fields {
+        if matches!(*field, "min_price" | "max_price") {
+            *value = None;
+        }
+    }
+    fields.push(("page", None));
     apply_ui_query_pairs(base, &fields)
 }
 
@@ -2140,6 +2145,34 @@ mod tests {
             format!("{base}?currency=EUR&min_price=1.25&page=3&search=boots&view=list"));
         assert_eq!(catalog_view_href(&route, base, false),
             format!("{base}?currency=EUR&min_price=1.25&page=3&search=boots"));
+    }
+
+    #[test]
+    fn clearing_applied_price_keeps_catalog_scope_and_explicit_currency() {
+        let mut controls = crate::catalog_controls::build_catalog_list_input(
+            Some("boots".into()), Some("aaaaaaaa-1111-4444-abcd-111111111111".into()),
+            Some("created_at".into()), Some("asc".into()), Some("color=blue".into()),
+        ).with_currency_code(Some("eur".into()));
+        controls.min_price = Some("0".into());
+        controls.max_price = Some("100.00100".into());
+        controls.per_page = Some(24);
+        controls.tag_id = Some(uuid::Uuid::from_u128(1));
+        controls.brand_id = Some(uuid::Uuid::from_u128(2));
+        let base = "/ru/modules/products?brand_search=acme&view=list&page=3&min_price=1&max_price=10";
+        let cleared = clear_catalog_price_href(base, &controls);
+        let (_, query) = cleared.split_once('?').unwrap();
+        let fields = rustok_ui_core::decode_single_value_ui_query(query).unwrap();
+        let expected = [
+            ("search", "boots"), ("category_id", "aaaaaaaa-1111-4444-abcd-111111111111"),
+            ("sort_by", "created_at"), ("sort_direction", "asc"), ("attribute_filters", "color=blue"),
+            ("currency", "EUR"), ("per_page", "24"), ("brand_search", "acme"), ("view", "list"),
+            ("tag_id", "00000000-0000-0000-0000-000000000001"),
+            ("brand_id", "00000000-0000-0000-0000-000000000002"),
+        ];
+        assert_eq!(fields.len(), expected.len());
+        for (key, value) in expected {
+            assert_eq!(fields.get(key).map(String::as_str), Some(value));
+        }
     }
 
     #[test]

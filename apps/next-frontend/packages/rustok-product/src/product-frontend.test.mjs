@@ -23,7 +23,7 @@ import {
   storefrontProductSubject,
 } from "./api/products.ts";
 import {
-  catalogAppliedAttributesHref, catalogPageHref, catalogPageTargets, clearCatalogSearchHref, newestPublishedCatalogHref, newestPublishedCatalogSort,
+  catalogAppliedAttributesHref, catalogPageHref, catalogPageTargets, clearCatalogPriceHref, clearCatalogSearchHref, newestPublishedCatalogHref, newestPublishedCatalogSort,
   catalogPageSizeHref, catalogViewHref, normalizeCatalogSort, parseCatalogPage, parseCatalogPageSize, parseCatalogView, recoverEmptyCatalogHref,
   resetCatalogFilters, standaloneCatalogCardQuery, standaloneCatalogPageTargets, storefrontCatalogReturnHref, verifiedCatalogLastPage,
 } from "./catalog/pagination.ts";
@@ -84,6 +84,25 @@ test("standalone page size resets only the page and round-trips with catalog con
   const back = new URL(storefrontCatalogReturnHref("ru", new URL(card, origin).search), origin);
   assert.equal(back.searchParams.get("per_page"), "48");
   assert.equal(new URL(storefrontCatalogReturnHref("ru", "?per_page=24&per_page=24"), origin).searchParams.has("per_page"), false);
+});
+
+test("removing active price bounds keeps the other catalog scope without a buyer URL cap", () => {
+  const categoryId = "aaaaaaaa-1111-4444-abcd-111111111111";
+  const tagId = "bbbbbbbb-1111-4444-abcd-111111111111";
+  const brandId = "cccccccc-1111-4444-abcd-111111111111";
+  const attrs = Array.from({ length: 6 }, (_, i) => `style${i}=${"é".repeat(256)}`).join(";");
+  for (const range of [{ minPrice: "0.000000" }, { maxPrice: "0" }, { minPrice: "1.230000", maxPrice: "3.50" }]) {
+    const href = clearCatalogPriceHref("/ru/products", {
+      categoryId, tagId, brandId, ...range, currencyCode: "EUR", brandSearch: "Acme",
+      sortBy: "created_at", sortDirection: "asc", view: "list", perPage: 48,
+    }, attrs, "boots");
+    const url = new URL(href, "https://shop.example");
+    assert.deepEqual(Object.fromEntries(url.searchParams), {
+      search: "boots", category_id: categoryId, tag_id: tagId, brand_id: brandId, currency: "EUR",
+      brand_search: "Acme", sort_by: "created_at", sort_direction: "asc", view: "list",
+      per_page: "48", attribute_filters: attrs,
+    });
+  }
 });
 
 test("catalog retry preserves the requested bounded page and normalized controls", () => {

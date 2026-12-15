@@ -166,6 +166,10 @@ product-list-price-max = Максимальная цена
 product-list-price-currency = Код валюты
 product-list-price-apply = Применить диапазон цен
 product-list-price-clear = Сбросить диапазон цен
+product-list-applied-price-between = Цена: { $min }–{ $max } { $currency }
+product-list-applied-price-min = Цена: от { $min } { $currency }
+product-list-applied-price-max = Цена: до { $max } { $currency }
+product-list-remove-applied-price = Сбросить диапазон цен: { $range }
 product-list-price-invalid = Укажите допустимый диапазон цен и валюту.
 
 product-list-view-grid = Сетка

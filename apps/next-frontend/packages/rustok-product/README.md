@@ -26,6 +26,9 @@ Next.js storefront client package for the `rustok-product` module (`crates/modul
   its ordinary catalog view, even when the preview is empty. The separate full
   catalog link retains the filter and newest-first sorting.
 - Registers the `product-featured-catalog` slot in `home:afterHero`.
+- A fulfilled standalone catalog shows an applied price range alongside other
+  active filters, even when the mobile sidebar is closed or no products match.
+  Removing it keeps the selected currency and other catalog controls.
 - URL-driven facet filtering (`ProductFilters`) with drill-down counting, multi-select toggling,
   and query serialization (`attribute_filters`). The panel requests at most eight distinct, valid
   owner codes in catalog order. Advanced attribute input also accepts open domains and attributes

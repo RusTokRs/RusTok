@@ -8,7 +8,7 @@ import { forLocale } from "@rustok/next-fluent/server";
 import { Button } from "@/shared/ui/base/button";
 import Link from "@/shared/locale/shopper-navigation";
 import { parseAttributeFilter, serializeAttributeFilters } from "../catalog/facets";
-import { catalogAppliedAttributesHref, type CatalogPageSize, type CatalogViewMode } from "../catalog/pagination";
+import { catalogAppliedAttributesHref, clearCatalogPriceHref, type CatalogPageSize, type CatalogViewMode } from "../catalog/pagination";
 
 interface CatalogReadUnavailableProps {
   locale: string;
@@ -56,7 +56,7 @@ export async function CatalogReadUnavailable({ locale, path, page, controls, pri
     : null;
 
   const clearPrice = priceError || controls.minPrice !== undefined || controls.maxPrice !== undefined
-    ? catalogAppliedAttributesHref(path, { ...state, minPrice: undefined, maxPrice: undefined }, attributeFilters, controls.search)
+    ? clearCatalogPriceHref(path, state, attributeFilters, controls.search)
     : null;
   return (
     <div className="space-y-2 rounded-lg border border-border p-4">
