@@ -1035,6 +1035,13 @@ mod composition {
                 rustok_forms::migrations::MODULE_SLUG,
                 &rustok_forms::migrations::FormsMigrationSource,
             ),
+            // This newly admitted leaf owner is additive to existing journals;
+            // it must not redefine the historical Standard binding marker.
+            #[cfg(feature = "newsletter-schema")]
+            super::ModuleMigrationSource::from_source(
+                rustok_newsletter::migrations::MODULE_SLUG,
+                &rustok_newsletter::migrations::NewsletterMigrationSource,
+            ),
         ]
     }
 
@@ -2134,6 +2141,19 @@ mod composition {
                     sources.iter().any(|source| source.slug() == slug),
                     "server migrator must collect migration dependencies for {slug}"
                 );
+            }
+        }
+
+        #[test]
+        fn newsletter_schema_selects_the_existing_owner_migration_once() {
+            const NAME: &str = "m20261009_000040_create_newsletter_tables";
+            let inventory = Migrator::inventory().unwrap();
+            let entries: Vec<_> = inventory.entries().iter()
+                .filter(|entry| entry.migration == NAME)
+                .collect();
+            assert_eq!(entries.len(), usize::from(cfg!(feature = "newsletter-schema")));
+            if let [entry] = entries.as_slice() {
+                assert!(matches!(&entry.owner, crate::MigrationOwner::Module { slug } if slug == "newsletter"));
             }
         }
 

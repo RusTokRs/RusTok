@@ -28,7 +28,7 @@ pub mod domain;
 pub mod dto;
 #[cfg(feature = "server")]
 pub mod entities;
-#[cfg(feature = "server")]
+#[cfg(feature = "migrations")]
 pub mod migrations;
 #[cfg(feature = "server")]
 pub mod module;

@@ -15731,6 +15731,7 @@ dependencies = [
  "rustok-moderation",
  "rustok-modules",
  "rustok-navigation",
+ "rustok-newsletter",
  "rustok-order",
  "rustok-outbox",
  "rustok-pages",

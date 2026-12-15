@@ -19,14 +19,14 @@ impl NewsletterModule {
 
 impl MigrationSource for NewsletterModule {
     fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
-        migrations::all()
+        migrations::NewsletterMigrationSource.migrations()
     }
 }
 
 #[async_trait]
 impl RusToKModule for NewsletterModule {
     fn slug(&self) -> &'static str {
-        "newsletter"
+        migrations::MODULE_SLUG
     }
 
     fn name(&self) -> &'static str {
