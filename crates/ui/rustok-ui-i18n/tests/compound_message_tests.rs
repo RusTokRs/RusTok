@@ -2127,7 +2127,10 @@ fn expression_depth_is_bounded_across_references_and_recovers_after_exhaustion()
     assert_eq!(errors, vec![expected]);
     errors.clear();
     let safe = bundle.get_message("safe").unwrap();
-    assert_eq!(bundle.format_pattern(safe.value().unwrap(), None, &mut errors), "Safe");
+    assert_eq!(
+        bundle.format_pattern(safe.value().unwrap(), None, &mut errors),
+        "Safe"
+    );
     assert!(errors.is_empty());
 }
 
