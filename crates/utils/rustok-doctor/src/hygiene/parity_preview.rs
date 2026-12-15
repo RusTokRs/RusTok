@@ -250,3 +250,18 @@ fn mixed_report_retains_actual_source_witnesses() {
         && &source[witness.source.clone()] == "value.is_some()"
         && &source[witness.sink.clone()] == "unwrap"));
 }
+
+#[test]
+fn invalid_format_replacement_does_not_turn_fallback_into_confirmed_loss() {
+    let source = r#"fn f(db: Db, input: i32) {
+    let mut sql = ::std::format!("SELECT {}", input);
+    sql = ::std::format!("{missing:unsupported}");
+    db.execute_unprepared(&sql);
+}"#;
+    let report = compare(Path::new("src/service.rs"), source);
+    assert!(report.sql_incomplete);
+    assert!(report.legacy_only.iter().all(|(rule, _)| *rule != RAW_SQL_INTERP.id()));
+    assert!(report.witnesses.iter().any(|witness|
+        witness.key.0 == RAW_SQL_INTERP.id()
+        && source[witness.source.clone()].contains("SELECT")));
+}

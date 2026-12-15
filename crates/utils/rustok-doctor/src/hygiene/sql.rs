@@ -252,6 +252,9 @@ pub(super) mod flow_preview {
                 }
                 Expr::Macro(value) if value.attrs.is_empty() => {
                     let path = &value.mac.path;
+                    if path.segments.iter().any(|part| !matches!(&part.arguments, syn::PathArguments::None)) {
+                        return None;
+                    }
                     let mut segments = path.segments.iter();
                     let first = segments.next()?;
                     let valid = if first.ident == "format" {
@@ -286,30 +289,117 @@ pub(super) mod flow_preview {
         }
     }
 
-    fn format_dynamic(mac: &syn::Macro) -> Option<bool> {
+    #[derive(Debug, PartialEq, Eq)]
+    struct FormatAnalysis {
+        dynamic: bool,
+        // Only the plain Display subset is eligible for a static reset.
+        // More complex format specifications may be recognized without
+        // claiming type compatibility or a compiler-valid expansion.
+        plain: bool,
+    }
+
+    struct FormatArguments<'a> {
+        positional: Vec<&'a Expr>,
+        named: BTreeMap<String, &'a Expr>,
+        used_positional: BTreeSet<usize>,
+        used_named: BTreeSet<String>,
+        next: usize,
+        dynamic: bool,
+    }
+
+    impl FormatArguments<'_> {
+        fn reference(&mut self, argument: &str, count: bool) -> Option<()> {
+            let value = if argument.is_empty() || argument.bytes().all(|byte| byte.is_ascii_digit()) {
+                let index = if argument.is_empty() {
+                    let index = self.next;
+                    self.next = self.next.checked_add(1)?;
+                    index
+                } else { argument.parse::<usize>().ok()? };
+                let value = *self.positional.get(index)?;
+                self.used_positional.insert(index);
+                value
+            } else if re!(r"^[\p{XID_Start}_]\p{XID_Continue}*$").is_match(argument) {
+                if let Some(&value) = self.named.get(argument) {
+                    self.used_named.insert(argument.to_owned());
+                    value
+                } else {
+                    // An implicit capture is unresolved runtime input.
+                    self.dynamic = true;
+                    return Some(());
+                }
+            } else { return None; };
+            if count && static_argument(value) {
+                // Width and precision counts are usize, not arbitrary
+                // literals. Unsuffixed integer inference is permitted.
+                if !matches!(value, Expr::Lit(lit) if matches!(&lit.lit,
+                    syn::Lit::Int(number) if matches!(number.suffix(), "" | "usize")
+                        && number.base10_parse::<usize>().is_ok()))
+                {
+                    return None;
+                }
+            }
+            self.dynamic |= !static_argument(value);
+            Some(())
+        }
+
+        fn specification(&mut self, spec: &str) -> Option<()> {
+            // Bounded conventional format grammar, not macro expansion:
+            // fill/alignment, flags, width, precision and standard types.
+            // '*' precision consumes an implicit argument before the value.
+            let captures = re!(r"^(?:(?:[^{}\n])?[<^>])?[+-]?#?0?(?P<width>[0-9]+(?:\$)?|[\p{XID_Start}_]\p{XID_Continue}*\$)?(?:\.(?P<precision>\*|[0-9]+(?:\$)?|[\p{XID_Start}_]\p{XID_Continue}*\$))?(?:\?|x\?|X\?|[boxXpeE])?$")
+                .captures(spec)?;
+            if let Some(width) = captures.name("width") {
+                if let Some(reference) = width.as_str().strip_suffix('$') {
+                    self.reference(reference, true)?;
+                } else {
+                    width.as_str().parse::<usize>().ok()?;
+                }
+            }
+            if let Some(precision) = captures.name("precision") {
+                let precision = precision.as_str();
+                if precision == "*" {
+                    self.reference("", true)?;
+                } else if let Some(reference) = precision.strip_suffix('$') {
+                    self.reference(reference, true)?;
+                } else {
+                    precision.parse::<usize>().ok()?;
+                }
+            }
+            Some(())
+        }
+    }
+
+    fn format_analysis(mac: &syn::Macro) -> Option<FormatAnalysis> {
         let args = Punctuated::<Expr, syn::Token![,]>::parse_terminated
             .parse2(mac.tokens.clone()).ok()?;
         let Expr::Lit(template) = args.first()? else { return None; };
+        if !template.attrs.is_empty() { return None; }
         let syn::Lit::Str(template) = &template.lit else { return None; };
-        let mut named = BTreeSet::new();
-        let mut dynamic = false;
+        if !template.suffix().is_empty() { return None; }
+        let mut arguments = FormatArguments {
+            positional: Vec::new(), named: BTreeMap::new(),
+            used_positional: BTreeSet::new(), used_named: BTreeSet::new(),
+            next: 0, dynamic: false,
+        };
         for argument in args.iter().skip(1) {
-            let value = if let Expr::Assign(assignment) = argument {
+            if let Expr::Assign(assignment) = argument {
                 let Expr::Path(path) = assignment.left.as_ref() else { return None; };
                 if path.qself.is_some() || !path.attrs.is_empty() || !assignment.attrs.is_empty() {
                     return None;
                 }
-                named.insert(path.path.get_ident()?.to_string());
-                assignment.right.as_ref()
+                let name = path.path.get_ident()?.to_string();
+                if arguments.named.insert(name, assignment.right.as_ref()).is_some() {
+                    return None;
+                }
             } else {
-                argument
-            };
-            dynamic |= !static_argument(value);
+                // Rust requires positional arguments before named ones.
+                if !arguments.named.is_empty() { return None; }
+                arguments.positional.push(argument);
+            }
         }
-        let name = re!(r"^[\p{XID_Start}_]\p{XID_Continue}*$");
-        let count = re!(r"([\p{XID_Start}_]\p{XID_Continue}*)\$");
         let template = template.value();
         let bytes = template.as_bytes();
+        let mut plain = true;
         let mut cursor = 0;
         while cursor < bytes.len() {
             match bytes[cursor] {
@@ -320,21 +410,36 @@ pub(super) mod flow_preview {
                     if field.contains('{') { return None; }
                     let (argument, spec) = field.split_once(':').unwrap_or((field, ""));
                     let argument = argument.trim();
-                    if name.is_match(argument) {
-                        dynamic |= !named.contains(argument);
-                    } else if !argument.is_empty() && !argument.bytes().all(|byte| byte.is_ascii_digit()) {
-                        return None;
-                    }
-                    for capture in count.captures_iter(spec) {
-                        dynamic |= !named.contains(&capture[1]);
-                    }
+                    plain &= spec.is_empty();
+                    arguments.specification(spec)?;
+                    arguments.reference(argument, false)?;
                     cursor = end + 1;
                 }
                 b'}' => return None,
                 _ => cursor += 1,
             }
         }
-        Some(dynamic)
+        // Missing, duplicate and unused explicit arguments must not be
+        // interpreted as a successful static replacement.
+        if arguments.used_positional.len() != arguments.positional.len()
+            || arguments.used_named.len() != arguments.named.len()
+        {
+            return None;
+        }
+        Some(FormatAnalysis { dynamic: arguments.dynamic, plain })
+    }
+
+    fn owned_format(mut expr: &Expr, mac: &syn::ExprMacro) -> bool {
+        for _ in 0..128 {
+            match expr {
+                Expr::Paren(value) if value.attrs.is_empty() => expr = &value.expr,
+                Expr::Group(value) if value.attrs.is_empty() => expr = &value.expr,
+                Expr::Macro(value) => return std::ptr::eq(value, mac),
+                // A borrowed format is not an owned replacement.
+                _ => return false,
+            }
+        }
+        false
     }
 
     fn absolute_string(path: &syn::Path, method: Option<&str>) -> bool {
@@ -385,13 +490,14 @@ pub(super) mod flow_preview {
             // shadowable macro name is still an opaque RHS. Dynamic qualified
             // formatting contributes its own direct origin, not unrelated
             // local properties. This is a syntactic preview contract.
-            let absolute = value.mac.path.leading_colon.is_some()
-                && value.mac.path.segments.len() == 2;
-            match format_dynamic(&value.mac) {
-                Some(dynamic) if absolute =>
-                    Independent(dynamic.then_some((format.start, format.end))),
-                Some(true) => Candidate((format.start, format.end)),
-                Some(false) => Unknown,
+            let independent = value.mac.path.leading_colon.is_some()
+                && value.mac.path.segments.len() == 2 && owned_format(expr, value);
+            match format_analysis(&value.mac) {
+                Some(analysis) if independent && analysis.dynamic =>
+                    Independent(Some((format.start, format.end))),
+                Some(analysis) if analysis.dynamic => Candidate((format.start, format.end)),
+                Some(analysis) if independent && analysis.plain => Independent(None),
+                Some(_) => Unknown,
                 None => { incomplete.set(true); Unknown }
             }
         };
@@ -1009,6 +1115,75 @@ fn f(db: Db, value: i32) {
         let result = preview(text).unwrap();
         assert!(!result.incomplete);
         assert_eq!(result.candidates.len(), 4);
+    }
+
+    #[test]
+    fn format_argument_indices_counts_and_usage_are_checked() {
+        fn check(source: &str) -> Option<FormatAnalysis> {
+            let mac: syn::Macro = syn::parse_str(source).unwrap();
+            format_analysis(&mac)
+        }
+        for source in [
+            r#"format!("{}")"#, r#"format!("{2}", 1)"#,
+            r#"format!("{0}", 1, 2)"#, r#"format!("literal", unused = 1)"#,
+            r#"format!("{id}", id = 1, id = 2)"#, r#"format!("{id} {}", id = 1, 2)"#,
+            r#"format!("{:.*}", 1)"#, r#"format!("{:width$}", 1, width = "x")"#,
+            r#"format!("{:invalid}", 1)"#, r#"format!("{:.missing}", 1)"#,
+        ] {
+            assert_eq!(check(source), None, "{source}");
+        }
+        for source in [
+            r#"format!("{0} {} {id}", 1, id = "literal")"#,
+            r#"format!("{{}} {0:1$}", 1, 3)"#,
+            r#"format!("{:.*}", 2, 1.5)"#,
+            r#"format!("{1:.*}", 2, 1.5)"#,
+        ] {
+            assert_eq!(check(source).map(|analysis| analysis.dynamic), Some(false), "{source}");
+        }
+        for source in [
+            r#"format!("{value}")"#, r#"format!("{0:width$}", 1)"#,
+            r#"format!("{:.*}", precision, 1.5)"#,
+            r#"format!("{0:.1$}", 1.5, precision)"#,
+        ] {
+            assert_eq!(check(source).map(|analysis| analysis.dynamic), Some(true), "{source}");
+        }
+    }
+
+    #[test]
+    fn unsupported_static_replacements_preserve_previous_positive_origin() {
+        for replacement in [
+            r#"::std::format!("{}")"#,
+            r#"::std::format!("{2}", 1)"#,
+            r#"::std::format!("literal", 1)"#,
+            r#"::std::format!("{:unrecognized}", 1)"#,
+        ] {
+            let text = format!(r#"fn f(db: Db, value: i32) {{
+                let mut sql = ::std::format!("SELECT {{}}", value);
+                sql = {replacement};
+                db.execute_unprepared(&sql);
+            }}"#);
+            let result = preview(&text).unwrap();
+            assert!(result.incomplete, "{replacement}");
+            assert_eq!(result.candidates.len(), 1, "{replacement}");
+            assert!(result.candidates[0].formats.iter().any(|range|
+                text[range.clone()].contains("SELECT")));
+        }
+    }
+
+    #[test]
+    fn nonplain_and_borrowed_static_formats_do_not_clear_positive_origin() {
+        for replacement in [r#"::std::format!("{:.2}", 1.5)"#,
+            r#"&::std::format!("{}", 1)"#] {
+            let text = format!(r#"fn f(db: Db, value: i32) {{
+                let mut sql = ::std::format!("SELECT {{}}", value);
+                sql = {replacement};
+                db.execute_unprepared(&sql);
+            }}"#);
+            let result = preview(&text).unwrap();
+            assert_eq!(result.candidates.len(), 1, "{replacement}");
+            assert!(result.candidates[0].formats.iter().any(|range|
+                text[range.clone()].contains("SELECT")));
+        }
     }
 
     #[test]

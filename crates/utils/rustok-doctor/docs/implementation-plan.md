@@ -224,15 +224,23 @@ target work and evidence, not functionality that already exists.
   Add Auth lifecycle, Outbox migration and Taxonomy owner sync to fixed
   corpus (eight files; production positives not yet measured). Three
   regression fixtures authored, unrun. Input main: `9cef45cb75742e6bb3c038fccf6ee1e8cd18fa35`.
-- Next implementation task: D04.3 — reconcile known fixture deltas and
-  unsupported/fallback coverage, strengthen SQL format classification,
-  and add known production positive corpus cases. Named decision
-  reassignment, nested success expressions, capture and macro expansion,
-  alias completeness, type resolution and arbitrary mutations remain
-  limited. D04.1/D04.2 scoped verification, D03 real-consumer exit evidence
-  and actual corpus results remain outstanding; no verified closure or cutover.
+- D04.3 SQL semantic reconciliation slice: explicit positional/named
+  argument accounting, implicit capture and width/precision references,
+  bounded standard specification grammar, missing/unused/duplicate
+  argument rejection and conservative unsupported-template coverage.
+  Only absolute owned plain static formats opt into evidence reset;
+  borrowed or nonplain static expressions retain possible prior evidence.
+  Four regression fixtures authored, unrun. Input main: `2d41425a66bbf45d943438029a42a7239934079d`.
+- Next implementation task: D04.3 — reconcile Validation scope and
+  conditional evidence, add known production positive corpus cases and
+  document fallback/cutover contract. Format recognition remains syntactic:
+  no macro expansion, type checking, literal range proof or general SQL
+  taint analysis. Named decision reassignment, nested success expressions,
+  captures, alias completeness and arbitrary mutations remain limited.
+  D04.1/D04.2 scoped verification, D03 real-consumer exit evidence and
+  actual corpus results remain outstanding; no verified closure or cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D04.3 evidence and baseline reconciliation (see above).
+- Latest implementation slice: D04.3 SQL format semantic reconciliation (see above).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
