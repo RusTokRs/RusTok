@@ -83,15 +83,11 @@ impl RustPatternVisitor<'_> {
     fn add_at(
         &mut self,
         spans: EvidenceSpans,
-        pattern_id: crate::catalog::Rule,
-        rule_name: &'static str,
-        severity: Severity,
-        message: impl Into<String>,
-        suggested_fix: impl Into<String>,
+        contract: crate::hygiene::flow_diagnostics::Contract,
     ) {
         let line = spans.0.start().line;
         if line == 0 { return; }
-        self.add(line, pattern_id, rule_name, severity, message, suggested_fix);
+        self.add(line, contract.rule, contract.name, contract.severity, contract.message, contract.fix);
         if let Some(observation) = self.observations.last_mut() {
             observation.2 = Some(spans);
         }

@@ -258,7 +258,7 @@ pub(super) fn check(
 // D04.1 dataflow producer, compiled but not approved for default reporting.
 pub(super) mod flow_preview {
     use crate::{catalog::rule::RAW_SQL_INTERP, dataflow};
-    use super::super::{Confidence, Evidence, Finding, Severity, parity_preview::Witness};
+    use super::super::{Confidence, Evidence, Finding, flow_diagnostics, parity_preview::Witness};
     use std::path::Path;
 
     // Render independently from legacy findings. Keep the existing public
@@ -278,16 +278,17 @@ pub(super) mod flow_preview {
                 || original.get(witness.sink.clone()) != Some("execute_unprepared")
                 || !original.get(witness.source.clone()).is_some_and(|text| !text.is_empty())
             { return None; }
+            let contract = flow_diagnostics::RAW_SQL;
             let finding = Finding {
-                pattern_id: RAW_SQL_INTERP.id(),
-                rule_name: "Unprepared SQL Interpolation",
-                severity: Severity::Critical,
+                pattern_id: contract.rule.id(),
+                rule_name: contract.name,
+                severity: contract.severity,
                 confidence: Confidence::Heuristic,
                 file: file.clone(),
                 line: witness.key.1,
                 content: line.code.trim().to_owned(),
-                message: "Unprepared SQL contains formatted values. Verify their origin and parameterize query data.".to_owned(),
-                suggested_fix: Some("Statement::from_sql_and_values(db.get_database_backend(), sql, values)".to_owned()),
+                message: contract.message.to_owned(),
+                suggested_fix: Some(contract.fix.to_owned()),
                 evidence: Evidence::Lexical,
             };
             // A public line key cannot silently collapse multiple witnesses.

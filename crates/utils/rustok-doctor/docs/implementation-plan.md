@@ -396,6 +396,14 @@ target work and evidence, not functionality that already exists.
   now fails closed instead of asserting in production selection. No CLI
   switch, no approved rules and no legacy removal. Two regression fixtures
   authored, unrun; input main: `05a014afa01e6e9e024ecea76d785c9f7b9cd736`.
+- D04.3 diagnostic contract consolidation (D04.4 preparation): share the
+  existing public IDs, titles, severity, messages and fixes between legacy
+  and dataflow, including separate guard-target mismatch variants and
+  dynamic receiver messages. Detection/evidence remain independent; the
+  common metadata is no longer an independent parity oracle, so pin rule
+  IDs, titles, severity and lexical interpolation in a regression fixture.
+  No rule activation or detector removal. Fixture authored, unrun.
+  Input main: `6d5e046a2fea92d59561c33ac98ab07805300f7e`.
 - Next implementation task: D04.3 — execute scoped checks and corpus runner,
   identify representative verified production positives for missing rules,
   review remaining diagnostic-anchor and semantic deltas, and record per-rule
@@ -404,7 +412,7 @@ target work and evidence, not functionality that already exists.
   actual corpus results remain outstanding. The rehearsal is not a
   production selector, and no rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D04.3 dormant production wiring (see above).
+- Latest implementation slice: D04.3 diagnostic contract consolidation (see above).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.

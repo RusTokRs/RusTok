@@ -72,6 +72,100 @@ pub struct Finding {
     pub evidence: Evidence,
 }
 
+// One public diagnostic contract per migrated rule variant. Detection and
+// evidence selection remain independent between legacy and dataflow.
+mod flow_diagnostics {
+    use super::{Rule, Severity};
+    use crate::catalog::rule::*;
+
+    #[derive(Clone, Copy)]
+    pub(super) struct Contract {
+        pub(super) rule: Rule,
+        pub(super) name: &'static str,
+        pub(super) severity: Severity,
+        pub(super) message: &'static str,
+        pub(super) fix: &'static str,
+    }
+
+    pub(super) const INVERTED_RESULT_GUARD: Contract = Contract {
+        rule: RUST_INVERTED_RESULT_GUARD,
+        name: "Result Guard Returns Opposite Outcome",
+        severity: Severity::High,
+        message: "A direct is_err guard returns Ok(()) or an is_ok guard returns Err. The visible return reverses the conventional result status.",
+        fix: "Verify the owner contract and polarity. Preserve deliberate recovery, compensation, or error translation; otherwise propagate the correct outcome.",
+    };
+
+    pub(super) const IGNORED_VALIDATION_RESULT: Contract = Contract {
+        rule: RUST_IGNORED_VALIDATION_RESULT,
+        name: "Validation-Like Call Result Discarded",
+        severity: Severity::High,
+        message: "A validation- or admission-shaped call is used as a statement or assigned to a wildcard, without visible propagation or inspection of its result.",
+        fix: "Verify the actual return contract. Propagate errors or enforce the boolean decision; retain intentional unit-returning or side-effect-only validation.",
+    };
+
+    pub(super) const VALIDATION_BEFORE_SUCCESS: Contract = Contract {
+        rule: RUST_VALIDATION_BEFORE_SUCCESS,
+        name: "Named Validation Result Before Unconditional Success",
+        severity: Severity::High,
+        message: "A validation-like result is bound to a name immediately before returning Ok(()), without inspecting or propagating it.",
+        fix: "Review the actual validation contract. Enforce the returned decision or propagate its error; retain intentional unit-returning validation and explicitly justified success policies.",
+    };
+
+    pub(super) const ADMISSION_TARGET_MISMATCH: Contract = Contract {
+        rule: RUST_GUARD_TARGET_MISMATCH,
+        name: "Admission Check and Mutation Use Different Names",
+        severity: Severity::High,
+        message: "A rejecting authorization-like guard checks one simple argument, but the immediately following mutation uses a different one.",
+        fix: "Verify that the admission decision covers the actual mutation target and tenant/scope. An actor, parent or capability may deliberately differ from the target; names alone cannot prove a bypass.",
+    };
+
+    pub(super) const UNWRAP_TARGET_MISMATCH: Contract = Contract {
+        rule: RUST_GUARD_TARGET_MISMATCH,
+        name: "Guard and Unwrap Use Different Names",
+        severity: Severity::Medium,
+        message: "An early rejection guard checks one named Option/Result-like receiver, but the next unwrap or expect consumes a different receiver.",
+        fix: "Verify which value the guard is meant to protect. Use the matching checked value or establish an independent invariant for the consumed receiver.",
+    };
+
+    pub(super) const MUTATION_BEFORE_VALIDATION: Contract = Contract {
+        rule: RUST_MUTATION_BEFORE_VALIDATION,
+        name: "Mutation Precedes Rejecting Validation",
+        severity: Severity::High,
+        message: "A mutation-shaped call propagates its own error before a rejecting validation/admission guard checks the same simple argument.",
+        fix: "Verify whether this check is a precondition or postcondition. Enforce preconditions before side effects; for postconditions preserve transactional rollback or explicit recovery.",
+    };
+
+    pub(super) const VALIDATION_RESULT_REPLACED: Contract = Contract {
+        rule: RUST_VALIDATION_RESULT_REPLACED,
+        name: "Validation Result Replaced With Boolean",
+        severity: Severity::High,
+        message: "A validation-like result is bound and immediately replaced with a boolean literal under the same name.",
+        fix: "Check whether the original decision should control admission. Keep deliberate policy overrides explicit and independently justified.",
+    };
+
+    pub(super) const STALE_VALIDATION: Contract = Contract {
+        rule: RUST_STALE_VALIDATION,
+        name: "Checked Value Replaced Before Mutation",
+        severity: Severity::High,
+        message: "A validation-like check covers an earlier value of a simple name that is replaced before the mutation uses it, without a fresh visible check.",
+        fix: "Validate the final target/value or bind the validated value to the operation. Check intentional normalization and any invariant preserved by the replacement.",
+    };
+
+    pub(super) const RAW_SQL: Contract = Contract {
+        rule: RAW_SQL_INTERP,
+        name: "Unprepared SQL Interpolation",
+        severity: Severity::Critical,
+        message: "Unprepared SQL contains formatted values. Verify their origin and parameterize query data.",
+        fix: "Statement::from_sql_and_values(db.get_database_backend(), sql, values)",
+    };
+
+    pub(super) fn check_then_unwrap(var: &str) -> (&'static str, Severity, String, String) {
+        ("Check-Then-Unwrap Anti-Pattern", Severity::High,
+            format!("Check-then-unwrap pattern on '{var}'. Checking with .is_some() or .is_ok() followed by .unwrap() or .expect() bypasses type safety and risks panics."),
+            format!("Use idiomatic pattern matching 'if let Some(val) = {var}' or 'if let Ok(val) = {var}'."))
+    }
+}
+
 struct Scan<'a> {
     file: String,
     lines: &'a [source::SourceLine<'a>],
@@ -1311,18 +1405,8 @@ fn check_rules(
                 let sink = sinks.next().filter(|_| sinks.next().is_none());
                 let anchor = guard.as_ref().map(|range| range.start);
                 observe_occurrence(number, CHECK_THEN_UNWRAP.id(), anchor, guard.zip(sink));
-                scan.add(
-                    number,
-                    CHECK_THEN_UNWRAP,
-                    "Check-Then-Unwrap Anti-Pattern",
-                    Severity::High,
-                    format!(
-                        "Check-then-unwrap pattern on '{var}'. Checking with .is_some() or .is_ok() followed by .unwrap() or .expect() bypasses type safety and risks panics."
-                    ),
-                    format!(
-                        "Use idiomatic pattern matching 'if let Some(val) = {var}' or 'if let Ok(val) = {var}'."
-                    ),
-                );
+                let (name, severity, message, fix) = flow_diagnostics::check_then_unwrap(var);
+                scan.add(number, CHECK_THEN_UNWRAP, name, severity, message, fix);
             }
         }
 
@@ -1655,9 +1739,9 @@ fn check_rules(
         let syntax_window = scan.syntax_window(index, 16);
         if let Some((anchor, endpoints)) = sql::check(code_window, syntax_window, depth, lines[index].start, sql_bindings) {
             observe_occurrence(number, RAW_SQL_INTERP.id(), Some(anchor), endpoints);
-            scan.add(number, RAW_SQL_INTERP, "Unprepared SQL Interpolation", Severity::Critical,
-                "Unprepared SQL contains formatted values. Verify their origin and parameterize query data.",
-                "Statement::from_sql_and_values(db.get_database_backend(), sql, values)");
+            let contract = flow_diagnostics::RAW_SQL;
+            scan.add(number, contract.rule, contract.name, contract.severity,
+                contract.message, contract.fix);
         }
     }
     if !test_context {
@@ -1821,4 +1905,28 @@ fn check_rules(
             "Cloning input field immediately before a validation check. Validate borrowed reference first.",
             "Validate with &input.field or .as_deref() first, clone only after validation passes.");
     }
+}
+
+#[test]
+fn migrated_contracts_pin_public_ids_and_severity() {
+    use flow_diagnostics::*;
+    let contracts = [RAW_SQL, INVERTED_RESULT_GUARD, IGNORED_VALIDATION_RESULT,
+        VALIDATION_BEFORE_SUCCESS, ADMISSION_TARGET_MISMATCH, UNWRAP_TARGET_MISMATCH,
+        MUTATION_BEFORE_VALIDATION, VALIDATION_RESULT_REPLACED, STALE_VALIDATION];
+    let expected = [
+        ("P-RAW-SQL-INTERP", Severity::Critical, "Unprepared SQL Interpolation"),
+        ("P-RUST-INVERTED-RESULT-GUARD", Severity::High, "Result Guard Returns Opposite Outcome"),
+        ("P-RUST-IGNORED-VALIDATION-RESULT", Severity::High, "Validation-Like Call Result Discarded"),
+        ("P-RUST-VALIDATION-BEFORE-SUCCESS", Severity::High, "Named Validation Result Before Unconditional Success"),
+        ("P-RUST-GUARD-TARGET-MISMATCH", Severity::High, "Admission Check and Mutation Use Different Names"),
+        ("P-RUST-GUARD-TARGET-MISMATCH", Severity::Medium, "Guard and Unwrap Use Different Names"),
+        ("P-RUST-MUTATION-BEFORE-VALIDATION", Severity::High, "Mutation Precedes Rejecting Validation"),
+        ("P-RUST-VALIDATION-RESULT-REPLACED", Severity::High, "Validation Result Replaced With Boolean"),
+        ("P-RUST-STALE-VALIDATION", Severity::High, "Checked Value Replaced Before Mutation"),
+    ];
+    assert_eq!(contracts.map(|c| (c.rule.id(), c.severity, c.name)), expected);
+    let (name, severity, message, fix) = check_then_unwrap("value");
+    assert_eq!((name, severity), ("Check-Then-Unwrap Anti-Pattern", Severity::High));
+    assert_eq!(message, "Check-then-unwrap pattern on 'value'. Checking with .is_some() or .is_ok() followed by .unwrap() or .expect() bypasses type safety and risks panics.");
+    assert_eq!(fix, "Use idiomatic pattern matching 'if let Some(val) = value' or 'if let Ok(val) = value'.");
 }

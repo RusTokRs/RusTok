@@ -1,5 +1,6 @@
 use super::{RustPatternVisitor, local_path_name, predicate_method_name, strip_parens};
 use crate::catalog::rule::*;
+use crate::hygiene::flow_diagnostics;
 use syn::spanned::Spanned;
 use syn::{BinOp, Block, Expr, ExprBinary, ExprForLoop, ExprIf, ExprMatch, ExprMethodCall, ExprStruct, Ident, Lit, Pat, Stmt, UnOp};
 
@@ -1419,9 +1420,7 @@ impl RustPatternVisitor<'_> {
                 || (check.method == "is_ok" && result_constructor(result, "Err")))
         {
             self.add_at(
-                (item.span(), item.cond.span(), item.then_branch.span()), RUST_INVERTED_RESULT_GUARD, "Result Guard Returns Opposite Outcome", super::Severity::High,
-                "A direct is_err guard returns Ok(()) or an is_ok guard returns Err. The visible return reverses the conventional result status.",
-                "Verify the owner contract and polarity. Preserve deliberate recovery, compensation, or error translation; otherwise propagate the correct outcome.",
+                (item.span(), item.cond.span(), item.then_branch.span()), flow_diagnostics::INVERTED_RESULT_GUARD,
             );
         }
     }
@@ -1445,9 +1444,7 @@ impl RustPatternVisitor<'_> {
         }
         if call_name(expr).is_some_and(|method| predicate_method_name(&method.to_string())) {
             self.add_at(
-                (expr.span(), expr.span(), expr.span()), RUST_IGNORED_VALIDATION_RESULT, "Validation-Like Call Result Discarded", super::Severity::High,
-                "A validation- or admission-shaped call is used as a statement or assigned to a wildcard, without visible propagation or inspection of its result.",
-                "Verify the actual return contract. Propagate errors or enforce the boolean decision; retain intentional unit-returning or side-effect-only validation.",
+                (expr.span(), expr.span(), expr.span()), flow_diagnostics::IGNORED_VALIDATION_RESULT,
             );
         }
         if arithmetic(expr) {
@@ -1480,9 +1477,7 @@ impl RustPatternVisitor<'_> {
                 && call_name(value).is_some_and(|method| predicate_method_name(&method.to_string()))
             {
                 self.add_at(
-                    (second.span(), value.span(), second.span()), RUST_VALIDATION_BEFORE_SUCCESS, "Named Validation Result Before Unconditional Success", super::Severity::High,
-                    "A validation-like result is bound to a name immediately before returning Ok(()), without inspecting or propagating it.",
-                    "Review the actual validation contract. Enforce the returned decision or propagate its error; retain intentional unit-returning validation and explicitly justified success policies.",
+                    (second.span(), value.span(), second.span()), flow_diagnostics::VALIDATION_BEFORE_SUCCESS,
                 );
             }
             if let Some(value) = discarded(first).or_else(|| local_binding(first).map(|(_, value)| value))
@@ -1502,9 +1497,7 @@ impl RustPatternVisitor<'_> {
             && admission_name(guard.method) && guard.argument != operation.argument
         {
             self.add_at(
-                (second.span(), first.span(), second.span()), RUST_GUARD_TARGET_MISMATCH, "Admission Check and Mutation Use Different Names", super::Severity::High,
-                "A rejecting authorization-like guard checks one simple argument, but the immediately following mutation uses a different one.",
-                "Verify that the admission decision covers the actual mutation target and tenant/scope. An actor, parent or capability may deliberately differ from the target; names alone cannot prove a bypass.",
+                (second.span(), first.span(), second.span()), flow_diagnostics::ADMISSION_TARGET_MISMATCH,
             );
         }
 
@@ -1512,9 +1505,7 @@ impl RustPatternVisitor<'_> {
             && checked != consumed
         {
             self.add_at(
-                (second.span(), first.span(), second.span()), RUST_GUARD_TARGET_MISMATCH, "Guard and Unwrap Use Different Names", super::Severity::Medium,
-                "An early rejection guard checks one named Option/Result-like receiver, but the next unwrap or expect consumes a different receiver.",
-                "Verify which value the guard is meant to protect. Use the matching checked value or establish an independent invariant for the consumed receiver.",
+                (second.span(), first.span(), second.span()), flow_diagnostics::UNWRAP_TARGET_MISMATCH,
             );
         }
 
@@ -1523,9 +1514,7 @@ impl RustPatternVisitor<'_> {
             && operation.argument == guard.argument
         {
             self.add_at(
-                (second.span(), second.span(), first.span()), RUST_MUTATION_BEFORE_VALIDATION, "Mutation Precedes Rejecting Validation", super::Severity::High,
-                "A mutation-shaped call propagates its own error before a rejecting validation/admission guard checks the same simple argument.",
-                "Verify whether this check is a precondition or postcondition. Enforce preconditions before side effects; for postconditions preserve transactional rollback or explicit recovery.",
+                (second.span(), second.span(), first.span()), flow_diagnostics::MUTATION_BEFORE_VALIDATION,
             );
         }
 
@@ -1549,9 +1538,7 @@ impl RustPatternVisitor<'_> {
             && binding == next_binding && bool_literal(value)
         {
             self.add_at(
-                (second.span(), expr.span(), value.span()), RUST_VALIDATION_RESULT_REPLACED, "Validation Result Replaced With Boolean", super::Severity::High,
-                "A validation-like result is bound and immediately replaced with a boolean literal under the same name.",
-                "Check whether the original decision should control admission. Keep deliberate policy overrides explicit and independently justified.",
+                (second.span(), expr.span(), value.span()), flow_diagnostics::VALIDATION_RESULT_REPLACED,
             );
         }
 
@@ -1630,9 +1617,7 @@ impl RustPatternVisitor<'_> {
         };
         if fallible_mutation(target).is_some_and(|call| call.argument == changed) {
             self.add_at(
-                (target.span(), guard_statement.span(), target.span()), RUST_STALE_VALIDATION, "Checked Value Replaced Before Mutation", super::Severity::High,
-                "A validation-like check covers an earlier value of a simple name that is replaced before the mutation uses it, without a fresh visible check.",
-                "Validate the final target/value or bind the validated value to the operation. Check intentional normalization and any invariant preserved by the replacement.",
+                (target.span(), guard_statement.span(), target.span()), flow_diagnostics::STALE_VALIDATION,
             );
         }
     }

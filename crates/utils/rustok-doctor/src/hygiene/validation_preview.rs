@@ -379,7 +379,7 @@ pub(super) const RULES: [&str; 8] = [
     "P-RUST-VALIDATION-RESULT-REPLACED", "P-RUST-STALE-VALIDATION",
 ];
 
-use super::{Confidence, Evidence, Finding, Severity, parity_preview::{Key, Observed, Witness}};
+use super::{Confidence, Evidence, Finding, Severity, flow_diagnostics, parity_preview::{Key, Observed, Witness}};
 
 // Build the existing public contract from the selected source/sink pair,
 // not from a legacy Finding. Rule variants with different messages must
@@ -397,29 +397,27 @@ fn metadata(rule: &str, source: &str, sink: &str)
         let var = receiver.path.get_ident()?.to_string();
         if !var.as_bytes().first().is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
             || !var.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') { return None; }
-        return Some(("Check-Then-Unwrap Anti-Pattern", Severity::High,
-            format!("Check-then-unwrap pattern on '{var}'. Checking with .is_some() or .is_ok() followed by .unwrap() or .expect() bypasses type safety and risks panics."),
-            format!("Use idiomatic pattern matching 'if let Some(val) = {var}' or 'if let Ok(val) = {var}'."),
-            Evidence::Lexical));
+        let (name, severity, message, fix) = flow_diagnostics::check_then_unwrap(&var);
+        return Some((name, severity, message, fix, Evidence::Lexical));
     }
-    let (name, severity, message, fix) = match rule {
-        id if id == RUST_INVERTED_RESULT_GUARD.id() => ("Result Guard Returns Opposite Outcome", Severity::High, "A direct is_err guard returns Ok(()) or an is_ok guard returns Err. The visible return reverses the conventional result status.", "Verify the owner contract and polarity. Preserve deliberate recovery, compensation, or error translation; otherwise propagate the correct outcome."),
-        id if id == RUST_IGNORED_VALIDATION_RESULT.id() => ("Validation-Like Call Result Discarded", Severity::High, "A validation- or admission-shaped call is used as a statement or assigned to a wildcard, without visible propagation or inspection of its result.", "Verify the actual return contract. Propagate errors or enforce the boolean decision; retain intentional unit-returning or side-effect-only validation."),
-        id if id == RUST_VALIDATION_BEFORE_SUCCESS.id() => ("Named Validation Result Before Unconditional Success", Severity::High, "A validation-like result is bound to a name immediately before returning Ok(()), without inspecting or propagating it.", "Review the actual validation contract. Enforce the returned decision or propagate its error; retain intentional unit-returning validation and explicitly justified success policies."),
+    let contract = match rule {
+        id if id == RUST_INVERTED_RESULT_GUARD.id() => flow_diagnostics::INVERTED_RESULT_GUARD,
+        id if id == RUST_IGNORED_VALIDATION_RESULT.id() => flow_diagnostics::IGNORED_VALIDATION_RESULT,
+        id if id == RUST_VALIDATION_BEFORE_SUCCESS.id() => flow_diagnostics::VALIDATION_BEFORE_SUCCESS,
         id if id == RUST_GUARD_TARGET_MISMATCH.id() => {
             let operation: Expr = syn::parse_str(sink).ok()?;
             match operation {
-                Expr::Try(_) => ("Admission Check and Mutation Use Different Names", Severity::High, "A rejecting authorization-like guard checks one simple argument, but the immediately following mutation uses a different one.", "Verify that the admission decision covers the actual mutation target and tenant/scope. An actor, parent or capability may deliberately differ from the target; names alone cannot prove a bypass."),
-                Expr::MethodCall(call) if call.method == "unwrap" || call.method == "expect" => ("Guard and Unwrap Use Different Names", Severity::Medium, "An early rejection guard checks one named Option/Result-like receiver, but the next unwrap or expect consumes a different receiver.", "Verify which value the guard is meant to protect. Use the matching checked value or establish an independent invariant for the consumed receiver."),
+                Expr::Try(_) => flow_diagnostics::ADMISSION_TARGET_MISMATCH,
+                Expr::MethodCall(call) if call.method == "unwrap" || call.method == "expect" => flow_diagnostics::UNWRAP_TARGET_MISMATCH,
                 _ => return None,
             }
         }
-        id if id == RUST_MUTATION_BEFORE_VALIDATION.id() => ("Mutation Precedes Rejecting Validation", Severity::High, "A mutation-shaped call propagates its own error before a rejecting validation/admission guard checks the same simple argument.", "Verify whether this check is a precondition or postcondition. Enforce preconditions before side effects; for postconditions preserve transactional rollback or explicit recovery."),
-        id if id == RUST_VALIDATION_RESULT_REPLACED.id() => ("Validation Result Replaced With Boolean", Severity::High, "A validation-like result is bound and immediately replaced with a boolean literal under the same name.", "Check whether the original decision should control admission. Keep deliberate policy overrides explicit and independently justified."),
-        id if id == RUST_STALE_VALIDATION.id() => ("Checked Value Replaced Before Mutation", Severity::High, "A validation-like check covers an earlier value of a simple name that is replaced before the mutation uses it, without a fresh visible check.", "Validate the final target/value or bind the validated value to the operation. Check intentional normalization and any invariant preserved by the replacement."),
+        id if id == RUST_MUTATION_BEFORE_VALIDATION.id() => flow_diagnostics::MUTATION_BEFORE_VALIDATION,
+        id if id == RUST_VALIDATION_RESULT_REPLACED.id() => flow_diagnostics::VALIDATION_RESULT_REPLACED,
+        id if id == RUST_STALE_VALIDATION.id() => flow_diagnostics::STALE_VALIDATION,
         _ => return None,
     };
-    Some((name, severity, message.to_owned(), fix.to_owned(), Evidence::Ast))
+    Some((contract.name, contract.severity, contract.message.to_owned(), contract.fix.to_owned(), Evidence::Ast))
 }
 
 // Keep projection per rule so an invalid witness in another rule cannot
