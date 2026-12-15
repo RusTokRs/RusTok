@@ -310,10 +310,12 @@ jobs:
         with:
           toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-      - name: Verify the default build matches modules.toml
+      - name: Verify module selection and Newsletter migration wiring
         run: |
           node --test scripts/ci/modules-manifest-features.test.mjs
           node scripts/ci/modules-manifest-features.mjs --check
+          npm run verify:newsletter:fba
+          npm run test:verify:newsletter:fba
       - name: Keep browser effects out of the default native SSR graph
         run: |
           graph="$(cargo tree --locked -p rustok-server --edges normal,features --invert reactive_graph)"

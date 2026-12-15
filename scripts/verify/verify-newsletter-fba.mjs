@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { maskRustNonCode } from './native-module-layout.mjs';
+import { cargoFeatureGraph } from '../ci/modules-manifest-features.mjs';
 
 const owner = 'crates/modules/rustok-newsletter/';
 const registryPath = 'contracts/newsletter-fba-registry.json';
@@ -11,8 +12,59 @@ const portName = 'NewsletterCampaignPort';
 const portSource = owner + 'ports/src/lib.rs';
 const implSource = owner + 'src/ports/mod.rs';
 
+// Check the minimal server feature, not the default profile: another
+// default feature must not accidentally hide a missing Newsletter edge.
+function requireMigrationFeature(read, manifest, feature, required) {
+  const graph = cargoFeatureGraph(read(manifest));
+  const pending = [feature];
+  const reachable = new Set();
+  while (pending.length) {
+    const name = pending.pop();
+    if (reachable.has(name)) continue;
+    reachable.add(name);
+    pending.push(...(graph.get(name) ?? []));
+  }
+  if (!graph.has(feature) || !reachable.has(required)) {
+    throw new Error(`Newsletter migration wiring: ${manifest} [features].${feature} must enable ${required}`);
+  }
+}
+
+function verifyNewsletterMigrationWiring(read) {
+  requireMigrationFeature(read, 'apps/server/Cargo.toml',
+    'mod-newsletter', 'rustok-installer-persistence/newsletter-schema');
+  requireMigrationFeature(read, 'crates/utils/rustok-installer-persistence/Cargo.toml',
+    'newsletter-schema', 'rustok-migrations/newsletter-schema');
+  requireMigrationFeature(read, 'crates/utils/rustok-migrations/Cargo.toml',
+    'newsletter-schema', 'dep:rustok-newsletter');
+  requireMigrationFeature(read, `${owner}Cargo.toml`,
+    'migrations', 'dep:sea-orm-migration');
+
+  const inventory = read('crates/utils/rustok-migrations/src/lib.rs');
+  const masked = maskRustNonCode(inventory);
+  const beginning = /\bfn\s+module_migration_sources\s*\([^)]*\)[^{]*\{/.exec(masked);
+  if (!beginning) throw new Error('Newsletter migration wiring: canonical inventory is missing');
+  const from = beginning.index + beginning[0].length;
+  let to = from, depth = 1;
+  for (; to < masked.length && depth > 0; to++) {
+    if (masked[to] === '{') depth++;
+    else if (masked[to] === '}') depth--;
+  }
+  const source = masked.slice(from, to);
+  const ownerEntries = [...source.matchAll(
+    /#\s*\[\s*cfg\s*\(\s*feature\s*=\s*\)\s*\]\s*super::ModuleMigrationSource::from_source\s*\(\s*rustok_newsletter::migrations::MODULE_SLUG\s*,\s*&rustok_newsletter::migrations::NewsletterMigrationSource\s*,?\s*\)/g,
+  )];
+  const entry = ownerEntries[0];
+  if (ownerEntries.length !== 1 ||
+      !/^#\s*\[\s*cfg\s*\(\s*feature\s*=\s*"newsletter-schema"\s*\)\s*\]/.test(
+        inventory.slice(from + entry.index, from + entry.index + entry[0].length),
+      )) {
+    throw new Error('Newsletter migration wiring: canonical inventory must select the Newsletter owner source once');
+  }
+}
+
 export function verifyNewsletterFba({ root = new URL('../../', import.meta.url) } = {}) {
-  const read = (path) => readFileSync(new URL(owner + path, root), 'utf8');
+  const readRoot = (path) => readFileSync(new URL(path, root), 'utf8');
+  const read = (path) => readRoot(owner + path);
   const registry = JSON.parse(read(registryPath));
   if (registry.schema_version !== 1 || registry.module !== 'newsletter' ||
       registry.role !== 'provider' || registry.contract_id !== contractId ||
@@ -55,12 +107,13 @@ export function verifyNewsletterFba({ root = new URL('../../', import.meta.url) 
       new RegExp(`\\b${portName}\\b`).test(maskRustNonCode(read('src/lib.rs')))) {
     throw new Error('Newsletter campaign registry does not match the owner port surface');
   }
+  verifyNewsletterMigrationWiring(readRoot);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   try {
     verifyNewsletterFba();
-    console.log('Newsletter campaign metadata and embedded host binding source verified');
+    console.log('Newsletter campaign metadata, embedded host binding and migration wiring verified');
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

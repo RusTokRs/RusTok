@@ -43,8 +43,11 @@ the tenant's current module-policy decision before calling the owner service.
 Content reads fail explicitly if the host has no content registry.
 
 Tests through the registered port use SQLite, a policy fixture and a content
-provider fixture. No installed deployment, live grant issuance or remote
-profile was verified. Consumers must supply trusted tenant-bound grants.
+provider fixture. A disposable ordinary HTTP server on PostgreSQL also
+verified a native external module with real test-account grants: creation
+replayed the same draft, and anonymous and customer calls were denied.
+No production installation, live mailing or remote profile was verified.
+Consumers must supply trusted tenant-bound grants.
 Draft creation, scheduling and cancellation require the caller to retain
 one key per command across retries. They commit success receipts with
 their campaign changes through the platform's owner-operation storage.
@@ -60,7 +63,9 @@ do not apply to the GraphQL surface. No fallback provider exists.
 
 The ordinary server's `mod-newsletter` feature selects the existing owner
 migration for both startup migration and installer schema application.
-The migration uses the same name and SQL as the module registry.
+The migration uses the same name and SQL as the module registry. The server build job in CI verifies feature forwarding from the minimal `mod-newsletter`
+server build through installer persistence to the migrator and its
+migration-only Newsletter owner.
 
 ## Release and Data Rollback Readiness
 
