@@ -2931,3 +2931,18 @@ fn event_discard_is_advisory_and_excludes_propagated_results() {
     assert_eq!(event_findings.iter().map(|finding| finding.line).collect::<Vec<_>>(), [5, 6]);
     assert!(event_findings.iter().all(|finding| finding.confidence == rustok_doctor::Confidence::Heuristic));
 }
+
+#[test]
+fn nil_uuid_comparison_is_an_idiom_review_not_a_proven_defect() {
+    let source = r#"fn is_missing(id: Uuid) -> bool {
+    id == Uuid::nil()
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
+    let finding = findings
+        .iter()
+        .find(|finding| finding.pattern_id == "P-NIL-UUID-COMPARE")
+        .expect("nil UUID comparison candidate");
+    assert_eq!(finding.severity, rustok_doctor::Severity::Medium);
+    assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+}

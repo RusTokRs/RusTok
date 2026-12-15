@@ -103,7 +103,6 @@ impl Scan<'_> {
                 || pattern_id == MIGRATION_PANIC
                 || pattern_id == DISTRIBUTED_LEASE_OWNER
                 || pattern_id == NIL_IDENTITY_FALLBACK
-                || pattern_id == NIL_UUID_COMPARE
                 || pattern_id == SQLITE_UNLOCKED_RACE
                 || pattern_id == THISERROR_SOURCE_FIELD_COLLISION
                 || pattern_id == DEV_DEP_PROD_LEAK
@@ -472,6 +471,15 @@ pub fn scan_crate_source(
     content: &str,
     dev_only_crates: &BTreeSet<String>,
 ) -> Vec<Finding> {
+    scan_crate_source_with_status(path, content, dev_only_crates).0
+}
+
+/// Keep the public finding-only API while exposing incomplete AST coverage to the CLI.
+pub(crate) fn scan_crate_source_with_status(
+    path: &Path,
+    content: &str,
+    dev_only_crates: &BTreeSet<String>,
+) -> (Vec<Finding>, Option<String>) {
     let file = source::report_path(path);
     let name = path
         .file_name()
@@ -482,7 +490,12 @@ pub fn scan_crate_source(
         .components()
         .map(|part| part.as_os_str().to_string_lossy().to_lowercase())
         .collect();
-    let parsed = syn::parse_file(content).ok();
+    let parsed = syn::parse_file(content);
+    let ast_error = parsed
+        .as_ref()
+        .err()
+        .map(|error| format!("line {}: {error}", error.span().start().line));
+    let parsed = parsed.ok();
     let file_test_attribute = parsed
         .as_ref()
         .is_some_and(|file| ast::is_test_item(&file.attrs));
@@ -969,7 +982,7 @@ pub fn scan_crate_source(
             });
         }
     }
-    scan.findings
+    (scan.findings, if scan.vendored { None } else { ast_error })
 }
 
 struct RuleContext<'a> {
@@ -1649,8 +1662,8 @@ fn check_rules(
                 number,
                 NIL_UUID_COMPARE,
                 "Nil UUID Direct Equality Comparison",
-                Severity::High,
-                "Comparing UUID directly with Uuid::nil() via == or !=. Use .is_nil() or !.is_nil().",
+                Severity::Medium,
+                "Direct comparison with Uuid::nil(). For a uuid::Uuid value, consider the equivalent idiomatic .is_nil() check.",
                 "id.is_nil() / !id.is_nil()",
             );
         }

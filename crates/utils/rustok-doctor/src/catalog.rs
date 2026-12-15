@@ -283,9 +283,14 @@ struct CatalogReport<'a> {
 
 fn coverage(markdown: &str) -> Result<CatalogReport<'_>, String> {
     static IDS: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"\bP-[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+\b").expect("valid pattern ID regex")
+        Regex::new(r"(?m)^(?:#{1,6}[ \t]+[^\r\n]*?\b(P-[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)\b|\|[ \t]*`?(P-[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)`?[ \t]*\|)")
+            .expect("valid catalog entry regex")
     });
-    let documented: BTreeSet<_> = IDS.find_iter(markdown).map(|id| id.as_str()).collect();
+    let documented: BTreeSet<_> = IDS
+        .captures_iter(markdown)
+        .filter_map(|entry| entry.get(1).or_else(|| entry.get(2)))
+        .map(|id| id.as_str())
+        .collect();
     let active: BTreeMap<_, _> = rule::ACTIVE
         .iter()
         .map(|rule| (rule.id, rule.coverage))

@@ -15,7 +15,9 @@ cargo xtask doctor hotspots --all --top 20
 The scanner combines lexical checks with a best-effort syn AST pass
 for the rules in the [hygiene catalog](../../../docs/standards/logic-hygiene-patterns.md).
 AST findings are heuristic: the scanner does not resolve Rust types, expand
-macros, or follow interprocedural data flow. Findings include both potential
+macros, or follow interprocedural data flow. The CLI reports incomplete AST
+coverage when parsing fails; strict and threshold gates fail closed in that
+case, while lexical findings remain available. Findings include both potential
 impact and confidence, along with their evidence source. Only high-confidence
 findings meet a failure threshold.
 The scanner selects full files in Git modes and reads staged content from Git

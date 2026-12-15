@@ -9,7 +9,8 @@ provides a reusable library and a standalone binary. `xtask` delegates its
 Run `cargo xtask doctor coverage` from the repository. Use `--json` for
 a mapping by pattern ID and counts for source checks, Cargo diagnostics, and
 owner review. Coverage reads the working-tree hygiene catalog and reports
-whether every implemented diagnostic has documentation. A missing catalog entry
+whether every implemented diagnostic has a heading or a first-column pattern
+ID in a catalog table; a prose reference alone is not an entry. A missing catalog entry
 for an active rule returns exit code 2. Source and compiler findings still
 require the evidence applicable to their actual scope.
 
@@ -62,7 +63,15 @@ The hygiene catalog owns the meaning and confidence of rules. The scanner
 combines lexical checks with a best-effort syn AST pass and reports candidates
 for owner review. It does not resolve Rust types, expand macros, run rustc, or
 follow interprocedural data flow. If a file cannot be parsed as a complete Rust
-source file, AST-only checks are skipped and lexical checks continue.
+source file, AST-only checks are skipped and lexical checks continue. The
+console and Markdown reports identify incomplete AST coverage; JSON exposes
+`ast_parse_failures` with the file, parser message and whether the failure
+occurred in the baseline. Advisory scans still emit findings normally, but
+`--strict` and `--fail-on` return operational exit code 2 if current or
+baseline AST coverage is incomplete. This does not add a diagnostic rule.
+The finding-only library API remains best effort. Direct equality with
+`Uuid::nil()` is an idiom review (P2 heuristic), not proof of incorrect
+identity handling or a measured performance regression.
 
 The central hygiene catalog also includes a curated Rust engineering inventory covering ownership and borrowing, zero-copy boundaries, allocations and collections, cache locality and layout, async/concurrency, API design, and unsafe invariants. These catalog-only entries are reported as `owner_review`; they do not imply an automatic source detector. Upstream Clippy names are reference candidates, not automatically enabled Doctor diagnostics.
 

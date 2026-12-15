@@ -4,8 +4,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::{
-    Confidence, Finding, Severity, compiler::CargoDiagnostics, discovery, parse_dev_only_crates,
-    report, scan_crate_source,
+    Confidence, Finding, Severity, compiler::CargoDiagnostics, discovery,
+    hygiene::scan_crate_source_with_status, parse_dev_only_crates, report,
 };
 
 #[derive(Default)]
@@ -322,6 +322,12 @@ fn dev_only_crates_for_target<'a>(
     None
 }
 
+struct ScannedFile {
+    findings: Vec<Finding>,
+    source: Option<String>,
+    ast_error: Option<String>,
+}
+
 fn scan(
     root: &Path,
     targets: &[discovery::Target],
@@ -329,7 +335,7 @@ fn scan(
     capture_sources: bool,
     cargo_diagnostics: Option<&CargoDiagnostics>,
     manifest_blobs: Option<&BTreeMap<PathBuf, discovery::Target>>,
-) -> Result<Vec<(Vec<Finding>, Option<String>)>, String> {
+) -> Result<Vec<ScannedFile>, String> {
     let manifests = load_dev_only_crates_by_manifest(root, targets, manifest_blobs)?;
     let empty_crates = BTreeSet::new();
     let workers = if targets.len() > 20 {
@@ -353,14 +359,18 @@ fn scan(
                                 let dev_only =
                                     dev_only_crates_for_target(&target.path, manifests_ref)
                                         .unwrap_or(empty_ref);
-                                let mut findings =
-                                    scan_crate_source(&target.path, &source, dev_only);
+                                let (mut findings, ast_error) =
+                                    scan_crate_source_with_status(&target.path, &source, dev_only);
                                 if let Some(diagnostics) = cargo_diagnostics {
                                     findings.extend(diagnostics.findings(&target.path, &source)?);
                                 }
                                 let source =
                                     (capture_sources && !findings.is_empty()).then_some(source);
-                                Ok((findings, source))
+                                Ok(ScannedFile {
+                                    findings,
+                                    source,
+                                    ast_error,
+                                })
                             })
                             .collect::<Result<Vec<_>, String>>()
                     })
@@ -513,6 +523,7 @@ fn execute(options: Options) -> Result<i32, String> {
         .threads
         .unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |value| value.get()));
     let mut previous_findings = BTreeMap::new();
+    let mut ast_failures = Vec::new();
     if let Some(base) = &baseline {
         let previous_targets: Vec<_> = base.previous.values().cloned().collect();
         let scanned = scan(
@@ -523,8 +534,15 @@ fn execute(options: Options) -> Result<i32, String> {
             None,
             Some(&base.manifests),
         )?;
-        for (path, (findings, _)) in base.previous.keys().zip(scanned) {
-            previous_findings.insert(path, findings);
+        for ((path, target), scanned) in base.previous.iter().zip(scanned) {
+            if let Some(message) = scanned.ast_error {
+                ast_failures.push(report::AstParseFailure {
+                    file: crate::source::report_path(&target.path),
+                    baseline: true,
+                    message,
+                });
+            }
+            previous_findings.insert(path, scanned.findings);
         }
     }
     let staged_manifests = options
@@ -534,7 +552,7 @@ fn execute(options: Options) -> Result<i32, String> {
     let mut existing_findings = 0;
     let mut findings = Vec::new();
     let mut sources = BTreeMap::new();
-    for (index, (mut items, content)) in scan(
+    for (index, scanned) in scan(
         &root,
         &targets,
         threads,
@@ -545,6 +563,18 @@ fn execute(options: Options) -> Result<i32, String> {
     .into_iter()
     .enumerate()
     {
+        let ScannedFile {
+            findings: mut items,
+            source: content,
+            ast_error,
+        } = scanned;
+        if let Some(message) = ast_error {
+            ast_failures.push(report::AstParseFailure {
+                file: crate::source::report_path(&targets[index].path),
+                baseline: false,
+                message,
+            });
+        }
         if let Some(previous) = previous_findings.get(&targets[index].path) {
             existing_findings += remove_existing(&mut items, previous);
         }
@@ -568,7 +598,7 @@ fn execute(options: Options) -> Result<i32, String> {
     } else {
         options.fail_on
     };
-    let exit = if build_succeeded == Some(false) {
+    let exit = if build_succeeded == Some(false) || (fail_on.is_some() && !ast_failures.is_empty()) {
         2
     } else {
         i32::from(fail_on.is_some_and(|limit| {
@@ -584,7 +614,7 @@ fn execute(options: Options) -> Result<i32, String> {
         report::write(
             &root,
             path,
-            &report::markdown(&findings, count, &description, build_succeeded),
+            &report::markdown(&findings, count, &description, build_succeeded, &ast_failures),
         )?;
     }
     if let Some(path) = &options.patch {
@@ -593,6 +623,7 @@ fn execute(options: Options) -> Result<i32, String> {
     if options.json {
         let mut payload = serde_json::json!({
             "target": description, "scanned_files": count, "total_findings": findings.len(), "findings": findings,
+            "ast_parse_failures": ast_failures,
         });
         if let Some(base) = &baseline {
             payload["baseline"] = serde_json::json!({
@@ -611,6 +642,9 @@ fn execute(options: Options) -> Result<i32, String> {
     }
     if let Some(success) = build_succeeded {
         println!("{}", report::build_status(success));
+    }
+    for line in report::ast_status(&ast_failures) {
+        println!("{line}");
     }
     report::print(
         &findings,

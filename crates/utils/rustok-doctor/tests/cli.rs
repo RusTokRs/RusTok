@@ -225,6 +225,20 @@ fn coverage_reports_the_repository_catalog_and_detects_missing_documentation() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("Missing from docs/standards/logic-hygiene-patterns.md"));
     assert!(stderr.contains("P-LINT-SUPPRESSION"));
+
+    let mut headings = report["patterns"].as_object().unwrap().keys()
+        .filter(|id| id.as_str() != "P-LINT-SUPPRESSION")
+        .map(|id| format!("### {id}\n"))
+        .collect::<String>();
+    headings.push_str("See P-LINT-SUPPRESSION for details.\n");
+    let catalog = docs.join("logic-hygiene-patterns.md");
+    fs::write(&catalog, &headings).unwrap();
+    let output = doctor(checkout.path(), &["coverage", "--json"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("P-LINT-SUPPRESSION"));
+    headings.push_str("| `P-LINT-SUPPRESSION` | Documented rule |\n");
+    fs::write(catalog, headings).unwrap();
+    assert!(doctor(checkout.path(), &["coverage", "--json"]).status.success());
 }
 
 #[test]
@@ -1056,6 +1070,7 @@ fn parallel_scan_keeps_findings_in_file_order() {
         )
         .unwrap();
     }
+    fs::write(root.join("file-08.rs"), "include!(\"child.rs\");\nfn broken(").unwrap();
     let serial = doctor(root, &["--path", ".", "--threads", "1", "--json"]);
     let parallel = doctor(root, &["--path", ".", "--threads", "4", "--json"]);
     assert!(
@@ -1071,6 +1086,8 @@ fn parallel_scan_keeps_findings_in_file_order() {
     let serial: Value = serde_json::from_slice(&serial.stdout).unwrap();
     let parallel: Value = serde_json::from_slice(&parallel.stdout).unwrap();
     assert_eq!(serial, parallel);
+    assert_eq!(serial["ast_parse_failures"].as_array().unwrap().len(), 1);
+    assert_eq!(serial["ast_parse_failures"][0]["file"], "file-08.rs");
 }
 
 #[test]
@@ -1397,4 +1414,44 @@ fn confidence_and_severity_filters_cannot_hide_gate_findings() {
         assert!(!findings.is_empty());
         assert!(findings.iter().all(|finding| finding["confidence"] == confidence));
     }
+}
+
+#[test]
+fn incomplete_ast_scan_reports_lexical_findings_and_fails_gates() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    fs::write(root.join("broken.rs"), "include!(\"local.rs\");\nfn broken(").unwrap();
+    let args = ["--path", "broken.rs", "--json", "--markdown-report", "report.md"];
+    let output = doctor(root, &args);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(report["findings"].as_array().unwrap().iter().any(|finding| finding["pattern_id"] == "P-ZERO-INCLUDE"));
+    assert_eq!(report["ast_parse_failures"][0]["file"], "broken.rs");
+    assert_eq!(report["ast_parse_failures"][0]["baseline"], false);
+    assert!(fs::read_to_string(root.join("report.md")).unwrap().contains("AST coverage incomplete"));
+
+    let gated = doctor(root, &[&args[..], &["--strict"]].concat());
+    assert_eq!(gated.status.code(), Some(2), "{gated:?}");
+    let gated_report: Value = serde_json::from_slice(&gated.stdout).unwrap();
+    assert_eq!(report, gated_report);
+    let text = doctor(root, &["--path", "broken.rs", "--fail-on", "P0"]);
+    assert_eq!(text.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&text.stdout).contains("AST coverage incomplete"));
+}
+
+#[test]
+fn incomplete_baseline_ast_cannot_pass_a_new_findings_gate() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    fs::write(root.join("source.rs"), "fn broken(").unwrap();
+    git(root, &["add", "source.rs"]);
+    git(root, &["-c", "user.name=Doctor", "-c", "user.email=doctor@example.invalid", "commit", "-qm", "baseline"]);
+    fs::write(root.join("source.rs"), "fn clean() {}\n").unwrap();
+    let output = doctor(root, &["--diff", "HEAD", "--only-new", "--strict", "--json"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["total_findings"], 0);
+    assert_eq!(report["ast_parse_failures"][0]["file"], "source.rs");
+    assert_eq!(report["ast_parse_failures"][0]["baseline"], true);
 }

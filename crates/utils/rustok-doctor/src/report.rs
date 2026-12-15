@@ -34,6 +34,28 @@ fn column(finding: &Finding) -> Option<usize> {
     }
 }
 
+#[derive(serde::Serialize)]
+pub(crate) struct AstParseFailure {
+    pub file: String,
+    pub baseline: bool,
+    pub message: String,
+}
+
+pub(crate) fn ast_status(failures: &[AstParseFailure]) -> Vec<String> {
+    if failures.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = vec![format!(
+        "AST coverage incomplete: {} file version(s) could not be parsed; lexical checks continued.",
+        failures.len()
+    )];
+    lines.extend(failures.iter().map(|failure| {
+        let phase = if failure.baseline { "baseline" } else { "current" };
+        format!("- {phase} {:?}: {:?}", failure.file, failure.message)
+    }));
+    lines
+}
+
 fn groups(findings: &[Finding]) -> BTreeMap<&str, Vec<&Finding>> {
     let mut result: BTreeMap<&str, Vec<&Finding>> = BTreeMap::new();
     for finding in findings {
@@ -194,6 +216,7 @@ pub(crate) fn markdown(
     scanned: usize,
     target: &str,
     build_succeeded: Option<bool>,
+    ast_failures: &[AstParseFailure],
 ) -> String {
     let high = findings
         .iter()
@@ -205,6 +228,10 @@ pub(crate) fn markdown(
     ];
     if let Some(success) = build_succeeded {
         lines.extend([build_status(success).to_owned(), String::new()]);
+    }
+    if !ast_failures.is_empty() {
+        lines.extend(ast_status(ast_failures));
+        lines.push(String::new());
     }
     lines.extend([
         format!("- **Target:** `{target}`"),

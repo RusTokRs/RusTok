@@ -791,10 +791,12 @@ without evidence of a failure is recorded separately below.
 
 ### P-NIL-UUID-COMPARE — use .is_nil() instead of direct equality with Uuid::nil()
 
-- **Category:** Idiomatic Rust, performance and type invariants.
-- **Observed defect:** Production services used `== Uuid::nil()` or `!= Uuid::nil()`,
-  which instantiates a new Nil UUID value and runs a full 16-byte comparison
-  instead of the optimized, canonical `.is_nil()` / `!.is_nil()` check.
+- **Category:** Idiomatic Rust and identity invariants.
+- **Review candidate:** For a `uuid::Uuid` value, direct equality with `Uuid::nil()`
+  and the corresponding `.is_nil()` predicate are logically equivalent.
+  The preferred predicate expresses intent; the source match establishes
+  neither a correctness defect nor a measured performance difference.
+  Doctor reports the candidate as P2 heuristic.
 - **Canonical correction:** Use `id.is_nil()` or `!id.is_nil()`. Where a missing
   identifier represents absence, prefer `Option<Uuid>` over a Nil UUID sentinel.
 - **Verification:** Scoped compilation and Doctor hygiene scan.
@@ -2895,7 +2897,7 @@ The evidence column describes how to verify the invariant at its owner. “Manua
 | `P-MAP-ERR-STRING-CONVERSION-MISMATCH` | Type safety | Error variant function pointers match parameter types | Heuristic: .map_err(Constructor) with string-variant on typed error |
 | `P-THISERROR-SOURCE-FIELD-COLLISION` | Error derivation | `#[from]` and `#[source]` are attached to valid error variants and fields without thiserror collisions | Heuristic: invalid `#[from]` on tuple/struct variant or mismatched error source attribute |
 | `P-LOSSY-JSON-NUMBER` | Numeric precision | Integer values and JSON numbers preserve exact precision without lossy `as f64` / `.as_f64()` casts | Heuristic: float coercion of integer types or `Value::as_f64()` comparisons |
-| `P-NIL-UUID-COMPARE` | Identity invariants | Nil UUID checks use `.is_nil()` rather than direct `==` / `!= Uuid::nil()` equality | High: `== Uuid::nil()` or `!= Uuid::nil()` |
+| `P-NIL-UUID-COMPARE` | Identity invariants | Nil UUID checks use `.is_nil()` rather than direct `==` / `!= Uuid::nil()` equality | P2 heuristic: `== Uuid::nil()` or `!= Uuid::nil()` |
 | `P-GRPC-DEADLINE-STATUS` | Transport timeouts | gRPC error mapping treats `Code::Cancelled` alongside `Code::DeadlineExceeded` as timeout | High: match arm with `Code::DeadlineExceeded` missing `Code::Cancelled` |
 | `P-SLOP-COMMENT` | Code clarity | Comments explain non-obvious domain invariants rather than restating adjacent code | Medium: mechanical captain-obvious comment prefixes (`// create a new ...`, `// helper function to ...`, etc.) |
 
