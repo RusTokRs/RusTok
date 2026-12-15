@@ -836,7 +836,7 @@ alias = { NUMBER($n, style: "percent") }
                 assert_eq!(result.unwrap(), expected, "{key}");
             }
         }
-        for n in [9_007_199_254_740_992.0, -9_007_199_254_740_992.0, 1e-20] {
+        for n in [9_007_199_254_740_992.0, -9_007_199_254_740_992.0] {
             let args = fluent_args!(n = n);
             for result in [
                 eager.try_format(Some("en-US"), key, Some(&args)),
@@ -848,6 +848,21 @@ alias = { NUMBER($n, style: "percent") }
                     "{key}: {n}"
                 );
             }
+        }
+    }
+    // Values outside Fluent's general operand precision fail at argument
+    // admission, before any registered display function can run.
+    let tiny = fluent_args!(n = 1e-20);
+    for key in ["value", "alias"] {
+        for result in [
+            eager.try_format(Some("en-US"), key, Some(&tiny)),
+            lazy.try_format(Some("en-US"), key, Some(&tiny)),
+            prepared.try_format(Some("en-US"), key, Some(&tiny)),
+        ] {
+            assert!(matches!(
+                result,
+                Err(I18nError::InvalidNumericArgument { .. })
+            ));
         }
     }
     use rustok_ui_i18n::{build_fluent_bundle, extract_locale_entry_schemas};

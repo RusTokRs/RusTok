@@ -1157,3 +1157,12 @@ presentation (en-US GMT+0), unlike Intl's GMT. Keep separate expected
 strings for this documented engine difference rather than rewriting localized
 text. The offset and instant semantics still agree; exact text parity does not.
 Full verification must continue through the remaining test binaries.
+
+### Verification: argument admission and runtime ICU versions
+
+Run 49585911231 passed all 35 datetime tests and 27 of 28 dimension tests.
+The remaining failure concerned an overprecision numeric argument rejected
+before the percent callback. Assert InvalidNumericArgument at that boundary
+and NumericFormattingFailed for otherwise admitted but unsafe shared
+operands. Preserve both validation layers. Node CI also produced GMT+0,
+so the zero-offset textual difference depends on the Intl runtime version.
