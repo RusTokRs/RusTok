@@ -10,12 +10,16 @@ target work and evidence, not functionality that already exists.
 - Active implementation phase: **D01 — binding identity and execution scopes**.
 - D00.1, D00.2 and D00.4 recorded; D00.3 remains blocked on a checkout/toolchain
   for real report and performance evidence. D00 is not fully verified.
-- Next dependency-ready task: D01.1 — implement private binding IDs, lexical
-  scopes and supported pattern declarations using the D00.4 contract.
+- D01.1 in progress: bounded binding/scope table and pattern extraction are
+  implemented in src/dataflow/bindings.rs with unit fixtures (not executed).
+- Next task: wire the resolver to Syn execution-root traversal (parameters,
+  receiver, let/let-else, for/match/if-let/while-let) in evaluation order;
+  handle refutable identifier ambiguity, cfg alternatives and opaque patterns.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
 - Last completed source slice: `0c9c539` (direct SQL string mutations).
-- Implementation of the new common data-flow core and security selection has not
-  started. Earlier stabilization changes are integrated, not fully verified here.
+- Initial binding core exists, compiled only in unit-test builds until the
+  traversal consumer is ready. Production diagnostics and security selection
+  are unchanged. Earlier stabilization remains unverified here.
 - Outstanding evidence: scoped build, tests, Clippy, remediation gate, and measured
   release-mode performance. A connector-only source review is not a passing test.
 
@@ -659,6 +663,17 @@ resolved or explicitly blocked with no false verification claim.
 Exit: stable local identity and scope APIs; tests demonstrate no spelling-based
 identity conflation or context leaks.
 
+D01.1 slice note: the private table assigns IDs within one execution root,
+retains declaration origins, never reuses IDs after scope exit, treats opaque
+patterns as scope barriers, and checks declaration and scope limits before
+mutation. An optional shadow is conservatively unknown; precise alternatives
+belong to subsequent traversal/CFG work. Pattern names are syntactic
+candidates; ambiguous refutable PatIdent must not be promoted to proven
+binding identity by the future traversal. The module is test-compiled only
+until a real production consumer exists, avoiding dead-code suppressions
+and changes to existing findings. Remove that temporary test-only wiring
+when integrating the traversal; D01.1 is not checked off yet.
+
 ### D02 — Control-flow graph and reachability
 
 - [ ] D02.1 — Lower supported statements and expressions into a small internal
@@ -913,7 +928,7 @@ be grounded in actual command output.
 | D00.1–D00.2 | Source inventory complete; verification blocked | Environment inspected; 217 native rule dispositions and fixture references recorded above. No Rust checks run. |
 | D00.3 | Pending execution | Capture actual parity and benchmark evidence when toolchain is available. |
 | D00.4 | Contract recorded | Supported semantics, initial resource ceilings, uncertainty, evidence and migration regressions specified; no code shipped. |
-| D01.1 | Next dependency-ready task | Implement binding identity and lexical scopes; D00.3 remains blocked, no verified cutover. |
+| D01.1 | In progress; implementation slice, verification pending | Input main f9d9d15fe90a200a209b25ef28f3fee99f534626. Binding/scope IDs, scope restoration, source Span, bounded destructuring/or-pattern collection and conservative unknown shadows implemented with unit fixtures. Traversal, receiver/conditional integration and actual Rust checks remain open; no production cutover. |
 | D02–D09 redesign | Not started | Follow ordered tasks above and update this checkpoint as slices land. |
 
 No compiled/test/benchmark evidence was obtained while authoring this plan.
