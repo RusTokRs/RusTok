@@ -35,7 +35,7 @@ pub mod module;
 #[cfg(feature = "server")]
 pub mod ports;
 #[cfg(feature = "server")]
-pub mod provider;
+mod provider;
 #[cfg(feature = "server")]
 pub mod services;
 
@@ -58,7 +58,5 @@ pub use graphql::{NewsletterGraphqlRuntimeData, NewsletterGraphqlRuntimeError};
 pub use module::NewsletterModule;
 #[cfg(feature = "server")]
 pub use ports::{NewsletterSubscriberPort, SubscriberPortImpl};
-#[cfg(feature = "server")]
-pub use provider::ContentProviderRegistry;
 #[cfg(feature = "server")]
 pub use services::{CampaignService, SubscriberService};

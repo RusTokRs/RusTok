@@ -23,19 +23,11 @@ Newsletter is NOT a sub-feature of any source module:
 
 ### Cross-Module Integration
 
-Source modules integrate through typed ports, not direct dependencies:
-
-```
-rustok-newsletter-api  ← contracts (ContentProvider trait, ports)
-       ↑
-rustok-newsletter      ← implementation (subscribers, campaigns, delivery)
-       ↑
-rustok-blog            ← implements NewsletterContentProvider
-rustok-forum           ← implements NewsletterContentProvider  
-rustok-commerce        ← implements NewsletterContentProvider
-```
-
-This follows the same pattern as `rustok-notifications-api` / `rustok-notifications`.
+Both the Newsletter runtime and native source modules depend on the
+[`rustok-newsletter-ports` package](../ports/README.md).
+A source registers its provider factory through
+`NewsletterContentSources::register` in the standard module hook.
+The server does not need to know the source's implementation.
 
 ### Dependencies
 
@@ -197,7 +189,7 @@ src/
 
 - Uses `EmailDeliveryPort` from `rustok-email` for email delivery transport.
 - Subscriber and campaign publication through the shared Events writer remains pending.
-- Consumes content from `rustok-blog`, `rustok-forum`, and `rustok-commerce` via typed `NewsletterContentProvider` port.
+- Reads content from enabled, registered native sources via `NewsletterContentProvider`. Built-in Blog, Forum, and Commerce providers are not yet implemented.
 
 ## Verification
 

@@ -16008,6 +16008,7 @@ dependencies = [
  "async-trait",
  "chrono",
  "rustok-api",
+ "rustok-core",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
