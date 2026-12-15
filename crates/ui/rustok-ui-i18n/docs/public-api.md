@@ -209,9 +209,11 @@ The style cache remains finite (14 default combinations plus at most
 For an explicit IANA zone (ASCII case-insensitive identifier), use `format_in_time_zone(value, zone)` or
 `format_unix_millis_in_time_zone(millis, zone)`, or `DATETIME($instant, timeZone: "Europe/Paris")`.
 The latter takes a catalog-literal zone; dynamically chosen user zones use the Rust API.
-Zoned strings require time fields, and may include Z, ±HH:MM and 1–9 fractional digits.
-An offset identifies the instant; without one, interpret the value as wall time in the supplied
-zone and reject DST gaps or overlaps with typed `DateTimeFormatError` variants. Fluent reports
+Zoned Fluent DATETIME requires an explicit instant: a Unix millisecond value or a timestamp
+with Z or ±HH:MM. Civil values, including nested civil DATETIME results, are rejected with an
+explicit zone. ISO timestamps accept 1–9 fractional digits. The direct Rust API additionally
+interprets offset-free wall time in the supplied zone and rejects DST gaps or overlaps with
+typed `DateTimeFormatError` variants. Fluent reports
 `DateTimeFormattingFailed` for runtime failures. Conversion uses the bundled IANA rules, never
 an OS zone database or system default. Date/time styles do not display the zone name or fraction.
 

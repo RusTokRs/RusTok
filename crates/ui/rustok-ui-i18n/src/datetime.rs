@@ -538,23 +538,24 @@ enum DateTimeInput {
     Instant(ChronoDateTime<Utc>),
 }
 
+// The strict ISO parser validates the entire string separately. This helper
+// only distinguishes an explicit instant from civil fields.
+fn has_explicit_offset(value: &str) -> bool {
+    value.get(19..).is_some_and(|suffix| {
+        suffix.ends_with('Z') || suffix.contains('+') || suffix.contains('-')
+    })
+}
+
 impl DateTimeInput {
-    fn from_fluent(value: &FluentValue<'_>, zone: Option<Tz>) -> Option<Self> {
+    fn from_fluent(value: &FluentValue<'_>) -> Option<Self> {
         match value {
             FluentValue::Custom(value) => {
                 let inner = value.as_ref().as_any().downcast_ref::<DateTimeValue>()?;
                 Some(inner.input.clone())
             }
             FluentValue::String(value) => {
-                if let Some(zone) = zone {
-                    return Some(Self::Instant(resolve_zoned_instant(value, zone).ok()?));
-                }
                 let (date, time) = resolve_unzoned_datetime(value).ok()?;
-                // The strict parser has already checked the complete suffix.
-                let has_offset = value.get(19..).is_some_and(|suffix| {
-                    suffix.ends_with('Z') || suffix.contains('+') || suffix.contains('-')
-                });
-                if has_offset {
+                if has_explicit_offset(value) {
                     Some(Self::Instant(time?.and_utc()))
                 } else {
                     Some(Self::Civil(date, time))
@@ -568,11 +569,11 @@ impl DateTimeInput {
         }
     }
 
+    // Fluent shares the Next civil/instant contract. Resolving a local wall
+    // time in an IANA zone remains an explicit direct Rust API operation.
     fn in_zone(self, zone: Option<Tz>) -> Option<Self> {
         match (self, zone) {
-            (Self::Civil(_, time), Some(zone)) => {
-                Some(Self::Instant(resolve_local_instant(time?, zone).ok()?))
-            }
+            (Self::Civil(..), Some(_)) => None,
             (input, _) => Some(input),
         }
     }
@@ -705,7 +706,7 @@ impl DateTimeCache {
             let DateTimeOptions {
                 date, time, zone, ..
             } = effective;
-            let input = DateTimeInput::from_fluent(value, zone)?.in_zone(zone)?;
+            let input = DateTimeInput::from_fluent(value)?.in_zone(zone)?;
             // Keep the existing lock-free default path. The preference cache
             // lock is released before any ICU construction or formatting.
             let preferred;
@@ -761,7 +762,9 @@ pub(crate) fn valid_datetime_call(arguments: &ast::CallArguments<&str>) -> bool 
         Some(ast::InlineExpression::StringLiteral { value }) => {
             let value = unescape_unicode_to_string(value);
             match options.zone {
-                Some(zone) => resolve_zoned_datetime(&value, zone).is_ok(),
+                Some(zone) => {
+                    has_explicit_offset(&value) && resolve_zoned_datetime(&value, zone).is_ok()
+                }
                 None => resolve_unzoned_datetime(&value)
                     .is_ok_and(|(_, time)| options.time.is_none() || time.is_some()),
             }

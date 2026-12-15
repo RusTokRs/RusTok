@@ -296,9 +296,11 @@ and are **not** implemented by the current runtime:
   milliseconds. Both paths accept 1–9 fractional digits. An explicit IANA `timeZone` or Rust
   `format_in_time_zone` / `format_unix_millis_in_time_zone` uses bundled chrono-tz
   rules, including DST and historical offsets. IANA identifiers are ASCII case-insensitive.
-  Zoned strings accept Z, ±HH:MM and
-  optional 1–9 fractional digits. Offset-free local times in gaps or overlaps
-  are rejected; date-only values are not instants. The host chooses the zone.
+  Zoned Fluent DATETIME requires an instant (Unix milliseconds or an ISO
+  timestamp with Z or ±HH:MM); offset-free civil values cannot be zoned,
+  including through nested calls. ISO strings accept 1–9 fractional digits.
+  The direct Rust API additionally resolves unambiguous local wall times
+  in a chosen zone and rejects gaps or overlaps. The host chooses the zone.
   Localized zone-name display, fractional-second display, individual ECMA-402
   fields and time styles long/full remain unsupported. The explicit formatter
   honors complete Unicode locale preferences, while Fluent uses the source catalog locale.

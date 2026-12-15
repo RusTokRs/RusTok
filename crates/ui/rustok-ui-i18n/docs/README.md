@@ -76,7 +76,8 @@ Date/time display uses ICU4X `UiDateTimeFormatter` and Fluent `DATETIME`. The ex
 honors complete Unicode calendar/hour-cycle preferences. Fluent uses the source catalog locale
 and caches a finite set of date/time styles. Explicit IANA time-zone conversion uses bundled
 chrono-tz data, without adding a zone to the formatter cache key. Hosts select the zone;
-ambiguous/nonexistent wall times are rejected instead of being silently disambiguated.
+Fluent DATETIME requires an explicit instant when a zone is supplied. The direct Rust API
+also accepts unambiguous wall times and rejects gaps/overlaps instead of silently disambiguating.
 
 Exact percentage and currency display uses `UiPercentFormatter` and `UiCurrencyFormatter`,
 with the experimental ICU dependency pinned and private. Preserve the domain's supplied scale;

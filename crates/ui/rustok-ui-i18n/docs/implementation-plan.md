@@ -825,7 +825,7 @@ The remaining source-level differences must not be confused with verified parity
 | Surface | Rust | Next | Outstanding alignment |
 | --- | --- | --- | --- |
 | NUMBER | Decimal NUMBER safe-integer magnitude, ICU4X display; fraction 0–19, significant 1–21 | Safe JS integer selector, Intl display; same explicit precision bounds | Check inherited options, signed zero and invalid literal admission; raw interpolation retains separate contracts |
-| DATETIME | Style-based ICU4X output; default medium date; explicit zone can resolve unambiguous wall times | Intl component/style options; explicit zone rejects civil input; default native Intl date | Align the common default and define civil/instant policy without silently changing the host's time zone |
+| DATETIME | Style-based ICU4X output; default medium date; explicit Fluent zone requires instant | Intl component/style options; explicit zone rejects civil input; default native Intl date | Align default date format and remaining option differences; direct Rust local-wall-time API remains separate |
 | Currency | NUMBER style currency, explicit uppercase code and exact string; preserves domain scale, no catalog rounding | CURRENCY, defaults to USD and Intl currency precision; accepts coercible values | Shared FTL spelling, strict input/code admission and explicit money scale contract |
 | Percent | NUMBER style percent; exact ratios, preserves scaled authored precision subject to explicit bounds | PERCENT; Intl default rounding, supports explicit fraction options | Shared FTL spelling, exact input admission and default precision |
 | Invalid options and fallback | Strict catalog/schema admission and typed runtime formatting failure | NUMBER/DATETIME throw during resolution; CURRENCY/PERCENT may return fallback text or warn | Align validation and terminal error/fallback reporting without exposing partial output |
@@ -886,3 +886,18 @@ The public direct Rust formatting API and its explicit local-wall-time
 support remain intact. Next still rejects civil values with explicit zones
 and has a different default date format; these are not claimed as parity.
 Matching nested-instant, style and calendar vectors are pending execution.
+
+### Shared Fluent DATETIME civil/instant policy
+
+Supersedes the earlier Fluent local-wall-time difference: a catalog
+DATETIME call with an explicit timeZone now requires an instant, including
+nested calls. Offset-free date/time literals with an explicit zone fail
+catalog admission, and runtime civil values fail with DateTimeFormattingFailed.
+The direct Rust UiDateTimeFormatter::format_in_time_zone API retains explicit
+resolution of unambiguous wall times and typed gap/overlap errors. This is an
+intentional Fluent compatibility change; migrate zoned civil input by resolving
+it in the domain first and passing an offset-bearing instant or Unix milliseconds.
+The common regression vectors cover spring gaps, fall overlaps with both
+offsets, civil values without a zone, leap/century boundaries, and year rollover.
+Default date style and other ECMA-402 options remain separate parity work.
+Scoped verification remains pending.

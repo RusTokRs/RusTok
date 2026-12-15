@@ -875,7 +875,6 @@ missing-time = { DATETIME(DATETIME($civil), timeStyle: "short") }
         ("style", "00:00:00"),
         ("calendar", "1 January 1970"),
         ("civil", civil.as_str()),
-        ("wall-zone", "00:00:00"),
     ] {
         for result in [
             eager.try_format(Some("en-GB"), key, Some(&args)),
@@ -885,14 +884,16 @@ missing-time = { DATETIME(DATETIME($civil), timeStyle: "short") }
             assert_eq!(strip_isolates(&result.unwrap()), expected, "{key}");
         }
     }
-    for result in [
-        eager.try_format(Some("en-GB"), "missing-time", Some(&args)),
-        lazy.try_format(Some("en-GB"), "missing-time", Some(&args)),
-        prepared.try_format(Some("en-GB"), "missing-time", Some(&args)),
-    ] {
-        assert!(matches!(result, Err(I18nError::DateTimeFormattingFailed { .. })));
+    for key in ["missing-time", "wall-zone"] {
+        for result in [
+            eager.try_format(Some("en-GB"), key, Some(&args)),
+            lazy.try_format(Some("en-GB"), key, Some(&args)),
+            prepared.try_format(Some("en-GB"), key, Some(&args)),
+        ] {
+            assert!(matches!(result, Err(I18nError::DateTimeFormattingFailed { .. })), "{key}");
+        }
+        assert_eq!(eager.format(Some("en-GB"), key, Some(&args), "fallback"), "fallback");
     }
-    assert_eq!(eager.format(Some("en-GB"), "missing-time", Some(&args), "fallback"), "fallback");
 }
 
 #[test]
@@ -901,4 +902,81 @@ fn datetime_display_values_are_not_direct_selectors() {
     let source = "value = { DATETIME($instant) ->\n    [one] one\n   *[other] other\n}\n";
     assert!(matches!(build_fluent_bundle("en", source), Err(BundleBuildError::InvalidDateTime { .. })));
     assert!(matches!(extract_locale_entry_schemas("en", source), Err(BundleBuildError::InvalidDateTime { .. })));
+}
+
+#[test]
+fn fluent_datetime_requires_instants_for_zones_and_preserves_dst_offsets() {
+    const SOURCE: &str = r#"
+local = { DATETIME($date, timeStyle: "medium", hourCycle: "h23") }
+new-york = { DATETIME($date, timeStyle: "medium", hourCycle: "h23", timeZone: "America/New_York") }
+utc = { DATETIME($date, timeStyle: "medium", hourCycle: "h23", timeZone: "UTC") }
+nested-zone = { DATETIME(DATETIME($date, timeStyle: "medium", hourCycle: "h23"), timeZone: "America/New_York") }
+tokyo = { DATETIME($date, timeStyle: "medium", hourCycle: "h23", timeZone: "Asia/Tokyo") }
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en-GB", SOURCE)];
+    let eager = UiMessages::new("en-GB", BUNDLES);
+    let lazy = LazyUiMessages::new("en-GB", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    for (key, date, expected) in [
+        ("local", "2025-03-09T02:30:00", "02:30:00"),
+        ("new-york", "2025-03-09T06:59:59.999999999Z", "01:59:59"),
+        ("new-york", "2025-03-09T07:00:00Z", "03:00:00"),
+        ("new-york", "2025-11-02T01:30:00-04:00", "01:30:00"),
+        ("new-york", "2025-11-02T01:30:00-05:00", "01:30:00"),
+        ("utc", "2025-11-02T01:30:00-04:00", "05:30:00"),
+        ("utc", "2025-11-02T01:30:00-05:00", "06:30:00"),
+        ("nested-zone", "2025-03-09T07:00:00Z", "03:00:00"),
+        ("utc", "2000-02-29T23:59:59.999999999Z", "23:59:59"),
+        ("utc", "0001-01-01T00:00:00Z", "00:00:00"),
+        ("utc", "9999-12-31T23:59:59Z", "23:59:59"),
+    ] {
+        let args = fluent_args!(date = date);
+        for result in [
+            eager.try_format(Some("en-GB"), key, Some(&args)),
+            lazy.try_format(Some("en-GB"), key, Some(&args)),
+            prepared.try_format(Some("en-GB"), key, Some(&args)),
+        ] {
+            assert_eq!(strip_isolates(&result.unwrap()), expected, "{key}: {date}");
+        }
+    }
+    for (key, date) in [
+        ("new-york", "2025-03-09T02:30:00"),
+        ("new-york", "2025-11-02T01:30:00"),
+        ("new-york", "2025-01-15T12:00:00"),
+        ("nested-zone", "2025-01-15T12:00:00"),
+        ("utc", "2025-01-15"),
+        ("utc", "1900-02-29T00:00:00Z"),
+        ("utc", "2024-02-29T23:59:60Z"),
+        ("utc", "2025-01-01T00:00:00-00:00"),
+        ("utc", "0001-01-01T00:00:00+00:01"),
+        ("tokyo", "9999-12-31T23:59:59Z"),
+    ] {
+        let args = fluent_args!(date = date);
+        for result in [
+            eager.try_format(Some("en-GB"), key, Some(&args)),
+            lazy.try_format(Some("en-GB"), key, Some(&args)),
+            prepared.try_format(Some("en-GB"), key, Some(&args)),
+        ] {
+            assert!(matches!(result, Err(I18nError::DateTimeFormattingFailed { .. })), "{key}: {date}");
+        }
+        assert_eq!(eager.format(Some("en-GB"), key, Some(&args), "fallback"), "fallback");
+    }
+    // Direct domain-facing formatting continues to resolve unambiguous wall times.
+    let direct = UiDateTimeFormatter::new("en-GB-u-hc-h23", None, Some(UiTimeStyle::Medium)).unwrap();
+    assert_eq!(direct.format_in_time_zone("2025-01-15T12:00:00", "America/New_York").unwrap(), "12:00:00");
+    assert_eq!(direct.format_in_time_zone("2025-03-09T02:30:00", "America/New_York"), Err(DateTimeFormatError::NonexistentLocalTime));
+    assert_eq!(direct.format_in_time_zone("2025-11-02T01:30:00", "America/New_York"), Err(DateTimeFormatError::AmbiguousLocalTime));
+}
+
+#[test]
+fn fluent_datetime_rejects_even_unambiguous_civil_literals_with_zone() {
+    use rustok_ui_i18n::{build_fluent_bundle, extract_locale_entry_schemas};
+    for source in [
+        "value = { DATETIME(\"2025-01-15T12:00:00\", timeZone: \"UTC\") }\n",
+        "value = { DATETIME(\"2025-01-15T12:00:00.123\", timeZone: \"America/New_York\") }\n",
+        "value = { DATETIME(\"2025-01-15\", timeZone: \"UTC\") }\n",
+    ] {
+        assert!(matches!(build_fluent_bundle("en", source), Err(BundleBuildError::InvalidDateTime { .. })));
+        assert!(matches!(extract_locale_entry_schemas("en", source), Err(BundleBuildError::InvalidDateTime { .. })));
+    }
 }
