@@ -120,6 +120,85 @@ impl ProductCatalogSchemaService {
         Ok(result)
     }
 
+    /// Read exact localized copy, including absence and the canonical owner revision.
+    pub async fn category_copy(
+        &self,
+        tenant_id: Uuid,
+        category_id: Uuid,
+        locale: &str,
+    ) -> CommerceResult<crate::ports::ProductTaxonomyCategoryCopySnapshot> {
+        let locale = normalize_locale_tag(locale).ok_or_else(|| {
+            CommerceError::Validation("category translation locale is invalid".into())
+        })?;
+        let txn = self.db.begin().await?;
+        if txn.get_database_backend() == DatabaseBackend::Postgres {
+            txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ").await?;
+        }
+        load_live_category_owner_in(self, &txn, tenant_id, category_id).await?;
+        let result = self.taxonomy().read_category_copy_in_tx(&txn, tenant_id, category_id, &locale).await?;
+        validate_category_copy_snapshot(&result, category_id, &locale)?;
+        txn.commit().await?;
+        Ok(result)
+    }
+
+    /// Replace only Taxonomy-owned localized copy, keeping current hierarchy,
+    /// presentation, Product membership and Product-owned SEO untouched.
+    pub async fn update_category_copy(
+        &self,
+        tenant_id: Uuid,
+        actor_id: Uuid,
+        input: super::UpdateCatalogCategoryCopyInput,
+    ) -> CommerceResult<crate::ports::ProductTaxonomyCategoryCopySnapshot> {
+        if input.category_id.is_nil() || input.expected_owner_revision <= 0 {
+            return Err(CommerceError::Validation("invalid category identity or owner revision".into()));
+        }
+        validate_taxonomy_category_route(&input.slug, 0)?;
+        let mut normalized = normalize_category_translations(&[CategoryTranslationInput {
+            locale: input.locale,
+            name: input.name,
+            description: input.description,
+            meta_title: None,
+            meta_description: None,
+        }])?;
+        let copy = normalized.pop().ok_or_else(|| {
+            super::taxonomy_projection_error("missing normalized category copy")
+        })?;
+        let txn = ProductWriteTransaction::begin(&self.db, self.event_bus.clone()).await?;
+        lock_schema_for_policy_write(&txn, tenant_id).await?;
+        let owner = load_live_category_owner_in(self, &txn, tenant_id, input.category_id).await?;
+        let result = self.taxonomy().update_category_copy_in_tx(
+            &txn, tenant_id, input.expected_owner_revision,
+            crate::ports::ProductTaxonomyCategoryTranslationInput {
+                category_id: input.category_id,
+                module_scope: PRODUCT_TAXONOMY_SCOPE.to_owned(),
+                canonical_key: canonical_key_for_product_category(input.category_id),
+                locale: copy.locale.clone(),
+                name: copy.name.clone(),
+                slug: input.slug.clone(),
+                description: copy.description.clone(),
+                aliases: Vec::new(),
+                parent_id: owner.parent_id,
+                position: owner.position,
+            },
+        ).await?;
+        validate_category_copy_snapshot(&result, input.category_id, &copy.locale)?;
+        if result.owner_revision < input.expected_owner_revision || result.copy.as_ref() != Some(
+            &crate::ports::ProductTaxonomyCategoryCopy {
+                name: copy.name, slug: input.slug, description: copy.description,
+            }
+        ) {
+            return Err(super::taxonomy_projection_error("category copy owner returned an incompatible result"));
+        }
+        if result.owner_revision != input.expected_owner_revision {
+            txn.publish_in_tx(tenant_id, Some(actor_id), DomainEvent::CatalogCategoryUpdated {
+                category_id: input.category_id,
+            }).await?;
+        }
+        record_product_operation_result(&result);
+        txn.commit().await?;
+        Ok(result)
+    }
+
     /// Read the current placement for an owner-side move request.
     pub async fn category_placement(
         &self,
@@ -474,6 +553,17 @@ struct ProductCategoryTaxonomyReadRow {
 struct CategoryNavigationPath {
     path: String,
     level: i32,
+}
+
+fn validate_category_copy_snapshot(
+    snapshot: &crate::ports::ProductTaxonomyCategoryCopySnapshot,
+    category_id: Uuid,
+    locale: &str,
+) -> CommerceResult<()> {
+    if snapshot.category_id != category_id || snapshot.locale != locale || snapshot.owner_revision <= 0 {
+        return Err(super::taxonomy_projection_error("category copy owner identity or revision is invalid"));
+    }
+    Ok(())
 }
 
 async fn load_live_category_owner_in(

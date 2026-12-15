@@ -25,6 +25,7 @@ use rustok_product::{
     services::product_category_image_owner_key,
 };
 use rustok_product::ports::{
+    ProductTaxonomyCategoryCopy, ProductTaxonomyCategoryCopySnapshot,
     ProductTaxonomyCategorySnapshot, ProductTaxonomyCategoryTranslationInput, ProductTaxonomyPort,
     TaxonomyConnection,
 };
@@ -249,6 +250,64 @@ impl ProductTaxonomyPort for TaxonomyProductTaxonomyPortAdapter {
             .await
             .map_err(map_taxonomy_sync_error)?;
         Ok(())
+    }
+
+    async fn read_category_copy_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        category_id: Uuid,
+        locale: &str,
+    ) -> Result<ProductTaxonomyCategoryCopySnapshot, CommerceError> {
+        let copy = rustok_taxonomy::load_module_category_locale_copy_in_tx(
+            txn, tenant_id, category_id, "product", locale,
+        ).await.map_err(map_taxonomy_read_error)?;
+        let revisions = rustok_taxonomy::load_category_owner_revisions_in(
+            txn, tenant_id, &[category_id],
+        ).await.map_err(map_taxonomy_read_error)?;
+        let [revision] = revisions.as_slice() else {
+            return Err(taxonomy_projection_error("category copy owner revision is absent"));
+        };
+        if revision.category_id != category_id {
+            return Err(taxonomy_projection_error("category copy owner revision identity is invalid"));
+        }
+        Ok(ProductTaxonomyCategoryCopySnapshot {
+            category_id,
+            locale: locale.to_owned(),
+            owner_revision: revision.revision,
+            copy: copy.map(|copy| ProductTaxonomyCategoryCopy {
+                name: copy.name, slug: copy.slug, description: copy.description,
+            }),
+        })
+    }
+
+    async fn update_category_copy_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        expected_owner_revision: i64,
+        input: ProductTaxonomyCategoryTranslationInput,
+    ) -> Result<ProductTaxonomyCategoryCopySnapshot, CommerceError> {
+        if input.module_scope != "product"
+            || input.canonical_key != format!("product-category-{}", input.category_id)
+        {
+            return Err(CommerceError::Validation("invalid Product category copy identity".into()));
+        }
+        rustok_taxonomy::lock_category_hierarchy_writer_in_tx(txn, tenant_id)
+            .await.map_err(map_taxonomy_sync_error)?;
+        rustok_taxonomy::lock_module_term_in_tx(
+            txn, tenant_id, input.category_id, TaxonomyTermKind::Category, "product",
+        ).await.map_err(map_taxonomy_sync_error)?;
+        let revision = rustok_taxonomy::lock_category_owner_revision_in_tx(
+            txn, tenant_id, input.category_id,
+        ).await.map_err(map_taxonomy_sync_error)?;
+        if revision.revision != expected_owner_revision {
+            return Err(CommerceError::Conflict("category copy changed; reload before editing".into()));
+        }
+        let category_id = input.category_id;
+        let locale = input.locale.clone();
+        self.sync_category_translation_in_tx(txn, tenant_id, input).await?;
+        self.read_category_copy_in_tx(txn, tenant_id, category_id, &locale).await
     }
 
     async fn move_category_in_tx(

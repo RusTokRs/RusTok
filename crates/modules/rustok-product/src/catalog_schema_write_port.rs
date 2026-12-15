@@ -16,6 +16,7 @@ use crate::services::{
     ProductAttributeGroupRecord, ProductAttributeOptionRecord, ProductAttributeRecord,
     ProductAttributeSchemaRecord, ProductAttributeValuePatch, ProductAttributeValueRecord,
     ProductCatalogSchemaService, SetCategorySchemaModeInput, UpdateAttributeDefinitionInput,
+    UpdateCatalogCategoryCopyInput,
     is_terminal_product_failure, with_product_operation_receipt,
 };
 
@@ -92,6 +93,14 @@ pub trait ProductCatalogSchemaWritePort: Send + Sync {
         context: PortContext,
         input: CreateCatalogCategoryInput,
     ) -> Result<CatalogCategoryRecord, PortError>;
+
+    async fn update_category_copy(
+        &self,
+        _context: PortContext,
+        _input: UpdateCatalogCategoryCopyInput,
+    ) -> Result<crate::ports::ProductTaxonomyCategoryCopySnapshot, PortError> {
+        Err(PortError::unavailable("product.category_copy_unavailable", "product category copy is unavailable"))
+    }
 
     async fn move_category(
         &self,
@@ -287,6 +296,28 @@ impl ProductCatalogSchemaWritePort for ProductCatalogSchemaService {
         let result =
             with_product_operation_receipt(lease, self.create_category(tenant_id, actor_id, input))
                 .await;
+        finish_receipted_schema_write(self, &context, operation, lease, result).await
+    }
+
+    async fn update_category_copy(
+        &self,
+        context: PortContext,
+        input: UpdateCatalogCategoryCopyInput,
+    ) -> Result<crate::ports::ProductTaxonomyCategoryCopySnapshot, PortError> {
+        let operation = "update_category_copy";
+        let (tenant_id, actor_id) = schema_write_scope(&context, operation)?;
+        let request = serde_json::json!({ "actor": &context.actor, "input": &input });
+        let lease =
+            match admit_schema_operation(self, &context, tenant_id, operation, &request).await? {
+                idempotency::Admission::Run(lease) => lease,
+                idempotency::Admission::Replay(value) => {
+                    return decode_schema_receipt(&context, operation, value);
+                }
+                idempotency::Admission::ReplayError(error) => return Err(error),
+            };
+        let result = with_product_operation_receipt(
+            lease, self.update_category_copy(tenant_id, actor_id, input),
+        ).await;
         finish_receipted_schema_write(self, &context, operation, lease, result).await
     }
 

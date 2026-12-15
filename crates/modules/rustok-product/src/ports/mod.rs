@@ -21,7 +21,8 @@ pub use pricing::{
     ProductPricingPort,
 };
 pub use taxonomy::{
-    AsTaxonomyConnection, NoopProductTaxonomyPort, ProductTaxonomyCategorySnapshot,
+    AsTaxonomyConnection, NoopProductTaxonomyPort, ProductTaxonomyCategoryCopy,
+    ProductTaxonomyCategoryCopySnapshot, ProductTaxonomyCategorySnapshot,
     ProductTaxonomyCategoryTranslationInput, ProductTaxonomyPort, ProductTaxonomyPortFactory,
     SharedProductTaxonomyPort, TaxonomyConnection,
 };

@@ -40,6 +40,22 @@ pub struct ProductTaxonomyCategoryTranslationInput {
     pub position: i32,
 }
 
+/// Exact locale copy, never populated from fallback text.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ProductTaxonomyCategoryCopy {
+    pub name: String,
+    pub slug: String,
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ProductTaxonomyCategoryCopySnapshot {
+    pub category_id: Uuid,
+    pub locale: String,
+    pub owner_revision: i64,
+    pub copy: Option<ProductTaxonomyCategoryCopy>,
+}
+
 /// Category metadata projected from the taxonomy provider.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProductTaxonomyCategorySnapshot {
@@ -143,6 +159,33 @@ pub trait ProductTaxonomyPort: TaxonomyTermNamesReadPort {
         tenant_id: Uuid,
         input: ProductTaxonomyCategoryTranslationInput,
     ) -> Result<(), CommerceError>;
+
+    /// Read exact locale and aggregate revision on the supplied transaction.
+    async fn read_category_copy_in_tx(
+        &self,
+        _txn: &DatabaseTransaction,
+        _tenant_id: Uuid,
+        _category_id: Uuid,
+        _locale: &str,
+    ) -> Result<ProductTaxonomyCategoryCopySnapshot, CommerceError> {
+        Err(rustok_core::error::Error::External(
+            "Product category copy requires an active Taxonomy read capability".to_owned(),
+        ).into())
+    }
+
+    /// Compare the locked canonical owner revision before updating one locale.
+    /// The caller must preserve the current placement under the hierarchy fence.
+    async fn update_category_copy_in_tx(
+        &self,
+        _txn: &DatabaseTransaction,
+        _tenant_id: Uuid,
+        _expected_owner_revision: i64,
+        _input: ProductTaxonomyCategoryTranslationInput,
+    ) -> Result<ProductTaxonomyCategoryCopySnapshot, CommerceError> {
+        Err(rustok_core::error::Error::External(
+            "Product category copy requires an active Taxonomy write capability".to_owned(),
+        ).into())
+    }
 
     /// Move a Product-owned category and return every affected sibling identity.
     /// The caller owns the transaction and Product schema-policy admission.

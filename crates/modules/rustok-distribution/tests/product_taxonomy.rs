@@ -484,6 +484,50 @@ async fn product_category_move_uses_owner_and_refuses_stale_or_cyclic_placement(
 }
 
 #[tokio::test]
+async fn product_category_edit_uses_exact_locale_revision_and_preserves_placement() -> TestResult<()> {
+    use rustok_product::services::UpdateCatalogCategoryCopyInput;
+    let db = setup_database().await?;
+    let tenant_id = Uuid::new_v4();
+    let actor_id = Uuid::new_v4();
+    let service = ProductCatalogSchemaService::new(db.clone(), mock_transactional_event_bus())
+        .with_taxonomy_port(in_process_product_taxonomy_port(db.clone()));
+    let input = |slug: &str, parent_id| CreateCatalogCategoryInput {
+        code: slug.to_owned(), slug: slug.to_owned(), kind: CatalogCategoryKind::Structural,
+        parent_id, position: 0, rule_config: serde_json::json!({}), metadata: serde_json::json!({}),
+        translations: vec![CategoryTranslationInput {
+            locale: "en".to_owned(), name: slug.to_owned(), description: Some("Original".to_owned()),
+            meta_title: None, meta_description: None,
+        }],
+    };
+    let root = service.create_category(tenant_id, actor_id, input("root", None)).await?;
+    let child = service.create_category(tenant_id, actor_id, input("shoes", Some(root.id))).await?;
+    let before = service.category_copy(tenant_id, child.id, "en").await?;
+    let absent = service.category_copy(tenant_id, child.id, "de").await?;
+    assert!(absent.copy.is_none());
+    let request = UpdateCatalogCategoryCopyInput {
+        category_id: child.id, locale: "en".into(), expected_owner_revision: before.owner_revision,
+        name: "Footwear".into(), slug: "footwear".into(), description: None,
+    };
+    let saved = service.update_category_copy(tenant_id, actor_id, request.clone()).await?;
+    assert!(saved.owner_revision > before.owner_revision);
+    assert_eq!(saved.copy.as_ref().unwrap().description, None);
+    assert!(matches!(service.update_category_copy(tenant_id, actor_id, request).await, Err(CommerceError::Conflict(_))));
+    let german = service.update_category_copy(tenant_id, actor_id, UpdateCatalogCategoryCopyInput {
+        category_id: child.id, locale: "de".into(), expected_owner_revision: saved.owner_revision,
+        name: "Schuhe".into(), slug: "schuhe".into(), description: None,
+    }).await?;
+    assert_eq!(german.copy.unwrap().name, "Schuhe");
+    assert_eq!(service.category_copy(tenant_id, child.id, "en").await?.copy, saved.copy);
+    assert_eq!(service.category_placement(tenant_id, child.id).await?.parent_id, Some(root.id));
+    let route = TaxonomyService::new(db).resolve_term_route_for_module(
+        tenant_id, TaxonomyTermKind::Category, "product", "en", None, "shoes",
+    ).await?.expect("historical route");
+    assert_eq!(route.term_id, child.id);
+    assert!(route.alias_id.is_some());
+    Ok(())
+}
+
+#[tokio::test]
 async fn product_category_copy_preserves_taxonomy_presentation_and_routes() {
     let db = setup_test_db().await;
     let manager = SchemaManager::new(&db);

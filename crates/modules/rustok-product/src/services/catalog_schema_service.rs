@@ -540,6 +540,17 @@ pub struct ProductAttributeGroupRecord {
     pub code: String,
 }
 
+/// Replace canonical copy for one exact locale. None description clears it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct UpdateCatalogCategoryCopyInput {
+    pub category_id: Uuid,
+    pub locale: String,
+    pub expected_owner_revision: i64,
+    pub name: String,
+    pub slug: String,
+    pub description: Option<String>,
+}
+
 /// Compare the currently observed placement before changing it. Positions are
 /// zero-based destination sibling indices, not arbitrary sort weights.
 #[derive(Clone, Debug, Serialize, Deserialize)]

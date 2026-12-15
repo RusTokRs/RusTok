@@ -459,3 +459,13 @@ category update events and receipt commit. Compatibility path/level storage is n
 navigation authority. The compare is placement-based, not a monotonic revision or full
 sibling-set CAS. Mounted transports, downstream fanout, remote capability and runtime
 verification are pending; this source slice does not add UI controls.
+
+### Embedded exact-locale category copy editing
+
+The Product schema read port `read_category_copy` returns one exact locale (including absence)
+with the canonical Taxonomy owner revision. `update_category_copy` replaces name, localized slug
+and optional description using the observed positive revision and the existing receipt contract.
+The native Taxonomy adapter compares the locked owner revision before synchronization. The
+Product hierarchy fence keeps the current parent and position stable; the canonical sync retains
+historical routes and presentation. Other locales, Product SEO fields and assignments are not
+rewritten. GraphQL/Native client exposure and runtime verification remain open.
