@@ -260,6 +260,43 @@ pub(super) fn check(
 #[cfg(test)]
 pub(super) mod flow_preview {
     use crate::{catalog::rule::RAW_SQL_INTERP, dataflow};
+    use super::super::{Confidence, Evidence, Finding, Severity, parity_preview::Witness};
+    use std::path::Path;
+
+    // Render independently from legacy findings. Keep the existing public
+    // lexical evidence label for compatibility; the byte-level dataflow
+    // witness remains private until the public schema is explicitly reviewed.
+    pub(in crate::hygiene) fn project_findings(path: &Path, original: &str, witnesses: &[Witness])
+        -> Option<Vec<Finding>>
+    {
+        let views = crate::source::lex(original);
+        let lines = views.lines();
+        let file = crate::source::report_path(path);
+        let mut findings = BTreeMap::new();
+        for witness in witnesses.iter().filter(|w| w.key.0 == RAW_SQL_INTERP.id() && !w.excluded) {
+            let line = lines.get(witness.key.1.checked_sub(1)?)?;
+            if witness.anchor < line.start || witness.anchor >= line.start + line.original.len()
+                || original.as_bytes().get(witness.anchor) != Some(&b'.')
+                || original.get(witness.sink.clone()) != Some("execute_unprepared")
+                || !original.get(witness.source.clone()).is_some_and(|text| !text.is_empty())
+            { return None; }
+            let finding = Finding {
+                pattern_id: RAW_SQL_INTERP.id(),
+                rule_name: "Unprepared SQL Interpolation",
+                severity: Severity::Critical,
+                confidence: Confidence::Heuristic,
+                file: file.clone(),
+                line: witness.key.1,
+                content: line.code.trim().to_owned(),
+                message: "Unprepared SQL contains formatted values. Verify their origin and parameterize query data.".to_owned(),
+                suggested_fix: Some("Statement::from_sql_and_values(db.get_database_backend(), sql, values)".to_owned()),
+                evidence: Evidence::Lexical,
+            };
+            // A public line key cannot silently collapse multiple witnesses.
+            if findings.insert(finding.line, finding).is_some() { return None; }
+        }
+        Some(findings.into_values().collect())
+    }
     use std::{cell::Cell, collections::{BTreeMap, BTreeSet}, ops::Range};
     use syn::{Expr, parse::Parser, punctuated::Punctuated, spanned::Spanned};
 

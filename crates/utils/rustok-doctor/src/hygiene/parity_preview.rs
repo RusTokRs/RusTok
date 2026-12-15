@@ -314,6 +314,34 @@ fn rehearse_findings<'a>(report: &'a Report, findings: &'a [Finding], approved: 
     (owners, records)
 }
 
+// Exercise a real independent record producer for SQL only. Selection
+// stays test-only: even an approved file must pass every evidence gate and
+// match all public fields before replacing any SQL record.
+fn rehearse_sql_records(path: &Path, original: &str, report: &Report,
+    findings: &[Finding], approved: &BTreeSet<&str>) -> (Producer, Vec<Finding>)
+{
+    let rule = RAW_SQL_INTERP.id();
+    let fallback = || (Producer::Legacy, findings.to_vec());
+    let (owners, _) = rehearse_findings(report, findings, approved);
+    if owners.get(rule) != Some(&Producer::Preview) { return fallback(); }
+    let Some(projected) = flow_preview::project_findings(path, original, &report.witnesses) else {
+        return fallback();
+    };
+    let mut by_line: BTreeMap<_, _> = projected.into_iter().map(|f| (f.line, f)).collect();
+    let mut selected = Vec::with_capacity(findings.len());
+    for legacy in findings {
+        if legacy.pattern_id != rule {
+            selected.push(legacy.clone());
+            continue;
+        }
+        let Some(candidate) = by_line.remove(&legacy.line) else { return fallback(); };
+        if &candidate != legacy { return fallback(); }
+        selected.push(candidate);
+    }
+    if !by_line.is_empty() { return fallback(); }
+    (Producer::Preview, selected)
+}
+
 fn compare(path: &Path, original: &str) -> Report {
     compare_observed(original, &Observed::scan(path, original))
 }
@@ -1063,4 +1091,48 @@ fn full_finding_handoff_falls_back_for_whole_rule_on_missing_or_duplicate_record
     assert_eq!(owners[rule], Producer::Legacy);
     assert_eq!(records.len(), findings.len());
     assert!(records.iter().all(|(_, witness)| witness.is_none()));
+}
+
+#[test]
+fn sql_preview_independently_renders_public_record_and_preserves_order() {
+    let source = r#"fn f(db: Db, input: i32) {
+    validate(input);
+    db.execute_unprepared(&format!("SELECT {}", input)); // preserve source masking
+}"#;
+    let path = Path::new("src/service.rs");
+    let (observed, findings) = Observed::scan_with_findings(path, source);
+    let report = compare_observed(source, &observed);
+    let rule = RAW_SQL_INTERP.id();
+    let projected = flow_preview::project_findings(path, source, &report.witnesses).unwrap();
+    assert_eq!(projected.len(), 1);
+    assert_eq!(projected[0].content, r#"db.execute_unprepared(&format!("SELECT {}", input));"#);
+    assert_eq!(projected[0], *findings.iter().find(|f| f.pattern_id == rule).unwrap());
+    let (owner, records) = rehearse_sql_records(path, source, &report, &findings, &BTreeSet::from([rule]));
+    assert_eq!(owner, Producer::Preview, "{report:?}");
+    assert_eq!(records, findings);
+    assert_eq!(serde_json::to_value(&records).unwrap(), serde_json::to_value(&findings).unwrap());
+    assert_eq!(crate::report::csv(&records).unwrap(), crate::report::csv(&findings).unwrap());
+    let (owner, records) = rehearse_sql_records(path, source, &report, &findings, &BTreeSet::new());
+    assert_eq!(owner, Producer::Legacy);
+    assert_eq!(records, findings);
+}
+
+#[test]
+fn sql_record_handoff_rejects_metadata_drift_and_invalid_evidence() {
+    let source = r#"fn f(db: Db, input: i32) {
+    db.execute_unprepared(&format!("SELECT {}", input));
+}"#;
+    let path = Path::new("src/service.rs");
+    let (observed, mut findings) = Observed::scan_with_findings(path, source);
+    let mut report = compare_observed(source, &observed);
+    let rule = RAW_SQL_INTERP.id();
+    let approved = BTreeSet::from([rule]);
+    assert_eq!(rehearse_sql_records(path, source, &report, &findings, &approved).0, Producer::Preview);
+    findings.iter_mut().find(|f| f.pattern_id == rule).unwrap().message.push_str(" drift");
+    let (owner, records) = rehearse_sql_records(path, source, &report, &findings, &approved);
+    assert_eq!(owner, Producer::Legacy);
+    assert_eq!(records, findings);
+    let witness = report.witnesses.iter_mut().find(|w| w.key.0 == rule).unwrap();
+    witness.sink = 0..2;
+    assert!(flow_preview::project_findings(path, source, &report.witnesses).is_none());
 }

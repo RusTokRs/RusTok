@@ -373,6 +373,13 @@ target work and evidence, not functionality that already exists.
   and multiplicity. JSON/CSV and missing/duplicate handoff fixtures authored,
   unrun. Test-only; no production selector or producer switch. Input main:
   `1c5f1bcabbcc64a7846142cceec769989ef66bec`.
+- D04.3 independent SQL record projection: build public Finding records
+  from eligible dataflow witnesses, original masked source and the existing
+  SQL rule contract, without cloning legacy records. Test-only handoff
+  compares all fields, preserves order/unselected rules and falls back on
+  mismatch, invalid evidence or multiplicity. Retain the current public
+  lexical evidence label pending schema review. Two regression fixtures
+  authored, unrun. Input main: `81fddc0f21320166e1fa3607a362fe8a93e29186`.
 - Next implementation task: D04.3 — execute scoped checks and corpus runner,
   identify representative verified production positives for missing rules,
   review remaining diagnostic-anchor and semantic deltas, and record per-rule
@@ -381,7 +388,7 @@ target work and evidence, not functionality that already exists.
   actual corpus results remain outstanding. The rehearsal is not a
   production selector, and no rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D04.3 full-record handoff rehearsal (see above).
+- Latest implementation slice: D04.3 independent SQL record projection (see above).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
