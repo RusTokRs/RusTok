@@ -26,17 +26,18 @@ pub(super) struct AstFinding {
     pub suggested_fix: String,
 }
 
-pub(super) fn scan(source: &str, test_file: bool, scan_production: bool) -> Vec<AstFinding> {
-    let Ok(file) = syn::parse_file(source) else {
-        return Vec::new();
-    };
-
-    let mut findings = suppressions::scan(&file, test_file);
+pub(super) fn scan(
+    file: &syn::File,
+    source: &str,
+    test_file: bool,
+    scan_production: bool,
+) -> Vec<AstFinding> {
+    let mut findings = suppressions::scan(file, test_file);
     if scan_production {
         let mut visitor = AstVisitor::default();
-        visitor.visit_file(&file);
+        visitor.visit_file(file);
         findings.extend(visitor.findings);
-        findings.extend(rust_patterns::scan(&file, source));
+        findings.extend(rust_patterns::scan(file, source));
     }
     findings
 }
@@ -343,7 +344,27 @@ fn is_non_unwind_abi(signature: &Signature) -> bool {
     }
 }
 
-fn is_test_item(attributes: &[Attribute]) -> bool {
+/// The lexical pass starts a test-only scope after the complete outer attribute.
+pub(super) fn test_attribute_lines(file: &syn::File) -> BTreeSet<usize> {
+    #[derive(Default)]
+    struct TestAttributes(BTreeSet<usize>);
+
+    impl<'ast> Visit<'ast> for TestAttributes {
+        fn visit_attribute(&mut self, attribute: &'ast Attribute) {
+            if matches!(attribute.style, syn::AttrStyle::Outer)
+                && is_test_item(std::slice::from_ref(attribute))
+            {
+                self.0.insert(attribute.span().end().line);
+            }
+        }
+    }
+
+    let mut visitor = TestAttributes::default();
+    visitor.visit_file(file);
+    visitor.0
+}
+
+pub(super) fn is_test_item(attributes: &[Attribute]) -> bool {
     attributes.iter().any(|attribute| {
         if attribute
             .path()
