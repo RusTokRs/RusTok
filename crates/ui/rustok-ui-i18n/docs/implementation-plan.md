@@ -744,3 +744,12 @@ value, not only when the formatter is absent. Numeric literals, arguments and
 function results use the checked fallback; successful custom formatting retains
 its behavior. Regression sources cover buffered and streaming output, declined
 and handled values, and subsequent valid interpolations. Verification pending.
+
+### UTF-8-safe parser diagnostic ranges
+
+Full and runtime parser diagnostics now expose source-sliceable UTF-8 ranges,
+including EOF. Unknown escapes retain the full offending scalar and survive
+attribute parsing; later entries remain recoverable. This is diagnostic-only
+hardening, not a change to valid FTL escape syntax or user text sanitization.
+Regression sources cover ASCII, multibyte, truncated and attribute escapes.
+Verification pending.

@@ -75,3 +75,8 @@ comma is accepted. Named argument values are restricted to string and numeric
 literals, including signed numbers. Bare message references, attribute
 references and nested function calls cannot bypass the literal-only grammar.
 Both full and runtime parsers enforce these rules.
+
+Both public parser modes normalize reported byte ranges to complete UTF-8
+scalars and clamp EOF diagnostics to the source length. Unknown escapes
+retain the offending scalar rather than its first byte's decimal spelling;
+attribute parsing preserves the same diagnostic and recovers later entries.

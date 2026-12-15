@@ -51,6 +51,21 @@ where
         result
     }
 
+    // Parser offsets are byte-based, but tooling must be able to slice the
+    // original UTF-8 source with every returned diagnostic, including EOF.
+    pub(super) fn normalize_error_range(&self, error: &mut ParserError) {
+        let source = self.source.as_ref();
+        let mut start = error.pos.start.min(source.len());
+        let mut end = error.pos.end.min(source.len()).max(start);
+        while !source.is_char_boundary(start) {
+            start -= 1;
+        }
+        while !source.is_char_boundary(end) {
+            end += 1;
+        }
+        error.pos = start..end;
+    }
+
     pub fn parse(
         mut self,
     ) -> std::result::Result<ast::Resource<S>, (ast::Resource<S>, Vec<ParserError>)> {
@@ -88,6 +103,7 @@ where
                     body.push(entry);
                 }
                 Err(mut err) => {
+                    self.normalize_error_range(&mut err);
                     self.skip_to_next_entry_start();
                     err.slice = Some(entry_start..self.ptr);
                     errors.push(err);
@@ -200,6 +216,7 @@ where
                         ErrorKind::NestingLimitExceeded { .. }
                             | ErrorKind::TooManyCallArguments { .. }
                             | ErrorKind::InvalidUnicodeEscapeSequence(_)
+                            | ErrorKind::UnknownEscapeSequence(_)
                     ) =>
                 {
                     return Err(err);
