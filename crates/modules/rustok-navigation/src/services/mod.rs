@@ -1,3 +1,4 @@
+pub(crate) mod channel_availability;
 pub mod menu;
 pub mod menu_binding;
 mod rbac;

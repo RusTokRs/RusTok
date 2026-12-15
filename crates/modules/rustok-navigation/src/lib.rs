@@ -67,6 +67,8 @@ pub use graphql::{NavigationMutation, NavigationQuery};
 #[cfg(feature = "server")]
 pub use module::NavigationModule;
 #[cfg(feature = "server")]
+pub use services::channel_availability::public_menu_available_from_host;
+#[cfg(feature = "server")]
 pub use services::{
     MENU_LOCALE_NOT_FOUND_ERROR_CODE, MENU_TRANSLATION_INTEGRITY_ERROR_CODE, MenuBindingService,
     MenuService,
