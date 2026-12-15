@@ -21,9 +21,11 @@
 
 pub mod cell;
 pub mod column;
+pub mod csv_export;
 pub mod facet;
 pub mod facet_panel;
 pub mod filter;
+pub mod layout;
 pub mod messages;
 pub mod pagination;
 pub mod resize;
@@ -36,6 +38,7 @@ pub use column::{
     CHECKBOX_COLUMN_ID, ColumnAlign, ColumnId, ColumnWidth, GridColumnDef, PinnedSide,
     apply_column_order, has_filter_row, movable_column_ids, move_column, visible_column_count, visible_columns,
 };
+pub use csv_export::encode_csv;
 pub use facet::{
     FacetDomain, FacetValue, GridFacet, MAX_GRID_FACET_VALUES, MAX_GRID_FACETS,
     SELECTION_LIST_SEPARATOR, SELECTION_SEPARATOR, parse_selection, selection_except,
@@ -47,9 +50,11 @@ pub use facet_panel::{
     selection_after_toggle, selection_entry, selection_for_key, split_selection,
 };
 pub use filter::{ColumnFilters, FilterOption, FilterValue, GridFilterType};
+pub use layout::{GridLayout, grid_layout_storage_key};
 pub use messages::GridMessages;
 pub use pagination::{
-    DEFAULT_PAGE_SIZE, DEFAULT_PAGE_SIZE_OPTIONS, GridPagination, PaginationMode,
+    DEFAULT_PAGE_SIZE, DEFAULT_PAGE_SIZE_OPTIONS, GridPagination, PaginationMode, pagination_items,
+    parse_page_number,
 };
 pub use resize::{ColumnWidths, KEYBOARD_RESIZE_STEP, calculate_resized_width, step_resized_width};
 pub use selection::RowSelection;
@@ -62,6 +67,7 @@ pub mod prelude {
         CHECKBOX_COLUMN_ID, ColumnAlign, ColumnId, ColumnWidth, GridColumnDef, PinnedSide,
         apply_column_order, has_filter_row, movable_column_ids, move_column, visible_column_count, visible_columns,
     };
+    pub use crate::csv_export::encode_csv;
     pub use crate::facet::{
         FacetDomain, FacetValue, GridFacet, MAX_GRID_FACET_VALUES, MAX_GRID_FACETS,
         SELECTION_LIST_SEPARATOR, SELECTION_SEPARATOR, parse_selection, selection_except,
@@ -74,9 +80,11 @@ pub mod prelude {
         split_selection,
     };
     pub use crate::filter::{ColumnFilters, FilterOption, FilterValue, GridFilterType};
+    pub use crate::layout::{GridLayout, grid_layout_storage_key};
     pub use crate::messages::GridMessages;
     pub use crate::pagination::{
         DEFAULT_PAGE_SIZE, DEFAULT_PAGE_SIZE_OPTIONS, GridPagination, PaginationMode,
+        pagination_items, parse_page_number,
     };
     pub use crate::resize::{
         ColumnWidths, KEYBOARD_RESIZE_STEP, calculate_resized_width, step_resized_width,

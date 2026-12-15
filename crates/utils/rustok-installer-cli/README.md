@@ -53,9 +53,21 @@ plan digest and both artifact identities. This read cannot stop a process.
 `install update-maintenance --root /absolute/instance --database-secret-ref env:UPDATE_DB`
 registers a separate signed maintenance decision for that exact plan. The
 host provisions an absolute `RUSTOK_INSTALL_UPDATE_MAINTENANCE_CONFIG` JSON
-file with `controller_endpoint`, `maintenance`, `recovery_backup` and
-`tools`, plus the independent
-`RUSTOK_INSTALL_MAINTENANCE_SUPERVISOR_PUBLIC_KEY`. The existing opt-in
+file with `controller_endpoint`, `maintenance`, `recovery_backup`,
+`rollback_rehearsal` and `tools`. Provision the independent
+`RUSTOK_INSTALL_MAINTENANCE_SUPERVISOR_PUBLIC_KEY` and
+`RUSTOK_INSTALL_ROLLBACK_REHEARSAL_PUBLIC_KEY` as different keys.
+The maintenance payload signs `rollback_rehearsal_digest`, the SHA-256 of the
+canonical rehearsal payload. The `rustok.core_update_rollback_rehearsal`
+receipt binds the exact rollout plan, both image digests, the installation
+database, a distinct PostgreSQL database restored from that same backup,
+the expanded journal, a read/write evidence digest, and its bounded validity.
+Only a successful rehearsal valid through the requested maintenance window
+can authorize a stop; old approvals without this evidence are refused by
+the new CLI. Replace old CLI binaries before relying on the gate; it does
+not revoke already recorded maintenance decisions.
+The installer verifies these attestations. It does not restore, migrate or
+launch a rehearsal database on its own. The existing opt-in
 supervisor uses its distinct drain-only certificate to pick up a live
 decision. The command receipt is not evidence of a clean exit. An expired,
 unclaimed decision cannot be dispatched; reconcile rather than reissuing
@@ -199,6 +211,36 @@ stays closed before its approval, and requires a new serving generation
 on the same PID and port after activation. The predecessor stop and
 schema/recovery evidence are still fixture inputs. These commands are
 not a single `install apply` run.
+
+To additionally verify a real predecessor exit, set
+`RUSTOK_NATIVE_STOCK_PREDECESSOR_BINARY` to a compatible Digital Case artifact
+with a different digest and `RUSTOK_NATIVE_STOCK_TEST_PG_DUMP` to the test
+cluster's `pg_dump`. Add a third peer `drainer.crt`, `drainer.key` and
+`drainer.sha256`. This starts a real managed predecessor, calls
+`update-maintenance` against its live assignment with a fresh test backup,
+and requires the agent's clean-exit receipt for that exact PID before
+launching the successor. The fixture restores the archive only into a
+separate rehearsal database, uses fixture release/admission state, and
+does not test the first-install supervisor's in-process handoff.
+
+Set `RUSTOK_NATIVE_STOCK_VERSION_MIGRATION=1` only with the complete cutover
+fixture and two builds whose migration inventories differ. The older build
+must not contain Channel migration
+`m20261214_000023_bind_legacy_shop_routes_to_default_channel`; the newer
+build must contain it. This mode creates an account through the predecessor API, restores a test
+copy from that database's backup, and runs the new migration only on the
+copy. The exact predecessor refuses that expanded journal. The separately
+signed negative rehearsal must be rejected by `update-maintenance` before
+any stop authorization, while the old process still serves the account.
+The original database is not migrated. This is a negative compatibility
+check, not a rollback command. Never remove migration history to make the
+old executable start.
+
+Without the version-migration flag, use two compatible artifacts with the
+same inventory. The same fixture signs a positive rehearsal only after the
+predecessor reads the original account, creates another on the copy and
+reads it back via the API. The maintenance grant can then trigger the real
+exit, followed by the separate launch and optional activation steps.
 
 ## Commands
 

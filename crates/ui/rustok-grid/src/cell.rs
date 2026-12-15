@@ -77,7 +77,8 @@ impl CellValue {
         match self {
             Self::Empty => true,
             Self::Text(text) => text.trim().is_empty(),
-            Self::Number(_) | Self::Bool(_) => false,
+            Self::Number(value) => !value.is_finite(),
+            Self::Bool(_) => false,
         }
     }
 
@@ -92,7 +93,7 @@ impl CellValue {
     /// The number of a numeric cell, if this cell is one.
     pub fn as_number(&self) -> Option<f64> {
         match self {
-            Self::Number(value) => Some(*value),
+            Self::Number(value) if value.is_finite() => Some(*value),
             _ => None,
         }
     }
@@ -112,7 +113,8 @@ impl CellValue {
     pub fn display_text(&self) -> String {
         match self {
             Self::Text(text) => text.clone(),
-            Self::Number(value) => value.to_string(),
+            Self::Number(value) if value.is_finite() => value.to_string(),
+            Self::Number(_) => String::new(),
             Self::Bool(value) => value.to_string(),
             Self::Empty => String::new(),
         }
@@ -178,17 +180,26 @@ impl CellValue {
                 !current.trim().is_empty() && current.eq_ignore_ascii_case(wanted)
             }
             FilterValue::NumberRange { min, max } => {
+                let min = min.filter(|bound| bound.is_finite());
+                let max = max.filter(|bound| bound.is_finite());
+                if min.is_none() && max.is_none() {
+                    return true;
+                }
                 let Some(value) = self.number_for_filter() else {
                     return false;
                 };
                 min.is_none_or(|bound| value >= bound) && max.is_none_or(|bound| value <= bound)
             }
             FilterValue::DateRange { from, to } => {
+                let from = from.as_deref().map(str::trim).filter(|bound| !bound.is_empty());
+                let to = to.as_deref().map(str::trim).filter(|bound| !bound.is_empty());
+                if from.is_none() && to.is_none() {
+                    return true;
+                }
                 let Some(date) = self.date_part() else {
                     return false;
                 };
-                from.as_deref().is_none_or(|bound| date >= bound)
-                    && to.as_deref().is_none_or(|bound| date <= bound)
+                from.is_none_or(|bound| date >= bound) && to.is_none_or(|bound| date <= bound)
             }
             FilterValue::Boolean(wanted) => self.as_bool() == Some(*wanted),
         }
@@ -225,10 +236,8 @@ impl CellValue {
 
 /// `true` when `text` is a plain decimal number (`-12`, `3.5`, `2e-3`) and nothing else.
 ///
-/// A cell may hold its number as text, and the two languages have permissive numeric parsers that
-/// disagree on the edges (`0x10`, `Infinity`, `1e`): JavaScript's `Number` accepts all three, Rust's
-/// accepts none. Requiring one explicit spelling in the core is what lets the TypeScript twin answer
-/// identically instead of inheriting each runtime's idea of a number.
+/// A cell may hold its number as text, and native numeric parsers accept different spellings.
+/// An explicit grammar keeps both grid implementations on the same decimal syntax.
 fn is_decimal_spelling(text: &str) -> bool {
     let bytes = text.as_bytes();
     let mut index = 0;
@@ -299,6 +308,10 @@ mod tests {
         assert!(!cell.matches(&FilterValue::Select("inactive".into())));
         // A select id may address a numeric cell, and a missing cell matches nothing.
         assert!(CellValue::number(42.0).matches(&FilterValue::Select("42".into())));
+        assert!(CellValue::number(1e-7).matches(&FilterValue::Select("0.0000001".into())));
+        assert!(CellValue::number(1e21)
+            .matches(&FilterValue::Select("1000000000000000000000".into())));
+        assert!(CellValue::number(-0.0).matches(&FilterValue::Select("-0".into())));
         assert!(!CellValue::Empty.matches(&FilterValue::Select("active".into())));
         assert!(CellValue::Empty.matches(&FilterValue::Select("   ".into())));
     }
@@ -324,6 +337,14 @@ mod tests {
         assert!(CellValue::text("2026-05-01T10:00:00Z").matches(&created));
         assert!(!CellValue::text("2026-04-30").matches(&created));
         assert!(!CellValue::number(1.0).matches(&created));
+        assert!(!CellValue::text("T10:00:00Z").matches(&FilterValue::DateRange {
+            from: None,
+            to: Some("2026-05-31".into()),
+        }));
+        assert!(CellValue::Empty.matches(&FilterValue::DateRange {
+            from: None,
+            to: Some(" ".into()),
+        }));
     }
 
     #[test]
@@ -367,6 +388,8 @@ mod tests {
         assert!(is_decimal_spelling("-3.5"));
         assert!(is_decimal_spelling(".5"));
         assert!(is_decimal_spelling("2e-3"));
+        assert!(is_decimal_spelling("12."));
+        assert!(is_decimal_spelling("12.e1"));
         assert!(is_decimal_spelling("+7"));
         assert!(!is_decimal_spelling("15px"));
         assert!(!is_decimal_spelling("0x10"));
@@ -381,8 +404,15 @@ mod tests {
     #[test]
     fn non_finite_numbers_never_reach_the_filter_or_the_order() {
         let nan = CellValue::Number(f64::NAN);
+        assert!(nan.is_empty());
+        assert_eq!(nan.as_number(), None);
+        assert!(!nan.matches(&FilterValue::Select("NaN".into())));
         assert!(!nan.matches(&FilterValue::NumberRange {
-            min: None,
+            min: Some(1.0),
+            max: None
+        }));
+        assert!(nan.matches(&FilterValue::NumberRange {
+            min: Some(f64::NAN),
             max: None
         }));
         assert_eq!(nan.rank(), CellValue::Empty.rank());

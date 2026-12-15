@@ -85,3 +85,34 @@ fn numbered_grid_uses_the_current_page_when_infinite_scroll_is_disabled() {
     assert!(text.contains(&"Next"));
     assert!(!text.contains(&"Load more"));
 }
+
+#[test]
+fn controlled_infinite_grid_exposes_only_supported_pagination_actions() {
+    use dioxus::core::{Mutation, Mutations};
+    use dioxus::prelude::*;
+
+    fn test_grid() -> Element {
+        let mut pagination = GridPagination::new(2, 10, 25);
+        pagination.mode = PaginationMode::Infinite;
+        rsx! {
+            DataGrid {
+                columns: vec![GridColumnDef::new("id", "ID")],
+                data: (1..=20).collect::<Vec<u64>>(),
+                row_key: |row: u64| row.to_string(),
+                cell_renderer: |cell: GridCell<u64>| rsx! { span { "{cell.item}" } },
+                pagination: pagination,
+                on_page_change: |_| {},
+            }
+        }
+    }
+
+    let mut mutations = Mutations::default();
+    VirtualDom::new(test_grid).rebuild(&mut mutations);
+    let text: Vec<_> = mutations.edits.iter().filter_map(|edit| match edit {
+        Mutation::CreateTextNode { value, .. } => Some(value.as_str()),
+        _ => None,
+    }).collect();
+    assert!(text.contains(&"Load more"));
+    assert!(!text.contains(&"Rows per page"));
+    assert!(!text.contains(&"Infinite scrolling"));
+}

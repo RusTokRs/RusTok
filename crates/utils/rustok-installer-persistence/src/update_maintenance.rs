@@ -19,6 +19,43 @@ use crate::{
 };
 
 pub const CORE_UPDATE_MAINTENANCE_CONTRACT: &str = "rustok.core_update_maintenance";
+pub const CORE_UPDATE_ROLLBACK_REHEARSAL_CONTRACT: &str = "rustok.core_update_rollback_rehearsal";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CoreUpdateRollbackRehearsalOutcome {
+    Compatible,
+    Incompatible,
+}
+
+/// An independent verifier's attestation, not instructions to start or
+/// restore a database. No test credentials are accepted by maintenance.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CoreUpdateRollbackRehearsalPayload {
+    pub contract: String,
+    pub rollout_id: Uuid,
+    pub predecessor_rollout_id: Uuid,
+    pub expected_plan_digest: String,
+    pub candidate_artifact_digest: String,
+    pub predecessor_artifact_digest: String,
+    pub deployment_target: CoreInstallTarget,
+    pub rehearsal_target: CoreInstallTarget,
+    pub source_backup_digest: String,
+    pub expanded_journal_digest: String,
+    pub read_write_evidence_digest: String,
+    pub outcome: CoreUpdateRollbackRehearsalOutcome,
+    pub checked_at: DateTime<Utc>,
+    pub valid_until: DateTime<Utc>,
+    pub signer_key_digest: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CoreUpdateRollbackRehearsal {
+    pub payload: CoreUpdateRollbackRehearsalPayload,
+    pub signature: String,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -35,6 +72,7 @@ pub struct CoreUpdateMaintenancePayload {
     pub operations_release_id: Uuid,
     pub recovery_backup_digest: String,
     pub recovery_evidence_digest: String,
+    pub rollback_rehearsal_digest: String,
     pub signer_key_digest: String,
     pub issued_at: DateTime<Utc>,
     pub expires_at: DateTime<Utc>,
@@ -90,6 +128,7 @@ impl CoreUpdateMaintenance {
             || p.candidate_artifact_digest == p.predecessor_artifact_digest
             || !valid_digest(&p.recovery_backup_digest)
             || !valid_digest(&p.recovery_evidence_digest)
+            || !valid_digest(&p.rollback_rehearsal_digest)
         {
             return Err(error("invalid or expired native maintenance approval"));
         }
@@ -125,12 +164,69 @@ impl CoreUpdateMaintenance {
         Ok(())
     }
 
+    fn verify_rollback_rehearsal(
+        &self,
+        rehearsal: &CoreUpdateRollbackRehearsal,
+        trusted_key: &str,
+        now: DateTime<Utc>,
+    ) -> Result<(), InstallExecutionError> {
+        let p = &self.payload;
+        let r = &rehearsal.payload;
+        let (signer, evidence) = verify_core_supervisor_evidence(
+            r,
+            trusted_key,
+            &rehearsal.signature,
+            "rollback rehearsal",
+        )?;
+        if r.contract != CORE_UPDATE_ROLLBACK_REHEARSAL_CONTRACT
+            || signer != r.signer_key_digest
+            || signer == p.signer_key_digest
+            || evidence != p.rollback_rehearsal_digest
+            || r.rollout_id != p.rollout_id
+            || r.predecessor_rollout_id != p.predecessor_rollout_id
+            || r.expected_plan_digest != p.expected_plan_digest
+            || r.candidate_artifact_digest != p.candidate_artifact_digest
+            || r.predecessor_artifact_digest != p.predecessor_artifact_digest
+            || r.deployment_target != p.target
+            || r.source_backup_digest != p.recovery_backup_digest
+            || r.rehearsal_target.system_identifier.trim().is_empty()
+            || r.rehearsal_target.database_oid <= 0
+            || r.rehearsal_target.database_name.trim().is_empty()
+            || r.rehearsal_target.server_address.parse::<std::net::IpAddr>().is_err()
+            || !(1..=65535).contains(&r.rehearsal_target.server_port)
+            // Endpoint aliases or a different reported name are not proof
+            // of a different database within the same PostgreSQL cluster.
+            || (r.deployment_target.system_identifier == r.rehearsal_target.system_identifier
+                && r.deployment_target.database_oid == r.rehearsal_target.database_oid)
+            || !valid_digest(&r.expanded_journal_digest)
+            || !valid_digest(&r.read_write_evidence_digest)
+            || r.checked_at > p.issued_at
+            || r.valid_until <= now
+            || r.valid_until < p.expires_at
+            || r.valid_until - r.checked_at > chrono::Duration::hours(1)
+        {
+            return Err(error(
+                "rollback rehearsal is stale or does not bind the exact maintenance plan and isolated database",
+            ));
+        }
+        if r.outcome != CoreUpdateRollbackRehearsalOutcome::Compatible {
+            return Err(error(
+                "rollback rehearsal rejected the predecessor on the expanded schema; no stop authorized",
+            ));
+        }
+        Ok(())
+    }
+
     pub async fn authorize(
         &self,
         host: CoreUpdateHost<'_>,
         database_url: &str,
+        rehearsal: &CoreUpdateRollbackRehearsal,
+        rehearsal_public_key: &str,
     ) -> Result<CoreUpdateMaintenanceReceipt, InstallExecutionError> {
-        let mut authority = self.authority_at(host.supervisor_public_key, Utc::now())?;
+        let now = Utc::now();
+        let mut authority = self.authority_at(host.supervisor_public_key, now)?;
+        self.verify_rollback_rehearsal(rehearsal, rehearsal_public_key, now)?;
         let p = &self.payload;
         let (db, tools_expires_at) = verify_native_update_host(
             host,
@@ -262,6 +358,7 @@ mod tests {
             operations_release_id: Uuid::new_v4(),
             recovery_backup_digest: digest('d'),
             recovery_evidence_digest: digest('e'),
+            rollback_rehearsal_digest: digest('f'),
             signer_key_digest: format!("sha256:{}", hex::encode(Sha256::digest(key_bytes))),
             issued_at: now - chrono::Duration::seconds(1),
             expires_at: now + chrono::Duration::seconds(30),
@@ -285,6 +382,111 @@ mod tests {
     fn sign(signer: &SigningKey, payload: &CoreUpdateMaintenancePayload) -> String {
         let bytes = rustok_api::manifest_hash::canonical_json_bytes(payload).unwrap();
         STANDARD.encode(signer.sign(&bytes).to_bytes())
+    }
+
+    #[test]
+    fn maintenance_requires_an_independent_compatible_rehearsal_on_a_distinct_database() {
+        let (maintenance_signer, maintenance_key, mut approval, now) = signed_fixture();
+        let signer = SigningKey::from_bytes(&[39; 32]);
+        let public = STANDARD.encode(signer.verifying_key().to_bytes());
+        let fields = &approval.payload;
+        let mut payload = CoreUpdateRollbackRehearsalPayload {
+            contract: CORE_UPDATE_ROLLBACK_REHEARSAL_CONTRACT.into(),
+            rollout_id: fields.rollout_id,
+            predecessor_rollout_id: fields.predecessor_rollout_id,
+            expected_plan_digest: fields.expected_plan_digest.clone(),
+            candidate_artifact_digest: fields.candidate_artifact_digest.clone(),
+            predecessor_artifact_digest: fields.predecessor_artifact_digest.clone(),
+            deployment_target: fields.target.clone(),
+            rehearsal_target: CoreInstallTarget {
+                database_oid: 43,
+                database_name: "rehearsal".into(),
+                ..fields.target.clone()
+            },
+            source_backup_digest: fields.recovery_backup_digest.clone(),
+            expanded_journal_digest: fields.recovery_backup_digest.clone(),
+            read_write_evidence_digest: fields.recovery_evidence_digest.clone(),
+            checked_at: now - chrono::Duration::seconds(5),
+            valid_until: now + chrono::Duration::minutes(2),
+            outcome: CoreUpdateRollbackRehearsalOutcome::Compatible,
+            signer_key_digest: format!(
+                "sha256:{}",
+                hex::encode(Sha256::digest(signer.verifying_key().as_bytes()))
+            ),
+        };
+        let mut bind = |payload: CoreUpdateRollbackRehearsalPayload, key: &SigningKey| {
+            let bytes = rustok_api::manifest_hash::canonical_json_bytes(&payload).unwrap();
+            approval.payload.rollback_rehearsal_digest =
+                format!("sha256:{}", hex::encode(Sha256::digest(&bytes)));
+            approval.signature = sign(&maintenance_signer, &approval.payload);
+            let signature = STANDARD.encode(key.sign(&bytes).to_bytes());
+            (
+                approval.clone(),
+                CoreUpdateRollbackRehearsal { payload, signature },
+            )
+        };
+        let (valid, proof) = bind(payload.clone(), &signer);
+        assert!(valid.authority_at(&maintenance_key, now).is_ok());
+        assert!(
+            valid
+                .verify_rollback_rehearsal(&proof, &public, now)
+                .is_ok()
+        );
+        assert!(
+            valid
+                .verify_rollback_rehearsal(&proof, &maintenance_key, now)
+                .is_err()
+        );
+        let mut changed = proof.clone();
+        changed.payload.expanded_journal_digest = format!("sha256:{}", "0".repeat(64));
+        assert!(
+            valid
+                .verify_rollback_rehearsal(&changed, &public, now)
+                .is_err()
+        );
+
+        let mut shared_key = payload.clone();
+        shared_key.signer_key_digest = valid.payload.signer_key_digest.clone();
+        let (decision, proof) = bind(shared_key, &maintenance_signer);
+        assert!(
+            decision
+                .verify_rollback_rehearsal(&proof, &maintenance_key, now)
+                .is_err()
+        );
+        let mut alias = payload.clone();
+        alias.rehearsal_target.database_oid = alias.deployment_target.database_oid;
+        let (decision, proof) = bind(alias, &signer);
+        assert!(
+            decision
+                .verify_rollback_rehearsal(&proof, &public, now)
+                .is_err()
+        );
+        let mut expiring = payload.clone();
+        expiring.valid_until = now + chrono::Duration::seconds(10);
+        let (decision, proof) = bind(expiring, &signer);
+        assert!(
+            decision
+                .verify_rollback_rehearsal(&proof, &public, now)
+                .is_err()
+        );
+        let mut wrong_artifact = payload.clone();
+        wrong_artifact.predecessor_artifact_digest =
+            wrong_artifact.candidate_artifact_digest.clone();
+        let (decision, proof) = bind(wrong_artifact, &signer);
+        assert!(
+            decision
+                .verify_rollback_rehearsal(&proof, &public, now)
+                .is_err()
+        );
+        payload.outcome = CoreUpdateRollbackRehearsalOutcome::Incompatible;
+        let (decision, proof) = bind(payload, &signer);
+        assert!(
+            decision
+                .verify_rollback_rehearsal(&proof, &public, now)
+                .unwrap_err()
+                .to_string()
+                .contains("no stop authorized")
+        );
     }
 
     #[test]

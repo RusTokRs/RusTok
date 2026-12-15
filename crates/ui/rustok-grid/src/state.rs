@@ -91,8 +91,11 @@ impl GridState {
     /// Toggle sorting on a column and reset paging (ordering changes which
     /// rows land on page 1).
     pub fn toggle_sort(&mut self, column_id: &str) -> Option<SortDirection> {
+        let previous = self.sort.clone();
         self.sort.toggle(column_id);
-        self.pagination.set_page(1);
+        if self.sort != previous {
+            self.pagination.set_page(1);
+        }
         self.sort.is_sorted_by(column_id)
     }
 

@@ -1,5 +1,42 @@
 data-table-move-column = Move column “{ $column }” by dragging or using the left and right arrow keys
 data-table-reset-column-order = Reset column order
+data-table-reset-layout = Reset table layout
+data-table-empty = No results.
+data-table-rows-per-page = Rows per page
+data-table-page-of = Page { $page } of { $pages }
+data-table-previous-page = Go to previous page
+data-table-next-page = Go to next page
+data-table-toggle-columns = Toggle columns
+data-table-pagination = Pagination
+# plural-exempt: this is a row index range and total.
+data-table-range = Showing { $from }–{ $to } of { $total }
+data-table-page-number = Page { $page }
+data-table-page-jump-label = Page number
+data-table-page-jump = Go
+# plural-exempt: $pages is the maximum page number.
+data-table-page-jump-error = Enter a page number from 1 to { $pages }.
+data-table-resize-column = Resize column “{ $column }”
+data-table-select-page = Select rows on this page
+data-table-select-filtered =
+    { $total ->
+        [one] Select the matching row
+       *[other] Select all { $total } matching rows
+    }
+data-table-clear-selection = Clear selection
+data-table-export-csv = Export results as CSV
+data-table-export-selection-csv = Export selected rows as CSV
+data-table-pagination-mode = Navigation mode
+data-table-paged-mode = Pages
+data-table-infinite-mode = Infinite scrolling
+data-table-load-previous = Load previous rows
+data-table-load-more = Load more
+data-table-bulk-error = The table action did not complete. Try again.
+data-table-select-row = Select row
+data-table-selected-rows =
+    { $total ->
+        [one] One row selected
+       *[other] { $total } rows selected
+    }
 
 Storefront-eyebrow = RusToK Next.js
 Storefront-title = Storefront skeleton that is easy to customize

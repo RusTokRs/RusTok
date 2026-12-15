@@ -1,6 +1,7 @@
 'use client';
 
 import type { Column, RowData, StockFeatures } from '@tanstack/react-table';
+import { useLocale, useTranslations } from '@rustok/next-fluent/client';
 import { CalendarIcon, XCircle } from 'lucide-react';
 import * as React from 'react';
 import type { DateRange } from 'react-day-picker';
@@ -13,7 +14,6 @@ import {
   PopoverTrigger
 } from '@/shared/ui/shadcn/popover';
 import { Separator } from '@/shared/ui/shadcn/separator';
-import { formatDate } from '@/shared/lib/format';
 
 type DateSelection = Date[] | DateRange;
 
@@ -22,7 +22,12 @@ function getIsDateRange(value: DateSelection): value is DateRange {
 }
 
 function parseAsDate(timestamp: number | string | undefined): Date | undefined {
-  if (!timestamp) return undefined;
+  if (
+    timestamp === undefined ||
+    (typeof timestamp === 'string' && !timestamp.trim())
+  ) {
+    return undefined;
+  }
   const numericTimestamp =
     typeof timestamp === 'string' ? Number(timestamp) : timestamp;
   const date = new Date(numericTimestamp);
@@ -61,6 +66,15 @@ export function DataTableDateFilter<TData extends RowData = any>({
   title,
   multiple
 }: DataTableDateFilterProps<TData>) {
+  const t = useTranslations('data-table');
+  const locale = useLocale();
+  const formatDate = React.useCallback(
+    (date: Date | undefined) =>
+      date
+        ? new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(date)
+        : '',
+    [locale]
+  );
   const columnFilterValue = column.getFilterValue();
 
   const selectedDates = React.useMemo<DateSelection>(() => {
@@ -91,21 +105,21 @@ export function DataTableDateFilter<TData extends RowData = any>({
       if (multiple && !('getTime' in date)) {
         const from = date.from?.getTime();
         const to = date.to?.getTime();
-        column.setFilterValue(from || to ? [from, to] : undefined);
+        column.setFilterValue(
+          from !== undefined || to !== undefined
+            ? [from?.toString() ?? '', to?.toString() ?? '']
+            : undefined
+        );
       } else if (!multiple && 'getTime' in date) {
-        column.setFilterValue(date.getTime());
+        column.setFilterValue(date.getTime().toString());
       }
     },
     [column, multiple]
   );
 
-  const onReset = React.useCallback(
-    (event: React.MouseEvent) => {
-      event.stopPropagation();
-      column.setFilterValue(undefined);
-    },
-    [column]
-  );
+  const onReset = React.useCallback(() => {
+    column.setFilterValue(undefined);
+  }, [column]);
 
   const hasValue = React.useMemo(() => {
     if (multiple) {
@@ -116,22 +130,23 @@ export function DataTableDateFilter<TData extends RowData = any>({
     return selectedDates.length > 0;
   }, [multiple, selectedDates]);
 
-  const formatDateRange = React.useCallback((range: DateRange) => {
-    if (!range.from && !range.to) return '';
-    if (range.from && range.to) {
-      return `${formatDate(range.from)} - ${formatDate(range.to)}`;
-    }
-    return formatDate(range.from ?? range.to);
-  }, []);
+  const formatDateRange = React.useCallback(
+    (range: DateRange) => {
+      if (!range.from && !range.to) return '';
+      if (range.from && range.to) {
+        return `${formatDate(range.from)} - ${formatDate(range.to)}`;
+      }
+      return formatDate(range.from ?? range.to);
+    },
+    [formatDate]
+  );
 
   const label = React.useMemo(() => {
     if (multiple) {
       if (!getIsDateRange(selectedDates)) return null;
 
       const hasSelectedDates = selectedDates.from || selectedDates.to;
-      const dateText = hasSelectedDates
-        ? formatDateRange(selectedDates)
-        : 'Select date range';
+      const dateText = hasSelectedDates ? formatDateRange(selectedDates) : '';
 
       return (
         <span className='flex items-center gap-2'>
@@ -152,9 +167,7 @@ export function DataTableDateFilter<TData extends RowData = any>({
     if (getIsDateRange(selectedDates)) return null;
 
     const hasSelectedDate = selectedDates.length > 0;
-    const dateText = hasSelectedDate
-      ? formatDate(selectedDates[0])
-      : 'Select date';
+    const dateText = hasSelectedDate ? formatDate(selectedDates[0]) : '';
 
     return (
       <span className='flex items-center gap-2'>
@@ -170,28 +183,37 @@ export function DataTableDateFilter<TData extends RowData = any>({
         )}
       </span>
     );
-  }, [selectedDates, multiple, formatDateRange, title]);
+  }, [selectedDates, multiple, formatDateRange, formatDate, title]);
 
   return (
     <Popover>
-      <PopoverTrigger asChild>
-        <Button variant='outline' size='sm' className='border-dashed'>
-          {hasValue ? (
-            <div
-              role='button'
-              aria-label={`Clear ${title} filter`}
-              tabIndex={0}
-              onClick={onReset}
-              className='focus-visible:ring-ring rounded-sm opacity-70 transition-opacity hover:opacity-100 focus-visible:ring-1 focus-visible:outline-none'
-            >
-              <XCircle />
-            </div>
-          ) : (
-            <CalendarIcon />
-          )}
-          {label}
-        </Button>
-      </PopoverTrigger>
+      <div className='inline-flex items-center'>
+        {hasValue ? (
+          <Button
+            type='button'
+            variant='ghost'
+            size='icon'
+            aria-label={
+              title ? t('clear-named-filter', { title }) : t('clear-filters')
+            }
+            onClick={onReset}
+            className='size-8'
+          >
+            <XCircle />
+          </Button>
+        ) : null}
+        <PopoverTrigger asChild>
+          <Button
+            type='button'
+            variant='outline'
+            size='sm'
+            className='border-dashed'
+          >
+            {!hasValue && <CalendarIcon />}
+            {label}
+          </Button>
+        </PopoverTrigger>
+      </div>
       <PopoverContent className='w-auto p-0' align='start'>
         {multiple ? (
           <Calendar

@@ -107,6 +107,11 @@ impl FacetPanel {
     /// At most [`MAX_GRID_FACETS`] facets are rendered, mirroring the request limit, so a panel can
     /// never ask the UI to draw more than the grid is allowed to request.
     pub fn build(facets: &[GridFacet], selected: &[String], labels: &FacetPanelLabels) -> Self {
+        let selected: Vec<_> = selected
+            .iter()
+            .filter(|entry| selection_key(entry).is_some())
+            .cloned()
+            .collect();
         let facets = facets
             .iter()
             .take(MAX_GRID_FACETS)
@@ -119,7 +124,7 @@ impl FacetPanel {
                         .values
                         .iter()
                         .take(MAX_GRID_FACET_VALUES)
-                        .map(|value| panel_value(facet.key.as_str(), value, selected, labels))
+                        .map(|value| panel_value(facet.key.as_str(), value, &selected, labels))
                         .collect()
                 } else {
                     Vec::new()
@@ -132,7 +137,7 @@ impl FacetPanel {
                     is_truncated,
                     truncated_hint: is_truncated.then(|| labels.truncated_hint.clone()),
                     clear_label: labels.clear_label.clone(),
-                    has_selection: has_selection_for_key(selected, facet.key.as_str()),
+                    has_selection: has_selection_for_key(&selected, facet.key.as_str()),
                     total: facet.total,
                     values,
                 }
@@ -146,7 +151,7 @@ impl FacetPanel {
             clear_label: labels.clear_label.clone(),
             has_selection: !selected.is_empty(),
             facets,
-            selected: selected.to_vec(),
+            selected,
         }
     }
 
@@ -399,6 +404,19 @@ mod tests {
         assert!(panel.show_empty_state);
         assert_eq!(panel.facets.len(), 0);
         assert!(panel.has_selection);
+    }
+
+    #[test]
+    fn panel_only_carries_valid_selection_entries() {
+        let invalid = panel(&[color_facet()], &["noise", "color=", "=red"]);
+        assert!(!invalid.has_selection);
+        assert!(!invalid.facets[0].has_selection);
+        assert!(invalid.selected.is_empty());
+
+        let mixed = panel(&[color_facet()], &["noise", "color=red", "weight=1"]);
+        assert_eq!(mixed.selected, selected(&["color=red", "weight=1"]));
+        assert!(mixed.has_selection);
+        assert!(mixed.facets[0].has_selection);
     }
 
     #[test]

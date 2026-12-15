@@ -24,7 +24,7 @@ use rustok_installer::{
 };
 use rustok_installer_persistence::{
     CoreInstallPreparation, CoreInstallTarget, CoreUpdateActivation, CoreUpdateHost, CoreUpdateIngress, CoreUpdateMaintenance,
-    CoreUpdatePreparation, CoreUpdateServing, CoreUpdateTraffic, CoreUpdateTrafficHost, CoreUpdateWorkers,
+    CoreUpdatePreparation, CoreUpdateRollbackRehearsal, CoreUpdateServing, CoreUpdateTraffic, CoreUpdateTrafficHost, CoreUpdateWorkers,
     InstallerDeployment, InstallerOperationsTools, InstallerPersistenceService,
     PreparedCoreFiles, SeaOrmInstallerApplyPorts, SeaOrmInstallerBootstrapPorts,
     SeaOrmInstallerPorts, authorize_core_update_launch_file, inspect_core_update_activation, inspect_core_update_ingress, inspect_core_update_serving,
@@ -219,6 +219,7 @@ async fn install_update_preparation_command(
 struct CoreUpdateMaintenanceConfig {
     controller_endpoint: String,
     maintenance: CoreUpdateMaintenance,
+    rollback_rehearsal: CoreUpdateRollbackRehearsal,
     tools: InstallerOperationsTools,
     recovery_backup: std::path::PathBuf,
 }
@@ -231,6 +232,8 @@ async fn install_update_maintenance_command(args: &serde_json::Value) -> CliCore
         load_provisioned_json(Path::new(&path), "RUSTOK_INSTALL_UPDATE_MAINTENANCE_CONFIG")?;
     let supervisor_public_key = std::env::var("RUSTOK_INSTALL_MAINTENANCE_SUPERVISOR_PUBLIC_KEY")
         .map_err(|_| failed("no independently provisioned RUSTOK_INSTALL_MAINTENANCE_SUPERVISOR_PUBLIC_KEY"))?;
+    let rehearsal_key = std::env::var("RUSTOK_INSTALL_ROLLBACK_REHEARSAL_PUBLIC_KEY")
+        .map_err(|_| failed("no independently provisioned RUSTOK_INSTALL_ROLLBACK_REHEARSAL_PUBLIC_KEY"))?;
     let database_url = update_database_url(database_ref)?;
     let receipt = config.maintenance.authorize(CoreUpdateHost {
         supervisor_public_key: &supervisor_public_key,
@@ -238,7 +241,7 @@ async fn install_update_maintenance_command(args: &serde_json::Value) -> CliCore
         recovery_file: config.recovery_backup,
         tools: config.tools,
         controller: update_controller(config.controller_endpoint)?,
-    }, &database_url).await.map_err(failed)?;
+    }, &database_url, &config.rollback_rehearsal, &rehearsal_key).await.map_err(failed)?;
     Ok(CommandOutcome::success("Native maintenance authorized; process stop not yet observed")
         .with_data(serde_json::to_value(receipt).map_err(failed)?))
 }

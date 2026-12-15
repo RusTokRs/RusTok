@@ -62,7 +62,9 @@ export function cellEmpty(): CellValue {
 
 /** True when the cell carries no value (an empty text is treated as no value, as in Rust). */
 export function cellIsEmpty(cell: CellValue): boolean {
-  return cell.kind === 'empty' || (cell.kind === 'text' && cell.value.trim().length === 0);
+  return cell.kind === 'empty' ||
+    (cell.kind === 'text' && cell.value.trim().length === 0) ||
+    (cell.kind === 'number' && !Number.isFinite(cell.value));
 }
 
 /**
@@ -96,7 +98,7 @@ export function equalsIgnoreAsciiCase(left: string, right: string): boolean {
 }
 
 /** `true` when `text` is a plain decimal number (`-12`, `3.5`, `2e-3`) and nothing else. */
-const DECIMAL_SPELLING = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+const DECIMAL_SPELLING = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 
 /**
  * The number a numeric filter can use: a numeric cell as-is, or a decimal number in a text cell.
@@ -131,7 +133,8 @@ export function cellDatePart(cell: CellValue): string | null {
   const value = cell.value.trim();
   if (value.length === 0) return null;
   const separator = value.indexOf('T');
-  return (separator < 0 ? value : value.slice(0, separator)).trim();
+  const date = (separator < 0 ? value : value.slice(0, separator)).trim();
+  return date || null;
 }
 
 /**
@@ -156,18 +159,20 @@ export function matchesFilterValue(filter: FilterValue | undefined, cell: CellVa
       return current.trim().length > 0 && equalsIgnoreAsciiCase(current, wanted);
     }
     case 'number_range': {
+      const min = Number.isFinite(filter.min) ? filter.min : null;
+      const max = Number.isFinite(filter.max) ? filter.max : null;
+      if (min === null && max === null) return true;
       const value = cellNumberForFilter(cell);
       if (value === null) return false;
-      if (filter.min !== null && value < filter.min) return false;
-      if (filter.max !== null && value > filter.max) return false;
-      return true;
+      return (min === null || value >= min) && (max === null || value <= max);
     }
     case 'date_range': {
+      const from = filter.from?.trim() || null;
+      const to = filter.to?.trim() || null;
+      if (from === null && to === null) return true;
       const date = cellDatePart(cell);
       if (date === null) return false;
-      if (filter.from !== null && date < filter.from) return false;
-      if (filter.to !== null && date > filter.to) return false;
-      return true;
+      return (from === null || date >= from) && (to === null || date <= to);
     }
     case 'boolean':
       return cell.kind === 'boolean' && cell.value === filter.value;
@@ -179,12 +184,28 @@ function cellTextOf(cell: CellValue): string {
     case 'text':
       return cell.value;
     case 'number':
-      return String(cell.value);
+      return finiteNumberText(cell.value);
     case 'boolean':
       return cell.value ? 'true' : 'false';
     case 'empty':
       return '';
   }
+}
+
+// Match Rust's decimal display for numeric cells, including signed zero.
+function finiteNumberText(value: number): string {
+  if (!Number.isFinite(value)) return '';
+  if (Object.is(value, -0)) return '-0';
+  const [coefficient, exponent] = String(Math.abs(value)).split('e');
+  if (exponent === undefined) return String(value);
+
+  const [whole, fraction = ''] = coefficient.split('.');
+  const digits = whole + fraction;
+  const point = whole.length + Number(exponent);
+  const sign = value < 0 ? '-' : '';
+  if (point <= 0) return `${sign}0.${'0'.repeat(-point)}${digits}`;
+  if (point >= digits.length) return sign + digits + '0'.repeat(point - digits.length);
+  return `${sign}${digits.slice(0, point)}.${digits.slice(point)}`;
 }
 
 /** Rank used when two cells of different kinds are compared: empty < boolean < number < text. */

@@ -150,6 +150,9 @@ export function toggleGridSort(
   columnId: string,
 ): { state: GridState; direction: SortDirection | null } {
   const sort = cycleSort(state.sort, columnId);
+  if (sort.columnId === state.sort.columnId && sort.direction === state.sort.direction) {
+    return { state, direction: sort.direction };
+  }
   return {
     state: {
       ...state,

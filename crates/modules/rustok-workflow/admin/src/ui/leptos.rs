@@ -1,8 +1,8 @@
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos_router::components::A;
-use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
-use rustok_grid_leptos::prelude::*;
+use rustok_auth_ui::ui::leptos::hooks::{use_current_user, use_tenant, use_token};
+use rustok_grid_leptos::{GridExportColumn, prelude::*};
 use rustok_ui_core::UiRouteContext;
 
 use crate::core::{
@@ -36,6 +36,12 @@ where
 pub fn WorkflowAdmin() -> impl IntoView {
     let token = use_token();
     let tenant = use_tenant();
+    let operator = use_current_user();
+    let layout_key = Memo::new(move |_| {
+        let tenant = tenant.get()?;
+        let operator = operator.get()?;
+        Some(format!("leptos-admin:{tenant}:{}:workflow", operator.id))
+    });
     let (refresh_nonce, set_refresh_nonce) = signal(0_u64);
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let locale = route_context.locale.clone();
@@ -141,7 +147,7 @@ pub fn WorkflowAdmin() -> impl IntoView {
                         workflows_resource.get().map(|result| {
                             match result {
                                 Ok(workflows) => view! {
-                                    <WorkflowList workflows />
+                                    <WorkflowList workflows layout_key=layout_key.get() />
                                 }.into_any(),
                                 Err(err) => view! {
                                     <div class="rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
@@ -158,7 +164,10 @@ pub fn WorkflowAdmin() -> impl IntoView {
 }
 
 #[component]
-fn WorkflowList(workflows: Vec<WorkflowSummary>) -> impl IntoView {
+fn WorkflowList(
+    workflows: Vec<WorkflowSummary>,
+    layout_key: Option<String>,
+) -> impl IntoView {
     let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
     let is_ru = locale
         .as_deref()
@@ -197,7 +206,32 @@ fn WorkflowList(workflows: Vec<WorkflowSummary>) -> impl IntoView {
         .map(workflow_row_view_model)
         .collect::<Vec<_>>();
 
-    let columns = workflow_grid_columns(locale.as_deref());
+    let mut columns = workflow_grid_columns(locale.as_deref());
+    columns.insert(0, GridColumnDef::checkbox());
+    let export_columns = vec![
+        GridExportColumn {
+            id: "name".into(),
+            value: Callback::new(|row: WorkflowRowViewModel| row.name),
+        },
+        GridExportColumn {
+            id: "status".into(),
+            value: Callback::new(move |row: WorkflowRowViewModel| {
+                t(
+                    locale.as_deref(),
+                    row.status.i18n_key,
+                    row.status.fallback_label,
+                )
+            }),
+        },
+        GridExportColumn {
+            id: "failures".into(),
+            value: Callback::new(|row: WorkflowRowViewModel| row.failure_count),
+        },
+        GridExportColumn {
+            id: "updated_at".into(),
+            value: Callback::new(|row: WorkflowRowViewModel| row.updated_at),
+        },
+    ];
     let filters = RwSignal::new(ColumnFilters::new());
     let selection = RwSignal::new(RowSelection::new());
     let pagination = RwSignal::new(GridPagination::new(1, 10, items.len() as u64));
@@ -309,7 +343,10 @@ fn WorkflowList(workflows: Vec<WorkflowSummary>) -> impl IntoView {
                     placeholder=search_placeholder.clone()
                     class="w-full max-w-xs px-3 py-1.5 border border-border rounded-lg text-sm bg-background text-foreground"
                     prop:value=move || search.get()
-                    on:input=move |ev| set_search.set(event_target_value(&ev))
+                    on:input=move |ev| {
+                        pagination.update(|page| page.set_page(1));
+                        set_search.set(event_target_value(&ev));
+                    }
                 />
                 <span class="text-xs text-muted-foreground whitespace-nowrap">
                     {move || format!("{}: {}", if is_ru { "Всего процессов" } else { "Total workflows" }, pagination.get().total)}
@@ -318,12 +355,18 @@ fn WorkflowList(workflows: Vec<WorkflowSummary>) -> impl IntoView {
 
             <DataGrid
                 columns=columns
+                layout_key=layout_key
+                sticky_header=true
+                sticky_start_column=String::from("name")
+                sticky_end_column=String::from("actions")
                 data=Signal::derive(move || filtered_items.get())
                 key_fn=|item: &WorkflowRowViewModel| item.id.clone()
                 cell_renderer=cell_renderer
                 empty_message=empty_message
                 selection=selection
                 pagination=pagination
+                enable_select_all_results=true
+                export_columns=export_columns
                 filters=filters
                 on_filter_change=on_filters_change
             />

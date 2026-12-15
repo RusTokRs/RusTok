@@ -58,7 +58,7 @@ impl<'de> Deserialize<'de> for GridPagination {
     }
 }
 
-/// Fallback page size used when a caller passes `0`.
+/// Page size used by the default state.
 pub const DEFAULT_PAGE_SIZE: usize = 20;
 
 /// Page sizes a grid offers in its "rows per page" control when the owner does not choose its own.
@@ -67,6 +67,50 @@ pub const DEFAULT_PAGE_SIZE: usize = 20;
 /// choices on every surface, and [`GridPagination::normalize_page_size_options`] keeps an
 /// out-of-list page size selectable instead of silently resetting a user's preference.
 pub const DEFAULT_PAGE_SIZE_OPTIONS: [usize; 4] = [10, 20, 50, 100];
+
+/// Compact numbered navigation. `None` represents a gap of at least two pages.
+///
+/// Its size is constant even when the list has millions of pages.
+pub fn pagination_items(page: usize, total_pages: usize) -> Vec<Option<usize>> {
+    let last = total_pages.max(1);
+    if last <= 7 {
+        return (1..=last).map(Some).collect();
+    }
+    let current = page.clamp(1, last);
+    let (start, end) = if current <= 3 {
+        (2, 4)
+    } else if current >= last - 2 {
+        (last - 3, last - 1)
+    } else {
+        (current - 1, current + 1)
+    };
+
+    let mut items = Vec::with_capacity(7);
+    items.push(Some(1));
+    match start {
+        2 => {}
+        3 => items.push(Some(2)),
+        _ => items.push(None),
+    }
+    items.extend((start..=end).map(Some));
+    match last - end {
+        1 => {}
+        2 => items.push(Some(last - 1)),
+        _ => items.push(None),
+    }
+    items.push(Some(last));
+    items
+}
+
+/// Accept a direct page request only when it names an existing one-based page.
+pub fn parse_page_number(value: &str, total_pages: usize) -> Option<usize> {
+    let value = value.trim();
+    if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let page = value.parse::<usize>().ok()?;
+    (1..=total_pages).contains(&page).then_some(page)
+}
 
 fn default_page() -> usize {
     1
@@ -128,23 +172,21 @@ impl GridPagination {
     }
 
     /// One-based index of the first rendered row (0 when there is no data).
-    pub fn from_index(&self) -> usize {
+    pub fn from_index(&self) -> u64 {
         if self.total == 0 {
             0
         } else if self.mode == PaginationMode::Infinite {
             1
         } else {
-            self.page
-                .saturating_sub(1)
-                .saturating_mul(self.page_size)
-                .saturating_add(1)
+            self.offset().saturating_add(1)
         }
     }
 
     /// One-based index of the last rendered row (0 when there is no data).
-    pub fn to_index(&self) -> usize {
-        let total = usize::try_from(self.total).unwrap_or(usize::MAX);
-        self.page.saturating_mul(self.page_size).min(total)
+    pub fn to_index(&self) -> u64 {
+        (self.page as u64)
+            .saturating_mul(self.page_size.max(1) as u64)
+            .min(self.total)
     }
 
     /// Standard formatted range description (e.g. "1–20 of 100", or "0 of 0").
@@ -162,7 +204,7 @@ impl GridPagination {
     }
 
     /// Number of rows rendered for the current page/mode.
-    pub fn visible_len(&self) -> usize {
+    pub fn visible_len(&self) -> u64 {
         match self.mode {
             PaginationMode::Paged => self
                 .to_index()
@@ -180,8 +222,9 @@ impl GridPagination {
     /// Re-establish every invariant after a field was mutated directly.
     pub fn normalize(&mut self) {
         self.page_size = self.page_size.max(1);
-        self.page = self.clamp_page(self.page);
-        self.has_next = (self.page as u64).saturating_mul(self.page_size as u64) < self.total;
+        let total_pages = self.total_pages();
+        self.page = self.page.max(1).min(total_pages);
+        self.has_next = self.page < total_pages;
     }
 
     /// Move to `next_page`, clamped into the valid range.
@@ -230,10 +273,10 @@ impl GridPagination {
     ///
     /// Unlike [`Self::slice_bounds`] this is mode-independent: in infinite mode the window being
     /// appended is still page `N`, even though the grid renders pages `1..=N`.
-    pub fn offset(&self) -> usize {
-        self.page
+    pub fn offset(&self) -> u64 {
+        (self.page as u64)
             .saturating_sub(1)
-            .saturating_mul(self.page_size.max(1))
+            .saturating_mul(self.page_size.max(1) as u64)
     }
 
     /// The rows to offer in a "rows per page" picker: `choices` plus the current size if it is not
@@ -284,6 +327,23 @@ impl GridPagination {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numbered_controls_keep_endpoints_and_reject_invalid_jumps() {
+        assert_eq!(pagination_items(8, 3), [Some(1), Some(2), Some(3)]);
+        assert_eq!(
+            pagination_items(50, 100),
+            [Some(1), None, Some(49), Some(50), Some(51), None, Some(100)]
+        );
+        assert_eq!(
+            pagination_items(usize::MAX, usize::MAX).last(),
+            Some(&Some(usize::MAX))
+        );
+        assert_eq!(parse_page_number(" 03 ", 4), Some(3));
+        for invalid in ["", "0", "5", "3.0", "1e0", "+2", "999999999999999999999"] {
+            assert_eq!(parse_page_number(invalid, 4), None);
+        }
+    }
 
     #[test]
     fn test_pagination_bounds() {
@@ -396,6 +456,17 @@ mod tests {
 
         let p3 = GridPagination::new(3, 20, 55);
         assert_eq!(p3.range_label(), "41–55 of 55");
+    }
+
+    #[test]
+    fn absolute_row_indexes_cover_totals_beyond_wasm_pointer_width() {
+        let page = GridPagination::new(300_000_000, 20, 7_000_000_000);
+        assert_eq!(page.offset(), 5_999_999_980);
+        assert_eq!(page.from_index(), 5_999_999_981);
+        assert_eq!(page.to_index(), 6_000_000_000);
+        assert_eq!(page.visible_len(), 20);
+        assert_eq!(page.range_label(), "5999999981–6000000000 of 7000000000");
+        assert_eq!(page.slice_bounds(50), (50, 50));
     }
 
     #[test]

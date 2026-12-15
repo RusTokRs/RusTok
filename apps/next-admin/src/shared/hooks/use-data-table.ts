@@ -3,6 +3,8 @@
 import {
   type ColumnDef,
   type ColumnFiltersState,
+  type ColumnOrderState,
+  type ColumnSizingState,
   type ColumnVisibilityState,
   type PaginationState,
   type RowData,
@@ -12,6 +14,9 @@ import {
   type TableOptions,
   type TableState,
   type Updater,
+  constructFilterFn,
+  createFacetedMinMaxValues,
+  createFacetedRowModel,
   createFilteredRowModel,
   createPaginatedRowModel,
   createSortedRowModel,
@@ -31,6 +36,7 @@ import {
 import * as React from 'react';
 
 import { useDebouncedCallback } from '@/shared/hooks/use-debounced-callback';
+import { useGridLayout, type GridLayoutColumn } from '@iu/GridLayout';
 import { calculatePageCount } from '@rustok/ui-grid';
 import {
   getSortingStateParser,
@@ -42,10 +48,27 @@ const PAGE_KEY = 'page';
 const PER_PAGE_KEY = 'perPage';
 const SORT_KEY = 'sort';
 const ARRAY_SEPARATOR = ',';
+const filterArrayParser = parseAsArrayOf(parseAsString, ARRAY_SEPARATOR);
 const DEBOUNCE_MS = 300;
 const THROTTLE_MS = 50;
 const useIsomorphicLayoutEffect =
   typeof window === 'undefined' ? React.useEffect : React.useLayoutEffect;
+
+const calendarDayFilter = constructFilterFn({
+  ...filterFns.inDateRange,
+  resolveFilterValue: (value: unknown) => {
+    const bounds = Array.isArray(value) ? value : [value, value];
+    const timestamps = bounds.map((bound) =>
+      typeof bound === 'number' || (typeof bound === 'string' && bound.trim())
+        ? Number(bound)
+        : Number.NaN
+    );
+    const [from, to] =
+      filterFns.inDateRange.resolveFilterValue?.(timestamps) ?? timestamps;
+    const endOfDay = new Date(to).setHours(23, 59, 59, 999);
+    return [from, Number.isNaN(endOfDay) ? to : endOfDay];
+  }
+});
 
 function columnFiltersSignature(filters: ColumnFiltersState): string {
   return JSON.stringify(
@@ -64,7 +87,8 @@ function mergeTableStateIntoRouteQuery(
   filterValues: Record<string, string | string[] | null>,
   page: number,
   perPage: number,
-  defaultPageSize: number
+  defaultPageSize: number,
+  sorting: SortingState
 ): Record<string, string> {
   const query = { ...routeQuery };
 
@@ -72,7 +96,9 @@ function mergeTableStateIntoRouteQuery(
     if (value === null) {
       delete query[key];
     } else {
-      query[key] = Array.isArray(value) ? value.join(ARRAY_SEPARATOR) : value;
+      query[key] = Array.isArray(value)
+        ? filterArrayParser.serialize(value)
+        : value;
     }
   }
 
@@ -89,6 +115,10 @@ function mergeTableStateIntoRouteQuery(
     query[PER_PAGE_KEY] = String(perPage);
   } else {
     delete query[PER_PAGE_KEY];
+  }
+
+  if (sorting.length || Object.hasOwn(query, SORT_KEY)) {
+    query[SORT_KEY] = JSON.stringify(sorting);
   }
 
   return query;
@@ -116,8 +146,11 @@ interface UseDataTableProps<TData extends RowData = any>
     >,
     Required<Pick<TableOptions<StockFeatures, TData>, 'pageCount'>> {
   columns: ColumnDef<StockFeatures, TData, any>[];
+  layoutKey?: string;
+  enableColumnReordering?: boolean;
   /** The supplied collection is complete and the canonical grid owns its page slice. */
   clientPagination?: boolean;
+  showPagination?: boolean;
   /** Pagination metadata for the current server result. */
   serverPagination?: PaginationState;
   initialState?: Omit<Partial<TableState<StockFeatures>>, 'sorting'> & {
@@ -140,7 +173,10 @@ export function useDataTable<TData extends RowData = any>(
 ) {
   const {
     columns,
+    layoutKey,
+    enableColumnReordering = true,
     clientPagination = false,
+    showPagination = true,
     pageCount = -1,
     serverPagination,
     initialState,
@@ -185,6 +221,87 @@ export function useDataTable<TData extends RowData = any>(
   const [columnVisibility, setColumnVisibility] =
     React.useState<ColumnVisibilityState>(initialState?.columnVisibility ?? {});
 
+  function layoutColumns(
+    definitions: Readonly<typeof columns>
+  ): GridLayoutColumn[] {
+    return definitions.flatMap((column) => {
+      if ('columns' in column && column.columns?.length)
+        return layoutColumns(column.columns);
+      const id =
+        column.id ??
+        ('accessorKey' in column && typeof column.accessorKey === 'string'
+          ? column.accessorKey.replaceAll('.', '_')
+          : typeof column.header === 'string'
+            ? column.header
+            : undefined);
+      return id === undefined
+        ? []
+        : [
+            {
+              id,
+              pinned: initialState?.columnPinning?.start.includes(id)
+                ? 'left'
+                : initialState?.columnPinning?.end.includes(id)
+                  ? 'right'
+                  : null,
+              canHide:
+                column.enableHiding !== false &&
+                tableProps.enableHiding !== false,
+              width: column.size ?? tableProps.defaultColumn?.size,
+              minWidth:
+                column.minSize ?? tableProps.defaultColumn?.minSize ?? 20,
+              maxWidth:
+                column.maxSize ?? tableProps.defaultColumn?.maxSize ?? 1000
+            }
+          ];
+    });
+  }
+
+  const {
+    layout,
+    update: updateLayout,
+    reset: resetLayout
+  } = useGridLayout(layoutKey, layoutColumns(columns), {
+    order: initialState?.columnOrder ?? [],
+    hidden: Object.entries(initialState?.columnVisibility ?? {})
+      .filter(([, visible]) => !visible)
+      .map(([id]) => id),
+    widths: initialState?.columnSizing ?? {}
+  });
+
+  function updateOrder(updater: Updater<ColumnOrderState>) {
+    updateLayout((previous) => ({
+      ...previous,
+      order: typeof updater === 'function' ? updater(previous.order) : updater
+    }));
+  }
+
+  function updateWidths(updater: Updater<ColumnSizingState>) {
+    updateLayout((previous) => ({
+      ...previous,
+      widths: typeof updater === 'function' ? updater(previous.widths) : updater
+    }));
+  }
+
+  function updateVisibility(updater: Updater<ColumnVisibilityState>) {
+    if (!layoutKey) {
+      setColumnVisibility(updater);
+      return;
+    }
+    updateLayout((previous) => {
+      const visible = Object.fromEntries(
+        previous.hidden.map((id) => [id, false])
+      );
+      const next = typeof updater === 'function' ? updater(visible) : updater;
+      return {
+        ...previous,
+        hidden: Object.entries(next)
+          .filter(([, value]) => !value)
+          .map(([id]) => id)
+      };
+    });
+  }
+
   const [page, setPage] = useQueryState(
     PAGE_KEY,
     parseAsPositiveSafeInteger.withOptions(queryStateOptions).withDefault(1)
@@ -199,19 +316,6 @@ export function useDataTable<TData extends RowData = any>(
   const pagination: PaginationState = React.useMemo(
     () => serverPagination ?? { pageIndex: page - 1, pageSize: perPage },
     [serverPagination, page, perPage]
-  );
-
-  const onPaginationChange = React.useCallback(
-    (updaterOrValue: Updater<PaginationState>) => {
-      const next =
-        typeof updaterOrValue === 'function'
-          ? updaterOrValue(pagination)
-          : updaterOrValue;
-      if (next.pageIndex !== pagination.pageIndex)
-        void setPage(next.pageIndex + 1);
-      if (next.pageSize !== pagination.pageSize) void setPerPage(next.pageSize);
-    },
-    [pagination, setPage, setPerPage]
   );
 
   const columnIds = React.useMemo(() => {
@@ -229,18 +333,6 @@ export function useDataTable<TData extends RowData = any>(
       .withDefault(initialState?.sorting ?? [])
   );
 
-  const onSortingChange = React.useCallback(
-    (updaterOrValue: Updater<SortingState>) => {
-      if (typeof updaterOrValue === 'function') {
-        const newSorting = updaterOrValue(sorting);
-        setSorting(newSorting as ExtendedColumnSort<TData>[]);
-      } else {
-        setSorting(updaterOrValue as ExtendedColumnSort<TData>[]);
-      }
-    },
-    [sorting, setSorting]
-  );
-
   const filterableColumns = React.useMemo(() => {
     if (enableAdvancedFilter) return [];
 
@@ -256,11 +348,12 @@ export function useDataTable<TData extends RowData = any>(
     return filterableColumns.reduce<
       Record<string, Parser<string> | Parser<string[]>>
     >((acc, column: ColumnDef<StockFeatures, TData, any>) => {
-      if (column.meta?.options) {
-        acc[column.id ?? ''] = parseAsArrayOf(
-          parseAsString,
-          ARRAY_SEPARATOR
-        ).withOptions(queryStateOptions);
+      if (
+        column.meta?.options ||
+        column.meta?.variant === 'range' ||
+        column.meta?.variant === 'dateRange'
+      ) {
+        acc[column.id ?? ''] = filterArrayParser.withOptions(queryStateOptions);
       } else {
         acc[column.id ?? ''] = parseAsString.withOptions(queryStateOptions);
       }
@@ -275,6 +368,7 @@ export function useDataTable<TData extends RowData = any>(
   // Keep their signatures ordered so an older response cannot invalidate a newer edit.
   const pendingLocalRouteSignatures = React.useRef<string[]>([]);
   const pendingLocalColumnFilterSignature = React.useRef<string | null>(null);
+  const pendingFilterValues = React.useRef<typeof filterValues | null>(null);
 
   // Back/Forward is observable before the App Router finishes its render.
   // Invalidate the debounce at popstate time, not only after the new props commit.
@@ -283,6 +377,7 @@ export function useDataTable<TData extends RowData = any>(
       filterNavigationVersion.current += 1;
       pendingLocalRouteSignatures.current = [];
       pendingLocalColumnFilterSignature.current = null;
+      pendingFilterValues.current = null;
     };
     window.addEventListener('popstate', invalidatePendingFilterNavigation);
     return () =>
@@ -310,6 +405,7 @@ export function useDataTable<TData extends RowData = any>(
 
   const [columnFilters, setColumnFilters] =
     React.useState<ColumnFiltersState>(initialColumnFilters);
+  const latestColumnFilters = React.useRef(columnFilters);
 
   const currentFilterSignature = columnFiltersSignature(initialColumnFilters);
   // Nuqs updates client state before the server component receives new props.
@@ -320,76 +416,128 @@ export function useDataTable<TData extends RowData = any>(
         filterValues,
         page,
         perPage,
-        initialState?.pagination?.pageSize ?? 10
+        initialState?.pagination?.pageSize ?? 10,
+        sorting
       )
     : null;
   const currentRouteSignature = currentRouteQuery
     ? routeQuerySignature(currentRouteQuery)
     : tableStateSignature(page, perPage, sorting, currentFilterSignature);
-  const debouncedSetFilterValues = useDebouncedCallback(
-    (values: typeof filterValues, version: number) => {
-      // Any route navigation invalidates callbacks scheduled against the old URL.
-      if (version !== filterNavigationVersion.current) return;
+  function publishTableQuery(
+    values: typeof filterValues,
+    nextSorting?: ExtendedColumnSort<TData>[],
+    nextPerPage = perPage
+  ) {
+    pendingFilterValues.current = null;
 
-      const expectedFilters = Object.entries(values)
-        .filter(([, value]) => value !== null)
-        .map(([id, value]) => ({ id, value }));
-      const expectedFilterSignature = columnFiltersSignature(expectedFilters);
+    const expectedFilters = Object.entries(values)
+      .filter(([, value]) => value !== null)
+      .map(([id, value]) => ({ id, value }));
+    const expectedFilterSignature = columnFiltersSignature(expectedFilters);
 
-      let expectedRouteSignature: string;
-      if (currentRouteQuery) {
-        const expectedQuery = { ...currentRouteQuery };
-        // nuqs does not rewrite the default page when it is already selected.
-        if (
-          page !== 1 ||
-          Object.prototype.hasOwnProperty.call(expectedQuery, PAGE_KEY)
-        ) {
-          expectedQuery[PAGE_KEY] = '1';
-        }
-        for (const [key, value] of Object.entries(values)) {
-          if (value === null) {
-            delete expectedQuery[key];
-          } else {
-            expectedQuery[key] = Array.isArray(value)
-              ? value.join(ARRAY_SEPARATOR)
-              : value;
-          }
-        }
-        expectedRouteSignature = routeQuerySignature(expectedQuery);
-      } else {
-        expectedRouteSignature = tableStateSignature(
+    const expectedRouteSignature = currentRouteQuery
+      ? routeQuerySignature(
+          mergeTableStateIntoRouteQuery(
+            currentRouteQuery,
+            values,
+            1,
+            nextPerPage,
+            initialState?.pagination?.pageSize ?? 10,
+            nextSorting ?? sorting
+          )
+        )
+      : tableStateSignature(
           1,
-          perPage,
-          sorting,
+          nextPerPage,
+          nextSorting ?? sorting,
           expectedFilterSignature
         );
-      }
 
-      const pendingRouteWrites = pendingLocalRouteSignatures.current;
-      // The server props may still describe the route before an earlier local
-      // write. Preserve an explicit return to that older signature as a later
-      // local navigation instead of mistaking its response for browser history.
-      if (
-        (expectedRouteSignature !== currentRouteSignature ||
-          pendingRouteWrites.length > 0) &&
-        pendingRouteWrites[pendingRouteWrites.length - 1] !==
-          expectedRouteSignature
-      ) {
-        pendingRouteWrites.push(expectedRouteSignature);
-      } else if (
-        expectedRouteSignature === currentRouteSignature &&
-        pendingRouteWrites.length === 0 &&
-        pendingLocalColumnFilterSignature.current === expectedFilterSignature
-      ) {
-        // A no-op URL write has no route response to acknowledge it.
-        pendingLocalColumnFilterSignature.current = null;
-      }
+    const pendingRouteWrites = pendingLocalRouteSignatures.current;
+    // The server props may still describe the route before an earlier local
+    // write. Preserve an explicit return to that older signature as a later
+    // local navigation instead of mistaking its response for browser history.
+    if (
+      (expectedRouteSignature !== currentRouteSignature ||
+        pendingRouteWrites.length > 0) &&
+      pendingRouteWrites[pendingRouteWrites.length - 1] !==
+        expectedRouteSignature
+    ) {
+      pendingRouteWrites.push(expectedRouteSignature);
+    } else if (
+      expectedRouteSignature === currentRouteSignature &&
+      pendingRouteWrites.length === 0 &&
+      pendingLocalColumnFilterSignature.current === expectedFilterSignature
+    ) {
+      // A no-op URL write has no route response to acknowledge it.
+      pendingLocalColumnFilterSignature.current = null;
+    }
 
-      if (page !== 1) void setPage(1);
+    if (nextSorting) void setSorting(nextSorting);
+    if (page !== 1) void setPage(1);
+    if (nextPerPage !== perPage) void setPerPage(nextPerPage);
+    if (expectedFilterSignature !== currentFilterSignature)
       void setFilterValues(values);
+  }
+
+  const debouncedSetFilterValues = useDebouncedCallback(
+    (values: typeof filterValues, version: number) => {
+      if (version === filterNavigationVersion.current)
+        publishTableQuery(values);
     },
     debounceMs
   );
+
+  function onPaginationChange(updaterOrValue: Updater<PaginationState>) {
+    const next =
+      typeof updaterOrValue === 'function'
+        ? updaterOrValue(pagination)
+        : updaterOrValue;
+    if (
+      next.pageIndex === pagination.pageIndex &&
+      next.pageSize === pagination.pageSize
+    )
+      return;
+
+    if (pendingFilterValues.current) {
+      // The new filters reset the result set to page one and keep the selected
+      // page size. Commit them before a pagination response can replace them.
+      filterNavigationVersion.current += 1;
+      publishTableQuery(
+        pendingFilterValues.current,
+        undefined,
+        next.pageSize === pagination.pageSize ? perPage : next.pageSize
+      );
+      return;
+    }
+
+    if (next.pageIndex !== pagination.pageIndex)
+      void setPage(next.pageIndex + 1);
+    if (next.pageSize !== pagination.pageSize) void setPerPage(next.pageSize);
+  }
+
+  function onSortingChange(updaterOrValue: Updater<SortingState>) {
+    const nextSorting =
+      typeof updaterOrValue === 'function'
+        ? updaterOrValue(sorting)
+        : updaterOrValue;
+    if (
+      sorting.length === nextSorting.length &&
+      sorting.every(
+        ({ id, desc }, index) =>
+          id === nextSorting[index].id && desc === nextSorting[index].desc
+      )
+    )
+      return;
+
+    // Commit any active filter draft with the new sorting and page. The older
+    // timer would otherwise publish a query against the previous sort.
+    filterNavigationVersion.current += 1;
+    publishTableQuery(
+      pendingFilterValues.current ?? filterValues,
+      nextSorting as ExtendedColumnSort<TData>[]
+    );
+  }
 
   // Server navigation can change facets/category/page without changing the
   // table's own filter keys. Compare the complete route query when supplied.
@@ -423,7 +571,9 @@ export function useDataTable<TData extends RowData = any>(
 
       pendingLocalRouteSignatures.current = [];
       pendingLocalColumnFilterSignature.current = null;
+      pendingFilterValues.current = null;
       filterNavigationVersion.current += 1;
+      latestColumnFilters.current = initialColumnFilters;
       setColumnFilters(initialColumnFilters);
     }
   }, [currentRouteSignature, initialColumnFilters]);
@@ -432,33 +582,27 @@ export function useDataTable<TData extends RowData = any>(
     (updaterOrValue: Updater<ColumnFiltersState>) => {
       if (enableAdvancedFilter) return;
 
-      setColumnFilters((prev) => {
-        const next =
-          typeof updaterOrValue === 'function'
-            ? updaterOrValue(prev)
-            : updaterOrValue;
+      const next =
+        typeof updaterOrValue === 'function'
+          ? updaterOrValue(latestColumnFilters.current)
+          : updaterOrValue;
+      latestColumnFilters.current = next;
+      setColumnFilters(next);
 
-        pendingLocalColumnFilterSignature.current =
-          columnFiltersSignature(next);
+      pendingLocalColumnFilterSignature.current = columnFiltersSignature(next);
 
-        // A debounce replaces the pending write. Include clears for every
-        // registered filter so a later edit also commits earlier removals.
-        const filterUpdates: Record<string, string | string[] | null> =
-          Object.fromEntries(
-            Object.keys(filterParsers).map((id) => [id, null])
-          );
-        for (const { id, value } of next) {
-          if (Object.hasOwn(filterUpdates, id)) {
-            filterUpdates[id] = value as string | string[];
-          }
+      // A debounce replaces the pending write. Include clears for every
+      // registered filter so a later edit also commits earlier removals.
+      const filterUpdates: Record<string, string | string[] | null> =
+        Object.fromEntries(Object.keys(filterParsers).map((id) => [id, null]));
+      for (const { id, value } of next) {
+        if (Object.hasOwn(filterUpdates, id)) {
+          filterUpdates[id] = value as string | string[];
         }
+      }
 
-        debouncedSetFilterValues(
-          filterUpdates,
-          filterNavigationVersion.current
-        );
-        return next;
-      });
+      pendingFilterValues.current = filterUpdates;
+      debouncedSetFilterValues(filterUpdates, filterNavigationVersion.current);
     },
     [debouncedSetFilterValues, filterParsers, enableAdvancedFilter]
   );
@@ -468,6 +612,8 @@ export function useDataTable<TData extends RowData = any>(
       ...stockFeatures,
       filterFns,
       sortFns,
+      facetedMinMaxValues: createFacetedMinMaxValues<StockFeatures, TData>(),
+      facetedRowModel: createFacetedRowModel<StockFeatures, TData>(),
       filteredRowModel: createFilteredRowModel<StockFeatures, TData>(),
       sortedRowModel: createSortedRowModel<StockFeatures, TData>(),
       paginatedRowModel: createPaginatedRowModel<StockFeatures, TData>()
@@ -477,15 +623,24 @@ export function useDataTable<TData extends RowData = any>(
   const resolvedColumns = React.useMemo(
     (): ColumnDef<StockFeatures, TData, any>[] =>
       clientPagination
-        ? columns.map((column) =>
-            column.meta?.options && !column.filterFn
-              ? {
-                  ...column,
-                  filterFn: (row, id, values: string[]) =>
-                    values.includes(String(row.getValue(id)))
-                }
-              : column
-          )
+        ? columns.map((column) => {
+            if (column.filterFn) return column;
+            switch (column.meta?.variant) {
+              case 'date':
+              case 'dateRange':
+                return { ...column, filterFn: calendarDayFilter };
+              case 'range':
+                return { ...column, filterFn: filterFns.inNumberRange };
+            }
+            if (column.meta?.options) {
+              return {
+                ...column,
+                filterFn: (row, id, values: string[]) =>
+                  values.includes(String(row.getValue(id)))
+              };
+            }
+            return column;
+          })
         : columns,
     [clientPagination, columns]
   );
@@ -499,7 +654,13 @@ export function useDataTable<TData extends RowData = any>(
     state: {
       pagination,
       sorting,
-      columnVisibility,
+      columnVisibility: layoutKey
+        ? Object.fromEntries(layout.hidden.map((id) => [id, false]))
+        : columnVisibility,
+      ...(layoutKey ? { columnSizing: layout.widths } : {}),
+      ...(layoutKey || !enableColumnReordering
+        ? { columnOrder: enableColumnReordering ? layout.order : [] }
+        : {}),
       rowSelection,
       columnFilters
     },
@@ -512,18 +673,23 @@ export function useDataTable<TData extends RowData = any>(
     onPaginationChange,
     onSortingChange,
     onColumnFiltersChange,
-    onColumnVisibilityChange: setColumnVisibility,
+    onColumnVisibilityChange: updateVisibility,
+    ...(layoutKey ? { onColumnSizingChange: updateWidths } : {}),
+    ...(layoutKey && enableColumnReordering
+      ? { onColumnOrderChange: updateOrder }
+      : {}),
     // Route filter writes reset the page when they commit. An eager reset from
     // a local row model can otherwise cancel the filter debounce.
     autoResetPageIndex: false,
-    manualPagination: !clientPagination,
+    manualPagination: !clientPagination || !showPagination,
     manualSorting: !clientPagination,
     manualFiltering: !clientPagination
   });
 
-  const clientPageCount = clientPagination
-    ? calculatePageCount(table.getRowCount(), perPage)
-    : undefined;
+  const clientPageCount =
+    clientPagination && showPagination
+      ? calculatePageCount(table.getRowCount(), perPage)
+      : undefined;
   React.useEffect(() => {
     if (
       clientPageCount !== undefined &&
@@ -534,5 +700,5 @@ export function useDataTable<TData extends RowData = any>(
     }
   }, [clientPageCount, page, setPage]);
 
-  return { table, shallow, debounceMs, throttleMs };
+  return { table, shallow, debounceMs, throttleMs, resetLayout };
 }

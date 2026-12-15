@@ -4240,6 +4240,12 @@ mod tests {
         let stock = std::env::var_os("RUSTOK_NATIVE_STOCK_ACTIVATION_FIXTURE").is_some();
         let agent = std::env::var_os("RUSTOK_NATIVE_STOCK_PAUSED_AGENT_TEST").is_some();
         assert!(!agent || stock, "stock agent needs the CLI/controller TLS fixture");
+        assert!(
+            !stock_activation::with_version_migration()
+                || (stock && agent && stock_activation::with_agent_cutover()
+                    && stock_activation::predecessor_binary().is_some()),
+            "version migration needs both Digital Case binaries and the complete stock fixture",
+        );
         let scenarios: &[&str] = if agent {
             &["stock-agent-paused"]
         } else if stock {
@@ -4403,6 +4409,10 @@ mod tests {
             let artifact_digest = if revision == 2 {
                 boot.map(|boot| boot.artifact_digest.clone())
                     .unwrap_or_else(|| digest(hash))
+            } else if scenario == "stock-agent-paused"
+                && let Some(path) = stock_activation::predecessor_binary()
+            {
+                stock_activation::file_digest(&path)
             } else {
                 digest(hash)
             };
@@ -4643,6 +4653,30 @@ mod tests {
                     .inspect_native_drain_plan(rollout_id, &claim_command.node_id)
                     .await
                     .unwrap();
+                if scenario == "stock-agent-paused"
+                    && let Some(predecessor) = stock_activation::predecessor_binary()
+                {
+                    let boot = boot.unwrap();
+                    let Some(receipt) = stock_activation::run_real_predecessor_drain(
+                        db, boot, &predecessor, &plan, &command.context,
+                    ).await else {
+                        assert_eq!(load_rollout_state(db, false).await.unwrap(), state);
+                        return;
+                    };
+                    if stock_activation::with_version_migration() {
+                        stock_activation::verify_release_migration(db, boot).await;
+                    }
+                    verify_launch_gate(
+                        db, &gate, &command.context, rollout_id, &claim_command.node_id,
+                        &receipt, Some(boot), scenario,
+                    ).await;
+                    let next = load_rollout_state(db, false).await.unwrap();
+                    assert_eq!(next.desired_id, Some(rollout_id));
+                    assert_eq!(next.observed_id, if stock_activation::with_agent_cutover() {
+                        Some(rollout_id)
+                    } else { state.observed_id });
+                    return;
+                }
                 let mut drain = ModuleStaticNativePredecessorDrainCommand {
                     rollout_id,
                     predecessor_rollout_id: lease.rollout.rollout_id,
@@ -5891,11 +5925,15 @@ mod tests {
         }
 
         fn runtime_command(&self) -> tokio::process::Command {
+            self.runtime_command_for(&self.binary)
+        }
+
+        fn runtime_command_for(&self, binary: &std::path::Path) -> tokio::process::Command {
             let manifest = std::env::var_os("RUSTOK_NATIVE_SUCCESSOR_TEST_MODULES_MANIFEST")
                 .map(std::path::PathBuf::from)
                 .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                     .join("../../../modules.digital-case.toml"));
-            let mut command = tokio::process::Command::new(&self.binary);
+            let mut command = tokio::process::Command::new(binary);
             command
                 .env_clear()
                 .current_dir(self.config.path())
@@ -5928,6 +5966,17 @@ mod tests {
                 root.join("apps/server/config/browser-smoke.yaml"),
                 self.config.path().join("browser-smoke.yaml"),
             ).unwrap();
+            if stock_activation::predecessor_binary().is_some() {
+                let path = self.config.path().join("browser-smoke.yaml");
+                let config = std::fs::read_to_string(&path).unwrap();
+                assert!(config.contains("registration_enabled: false"));
+                std::fs::write(&path, config.replace("registration_enabled: false", "registration_enabled: true")).unwrap();
+            }
+            let baseline = if stock_activation::with_version_migration() {
+                stock_activation::predecessor_binary().expect("version migration needs an older binary")
+            } else {
+                self.binary.clone()
+            };
             let output = std::process::Command::new("python3")
                 .arg(root.join("scripts/dev/provision-jwt-keyring.py"))
                 .arg("--output").arg(self.config.path().join("jwt.json"))
@@ -5937,7 +5986,7 @@ mod tests {
             // Set up the disposable predecessor database through the ordinary
             // host/migration path, not a special successor startup flag.
             let baseline_log = std::fs::File::create(self.config.path().join("baseline.log")).unwrap();
-            let mut child = self.runtime_command().arg("native-managed")
+            let mut child = self.runtime_command_for(&baseline).arg("native-managed")
                 .env("DATABASE_AUTO_MIGRATE", "true")
                 .stdout(std::process::Stdio::from(baseline_log))
                 .spawn().unwrap();
@@ -6008,6 +6057,17 @@ mod tests {
             let public_key = signer.verifying_key();
             let operations_release_id = Uuid::new_v4();
             let now = Utc::now();
+            let (schema_digest, backup_digest) = if stock_activation::with_version_migration() {
+                (
+                    stock_activation::file_digest(&self.config.path().join("release-migration.json")),
+                    stock_activation::file_digest(&self.config.path().join("predecessor.dump")),
+                )
+            } else {
+                (
+                    format!("sha256:{}", hex::encode(Sha256::digest(stock_activation::SCHEMA_EVIDENCE))),
+                    format!("sha256:{}", hex::encode(Sha256::digest(stock_activation::RECOVERY_EVIDENCE))),
+                )
+            };
             let payload = serde_json::json!({
                 "contract": "rustok.core_update_launch",
                 "launch_plan_digest": plan.launch_plan_digest,
@@ -6028,8 +6088,8 @@ mod tests {
                     "server_port": row.try_get::<i32>("", "server_port").unwrap(),
                 },
                 "operations_release_id": operations_release_id,
-                "schema_evidence_digest": format!("sha256:{}", hex::encode(Sha256::digest(stock_activation::SCHEMA_EVIDENCE))),
-                "recovery_evidence_digest": format!("sha256:{}", hex::encode(Sha256::digest(stock_activation::RECOVERY_EVIDENCE))),
+                "schema_evidence_digest": schema_digest,
+                "recovery_evidence_digest": backup_digest,
                 "signer_key_digest": format!("sha256:{}", hex::encode(Sha256::digest(public_key.as_bytes()))),
                 "issued_at": now - chrono::Duration::seconds(1),
                 "expires_at": now + chrono::Duration::seconds(120),

@@ -44,7 +44,8 @@ pub use seaorm_ports::{
 pub use update_launch::{CoreUpdateLaunchPlanView, authorize_core_update_launch_file};
 pub use update_maintenance::{
     CORE_UPDATE_MAINTENANCE_CONTRACT, CoreUpdateMaintenance, CoreUpdateMaintenancePayload,
-    CoreUpdateMaintenanceReceipt,
+    CoreUpdateMaintenanceReceipt, CORE_UPDATE_ROLLBACK_REHEARSAL_CONTRACT,
+    CoreUpdateRollbackRehearsal, CoreUpdateRollbackRehearsalOutcome, CoreUpdateRollbackRehearsalPayload,
 };
 pub use update_workers::{
     CORE_UPDATE_WORKERS_CONTRACT, CoreUpdateWorkerPlanView, CoreUpdateWorkers,

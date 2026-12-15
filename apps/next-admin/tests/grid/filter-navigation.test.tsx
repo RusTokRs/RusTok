@@ -11,8 +11,14 @@ import React, { act } from 'react';
 import { flushSync } from 'react-dom';
 
 const data = [
-  { id: 'one', name: 'Before', kind: 'service' },
-  { id: 'two', name: 'After', kind: 'public' }
+  { id: 'one', name: 'Before', kind: 'service', score: -2, release: 0 },
+  {
+    id: 'two',
+    name: 'After',
+    kind: 'public,external',
+    score: 15,
+    release: 172_800_000
+  }
 ];
 const columns: ColumnDef<StockFeatures, (typeof data)[number]>[] = [
   { id: 'name', accessorKey: 'name', enableColumnFilter: true },
@@ -20,11 +26,28 @@ const columns: ColumnDef<StockFeatures, (typeof data)[number]>[] = [
     id: 'kind',
     accessorKey: 'kind',
     enableColumnFilter: true,
-    meta: { options: [{ label: 'Service', value: 'service' }] }
+    meta: {
+      options: [
+        { label: 'Service', value: 'service' },
+        { label: 'External', value: 'public,external' }
+      ]
+    }
+  },
+  {
+    id: 'score',
+    accessorKey: 'score',
+    enableColumnFilter: true,
+    meta: { variant: 'range' }
+  },
+  {
+    id: 'release',
+    accessorKey: 'release',
+    enableColumnFilter: true,
+    meta: { variant: 'dateRange' }
   }
 ];
 
-test('a later edit in the same debounce window keeps an earlier filter removal', async () => {
+test('grid route updates preserve pending edits, facet values and ranges', async () => {
   const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost/' });
   Object.assign(globalThis, {
     window: dom.window,
@@ -54,13 +77,15 @@ test('a later edit in the same debounce window keeps an earlier filter removal',
   try {
     await act(async () => {
       root.render(
-        <NuqsTestingAdapter
-          searchParams='?name=before&kind=service&page=2'
-          hasMemory
-          onUrlUpdate={({ searchParams }) => navigations.push(searchParams)}
-        >
-          <GridHarness />
-        </NuqsTestingAdapter>
+        <React.StrictMode>
+          <NuqsTestingAdapter
+            searchParams='?name=before&kind=service&page=2'
+            hasMemory
+            onUrlUpdate={({ searchParams }) => navigations.push(searchParams)}
+          >
+            <GridHarness />
+          </NuqsTestingAdapter>
+        </React.StrictMode>
       );
     });
     assert.deepEqual(table!.getColumn('kind')?.getFilterValue(), ['service']);
@@ -85,6 +110,87 @@ test('a later edit in the same debounce window keeps an earlier filter removal',
     assert.deepEqual(
       table!.getRowModel().rows.map((row) => row.original.id),
       ['two']
+    );
+
+    await act(async () => {
+      flushSync(() => table!.getColumn('name')?.setFilterValue('before'));
+      table!.setSorting([{ id: 'name', desc: true }]);
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, debounceMs + 50));
+    });
+    const sortedUrl = navigations.at(-1);
+    assert.equal(sortedUrl?.get('name'), 'before');
+    assert.equal(sortedUrl?.get('kind'), null);
+    assert.deepEqual(JSON.parse(sortedUrl?.get('sort') ?? 'null'), [
+      { id: 'name', desc: true }
+    ]);
+    assert.equal(table!.state.pagination.pageIndex, 0);
+    assert.deepEqual(
+      table!.getRowModel().rows.map((row) => row.original.id),
+      ['one']
+    );
+
+    await act(async () => {
+      flushSync(() => table!.getColumn('name')?.setFilterValue(undefined));
+      table!.getColumn('score')?.setFilterValue(['0', '15']);
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, debounceMs + 50));
+    });
+    assert.equal(navigations.at(-1)?.get('score'), '0,15');
+    assert.deepEqual(
+      table!.getColumn('score')?.getFacetedMinMaxValues(),
+      [-2, 15]
+    );
+    assert.deepEqual(
+      table!.getRowModel().rows.map((row) => row.original.id),
+      ['two']
+    );
+
+    await act(async () => {
+      flushSync(() => table!.getColumn('score')?.setFilterValue(undefined));
+      table!.getColumn('release')?.setFilterValue(['', '0']);
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, debounceMs + 50));
+    });
+    assert.equal(navigations.at(-1)?.get('release'), ',0');
+    assert.deepEqual(
+      table!.getRowModel().rows.map((row) => row.original.id),
+      ['one']
+    );
+
+    await act(async () => {
+      flushSync(() => table!.getColumn('release')?.setFilterValue(undefined));
+      table!.getColumn('kind')?.setFilterValue(['public,external']);
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, debounceMs + 50));
+    });
+    assert.equal(navigations.at(-1)?.get('kind'), 'public%2Cexternal');
+    assert.deepEqual(table!.getColumn('kind')?.getFilterValue(), [
+      'public,external'
+    ]);
+    assert.deepEqual(
+      table!.getRowModel().rows.map((row) => row.original.id),
+      ['two']
+    );
+
+    await act(async () => {
+      flushSync(() => table!.getColumn('kind')?.setFilterValue(undefined));
+      table!.getColumn('name')?.setFilterValue('before');
+      table!.setPageSize(1);
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, debounceMs + 50));
+    });
+    assert.equal(navigations.at(-1)?.get('perPage'), '1');
+    assert.equal(navigations.at(-1)?.get('kind'), null);
+    assert.equal(navigations.at(-1)?.get('name'), 'before');
+    assert.deepEqual(
+      table!.getRowModel().rows.map((row) => row.original.id),
+      ['one']
     );
   } finally {
     await act(async () => root.unmount());

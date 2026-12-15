@@ -4255,6 +4255,32 @@ envelope, releases all queue permits, and exits before the shutdown deadline.
 - **Canonical remediation:** derive every pending write from the full registered filter state, including `null` for inactive filter keys. Commit the page reset and filter settings together while preserving unrelated route keys.
 - **Fast detection:** run `npm --prefix apps/next-admin run test:grid`. The filter navigation test clears a facet and edits a text filter within one debounce window.
 
+### P-GRID-FILTER-DRAFT-INVALIDATION — Invalidate drafts on the owning filter's changes
+
+- **Category / logic dimensions** — UI state, input ownership and order of operations.
+- **Observed failure** — Applying a Leptos column filter discarded pending input in other columns. Sorting a Next grid during a pending input also discarded the draft.
+- **Canonical remediation** — Compare each draft with that column's last applied value. Use explicit invalidation for browser history and the grid's clear action. When sorting a Next grid, commit the pending filter snapshot with the new sort and reset the page in the same route update.
+
+  ```rust
+  if external != last_published || reset_revision != last_reset_revision {
+      replace_pending_draft(external);
+  }
+  ```
+
+- **Fast detection** — Edit two filters within a debounce window, clear while typing, and sort while a filter edit is pending. Verify the applied query and the rendered input values.
+
+### P-GRID-POINTER-CAPTURE-LIFETIME — Cancel drags when their grip disappears
+
+- **Category / logic dimensions** — UI state, pointer ownership and cleanup.
+- **Observed failure** — Removing a column during a Next grid drag left the highlight and active pointer behind. The next drag could no longer start.
+- **Canonical remediation** — Associate the pointer with the grip that captured it. Clear the gesture when that grip is removed and verify the pointer and grip before committing a drop.
+
+  ```ts
+  if (drag && !drag.handle.isConnected) cancelDrag();
+  ```
+
+- **Fast detection** — Run the column-order regression in `npm --prefix apps/next-admin run test:grid`.
+
 ### P-GRID-KEYED-ROW-PAYLOAD — Bind retained rows to their current data
 
 - **Category / logic dimensions:** UI state, identity and mutation-target integrity.

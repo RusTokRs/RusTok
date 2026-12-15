@@ -6,7 +6,8 @@ For full contract specifications, public types, and invariants, see [CRATE_API.m
 
 ## Architecture
 
-Following Hexagonal / Ports & Adapters architecture, `rustok-grid` is 100% pure Rust with zero web framework dependencies. Runtime code uses `serde` and canonical `rustok-ui-i18n` for framework-independent grid chrome; `serde_json` is a development-only dependency for serialization-normalization tests.
+The headless grid has no web framework dependencies. It uses `serde` for snapshots,
+`rustok-ui-i18n` for grid chrome, and the workspace `csv` library to encode exports.
 
 - **Columns**: column definitions, alignment, sizing, and pin configuration.
 - **Resize**: column resizing math with min/max clamps (pointer and keyboard).
@@ -24,6 +25,20 @@ Following Hexagonal / Ports & Adapters architecture, `rustok-grid` is 100% pure 
   client-side paging, and one page-size picker list (`DEFAULT_PAGE_SIZE_OPTIONS`,
   `GridPagination::normalize_page_size_options`) shared by every adapter.
 - **State**: unified grid state composite.
+
+## Navigation, layouts and exports
+
+- `pagination_items` returns a compact sequence of page numbers and gaps for a
+  known total. `parse_page_number` accepts an existing one-based page; the
+  adapter owns the input and localized feedback.
+- `GridLayout` carries the order of all known column IDs, hidden IDs and widths.
+  `grid_layout_storage_key` namespaces the caller's scope key. Adapters opt into
+  browser storage per table, repair snapshots against live definitions, and
+  skip data such as active filters, selected rows and page.
+- `encode_csv` serializes a declared header and matching-width rows. It quotes
+  fields and neutralizes spreadsheet formula prefixes. The adapter or owner
+  provides the authorized row set and fields. A server page never represents
+  the complete matching data set.
 
 ## Invariants
 
@@ -81,7 +96,9 @@ domain module never renders. The contract in between is this crate:
 ## Adapters
 
 - [`rustok-grid-leptos`](./leptos): SSR-first Leptos 0.8 `<DataGrid />` UI adapter.
-- [`rustok-grid-dioxus`](./dioxus): Dioxus 0.7 `DataGrid` UI adapter with the same component set, props and markup.
+- [`rustok-grid-dioxus`](./dioxus): Dioxus 0.7 `DataGrid` UI adapter over the same headless state.
+- [Shared Next.js tables](../../../UI/next/README.md#data-tables): React UI for
+  Next Admin and the storefront, backed by the TypeScript grid.
 
 For a server page without a total, pass `cursor_pagination` with the available
 previous/next callbacks. The adapters render every received row and show the

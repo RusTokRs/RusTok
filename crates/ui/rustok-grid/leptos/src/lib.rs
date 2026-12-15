@@ -28,6 +28,9 @@
 use leptos::prelude::*;
 
 mod column_order;
+mod layout;
+mod results;
+mod sticky;
 pub mod filter_inputs;
 pub mod grid;
 pub mod header;
@@ -41,6 +44,7 @@ pub use grid::DataGrid;
 pub use header::GridHeader;
 pub use pagination::{DEFAULT_PAGE_SIZE_OPTIONS, GridCursorPagination, GridPaginationBar};
 pub use resize_handle::ColumnResizeHandle;
+pub use results::{GridExportColumn, GridResultScope};
 pub use row::GridRow;
 pub use toolbar::GridToolbar;
 
@@ -103,6 +107,7 @@ pub mod prelude {
         DEFAULT_PAGE_SIZE_OPTIONS, GridCursorPagination, GridPaginationBar,
     };
     pub use crate::resize_handle::ColumnResizeHandle;
+    pub use crate::results::{GridExportColumn, GridResultScope};
     pub use crate::row::GridRow;
     pub use crate::toolbar::GridToolbar;
     pub use crate::{GridLocale, provide_grid_locale, use_grid_locale};

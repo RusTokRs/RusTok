@@ -9,7 +9,7 @@ import { WorkflowsTable } from '../components/workflows-table';
 import { ModuleUnavailable } from '@/shared/ui/module-unavailable';
 
 export default function WorkflowsPage() {
-  const { graphqlScope: opts } = useDashboardSessionScope();
+  const { scope, graphqlScope: opts } = useDashboardSessionScope();
   const load = useCallback(async () => {
     if (!opts) throw new Error('Sign in to view workflows.');
     return Promise.allSettled([listWorkflows(opts), listWorkflowTemplates(opts)]);
@@ -17,7 +17,7 @@ export default function WorkflowsPage() {
   const { result } = useAdminQuery(load);
   if (result.status === 'loading') return <p role='status'>Loading workflows…</p>;
   if (result.status === 'error') return <p role='alert'>{result.message}</p>;
-  if (!opts) return null;
+  if (!scope || !opts) return null;
   const [workflows, templates] = result.data;
   if (workflows.status === 'rejected') {
     return <ModuleUnavailable
@@ -29,7 +29,10 @@ export default function WorkflowsPage() {
   return (
     <div className='space-y-6'>
       <div className='space-y-4'>
-        <WorkflowsTable data={workflows.value} />
+        <WorkflowsTable
+          data={workflows.value}
+          layoutKey={JSON.stringify(['next-admin', scope.tenantId, scope.actorId, 'workflow-list'])}
+        />
       </div>
 
       {templates.status === 'rejected' && <p role='alert'>Workflow templates could not be loaded.</p>}

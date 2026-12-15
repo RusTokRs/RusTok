@@ -2,7 +2,7 @@
 
 use dioxus::prelude::*;
 
-use rustok_grid::{ColumnAlign, ColumnWidths, GridColumnDef, visible_columns};
+use rustok_grid::{ColumnAlign, GridColumnDef, visible_columns};
 
 use crate::grid::GridCell;
 
@@ -18,8 +18,6 @@ pub fn GridRow<T: Clone + PartialEq + 'static>(
     row_id: String,
     /// Columns to render, in order. Hidden ones are skipped.
     columns: Vec<GridColumnDef>,
-    /// User-applied column widths.
-    column_widths: ColumnWidths,
     /// Whether this row is part of the current selection.
     is_selected: bool,
     /// Emitted with the row id when the selection checkbox is toggled.
@@ -30,7 +28,7 @@ pub fn GridRow<T: Clone + PartialEq + 'static>(
     /// Renders the content of a single cell.
     cell_renderer: Callback<GridCell<T>, Element>,
 ) -> Element {
-    let messages = try_consume_context::<rustok_grid::GridMessages>().unwrap_or_default();
+    let messages = crate::grid_messages();
     let clickable = on_row_click.is_some();
     let row_class = if is_selected {
         "border-b border-border/60 hover:bg-muted/40 transition-colors text-sm text-foreground bg-primary/5"
@@ -41,9 +39,6 @@ pub fn GridRow<T: Clone + PartialEq + 'static>(
 
     let cells = visible_columns(&columns).map(|col| {
         let column_id = col.id.as_str().to_string();
-        let width = col.width;
-        let current_width =
-            column_widths.get_clamped(&column_id, width.current, width.min, width.max);
         let align_class = match col.align {
             ColumnAlign::Left => "text-left",
             ColumnAlign::Center => "text-center",
@@ -80,7 +75,6 @@ pub fn GridRow<T: Clone + PartialEq + 'static>(
             td {
                 key: "{column_id}",
                 class: "px-3 py-2.5 border-r border-border/30 last:border-r-0 align-middle {align_class}{cursor_class}",
-                style: "width: {current_width}px; min-width: {width.min}px; max-width: {width.max}px;",
                 onclick: move |_| {
                     if interactive
                         && let Some(ref handler) = on_row_click

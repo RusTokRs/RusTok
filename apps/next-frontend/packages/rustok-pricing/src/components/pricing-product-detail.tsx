@@ -67,6 +67,11 @@ export function PricingProductDetailView({
 
         <DataTableStatic
           rows={rows}
+          pagination={rows.length > 20
+            ? { mode: "local", pageSize: 20, allowInfiniteScroll: true, scopeKey: product.id }
+            : undefined}
+          stickyHeader
+          stickyStartColumn="variant"
           getRowKey={({ variant }) => variant.id}
           className="rounded-2xl border-border"
           rowClassName="hover:bg-muted/20"

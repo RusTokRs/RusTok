@@ -15,7 +15,13 @@ use tokio::process::{Child, Command};
 use super::super::{load_release_state, load_rollout, load_rollout_state};
 #[path = "stock_agent_exchange.rs"]
 mod agent_exchange;
+#[path = "stock_predecessor_drain.rs"]
+mod predecessor_drain;
+#[path = "stock_release_migration.rs"]
+mod release_migration;
 use agent_exchange::AgentExchange;
+pub(super) use predecessor_drain::{file_digest, predecessor_binary, run_real_predecessor_drain};
+pub(super) use release_migration::{verify_release_migration, with_version_migration};
 
 pub(super) fn with_agent_cutover() -> bool {
     std::env::var_os("RUSTOK_NATIVE_STOCK_AGENT_CUTOVER").is_some()
@@ -66,6 +72,27 @@ impl StockActivation {
         fixture: &SuccessorBootFixture,
         proof: &SignedSuccessorBootFixture,
     ) -> Option<Self> {
+        let launch: Value =
+            serde_json::from_slice(&std::fs::read(&proof.evidence_path).unwrap()).unwrap();
+        Self::start_controller(
+            db,
+            fixture,
+            proof.layout.root(),
+            proof.operations_release_id,
+            launch,
+            false,
+        )
+        .await
+    }
+
+    async fn start_controller(
+        db: &DatabaseConnection,
+        fixture: &SuccessorBootFixture,
+        root: &Path,
+        operations_release_id: uuid::Uuid,
+        launch: Value,
+        drain: bool,
+    ) -> Option<Self> {
         let path = std::env::var_os("RUSTOK_NATIVE_STOCK_ACTIVATION_FIXTURE")?;
         let tls = std::fs::canonicalize(path).unwrap();
         assert!(fixture.endpoint.path().starts_with("/native_boot_test_"));
@@ -77,11 +104,9 @@ impl StockActivation {
         let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = socket.local_addr().unwrap();
         drop(socket);
-        let root = proof.layout.root().to_path_buf();
+        let root = root.to_path_buf();
         let target = root.join("stock-activation-fixture");
         std::fs::create_dir(&target).unwrap();
-        let launch: Value =
-            serde_json::from_slice(&std::fs::read(&proof.evidence_path).unwrap()).unwrap();
         let key = SigningKey::from_bytes(&[81; 32]);
         let now = Utc::now();
         // The fixture does not deliver a production operations package or
@@ -95,7 +120,7 @@ impl StockActivation {
         let release = signed(
             json!({
                 "contract": OPERATIONS_TOOL_RELEASE_CONTRACT,
-                "release_id": proof.operations_release_id,
+                "release_id": operations_release_id,
                 "version": "stock-activation-fixture",
                 "protocol_revision": CURRENT_OPERATIONS_TOOL_PROTOCOL,
                 "package_digest": digest(content),
@@ -116,7 +141,12 @@ impl StockActivation {
         let mut command = Command::new(&controller);
         command.env_clear();
         if std::env::var_os("RUSTOK_NATIVE_STOCK_PAUSED_AGENT_TEST").is_some() {
-            let peer = std::fs::read_to_string(tls.join("executor.sha256")).unwrap();
+            let (peer_file, scope) = if drain {
+                ("drainer.sha256", "drain")
+            } else {
+                ("executor.sha256", "execution")
+            };
+            let peer = std::fs::read_to_string(tls.join(peer_file)).unwrap();
             command
                 .env(
                     "RUSTOK_ARTIFACT_NODE_CONTROLLER_DATABASE_URL",
@@ -128,7 +158,7 @@ impl StockActivation {
                         "certificate_fingerprint": peer.trim(),
                         "node_id": launch["payload"]["node_id"],
                         "agent_id": "stock-launch-fixture",
-                        "scope": "execution",
+                        "scope": scope,
                     }])
                     .to_string(),
                 );
@@ -179,8 +209,9 @@ impl StockActivation {
         .await
         .unwrap();
         db.execute_unprepared(
-            "CREATE TABLE fixture_stock_preserved_data (value TEXT NOT NULL);
-             INSERT INTO fixture_stock_preserved_data VALUES ('before activation');",
+            "CREATE TABLE IF NOT EXISTS fixture_stock_preserved_data (value TEXT NOT NULL);
+             INSERT INTO fixture_stock_preserved_data
+             SELECT 'before activation' WHERE NOT EXISTS (SELECT 1 FROM fixture_stock_preserved_data);",
         )
         .await
         .unwrap();
@@ -269,10 +300,18 @@ impl StockActivation {
         )
         .unwrap();
 
-        let schema = self.target.join("fixture-schema");
-        let backup = self.target.join("fixture-backup");
-        std::fs::write(&schema, SCHEMA_EVIDENCE).unwrap();
-        std::fs::write(&backup, RECOVERY_EVIDENCE).unwrap();
+        let (schema, backup) = if with_version_migration() {
+            (
+                fixture.config.path().join("release-migration.json"),
+                fixture.config.path().join("predecessor.dump"),
+            )
+        } else {
+            let schema = self.target.join("fixture-schema");
+            let backup = self.target.join("fixture-backup");
+            std::fs::write(&schema, SCHEMA_EVIDENCE).unwrap();
+            std::fs::write(&backup, RECOVERY_EVIDENCE).unwrap();
+            (schema, backup)
+        };
         let launch_config = self.target.join("launch-config.json");
         std::fs::write(
             &launch_config,
@@ -432,6 +471,12 @@ impl StockActivation {
                 agent.try_wait().unwrap().is_none(),
                 "supervisor exited during serving"
             );
+            if with_version_migration() {
+                release_migration::verify_account(fixture, exchange.port).await;
+                if release_migration::with_rollback_probe() {
+                    release_migration::verify_rollback_refusal(db, fixture, exchange.port).await;
+                }
+            }
         }
         std::fs::write(shutdown, b"fixture shutdown").unwrap();
         assert!(

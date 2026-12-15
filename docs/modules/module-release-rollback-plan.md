@@ -1980,6 +1980,20 @@ backend preflight.
   a state it cannot continue serving. Install migrations 000334 and 000335
   before using these versions. The full stock update acceptance run and
   production signer integration remain open.
+  On the Linux two-build Digital Case fixture, the update completed with
+  the newer Channel migration in the journal. The exact retained
+  predecessor refused a no-migrate boot against that expanded journal
+  because its compiled migration inventory requires an exact match.
+  This pair is not eligible for code-only rollback. The stock maintenance
+  command now verifies a separately signed compatible rehearsal on a
+  distinct copy of the exact backup before granting stop. The receipt
+  is bound to the signed operation, both artifact digests and the expanded
+  journal/read-write evidence. The journal must not be edited and backup
+  restore is not a code rollback. An eligible
+  predecessor needs proven read/write compatibility with the expanded
+  schema and independently authorized recovery. The existing native
+  drain/launch/serving cutover is scoped to Update; creating a generic
+  Recovery rollout is not evidence that stock native rollback can run.
   The signed first-install `install apply` route remains fresh-target-only.
   It checks the prepared PostgreSQL primary before starting an installer
   session or applying schema and must reject an installed target, not use

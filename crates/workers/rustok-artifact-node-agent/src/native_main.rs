@@ -600,6 +600,102 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "child of the disposable PostgreSQL maintenance fixture"]
+    async fn stock_predecessor_drain_subprocess() {
+        use std::{collections::BTreeMap, path::PathBuf, process::Stdio, time::Duration};
+
+        use rustok_artifact_node_agent::{ManagedNativeDrain, NativeDrainReporter};
+        use rustok_runtime::{RoleMaterializationRequest, snapshot_native_role_for_probe};
+
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Fixture {
+            role: RoleMaterializationRequest,
+            port: u16,
+            ready: PathBuf,
+            receipt: PathBuf,
+            shutdown: PathBuf,
+            environment: BTreeMap<String, String>,
+        }
+        let path = std::env::var_os("RUSTOK_STOCK_AGENT_TEST_CONFIG").unwrap();
+        let fixture: Fixture = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let config = NativeRolePreparerConfig::from_environment().unwrap();
+        let layout = resolve_instance_layout_from_environment().unwrap();
+        let tls =
+            MutualTlsClientConfig::from_env_prefix("RUSTOK_ARTIFACT_NODE_AGENT_DRAIN_CONTROLLER")
+                .unwrap();
+        let reporter = NativeDrainReporter::connect(
+            config.controller_endpoint,
+            tls.tls_config(),
+            config.node_id,
+        )
+        .await
+        .unwrap();
+        let snap = snapshot_native_role_for_probe(&layout, &fixture.role).unwrap();
+        let log = std::fs::File::create(fixture.receipt.with_extension("log")).unwrap();
+        // The predecessor's release and Active lease are fixture-owned.
+        // This is a real Digital Case process, run in ordinary managed mode.
+        let mut child = tokio::process::Command::new(snap.executable())
+            .arg("native-managed")
+            .current_dir(snap.working_directory())
+            .env_clear()
+            .envs(fixture.environment)
+            .env("RUSTOK_INSTANCE_ROOT", layout.root())
+            .env("RUSTOK_BINDING", "127.0.0.1")
+            .env("RUSTOK_PORT", fixture.port.to_string())
+            .env("DATABASE_AUTO_MIGRATE", "false")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::from(log))
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let pid = child.id().unwrap();
+        let mut drain = tokio::time::timeout(Duration::from_secs(15), async {
+            loop {
+                if tokio::net::TcpStream::connect(("127.0.0.1", fixture.port))
+                    .await
+                    .is_ok()
+                {
+                    break;
+                }
+                assert!(
+                    child.try_wait().unwrap().is_none(),
+                    "predecessor exited before binding"
+                );
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            ManagedNativeDrain::track(&snap, &mut child, fixture.port)
+                .await
+                .unwrap()
+        })
+        .await
+        .unwrap();
+        publish_local_record(&fixture.ready, pid).await.unwrap();
+        let intent = tokio::select! {
+            result = tokio::time::timeout(
+                Duration::from_secs(45),
+                reporter.wait_for_dispatch(fixture.role.operation_id, Duration::from_millis(100)),
+            ) => Some(result.unwrap()),
+            _ = async {
+                while !fixture.shutdown.is_file() {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            } => None,
+        };
+        let Some(mut plan) = intent else {
+            drain.drain(Duration::from_secs(10)).await.unwrap();
+            return;
+        };
+        let exit = drain.drain(Duration::from_secs(10)).await.unwrap();
+        assert_eq!(exit.pid(), pid);
+        let receipt = plan.record_exit(&exit).await.unwrap();
+        publish_local_record(&fixture.receipt, receipt)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
     async fn traffic_observation_publication_is_atomic_and_refuses_to_replace() {
         struct Scratch(std::path::PathBuf);
         impl Drop for Scratch {

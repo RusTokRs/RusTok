@@ -4,7 +4,7 @@ SSR-first Leptos 0.8 adapter for [`rustok-grid`](..).
 
 For component contracts, public interfaces, and accessibility invariants, see [CRATE_API.md](CRATE_API.md).
 
-Provides the interactive `<DataGrid />` component, resizable column headers, a per-column filter row, a toolbar with column visibility, selection management, and pagination (classic or infinite scroll).
+Provides the interactive `<DataGrid />` component with movable and resizable column headers, a per-column filter row, a toolbar with column visibility, selection management, and pagination (classic or infinite scroll).
 
 The crate is a *thin* adapter: it owns no business rules, all state transitions come from `rustok-grid`.
 
@@ -24,6 +24,21 @@ Pagination has two modes, selected implicitly:
 Set `allow_infinite_scroll=false` when fetching numbered pages that replace,
 rather than append to, the visible rows.
 
+For a complete collection, the **Pages / Infinite scrolling** picker keeps
+earlier rows available when entering continuous mode from a later page.
+The scroll area preserves the visible row on entry, appends the next page
+when its end marker comes into view, and retains the **Load more** button.
+Returning to numbered mode opens the page containing the visible row. A
+server-backed collection supplies and appends its own pages.
+
+For a known total, the footer offers page numbers and direct navigation to
+any valid page. Set `show_page_numbers=false` to keep only the compact
+previous/next controls. Set `show_pagination=false` to hide the footer. In
+that mode the local grid renders its entire collection, and the server grid
+renders the page the caller supplies. Cursor pages keep previous and next
+actions, and the size picker appears when the grid or caller can apply a
+new size.
+
 ## Sorting
 
 Header sorting is only *offered* when it can change the rows, so a column never grows an affordance
@@ -40,10 +55,69 @@ allocate; equal keys keep their input order.
 
 ## Locale
 
-Grid chrome (pager, page-size picker, empty state, table name, filter labels) comes from
-`GridMessages`. An explicit `messages` prop wins. Otherwise the grid resolves its catalog against the
-ambient `GridLocale` the host provides once through `provide_grid_locale`, which is what keeps a
-table that never passes `messages` from rendering English copy inside a Russian admin.
+Grid chrome comes from `GridMessages`. Locale resolution starts with the explicit
+`messages` prop, then checks the host's `GridLocale` and `UiRouteContext.locale`
+before falling back to the default catalog.
+
+## Column order
+
+In interactive builds, drag the grip in a column header to another movable column.
+Focus the grip and press Left or Right to move one position, or Home or End to
+move to either end. The order belongs to the mounted grid. Selection, action,
+pinned and hidden columns keep their slots during a move. The localized
+**Reset column order** button restores declaration order and preserves the grid's
+current visibility, sizing, filters, sorting, selection and page.
+
+Set `enable_column_reordering=false` on any `DataGrid` whose columns should
+always follow declaration order. The grips and reset button are hidden. Row
+sorting, column resizing and other grid controls remain available.
+
+```rust,ignore
+view! {
+    <DataGrid
+        columns=columns
+        data=rows
+        key_fn=|row: &Row| row.id.clone()
+        cell_renderer=render_cell
+        enable_column_reordering=false
+    />
+}
+```
+
+## Saved layouts and sticky columns
+
+Supply `layout_key` to save column order, widths and visibility in browser
+storage. Use a stable key unique to the table and the user/tenant scope.
+The browser restores the layout after hydration. New columns keep their
+declared positions and visibility, and saved widths are clamped to the
+current bounds. The toolbar can reset the entire layout to its initial
+state. Filters, selection and row values stay out of browser storage.
+
+Set `sticky_header=true` to keep the title and filter rows visible in a
+bounded vertical scroll region. Supply a column ID in `sticky_start_column`
+and/or `sticky_end_column` to fix one visible column at each logical edge
+when scrolling horizontally. Start takes precedence if both IDs are equal.
+The header, filter and data cells use the same positions. These options
+apply to admin and storefront instances of the component.
+
+## Bulk selection and CSV
+
+On a local grid over the full filtered collection, `enable_select_all_results=true`
+adds a separate action that selects the matching stable row IDs. The header
+checkbox continues to act on the current page. The broad selection is cleared
+when its filters or matching ID set change.
+
+Pass `export_columns` containing `GridExportColumn` values with explicit column
+IDs and text projections. Export uses matching visible columns in table order
+and exports the selected results when there is a selection. Without a selection
+it exports the entire supplied filtered collection.
+
+For server pages, the caller can provide `on_select_all_results` and
+`on_export_results`. These actions receive the applied column filters, sort
+and explicit selection as `GridResultScope`. The caller combines those with
+the rest of its applied query, verifies authorization and resolves results
+for the current scope. It owns any async loading state, selection update and
+export response.
 
 ## Column widths and CSP
 

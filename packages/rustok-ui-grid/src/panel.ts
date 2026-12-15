@@ -34,6 +34,7 @@ import {
   selectionEntry,
   selectionExcept,
   selectionForKey,
+  selectionKey,
   normalizeFacetSource,
   type FacetSourceInput,
 } from "./facet";
@@ -128,7 +129,7 @@ export function buildFacetPanel(
   selected: readonly string[],
   labels: FacetPanelLabels,
 ): FacetPanelView {
-  const activeSelection = [...(selected ?? [])];
+  const activeSelection = (selected ?? []).filter((entry) => selectionKey(entry) !== null);
   const panelFacets: FacetPanelFacetView[] = (facets ?? [])
     .slice(0, MAX_GRID_FACETS)
     .map((source) => {

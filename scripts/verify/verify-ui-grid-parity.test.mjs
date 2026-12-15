@@ -102,6 +102,13 @@ test("moving columns only shifts visible data slots", () => {
 test("pagination repairs state, derives the window and refuses unsound totals", () => {
   runTestInGridModule(`
     import assert from "node:assert/strict";
+    assert.deepEqual(grid.paginationItems(8, 3), [1, 2, 3]);
+    assert.deepEqual(grid.paginationItems(50, 100), [1, null, 49, 50, 51, null, 100]);
+    assert.equal(grid.paginationItems(Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER).at(-1), Number.MAX_SAFE_INTEGER);
+    assert.equal(grid.parsePageNumber(" 03 ", 4), 3);
+    for (const invalid of ["", "0", "5", "3.0", "1e0", "+2", "999999999999999999999"]) {
+      assert.equal(grid.parsePageNumber(invalid, 4), null);
+    }
     assert.equal(grid.calculatePageCount(0, 20), 1);
     assert.equal(grid.calculatePageCount(55, 20), 3);
     assert.equal(grid.calculatePageCount(55, 0), 55);
@@ -401,6 +408,35 @@ test("persisted widths repair on read and prune on clamp", () => {
     assert.equal(grid.calculateResizedWidth(200, 10, 300, 100), 210);
     assert.equal(grid.stepResizedWidth(200, -grid.KEYBOARD_RESIZE_STEP, 100, 300), 184);
     assert.throws(() => grid.stepResizedWidth(200, 2 ** 31, 100, 300), RangeError);
+  `);
+});
+
+test("CSV quotes declared fields and neutralizes formulas", () => {
+  runTestInGridModule(`
+    import assert from "node:assert/strict";
+    const headers = ["Name", "Status"];
+    const rows = [['Значение, "тест"', " =SUM(1,2)"]];
+    assert.equal(grid.encodeCsv(headers, rows), ${JSON.stringify("\"Name\",\"Status\"\r\n\"Значение, \"\"тест\"\"\",\"' =SUM(1,2)\"\r\n")});
+    assert.throws(() => grid.encodeCsv(headers, [["missing status"]]), RangeError);
+  `);
+});
+
+test("grid boundaries keep valid IDs and reject unusable values", () => {
+  runTestInGridModule(`
+    import assert from "node:assert/strict";
+    const widths = Object.fromEntries([["__proto__", 500], ["removed", 120]]);
+    const columns = [{ id: "__proto__", width: grid.createResizableColumnWidth(200, 100, 300) }];
+    assert.equal(grid.getStoredColumnWidth(grid.pruneColumnWidths(widths, columns).widths, "__proto__"), 500);
+    assert.equal(grid.getStoredColumnWidth(grid.clampColumnWidths(widths, columns), "__proto__"), 300);
+    assert.equal(grid.cellNumberForFilter(grid.cellText("12.e1")), 120);
+    assert.equal(grid.cellDatePart(grid.cellText("T10:00:00Z")), null);
+    assert.equal(grid.matchesFilterValue({ kind: "select", value: "0.0000001" }, grid.cellNumber(1e-7)), true);
+    assert.equal(grid.matchesFilterValue({ kind: "select", value: "-0" }, grid.cellNumber(-0)), true);
+    assert.equal(grid.matchesFilterValue({ kind: "date_range", from: null, to: "2026-12-31" }, grid.cellText("T12:00")), false);
+    assert.deepEqual(grid.normalizePageSizeOptions([10, Infinity, Number.MAX_SAFE_INTEGER + 1], 20), [10, 20]);
+    assert.deepEqual(grid.createSortState(" ", "desc"), grid.emptySortState());
+    assert.deepEqual(grid.cycleSort(grid.createSortState("name", "asc"), " "), grid.emptySortState());
+    assert.deepEqual(grid.normalizeFilterValue(["  "]), { kind: "empty" });
   `);
 });
 

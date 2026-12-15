@@ -6,6 +6,8 @@ import { twMerge } from "tailwind-merge";
 import { useTranslations } from "@rustok/next-fluent/client";
 import {
   ariaSortForColumn,
+  createPagination,
+  totalPages,
   emptySortState,
   applyColumnOrder,
   movableColumnIds,
@@ -16,7 +18,22 @@ import { GripVertical, RotateCcw } from "lucide-react";
 
 import { Button } from "@/shared/ui/shadcn/button";
 
+import { GridPagination, type GridPaginationProps, type NumberedGridPagination } from "./GridPagination";
+import { stickyEdge, useGridLayout, type GridLayoutOptions } from "./GridLayout";
+import { GridResizeHandle } from "./GridResizeHandle";
+import { GridBulkActions, GridSelectionCheckbox, useGridBulkSelection, type GridBulkOptions } from "./GridBulkActions";
+import { useGridScroll } from "./GridScroll";
+
 type Column = { id: string; visible?: boolean; pinned?: PinnedSide | null };
+
+export function GridLayoutReset({ onReset }: { onReset?: () => void }) {
+  const t = useTranslations("data-table");
+  return onReset && (
+    <Button type="button" variant="outline" size="sm" onClick={onReset}>
+      {t("reset-layout")}
+    </Button>
+  );
+}
 
 function dropTarget(event: React.PointerEvent<HTMLElement>) {
   const handle = event.currentTarget;
@@ -34,27 +51,47 @@ export function useColumnOrder<T extends Column>(
   definitions: T[],
   order: string[],
   setOrder: (ids: string[]) => void,
+  enabled = true,
 ) {
   const t = useTranslations("data-table");
-  const columns = applyColumnOrder(definitions, order);
-  const movable = movableColumnIds(columns);
+  const columns = enabled ? applyColumnOrder(definitions, order) : definitions;
+  const movable = enabled ? movableColumnIds(columns) : [];
   const changed = columns.some(
     (column, index) => column.id !== definitions[index].id,
   );
-  const pointer = React.useRef<number | null>(null);
+  const pointer = React.useRef<{
+    id: number;
+    handle: HTMLElement;
+  } | null>(null);
   const focus = React.useRef<HTMLElement | null>(null);
   const [target, setTarget] = React.useState<string>();
 
   React.useLayoutEffect(() => {
-    // Drop stale TanStack overrides when a dynamic schema replaces a column.
-    if (order.length && !changed) setOrder([]);
-    focus.current?.focus();
+    // A removed grip can lose capture after React detaches its event handlers.
+    if (!enabled || (pointer.current && !pointer.current.handle.isConnected)) {
+      pointer.current = null;
+      setTarget(undefined);
+    } else if (target !== undefined && !movable.includes(target)) {
+      setTarget(undefined);
+    }
+  });
+
+  React.useLayoutEffect(() => {
+    // Disabling reordering or replacing the columns clears the old order.
+    if (order.length && (!enabled || (!changed &&
+      order.some((id, index) => id !== definitions[index]?.id)))) setOrder([]);
+    if (enabled) focus.current?.focus();
     focus.current = null;
-  }, [order, changed, setOrder]);
+  }, [enabled, order, changed, setOrder, definitions]);
 
   function cancel() {
     pointer.current = null;
     setTarget(undefined);
+  }
+
+  function ownsPointer(event: React.PointerEvent<HTMLElement>) {
+    return pointer.current?.id === event.pointerId &&
+      pointer.current.handle === event.currentTarget;
   }
 
   function move(source: string, destination?: string, handle?: HTMLElement) {
@@ -119,20 +156,31 @@ export function useColumnOrder<T extends Column>(
             pointer.current !== null
           )
             return;
-          event.currentTarget.setPointerCapture(event.pointerId);
-          pointer.current = event.pointerId;
+          const handle = event.currentTarget;
+          try {
+            handle.setPointerCapture(event.pointerId);
+          } catch (error) {
+            // The pointer can end before capture is established.
+            if (!(error instanceof DOMException && error.name === "NotFoundError")) {
+              throw error;
+            }
+            return;
+          }
+          if (handle.hasPointerCapture(event.pointerId)) {
+            pointer.current = { id: event.pointerId, handle };
+          }
         }}
         onPointerMove={(event) => {
-          if (event.pointerId === pointer.current) setTarget(dropTarget(event));
+          if (ownsPointer(event)) setTarget(dropTarget(event));
         }}
         onPointerUp={(event) => {
-          if (event.pointerId === pointer.current) move(id, dropTarget(event));
+          if (ownsPointer(event)) move(id, dropTarget(event));
         }}
         onPointerCancel={(event) => {
-          if (event.pointerId === pointer.current) cancel();
+          if (ownsPointer(event)) cancel();
         }}
         onLostPointerCapture={(event) => {
-          if (event.pointerId === pointer.current) cancel();
+          if (ownsPointer(event)) cancel();
         }}
       >
         <GripVertical aria-hidden className="size-4" />
@@ -163,19 +211,37 @@ function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
-function Table({ className, ...props }: React.ComponentProps<"table">) {
+function Table({
+  className,
+  scrollClassName,
+  stickyLayout,
+  viewportRef,
+  onViewportScroll,
+  ...props
+}: React.ComponentProps<"table"> & {
+  scrollClassName?: string;
+  stickyLayout?: boolean;
+  viewportRef?: React.Ref<HTMLDivElement>;
+  onViewportScroll?: React.UIEventHandler<HTMLDivElement>;
+}) {
   return (
     <div
       data-slot="table-container"
+      ref={viewportRef}
+      onScroll={onViewportScroll}
       // A horizontally scrollable table is unreachable by keyboard unless the scroll box itself is
       // focusable; `role='region'` is deliberately not set here because this element has no
       // accessible name — a named region is the caller's job (see `DataTableStatic`).
-      className="focus-visible:ring-ring relative w-full overflow-x-auto focus-visible:ring-1 focus-visible:outline-none"
+      className={cn("focus-visible:ring-ring relative w-full overflow-x-auto focus-visible:ring-1 focus-visible:outline-none", scrollClassName)}
       tabIndex={0}
     >
       <table
         data-slot="table"
-        className={cn("w-full caption-bottom text-sm", className)}
+        className={cn(
+          "w-full caption-bottom text-sm",
+          stickyLayout && "border-separate border-spacing-0 [&_thead_th]:border-b [&_tbody_tr:not(:last-child)>td]:border-b",
+          className,
+        )}
         {...props}
       />
     </div>
@@ -215,15 +281,20 @@ function TableRow({ className, ...props }: React.ComponentProps<"tr">) {
   );
 }
 
-function TableHead({ className, ...props }: React.ComponentProps<"th">) {
+function TableHead({
+  className,
+  edge,
+  ...props
+}: React.ComponentProps<"th"> & { edge?: 'start' | 'end' }) {
   return (
     <th
       data-slot="table-head"
+      data-sticky-edge={edge}
       // A header cell that does not say which column it heads is read as an orphan by a screen
       // reader; every table header in this app is a column header, so the default is `scope='col'`.
       scope="col"
       className={cn(
-        "text-foreground h-10 px-2 text-left align-middle font-medium whitespace-nowrap [&:has([role=checkbox])]:pr-0 [&>[role=checkbox]]:translate-y-[2px]",
+        "relative data-[sticky-edge]:sticky data-[sticky-edge]:z-20 data-[sticky-edge]:bg-muted data-[sticky-edge=start]:start-0 data-[sticky-edge=end]:end-0 text-foreground h-10 px-2 text-left align-middle font-medium whitespace-nowrap [&:has([role=checkbox])]:pr-0 [&>[role=checkbox]]:translate-y-[2px]",
         className,
       )}
       {...props}
@@ -231,12 +302,17 @@ function TableHead({ className, ...props }: React.ComponentProps<"th">) {
   );
 }
 
-function TableCell({ className, ...props }: React.ComponentProps<"td">) {
+function TableCell({
+  className,
+  edge,
+  ...props
+}: React.ComponentProps<"td"> & { edge?: 'start' | 'end' }) {
   return (
     <td
       data-slot="table-cell"
+      data-sticky-edge={edge}
       className={cn(
-        "p-2 align-middle whitespace-nowrap [&:has([role=checkbox])]:pr-0 [&>[role=checkbox]]:translate-y-[2px]",
+        "data-[sticky-edge]:sticky data-[sticky-edge]:z-10 data-[sticky-edge]:bg-card data-[sticky-edge=start]:start-0 data-[sticky-edge=end]:end-0 p-2 align-middle whitespace-nowrap [&:has([role=checkbox])]:pr-0 [&>[role=checkbox]]:translate-y-[2px]",
         className,
       )}
       {...props}
@@ -256,11 +332,30 @@ export type DataTableStaticColumn<T> = {
   cell: (row: T) => React.ReactNode;
   /** Enables clicking this header to trigger `onSort`. */
   sortable?: boolean;
+  width?: number;
+  minWidth?: number;
+  maxWidth?: number;
+  visible?: boolean;
+  hideable?: boolean;
+  resizable?: boolean;
 };
 
-export interface DataTableStaticProps<T> {
+export interface DataTableStaticProps<T> extends GridLayoutOptions {
+  /** The full row set for local paging, or the owner page for paged/cursor controls. */
+  pagination?: Exclude<GridPaginationProps, { mode: "infinite" }> | {
+    mode: "local";
+    pageSize?: number;
+    pageSizeOptions?: readonly number[];
+    allowInfiniteScroll?: boolean;
+    /** Identity of the current collection or filter scope. */
+    scopeKey?: string;
+  };
+  /** Selectable result set. Local mode requires all filtered rows and a stable getRowKey. */
+  bulk?: GridBulkOptions<T>;
   rows: T[];
   columns: DataTableStaticColumn<T>[];
+  /** Allow operators to reorder columns. Defaults to true. */
+  enableColumnReordering?: boolean;
   /** React key for a row; defaults to the row index, which is only safe for static lists. */
   getRowKey?: (row: T) => React.Key;
   /** Rendered across the full table width when there are no rows. */
@@ -290,6 +385,7 @@ export interface DataTableStaticProps<T> {
 export function DataTableStatic<T>({
   rows,
   columns: definitions,
+  enableColumnReordering = true,
   getRowKey,
   emptyState,
   isLoading,
@@ -301,13 +397,93 @@ export function DataTableStatic<T>({
   onSort,
   density = "default",
   ariaLabel,
+  pagination,
+  bulk: bulkOptions,
+  layoutKey,
+  stickyHeader,
+  stickyStartColumn,
+  stickyEndColumn,
 }: DataTableStaticProps<T>) {
-  const [order, setOrder] = React.useState<string[]>([]);
-  const { columns, renderHandle, reset } = useColumnOrder(
-    definitions,
-    order,
-    setOrder,
+  const t = useTranslations("data-table");
+  const saveLayout = !!layoutKey;
+  const { layout, update, reset: resetLayout } = useGridLayout(layoutKey,
+    definitions.map((column) => ({
+      ...column,
+      canHide: column.hideable !== false,
+    })),
+    { order: [], hidden: definitions.filter((column) => column.visible === false).map((column) => column.id), widths: {} },
   );
+  const { columns: ordered, renderHandle, reset } = useColumnOrder(
+    definitions.map((column) => ({
+      ...column,
+      visible: !layout.hidden.includes(column.id) &&
+        (column.hideable !== false || column.visible !== false),
+    })),
+    layout.order,
+    (order) => update((previous) => ({ ...previous, order })),
+    enableColumnReordering,
+  );
+  const columns = ordered.filter((column) => column.visible);
+  const edge = (id: string) => stickyEdge(id, stickyStartColumn, stickyEndColumn);
+  const [localPage, setLocalPage] = React.useState(1);
+  const [localSize, setLocalSize] = React.useState<number>();
+  const local = pagination?.mode === 'local' ? pagination : undefined;
+  const localState = createPagination(localPage, localSize ?? local?.pageSize, rows.length);
+  const scroll = useGridScroll({
+    enabled: !!(local?.allowInfiniteScroll && getRowKey),
+    disabled: isLoading,
+    pagination: localState,
+    scopeKey: JSON.stringify([local?.scopeKey, sort]),
+    onPageChange: setLocalPage,
+  });
+  const visibleRows = local ? rows.slice(scroll.start, scroll.end) : rows;
+  const offset = local ? scroll.start : 0;
+  const rangeLabel = t("range", {
+    from: scroll.end === 0 ? 0 : scroll.start + 1,
+    to: scroll.end,
+    total: localState.total,
+  });
+  const numberedPager = {
+    mode: "paged",
+    page: localState.page,
+    pageCount: totalPages(localState),
+    pageSize: localState.pageSize,
+    pageSizeOptions: local?.pageSizeOptions,
+    rangeLabel,
+    disabled: isLoading,
+    onPageChange: setLocalPage,
+    onModeChange: scroll.onModeChange,
+    onPageSizeChange: (size) => {
+      setLocalSize(size);
+      setLocalPage(1);
+    }
+  } satisfies NumberedGridPagination;
+  let pager: GridPaginationProps | undefined;
+  if (pagination?.mode !== "local") {
+    pager = pagination;
+  } else if (scroll.active && scroll.onModeChange) {
+    pager = {
+      mode: "infinite",
+      rangeLabel,
+      disabled: isLoading,
+      onModeChange: scroll.onModeChange,
+      onLoadPrevious: scroll.onLoadPrevious,
+      onLoadMore: scroll.onLoadMore,
+    };
+  } else {
+    pager = numberedPager;
+  }
+
+  const bulk = useGridBulkSelection(
+    bulkOptions?.mode === "local" && pagination && pagination.mode !== "local" ? undefined : bulkOptions,
+    visibleRows, rows, getRowKey, columns.map((column) => column.id),
+  );
+  const colSpan = Math.max(1, columns.length + (bulk ? 1 : 0));
+
+  const effectivePage = local ? localState.page : undefined;
+  React.useEffect(() => {
+    if (effectivePage !== undefined && effectivePage !== localPage) setLocalPage(effectivePage);
+  }, [effectivePage, localPage]);
   const isCompact = density === "compact";
   const sortState = sort ?? emptySortState();
 
@@ -318,9 +494,52 @@ export function DataTableStatic<T>({
       aria-label={ariaLabel}
       aria-busy={isLoading || undefined}
     >
-      <Table>
-        <TableHeader>
+      {saveLayout && definitions.some((column) => column.hideable !== false) && (
+        <details className="p-2 text-sm">
+          <summary className="cursor-pointer">{t("toggle-columns")}</summary>
+          <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1">
+            {definitions.filter((column) => column.hideable !== false).map((column) => {
+              const hidden = layout.hidden.includes(column.id);
+              return (
+                <label key={column.id} className="flex items-center gap-1.5">
+                  <input type="checkbox" checked={!hidden} onChange={() =>
+                    update((previous) => ({ ...previous, hidden: hidden
+                      ? previous.hidden.filter((id) => id !== column.id)
+                      : [...previous.hidden, column.id] }))
+                  } />
+                  {typeof column.header === "string" ? column.header : column.id}
+                </label>
+              );
+            })}
+          </div>
+        </details>
+      )}
+      {bulk && <GridBulkActions model={bulk} />}
+      <GridLayoutReset onReset={resetLayout} />
+      <Table
+        stickyLayout={!!(stickyHeader || stickyStartColumn || stickyEndColumn)}
+        viewportRef={scroll.viewportRef}
+        onViewportScroll={scroll.active ? scroll.onScroll : undefined}
+        scrollClassName={cn(
+          (stickyHeader || scroll.active) && "max-h-[65vh] overflow-auto",
+          scroll.active && "[overflow-anchor:none]",
+        )}
+      >
+        {(saveLayout || columns.some((column) => column.width !== undefined)) && (
+          <colgroup>
+            {bulk && <col width={40} />}
+            {columns.map((column) => (
+              <col key={column.id} width={layout.widths[column.id] ?? column.width} />
+            ))}
+          </colgroup>
+        )}
+        <TableHeader className={stickyHeader ? "sticky top-0 z-30 bg-muted" : undefined}>
           <TableRow>
+            {bulk && <TableHead>
+              <GridSelectionCheckbox label={t("select-page")} checked={bulk.pageSelected}
+                mixed={bulk.pagePartlySelected} disabled={!bulk.canSelectPage}
+                onChange={bulk.togglePage} />
+            </TableHead>}
             {columns.map((column) => {
               const isCurrentSort = sort?.columnId === column.id;
               const isSortable = Boolean(column.sortable && onSort);
@@ -328,6 +547,7 @@ export function DataTableStatic<T>({
               return (
                 <TableHead
                   key={column.id}
+                  edge={edge(column.id)}
                   // `aria-sort` is the machine-readable counterpart of the arrow glyph: it reports
                   // the direction even on a column whose header only carries text.
                   aria-sort={
@@ -364,6 +584,18 @@ export function DataTableStatic<T>({
                   ) : (
                     column.header
                   )}
+                  {(column.resizable ?? saveLayout) && (
+                    <GridResizeHandle
+                      title={typeof column.header === "string" ? column.header : column.id}
+                      width={layout.widths[column.id] ?? column.width ?? 160}
+                      min={column.minWidth ?? 48}
+                      max={column.maxWidth ?? 1000}
+                      onResize={(width) => update((previous) => ({
+                        ...previous,
+                        widths: { ...previous.widths, [column.id]: width },
+                      }))}
+                    />
+                  )}
                 </TableHead>
               );
             })}
@@ -373,6 +605,7 @@ export function DataTableStatic<T>({
           {isLoading ? (
             Array.from({ length: skeletonRows }, (_, index) => (
               <TableRow key={`skeleton-${index}`}>
+                {bulk && <TableCell />}
                 {columns.map((column) => (
                   <TableCell
                     key={column.id}
@@ -389,29 +622,40 @@ export function DataTableStatic<T>({
                 ))}
               </TableRow>
             ))
-          ) : rows.length === 0 ? (
+          ) : visibleRows.length === 0 ? (
             <TableRow>
               <TableCell
                 // At least one, so a table with a header but no column definitions still has a cell
                 // to hold the empty state instead of rendering a broken row.
-                colSpan={Math.max(1, columns.length)}
+                colSpan={colSpan}
                 className={cn(
                   "text-muted-foreground text-center text-sm",
                   isCompact ? "py-4" : "py-8",
                 )}
               >
-                {emptyState ?? "No results."}
+                {emptyState ?? t("empty")}
               </TableCell>
             </TableRow>
           ) : (
-            rows.map((row, index) => {
+            visibleRows.map((row, index) => {
               const details = renderRowDetails?.(row);
+              const id = bulk?.idOf(row);
+              const selected = id !== undefined && bulk?.isSelected(id);
               return (
-                <React.Fragment key={getRowKey ? getRowKey(row) : index}>
-                  <TableRow className={rowClassName}>
+                <React.Fragment key={getRowKey ? getRowKey(row) : offset + index}>
+                  <TableRow
+                    className={rowClassName}
+                    data-state={selected ? "selected" : undefined}
+                    data-grid-scroll-row={scroll.active ? offset + index : undefined}
+                  >
+                    {bulk && id !== undefined && <TableCell>
+                      <GridSelectionCheckbox label={t("select-row")} checked={!!selected}
+                        onChange={() => bulk.toggleRow(id)} />
+                    </TableCell>}
                     {columns.map((column) => (
                       <TableCell
                         key={column.id}
+                        edge={edge(column.id)}
                         className={cn(
                           isCompact && "px-2.5 py-1.5",
                           column.cellClassName,
@@ -424,7 +668,7 @@ export function DataTableStatic<T>({
                   {details != null && details !== false && (
                     <TableRow className="bg-muted/20">
                       <TableCell
-                        colSpan={Math.max(1, columns.length)}
+                        colSpan={colSpan}
                         className="p-4"
                       >
                         {details}
@@ -438,6 +682,7 @@ export function DataTableStatic<T>({
         </TableBody>
       </Table>
       {reset}
+      {pager && <GridPagination {...pager} disabled={pager.disabled || isLoading} />}
     </div>
   );
 }

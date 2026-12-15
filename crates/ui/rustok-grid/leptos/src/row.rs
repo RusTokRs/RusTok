@@ -1,6 +1,7 @@
 use leptos::prelude::*;
 
 use rustok_grid::{ColumnAlign, GridColumnDef};
+use crate::sticky::{StickyColumns, column_position};
 
 /// A single data row. Cells are rendered reactively from the column signal so
 /// toggling column visibility or resizing does not rebuild the whole table.
@@ -39,13 +40,15 @@ pub(crate) fn GridRowView<T: Send + Sync + Clone + 'static>(
     cell_renderer: Callback<(T, String), AnyView>,
 ) -> impl IntoView {
     let messages = StoredValue::new(use_context::<rustok_grid::GridMessages>().unwrap_or_default());
+    let sticky = use_context::<StoredValue<StickyColumns>>();
     let row_id = StoredValue::new(row_id);
     let clickable = on_row_click.is_some();
 
     view! {
         <tr
+            data-grid-row=""
             class=move || {
-                let base = "border-b border-border/60 hover:bg-muted/40 transition-colors text-sm text-foreground";
+                let base = "group border-b border-border/60 hover:bg-muted/40 transition-colors text-sm text-foreground";
                 if is_selected.get() { format!("{base} bg-primary/5") } else { base.to_string() }
             }
             data-selected=move || if is_selected.get() { "true" } else { "false" }
@@ -55,6 +58,12 @@ pub(crate) fn GridRowView<T: Send + Sync + Clone + 'static>(
                 key=|col| col.id.clone()
                 children=move |col| {
                         let col_id = col.id.as_str().to_string();
+                        let position = column_position(sticky, &col_id);
+                        let pin = if position.is_empty() {
+                            ""
+                        } else {
+                            "z-10 bg-background group-hover:bg-muted group-data-[selected=true]:bg-muted"
+                        };
                         let is_checkbox = col.is_checkbox();
                         let align_class = match col.align {
                             ColumnAlign::Left => "text-left",
@@ -84,7 +93,7 @@ pub(crate) fn GridRowView<T: Send + Sync + Clone + 'static>(
                         view! {
                             <td
                                 class=format!(
-                                    "px-3 py-2.5 border-r border-border/30 last:border-r-0 align-middle {align_class}{}",
+                                    "{position} {pin} px-3 py-2.5 border-r border-border/30 last:border-r-0 align-middle {align_class}{}",
                                     if interactive { " cursor-pointer" } else { "" },
                                 )
                                 on:click=move |_| {

@@ -165,6 +165,14 @@ an existing installation; authorization never applies schema itself.
 Recording the exact, already-dispatched clean exit remains possible after
 the window. The installer never reports it from the approval receipt.
 
+Before it contacts the owner, the stock adapter also requires a compatible
+`rustok.core_update_rollback_rehearsal` signed by a separately pinned key,
+bound to this maintenance decision, the same backup, both exact artifacts and
+a physically distinct database. The signed rehearsal identifies the
+expanded journal and read/write evidence and must cover the entire approval
+window. No commands, migration history changes or database restoration
+are authorized by supplying it.
+
 `CoreUpdateLaunch::verify_for_launch` accepts only the distinct
 `rustok.core_update_launch` contract, signed by the independently configured
 supervisor. It compares the current Modules plan and recorded stop with the

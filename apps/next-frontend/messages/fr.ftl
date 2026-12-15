@@ -1,5 +1,40 @@
 data-table-move-column = Déplacez la colonne « { $column } » par glisser-déposer ou avec les flèches gauche et droite
 data-table-reset-column-order = Rétablir l’ordre des colonnes
+data-table-reset-layout = Rétablir la disposition du tableau
+data-table-empty = Aucun résultat.
+data-table-rows-per-page = Lignes par page
+data-table-page-of = Page { $page } sur { $pages }
+data-table-previous-page = Aller à la page précédente
+data-table-next-page = Aller à la page suivante
+data-table-toggle-columns = Afficher ou masquer des colonnes
+data-table-pagination = Pagination du tableau
+data-table-range = Lignes { $from }–{ $to } sur { $total }
+data-table-page-number = Page { $page }
+data-table-page-jump-label = Numéro de page
+data-table-page-jump = Aller
+data-table-page-jump-error = Saisissez un numéro de page compris entre 1 et { $pages }.
+data-table-resize-column = Redimensionner la colonne « { $column } »
+data-table-select-page = Sélectionner les lignes de cette page
+data-table-select-filtered =
+    { $total ->
+        [one] Sélectionner la ligne correspondante
+       *[other] Sélectionner les { $total } lignes correspondantes
+    }
+data-table-clear-selection = Effacer la sélection
+data-table-export-csv = Exporter les résultats au format CSV
+data-table-export-selection-csv = Exporter les lignes sélectionnées au format CSV
+data-table-pagination-mode = Mode de navigation
+data-table-paged-mode = Pages
+data-table-infinite-mode = Défilement continu
+data-table-load-previous = Charger les lignes précédentes
+data-table-load-more = Charger plus
+data-table-bulk-error = L’action n’a pas abouti. Réessayez.
+data-table-select-row = Sélectionner la ligne
+data-table-selected-rows =
+    { $total ->
+        [one] Une ligne sélectionnée
+       *[other] { $total } lignes sélectionnées
+    }
 
 Storefront-eyebrow = RusToK Next.js
 Storefront-title = Une vitrine facile à personnaliser

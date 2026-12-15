@@ -6,6 +6,7 @@ import type {
   RowData,
   StockFeatures
 } from '@tanstack/react-table';
+import { useTranslations } from '@rustok/next-fluent/client';
 import { EyeOff } from 'lucide-react';
 
 import {
@@ -40,7 +41,9 @@ export function DataTableColumnHeader<
   className,
   ...props
 }: DataTableColumnHeaderProps<TData, TValue>) {
-  if (!column.getCanSort() && !column.getCanHide()) {
+  const t = useTranslations('data-table');
+  const canHide = column.getCanHide();
+  if (!column.getCanSort() && !canHide) {
     return <div className={cn(className)}>{title}</div>;
   }
 
@@ -63,7 +66,7 @@ export function DataTableColumnHeader<
             <CaretSortIcon />
           ))}
       </DropdownMenuTrigger>
-      <DropdownMenuContent align='start' className='w-28'>
+      <DropdownMenuContent align='start'>
         {column.getCanSort() && (
           <>
             <DropdownMenuCheckboxItem
@@ -72,7 +75,7 @@ export function DataTableColumnHeader<
               onClick={() => column.toggleSorting(false)}
             >
               <ChevronUpIcon />
-              Asc
+              {t('sort-ascending')}
             </DropdownMenuCheckboxItem>
             <DropdownMenuCheckboxItem
               className='[&_svg]:text-muted-foreground relative pr-8 pl-2 [&>span:first-child]:right-2 [&>span:first-child]:left-auto'
@@ -80,7 +83,7 @@ export function DataTableColumnHeader<
               onClick={() => column.toggleSorting(true)}
             >
               <ChevronDownIcon />
-              Desc
+              {t('sort-descending')}
             </DropdownMenuCheckboxItem>
             {column.getIsSorted() && (
               <DropdownMenuItem
@@ -88,19 +91,19 @@ export function DataTableColumnHeader<
                 onClick={() => column.clearSorting()}
               >
                 <Cross2Icon />
-                Reset
+                {t('reset-sorting')}
               </DropdownMenuItem>
             )}
           </>
         )}
-        {column.getCanHide() && (
+        {canHide && (
           <DropdownMenuCheckboxItem
             className='[&_svg]:text-muted-foreground relative pr-8 pl-2 [&>span:first-child]:right-2 [&>span:first-child]:left-auto'
             checked={!column.getIsVisible()}
             onClick={() => column.toggleVisibility(false)}
           >
             <EyeOff />
-            Hide
+            {t('hide-column')}
           </DropdownMenuCheckboxItem>
         )}
       </DropdownMenuContent>

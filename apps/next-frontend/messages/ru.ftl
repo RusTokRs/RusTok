@@ -1,5 +1,44 @@
 data-table-move-column = Переместите столбец «{ $column }» перетаскиванием или стрелками влево и вправо
 data-table-reset-column-order = Вернуть исходный порядок столбцов
+data-table-reset-layout = Сбросить настройки столбцов
+data-table-empty = Ничего не найдено.
+data-table-rows-per-page = Строк на странице
+data-table-page-of = Страница { $page } из { $pages }
+data-table-previous-page = На предыдущую страницу
+data-table-next-page = На следующую страницу
+data-table-toggle-columns = Выбрать столбцы
+data-table-pagination = Страницы таблицы
+data-table-range = Показано { $from }–{ $to } из { $total }
+data-table-page-number = Страница { $page }
+data-table-page-jump-label = Номер страницы
+data-table-page-jump = Перейти
+data-table-page-jump-error = Введите номер страницы от 1 до { $pages }.
+data-table-resize-column = Изменить ширину столбца «{ $column }»
+data-table-select-page = Выбрать строки на странице
+data-table-select-filtered =
+    { $total ->
+        [one] Выбрать { $total } подходящую строку
+        [few] Выбрать все { $total } подходящие строки
+        [many] Выбрать все { $total } подходящих строк
+       *[other] Выбрать все { $total } подходящих строк
+    }
+data-table-clear-selection = Снять выделение
+data-table-export-csv = Экспорт результатов в CSV
+data-table-export-selection-csv = Экспорт выбранных строк в CSV
+data-table-pagination-mode = Режим навигации
+data-table-paged-mode = Страницы
+data-table-infinite-mode = Бесконечная прокрутка
+data-table-load-previous = Загрузить предыдущие строки
+data-table-load-more = Загрузить ещё
+data-table-bulk-error = Действие не завершилось. Попробуйте ещё раз.
+data-table-select-row = Выбрать строку
+data-table-selected-rows =
+    { $total ->
+        [one] Выбрана { $total } строка
+        [few] Выбрано { $total } строки
+        [many] Выбрано { $total } строк
+       *[other] Выбрано { $total } строк
+    }
 
 Storefront-eyebrow = RusToK Next.js
 Storefront-title = Скелет витрины, который легко кастомизировать

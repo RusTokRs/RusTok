@@ -58,6 +58,16 @@ pub mod resize_handle;
 pub mod row;
 pub mod toolbar;
 
+// The provider itself is created once, so it carries a reactive catalog.
+// Standalone controls can also consume a fixed owner-supplied catalog.
+fn grid_messages() -> rustok_grid::GridMessages {
+    use dioxus::prelude::*;
+    try_consume_context::<Memo<rustok_grid::GridMessages>>()
+        .map(|messages| messages())
+        .or_else(try_consume_context::<rustok_grid::GridMessages>)
+        .unwrap_or_default()
+}
+
 pub use filter_inputs::{FilterCommitMode, GridFilterCell};
 pub use grid::{DataGrid, GridCell};
 pub use header::GridHeader;

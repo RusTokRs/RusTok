@@ -45,7 +45,7 @@ impl GridMessages {
         MESSAGES.format(self.locale.as_deref(), key, Some(&args), key)
     }
 
-    pub fn range(&self, from: usize, to: usize, total: u64) -> String {
+    pub fn range(&self, from: u64, to: u64, total: u64) -> String {
         let mut args = FluentArgs::new();
         args.set("from", from.to_string());
         args.set("to", to.to_string());
@@ -54,9 +54,19 @@ impl GridMessages {
     }
 
     pub fn selected(&self, count: usize) -> String {
+        self.count("grid.selected", count)
+    }
+
+    pub fn count(&self, key: &str, count: usize) -> String {
         let mut args = FluentArgs::new();
         args.set("count", count as f64);
-        MESSAGES.format(self.locale.as_deref(), "grid.selected", Some(&args), "")
+        MESSAGES.format(self.locale.as_deref(), key, Some(&args), key)
+    }
+
+    pub fn page(&self, key: &str, page: usize) -> String {
+        let mut args = FluentArgs::new();
+        args.set("page", page.to_string());
+        MESSAGES.format(self.locale.as_deref(), key, Some(&args), key)
     }
 }
 
@@ -76,6 +86,14 @@ mod tests {
         assert_eq!(
             visible(GridMessages::for_locale(Some("fr")).range(11, 20, 42)),
             "11–20 sur 42"
+        );
+        assert_eq!(
+            visible(GridMessages::for_locale(Some("fr")).range(
+                5_999_999_981,
+                6_000_000_000,
+                7_000_000_000,
+            )),
+            "5999999981–6000000000 sur 7000000000"
         );
         assert_eq!(
             GridMessages::for_locale(Some("fr")).text("grid.next"),

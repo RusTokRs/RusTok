@@ -740,18 +740,36 @@ export type AppMessageKey =
   | 'cache.title'
   | 'cache-yes'
   | 'cache.yes'
+  | 'data-table-bulk-error'
+  | 'data.table.bulk.error'
+  | 'data-table-clear'
+  | 'data.table.clear'
   | 'data-table-clear-filters'
   | 'data.table.clear.filters'
   | 'data-table-clear-named-filter'
   | 'data.table.clear.named.filter'
+  | 'data-table-clear-selection'
+  | 'data.table.clear.selection'
   | 'data-table-empty'
   | 'data.table.empty'
+  | 'data-table-export-csv'
+  | 'data.table.export.csv'
+  | 'data-table-export-selection-csv'
+  | 'data.table.export.selection.csv'
   | 'data-table-facet-selection'
   | 'data.table.facet.selection'
   | 'data-table-first-page'
   | 'data.table.first.page'
+  | 'data-table-hide-column'
+  | 'data.table.hide.column'
+  | 'data-table-infinite-mode'
+  | 'data.table.infinite.mode'
   | 'data-table-last-page'
   | 'data.table.last.page'
+  | 'data-table-load-more'
+  | 'data.table.load.more'
+  | 'data-table-load-previous'
+  | 'data.table.load.previous'
   | 'data-table-move-column'
   | 'data.table.move.column'
   | 'data-table-next-page'
@@ -760,22 +778,60 @@ export type AppMessageKey =
   | 'data.table.no.columns'
   | 'data-table-no-filter-options'
   | 'data.table.no.filter.options'
+  | 'data-table-page-jump'
+  | 'data.table.page.jump'
+  | 'data-table-page-jump-error'
+  | 'data.table.page.jump.error'
+  | 'data-table-page-jump-label'
+  | 'data.table.page.jump.label'
+  | 'data-table-page-number'
+  | 'data.table.page.number'
   | 'data-table-page-of'
   | 'data.table.page.of'
+  | 'data-table-paged-mode'
+  | 'data.table.paged.mode'
+  | 'data-table-pagination'
+  | 'data.table.pagination'
+  | 'data-table-pagination-mode'
+  | 'data.table.pagination.mode'
   | 'data-table-previous-page'
   | 'data.table.previous.page'
+  | 'data-table-range'
+  | 'data.table.range'
+  | 'data-table-range-from'
+  | 'data.table.range.from'
+  | 'data-table-range-to'
+  | 'data.table.range.to'
   | 'data-table-reset'
   | 'data.table.reset'
   | 'data-table-reset-column-order'
   | 'data.table.reset.column.order'
   | 'data-table-reset-filters'
   | 'data.table.reset.filters'
+  | 'data-table-reset-layout'
+  | 'data.table.reset.layout'
+  | 'data-table-reset-sorting'
+  | 'data.table.reset.sorting'
+  | 'data-table-resize-column'
+  | 'data.table.resize.column'
   | 'data-table-rows-per-page'
   | 'data.table.rows.per.page'
   | 'data-table-search-columns'
   | 'data.table.search.columns'
+  | 'data-table-select-filtered'
+  | 'data.table.select.filtered'
+  | 'data-table-select-page'
+  | 'data.table.select.page'
+  | 'data-table-select-row'
+  | 'data.table.select.row'
+  | 'data-table-selected-rows'
+  | 'data.table.selected.rows'
   | 'data-table-selection'
   | 'data.table.selection'
+  | 'data-table-sort-ascending'
+  | 'data.table.sort.ascending'
+  | 'data-table-sort-descending'
+  | 'data.table.sort.descending'
   | 'data-table-toggle-columns'
   | 'data.table.toggle.columns'
   | 'data-table-total'
@@ -3693,7 +3749,15 @@ export type AppMessageKey =
   | 'users-toast-update-error'
   | 'users.toast.update.error'
   | 'users-toast-update-success'
-  | 'users.toast.update.success';
+  | 'users.toast.update.success'
+  | 'workflow-failures'
+  | 'workflow.failures'
+  | 'workflow-name'
+  | 'workflow.name'
+  | 'workflow-status'
+  | 'workflow.status'
+  | 'workflow-updated-at'
+  | 'workflow.updated.at';
 
 export interface AppMessageArgs {
   'acceptInvite-acceptedNotice'?: Record<string, never>;
@@ -4434,18 +4498,36 @@ export interface AppMessageArgs {
   'cache.title'?: Record<string, never>;
   'cache-yes'?: Record<string, never>;
   'cache.yes'?: Record<string, never>;
+  'data-table-bulk-error'?: Record<string, never>;
+  'data.table.bulk.error'?: Record<string, never>;
+  'data-table-clear'?: Record<string, never>;
+  'data.table.clear'?: Record<string, never>;
   'data-table-clear-filters'?: Record<string, never>;
   'data.table.clear.filters'?: Record<string, never>;
   'data-table-clear-named-filter': { 'title': string | number | Date };
   'data.table.clear.named.filter': { 'title': string | number | Date };
+  'data-table-clear-selection'?: Record<string, never>;
+  'data.table.clear.selection'?: Record<string, never>;
   'data-table-empty'?: Record<string, never>;
   'data.table.empty'?: Record<string, never>;
+  'data-table-export-csv'?: Record<string, never>;
+  'data.table.export.csv'?: Record<string, never>;
+  'data-table-export-selection-csv'?: Record<string, never>;
+  'data.table.export.selection.csv'?: Record<string, never>;
   'data-table-facet-selection': { 'selected': string | number | Date };
   'data.table.facet.selection': { 'selected': string | number | Date };
   'data-table-first-page'?: Record<string, never>;
   'data.table.first.page'?: Record<string, never>;
+  'data-table-hide-column'?: Record<string, never>;
+  'data.table.hide.column'?: Record<string, never>;
+  'data-table-infinite-mode'?: Record<string, never>;
+  'data.table.infinite.mode'?: Record<string, never>;
   'data-table-last-page'?: Record<string, never>;
   'data.table.last.page'?: Record<string, never>;
+  'data-table-load-more'?: Record<string, never>;
+  'data.table.load.more'?: Record<string, never>;
+  'data-table-load-previous'?: Record<string, never>;
+  'data.table.load.previous'?: Record<string, never>;
   'data-table-move-column': { 'column': string | number | Date };
   'data.table.move.column': { 'column': string | number | Date };
   'data-table-next-page'?: Record<string, never>;
@@ -4454,22 +4536,60 @@ export interface AppMessageArgs {
   'data.table.no.columns'?: Record<string, never>;
   'data-table-no-filter-options'?: Record<string, never>;
   'data.table.no.filter.options'?: Record<string, never>;
+  'data-table-page-jump'?: Record<string, never>;
+  'data.table.page.jump'?: Record<string, never>;
+  'data-table-page-jump-error': { 'pages': string | number | Date };
+  'data.table.page.jump.error': { 'pages': string | number | Date };
+  'data-table-page-jump-label'?: Record<string, never>;
+  'data.table.page.jump.label'?: Record<string, never>;
+  'data-table-page-number': { 'page': string | number | Date };
+  'data.table.page.number': { 'page': string | number | Date };
   'data-table-page-of': { 'page': string | number | Date; 'pages': string | number | Date };
   'data.table.page.of': { 'page': string | number | Date; 'pages': string | number | Date };
+  'data-table-paged-mode'?: Record<string, never>;
+  'data.table.paged.mode'?: Record<string, never>;
+  'data-table-pagination'?: Record<string, never>;
+  'data.table.pagination'?: Record<string, never>;
+  'data-table-pagination-mode'?: Record<string, never>;
+  'data.table.pagination.mode'?: Record<string, never>;
   'data-table-previous-page'?: Record<string, never>;
   'data.table.previous.page'?: Record<string, never>;
+  'data-table-range': { 'from': string | number | Date; 'to': string | number | Date; 'total': string | number | Date };
+  'data.table.range': { 'from': string | number | Date; 'to': string | number | Date; 'total': string | number | Date };
+  'data-table-range-from'?: Record<string, never>;
+  'data.table.range.from'?: Record<string, never>;
+  'data-table-range-to'?: Record<string, never>;
+  'data.table.range.to'?: Record<string, never>;
   'data-table-reset'?: Record<string, never>;
   'data.table.reset'?: Record<string, never>;
   'data-table-reset-column-order'?: Record<string, never>;
   'data.table.reset.column.order'?: Record<string, never>;
   'data-table-reset-filters'?: Record<string, never>;
   'data.table.reset.filters'?: Record<string, never>;
+  'data-table-reset-layout'?: Record<string, never>;
+  'data.table.reset.layout'?: Record<string, never>;
+  'data-table-reset-sorting'?: Record<string, never>;
+  'data.table.reset.sorting'?: Record<string, never>;
+  'data-table-resize-column': { 'column': string | number | Date };
+  'data.table.resize.column': { 'column': string | number | Date };
   'data-table-rows-per-page'?: Record<string, never>;
   'data.table.rows.per.page'?: Record<string, never>;
   'data-table-search-columns'?: Record<string, never>;
   'data.table.search.columns'?: Record<string, never>;
+  'data-table-select-filtered': { 'total': string | number | Date };
+  'data.table.select.filtered': { 'total': string | number | Date };
+  'data-table-select-page'?: Record<string, never>;
+  'data.table.select.page'?: Record<string, never>;
+  'data-table-select-row'?: Record<string, never>;
+  'data.table.select.row'?: Record<string, never>;
+  'data-table-selected-rows': { 'total': string | number | Date };
+  'data.table.selected.rows': { 'total': string | number | Date };
   'data-table-selection': { 'selected': string | number | Date; 'total': string | number | Date };
   'data.table.selection': { 'selected': string | number | Date; 'total': string | number | Date };
+  'data-table-sort-ascending'?: Record<string, never>;
+  'data.table.sort.ascending'?: Record<string, never>;
+  'data-table-sort-descending'?: Record<string, never>;
+  'data.table.sort.descending'?: Record<string, never>;
   'data-table-toggle-columns'?: Record<string, never>;
   'data.table.toggle.columns'?: Record<string, never>;
   'data-table-total': { 'total': string | number | Date };
@@ -7388,6 +7508,14 @@ export interface AppMessageArgs {
   'users.toast.update.error'?: Record<string, never>;
   'users-toast-update-success'?: Record<string, never>;
   'users.toast.update.success'?: Record<string, never>;
+  'workflow-failures'?: Record<string, never>;
+  'workflow.failures'?: Record<string, never>;
+  'workflow-name'?: Record<string, never>;
+  'workflow.name'?: Record<string, never>;
+  'workflow-status'?: Record<string, never>;
+  'workflow.status'?: Record<string, never>;
+  'workflow-updated-at'?: Record<string, never>;
+  'workflow.updated.at'?: Record<string, never>;
 }
 
 export interface AppMessages {
@@ -8129,18 +8257,36 @@ export interface AppMessages {
   'cache.title': Record<string, never>;
   'cache-yes': Record<string, never>;
   'cache.yes': Record<string, never>;
+  'data-table-bulk-error': Record<string, never>;
+  'data.table.bulk.error': Record<string, never>;
+  'data-table-clear': Record<string, never>;
+  'data.table.clear': Record<string, never>;
   'data-table-clear-filters': Record<string, never>;
   'data.table.clear.filters': Record<string, never>;
   'data-table-clear-named-filter': { 'title': string | number | Date };
   'data.table.clear.named.filter': { 'title': string | number | Date };
+  'data-table-clear-selection': Record<string, never>;
+  'data.table.clear.selection': Record<string, never>;
   'data-table-empty': Record<string, never>;
   'data.table.empty': Record<string, never>;
+  'data-table-export-csv': Record<string, never>;
+  'data.table.export.csv': Record<string, never>;
+  'data-table-export-selection-csv': Record<string, never>;
+  'data.table.export.selection.csv': Record<string, never>;
   'data-table-facet-selection': { 'selected': string | number | Date };
   'data.table.facet.selection': { 'selected': string | number | Date };
   'data-table-first-page': Record<string, never>;
   'data.table.first.page': Record<string, never>;
+  'data-table-hide-column': Record<string, never>;
+  'data.table.hide.column': Record<string, never>;
+  'data-table-infinite-mode': Record<string, never>;
+  'data.table.infinite.mode': Record<string, never>;
   'data-table-last-page': Record<string, never>;
   'data.table.last.page': Record<string, never>;
+  'data-table-load-more': Record<string, never>;
+  'data.table.load.more': Record<string, never>;
+  'data-table-load-previous': Record<string, never>;
+  'data.table.load.previous': Record<string, never>;
   'data-table-move-column': { 'column': string | number | Date };
   'data.table.move.column': { 'column': string | number | Date };
   'data-table-next-page': Record<string, never>;
@@ -8149,22 +8295,60 @@ export interface AppMessages {
   'data.table.no.columns': Record<string, never>;
   'data-table-no-filter-options': Record<string, never>;
   'data.table.no.filter.options': Record<string, never>;
+  'data-table-page-jump': Record<string, never>;
+  'data.table.page.jump': Record<string, never>;
+  'data-table-page-jump-error': { 'pages': string | number | Date };
+  'data.table.page.jump.error': { 'pages': string | number | Date };
+  'data-table-page-jump-label': Record<string, never>;
+  'data.table.page.jump.label': Record<string, never>;
+  'data-table-page-number': { 'page': string | number | Date };
+  'data.table.page.number': { 'page': string | number | Date };
   'data-table-page-of': { 'page': string | number | Date; 'pages': string | number | Date };
   'data.table.page.of': { 'page': string | number | Date; 'pages': string | number | Date };
+  'data-table-paged-mode': Record<string, never>;
+  'data.table.paged.mode': Record<string, never>;
+  'data-table-pagination': Record<string, never>;
+  'data.table.pagination': Record<string, never>;
+  'data-table-pagination-mode': Record<string, never>;
+  'data.table.pagination.mode': Record<string, never>;
   'data-table-previous-page': Record<string, never>;
   'data.table.previous.page': Record<string, never>;
+  'data-table-range': { 'from': string | number | Date; 'to': string | number | Date; 'total': string | number | Date };
+  'data.table.range': { 'from': string | number | Date; 'to': string | number | Date; 'total': string | number | Date };
+  'data-table-range-from': Record<string, never>;
+  'data.table.range.from': Record<string, never>;
+  'data-table-range-to': Record<string, never>;
+  'data.table.range.to': Record<string, never>;
   'data-table-reset': Record<string, never>;
   'data.table.reset': Record<string, never>;
   'data-table-reset-column-order': Record<string, never>;
   'data.table.reset.column.order': Record<string, never>;
   'data-table-reset-filters': Record<string, never>;
   'data.table.reset.filters': Record<string, never>;
+  'data-table-reset-layout': Record<string, never>;
+  'data.table.reset.layout': Record<string, never>;
+  'data-table-reset-sorting': Record<string, never>;
+  'data.table.reset.sorting': Record<string, never>;
+  'data-table-resize-column': { 'column': string | number | Date };
+  'data.table.resize.column': { 'column': string | number | Date };
   'data-table-rows-per-page': Record<string, never>;
   'data.table.rows.per.page': Record<string, never>;
   'data-table-search-columns': Record<string, never>;
   'data.table.search.columns': Record<string, never>;
+  'data-table-select-filtered': { 'total': string | number | Date };
+  'data.table.select.filtered': { 'total': string | number | Date };
+  'data-table-select-page': Record<string, never>;
+  'data.table.select.page': Record<string, never>;
+  'data-table-select-row': Record<string, never>;
+  'data.table.select.row': Record<string, never>;
+  'data-table-selected-rows': { 'total': string | number | Date };
+  'data.table.selected.rows': { 'total': string | number | Date };
   'data-table-selection': { 'selected': string | number | Date; 'total': string | number | Date };
   'data.table.selection': { 'selected': string | number | Date; 'total': string | number | Date };
+  'data-table-sort-ascending': Record<string, never>;
+  'data.table.sort.ascending': Record<string, never>;
+  'data-table-sort-descending': Record<string, never>;
+  'data.table.sort.descending': Record<string, never>;
   'data-table-toggle-columns': Record<string, never>;
   'data.table.toggle.columns': Record<string, never>;
   'data-table-total': { 'total': string | number | Date };
@@ -11083,6 +11267,14 @@ export interface AppMessages {
   'users.toast.update.error': Record<string, never>;
   'users-toast-update-success': Record<string, never>;
   'users.toast.update.success': Record<string, never>;
+  'workflow-failures': Record<string, never>;
+  'workflow.failures': Record<string, never>;
+  'workflow-name': Record<string, never>;
+  'workflow.name': Record<string, never>;
+  'workflow-status': Record<string, never>;
+  'workflow.status': Record<string, never>;
+  'workflow-updated-at': Record<string, never>;
+  'workflow.updated.at': Record<string, never>;
 }
 
 declare global {

@@ -364,6 +364,8 @@ after logout, or failure during local cookie cleanup.
   For an already loaded collection, `clientPagination` applies Grid filtering,
   ordering and page slicing to that collection. Pass the row's stable owner ID
   through `getRowId`.
+- Modules can disable column reordering per table using `enableColumnReordering={false}`.
+  See the [shared table options](../../../UI/next/README.md#data-tables).
 
 ## SEO operator readiness evidence
 

@@ -1,0 +1,446 @@
+//! Optional version-to-version proof with an additive scoped migration and
+//! an account actually created and read through each server's HTTP API.
+use super::*;
+use serde::{Deserialize, Serialize};
+
+const CHANNEL_MIGRATION: &str = "m20261214_000023_bind_legacy_shop_routes_to_default_channel";
+const SLUG: &str = "native-update-test";
+const NAME: &str = "Created on the predecessor";
+const SUCCESSOR_NAME: &str = "Created on the successor";
+const JOURNAL_MISMATCH: &str = "migration journal does not exactly match its executable plan";
+
+#[derive(Serialize, Deserialize)]
+struct Account {
+    id: uuid::Uuid,
+    email: String,
+    password: String,
+    name: String,
+}
+
+pub(in super::super) fn with_version_migration() -> bool {
+    std::env::var_os("RUSTOK_NATIVE_STOCK_VERSION_MIGRATION").is_some()
+}
+
+async fn version_applied(db: &DatabaseConnection) -> bool {
+    db.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT EXISTS(SELECT 1 FROM seaql_migrations WHERE version = $1) AS applied",
+        [CHANNEL_MIGRATION.into()],
+    ))
+    .await
+    .unwrap()
+    .unwrap()
+    .try_get("", "applied")
+    .unwrap()
+}
+
+pub(in super::super) async fn verify_release_migration(
+    db: &DatabaseConnection,
+    fixture: &SuccessorBootFixture,
+) {
+    assert!(fixture.endpoint.path().starts_with("/native_boot_test_"));
+    assert!(
+        !version_applied(db).await,
+        "the predecessor already contains the target migration"
+    );
+    // Intentionally distinct from managed update boot. Run the target
+    // composition's ordinary migrator only after recorded predecessor exit.
+    let log = std::fs::File::create(fixture.config.path().join("upgrade-migration.log")).unwrap();
+    let mut migrator = fixture
+        .runtime_command()
+        .arg("native-managed")
+        .env("DATABASE_AUTO_MIGRATE", "true")
+        .stdout(Stdio::from(log))
+        .spawn()
+        .unwrap();
+    fixture.wait_for_application_ready(&mut migrator).await;
+    drop(migrator.stdin.take().unwrap());
+    let output = tokio::time::timeout(Duration::from_secs(15), migrator.wait_with_output())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "scoped migration host did not exit cleanly"
+    );
+    assert!(
+        version_applied(db).await,
+        "target migration must be in the journal"
+    );
+    let row = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT to_regclass('public.forum_categories') IS NULL
+            AND to_regclass('public.products') IS NULL
+            AND to_regclass('public.orders') IS NULL AS scoped",
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        row.try_get::<bool>("", "scoped").unwrap(),
+        "expanded outside the selected composition"
+    );
+    let plan = json!({
+        "migration": CHANNEL_MIGRATION,
+        "database": fixture.endpoint.path(),
+        "artifact_digest": fixture.artifact_digest,
+        "tested_at": Utc::now(),
+    });
+    std::fs::write(
+        fixture.config.path().join("release-migration.json"),
+        plan.to_string(),
+    )
+    .unwrap();
+}
+
+pub(super) async fn register_predecessor_account(
+    db: &DatabaseConnection,
+    fixture: &SuccessorBootFixture,
+    port: u16,
+) {
+    if with_version_migration() {
+        assert!(!version_applied(db).await);
+    }
+    // Only the empty tenant fixture is seeded. The account itself must be
+    // created by the old host, not written directly into owner tables.
+    let tenant = uuid::Uuid::new_v4();
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "INSERT INTO public.tenants (id, name, slug) VALUES ($1, $2, $3)",
+        [tenant.into(), "Native Update Test".into(), SLUG.into()],
+    ))
+    .await
+    .unwrap();
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "INSERT INTO public.tenant_locales (id, tenant_id, locale, name, native_name, is_default)
+         VALUES ($1, $2, 'en', 'English', 'English', true)",
+        [uuid::Uuid::new_v4().into(), tenant.into()],
+    ))
+    .await
+    .unwrap();
+
+    let account = register(port, NAME).await;
+    std::fs::write(
+        fixture.config.path().join("update-account.json"),
+        serde_json::to_vec(&account).unwrap(),
+    )
+    .unwrap();
+}
+
+async fn register(port: u16, name: &str) -> Account {
+    let mut account = Account {
+        id: uuid::Uuid::nil(),
+        email: format!("native-{}@example.invalid", uuid::Uuid::new_v4().simple()),
+        password: format!("Fixture-Aa1!{}", uuid::Uuid::new_v4().simple()),
+        name: name.to_owned(),
+    };
+    let client = client();
+    let response = client
+        .post(format!("http://127.0.0.1:{port}/api/auth/register"))
+        .header("x-tenant-slug", SLUG)
+        .json(&json!({"email": account.email, "password": account.password, "name": account.name}))
+        .send()
+        .await
+        .unwrap();
+    let result = response_json(response, "fixture account registration").await;
+    account.id = serde_json::from_value(result["user"]["id"].clone()).unwrap();
+    assert!(!account.id.is_nil());
+    assert_eq!(result["user"]["name"], account.name);
+    load_account(
+        &client,
+        port,
+        &account,
+        result["access_token"].as_str().unwrap(),
+    )
+    .await;
+    account
+}
+
+pub(super) async fn verify_account(fixture: &SuccessorBootFixture, port: u16) {
+    let account: Account = serde_json::from_slice(
+        &std::fs::read(fixture.config.path().join("update-account.json")).unwrap(),
+    )
+    .unwrap();
+    login_and_read(port, &account).await;
+}
+
+async fn login_and_read(port: u16, account: &Account) {
+    let client = client();
+    let response = client
+        .post(format!("http://127.0.0.1:{port}/api/auth/login"))
+        .header("x-tenant-slug", SLUG)
+        .json(&json!({"email": account.email, "password": account.password}))
+        .send()
+        .await
+        .unwrap();
+    let result = response_json(response, "successor login").await;
+    load_account(
+        &client,
+        port,
+        &account,
+        result["access_token"].as_str().unwrap(),
+    )
+    .await;
+}
+
+/// Exercise the exact retained predecessor on a restored, disposable
+/// database *before* asking the maintenance signer to authorize stop.
+pub(super) async fn rehearse_before_maintenance(
+    db: &DatabaseConnection,
+    fixture: &SuccessorBootFixture,
+    predecessor: &Path,
+    backup: &Path,
+) -> (Value, String, String, bool) {
+    assert!(fixture.endpoint.path().starts_with("/native_boot_test_"));
+    let database = format!(
+        "native_boot_test_rehearsal_{}",
+        uuid::Uuid::new_v4().simple()
+    );
+    db.execute_unprepared(&format!("CREATE DATABASE {database}"))
+        .await
+        .unwrap();
+    let mut endpoint = fixture.endpoint.clone();
+    endpoint.set_path(&format!("/{database}"));
+    let pg_dump = PathBuf::from(std::env::var_os("RUSTOK_NATIVE_STOCK_TEST_PG_DUMP").unwrap());
+    let restore = Command::new(pg_dump.with_file_name("pg_restore"))
+        .env_clear()
+        .args(["--exit-on-error", "--dbname", endpoint.as_str()])
+        .arg(backup)
+        .output()
+        .await
+        .unwrap();
+    assert!(
+        restore.status.success(),
+        "isolated rehearsal restore failed"
+    );
+    let clone = sea_orm::Database::connect(endpoint.as_str()).await.unwrap();
+    let target = clone.query_one_raw(Statement::from_string(
+        DbBackend::Postgres,
+        "SELECT c.system_identifier::text, d.oid::bigint AS database_oid, d.datname::text AS database_name,
+            pg_catalog.host(pg_catalog.inet_server_addr()) AS server_address, pg_catalog.inet_server_port() AS server_port
+         FROM pg_catalog.pg_control_system() AS c
+         JOIN pg_catalog.pg_database AS d ON d.datname = pg_catalog.current_database()",
+    )).await.unwrap().unwrap();
+    let target = json!({
+        "system_identifier": target.try_get::<String>("", "system_identifier").unwrap(),
+        "database_oid": target.try_get::<i64>("", "database_oid").unwrap(),
+        "database_name": target.try_get::<String>("", "database_name").unwrap(),
+        "server_address": target.try_get::<String>("", "server_address").unwrap(),
+        "server_port": target.try_get::<i32>("", "server_port").unwrap(),
+    });
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+
+    if with_version_migration() {
+        assert!(!version_applied(&clone).await);
+        let mut migrator = spawn_on_clone(fixture, &fixture.binary, &endpoint, port, true);
+        wait_for_clone_ready(port, &mut migrator).await;
+        stop_fixture_host(migrator).await;
+        assert!(version_applied(&clone).await);
+        assert!(
+            !version_applied(db).await,
+            "migration leaked out of the rehearsal"
+        );
+    }
+    let journal = migration_journal(&clone).await;
+    let journal_digest =
+        digest(&rustok_api::manifest_hash::canonical_json_bytes(&journal).unwrap());
+    let mut old = spawn_on_clone(fixture, predecessor, &endpoint, port, false);
+    let (compatible, read_write) = if with_version_migration() {
+        let control = old.stdin.take().unwrap();
+        let output = tokio::time::timeout(Duration::from_secs(12), old.wait_with_output())
+            .await
+            .expect("the unmodified old build must reject the expanded journal")
+            .unwrap();
+        drop(control);
+        assert!(!output.status.success());
+        let err = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(err.contains(JOURNAL_MISMATCH) || stdout.contains(JOURNAL_MISMATCH));
+        assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
+        (false, json!({"result": JOURNAL_MISMATCH}))
+    } else {
+        wait_for_clone_ready(port, &mut old).await;
+        verify_account(fixture, port).await;
+        let written = register(port, "Created on isolated rollback rehearsal").await;
+        login_and_read(port, &written).await;
+        stop_fixture_host(old).await;
+        (
+            true,
+            json!({"rehearsal_record_id": written.id, "login_and_read_after_write": true}),
+        )
+    };
+    assert_eq!(
+        migration_journal(&clone).await,
+        journal,
+        "the old build must not edit the journal"
+    );
+    clone.close().await.unwrap();
+    db.execute_unprepared(&format!("DROP DATABASE {database} WITH (FORCE)"))
+        .await
+        .unwrap();
+    let evidence = digest(&rustok_api::manifest_hash::canonical_json_bytes(&read_write).unwrap());
+    (target, journal_digest, evidence, compatible)
+}
+
+fn spawn_on_clone(
+    fixture: &SuccessorBootFixture,
+    binary: &Path,
+    endpoint: &url::Url,
+    port: u16,
+    migrate: bool,
+) -> Child {
+    fixture
+        .runtime_command_for(binary)
+        .arg("native-managed")
+        .env("RUSTOK_PORT", port.to_string())
+        .env("DATABASE_URL", endpoint.as_str())
+        .env(
+            "DATABASE_AUTO_MIGRATE",
+            if migrate { "true" } else { "false" },
+        )
+        .spawn()
+        .unwrap()
+}
+
+async fn wait_for_clone_ready(port: u16, child: &mut Child) {
+    let http = client();
+    let url = format!("http://127.0.0.1:{port}/health/ready");
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            assert!(
+                child.try_wait().unwrap().is_none(),
+                "rehearsal host exited before readiness"
+            );
+            if let Ok(reply) = http.get(&url).send().await
+                && reply.status().is_success()
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(60)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+async fn stop_fixture_host(mut child: Child) {
+    drop(child.stdin.take().unwrap());
+    let output = tokio::time::timeout(Duration::from_secs(15), child.wait_with_output())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(output.status.success());
+}
+
+pub(super) fn with_rollback_probe() -> bool {
+    std::env::var_os("RUSTOK_NATIVE_STOCK_ROLLBACK_PROBE").is_some()
+}
+
+pub(super) async fn verify_rollback_refusal(
+    db: &DatabaseConnection,
+    fixture: &SuccessorBootFixture,
+    active_port: u16,
+) {
+    assert!(with_version_migration());
+    assert!(fixture.endpoint.path().starts_with("/native_boot_test_"));
+    let second = register(active_port, SUCCESSOR_NAME).await;
+    let activation = load_rollout_state(db, false).await.unwrap();
+    let release = load_release_state(db, false).await.unwrap();
+    assert!(activation.converged_id().is_some());
+    assert!(version_applied(db).await);
+    let journal = migration_journal(db).await;
+    let predecessor = predecessor_binary().expect("the exact saved predecessor is required");
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let probe_port = listener.local_addr().unwrap().port();
+    // Do not reuse the active successor's private listener.
+    assert_ne!(probe_port, fixture.port);
+    assert_ne!(probe_port, active_port);
+    drop(listener);
+    let mut old = fixture
+        .runtime_command_for(&predecessor)
+        .arg("native-managed")
+        .env("RUSTOK_PORT", probe_port.to_string())
+        .env("DATABASE_AUTO_MIGRATE", "false")
+        .spawn()
+        .unwrap();
+    // Hold stdin open. An EOF-triggered clean stop is not a failed boot.
+    let control = old.stdin.take().unwrap();
+    let output = tokio::time::timeout(Duration::from_secs(12), old.wait_with_output())
+        .await
+        .expect("the old executable must refuse before it can serve")
+        .unwrap();
+    drop(control);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stderr.contains(JOURNAL_MISMATCH) || stdout.contains(JOURNAL_MISMATCH),
+        "expected rejection by the old executable's strict journal gate"
+    );
+    assert!(TcpStream::connect(("127.0.0.1", probe_port)).await.is_err());
+    assert_eq!(migration_journal(db).await, journal);
+    assert_eq!(load_rollout_state(db, false).await.unwrap(), activation);
+    assert_eq!(load_release_state(db, false).await.unwrap(), release);
+    // Rejected rehearsal is not a recovery operation. The active successor
+    // still reads both real accounts and no migration marker was touched.
+    verify_account(fixture, active_port).await;
+    login_and_read(active_port, &second).await;
+    println!(
+        "PASS: exact predecessor rejected expanded journal; successor and both accounts retained"
+    );
+}
+
+async fn migration_journal(db: &DatabaseConnection) -> Vec<(String, i64)> {
+    db.query_all_raw(Statement::from_string(
+        DbBackend::Postgres,
+        "SELECT version, applied_at FROM public.seaql_migrations ORDER BY version",
+    ))
+    .await
+    .unwrap()
+    .into_iter()
+    .map(|row| {
+        (
+            row.try_get("", "version").unwrap(),
+            row.try_get("", "applied_at").unwrap(),
+        )
+    })
+    .collect()
+}
+
+fn client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(3))
+        .build()
+        .unwrap()
+}
+
+async fn load_account(client: &reqwest::Client, port: u16, expected: &Account, token: &str) {
+    let response = client
+        .get(format!("http://127.0.0.1:{port}/api/auth/me"))
+        .header("x-tenant-slug", SLUG)
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap();
+    let user = response_json(response, "account read").await;
+    assert_eq!(user["id"], serde_json::to_value(expected.id).unwrap());
+    assert_eq!(user["email"], expected.email);
+    assert_eq!(user["name"], expected.name);
+}
+
+async fn response_json(response: reqwest::Response, operation: &str) -> Value {
+    let status = response.status();
+    if !status.is_success() {
+        let body: Value = response.json().await.unwrap_or(Value::Null);
+        panic!(
+            "{operation} failed with {status}: {:?}",
+            body.get("message")
+        );
+    }
+    response.json().await.unwrap()
+}

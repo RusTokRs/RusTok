@@ -119,6 +119,26 @@ fn numbered_grid_uses_the_current_page_when_infinite_scroll_is_disabled() {
 }
 
 #[test]
+fn server_grid_hides_page_size_without_a_handler() {
+    init_executor();
+    let owner = Owner::new();
+    owner.with(|| {
+        let pagination = RwSignal::new(GridPagination::new(1, 20, 60));
+        let html = view! {
+            <DataGrid columns=vec![GridColumnDef::new("id", "ID")]
+                data=Signal::derive(|| vec![1_u64]) key_fn=|id: &u64| *id
+                cell_renderer=Callback::new(|(id, _): (u64, String)| id.to_string().into_any())
+                pagination=pagination
+                on_page_change=Callback::new(|_: usize| {}) />
+        }.to_html();
+
+        assert!(html.contains("Next"));
+        assert!(!html.contains("Rows per page"));
+    });
+    owner.cleanup();
+}
+
+#[test]
 fn ambient_locale_names_only_movable_column_handles() {
     init_executor();
     let owner = Owner::new();
@@ -146,6 +166,32 @@ fn ambient_locale_names_only_movable_column_handles() {
         assert!(html.contains("aria-valuenow=\"2\""));
         assert!(!html.contains("Вернуть исходный порядок столбцов"));
         assert!(!html.contains("grid.moveColumn"));
+    });
+    owner.cleanup();
+}
+
+#[test]
+fn disabled_column_reordering_keeps_declaration_order_and_sort_controls() {
+    init_executor();
+    let owner = Owner::new();
+    owner.with(|| {
+        let html = view! {
+            <DataGrid
+                columns=vec![
+                    GridColumnDef::new("second", "Second"),
+                    GridColumnDef::new("first", "First"),
+                ]
+                enable_column_reordering=false
+                data=Signal::derive(|| vec![1_u64])
+                key_fn=|id: &u64| *id
+                cell_renderer=Callback::new(|(id, column): (u64, String)| format!("{column}-{id}").into_any())
+                sort_cell=Callback::new(|(id, _): (u64, String)| CellValue::Text(id.to_string()))
+            />
+        }.to_html();
+        assert!(!html.contains("data-column-handle="));
+        assert!(!html.contains("Reset column order"));
+        assert!(html.contains("aria-sort="));
+        assert!(html.find("second-1").unwrap() < html.find("first-1").unwrap());
     });
     owner.cleanup();
 }

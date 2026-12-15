@@ -14825,6 +14825,7 @@ dependencies = [
 name = "rustok-grid"
 version = "0.1.0"
 dependencies = [
+ "csv",
  "rustok-ui-i18n",
  "serde",
  "serde_json",
@@ -14848,6 +14849,7 @@ dependencies = [
  "rustok-grid",
  "rustok-ui-core",
  "rustok-ui-leptos",
+ "serde_json",
  "web-sys",
 ]
 
@@ -17640,9 +17642,9 @@ dependencies = [
  "rustok-calendar-storefront",
  "rustok-calls-storefront",
  "rustok-cart-storefront",
+ "rustok-channel",
  "rustok-commerce-storefront",
  "rustok-content",
- "rustok-channel",
  "rustok-core",
  "rustok-forum-storefront",
  "rustok-fulfillment-storefront",

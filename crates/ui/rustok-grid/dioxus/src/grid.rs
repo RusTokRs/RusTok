@@ -129,7 +129,7 @@ pub fn DataGrid<T: Clone + PartialEq + 'static>(
     #[props(default)]
     bulk_actions: Option<Callback<usize, Element>>,
 ) -> Element {
-    let message_context = messages.clone();
+    let message_context = use_memo(use_reactive((&messages,), |(messages,)| messages));
     use_context_provider(move || message_context);
     // ── state ──────────────────────────────────────────────────────────────
     // Hooks first, unconditionally, and seeded from the props so that the very
@@ -176,7 +176,6 @@ pub fn DataGrid<T: Clone + PartialEq + 'static>(
     } else {
         local_widths.read().clone()
     };
-    let widths = current_widths.clone();
 
     let total_rows = data.len();
     let mut current_pagination = if pagination_controlled {
@@ -191,6 +190,8 @@ pub fn DataGrid<T: Clone + PartialEq + 'static>(
         // Deriving the total during rendering (instead of patching it from an
         // effect) keeps SSR correct — effects never run on the server.
         current_pagination.set_total(total_rows as u64);
+    } else {
+        current_pagination.normalize();
     }
 
     let overrides = visibility.read().clone();
@@ -200,7 +201,8 @@ pub fn DataGrid<T: Clone + PartialEq + 'static>(
         .map(|mut column| {
             // Dioxus reports the chosen order to the owner, which supplies the ordered rows.
             column.sortable &= on_sort_change.is_some();
-            if let Some(visible) = overrides.get(column.id.as_str()) {
+            if !column.is_checkbox() && column.pinned.is_none()
+                && let Some(visible) = overrides.get(column.id.as_str()) {
                 column.visible = *visible;
             }
             column
@@ -236,7 +238,7 @@ pub fn DataGrid<T: Clone + PartialEq + 'static>(
     let sort_now = Rc::new(current_sort.clone());
     let selection_now = Rc::new(current_selection.clone());
     let columns_now = Rc::new(effective_columns.clone());
-    let widths_now = Rc::new(current_widths.clone());
+
 
     // Applies a pagination intent and returns the state that was actually
     // adopted — never an out-of-range page a user managed to click.
@@ -303,7 +305,6 @@ pub fn DataGrid<T: Clone + PartialEq + 'static>(
                     item: item,
                     row_id: row_id,
                     columns: effective_columns.clone(),
-                    column_widths: widths.clone(),
                     is_selected: is_selected,
                     on_row_click: on_row_click,
                     cell_renderer: cell_renderer,
@@ -339,7 +340,27 @@ pub fn DataGrid<T: Clone + PartialEq + 'static>(
         }
     });
 
-    let widths_for_resize = Rc::clone(&widths_now);
+    let widths_for_resize = current_widths.clone();
+    // A controlled page is replaced by its owner. The grid has no way to
+    // request a mode change, but it can still load a supplied infinite page.
+    let change_mode = (client_side && allow_infinite_scroll).then(|| EventHandler::new(move |mode| {
+        let mut next = current_pagination;
+        next.set_mode(mode);
+        apply_pagination(next);
+    }));
+    let change_size = (client_side || on_page_size_change.is_some()).then(|| EventHandler::new(move |size| {
+        let mut next = current_pagination;
+        next.set_page_size(size);
+        let applied = apply_pagination(next);
+        if let Some(handler) = on_page_size_change {
+            handler.call(applied.page_size);
+        }
+        if applied.page != current_pagination.page
+            && let Some(handler) = on_page_change
+        {
+            handler.call(applied.page);
+        }
+    }));
 
     rsx! {
         div { class: "w-full rounded-xl border border-border/80 bg-card shadow-sm flex flex-col overflow-hidden",
@@ -358,21 +379,31 @@ pub fn DataGrid<T: Clone + PartialEq + 'static>(
                     }
                 },
                 on_toggle_column_visibility: move |id: String| {
-                    let current = columns_for_visibility
-                        .iter()
-                        .find(|column| column.id.as_str() == id)
-                        .map(|column| column.visible)
-                        .unwrap_or(true);
-                    visibility.write().insert(id, !current);
+                    if let Some(column) = columns_for_visibility.iter()
+                        .find(|column| column.id.as_str() == id && !column.is_checkbox() && column.pinned.is_none())
+                    {
+                        visibility.write().insert(id, !column.visible);
+                    }
                 },
             }
 
             div { class: "w-full overflow-x-auto relative",
-                table { class: "w-full border-collapse text-left", "aria-label": "{table_label}",
+                table { class: "w-full table-fixed border-collapse text-left", "aria-label": "{table_label}",
+                    // Presentational width hints survive the host's style-src-attr policy.
+                    colgroup {
+                        for column in rustok_grid::visible_columns(&effective_columns) {
+                            col {
+                                key: "{column.id}",
+                                "width": current_widths.get_clamped(
+                                    column.id.as_str(), column.width.current, column.width.min, column.width.max,
+                                ).to_string(),
+                            }
+                        }
+                    }
 
                     GridHeader {
                         columns: effective_columns.clone(),
-                        column_widths: widths.clone(),
+                        column_widths: current_widths.clone(),
                         sort_state: current_sort.clone(),
                         filters: current_filters.clone(),
                         all_selected: all_selected,
@@ -408,7 +439,7 @@ pub fn DataGrid<T: Clone + PartialEq + 'static>(
                                     local_widths.write().set_clamped(id.clone(), width, min, max);
                                 }
                                 if let Some(ref handler) = on_column_widths_change {
-                                    let mut next = (*widths_for_resize).clone();
+                                    let mut next = widths_for_resize.clone();
                                     next.set_clamped(id, width, min, max);
                                     handler.call(next);
                                 }
@@ -450,31 +481,10 @@ pub fn DataGrid<T: Clone + PartialEq + 'static>(
                             handler.call(applied.page);
                         }
                     },
-                    on_page_size_change: move |size: usize| {
-                        let mut next = current_pagination;
-                        next.set_page_size(size);
-                        let applied = apply_pagination(next);
-                        if let Some(handler) = on_page_size_change {
-                            handler.call(applied.page_size);
-                        }
-                        // A new page size sends the user back to page 1; a
-                        // server-side consumer has to learn about that too — but
-                        // only when it actually happened.
-                        if applied.page != current_pagination.page
-                            && let Some(handler) = on_page_change
-                        {
-                            handler.call(applied.page);
-                        }
-                    },
-                    on_mode_change: move |mode: PaginationMode| {
-                        if allow_infinite_scroll {
-                            let mut next = current_pagination;
-                            next.set_mode(mode);
-                            apply_pagination(next);
-                        }
-                    },
+                    on_page_size_change: change_size,
+                    on_mode_change: change_mode,
                     on_load_more: move |_| {
-                        if !allow_infinite_scroll || !current_pagination.has_next {
+                        if is_loading || !allow_infinite_scroll || current_pagination.mode != PaginationMode::Infinite || !current_pagination.has_next {
                             return;
                         }
                         let mut next = current_pagination;

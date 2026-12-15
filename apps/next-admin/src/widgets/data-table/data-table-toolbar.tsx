@@ -34,7 +34,7 @@ export function DataTableToolbar<TData extends RowData = any>({
   const isFiltered = table.state.columnFilters.length > 0;
 
   const columns = React.useMemo(
-    () => table.getAllColumns().filter((column) => column.getCanFilter()),
+    () => table.getAllLeafColumns().filter((column) => column.getCanFilter()),
     [table]
   );
 
@@ -58,6 +58,7 @@ export function DataTableToolbar<TData extends RowData = any>({
         ))}
         {isFiltered && (
           <Button
+            type='button'
             aria-label={t('reset-filters')}
             variant='outline'
             size='sm'
@@ -93,6 +94,9 @@ function DataTableToolbarFilter<TData extends RowData = any>({
         case 'text':
           return (
             <Input
+              aria-label={
+                columnMeta.label ?? columnMeta.placeholder ?? column.id
+              }
               placeholder={columnMeta.placeholder ?? columnMeta.label}
               value={(column.getFilterValue() as string) ?? ''}
               onChange={(event) => column.setFilterValue(event.target.value)}
@@ -106,6 +110,9 @@ function DataTableToolbarFilter<TData extends RowData = any>({
               <Input
                 type='number'
                 inputMode='numeric'
+                aria-label={
+                  columnMeta.label ?? columnMeta.placeholder ?? column.id
+                }
                 placeholder={columnMeta.placeholder ?? columnMeta.label}
                 value={(column.getFilterValue() as string) ?? ''}
                 onChange={(event) => column.setFilterValue(event.target.value)}

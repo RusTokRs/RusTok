@@ -78,10 +78,9 @@ impl<'de> Deserialize<'de> for SortState {
 
 impl SortState {
     pub fn new(column_id: impl Into<String>, direction: SortDirection) -> Self {
-        Self {
-            column_id: Some(column_id.into()),
-            direction: Some(direction),
-        }
+        let mut state = Self::default();
+        state.set(column_id, direction);
+        state
     }
 
     /// Repair a half-filled state (e.g. coming from a URL query or storage).
@@ -133,10 +132,7 @@ impl SortState {
         match self.is_sorted_by(column_id) {
             Some(SortDirection::Asc) => self.direction = Some(SortDirection::Desc),
             Some(SortDirection::Desc) => self.clear(),
-            None => {
-                self.column_id = Some(column_id.to_string());
-                self.direction = Some(SortDirection::Asc);
-            }
+            None => self.set(column_id, SortDirection::Asc),
         }
     }
 
@@ -238,6 +234,13 @@ mod tests {
 
         half_filled.set("  ", SortDirection::Asc);
         assert!(!half_filled.is_active());
+        assert_eq!(
+            SortState::new("  ", SortDirection::Desc),
+            SortState::default(),
+        );
+        let mut sorted = SortState::new("title", SortDirection::Asc);
+        sorted.toggle("  ");
+        assert_eq!(sorted, SortState::default());
     }
 
     #[test]

@@ -428,10 +428,64 @@ export type AppMessageKey =
   | 'Comments.composer.success'
   | 'Comments-composer-title'
   | 'Comments.composer.title'
+  | 'data-table-bulk-error'
+  | 'data.table.bulk.error'
+  | 'data-table-clear-selection'
+  | 'data.table.clear.selection'
+  | 'data-table-empty'
+  | 'data.table.empty'
+  | 'data-table-export-csv'
+  | 'data.table.export.csv'
+  | 'data-table-export-selection-csv'
+  | 'data.table.export.selection.csv'
+  | 'data-table-infinite-mode'
+  | 'data.table.infinite.mode'
+  | 'data-table-load-more'
+  | 'data.table.load.more'
+  | 'data-table-load-previous'
+  | 'data.table.load.previous'
   | 'data-table-move-column'
   | 'data.table.move.column'
+  | 'data-table-next-page'
+  | 'data.table.next.page'
+  | 'data-table-page-jump'
+  | 'data.table.page.jump'
+  | 'data-table-page-jump-error'
+  | 'data.table.page.jump.error'
+  | 'data-table-page-jump-label'
+  | 'data.table.page.jump.label'
+  | 'data-table-page-number'
+  | 'data.table.page.number'
+  | 'data-table-page-of'
+  | 'data.table.page.of'
+  | 'data-table-paged-mode'
+  | 'data.table.paged.mode'
+  | 'data-table-pagination'
+  | 'data.table.pagination'
+  | 'data-table-pagination-mode'
+  | 'data.table.pagination.mode'
+  | 'data-table-previous-page'
+  | 'data.table.previous.page'
+  | 'data-table-range'
+  | 'data.table.range'
   | 'data-table-reset-column-order'
   | 'data.table.reset.column.order'
+  | 'data-table-reset-layout'
+  | 'data.table.reset.layout'
+  | 'data-table-resize-column'
+  | 'data.table.resize.column'
+  | 'data-table-rows-per-page'
+  | 'data.table.rows.per.page'
+  | 'data-table-select-filtered'
+  | 'data.table.select.filtered'
+  | 'data-table-select-page'
+  | 'data.table.select.page'
+  | 'data-table-select-row'
+  | 'data.table.select.row'
+  | 'data-table-selected-rows'
+  | 'data.table.selected.rows'
+  | 'data-table-toggle-columns'
+  | 'data.table.toggle.columns'
   | 'Forum-allTopics'
   | 'Forum.allTopics'
   | 'Forum-allTopicsHint'
@@ -1492,10 +1546,64 @@ export interface AppMessageArgs {
   'Comments.composer.success'?: Record<string, never>;
   'Comments-composer-title'?: Record<string, never>;
   'Comments.composer.title'?: Record<string, never>;
+  'data-table-bulk-error'?: Record<string, never>;
+  'data.table.bulk.error'?: Record<string, never>;
+  'data-table-clear-selection'?: Record<string, never>;
+  'data.table.clear.selection'?: Record<string, never>;
+  'data-table-empty'?: Record<string, never>;
+  'data.table.empty'?: Record<string, never>;
+  'data-table-export-csv'?: Record<string, never>;
+  'data.table.export.csv'?: Record<string, never>;
+  'data-table-export-selection-csv'?: Record<string, never>;
+  'data.table.export.selection.csv'?: Record<string, never>;
+  'data-table-infinite-mode'?: Record<string, never>;
+  'data.table.infinite.mode'?: Record<string, never>;
+  'data-table-load-more'?: Record<string, never>;
+  'data.table.load.more'?: Record<string, never>;
+  'data-table-load-previous'?: Record<string, never>;
+  'data.table.load.previous'?: Record<string, never>;
   'data-table-move-column': { 'column': string | number | Date };
   'data.table.move.column': { 'column': string | number | Date };
+  'data-table-next-page'?: Record<string, never>;
+  'data.table.next.page'?: Record<string, never>;
+  'data-table-page-jump'?: Record<string, never>;
+  'data.table.page.jump'?: Record<string, never>;
+  'data-table-page-jump-error': { 'pages': string | number | Date };
+  'data.table.page.jump.error': { 'pages': string | number | Date };
+  'data-table-page-jump-label'?: Record<string, never>;
+  'data.table.page.jump.label'?: Record<string, never>;
+  'data-table-page-number': { 'page': string | number | Date };
+  'data.table.page.number': { 'page': string | number | Date };
+  'data-table-page-of': { 'page': string | number | Date; 'pages': string | number | Date };
+  'data.table.page.of': { 'page': string | number | Date; 'pages': string | number | Date };
+  'data-table-paged-mode'?: Record<string, never>;
+  'data.table.paged.mode'?: Record<string, never>;
+  'data-table-pagination'?: Record<string, never>;
+  'data.table.pagination'?: Record<string, never>;
+  'data-table-pagination-mode'?: Record<string, never>;
+  'data.table.pagination.mode'?: Record<string, never>;
+  'data-table-previous-page'?: Record<string, never>;
+  'data.table.previous.page'?: Record<string, never>;
+  'data-table-range': { 'from': string | number | Date; 'to': string | number | Date; 'total': string | number | Date };
+  'data.table.range': { 'from': string | number | Date; 'to': string | number | Date; 'total': string | number | Date };
   'data-table-reset-column-order'?: Record<string, never>;
   'data.table.reset.column.order'?: Record<string, never>;
+  'data-table-reset-layout'?: Record<string, never>;
+  'data.table.reset.layout'?: Record<string, never>;
+  'data-table-resize-column': { 'column': string | number | Date };
+  'data.table.resize.column': { 'column': string | number | Date };
+  'data-table-rows-per-page'?: Record<string, never>;
+  'data.table.rows.per.page'?: Record<string, never>;
+  'data-table-select-filtered': { 'total': string | number | Date };
+  'data.table.select.filtered': { 'total': string | number | Date };
+  'data-table-select-page'?: Record<string, never>;
+  'data.table.select.page'?: Record<string, never>;
+  'data-table-select-row'?: Record<string, never>;
+  'data.table.select.row'?: Record<string, never>;
+  'data-table-selected-rows': { 'total': string | number | Date };
+  'data.table.selected.rows': { 'total': string | number | Date };
+  'data-table-toggle-columns'?: Record<string, never>;
+  'data.table.toggle.columns'?: Record<string, never>;
   'Forum-allTopics'?: Record<string, never>;
   'Forum.allTopics'?: Record<string, never>;
   'Forum-allTopicsHint'?: Record<string, never>;
@@ -2557,10 +2665,64 @@ export interface AppMessages {
   'Comments.composer.success': Record<string, never>;
   'Comments-composer-title': Record<string, never>;
   'Comments.composer.title': Record<string, never>;
+  'data-table-bulk-error': Record<string, never>;
+  'data.table.bulk.error': Record<string, never>;
+  'data-table-clear-selection': Record<string, never>;
+  'data.table.clear.selection': Record<string, never>;
+  'data-table-empty': Record<string, never>;
+  'data.table.empty': Record<string, never>;
+  'data-table-export-csv': Record<string, never>;
+  'data.table.export.csv': Record<string, never>;
+  'data-table-export-selection-csv': Record<string, never>;
+  'data.table.export.selection.csv': Record<string, never>;
+  'data-table-infinite-mode': Record<string, never>;
+  'data.table.infinite.mode': Record<string, never>;
+  'data-table-load-more': Record<string, never>;
+  'data.table.load.more': Record<string, never>;
+  'data-table-load-previous': Record<string, never>;
+  'data.table.load.previous': Record<string, never>;
   'data-table-move-column': { 'column': string | number | Date };
   'data.table.move.column': { 'column': string | number | Date };
+  'data-table-next-page': Record<string, never>;
+  'data.table.next.page': Record<string, never>;
+  'data-table-page-jump': Record<string, never>;
+  'data.table.page.jump': Record<string, never>;
+  'data-table-page-jump-error': { 'pages': string | number | Date };
+  'data.table.page.jump.error': { 'pages': string | number | Date };
+  'data-table-page-jump-label': Record<string, never>;
+  'data.table.page.jump.label': Record<string, never>;
+  'data-table-page-number': { 'page': string | number | Date };
+  'data.table.page.number': { 'page': string | number | Date };
+  'data-table-page-of': { 'page': string | number | Date; 'pages': string | number | Date };
+  'data.table.page.of': { 'page': string | number | Date; 'pages': string | number | Date };
+  'data-table-paged-mode': Record<string, never>;
+  'data.table.paged.mode': Record<string, never>;
+  'data-table-pagination': Record<string, never>;
+  'data.table.pagination': Record<string, never>;
+  'data-table-pagination-mode': Record<string, never>;
+  'data.table.pagination.mode': Record<string, never>;
+  'data-table-previous-page': Record<string, never>;
+  'data.table.previous.page': Record<string, never>;
+  'data-table-range': { 'from': string | number | Date; 'to': string | number | Date; 'total': string | number | Date };
+  'data.table.range': { 'from': string | number | Date; 'to': string | number | Date; 'total': string | number | Date };
   'data-table-reset-column-order': Record<string, never>;
   'data.table.reset.column.order': Record<string, never>;
+  'data-table-reset-layout': Record<string, never>;
+  'data.table.reset.layout': Record<string, never>;
+  'data-table-resize-column': { 'column': string | number | Date };
+  'data.table.resize.column': { 'column': string | number | Date };
+  'data-table-rows-per-page': Record<string, never>;
+  'data.table.rows.per.page': Record<string, never>;
+  'data-table-select-filtered': { 'total': string | number | Date };
+  'data.table.select.filtered': { 'total': string | number | Date };
+  'data-table-select-page': Record<string, never>;
+  'data.table.select.page': Record<string, never>;
+  'data-table-select-row': Record<string, never>;
+  'data.table.select.row': Record<string, never>;
+  'data-table-selected-rows': { 'total': string | number | Date };
+  'data.table.selected.rows': { 'total': string | number | Date };
+  'data-table-toggle-columns': Record<string, never>;
+  'data.table.toggle.columns': Record<string, never>;
   'Forum-allTopics': Record<string, never>;
   'Forum.allTopics': Record<string, never>;
   'Forum-allTopicsHint': Record<string, never>;

@@ -2,12 +2,13 @@
 
 import * as React from 'react';
 
-import { Button } from '@/shared/ui/shadcn/button';
+import { GridPagination } from '@iu/GridPagination';
 import { cn } from '@/shared/lib/utils';
 import {
   DEFAULT_PAGE_SIZE,
-  clampPage,
-  dataTableRangeLabel as gridRangeLabel
+  createPagination,
+  fromIndex,
+  toIndex
 } from '@rustok/ui-grid';
 
 export { DataTableStatic } from '@iu/StaticGrid';
@@ -58,75 +59,26 @@ export interface DataTablePaginationBarProps {
   className?: string;
 }
 
-/**
- * The one "Showing … of … rows" sentence every admin table writes.
- *
- * The math itself is not here: `dataTableRangeLabel` in `@rustok/ui-grid` clamps the page into the
- * real page count and resolves an out-of-range page size, so a table fed `page=99` by a hand-edited
- * URL reports the last window instead of "Showing 1961 to 20 of 20 rows". This function only adds the
- * leading word and the row noun the shared helper does not know about.
- */
+// The caller supplies localized wording, including any domain-specific noun.
 export function dataTableRangeLabel({
   page,
   perPage = DEFAULT_PAGE_SIZE,
   total,
-  noun
+  format
 }: {
   page: number;
   perPage?: number;
   total: number;
-  noun: string;
+  format: (range: { from: number; to: number; total: number }) => string;
 }): string {
-  return `Showing ${gridRangeLabel(clampPage(page, total, perPage), perPage, total)} ${noun}`;
+  const state = createPagination(page, perPage, total);
+  return format({
+    from: fromIndex(state),
+    to: toIndex(state),
+    total: state.total
+  });
 }
 
-export function DataTablePaginationBar({
-  page,
-  pageCount,
-  onPageChange,
-  disabled,
-  rangeLabel,
-  ariaLabel,
-  previousLabel = 'Previous',
-  nextLabel = 'Next',
-  className
-}: DataTablePaginationBarProps) {
-  const totalPages = Math.max(1, pageCount);
-  return (
-    <div
-      className={cn(
-        'text-muted-foreground mt-4 flex items-center justify-between text-xs',
-        className
-      )}
-    >
-      <span>{rangeLabel}</span>
-      <div
-        className='ml-auto flex items-center gap-1'
-        role={ariaLabel ? 'navigation' : undefined}
-        aria-label={ariaLabel}
-      >
-        <Button
-          variant='outline'
-          size='sm'
-          className='h-8 text-xs'
-          onClick={() => onPageChange(page - 1)}
-          disabled={disabled || page <= 1}
-        >
-          {previousLabel}
-        </Button>
-        <span className='px-2 font-mono'>
-          {page} / {totalPages}
-        </span>
-        <Button
-          variant='outline'
-          size='sm'
-          className='h-8 text-xs'
-          onClick={() => onPageChange(page + 1)}
-          disabled={disabled || page >= totalPages}
-        >
-          {nextLabel}
-        </Button>
-      </div>
-    </div>
-  );
+export function DataTablePaginationBar(props: DataTablePaginationBarProps) {
+  return <GridPagination mode='paged' {...props} />;
 }

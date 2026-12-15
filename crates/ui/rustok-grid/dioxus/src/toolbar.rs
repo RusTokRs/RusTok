@@ -27,7 +27,7 @@ pub fn GridToolbar(
     #[props(default)]
     bulk_actions: Option<Callback<usize, Element>>,
 ) -> Element {
-    let messages = try_consume_context::<rustok_grid::GridMessages>().unwrap_or_default();
+    let messages = crate::grid_messages();
     let mut show_columns_dropdown = use_signal(|| false);
     let dropdown_open = *show_columns_dropdown.read();
 

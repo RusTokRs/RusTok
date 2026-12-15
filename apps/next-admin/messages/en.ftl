@@ -20,6 +20,17 @@ data-table-reset-filters = Reset filters
 data-table-toggle-columns = Toggle columns
 data-table-move-column = Move column “{ $column }” by dragging or using the left and right arrow keys
 data-table-reset-column-order = Reset column order
+data-table-reset-layout = Reset table layout
+data-table-sort-ascending = Sort ascending
+data-table-sort-descending = Sort descending
+data-table-reset-sorting = Clear sorting
+data-table-hide-column = Hide column
+data-table-pagination = Pagination
+# plural-exempt: The range reports positions without a counted noun.
+data-table-range = Showing { $from }–{ $to } of { $total }
+data-table-range-from = Minimum
+data-table-range-to = Maximum
+data-table-clear = Clear
 data-table-view = View
 data-table-search-columns = Search columns...
 data-table-no-columns = No columns found.
@@ -27,6 +38,38 @@ data-table-clear-named-filter = Clear { $title } filter
 data-table-facet-selection = { $selected } selected
 data-table-no-filter-options = No results found.
 data-table-clear-filters = Clear filters
+data-table-page-number = Page { $page }
+data-table-page-jump-label = Page number
+data-table-page-jump = Go
+# plural-exempt: $pages is the maximum page number.
+data-table-page-jump-error = Enter a page number from 1 to { $pages }.
+data-table-resize-column = Resize column “{ $column }”
+data-table-select-page = Select rows on this page
+data-table-select-filtered =
+    { $total ->
+        [one] Select the matching row
+       *[other] Select all { $total } matching rows
+    }
+data-table-clear-selection = Clear selection
+data-table-export-csv = Export results as CSV
+data-table-export-selection-csv = Export selected rows as CSV
+data-table-pagination-mode = Navigation mode
+data-table-paged-mode = Pages
+data-table-infinite-mode = Infinite scrolling
+data-table-load-previous = Load previous rows
+data-table-load-more = Load more
+data-table-bulk-error = The table action did not complete. Try again.
+data-table-select-row = Select row
+data-table-selected-rows =
+    { $total ->
+        [one] One row selected
+       *[other] { $total } rows selected
+    }
+
+workflow-name = Name
+workflow-status = Status
+workflow-failures = Failures
+workflow-updated-at = Updated at
 
 richText-bold = Bold
 richText-italic = Italic
