@@ -329,7 +329,9 @@ transitive public message schema materialization and each variable in the retain
 public schema charges 64 units plus the variable name's UTF-8 length. This is
 logical accounting, matching next-fluent checker/typegen for acyclic graphs even
 when Rust moves a set rather than cloning it. Repeated references to one target in
-a pattern merge its variables once. Private term values and attributes still
+a pattern create one exact graph edge and merge its variables once, without
+queuing repeated copies during validation. Value and attribute targets remain
+independent. Private term values and attributes still
 participate in missing-reference and cycle validation, but their local variable
 sets are not materialized or charged as public caller schemas. Exceeding the budget produces
 `BundleBuildError::SchemaExpansionLimit`; it is not a measured memory cap or

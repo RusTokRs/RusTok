@@ -157,6 +157,44 @@ fn strict_schema_rejects_missing_and_cyclic_references_at_startup() {
     ));
 }
 
+
+#[test]
+fn strict_graph_checks_exact_targets_and_nested_reference_cycles() {
+    use rustok_ui_i18n::{build_fluent_bundle, extract_locale_entry_schemas};
+
+    for (source, reference) in [
+        ("owner =\n    .label = Label\napp = { owner }\n", "owner"),
+        ("owner = Value\napp = { owner.label }\n", "owner.label"),
+        ("-brand = Brand\napp = { -brand.gender ->\n    [short] Short\n   *[other] Other\n}\n", "-brand.gender"),
+    ] {
+        assert!(matches!(
+            extract_locale_entry_schemas("en", source),
+            Err(BundleBuildError::UnresolvedReference { reference: target, .. })
+                if target == reference
+        ), "{source}");
+        assert!(matches!(
+            build_fluent_bundle("en", source),
+            Err(BundleBuildError::UnresolvedReference { reference: target, .. })
+                if target == reference
+        ), "{source}");
+    }
+
+    for source in [
+        "app = { NUMBER(shared.label) }\nshared = Value\n    .label = { app }\n",
+        "-brand = Brand\n    .gender = { app }\napp = { -brand.gender ->\n    [short] Short\n   *[other] Other\n}\n",
+        "app = { $choice ->\n    [safe] Safe\n   *[other] { app }\n}\n",
+    ] {
+        assert!(matches!(
+            extract_locale_entry_schemas("en", source),
+            Err(BundleBuildError::CyclicReference { .. })
+        ), "{source}");
+        assert!(matches!(
+            build_fluent_bundle("en", source),
+            Err(BundleBuildError::CyclicReference { .. })
+        ), "{source}");
+    }
+}
+
 #[test]
 fn message_and_attribute_identifiers_enforce_fluent_grammar() {
     assert!(validate_message_key("account.profile-title").is_ok());
