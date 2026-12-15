@@ -900,3 +900,94 @@ async fn public_and_admin_options_ports_enforce_distinct_tenant_directories() {
     assert_eq!(other.len(), 1);
     assert_eq!(other[0].id, foreign.id);
 }
+
+#[tokio::test]
+async fn active_selection_port_reads_only_active_identity_and_rejects_mismatched_pairs() {
+    use sea_orm::{ConnectionTrait, Statement};
+    use std::time::Duration;
+
+    let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+    // No translations, targets or bindings: selector admission reads identity only.
+    db.execute_unprepared("CREATE TABLE channels (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, slug TEXT NOT NULL, is_active BOOLEAN NOT NULL)")
+        .await
+        .unwrap();
+    let tenant = Uuid::new_v4();
+    let foreign = Uuid::new_v4();
+    let web = Uuid::new_v4();
+    let inactive = Uuid::new_v4();
+    let foreign_id = Uuid::new_v4();
+    for (id, tenant_id, slug, active) in [
+        (web, tenant, "web", true),
+        (inactive, tenant, "hidden", false),
+        (foreign_id, foreign, "web", true),
+    ] {
+        db.execute_raw(Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "INSERT INTO channels (id, tenant_id, slug, is_active) VALUES (?, ?, ?, ?)",
+            [id.into(), tenant_id.into(), slug.into(), active.into()],
+        ))
+        .await
+        .unwrap();
+    }
+    let port = in_process_active_selection_port(db);
+    let context = PortContext::new(
+        tenant.to_string(),
+        PortActor::service("pricing"),
+        "en",
+        "test",
+    )
+    .with_deadline(Duration::from_secs(2))
+    .with_claim(CHANNEL_ACTIVE_SELECTION_CLAIM);
+    for selector in [
+        ChannelSelection::Id(web),
+        ChannelSelection::Slug(" WEB ".into()),
+        ChannelSelection::IdAndSlug {
+            id: web,
+            slug: "web".into(),
+        },
+    ] {
+        let selected = port
+            .resolve_active_selection(context.clone(), selector)
+            .await
+            .unwrap();
+        assert_eq!(
+            selected,
+            ActiveChannelSelection {
+                tenant_id: tenant,
+                id: web,
+                slug: "web".into()
+            }
+        );
+    }
+    for id in [inactive, foreign_id, Uuid::new_v4()] {
+        assert_eq!(
+            port.resolve_active_selection(context.clone(), ChannelSelection::Id(id))
+                .await
+                .unwrap_err()
+                .kind,
+            PortErrorKind::NotFound,
+        );
+    }
+    assert_eq!(
+        port.resolve_active_selection(
+            context.clone(),
+            ChannelSelection::IdAndSlug {
+                id: web,
+                slug: "different".into()
+            },
+        )
+        .await
+        .unwrap_err()
+        .code,
+        "channel.selector_mismatch",
+    );
+    let mut denied = context;
+    denied.actor = PortActor::user(Uuid::new_v4().to_string());
+    assert_eq!(
+        port.resolve_active_selection(denied, ChannelSelection::Id(web))
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Forbidden,
+    );
+}

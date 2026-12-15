@@ -30,6 +30,7 @@ pub use types::*;
 pub struct PricingService {
     pub(crate) db: DatabaseConnection,
     pub(crate) event_bus: TransactionalEventBus,
+    pub(crate) channel_selection: Option<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>,
     pub(crate) product_catalog_read_runtime: rustok_product::ProductCatalogReadRuntime,
 }
 
@@ -49,6 +50,9 @@ impl PricingService {
         product_catalog_read_runtime: rustok_product::ProductCatalogReadRuntime,
     ) -> Self {
         Self {
+            channel_selection: Some(rustok_channel::ports::in_process_active_selection_port(
+                db.clone(),
+            )),
             db,
             event_bus,
             product_catalog_read_runtime,
@@ -60,6 +64,16 @@ impl PricingService {
         runtime: rustok_product::ProductCatalogReadRuntime,
     ) -> Self {
         self.product_catalog_read_runtime = runtime;
+        self
+    }
+
+    /// Mounted callers select the Channel owner explicitly. Missing capability
+    /// refuses scoped reads instead of falling back to an embedded database.
+    pub fn with_channel_selection(
+        mut self,
+        channel_selection: Option<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>,
+    ) -> Self {
+        self.channel_selection = channel_selection;
         self
     }
 
@@ -125,10 +139,6 @@ impl PricingService {
             })?;
 
         Ok(identities)
-    }
-
-    pub(crate) fn channel_read_port(&self) -> Arc<dyn rustok_channel::ChannelReadPort> {
-        rustok_channel::in_process_channel_read_port(self.db.clone())
     }
 
     pub(crate) fn region_read_port(&self) -> Arc<dyn rustok_region::RegionReadPort> {

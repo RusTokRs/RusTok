@@ -357,6 +357,11 @@ Corrections made in source:
   must not combine different viewers' concurrent reads. This deliberately trades
   redundant same-viewer requests for scope isolation; no per-token client/cache registry
   or alternate transport was introduced.
+- Canonical Pricing reads resolve an active ID, slug, or pair through
+  `ActiveChannelSelectionPort`. Native storefront composition uses the Channel
+  provider selected by the host and refuses a scoped read if none was supplied.
+  The embedded baseline uses the same port. Transactional price writes retain
+  the owner identity lock; this read contract cannot replace it.
 - Native Pricing admin bootstrap reads channel options through the host-selected
   `ChannelAdminOptionsReadPort`, including inactive channels. The public selector
   remains active-only. Active price lists use the Pricing list projection port and

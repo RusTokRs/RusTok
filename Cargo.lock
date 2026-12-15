@@ -16494,6 +16494,7 @@ dependencies = [
  "rust_decimal",
  "rustok-api",
  "rustok-channel",
+ "rustok-channel-ports",
  "rustok-commerce-foundation",
  "rustok-core",
  "rustok-events",

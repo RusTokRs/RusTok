@@ -30,7 +30,7 @@ for (const marker of [
   'request_context_rejected = true',
   'leptos_axum::extract::<rustok_api::RequestContext>()', '.map_err(map_request_context_error)?',
   'endpoint = "pricing/storefront-data"', 'expect_context::<HostRuntimeContext>()',
-  'shared_get::<TransactionalEventBus>()', 'in_process_pricing_read_port(',
+  'shared_get::<TransactionalEventBus>()', 'InProcessPricingReadPort::from_service(', 'shared_get::<std::sync::Arc<dyn ActiveChannelSelectionPort>>()',
   'normalize_pricing_context(', 'parse_optional_uuid_string(query.channel_id, "channel_id")',
   'shared_get::<std::sync::Arc<dyn ChannelPublicOptionsReadPort>>()',
   '.list_active_channel_options(channel_context)',

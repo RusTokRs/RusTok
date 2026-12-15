@@ -60,3 +60,13 @@ management operation before granting `channel:admin_options:read`. The selected
 provider requires a non-nil user UUID, that dedicated grant and a bounded
 deadline. Pricing admin grants it after product list/read permission checks.
 This is a separate embedded port; the public directory remains active-only.
+
+## Active channel selection
+
+`ActiveChannelSelectionPort` resolves an explicit ID, normalized slug, or
+matching pair to the tenant's canonical active identity. It reads no display
+names, settings, target bindings or credentials. Missing, inactive and foreign
+IDs are indistinguishable; an inconsistent pair is rejected. Callers use the
+trusted `channel:active_selection:read` service grant and bound the deadline.
+No selector means the caller selects its own unscoped behavior without invoking
+the port. This read is not the write-time channel identity lock.

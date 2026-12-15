@@ -287,12 +287,15 @@ async fn storefront_pricing_native(
     {
         use leptos::prelude::expect_context;
         use rustok_api::HostRuntimeContext;
-        use rustok_channel_ports::{CHANNEL_PUBLIC_OPTIONS_READ_CLAIM, ChannelPublicOptionsReadPort};
+        use rustok_channel_ports::{
+            ActiveChannelSelectionPort, CHANNEL_PUBLIC_OPTIONS_READ_CLAIM,
+            ChannelPublicOptionsReadPort,
+        };
         use rustok_core::events::TransactionalEventBus;
         use rustok_pricing::{
-            PriceResolutionContext, ResolveProductPricesRequest,
-            StorefrontProductPricingListRequest, StorefrontProductPricingProjectionRequest,
-            in_process_pricing_read_port,
+            InProcessPricingReadPort, PriceResolutionContext, PricingReadPort, PricingService,
+            ResolveProductPricesRequest, StorefrontProductPricingListRequest,
+            StorefrontProductPricingProjectionRequest,
         };
 
         let runtime_ctx = expect_context::<HostRuntimeContext>();
@@ -371,7 +374,7 @@ async fn storefront_pricing_native(
             }
         });
 
-        let pricing_read_port = in_process_pricing_read_port(
+        let pricing_service = PricingService::new_with_product_catalog_read_runtime(
             db.clone(),
             event_bus.clone(),
             runtime_ctx
@@ -383,6 +386,10 @@ async fn storefront_pricing_native(
                     )
                 }),
         );
+        let pricing_read_port =
+            InProcessPricingReadPort::from_service(pricing_service.with_channel_selection(
+                runtime_ctx.shared_get::<std::sync::Arc<dyn ActiveChannelSelectionPort>>(),
+            ));
         let trusted = request_context
             .as_ref()
             .ok_or_else(|| map_runtime_dependency_error("RequestContext"))?;

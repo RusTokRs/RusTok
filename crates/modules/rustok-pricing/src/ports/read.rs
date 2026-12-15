@@ -512,7 +512,7 @@ pub(crate) async fn resolve_product_prices_in_context(
 pub(crate) async fn canonical_channel_scope(
     service: &crate::PricingService,
     context: &PortContext,
-    mut channel_id: Option<Uuid>,
+    channel_id: Option<Uuid>,
     mut channel_slug: Option<String>,
 ) -> Result<(Option<Uuid>, Option<String>), PortError> {
     if channel_id.is_some_and(|id| id.is_nil())
@@ -541,42 +541,78 @@ pub(crate) async fn canonical_channel_scope(
     if channel_id.is_none() && channel_slug.is_none() {
         channel_slug = context_channel.clone();
     }
-    if channel_id.is_some() || channel_slug.is_some() {
-        let projection = service
-            .channel_read_port()
-            .read_selected_channel(context.clone(), channel_id, channel_slug.clone())
-            .await
-            .map_err(|error| {
-                let mismatch = error.code == "channel.selector_mismatch";
-                resolution_scope_error(
-                    error,
-                    if mismatch {
-                        "pricing.channel_mismatch"
-                    } else {
-                        "pricing.channel_invalid"
-                    },
-                    "channel ID, slug and pricing context must identify an available channel",
-                )
-            })?
-            .ok_or_else(|| {
-                PortError::invariant_violation(
-                    "pricing.channel_projection_missing",
-                    "the Channel owner omitted a selected channel",
-                )
-            })?;
-        let channel = projection.detail.channel;
-        let slug = channel.slug;
-        if context_channel
+    use rustok_channel_ports::{
+        CHANNEL_ACTIVE_SELECTION_CLAIM, ChannelSelection, normalize_channel_selection_slug,
+    };
+    let selector = match (channel_id, channel_slug.clone()) {
+        (Some(id), Some(slug)) => ChannelSelection::IdAndSlug { id, slug },
+        (Some(id), None) => ChannelSelection::Id(id),
+        (None, Some(slug)) => ChannelSelection::Slug(slug),
+        (None, None) => return Ok((None, None)),
+    };
+    let provider = service.channel_selection.as_ref().ok_or_else(|| {
+        PortError::unavailable(
+            "pricing.scope_unavailable",
+            "pricing scope could not be verified",
+        )
+    })?;
+    let mut owner_context = context.clone();
+    owner_context.actor = rustok_api::PortActor::service("pricing");
+    owner_context.claims = vec![CHANNEL_ACTIVE_SELECTION_CLAIM.into()];
+    owner_context.roles.clear();
+    owner_context.channel = None;
+    owner_context.idempotency_key = None;
+    let channel = read_with_deadline(
+        context,
+        provider.resolve_active_selection(owner_context, selector),
+    )
+    .await
+    .map_err(|error| {
+        let mismatch = error.code == "channel.selector_mismatch";
+        resolution_scope_error(
+            error,
+            if mismatch {
+                "pricing.channel_mismatch"
+            } else {
+                "pricing.channel_invalid"
+            },
+            "channel ID, slug and pricing context must identify an available channel",
+        )
+    })?;
+    let invalid_projection = || {
+        PortError::invariant_violation(
+            "pricing.channel_projection_invalid",
+            "the Channel owner returned an inconsistent identity",
+        )
+    };
+    let slug = normalize_channel_selection_slug(&channel.slug).map_err(|_| invalid_projection())?;
+    if context
+        .tenant_id
+        .parse::<Uuid>()
+        .ok()
+        .filter(|id| !id.is_nil())
+        != Some(channel.tenant_id)
+        || channel.id.is_nil()
+        || channel.slug != slug
+        || channel_id.is_some_and(|id| id != channel.id)
+        || channel_slug
             .as_ref()
-            .is_some_and(|trusted| trusted != &slug)
-        {
-            return Err(PortError::validation(
-                "pricing.channel_mismatch",
-                "channel ID, slug and pricing context must identify the same channel",
-            ));
-        }
-        channel_id = Some(channel.id);
-        channel_slug = Some(slug);
+            .is_some_and(|expected| expected != &slug)
+    {
+        return Err(invalid_projection());
     }
-    Ok((channel_id, channel_slug))
+    if context_channel
+        .as_ref()
+        .is_some_and(|trusted| trusted != &slug)
+    {
+        return Err(PortError::validation(
+            "pricing.channel_mismatch",
+            "channel ID, slug and pricing context must identify the same channel",
+        ));
+    }
+    Ok((Some(channel.id), Some(slug)))
 }
+
+#[cfg(test)]
+#[path = "active_channel_tests.rs"]
+mod active_channel_tests;
