@@ -56,10 +56,14 @@ target work and evidence, not functionality that already exists.
   proofs without discarding positive may evidence. Reaching-definition links
   project into the origin domain. Six new fixtures and one extended D03.1
   fixture authored, not executed. Input main: `1efd5cda0b71ad4525c1ea60bcb4af9adcab0866`.
-- Next implementation task: D03.3 — literal/alias transfer and conservative
-  invalidation. D03.1/D03.2 implementation present; verification remains pending.
-  D03.4 owns the CFG-wide worklist and aggregate fact accounting. No verified
-  phase closure or production cutover; D01/D02 checks remain pending.
+- D03.3 initial transfer slice: bounded syntactic literals, direct local
+  copy, conservative clone candidates, local may-alias facts and mutation/
+  escape/scope-exit transfer primitives. Seven focused fixtures authored, unrun.
+  Input main: `c70968145d9a9f23b80ce1cfd28dffc9d5ce6815`.
+- Next implementation task: finish D03.3 by adapting CFG operations and
+  binding occurrences to transfers, including scope-exit and call effects;
+  then D03.4 worklist and aggregate accounting. D03.1/D03.2 verification
+  remains pending. No verified phase closure or production cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
 - Last completed source slice: `0c9c539` (direct SQL string mutations).
 - Initial binding core exists, compiled only in unit-test builds until the
@@ -867,6 +871,12 @@ open, but D03 implementation can begin.
   bounded simple operations when justified), direct local alias propagation
   and binding invalidation on replacement, compound assignment, mutation,
   mutable borrow, escaping aliases, unknown calls and scope exits.
+  Initial transfer primitives present in `facts/transfer.rs`: bounded literal
+  recognition, conservative local value copies, local may-alias sets and
+  positive-evidence-preserving invalidation. Unsupported clone semantics
+  remain unknown; no type/ownership/lifetime or arbitrary arithmetic proof.
+  CFG operation mapping, scope-exit edges and call-effect selection remain
+  pending. Seven fixtures authored, unrun.
 - [ ] D03.4 — Implement bounded deterministic worklist/fixpoint over loops,
   with explicit node/edge/iteration/fact limits, convergence and conservative
   fallback. Never present exhausted analysis as proof of absence of defects.

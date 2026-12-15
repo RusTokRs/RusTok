@@ -2,6 +2,8 @@
 //! or infer Rust types. A reachable path without evidence is not unreachable,
 //! and possible positive evidence is not a universal proof.
 
+pub(super) mod transfer;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{bindings::BindingId, cfg::reaching::DefinitionId};
@@ -119,6 +121,46 @@ pub(super) enum FactError {
     UnprovenIdentity,
 }
 
+/// Possible local places referenced by a value. Unknown may alias any tracked
+/// place; an empty known set denotes a supported non-reference value.
+/// This does not establish a Rust lifetime, pointer identity or borrow proof.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Aliases {
+    Unknown,
+    Local(BTreeSet<BindingId>),
+}
+
+impl Aliases {
+    pub(super) fn none() -> Self {
+        Self::Local(BTreeSet::new())
+    }
+
+    pub(super) fn local(binding: BindingId) -> Self {
+        Self::Local(BTreeSet::from([binding]))
+    }
+
+    fn entries(&self) -> usize {
+        match self {
+            Self::Unknown => 0,
+            Self::Local(targets) => 1 + targets.len(),
+        }
+    }
+
+    fn join(&self, other: &Self) -> Self {
+        let (Self::Local(left), Self::Local(right)) = (self, other) else {
+            return Self::Unknown;
+        };
+        let mut targets = BTreeSet::new();
+        for &target in left.union(right) {
+            if targets.len() == MAX_ORIGINS {
+                return Self::Unknown;
+            }
+            targets.insert(target);
+        }
+        Self::Local(targets)
+    }
+}
+
 /// A property is tied to an exact definition, not merely a spelling or a
 /// binding that may have been overwritten. Equivalent proofs across distinct
 /// definitions need an explicit future rule contract.
@@ -126,12 +168,13 @@ pub(super) enum FactError {
 pub(super) struct BindingFacts<T, P> {
     origins: Origins,
     constant: Constant<T>,
+    aliases: Aliases,
     properties: BTreeMap<(DefinitionId, P), Evidence>,
 }
 
 impl<T: Clone + Eq, P: Clone + Ord> BindingFacts<T, P> {
     pub(super) fn new(origins: Origins, constant: Constant<T>) -> Self {
-        Self { origins, constant, properties: BTreeMap::new() }
+        Self { origins, constant, aliases: Aliases::Unknown, properties: BTreeMap::new() }
     }
 
     pub(super) fn unknown() -> Self {
@@ -179,16 +222,17 @@ impl<T: Clone + Eq, P: Clone + Ord> BindingFacts<T, P> {
     fn entries(&self) -> usize {
         // Count the binding slot, origin candidates, and property entries.
         // All individual collections have bounded sizes before addition.
-        1 + self.origins.candidates().map_or(0, BTreeSet::len) + self.properties.len()
+        1 + self.origins.candidates().map_or(0, BTreeSet::len) + self.aliases.entries() + self.properties.len()
     }
 
     fn is_default(&self) -> bool {
         self.origins == Origins::unknown() && self.constant == Constant::Unknown
-            && self.properties.is_empty()
+            && self.aliases == Aliases::Unknown && self.properties.is_empty()
     }
 
     fn join(&self, other: &Self) -> Result<Self, FactError> {
         let mut result = Self::new(self.origins.join(&other.origins), self.constant.join(&other.constant));
+        result.aliases = self.aliases.join(&other.aliases);
         for (key, left) in &self.properties {
             let right = other.properties.get(key).copied().unwrap_or(Evidence::None);
             result.set_evidence(key.0, key.1.clone(), left.join(right))?;
