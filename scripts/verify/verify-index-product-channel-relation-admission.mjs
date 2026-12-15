@@ -61,7 +61,7 @@ forbidMarkers(admissionPath, admission, [
 ]);
 
 const productPath = 'crates/modules/rustok-distribution/src/product_index/product.rs';
-requireMarkers('crates/modules/rustok-channel/src/index_projection.rs', ['channel_index_identity_generations']);
+requireMarkers('crates/modules/rustok-channel/ports/src/postgres_projection.rs', ['channel_index_identity_generations']);
 const product = requireMarkers(productPath, [
   'many_field("sales_channel_ids", IndexValueType::Uuid, true, true)?',
   'name: link_name("sales_channels")?',

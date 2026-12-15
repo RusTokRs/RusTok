@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use async_trait::async_trait;
-use rustok_channel::index_projection::{SALES_CHANNEL_ROW_SELECT, SALES_CHANNEL_ROWS_CTE};
+use rustok_channel_ports::postgres_projection::{SALES_CHANNEL_ROW_SELECT, SALES_CHANNEL_ROWS_CTE};
 use rustok_index_ports::{
     DomainError, EntityKey, EntityName, FieldCardinality, FieldName, IndexField, IndexMutation,
     IndexRecord, IndexSchema, IndexSource, IndexSourceCursor, IndexSourceFailure,

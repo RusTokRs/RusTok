@@ -28,7 +28,7 @@ requireMarkers(visibilityPath, [
 
 const resolverPath =
   'crates/modules/rustok-product/src/services/index_channel_relation_resolver.rs';
-requireMarkers('crates/modules/rustok-channel/src/index_projection.rs', [
+requireMarkers('crates/modules/rustok-channel/ports/src/postgres_projection.rs', [
   'channel_index_identity_generations',
 ]);
 requireMarkers('crates/modules/rustok-channel/src/index_identity.rs', [

@@ -10,14 +10,13 @@
 
 use async_trait::async_trait;
 use rustok_api::{PortContext, PortError};
+use rustok_channel_ports::postgres_projection::POSTGRES_IDENTITY_GENERATIONS;
 use rustok_channel_ports::{
     ChannelIndexIdentityReadPort, ChannelIndexIdentitySelector,
     ChannelIndexIdentitySnapshot, MAX_CHANNEL_INDEX_IDENTITIES, channel_index_read_scope,
 };
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, Value};
 use uuid::Uuid;
-
-use crate::index_projection::POSTGRES_IDENTITY_GENERATIONS;
 
 #[derive(Clone, Debug)]
 pub struct PostgresChannelIndexIdentity {

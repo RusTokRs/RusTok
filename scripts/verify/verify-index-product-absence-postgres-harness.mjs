@@ -3,7 +3,7 @@
 import { readFile } from "node:fs/promises";
 
 const files = {
-  channelProjection: "crates/modules/rustok-channel/src/index_projection.rs",
+  channelProjection: "crates/modules/rustok-channel/ports/src/postgres_projection.rs",
   productProjection: "crates/modules/rustok-product/src/index_projection.rs",
   test: "crates/modules/rustok-distribution/tests/product_locale_absence_postgres.rs",
   provider: "crates/modules/rustok-distribution/src/product_index/absence.rs",

@@ -37,7 +37,7 @@ for (const adapter of [
   const relative = `crates/modules/rustok-distribution/src/${adapter}`;
   const production = read(relative).split(/^#\[cfg\(test\)\]\r?\nmod tests/m, 1)[0];
   if (/\b(?:FROM|JOIN)\s+(?:products\b|product_(?!index_(?:union|rows)\b|tag_ids\b|graph_projection\b|attribute_terms\b)\w+|channels\b|channel_index_\w+)/i.test(production)) {
-    fail(`${relative} queries owner storage directly. Use Product or Channel index_projection.`);
+    fail(`${relative} queries owner storage directly. Use the owner projection from Product or Channel ports.`);
   }
 }
 forbidMarkers('crates/modules/rustok-product/Cargo.toml', productCargo, ['rustok-index', 'rustok-channel.workspace', 'rustok-channel =']);
@@ -75,7 +75,7 @@ requireMarkers('crates/modules/rustok-product/src/index_projection.rs', [
   'FROM product_index_tombstones tombstone',
   'jsonb_agg(v.id ORDER BY v.id)',
 ]);
-requireMarkers('crates/modules/rustok-channel/src/index_projection.rs', ['channel_index_identity_generations']);
+requireMarkers('crates/modules/rustok-channel/ports/src/postgres_projection.rs', ['channel_index_identity_generations']);
 requireMarkers('crates/modules/rustok-product/src/locale_replay_port.rs', [
   'decode_product_visibility(&metadata)',
   'freshness_visibility_key != current_visibility_key',

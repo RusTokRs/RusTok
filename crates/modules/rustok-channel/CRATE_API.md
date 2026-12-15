@@ -19,7 +19,7 @@
     or promotes an existing channel merely because the tenant has no default.
   - `ChannelStatus` (`active`/`inactive`) is the typed projection of `channels.is_active`.
     There is no separate stored status column: `dto::ChannelResponse::status` and the index
-    projection in `index_projection::SALES_CHANNEL_ROWS_CTE` are both derived, so the Sales
+    projection in `rustok_channel_ports::postgres_projection::SALES_CHANNEL_ROWS_CTE` are both derived, so the Sales
     Channel Index `status` field can never contradict `is_active` again.
   - Read surfaces for consumers: `list_channel_options(tenant_id, include_inactive)` returns
     the complete tenant channel option list (no pagination, no silent truncation) for

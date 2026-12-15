@@ -105,3 +105,11 @@ to keep a single snapshot and allow row locks on the actual Channel owner.
 Both relations refuse a same-named table outside the selected native schema,
 including a temporary shadow. These relations take no raw caller input and
 are not a substitute for module admission.
+
+The same feature supplies the Sales Channel Index row and tombstone projection
+(`SALES_CHANNEL_ROWS_CTE` and `SALES_CHANNEL_ROW_SELECT`), materialized
+revision check (`SALES_CHANNEL_QUERY_MATERIALIZED_FRESHNESS`), and tenant
+identity generation relation (`POSTGRES_IDENTITY_GENERATIONS`). These fragments
+preserve the existing Index snapshot and freshness rules. Compose them only
+within the trusted native schema, with the Index adapter's tenant binding
+and its existing schema and freshness guards.
