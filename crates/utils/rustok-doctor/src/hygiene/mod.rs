@@ -531,7 +531,8 @@ pub(crate) fn scan_crate_source_with_status(
         || parts
             .iter()
             .any(|part| matches!(part.as_str(), "cli" | "bin" | "xtask" | "rustok-doctor"));
-    let lines = source::lines(content);
+    let views = source::lex(content);
+    let lines = views.lines();
     let mut scan = Scan {
         file,
         lines: &lines,
@@ -548,33 +549,24 @@ pub(crate) fn scan_crate_source_with_status(
         error_file: name.contains("error"),
         cli_file,
     };
-    let syntax = scan
-        .lines
-        .iter()
-        .map(|line| line.syntax.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    let reactive = reactive_boundaries(&syntax);
+    let syntax = views.syntax.as_str();
+    let reactive = reactive_boundaries(syntax);
     let publications = if parsed.is_none() || scan.vendored || scan.build_file {
-        transactional_publications(&syntax)
+        transactional_publications(syntax)
     } else {
         Vec::new()
     };
     let has_unprepared_sql = syntax.contains("execute_unprepared");
-    let has_bounded_facts = re!(r"\b\w+_(?:present|length|len|non_nil|kind)\s*=").is_match(&syntax)
+    let has_bounded_facts = re!(r"\b\w+_(?:present|length|len|non_nil|kind)\s*=").is_match(syntax)
         || re!(r"(?s)\btracing\s*::\s*(?:trace|debug|info|warn|error)!\s*\([^;]*\b\w+_(?:present|length|len|non_nil|kind)\b")
-            .is_match(&syntax);
+            .is_match(syntax);
     let code = if scan.migration || syntax.contains("include") {
-        scan.lines
-            .iter()
-            .map(|line| line.code.as_str())
-            .collect::<Vec<_>>()
-            .join("\n")
+        views.code.as_str()
     } else {
-        String::new()
+        ""
     };
     let includes: BTreeMap<_, _> = re!(r#"\binclude\s*!\s*\(\s*"([^"\\]+\.rs)"\s*\)"#)
-        .captures_iter(&code)
+        .captures_iter(code)
         .filter_map(|capture| {
             let matched = capture.get(0)?;
             let included = capture.get(1)?;
@@ -584,7 +576,7 @@ pub(crate) fn scan_crate_source_with_status(
         })
         .collect();
     let trigger_candidates = if scan.migration {
-        sql::column_update_triggers(&code, &syntax)
+        sql::column_update_triggers(code, syntax)
     } else {
         Vec::new()
     };
@@ -608,8 +600,8 @@ pub(crate) fn scan_crate_source_with_status(
 
     for (index, line) in lines.iter().enumerate() {
         let line_number = index + 1;
-        let syntax_line = line.syntax.as_str();
-        let comment = line.comment.as_str();
+        let syntax_line = line.syntax;
+        let comment = line.comment;
         let code_part = syntax_line.trim();
         let line_start = offset;
         let statement_offset = line_start + syntax_line.len() - syntax_line.trim_start().len();
@@ -1017,8 +1009,8 @@ fn check_rules(
     } = context;
     let number = index + 1;
     let lines = scan.lines;
-    let code = lines[index].code.as_str();
-    let syntax = lines[index].syntax.as_str();
+    let code = lines[index].code;
+    let syntax = lines[index].syntax;
     let text = syntax.trim();
 
     if !test_context && !scan.build_file
@@ -1046,10 +1038,10 @@ fn check_rules(
                 .rev()
                 .take(5)
                 .take_while(|line| !line.syntax.contains(';'))
-                .any(|line| re!(r"^\s*let\s+_\s*=").is_match(&line.syntax));
+                .any(|line| re!(r"^\s*let\s+_\s*=").is_match(line.syntax));
             let window = scan.lines[index..(index + 12).min(scan.lines.len())]
                 .iter()
-                .map(|line| line.syntax.as_str())
+                .map(|line| line.syntax)
                 .collect::<Vec<_>>()
                 .join("\n");
             if let Some(capture) = re!(r"\b(?:transaction|txn|tx)\s*\.\s*(rollback|commit)\s*\(\s*\)\s*\.\s*await\s*\.\s*ok\s*\(\s*\)")
@@ -1066,7 +1058,7 @@ fn check_rules(
         if syntax.contains("serde_json") {
             let window = scan.lines[index..(index + 16).min(scan.lines.len())]
                 .iter()
-                .map(|line| line.syntax.as_str())
+                .map(|line| line.syntax)
                 .collect::<Vec<_>>()
                 .join("\n");
             if json_decode_defaults(&window, syntax.len()) {
@@ -1078,7 +1070,7 @@ fn check_rules(
         if syntax.contains("filter_map") {
             let window = scan.lines[index..(index + 16).min(scan.lines.len())]
                 .iter()
-                .map(|line| line.syntax.as_str())
+                .map(|line| line.syntax)
                 .collect::<Vec<_>>()
                 .join("\n");
             if filter_discards_errors(&window, syntax.len()) {
@@ -1090,7 +1082,7 @@ fn check_rules(
         if syntax.contains("spawn") {
             let window = scan.lines[index..(index + 128).min(scan.lines.len())]
                 .iter()
-                .map(|line| line.syntax.as_str())
+                .map(|line| line.syntax)
                 .collect::<Vec<_>>()
                 .join("\n");
             if orphan_task_spawn(&window, syntax.len()) {
@@ -1269,7 +1261,7 @@ fn check_rules(
         if syntax.contains("from_be_bytes") || syntax.contains("from_le_bytes") {
             let window: Vec<&str> = scan.lines[index..(index + 10).min(scan.lines.len())]
                 .iter()
-                .map(|l| l.syntax.as_str())
+                .map(|l| l.syntax)
                 .collect();
             if let Some(var) = unbounded_network_allocation(&window) {
                 scan.add(number, UNBOUNDED_ALLOC_OOM, "Unbounded Network Buffer Allocation", Severity::Critical,
@@ -1392,7 +1384,7 @@ fn check_rules(
             let end = (index + 6).min(scan.lines.len());
             let window = scan.lines[index..end]
                 .iter()
-                .map(|line| line.syntax.as_str())
+                .map(|line| line.syntax)
                 .collect::<Vec<_>>()
                 .join("\n");
             if (window.contains("if ")
@@ -1421,7 +1413,7 @@ fn check_rules(
             let end = (index + 8).min(scan.lines.len());
             let window = scan.lines[index..end]
                 .iter()
-                .map(|line| line.syntax.as_str())
+                .map(|line| line.syntax)
                 .collect::<Vec<_>>()
                 .join("\n");
             if window.contains(".lock_exclusive()") && !scan.has_invariant(index, text) {
@@ -1577,12 +1569,12 @@ fn check_rules(
         let end = (index + 16).min(scan.lines.len());
         let code_window = scan.lines[index..end]
             .iter()
-            .map(|line| line.code.as_str())
+            .map(|line| line.code)
             .collect::<Vec<_>>()
             .join("\n");
         let syntax_window = scan.lines[index..end]
             .iter()
-            .map(|line| line.syntax.as_str())
+            .map(|line| line.syntax)
             .collect::<Vec<_>>()
             .join("\n");
         if sql::check(&code_window, &syntax_window, depth, sql_bindings) {
@@ -1593,12 +1585,13 @@ fn check_rules(
     }
     if !test_context {
         let tenant = re!(
-            r"\btenant(?:_id)?(?:\s*\.\s*(?:as_ref|as_deref|copied|cloned)\s*\(\s*\))*\s*\.\s*unwrap_or(?:_default\s*\(\s*\)|_else\s*\(\s*(?:\|\|\s*)?(?:Uuid::nil|Uuid::default|Default::default)\s*(?:\(\s*\))?\s*\)|\s*\(\s*(?:Uuid::nil|Uuid::default|Default::default)\s*\(\s*\)\s*\))"
+            r"\btenant(?:_id)?(?:\s*\.\s*(?:as_ref|as_deref|copied|cloned)\s*\(\s*\))*\s*\.\s*unwrap_or(?:_default\s*\(\s*\)|_else\s*\(\s*(?:\|\|\s*)?(?:(?:uuid\s*::\s*)?Uuid\s*::\s*(?:nil|default)|(?:(?:std|core)\s*::\s*default\s*::\s*)?Default\s*::\s*default)\s*(?:\(\s*\))?\s*\)|\s*\(\s*(?:(?:uuid\s*::\s*)?Uuid\s*::\s*(?:nil|default)|(?:(?:std|core)\s*::\s*default\s*::\s*)?Default\s*::\s*default)\s*\(\s*\)\s*\))"
         );
         let binding = re!(
-            r"^\s*let\s+(?:mut\s+)?tenant_id(?:\s*:\s*[^=;]+)?\s*=\s*(?:[A-Za-z_]\w*\s*\.\s*)*[A-Za-z_]\w*(?:\s*\.\s*(?:as_ref|as_deref|copied|cloned)\s*\(\s*\))*\s*\.\s*unwrap_or(?:_default\s*\(\s*\)|_else\s*\(\s*(?:\|\|\s*)?(?:Uuid::nil|Uuid::default|Default::default)\s*(?:\(\s*\))?\s*\)|\s*\(\s*(?:Uuid::nil|Uuid::default|Default::default)\s*\(\s*\)\s*\))"
+            r"^\s*let\s+(?:mut\s+)?tenant_id(?:\s*:\s*[^=;]+)?\s*=\s*(?:[A-Za-z_]\w*\s*\.\s*)*[A-Za-z_]\w*(?:\s*\.\s*(?:as_ref|as_deref|copied|cloned)\s*\(\s*\))*\s*\.\s*unwrap_or(?:_default\s*\(\s*\)|_else\s*\(\s*(?:\|\|\s*)?(?:(?:uuid\s*::\s*)?Uuid\s*::\s*(?:nil|default)|(?:(?:std|core)\s*::\s*default\s*::\s*)?Default\s*::\s*default)\s*(?:\(\s*\))?\s*\)|\s*\(\s*(?:(?:uuid\s*::\s*)?Uuid\s*::\s*(?:nil|default)|(?:(?:std|core)\s*::\s*default\s*::\s*)?Default\s*::\s*default)\s*\(\s*\)\s*\))"
         );
-        if tenant.is_match(text) || binding.is_match(text) {
+        let tenant_binding = binding.is_match(text);
+        if tenant.is_match(text) || tenant_binding {
             scan.add(number, TENANT_FALLBACK_LEAK, "Tenant Fallback Leakage", Severity::Critical,
                 "Possible default tenant selector. Verify that missing tenant authority fails closed.",
                 "tenant_id.ok_or(DomainError::TenantNotFound)?");
@@ -1607,11 +1600,11 @@ fn check_rules(
             && !scan.has_invariant(index, text)
         {
             scan.add(number, TENANT_FALLBACK_LEAK, "Post-Hoc In-Memory Tenant Isolation", Severity::Critical,
-                "Entity tenant checked in memory after query. Queries must filter by tenant_id at the database level to ensure fail-closed isolation.",
-                "Add .filter(Column::TenantId.eq(tenant_id)) directly to the database query.");
+                "An in-memory tenant identity check is present. Verify whether the entity was loaded through an independently tenant-scoped query or supplied through an authorized boundary.",
+                "Keep the defensive check. If loading tenant-owned data, enforce tenant scope in the owner query or equivalent database policy as well.");
         }
         let identity_nil = re!(
-            r"\b(?:seller|actor|user|channel|account|order|organization|owner)(?:_id)?(?:\s*\.\s*(?:as_ref|as_deref|copied|cloned)\s*\(\s*\))*\s*\.\s*unwrap_or(?:_else\s*\(\s*(?:\|\|\s*)?(?:Uuid::nil|Uuid::default)\s*(?:\(\s*\))?\s*\)|\s*\(\s*(?:Uuid::nil|Uuid::default)\s*(?:\(\s*\))?\s*\))"
+            r"\b(?:seller|actor|user|channel|account|order|organization|owner)(?:_id)?(?:\s*\.\s*(?:as_ref|as_deref|copied|cloned)\s*\(\s*\))*\s*\.\s*unwrap_or(?:_else\s*\(\s*(?:\|\|\s*)?(?:(?:uuid\s*::\s*)?Uuid\s*::\s*(?:nil|default))\s*(?:\(\s*\))?\s*\)|\s*\(\s*(?:(?:uuid\s*::\s*)?Uuid\s*::\s*(?:nil|default))\s*(?:\(\s*\))?\s*\))"
         );
         let identity_default = re!(
             r"\b(?:seller|actor|user|channel|account|order|organization|owner)(?:_id)?(?:\s*\.\s*(?:as_ref|as_deref|copied|cloned)\s*\(\s*\))*\s*\.\s*unwrap_or_default\s*\(\s*\)"
@@ -1620,9 +1613,14 @@ fn check_rules(
             r"^\s*let\s+(?:mut\s+)?(?:seller|actor|user|channel|account|order|organization|owner)_id(?:\s*:\s*[^=;]+)?\s*=\s*(?:[A-Za-z_]\w*\s*\.\s*)*[A-Za-z_]\w*(?:\s*\.\s*(?:as_ref|as_deref|copied|cloned)\s*\(\s*\))*\s*\.\s*unwrap_or_default\s*\(\s*\)"
         );
         let is_ui = scan.file.contains("/admin/") || scan.file.contains("/storefront/");
-        if identity_nil.is_match(text)
-            || (!is_ui
-                && (identity_default.is_match(text) || identity_binding_default.is_match(text)))
+        // Prefer the specific tenant rule for one direct fallback assigned to
+        // tenant_id. Do not suppress other independent fallbacks on this line.
+        let single_tenant_fallback = tenant_binding
+            && re!(r"\.\s*unwrap_or(?:_else|_default)?\s*\(").find_iter(text).count() == 1;
+        if !single_tenant_fallback
+            && (identity_nil.is_match(text)
+                || (!is_ui
+                    && (identity_default.is_match(text) || identity_binding_default.is_match(text))))
         {
             scan.add(
                 number,
@@ -1632,9 +1630,6 @@ fn check_rules(
                 "Possible default identity fallback. Verify the value type and whether absence must fail closed.",
                 "Propagate missing required identity or preserve an explicitly documented optional/default identity contract.",
             );
-        }
-        if is_ui {
-            // UI code
         }
         if re!(r"\b(?:\*?[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*(?:==|!=)\s*(?:uuid::)?Uuid::nil\(\)")
             .is_match(text)
@@ -1670,7 +1665,7 @@ fn check_rules(
             {
                 let window = scan.lines[index..(index + 8).min(scan.lines.len())]
                     .iter()
-                    .map(|l| l.syntax.as_str())
+                    .map(|l| l.syntax)
                     .collect::<Vec<_>>()
                     .join(" ");
                 let raw_owner_field = re!(

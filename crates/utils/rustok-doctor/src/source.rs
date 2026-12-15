@@ -14,9 +14,34 @@ pub(crate) fn report_path(path: &std::path::Path) -> String {
 /// a string cannot change the surrounding scope. Every mask preserves byte positions.
 pub(crate) struct SourceLine<'a> {
     pub original: &'a str,
+    pub code: &'a str,
+    pub syntax: &'a str,
+    pub comment: &'a str,
+}
+
+/// Own each masked view once; line views borrow the original buffers.
+pub(crate) struct SourceViews<'a> {
+    original: &'a str,
     pub code: String,
     pub syntax: String,
-    pub comment: String,
+    comments: String,
+}
+
+impl SourceViews<'_> {
+    pub(crate) fn lines(&self) -> Vec<SourceLine<'_>> {
+        self.original
+            .split('\n')
+            .zip(self.code.split('\n'))
+            .zip(self.syntax.split('\n'))
+            .zip(self.comments.split('\n'))
+            .map(|(((original, code), syntax), comment)| SourceLine {
+                original,
+                code,
+                syntax,
+                comment,
+            })
+            .collect()
+    }
 }
 
 fn mask(bytes: &mut [u8], from: usize, to: usize) {
@@ -85,7 +110,7 @@ fn char_literal_end(bytes: &[u8], pos: usize) -> Option<usize> {
     (bytes.get(cursor) == Some(&b'\'')).then_some(cursor + 1)
 }
 
-pub(crate) fn lines(source: &str) -> Vec<SourceLine<'_>> {
+pub(crate) fn lex(source: &str) -> SourceViews<'_> {
     let bytes = source.as_bytes();
     let mut code = bytes.to_vec();
     let mut syntax = bytes.to_vec();
@@ -182,23 +207,12 @@ pub(crate) fn lines(source: &str) -> Vec<SourceLine<'_>> {
     let syntax = String::from_utf8(syntax).expect("mask preserves UTF-8");
     // INVARIANT: Masking preserves valid UTF-8 comment byte boundaries.
     let comments = String::from_utf8(comments).expect("comments preserve UTF-8");
-    source
-        .split('\n')
-        .zip(code.split('\n'))
-        .zip(syntax.split('\n'))
-        .zip(comments.split('\n'))
-        .map(|(((original, code), syntax), comment)| SourceLine {
-            original,
-            code: code.to_owned(),
-            syntax: syntax.to_owned(),
-            comment: comment.to_owned(),
-        })
-        .collect()
+    SourceViews { original: source, code, syntax, comments }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::lines;
+    use super::lex;
 
     #[test]
     fn views_preserve_byte_offsets_and_real_comments() {
@@ -207,7 +221,10 @@ mod tests {
             /* outer /* nested */ SAFETY: real */ let c = '🦀';\r\n\
             let invalid = '\\u{bad';\r\n\
             panic!(\"real\");\r\n";
-        let views = lines(source);
+        let buffers = lex(source);
+        let views = buffers.lines();
+        assert_eq!(buffers.code.len(), source.len());
+        assert_eq!(buffers.syntax.len(), source.len());
         for line in &views {
             assert_eq!(line.original.len(), line.code.len());
             assert_eq!(line.original.len(), line.syntax.len());
@@ -224,7 +241,8 @@ mod tests {
     fn inner_attribute_is_not_a_shebang() {
         for attribute in ["#![cfg(test)]", "#! [cfg(test)]"] {
             let source = format!("{attribute}\nfn test() {{}}\n");
-            let views = lines(&source);
+            let buffers = lex(&source);
+            let views = buffers.lines();
             assert_eq!(views[0].syntax, attribute);
         }
     }

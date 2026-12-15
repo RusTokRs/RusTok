@@ -924,16 +924,6 @@
         "content": "let tenant_id: Uuid = owner.unwrap_or_else(Uuid::nil);",
         "message": "Possible default tenant selector. Verify that missing tenant authority fails closed.",
         "suggested_fix": "tenant_id.ok_or(DomainError::TenantNotFound)?"
-      },
-      {
-        "pattern_id": "P-NIL-IDENTITY-FALLBACK",
-        "rule_name": "Critical Identity Fallback Leakage",
-        "severity": "P0-CRITICAL",
-        "confidence": "heuristic",
-        "line": 4,
-        "content": "let tenant_id: Uuid = owner.unwrap_or_else(Uuid::nil);",
-        "message": "Possible default identity fallback. Verify the value type and whether absence must fail closed.",
-        "suggested_fix": "Propagate missing required identity or preserve an explicitly documented optional/default identity contract."
       }
     ]
   },

@@ -164,6 +164,8 @@ These rules emit heuristic findings. Feature evaluation, macro
 expansion, Cargo lint configuration, and cross-function skip propagation are
 outside the source check.
 
+Masked source views own one buffer each; per-line records borrow those buffers, and full-file checks reuse the original masks without rejoining them. Tenant fallback review prefers the specific tenant diagnostic for a single directly assigned fallback, recognizes qualified UUID/default constructors, and preserves separate identity candidates on the same line. An in-memory tenant check is a review candidate, not proof of an unscoped query; keep defensive checks and verify the actual database boundary.
+
 Unprepared SQL interpolation tracks direct formatted local bindings. Nested assignment updates the nearest tracked binding; a nested literal assignment does not erase potential dynamic evidence on an unproven path. Equality comparisons do not change binding state, and multiple execution calls on one line are all considered. String arguments must parse as single Rust string literals, not merely start and end with quotes. This remains a bounded lexical heuristic, not SQL taint analysis.
 
 The column-filtered update-trigger heuristic inspects migration SQL literals.

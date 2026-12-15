@@ -3327,3 +3327,21 @@ async fn release() {
     assert_eq!(cycles, [16]);
     assert!(findings.iter().all(|f| f.pattern_id != "P-SYNC-LOCK-AWAIT"));
 }
+
+#[test]
+fn tenant_fallback_prefers_specific_diagnostic_without_hiding_independent_identity() {
+    let source = r#"fn resolve(owner: Option<Uuid>, user: Option<Uuid>, tenant: Option<Uuid>) {
+    let tenant_id = owner.unwrap_or_else(uuid::Uuid::nil);
+    let tenant_id = tenant.unwrap_or(uuid::Uuid::nil()); let user_id = user.unwrap_or_default();
+    let tenant_id = tenant.unwrap_or_else(core::default::Default::default);
+    if entity.tenant_id != tenant_id { return Err(Error::Forbidden); }
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
+    let tenant: Vec<_> = findings.iter().filter(|f| f.pattern_id == "P-TENANT-FALLBACK-LEAK").collect();
+    assert_eq!(tenant.iter().map(|f| f.line).collect::<Vec<_>>(), [2, 3, 4, 5]);
+    assert!(tenant[3].suggested_fix.as_deref().unwrap_or("").contains("Keep the defensive check"));
+    let identities: Vec<_> = findings.iter().filter(|f| f.pattern_id == "P-NIL-IDENTITY-FALLBACK")
+        .map(|f| f.line).collect();
+    assert_eq!(identities, [3]);
+}
