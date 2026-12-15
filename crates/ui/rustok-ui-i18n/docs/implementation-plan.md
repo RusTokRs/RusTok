@@ -696,3 +696,13 @@ uses CURRENCY/PERCENT and Intl precision options; matching explicit precision
 can produce the same display, but defaults and invalid-input policies differ.
 Regression sources cover both locales, exact large values, all catalog modes,
 and rejected grouping flags. Scoped verification remains pending.
+
+### Non-hour zone transitions and strict ISO boundaries
+
+Added shared regression vectors for Lord Howe's 30-minute DST transitions,
+Apia's skipped civil date, century leap years, nanosecond truncation at a date
+boundary, unknown offsets and year rollover. Rust permits unambiguous wall
+time in an explicitly chosen IANA zone; next-fluent requires an explicit
+instant for zoned formatting. Both reject ambiguous/nonexistent wall times.
+The difference remains intentional; no timezone algorithm or dependency was
+changed. Rust verification remains pending.

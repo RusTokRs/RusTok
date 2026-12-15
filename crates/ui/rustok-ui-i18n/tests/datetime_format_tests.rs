@@ -720,3 +720,67 @@ fn fluent_calendar_preferences_are_validated_during_catalog_admission() {
         ), "{source}");
     }
 }
+
+#[test]
+fn unusual_zone_transitions_preserve_instants_and_reject_ambiguous_wall_times() {
+    let date = UiDateTimeFormatter::new("en-GB", Some(UiDateStyle::Long), None).unwrap();
+    let time =
+        UiDateTimeFormatter::new("en-GB-u-hc-h23", None, Some(UiTimeStyle::Medium)).unwrap();
+    const CASES: &[(&str, &str, &str, &str)] = &[
+        ("Australia/Lord_Howe", "2025-10-04T15:29:59.999999999Z", "2025-10-05", "01:59:59"),
+        ("Australia/Lord_Howe", "2025-10-04T15:30:00Z", "2025-10-05", "02:30:00"),
+        ("Australia/Lord_Howe", "2025-04-05T14:59:59Z", "2025-04-06", "01:59:59"),
+        ("Australia/Lord_Howe", "2025-04-05T15:00:00Z", "2025-04-06", "01:30:00"),
+        ("Pacific/Apia", "2011-12-30T09:59:59Z", "2011-12-29", "23:59:59"),
+        ("Pacific/Apia", "2011-12-30T10:00:00Z", "2011-12-31", "00:00:00"),
+    ];
+    for &(zone, instant, local_date, local_time) in CASES {
+        assert_eq!(
+            date.format_in_time_zone(instant, zone).unwrap(),
+            date.format(local_date).unwrap(),
+            "{zone}: {instant}"
+        );
+        assert_eq!(
+            time.format_in_time_zone(instant, zone).unwrap(),
+            local_time,
+            "{zone}: {instant}"
+        );
+    }
+    for (zone, wall) in [
+        ("Australia/Lord_Howe", "2025-10-05T02:15:00"),
+        ("Pacific/Apia", "2011-12-30T12:00:00"),
+    ] {
+        assert_eq!(
+            time.format_in_time_zone(wall, zone),
+            Err(DateTimeFormatError::NonexistentLocalTime)
+        );
+    }
+    assert_eq!(
+        time.format_in_time_zone("2025-04-06T01:45:00", "Australia/Lord_Howe"),
+        Err(DateTimeFormatError::AmbiguousLocalTime)
+    );
+    assert_eq!(
+        time.format_in_time_zone("2025-10-05T02:45:00", "Australia/Lord_Howe").unwrap(),
+        "02:45:00"
+    );
+}
+
+#[test]
+fn iso_century_leap_years_and_fractional_rollover_are_strict() {
+    let date = UiDateTimeFormatter::new("en-GB", Some(UiDateStyle::Long), None).unwrap();
+    assert!(date.format("2000-02-29").is_ok());
+    assert_eq!(
+        date.format("2024-02-29T23:59:59.999999999Z").unwrap(),
+        date.format("2024-02-29").unwrap()
+    );
+    for invalid in [
+        "1900-02-29",
+        "2100-02-29",
+        "2024-02-29T23:59:60Z",
+        "2024-02-29T23:59:59-00:00",
+        "0001-01-01T00:00:00+00:01",
+        "9999-12-31T23:59:59-00:01",
+    ] {
+        assert_eq!(date.format(invalid), Err(DateTimeFormatError::InvalidDateTime), "{invalid}");
+    }
+}
