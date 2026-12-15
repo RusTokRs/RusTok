@@ -199,6 +199,9 @@ pub mod module_event_dispatcher {
             extensions.get_or_insert_with(|| {
                 rustok_channel::ports::in_process_public_options_read_port(db.clone())
             });
+            extensions.get_or_insert_with(|| {
+                rustok_channel::ports::in_process_admin_options_read_port(db.clone())
+            });
         }
         #[cfg(feature = "mod-blog")]
         let blog_channels = extensions

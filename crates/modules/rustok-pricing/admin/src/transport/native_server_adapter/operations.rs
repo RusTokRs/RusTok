@@ -185,6 +185,44 @@ pub(crate) async fn apply_variant_discount_native_with_context(
 }
 
 #[cfg(feature = "ssr")]
+pub(crate) async fn list_admin_channel_options_native_with_context(
+    app_ctx: &HostRuntimeContext,
+    auth: &AuthContext,
+    tenant: &TenantContext,
+    request: &rustok_api::RequestContext,
+) -> Result<Vec<PricingChannelOption>, ServerFnError> {
+    use rustok_channel_ports::{CHANNEL_ADMIN_OPTIONS_READ_CLAIM, ChannelAdminOptionsReadPort};
+    use std::{sync::Arc, time::Duration};
+
+    ensure_permission(
+        &auth.permissions,
+        &[Permission::PRODUCTS_LIST, Permission::PRODUCTS_READ],
+        "products:list or products:read required",
+    )?;
+    let mut context = pricing_admin_read_context(tenant, auth, request, &request.locale)?;
+    // This tenant directory is not scoped to the current route channel. Never
+    // forward user scopes; the dedicated grant follows the trusted RBAC check.
+    context.channel = None;
+    context.claims = vec![CHANNEL_ADMIN_OPTIONS_READ_CLAIM.into()];
+
+    let unavailable = || ServerFnError::new("Pricing channel directory is temporarily unavailable");
+    let provider = app_ctx
+        .shared_get::<Arc<dyn ChannelAdminOptionsReadPort>>()
+        .ok_or_else(unavailable)?;
+    let rows = tokio::time::timeout(
+        Duration::from_secs(2),
+        provider.list_admin_channel_options(context),
+    )
+    .await
+    .map_err(|_| unavailable())?
+    .map_err(|error| {
+        tracing::warn!(kind = ?error.kind, "Pricing admin channel directory failed");
+        unavailable()
+    })?;
+    Ok(rows.into_iter().map(map_channel_option).collect())
+}
+
+#[cfg(feature = "ssr")]
 
 pub(crate) async fn list_active_price_lists_native_with_context(
     app_ctx: &HostRuntimeContext,

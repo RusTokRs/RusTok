@@ -47,3 +47,16 @@ without settings, targets, or inactive rows. One owner snapshot preserves
 the existing display locale and ordering, with no pagination truncation. The
 host-selected provider requires the `channel:public_options:read` service
 claim and a bounded deadline. It does not replace module admission.
+
+## Administrative channel options
+
+`ChannelAdminOptionsReadPort` supplies an authenticated tenant's entire
+directory, including inactive channels, for management selectors. Inactive
+channels can still own records such as price lists. Channel owns ordering and
+display names. The projection excludes settings, targets and credentials.
+
+The caller must validate the signed-in user and tenant and authorize the
+management operation before granting `channel:admin_options:read`. The selected
+provider requires a non-nil user UUID, that dedicated grant and a bounded
+deadline. Pricing admin grants it after product list/read permission checks.
+This is a separate embedded port; the public directory remains active-only.

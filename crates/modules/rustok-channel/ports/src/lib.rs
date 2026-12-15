@@ -15,10 +15,15 @@ use rustok_api::{PortActorKind, PortContext, PortError};
 use uuid::Uuid;
 
 mod active_identity;
+mod admin_options;
 mod public_module;
 mod public_options;
 
 pub use active_identity::{CHANNEL_ACTIVE_IDENTITY_READ_CLAIM, ChannelActiveIdentityReadPort};
+
+pub use admin_options::{
+    AdminChannelOption, CHANNEL_ADMIN_OPTIONS_READ_CLAIM, ChannelAdminOptionsReadPort,
+};
 
 pub use public_module::{
     CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleReadPort, ChannelPublicModuleSelector,

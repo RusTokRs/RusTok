@@ -1,7 +1,8 @@
 use async_trait::async_trait;
 use rustok_channel_ports::{
-    ActiveChannelOption, CHANNEL_ACTIVE_IDENTITY_READ_CLAIM, CHANNEL_PUBLIC_OPTIONS_READ_CLAIM,
-    ChannelActiveIdentityReadPort, ChannelPublicOptionsReadPort,
+    ActiveChannelOption, AdminChannelOption, CHANNEL_ACTIVE_IDENTITY_READ_CLAIM,
+    CHANNEL_ADMIN_OPTIONS_READ_CLAIM, CHANNEL_PUBLIC_OPTIONS_READ_CLAIM,
+    ChannelActiveIdentityReadPort, ChannelAdminOptionsReadPort, ChannelPublicOptionsReadPort,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -150,6 +151,63 @@ impl ChannelPublicOptionsReadPort for crate::ChannelService {
             name: channel.name,
             is_default: channel.is_default,
         }).collect())
+    }
+}
+
+/// Build the owner-controlled adapter for authenticated Channel selectors.
+pub fn in_process_admin_options_read_port(
+    db: sea_orm::DatabaseConnection,
+) -> std::sync::Arc<dyn ChannelAdminOptionsReadPort> {
+    std::sync::Arc::new(crate::ChannelService::new(db))
+}
+
+#[async_trait]
+impl ChannelAdminOptionsReadPort for crate::ChannelService {
+    async fn list_admin_channel_options(
+        &self,
+        context: PortContext,
+    ) -> Result<Vec<AdminChannelOption>, PortError> {
+        context.require_read_semantics()?;
+        if context.actor.kind != rustok_api::PortActorKind::User
+            || !context
+                .actor
+                .id
+                .parse::<Uuid>()
+                .is_ok_and(|id| !id.is_nil())
+            || !context
+                .claims
+                .iter()
+                .any(|claim| claim == CHANNEL_ADMIN_OPTIONS_READ_CLAIM)
+        {
+            return Err(PortError::forbidden(
+                "channel.admin_options_forbidden",
+                "Channel admin options require a trusted user and the dedicated grant",
+            ));
+        }
+        let tenant_id = parse_tenant_id(&context)?;
+        let budget = deadline_budget(&context);
+        if budget > std::time::Duration::from_secs(30) {
+            return Err(PortError::validation(
+                "channel.admin_options_deadline_invalid",
+                "Channel admin options deadline exceeds 30 seconds",
+            ));
+        }
+        let options = bounded_channel_read(
+            budget,
+            self.list_channel_options(tenant_id, true),
+            project_channel_error,
+        )
+        .await?;
+        Ok(options
+            .into_iter()
+            .map(|channel| AdminChannelOption {
+                id: channel.id,
+                slug: channel.slug,
+                name: channel.name,
+                is_active: channel.is_active,
+                is_default: channel.is_default,
+            })
+            .collect())
     }
 }
 

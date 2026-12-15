@@ -62,14 +62,21 @@ pub(crate) fn map_native_price_list_option(
 }
 
 #[cfg(feature = "ssr")]
-pub(crate) fn map_channel_option(value: rustok_channel::ChannelResponse) -> PricingChannelOption {
+pub(crate) fn map_channel_option(
+    value: rustok_channel_ports::AdminChannelOption,
+) -> PricingChannelOption {
     PricingChannelOption {
         id: value.id.to_string(),
         slug: value.slug,
         name: value.name,
         is_active: value.is_active,
         is_default: value.is_default,
-        status: value.status.as_str().to_string(),
+        status: if value.is_active {
+            "active"
+        } else {
+            "inactive"
+        }
+        .into(),
     }
 }
 

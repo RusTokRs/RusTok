@@ -779,7 +779,7 @@ async fn public_module_port_checks_exact_id_slug_pair_and_current_module_binding
 }
 
 #[tokio::test]
-async fn public_options_port_preserves_complete_active_tenant_directory() {
+async fn public_and_admin_options_ports_enforce_distinct_tenant_directories() {
     use rustok_channel_ports::CHANNEL_PUBLIC_OPTIONS_READ_CLAIM;
     use sea_orm::{ConnectionTrait, Statement};
     use std::time::Duration;
@@ -809,7 +809,8 @@ async fn public_options_port_preserves_complete_active_tenant_directory() {
             .await.unwrap();
     }
 
-    let port = in_process_public_options_read_port(db);
+    let port = in_process_public_options_read_port(db.clone());
+    let admin = in_process_admin_options_read_port(db);
     let context = |tenant: Uuid| PortContext::new(
         tenant.to_string(), PortActor::service("test-storefront"), "fr", "public-options-test",
     ).with_claim(CHANNEL_PUBLIC_OPTIONS_READ_CLAIM).with_deadline(Duration::from_secs(5));
@@ -833,4 +834,69 @@ async fn public_options_port_preserves_complete_active_tenant_directory() {
     assert_eq!(options[0].name, "Web catalog");
     assert!(options.iter().all(|option| option.id != inactive.id && option.id != foreign.id));
     assert_eq!(port.list_active_channel_options(context(foreign_tenant)).await.unwrap()[0].id, foreign.id);
+
+    let mut admin_context = context(tenant);
+    admin_context.actor = PortActor::user(Uuid::new_v4().to_string());
+    assert_eq!(
+        admin
+            .list_admin_channel_options(admin_context.clone())
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Forbidden,
+    );
+    admin_context.claims = vec![CHANNEL_ADMIN_OPTIONS_READ_CLAIM.into()];
+    assert_eq!(
+        port.list_active_channel_options(admin_context.clone())
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Forbidden,
+    );
+    for actor in [
+        PortActor::service("pricing"),
+        PortActor::user(Uuid::nil().to_string()),
+    ] {
+        let mut denied = admin_context.clone();
+        denied.actor = actor;
+        assert_eq!(
+            admin
+                .list_admin_channel_options(denied)
+                .await
+                .unwrap_err()
+                .kind,
+            PortErrorKind::Forbidden,
+        );
+    }
+    let mut expired = admin_context.clone();
+    expired.deadline_ms = Some(31_000);
+    assert_eq!(
+        admin
+            .list_admin_channel_options(expired)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Validation,
+    );
+    let all = admin
+        .list_admin_channel_options(admin_context.clone())
+        .await
+        .unwrap();
+    assert_eq!(all.len(), 252);
+    assert_eq!(all[0].id, primary.id);
+    assert_eq!(all[0].name, "Web catalog");
+    assert!(all[0].is_default && all[0].is_active);
+    assert!(
+        all.iter()
+            .any(|option| option.id == inactive.id && !option.is_active)
+    );
+    assert!(all.iter().all(|option| option.id != foreign.id));
+
+    admin_context.tenant_id = foreign_tenant.to_string();
+    let other = admin
+        .list_admin_channel_options(admin_context)
+        .await
+        .unwrap();
+    assert_eq!(other.len(), 1);
+    assert_eq!(other[0].id, foreign.id);
 }

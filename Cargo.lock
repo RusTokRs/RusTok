@@ -16521,6 +16521,7 @@ dependencies = [
 name = "rustok-pricing-admin"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "leptos",
  "leptos-ui-routing",
  "leptos_axum",
@@ -16529,6 +16530,7 @@ dependencies = [
  "rustok-auth-ui",
  "rustok-cart",
  "rustok-channel",
+ "rustok-channel-ports",
  "rustok-commerce",
  "rustok-core",
  "rustok-customer",

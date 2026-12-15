@@ -357,9 +357,11 @@ Corrections made in source:
   must not combine different viewers' concurrent reads. This deliberately trades
   redundant same-viewer requests for scope isolation; no per-token client/cache registry
   or alternate transport was introduced.
-- Native Pricing admin bootstrap/active-list reads use the canonical list projection
-  port and trusted request context. Explicit ID-only/slug-only selectors do not borrow
-  the host channel's other half; contradictory selectors and inconsistent tenants refuse.
+- Native Pricing admin bootstrap reads channel options through the host-selected
+  `ChannelAdminOptionsReadPort`, including inactive channels. The public selector
+  remains active-only. Active price lists use the Pricing list projection port and
+  trusted request context. Explicit ID-only/slug-only selectors do not borrow the
+  host channel's other half; contradictory selectors and inconsistent tenants refuse.
 - Product's identity-page row probe uses the actual requested Product count × 256 + 1,
   rather than reserving a full 48-Product probe for every smaller page.
 - The actual Next `/pricing` RSC route no longer passes an ordinary executor function
