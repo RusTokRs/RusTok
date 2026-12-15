@@ -18,14 +18,14 @@ No compilation, tests, database or browser runs in this pass. Source presence is
 | Category create, localized name/description, slug and parent | Product schema service → transactional Taxonomy sync | Entry path inspected; further validation and integration review pending |
 | Category SEO at creation | Product category SEO storage | Blank copy omitted; unsupported nonblank writes refused before any owner write; two regression definitions unrun (`5fff2ad4c0796d53b3603aee91a20b105d7b71ec`) |
 | Category tree and ordering | Taxonomy hierarchy → Product directory | Snapshot, ordering and cycle checks inspected; mutation review pending |
-| Category edit, reparent, delete | Taxonomy + Product lifecycle and dependent references | Trace current UI and owner command coverage; verify cycle, inherited schema, product membership, media, SEO and deletion policy |
+| Category edit, reparent, delete | Taxonomy + Product lifecycle and dependent references | Missing in inspected Product workspace and schema write port; Taxonomy primitives exist; owner policy admission and destructive semantics pending |
 | Category image set/replace/remove | Product admission → Taxonomy presentation → Media | Admission source inspected; owner retention, revision and delivery review pending |
 | Category SEO read/edit/clear, SEO overrides | Product category SEO / SEO owner | Translation owner source partially inspected; direct admin operations, route metadata and sitemap review pending |
 | Product create/update/delete, publish/unpublish/archive | CatalogService, command port, receipts, events | Entry points identified; full mutation chain pending |
 | Variant create/update/delete, axes, sparse combinations | Product SKU/axis owner, Pricing, Inventory | Entry points identified; full mutation and combination review pending |
 | Product images, attributes, categories, tags, brands, related items, bundles | Product and selected owner ports | Pending |
 | Price, stock, channels, localized copy, fulfillment and shipping | Selected owner ports | Pending |
-| Admin Next / Leptos and storefront API parity | Existing clients, GraphQL, native and selected runtime profiles | Leptos transport facade identified; complete source comparison pending; no UI edits |
+| Admin Next / Leptos and storefront API parity | Existing clients, GraphQL, native and selected runtime profiles | Category workspace source inspected on both clients; missing category mutation controls recorded; remaining transport comparison pending; no UI edits |
 
 Continue vertically: category CRUD and destructive invariants first, then Product document
 CRUD and publication, variants and axis changes, ancillary catalog operations, and finally
@@ -33,6 +33,34 @@ cross-client payload/response/error parity. For every mutation trace tenant admi
 validation, revision/receipt, transaction, related owner effects, events and readback.
 Do not change UI code; record any client-only defect separately for maintainer review.
 
+
+### Category CRUD boundary continuation (2026-12-15; source only)
+
+- Both mounted Product category pages were inspected: Next `src/pages/categories-page.tsx`
+  and `src/api/categories.ts`, Leptos `admin/src/ui/categories.rs`. Creation supports a
+  parent and description. Image editing is separate. Neither inspected category workspace
+  exposes full update/reparent/delete or direct localized SEO authoring; the Product schema
+  command port exposes create and schema operations, not these lifecycle commands.
+- Taxonomy has transaction-bound module move, sibling reorder, placement delete and
+  scoped term deletion APIs. These primitives do not enforce Product membership,
+  effective form or SKU policy. A generic Taxonomy placement writer currently checks
+  same-scope hierarchy but does not call Product's policy impact validation. Treat it as
+  an unresolved cross-owner admission issue: inspect all generic callers and owner contracts
+  before changing the shared API; do not use it as a Product lifecycle shortcut.
+- Fixed missing Taxonomy provider classification for Product tag creation and category
+  sync: unavailable dependencies use the existing Core External mapping, so the receipt
+  is not terminally rejected for an unavailable provider. The empty tag operation remains
+  a no-op. One focused regression definition is unrun
+  (`e8199e4655c34e0174ac97b2b193f31c94d3bbbb`).
+- The bounded category directory currently reads at most 1,000 live categories. Child
+  creation reads that full directory to find the parent, while root creation does not.
+  Review bounded ancestry reads and the directory paging contract before claiming large
+  catalog CRUD parity.
+- Next backend slice: establish Product-authorized category mutation admission,
+  exact current owner revision, descendant/schema impact under the existing tenant
+  fence, dependent membership/deletion refusal, SEO and Media cleanup, and selected
+  transport error mapping. No client changes in this pass; missing UI controls remain
+  explicit gaps, not completed features.
 
 ### Accepted variant-axis target
 
