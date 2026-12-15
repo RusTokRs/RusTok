@@ -5234,6 +5234,41 @@ runtime behavior. These patterns are not blanket bans.
 - **Category:** Branch completeness and local invariant integrity. **Review:** For loop over a plain binding with exactly two statements: a direct fallible mutation of the binding and explicit return Ok(()). A deliberate first-item operation remains valid.
 - **Correction:** Verify actual owner contracts, return semantics and edge cases before changing behavior. This is an advisory source candidate, not proof.
 
+### P-RUST-REQUIRED-FIELDS-CONJUNCTION — Missing-field guard requires both fields missing
+
+- **Category:** Local domain invariant review. **Review:** A rejecting if with sole Err return and no else joins two direct is_none/is_empty field checks on distinct fields of the same simple object with &&. Whether one field suffices is owner policy.
+- **Correction:** Verify the actual field, identity, range and owner contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-IMPOSSIBLE-RANGE-REJECTION — Range rejection requires incompatible bounds
+
+- **Category:** Local domain invariant review. **Review:** A rejecting if with sole Err return combines strict lower and upper comparisons on the same simple name with &&, using ordered nonnegative integer literals with identical suffixes. Custom comparisons are unresolved.
+- **Correction:** Verify the actual field, identity, range and owner contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-IDENTITY-FIELD-SELF-CHECK — Identity guard compares same field
+
+- **Category:** Local domain invariant review. **Review:** A rejecting if compares identical simple receiver and identity-shaped field with == or !=. No identity or custom equality type resolution.
+- **Correction:** Verify the actual field, identity, range and owner contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-IDENTITY-RESET-ON-UPDATE — Identity reset in struct update
+
+- **Category:** Local domain invariant review. **Review:** A struct update with a simple named base explicitly resets a conventionally named identity field using Default::default or Uuid::nil/default. A deliberate new-entity copy is permitted.
+- **Correction:** Verify the actual field, identity, range and owner contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-TENANT-FIELD-IDENTITY-MISMATCH — Tenant field receives different identity role
+
+- **Category:** Local domain invariant review. **Review:** A tenant_id initializer reads a different conventionally named identity field from a simple source object. Actual authority, aliases and type conversions are unresolved.
+- **Correction:** Verify the actual field, identity, range and owner contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-RECIPROCAL-FIELD-MAPPING — Reciprocal field mapping
+
+- **Category:** Local domain invariant review. **Review:** Two explicit named destination fields read one another's correspondingly named fields from the same simple source. Intentional reversals and adapter contracts remain valid.
+- **Correction:** Verify the actual field, identity, range and owner contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-INVERTED-EMPTY-GUARD — Nonempty collection rejected before first index
+
+- **Category:** Local domain invariant review. **Review:** An early rejecting !is_empty guard immediately precedes index zero access of the same simple receiver, optionally through a reference. Custom collection semantics are unresolved.
+- **Correction:** Verify the actual field, identity, range and owner contracts before changing behavior. This is an advisory source candidate, not proof.
+
 ### P-RUST-EMPTY-LOOKUP-CONTRACT — Distinguish an empty provider from an implemented lookup
 
 - **Category:** Operation completeness. **Failure:** ignoring lookup inputs and returning None or an empty collection can disguise missing implementation as an authoritative absence.
@@ -5511,6 +5546,13 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-INDEX-UPPER-BOUND-GAP: Early rejecting index > collection.len() guard immediately followed by direct indexing, or a reference to that indexing, of the same simple receiver/index names. Does not infer custom indexing or independent bounds.
 - P-RUST-PRE-MUTATION-SNAPSHOT-RETURNED: Adjacent named receiver clone, fallible mutation on the same receiver, and Ok of the earlier clone (tail or return). Deliberate predecessor returns and shared clone semantics require owner review.
 - P-RUST-LOOP-FIRST-SUCCESS: For loop over a plain binding with exactly two statements: a direct fallible mutation of the binding and explicit return Ok(()). A deliberate first-item operation remains valid.
+- P-RUST-REQUIRED-FIELDS-CONJUNCTION: A rejecting if with sole Err return and no else joins two direct is_none/is_empty field checks on distinct fields of the same simple object with &&. Whether one field suffices is owner policy.
+- P-RUST-IMPOSSIBLE-RANGE-REJECTION: A rejecting if with sole Err return combines strict lower and upper comparisons on the same simple name with &&, using ordered nonnegative integer literals with identical suffixes. Custom comparisons are unresolved.
+- P-RUST-IDENTITY-FIELD-SELF-CHECK: A rejecting if compares identical simple receiver and identity-shaped field with == or !=. No identity or custom equality type resolution.
+- P-RUST-IDENTITY-RESET-ON-UPDATE: A struct update with a simple named base explicitly resets a conventionally named identity field using Default::default or Uuid::nil/default. A deliberate new-entity copy is permitted.
+- P-RUST-TENANT-FIELD-IDENTITY-MISMATCH: A tenant_id initializer reads a different conventionally named identity field from a simple source object. Actual authority, aliases and type conversions are unresolved.
+- P-RUST-RECIPROCAL-FIELD-MAPPING: Two explicit named destination fields read one another's correspondingly named fields from the same simple source. Intentional reversals and adapter contracts remain valid.
+- P-RUST-INVERTED-EMPTY-GUARD: An early rejecting !is_empty guard immediately precedes index zero access of the same simple receiver, optionally through a reference. Custom collection semantics are unresolved.
 - P-RUST-CONSTANT-VALIDATION: detects attribute-free private free functions or inherited-visibility implementation methods with validation/admission-shaped names, conventional bool return, nonempty explicitly ignored nonreceiver inputs and a sole boolean literal tail. Names and constants are review evidence, not proof of missing authorization.
 - P-RUST-EMPTY-LOOKUP-CONTRACT: detects analogous lookup-shaped functions/methods returning conventional Option::None or an empty Vec via Vec::new or vec![]. Does not infer whether an empty provider is intentional.
 - P-RUST-PASSTHROUGH-FUNCTION: detects attribute-free private nonasync, nonconst, safe, ABI-less, nongeneric free functions forwarding all simple arguments unchanged and in order to a qualified function in a sole tail call. Does not establish whether a deliberate boundary is unnecessary.

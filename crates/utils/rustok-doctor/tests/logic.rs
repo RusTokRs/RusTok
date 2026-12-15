@@ -501,3 +501,134 @@ fn save() -> Result<(), Error> {
         .collect();
     assert_eq!(lines, [5]);
 }
+
+
+#[test]
+fn detects_local_domain_invariant_candidates() {
+    let source = r#"
+fn validate(request: Request, count: u32) -> Result<(), Error> {
+    if request.email.is_empty() && request.name.is_empty() { return Err(Error); }
+    if count < 1u32 && count > 100u32 { return Err(Error); }
+    if count > 100 && count < 1 { return Err(Error); }
+    if request.tenant_id != request.tenant_id { return Err(Error); }
+    Ok(())
+}
+fn map(source: Source, previous: Entity) {
+    let swapped = Target {
+        minimum: source.maximum,
+        maximum: source.minimum,
+    };
+    let updated = Entity {
+        owner_id: Default::default(),
+        tenant_id: Uuid::nil(),
+        ..previous
+    };
+    let scoped = Scope {
+        tenant_id: source.user_id,
+    };
+}
+fn first(items: Vec<Input>) -> Result<(), Error> {
+    if !items.is_empty() { return Err(Error); }
+    let first = &items[0];
+    Ok(())
+}
+"#;
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    for (id, lines) in [
+        ("P-RUST-REQUIRED-FIELDS-CONJUNCTION", &[3][..]),
+        ("P-RUST-IMPOSSIBLE-RANGE-REJECTION", &[4, 5][..]),
+        ("P-RUST-IDENTITY-FIELD-SELF-CHECK", &[6][..]),
+        ("P-RUST-RECIPROCAL-FIELD-MAPPING", &[11][..]),
+        ("P-RUST-IDENTITY-RESET-ON-UPDATE", &[15, 16][..]),
+        ("P-RUST-TENANT-FIELD-IDENTITY-MISMATCH", &[20][..]),
+        ("P-RUST-INVERTED-EMPTY-GUARD", &[25][..]),
+    ] {
+        let matching: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).collect();
+        assert_eq!(matching.iter().map(|f| f.line).collect::<Vec<_>>(), lines, "{id}");
+        assert!(matching.iter().all(|f| f.confidence == Confidence::Heuristic), "{id}");
+    }
+}
+
+#[test]
+fn domain_invariant_rules_preserve_independent_checks_and_mappings() {
+    let source = r#"
+fn validate(request: Request, count: u32) -> Result<(), Error> {
+    if request.email.is_empty() || request.name.is_empty() { return Err(Error); }
+    if request.email.is_empty() && other.name.is_empty() { return Err(Error); }
+    if count < 1 || count > 100 { return Err(Error); }
+    if count < 100 && count > 1 { return Err(Error); }
+    if request.tenant_id != context.tenant_id { return Err(Error); }
+    Ok(())
+}
+fn map(source: Source, other: Source, previous: Entity) {
+    let direct = Target {
+        minimum: source.minimum,
+        maximum: source.maximum,
+    };
+    let distinct = Target {
+        minimum: source.maximum,
+        maximum: other.minimum,
+    };
+    let updated = Entity {
+        owner_id: source.owner_id,
+        tenant_id: source.tenant_id,
+        count: Default::default(),
+        ..previous
+    };
+    let fresh = Entity { owner_id: Default::default() };
+}
+fn first(items: Vec<Input>) -> Result<(), Error> {
+    if items.is_empty() { return Err(Error); }
+    let first = &items[0];
+    if !items.is_empty() { return Err(Error); }
+    let another = &other[0];
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    fn example(source: Source) { let x = Scope { tenant_id: source.user_id }; }
+}
+"#;
+    let ids = [
+        "P-RUST-REQUIRED-FIELDS-CONJUNCTION",
+        "P-RUST-IMPOSSIBLE-RANGE-REJECTION",
+        "P-RUST-IDENTITY-FIELD-SELF-CHECK",
+        "P-RUST-RECIPROCAL-FIELD-MAPPING",
+        "P-RUST-IDENTITY-RESET-ON-UPDATE",
+        "P-RUST-TENANT-FIELD-IDENTITY-MISMATCH",
+        "P-RUST-INVERTED-EMPTY-GUARD",
+    ];
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    let matches: Vec<_> = findings.iter().filter(|f| ids.contains(&f.pattern_id)).collect();
+    assert!(matches.is_empty(), "{matches:?}");
+    let test_source = "fn sample(source: Source) { let x = Scope { tenant_id: source.user_id }; }";
+    assert!(scan_source(Path::new("tests/domain.rs"), test_source)
+        .iter().all(|f| !ids.contains(&f.pattern_id)));
+}
+
+
+#[test]
+fn domain_rules_distinguish_bounds_and_conventional_identity_roles() {
+    let source = r#"
+fn limits(value: i32) -> Result<(), Error> {
+    if value < 5 && value > 5 { return Err(Error); }
+    if value > 1 && value < 5 { return Err(Error); }
+    if value < 1 && other > 10 { return Err(Error); }
+    Ok(())
+}
+fn mapping(source: Source, existing: Entity) {
+    let scope = Scope { tenant_id: source.tenant_id };
+    let mapped = Scope { tenant_id: source.external_key };
+    let copy = Entity { tenant_id: uuid::Uuid::nil(), ..existing };
+}
+"#;
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    for (id, expected) in [
+        ("P-RUST-IMPOSSIBLE-RANGE-REJECTION", &[3][..]),
+        ("P-RUST-IDENTITY-RESET-ON-UPDATE", &[11][..]),
+        ("P-RUST-TENANT-FIELD-IDENTITY-MISMATCH", &[][..]),
+    ] {
+        let lines: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).map(|f| f.line).collect();
+        assert_eq!(lines, expected, "{id}");
+    }
+}

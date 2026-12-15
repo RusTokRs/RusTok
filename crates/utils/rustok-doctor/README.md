@@ -69,6 +69,8 @@ Native lifecycle review additionally recognizes validation decisions replaced by
 
 Native branch and invariant review additionally recognizes direct match error-to-default/success fallback, validation-like unwrap_or(true), constant all/any predicates, filter_map closures that always discard elements, a narrow exclusive-upper-bound indexing gap, a pre-mutation clone returned after mutation, and a two-statement loop that returns success after its first mutation. Intentional fallback, predecessor return, empty-collection behavior, custom indexing, and complete multi-field validation remain owner-review topics; the checks do not infer type or domain invariants.
 
+Native domain-invariant review additionally recognizes rejecting guards that require two missing fields simultaneously, incompatible literal range rejection, same-field identity guards, explicit identity reset during named struct update, tenant_id initialized from another identity role, reciprocal field mappings, and inverted emptiness rejection followed by index zero. These checks do not establish mandatory fields, canonical identity types, tenant query isolation, domain-specific defaults or intentional adapter contracts.
+
 Use `--only-new` with a Git base to gate new source findings and keep the
 ordinary diff report available for reviewing existing findings.
 

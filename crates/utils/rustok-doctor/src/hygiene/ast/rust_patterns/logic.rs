@@ -1,7 +1,7 @@
 use super::{RustPatternVisitor, local_path_name, predicate_method_name, strip_parens};
 use crate::catalog::rule::*;
 use syn::spanned::Spanned;
-use syn::{BinOp, Block, Expr, ExprBinary, ExprForLoop, ExprIf, ExprMatch, ExprMethodCall, Ident, Lit, Pat, Stmt, UnOp};
+use syn::{BinOp, Block, Expr, ExprBinary, ExprForLoop, ExprIf, ExprMatch, ExprMethodCall, ExprStruct, Ident, Lit, Pat, Stmt, UnOp};
 
 #[derive(PartialEq, Eq)]
 enum Predicate<'a> {
@@ -524,6 +524,112 @@ fn returned_ok_name(statement: &Stmt) -> Option<&Ident> {
     name(constructor_argument(expr, "Ok")?)
 }
 
+
+fn field_name(expr: &Expr) -> Option<(&Ident, &Ident)> {
+    let Expr::Field(field) = strip_parens(expr) else {
+        return None;
+    };
+    let syn::Member::Named(member) = &field.member else {
+        return None;
+    };
+    if !field.attrs.is_empty() {
+        return None;
+    }
+    Some((name(&field.base)?, member))
+}
+
+fn identity_field(field: &Ident) -> bool {
+    matches!(field.to_string().as_str(),
+        "tenant_id" | "organization_id" | "owner_id" | "user_id" | "actor_id" | "account_id"
+        | "channel_id" | "seller_id" | "order_id")
+}
+
+fn missing_field(expr: &Expr) -> Option<(&Ident, &Ident)> {
+    let Expr::MethodCall(call) = strip_parens(expr) else {
+        return None;
+    };
+    if !call.attrs.is_empty() || !call.args.is_empty() || call.turbofish.is_some()
+        || !(call.method == "is_none" || call.method == "is_empty")
+    {
+        return None;
+    }
+    field_name(&call.receiver)
+}
+
+fn integer_bound(expr: &Expr) -> Option<(&Ident, bool, u128, &str)> {
+    let Expr::Binary(compare) = strip_parens(expr) else {
+        return None;
+    };
+    if !compare.attrs.is_empty() {
+        return None;
+    }
+    let below = match &compare.op {
+        BinOp::Lt(_) => true,
+        BinOp::Gt(_) => false,
+        _ => return None,
+    };
+    let (value, suffix) = super::unsigned_literal(&compare.right)?;
+    Some((name(&compare.left)?, below, value, suffix))
+}
+
+fn nonempty_rejection_receiver(statement: &Stmt) -> Option<&Ident> {
+    let Expr::Unary(negated) = strip_parens(rejection_guard(statement)?) else {
+        return None;
+    };
+    if !negated.attrs.is_empty() || !matches!(&negated.op, UnOp::Not(_)) {
+        return None;
+    }
+    let Expr::MethodCall(call) = strip_parens(&negated.expr) else {
+        return None;
+    };
+    if !call.attrs.is_empty() || call.method != "is_empty" || !call.args.is_empty()
+        || call.turbofish.is_some()
+    {
+        return None;
+    }
+    name(&call.receiver)
+}
+
+fn zero_index_receiver(statement: &Stmt) -> Option<&Ident> {
+    let expr = match statement {
+        Stmt::Expr(expr, _) => expr,
+        Stmt::Local(local) if local.attrs.is_empty() => {
+            let init = local.init.as_ref()?;
+            if init.diverge.is_some() {
+                return None;
+            }
+            &init.expr
+        }
+        _ => return None,
+    };
+    let expr = match strip_parens(expr) {
+        Expr::Reference(reference) if reference.attrs.is_empty() => strip_parens(&reference.expr),
+        expr => expr,
+    };
+    let Expr::Index(index) = expr else {
+        return None;
+    };
+    if !index.attrs.is_empty() || super::unsigned_literal(&index.index)?.0 != 0 {
+        return None;
+    }
+    name(&index.expr)
+}
+
+fn explicit_identity_default(expr: &Expr) -> bool {
+    let Expr::Call(call) = strip_parens(expr) else {
+        return false;
+    };
+    let Expr::Path(path) = strip_parens(&call.func) else {
+        return false;
+    };
+    call.attrs.is_empty() && call.args.is_empty() && path.attrs.is_empty()
+        && path.qself.is_none()
+        && super::path_matches(&path.path, &[
+            "Default::default", "std::default::Default::default", "core::default::Default::default",
+            "Uuid::nil", "uuid::Uuid::nil", "Uuid::default", "uuid::Uuid::default",
+        ])
+}
+
 impl RustPatternVisitor<'_> {
     pub(super) fn check_logic_binary(&mut self, item: &ExprBinary) {
         if !item.attrs.is_empty() {
@@ -567,6 +673,7 @@ impl RustPatternVisitor<'_> {
         if !item.attrs.is_empty() {
             return;
         }
+        self.check_domain_guard(item);
         let line = item.span().start().line;
         if let Some((_, otherwise)) = &item.else_branch {
             match strip_parens(otherwise) {
@@ -971,10 +1078,123 @@ impl RustPatternVisitor<'_> {
         }
     }
 
+
+    fn check_domain_guard(&mut self, item: &ExprIf) {
+        if !item.attrs.is_empty() || item.else_branch.is_some()
+            || !direct_return(&item.then_branch).is_some_and(|expr| result_constructor(expr, "Err"))
+        {
+            return;
+        }
+        let Expr::Binary(condition) = strip_parens(&item.cond) else {
+            return;
+        };
+        if !condition.attrs.is_empty() {
+            return;
+        }
+        let line = item.span().start().line;
+        if matches!(&condition.op, BinOp::And(_)) {
+            if let (Some((base, left)), Some((other_base, right))) =
+                (missing_field(&condition.left), missing_field(&condition.right))
+                && base == other_base && left != right
+            {
+                self.add(
+                    line, RUST_REQUIRED_FIELDS_CONJUNCTION, "Missing-Field Guard Requires Both Fields Missing", super::Severity::Medium,
+                    "A rejecting guard combines missing/empty checks on two distinct fields of the same named object with &&. One missing field alone does not trigger rejection.",
+                    "Verify whether both fields are individually mandatory or at least one is sufficient. Use disjunction for independently required fields.",
+                );
+            }
+            if let (Some((left, left_below, left_value, left_suffix)), Some((right, right_below, right_value, right_suffix))) =
+                (integer_bound(&condition.left), integer_bound(&condition.right))
+                && left == right && left_below != right_below && left_suffix == right_suffix
+                && ((left_below && left_value <= right_value) || (!left_below && right_value <= left_value))
+            {
+                self.add(
+                    line, RUST_IMPOSSIBLE_RANGE_REJECTION, "Range Rejection Requires Incompatible Bounds", super::Severity::High,
+                    "A rejecting guard requires a simple value to be strictly below one integer literal and strictly above an equal or greater integer literal at the same time.",
+                    "Verify the intended lower and upper bounds and boolean operator. For ordinary numeric ranges, use disjunction to reject either out-of-range side.",
+                );
+            }
+        }
+        if matches!(&condition.op, BinOp::Eq(_) | BinOp::Ne(_))
+            && let (Some((left_base, left_field)), Some((right_base, right_field))) =
+                (field_name(&condition.left), field_name(&condition.right))
+            && left_base == right_base && left_field == right_field && identity_field(left_field)
+        {
+            self.add(
+                line, RUST_IDENTITY_FIELD_SELF_CHECK, "Identity Guard Compares Same Field", super::Severity::High,
+                "A rejecting identity-shaped guard compares the same named field of the same named object on both sides.",
+                "Compare the target identity with the independently established authority or expected identity. Custom equality semantics are unresolved.",
+            );
+        }
+    }
+
+    pub(super) fn check_logic_struct(&mut self, item: &ExprStruct) {
+        if !item.attrs.is_empty() {
+            return;
+        }
+        // Only reciprocal field mappings from the same simple source.
+        // A single intentionally renamed field is not enough evidence.
+        for (index, field) in item.fields.iter().enumerate() {
+            let syn::Member::Named(destination) = &field.member else {
+                continue;
+            };
+            if !field.attrs.is_empty() {
+                continue;
+            }
+            if item.rest.as_ref().is_some_and(|base| name(base).is_some())
+                && identity_field(destination) && explicit_identity_default(&field.expr)
+            {
+                self.add(
+                    field.span().start().line, RUST_IDENTITY_RESET_ON_UPDATE, "Identity Reset in Struct Update", super::Severity::High,
+                    "An explicit identity-shaped field uses a default/nil constructor while the remaining fields are preserved from a named struct update base.",
+                    "Review whether this is an update of the same entity or construction of a distinct entity. Preserve canonical identity and tenant ownership for updates.",
+                );
+            }
+            let Some((source, source_field)) = field_name(&field.expr) else {
+                continue;
+            };
+            if destination == source_field {
+                continue;
+            }
+            if identity_field(destination) && destination == "tenant_id" && identity_field(source_field) {
+                self.add(
+                    field.span().start().line, RUST_TENANT_FIELD_IDENTITY_MISMATCH, "Tenant Field Receives Different Identity Role", super::Severity::High,
+                    "A tenant_id initializer reads a different conventionally named identity field from a simple source object.",
+                    "Verify the mapping from canonical tenant authority. Different identity roles may deliberately share values, but must not be substituted without a contract.",
+                );
+            }
+            if item.fields.iter().skip(index + 1).any(|other|
+                other.attrs.is_empty()
+                    && matches!(&other.member, syn::Member::Named(member) if member == source_field)
+                    && field_name(&other.expr) == Some((source, destination)))
+            {
+                self.add(
+                    field.span().start().line, RUST_RECIPROCAL_FIELD_MAPPING, "Reciprocal Field Mapping", super::Severity::Medium,
+                    "Two destination fields receive each other's correspondingly named fields from the same source object.",
+                    "Check whether the mapping accidentally swaps source fields. Preserve deliberate reversal, direction changes, and adapter contracts.",
+                );
+            }
+        }
+    }
+
+    fn check_domain_sequence(&mut self, first: &Stmt, second: &Stmt) {
+        if let (Some(checked), Some(accessed)) =
+            (nonempty_rejection_receiver(first), zero_index_receiver(second))
+            && checked == accessed
+        {
+            self.add(
+                second.span().start().line, RUST_INVERTED_EMPTY_GUARD, "Nonempty Collection Rejected Before First Index", super::Severity::High,
+                "An early rejecting !is_empty guard is followed by direct index zero access of the same named collection. Ordinary collections reach the access only when empty.",
+                "Verify guard polarity and use is_empty rejection or get/first with explicit absence handling. Custom method and index semantics are unresolved.",
+            );
+        }
+    }
+
     pub(super) fn check_logic_block(&mut self, block: &Block) {
         for (index, pair) in block.stmts.windows(2).enumerate() {
             self.check_flow_pair(&pair[0], &pair[1]);
             self.check_effect_pair(&pair[0], &pair[1]);
+            self.check_domain_sequence(&pair[0], &pair[1]);
             self.check_invariant_sequence(&pair[0], &pair[1], block.stmts.get(index + 2));
             self.check_stale_validation(&pair[0], &pair[1], &block.stmts[index + 2..]);
             self.check_literal_gap(&pair[0], &block.stmts[index + 1..]);

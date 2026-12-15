@@ -1862,6 +1862,14 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         visit::visit_expr_binary(self, item);
     }
 
+    fn visit_expr_struct(&mut self, item: &'ast syn::ExprStruct) {
+        if is_test_item(&item.attrs) {
+            return;
+        }
+        self.check_logic_struct(item);
+        visit::visit_expr_struct(self, item);
+    }
+
     fn visit_expr_match(&mut self, item: &'ast syn::ExprMatch) {
         if is_test_item(&item.attrs) {
             return;
