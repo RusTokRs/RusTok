@@ -160,6 +160,34 @@ impl TaxonomyService {
         Ok(result)
     }
 
+    /// Staged command entry point for a trusted host selecting the retained
+    /// Global Category writer. No legacy fallback on missing durable Events.
+    /// The host must admit the exact Media pair and complete cutover first.
+    pub async fn set_retained_category_presentation(
+        &self,
+        tenant_id: Uuid,
+        security: &SecurityContext,
+        term_id: Uuid,
+        input: SetTaxonomyCategoryPresentationInput,
+        context: PortContext,
+        media_validator: Option<&dyn TaxonomyCategoryMediaReferenceValidator>,
+        retention: &dyn TaxonomyCategoryMediaRetentionPort,
+    ) -> TaxonomyResult<TaxonomyCategoryPresentation> {
+        let events = self.event_bus().ok_or_else(|| TaxonomyError::internal(
+            "Retained Category presentation requires selected Events",
+        ))?;
+        require_durable_category_media_events(events)?;
+        let prepared = self.prepare_retained_category_media_assignments(
+            tenant_id, security, term_id, &input, context, media_validator, retention,
+        ).await?;
+        let txn = self.database().begin().await?;
+        let saved = apply_prepared_category_media_assignments_in_tx(
+            &txn, tenant_id, term_id, prepared, events,
+        ).await?;
+        txn.commit().await?;
+        Ok(saved)
+    }
+
     /// Staged preparation of both slots; no SQL mutation or event publication.
     /// The caller must supply the deployment-selected, authorized Media pair.
     /// Existing transport commands do not call this until coordinated cutover.

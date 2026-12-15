@@ -177,3 +177,16 @@ snapshot; run both under quiescence for cutover evidence. No repair, release,
 durable pending-attempt recovery or runtime operator endpoint is enabled.
 Index/plan verification and owner-real integration remain pending. Source
 regression definitions are unrun.
+
+Staged command composition now includes an explicit retained Global Category
+service command and an opt-in in-process Product Taxonomy adapter constructor.
+Both require durable Events before retaining; Product checks the request's
+public provider identity against the selected retention runtime, preserves
+its membership recheck and presentation CAS, and constructs clear context
+without public Media access. The default Product factory and existing
+transport routes are unchanged; no deployment automatically selects the
+retained constructor. These are source entry points, not activation or a
+cutover admission token. The SQL fence, proposed ADR, missing durable
+pending-attempt recovery, all-writer/tenant cascade coverage, digest
+regeneration and owner-real verification still block production cutover.
+Source regression definitions are unrun.

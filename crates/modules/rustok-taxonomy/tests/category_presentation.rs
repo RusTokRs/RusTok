@@ -1036,3 +1036,47 @@ async fn staged_backfill_stops_at_partial_retain_failure_and_retries_without_ski
     assert!(!failed_ids.contains(&after.image_assignment_id.unwrap()));
     assert!(!failed_ids.contains(&after.cover_assignment_id.unwrap()));
 }
+
+
+#[tokio::test]
+async fn staged_retained_global_command_requires_events_before_retaining_and_keeps_fence() {
+    use sea_orm::EntityTrait;
+    let (db, legacy) = setup().await;
+    let tenant = Uuid::new_v4();
+    let id = create_term(&legacy, tenant, TaxonomyTermKind::Category, "RetainedCommand").await;
+    let asset = Uuid::new_v4();
+    let validator = FakeMediaValidator::new(tenant, [asset]);
+    let retention = RecordingRetention(Default::default());
+    let security = admin();
+    let context = PortContext::new(
+        tenant.to_string(), PortActor::user(security.user_id.unwrap().to_string()), "en", "retained-command",
+    );
+    let input = SetTaxonomyCategoryPresentationInput {
+        icon_key: None, color: None, image_media_id: Some(asset.into()),
+        cover_media_id: None, expected_revision: Some(0),
+    };
+    assert!(legacy.set_retained_category_presentation(
+        tenant, &security, id, input.clone(), context.clone(), Some(&validator), &retention,
+    ).await.is_err());
+    assert!(retention.0.lock().unwrap().is_empty());
+    SysEventsMigration.up(&SchemaManager::new(&db)).await.unwrap();
+    let events = TransactionalEventBus::new(std::sync::Arc::new(OutboxTransport::new(db.clone())));
+    let retained = TaxonomyService::with_event_bus(db.clone(), events);
+    let saved = retained.set_retained_category_presentation(
+        tenant, &security, id, input, context.clone(), Some(&validator), &retention,
+    ).await.unwrap();
+    assert_eq!(saved.revision, 1);
+    let row = taxonomy_category_presentation::Entity::find_by_id((tenant, id))
+        .one(&db).await.unwrap().unwrap();
+    assert!(row.image_assignment_id.is_some());
+    assert!(retained.set_retained_category_presentation(
+        tenant, &security, id, SetTaxonomyCategoryPresentationInput {
+            icon_key: None, color: None, image_media_id: None, cover_media_id: None,
+            expected_revision: Some(1),
+        }, context, None, &retention,
+    ).await.is_err());
+    assert_eq!(retention.0.lock().unwrap().len(), 1);
+    assert_eq!(taxonomy_category_presentation::Entity::find_by_id((tenant, id))
+        .one(&db).await.unwrap().unwrap(), row);
+    assert!(SysEvents::find_by_id(row.image_assignment_id.unwrap()).one(&db).await.unwrap().is_none());
+}

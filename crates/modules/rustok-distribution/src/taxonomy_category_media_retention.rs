@@ -48,8 +48,12 @@ impl TaxonomyCategoryMediaRuntime {
         Self { public, assets, retention }
     }
 
-    pub fn matches_selected(&self, public: &MediaPublicImageProvider, assets: &MediaAssetPorts) -> bool {
+    pub fn matches_public(&self, public: &MediaPublicImageProvider) -> bool {
         Arc::ptr_eq(&self.public.port(), &public.port())
+    }
+
+    pub fn matches_selected(&self, public: &MediaPublicImageProvider, assets: &MediaAssetPorts) -> bool {
+        self.matches_public(public)
             && Arc::ptr_eq(&self.assets.read(), &assets.read())
             && Arc::ptr_eq(&self.assets.write(), &assets.write())
     }
