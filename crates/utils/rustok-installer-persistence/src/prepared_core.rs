@@ -43,6 +43,7 @@ use crate::{
 
 pub const CORE_INSTALL_PREPARATION_CONTRACT: &str = "rustok.core_install_preparation";
 pub const CORE_UPDATE_LAUNCH_CONTRACT: &str = "rustok.core_update_launch";
+pub const CORE_RECOVERY_LAUNCH_CONTRACT: &str = "rustok.core_recovery_launch";
 pub(crate) const TARGET_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// PostgreSQL catalog/endpoint identity measured by the independent supervisor.
@@ -205,11 +206,19 @@ impl CoreUpdateLaunch {
     /// Authenticate the distinct successor document before entering its
     /// signed database endpoint. This alone does not bind the owner plan.
     pub fn verify_trusted_signature(&self, key: &str) -> Result<String, InstallExecutionError> {
+        self.verify_launch_signature(key, CORE_UPDATE_LAUNCH_CONTRACT)
+    }
+
+    pub fn verify_recovery_signature(&self, key: &str) -> Result<String, InstallExecutionError> {
+        self.verify_launch_signature(key, CORE_RECOVERY_LAUNCH_CONTRACT)
+    }
+
+    fn verify_launch_signature(&self, key: &str, expected_contract: &str) -> Result<String, InstallExecutionError> {
         let payload = &self.payload;
         let (signer_digest, evidence_digest) =
             verify_core_supervisor_evidence(payload, key, &self.signature, "update launch")?;
         let now = Utc::now();
-        if payload.contract != CORE_UPDATE_LAUNCH_CONTRACT
+        if payload.contract != expected_contract
             || payload.signer_key_digest != signer_digest
             || payload.issued_at > now
             || payload.expires_at <= now
@@ -241,8 +250,22 @@ impl CoreUpdateLaunch {
         plan: &ModuleStaticNativeLaunchPlan,
         context: ModuleCommandContext,
     ) -> Result<ModuleStaticNativeLaunchAuthorizationCommand, InstallExecutionError> {
+        self.verify_for_launch_contract(trust, plan, context, CORE_UPDATE_LAUNCH_CONTRACT)
+    }
+
+    pub fn verify_for_recovery_launch(
+        &self, trust: CoreUpdateLaunchTrust<'_>, plan: &ModuleStaticNativeLaunchPlan,
+        context: ModuleCommandContext,
+    ) -> Result<ModuleStaticNativeLaunchAuthorizationCommand, InstallExecutionError> {
+        self.verify_for_launch_contract(trust, plan, context, CORE_RECOVERY_LAUNCH_CONTRACT)
+    }
+
+    fn verify_for_launch_contract(
+        &self, trust: CoreUpdateLaunchTrust<'_>, plan: &ModuleStaticNativeLaunchPlan,
+        context: ModuleCommandContext, expected_contract: &str,
+    ) -> Result<ModuleStaticNativeLaunchAuthorizationCommand, InstallExecutionError> {
         let payload = &self.payload;
-        let evidence_digest = self.verify_trusted_signature(trust.supervisor_public_key)?;
+        let evidence_digest = self.verify_launch_signature(trust.supervisor_public_key, expected_contract)?;
         if context.tenant_id.is_some() || context.validate().is_err() {
             return Err(error(
                 "Core update launch requires its exact operator context",

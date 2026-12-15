@@ -35,18 +35,18 @@ pub use native_traffic::{
 };
 pub use native_workers::{
     ModuleStaticNativeWorkerAuthorizationCommand, ModuleStaticNativeWorkerConsumeCommand,
-    ModuleStaticNativeWorkerPlan, consume_native_worker_admission,
+    ModuleStaticNativeWorkerPlan, consume_native_recovery_worker_admission, consume_native_worker_admission,
 };
 pub use native_launch::{
     ModuleStaticNativeLaunchAuthorizationCommand, ModuleStaticNativeLaunchClaimCommand,
     ModuleStaticNativeLaunchBootCommand, ModuleStaticNativeLaunchBootReceipt,
-    ModuleStaticNativeLaunchPlan, ModuleStaticNativeLaunchWorkItem, record_native_launch_boot,
+    ModuleStaticNativeLaunchPlan, ModuleStaticNativeLaunchWorkItem, record_native_launch_boot, record_native_recovery_launch_boot,
 };
 pub use native_drain::{
     ModuleStaticNativeDrainAuthorizationCommand, ModuleStaticNativeDrainClaimCommand,
     ModuleStaticNativeDrainPlan, ModuleStaticNativeDrainWorkItem,
     ModuleStaticNativePredecessorDrainCommand, ModuleStaticNativePredecessorDrainReceipt,
-    ModuleStaticNativeRecoveryDrainWorkItem,
+    ModuleStaticNativeRecoveryDrainWorkItem, ModuleStaticNativeRecoveryExit,
 };
 pub use agent::{ModuleStaticDistributionAgentPort, SeaOrmModuleStaticDistributionAgentService};
 
@@ -394,6 +394,17 @@ pub trait ModuleStaticDistributionRolloutAuthorizer: Send + Sync {
         ))
     }
 
+    /// Separate default-deny authority. Update approval cannot launch Recovery.
+    async fn authorize_native_recovery_launch_intent(
+        &self,
+        _transaction: &DatabaseTransaction,
+        _command: &ModuleStaticNativeLaunchAuthorizationCommand,
+    ) -> Result<(), ModuleStaticDistributionRolloutError> {
+        Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+            "native Recovery launch requires separately verified execution evidence".into(),
+        ))
+    }
+
     /// Independently verify the worker-start approval and authenticated operator.
     /// Launch evidence and the boot receipt alone do not authorize worker startup.
     async fn authorize_native_worker_intent(
@@ -403,6 +414,17 @@ pub trait ModuleStaticDistributionRolloutAuthorizer: Send + Sync {
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
         Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
             "native workers require separate operator approval".into(),
+        ))
+    }
+
+    /// An Update worker decision cannot authorize the retained Recovery process.
+    async fn authorize_native_recovery_worker_intent(
+        &self,
+        _transaction: &DatabaseTransaction,
+        _command: &ModuleStaticNativeWorkerAuthorizationCommand,
+    ) -> Result<(), ModuleStaticDistributionRolloutError> {
+        Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+            "native Recovery workers require separate operator approval".into(),
         ))
     }
 
@@ -4488,6 +4510,10 @@ mod tests {
             } else {
                 digest(hash)
             };
+            // Test bundles must be distinct when their role bytes differ.
+            // Materialization correctly refuses two images in the same bundle slot.
+            release.evidence.bundle_root_digest =
+                digest_json(&("fixture.native.monolith.bundle", &artifact_digest)).unwrap();
             insert_staging_test_build(&tx, &mut release, artifact_digest.clone()).await;
             insert_release(
                 &tx,
@@ -6086,6 +6112,47 @@ mod tests {
         assert!(executor.claim_native_recovery_drain(dispatch).await.unwrap().is_none());
         assert!(executor.claim_native_recovery_drain(second).await.unwrap().is_none(),
             "an expired Recovery dispatch cannot be re-issued");
+
+        let exit = ModuleStaticNativeRecoveryExit {
+            incumbent: serving.bridge.boot.clone(),
+            recovery_rollout_id: recovery.rollout_id,
+            recovery_dispatch_key: work.work.dispatch_key,
+            retained_artifact_digest: work.work.candidate.assignments[0].candidate_artifact_digest.clone(),
+            rollout_state_revision: work.work.rollout_state_revision,
+            candidate_observation_revision: work.work.candidate.assignments[0].observation_revision,
+            predecessor_observation_revision: work.work.predecessor.assignments[0].observation_revision,
+            trace_id: work.work.trace_id.clone(),
+            correlation_id: work.work.correlation_id,
+        };
+        assert!(executor.record_attested_native_recovery_drain(exit.clone(), node.clone(), Uuid::new_v4()).await.is_err());
+        let mut wrong_pid = exit.clone();
+        wrong_pid.incumbent.process_id += 1;
+        assert!(executor.record_attested_native_recovery_drain(wrong_pid, node.clone(), executor_id).await.is_err());
+        let mut wrong_dispatch = exit.clone();
+        wrong_dispatch.recovery_dispatch_key = Uuid::new_v4();
+        assert!(executor.record_attested_native_recovery_drain(wrong_dispatch, node.clone(), executor_id).await.is_err());
+        assert!(owner.inspect_native_recovery_launch_plan(recovery.rollout_id, node).await.is_err(),
+            "a dispatch without a durable exit is not a launch plan");
+        let receipt = executor.record_attested_native_recovery_drain(exit.clone(), node.clone(), executor_id).await.unwrap();
+        assert_eq!(receipt, executor.record_attested_native_recovery_drain(exit.clone(), node.clone(), executor_id).await.unwrap());
+        assert!(executor.record_attested_native_recovery_drain(exit, node.clone(), Uuid::new_v4()).await.is_err());
+        let plan = owner.inspect_native_recovery_launch_plan(recovery.rollout_id, node).await.unwrap();
+        assert_eq!(plan.drain_receipt, receipt);
+        assert_eq!(plan.candidate_artifact_digest, retained.assignments[0].candidate_artifact_digest);
+        assert!(owner.authorize_native_recovery_launch(ModuleStaticNativeLaunchAuthorizationCommand {
+            rollout_id: recovery.rollout_id,
+            node_id: node.clone(),
+            expected_launch_plan_digest: plan.launch_plan_digest,
+            signed_evidence_digest: digest('b'),
+            expires_at: Utc::now() + chrono::Duration::seconds(20),
+            context: operator.clone(),
+        }).await.is_err(), "the existing Update authorizer must not authorize Recovery launch");
+
+        assert!(verify_native_serving_lease(db, &serving.bridge.boot,
+            serving.bridge.backend_port, serving.lease_key).await.is_err());
+        assert_eq!(load_release_state(db, false).await.unwrap(), release);
+        assert_eq!(load_rollout_state(db, false).await.unwrap().observed_id, Some(incumbent.rollout_id));
+        assert!(owner.inspect_native_launch_plan(recovery.rollout_id, node).await.is_err());
     }
 
     async fn verify_activation_cutover(

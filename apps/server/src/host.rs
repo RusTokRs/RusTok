@@ -3,7 +3,7 @@
 mod candidate;
 mod transport;
 mod update_boot;
-pub use update_boot::run_managed_update;
+pub use update_boot::{run_managed_recovery, run_managed_update};
 
 pub use candidate::run_candidate;
 

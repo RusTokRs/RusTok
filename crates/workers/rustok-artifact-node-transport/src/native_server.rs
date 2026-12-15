@@ -23,7 +23,8 @@ use crate::proto::{
     ClaimPredecessorDrainResponse, ClaimSuccessorIngressRequest, ClaimSuccessorIngressResponse,
     ClaimSuccessorLaunchRequest, ClaimSuccessorLaunchResponse, HeartbeatAssignmentRequest,
     HeartbeatAssignmentResponse, NoAssignment, ReadSuccessorServingRequest,
-    RecordPredecessorDrainRequest, RecordPredecessorDrainResponse, RecordSuccessorIngressRequest,
+    RecordPredecessorDrainRequest, RecordPredecessorDrainResponse, RecordRecoveryDrainRequest,
+    RecordSuccessorIngressRequest,
     RecordSuccessorIngressResponse, RenewSuccessorServingRequest, ReportAssignmentRequest,
     ReportAssignmentResponse, SuccessorServingResponse, claim_assignment_response,
     claim_predecessor_drain_response, claim_successor_ingress_response,
@@ -236,6 +237,55 @@ fn validate_report_principal(
     Ok(())
 }
 
+impl<P: ModuleStaticDistributionAgentPort, A: ModuleArtifactNodeAgentAuthenticator>
+    NativeDistributionAgentGrpcService<P, A>
+{
+    async fn claim_native_launch_for(
+        &self,
+        request: Request<ClaimSuccessorLaunchRequest>,
+        recovery: bool,
+    ) -> Result<Response<ClaimSuccessorLaunchResponse>, Status> {
+        let principal = self.authenticate(&request)?;
+        let request = request.into_inner();
+        validate_protocol_revision(request.protocol_revision)?;
+        if !principal.can_execute || principal.can_drain {
+            return Err(Status::permission_denied(
+                "successor launch requires the native execution identity",
+            ));
+        }
+        let parse = |raw: &str| {
+            Uuid::parse_str(raw).map_err(|_| {
+                Status::invalid_argument("native launch command identifier is invalid")
+            })
+        };
+        let command = ModuleStaticNativeLaunchClaimCommand {
+            rollout_id: parse(&request.rollout_id)?,
+            signed_evidence_digest: request.signed_evidence_digest,
+            dispatch_key: parse(&request.dispatch_key)?,
+            node_id: principal.node_id,
+            actor_id: principal.actor_id,
+        };
+        let _permit = self.admission.acquire().await?;
+        let work = if recovery {
+            self.port.claim_native_recovery_launch(command).await
+        } else {
+            self.port.claim_native_launch(command).await
+        }.map_err(native_owner_status)?;
+        let result = match work {
+            Some(work) => claim_successor_launch_response::Result::WorkItemJson(
+                serde_json::to_vec(&work)
+                    .map_err(|_| Status::internal("could not encode native launch work"))?,
+            ),
+            None => claim_successor_launch_response::Result::NoAssignment(NoAssignment {}),
+        };
+        Ok(Response::new(ClaimSuccessorLaunchResponse {
+            protocol_revision: NATIVE_DISTRIBUTION_AGENT_PROTOCOL_REVISION,
+            result: Some(result),
+        }))
+    }
+
+}
+
 #[async_trait]
 impl<P, A> NativeDistributionAgentService for NativeDistributionAgentGrpcService<P, A>
 where
@@ -307,46 +357,15 @@ where
         }))
     }
     async fn claim_successor_launch(
-        &self,
-        request: Request<ClaimSuccessorLaunchRequest>,
+        &self, request: Request<ClaimSuccessorLaunchRequest>,
     ) -> Result<Response<ClaimSuccessorLaunchResponse>, Status> {
-        let principal = self.authenticate(&request)?;
-        let request = request.into_inner();
-        validate_protocol_revision(request.protocol_revision)?;
-        if !principal.can_execute || principal.can_drain {
-            return Err(Status::permission_denied(
-                "successor launch requires the native execution identity",
-            ));
-        }
-        let parse = |raw: &str| {
-            Uuid::parse_str(raw).map_err(|_| {
-                Status::invalid_argument("native launch command identifier is invalid")
-            })
-        };
-        let command = ModuleStaticNativeLaunchClaimCommand {
-            rollout_id: parse(&request.rollout_id)?,
-            signed_evidence_digest: request.signed_evidence_digest,
-            dispatch_key: parse(&request.dispatch_key)?,
-            node_id: principal.node_id,
-            actor_id: principal.actor_id,
-        };
-        let _permit = self.admission.acquire().await?;
-        let work = self
-            .port
-            .claim_native_launch(command)
-            .await
-            .map_err(native_owner_status)?;
-        let result = match work {
-            Some(work) => claim_successor_launch_response::Result::WorkItemJson(
-                serde_json::to_vec(&work)
-                    .map_err(|_| Status::internal("could not encode native launch work"))?,
-            ),
-            None => claim_successor_launch_response::Result::NoAssignment(NoAssignment {}),
-        };
-        Ok(Response::new(ClaimSuccessorLaunchResponse {
-            protocol_revision: NATIVE_DISTRIBUTION_AGENT_PROTOCOL_REVISION,
-            result: Some(result),
-        }))
+        self.claim_native_launch_for(request, false).await
+    }
+
+    async fn claim_recovery_launch(
+        &self, request: Request<ClaimSuccessorLaunchRequest>,
+    ) -> Result<Response<ClaimSuccessorLaunchResponse>, Status> {
+        self.claim_native_launch_for(request, true).await
     }
 
     async fn claim_successor_ingress(
@@ -510,6 +529,30 @@ where
         let _permit = self.admission.acquire().await?;
         let work = self.port.claim_native_recovery_drain(command).await.map_err(native_owner_status)?;
         encode_native_drain_claim(work.as_ref().map(serde_json::to_vec).transpose())
+    }
+
+    async fn record_recovery_drain(
+        &self,
+        request: Request<RecordRecoveryDrainRequest>,
+    ) -> Result<Response<RecordPredecessorDrainResponse>, Status> {
+        let principal = self.authenticate(&request)?;
+        let request = request.into_inner();
+        validate_protocol_revision(request.protocol_revision)?;
+        require_serving_executor(&principal)?;
+        if request.exit_json.len() > 8192 {
+            return Err(Status::invalid_argument("Recovery exit evidence exceeds its bound"));
+        }
+        let exit = serde_json::from_slice(&request.exit_json)
+            .map_err(|_| Status::invalid_argument("invalid native Recovery exit evidence"))?;
+        let _permit = self.admission.acquire().await?;
+        let receipt = self.port.record_attested_native_recovery_drain(
+            exit, principal.node_id, principal.actor_id,
+        ).await.map_err(native_owner_status)?;
+        Ok(Response::new(RecordPredecessorDrainResponse {
+            protocol_revision: NATIVE_DISTRIBUTION_AGENT_PROTOCOL_REVISION,
+            receipt_json: serde_json::to_vec(&receipt)
+                .map_err(|_| Status::internal("could not encode native Recovery exit receipt"))?,
+        }))
     }
 
     async fn record_predecessor_drain(

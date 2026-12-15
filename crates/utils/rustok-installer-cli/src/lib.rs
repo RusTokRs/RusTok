@@ -27,7 +27,7 @@ use rustok_installer_persistence::{
     CoreUpdatePreparation, CoreUpdateRollbackRehearsal, CoreUpdateServing, CoreUpdateTraffic, CoreUpdateTrafficHost, CoreUpdateWorkers,
     InstallerDeployment, InstallerOperationsTools, InstallerPersistenceService,
     PreparedCoreFiles, SeaOrmInstallerApplyPorts, SeaOrmInstallerBootstrapPorts,
-    SeaOrmInstallerPorts, authorize_core_update_launch_file, inspect_core_update_activation, inspect_core_update_ingress, inspect_core_update_serving,
+    SeaOrmInstallerPorts, authorize_core_recovery_launch_file, authorize_core_update_launch_file, inspect_core_update_activation, inspect_core_update_ingress, inspect_core_update_serving,
 };
 use rustok_runtime::{RuntimeComposition, db_clone};
 use rustok_worker_transport::MutualTlsClientConfig;
@@ -233,7 +233,16 @@ struct CoreRecoveryDrainConfig {
     recovery_backup: std::path::PathBuf,
 }
 
-async fn install_recovery_drain_plan_command(args: &serde_json::Value) -> CliCoreResult<CommandOutcome> {
+enum RecoveryPlanCommand {
+    Drain,
+    Launch,
+    Workers,
+}
+
+async fn install_recovery_plan_command(
+    args: &serde_json::Value,
+    kind: RecoveryPlanCommand,
+) -> CliCoreResult<CommandOutcome> {
     let (root, database_ref) = update_target_options(args, true)?;
     let rollout_id = option(&args["options"], "rollout_id")
         .and_then(|value| Uuid::parse_str(&value).ok()).filter(|id| !id.is_nil())
@@ -243,15 +252,25 @@ async fn install_recovery_drain_plan_command(args: &serde_json::Value) -> CliCor
         .ok_or_else(|| failed(format!("no independently provisioned {CONFIG}")))?;
     let config: CoreRecoveryDrainConfig = load_provisioned_json(Path::new(&path), CONFIG)?;
     let database_url = update_database_url(database_ref)?;
-    let plan = config.inspection.inspect(CoreUpdateHost {
+    let host = CoreUpdateHost {
         supervisor_public_key: "", // Read-only inspection carries no operator grant.
         instance_root: Path::new(&root),
         recovery_file: config.recovery_backup,
         tools: config.tools,
         controller: update_controller(config.controller_endpoint)?,
-    }, &database_url, rollout_id).await.map_err(failed)?;
-    Ok(CommandOutcome::success("")
-        .with_data(serde_json::to_value(plan).map_err(failed)?))
+    };
+    let plan = match kind {
+        RecoveryPlanCommand::Launch => serde_json::to_value(
+            config.inspection.inspect_launch(host, &database_url, rollout_id).await.map_err(failed)?
+        ),
+        RecoveryPlanCommand::Drain => serde_json::to_value(
+            config.inspection.inspect(host, &database_url, rollout_id).await.map_err(failed)?
+        ),
+        RecoveryPlanCommand::Workers => serde_json::to_value(
+            config.inspection.inspect_worker_plan(host, &database_url, rollout_id).await.map_err(failed)?
+        ),
+    }.map_err(failed)?;
+    Ok(CommandOutcome::success("").with_data(plan))
 }
 
 async fn install_update_maintenance_command(
@@ -304,28 +323,31 @@ struct CoreUpdateLaunchConfig {
     tools: InstallerOperationsTools,
 }
 
-async fn install_update_launch_command(args: &serde_json::Value) -> CliCoreResult<CommandOutcome> {
+async fn install_launch_command(args: &serde_json::Value, recovery: bool) -> CliCoreResult<CommandOutcome> {
     let (root, database_ref) = update_target_options(args, false)?;
-    let path = std::env::var_os("RUSTOK_INSTALL_UPDATE_LAUNCH_CONFIG")
-        .ok_or_else(|| failed("no independently provisioned RUSTOK_INSTALL_UPDATE_LAUNCH_CONFIG"))?;
-    let config: CoreUpdateLaunchConfig =
-        load_provisioned_json(Path::new(&path), "RUSTOK_INSTALL_UPDATE_LAUNCH_CONFIG")?;
-    let supervisor_public_key = std::env::var("RUSTOK_INSTALL_LAUNCH_SUPERVISOR_PUBLIC_KEY")
-        .map_err(|_| failed("no independently provisioned RUSTOK_INSTALL_LAUNCH_SUPERVISOR_PUBLIC_KEY"))?;
+    let (config_var, key_var) = if recovery {
+        ("RUSTOK_INSTALL_RECOVERY_LAUNCH_CONFIG", "RUSTOK_INSTALL_RECOVERY_LAUNCH_SUPERVISOR_PUBLIC_KEY")
+    } else {
+        ("RUSTOK_INSTALL_UPDATE_LAUNCH_CONFIG", "RUSTOK_INSTALL_LAUNCH_SUPERVISOR_PUBLIC_KEY")
+    };
+    let path = std::env::var_os(config_var)
+        .ok_or_else(|| failed(format!("no independently provisioned {config_var}")))?;
+    let config: CoreUpdateLaunchConfig = load_provisioned_json(Path::new(&path), config_var)?;
+    let supervisor_public_key = std::env::var(key_var)
+        .map_err(|_| failed(format!("no independently provisioned {key_var}")))?;
     let database_url = update_database_url(database_ref)?;
-    let handoff = authorize_core_update_launch_file(
-        CoreUpdateHost {
-            supervisor_public_key: &supervisor_public_key,
-            instance_root: Path::new(&root),
-            recovery_file: config.recovery_evidence,
-            tools: config.tools,
-            controller: update_controller(config.controller_endpoint)?,
-        },
-        &database_url,
-        &config.launch_file,
-        &config.schema_evidence,
-    ).await.map_err(failed)?;
-    // A pure JSON provisioning handoff, not a declaration of readiness.
+    let host = CoreUpdateHost {
+        supervisor_public_key: &supervisor_public_key,
+        instance_root: Path::new(&root),
+        recovery_file: config.recovery_evidence,
+        tools: config.tools,
+        controller: update_controller(config.controller_endpoint)?,
+    };
+    let handoff = if recovery {
+        authorize_core_recovery_launch_file(host, &database_url, &config.launch_file, &config.schema_evidence).await
+    } else {
+        authorize_core_update_launch_file(host, &database_url, &config.launch_file, &config.schema_evidence).await
+    }.map_err(failed)?;
     Ok(CommandOutcome::success("").with_data(serde_json::to_value(handoff).map_err(failed)?))
 }
 
@@ -338,22 +360,31 @@ struct CoreUpdateWorkersConfig {
     tools: InstallerOperationsTools,
 }
 
-async fn install_update_workers_command(args: &serde_json::Value) -> CliCoreResult<CommandOutcome> {
+async fn install_workers_command(args: &serde_json::Value, recovery: bool) -> CliCoreResult<CommandOutcome> {
     let (root, database_ref) = update_target_options(args, false)?;
-    let path = std::env::var_os("RUSTOK_INSTALL_UPDATE_WORKERS_CONFIG")
-        .ok_or_else(|| failed("no independently provisioned RUSTOK_INSTALL_UPDATE_WORKERS_CONFIG"))?;
-    let config: CoreUpdateWorkersConfig =
-        load_provisioned_json(Path::new(&path), "RUSTOK_INSTALL_UPDATE_WORKERS_CONFIG")?;
-    let supervisor_public_key = std::env::var("RUSTOK_INSTALL_WORKERS_SUPERVISOR_PUBLIC_KEY")
-        .map_err(|_| failed("no independently provisioned RUSTOK_INSTALL_WORKERS_SUPERVISOR_PUBLIC_KEY"))?;
+    let (config_var, key_var) = if recovery {
+        ("RUSTOK_INSTALL_RECOVERY_WORKERS_CONFIG", "RUSTOK_INSTALL_RECOVERY_WORKERS_SUPERVISOR_PUBLIC_KEY")
+    } else {
+        ("RUSTOK_INSTALL_UPDATE_WORKERS_CONFIG", "RUSTOK_INSTALL_WORKERS_SUPERVISOR_PUBLIC_KEY")
+    };
+    let path = std::env::var_os(config_var)
+        .ok_or_else(|| failed(format!("no independently provisioned {config_var}")))?;
+    let config: CoreUpdateWorkersConfig = load_provisioned_json(Path::new(&path), config_var)?;
+    let supervisor_public_key = std::env::var(key_var)
+        .map_err(|_| failed(format!("no independently provisioned {key_var}")))?;
     let database_url = update_database_url(database_ref)?;
-    let handoff = config.workers.authorize(CoreUpdateHost {
+    let host = CoreUpdateHost {
         supervisor_public_key: &supervisor_public_key,
         instance_root: Path::new(&root),
         recovery_file: config.recovery_evidence,
         tools: config.tools,
         controller: update_controller(config.controller_endpoint)?,
-    }, &database_url).await.map_err(failed)?;
+    };
+    let handoff = if recovery {
+        config.workers.authorize_recovery(host, &database_url).await
+    } else {
+        config.workers.authorize(host, &database_url).await
+    }.map_err(failed)?;
     Ok(CommandOutcome::success("").with_data(serde_json::to_value(handoff).map_err(failed)?))
 }
 
@@ -604,10 +635,22 @@ impl CommandProvider for InstallerCommandProvider {
                 "install", "update-launch", "Authorize one signed paused successor boot and emit its local handoff",
             ).with_explicit_target(),
             CommandDescriptor::new(
+                "install", "recovery-launch-plan", "Read the exact retained artifact and confirmed Recovery exit",
+            ).with_explicit_target(),
+            CommandDescriptor::new(
+                "install", "recovery-launch", "Register independently signed paused Recovery launch; does not start it",
+            ).with_explicit_target(),
+            CommandDescriptor::new(
                 "install", "update-worker-plan", "Read the exact confirmed successor PID for worker authorization",
             ).with_explicit_target(),
             CommandDescriptor::new(
                 "install", "update-workers", "Authorize one signed worker start and emit its local handoff",
+            ).with_explicit_target(),
+            CommandDescriptor::new(
+                "install", "recovery-worker-plan", "Read the exact confirmed retained PID for Recovery worker authorization",
+            ).with_explicit_target(),
+            CommandDescriptor::new(
+                "install", "recovery-workers", "Record one independently signed Recovery worker grant without starting workers",
             ).with_explicit_target(),
             CommandDescriptor::new(
                 "install", "update-traffic-plan", "Read the exact owner plan for a fresh successor readiness observation",
@@ -655,12 +698,16 @@ impl CommandProvider for InstallerCommandProvider {
             ("install", "update-stage") => return install_update_preparation_command(&request.args, UpdatePreparationCommand::Stage).await,
             ("install", "update-drain-plan") => return install_update_preparation_command(&request.args, UpdatePreparationCommand::DrainPlan).await,
             ("install", "update-maintenance") => return install_update_maintenance_command(&request.args, false).await,
-            ("install", "recovery-drain-plan") => return install_recovery_drain_plan_command(&request.args).await,
+            ("install", "recovery-drain-plan") => return install_recovery_plan_command(&request.args, RecoveryPlanCommand::Drain).await,
             ("install", "recovery-maintenance") => return install_update_maintenance_command(&request.args, true).await,
             ("install", "update-launch-plan") => return install_update_preparation_command(&request.args, UpdatePreparationCommand::LaunchPlan).await,
-            ("install", "update-launch") => return install_update_launch_command(&request.args).await,
+            ("install", "update-launch") => return install_launch_command(&request.args, false).await,
+            ("install", "recovery-launch-plan") => return install_recovery_plan_command(&request.args, RecoveryPlanCommand::Launch).await,
+            ("install", "recovery-launch") => return install_launch_command(&request.args, true).await,
             ("install", "update-worker-plan") => return install_update_preparation_command(&request.args, UpdatePreparationCommand::WorkerPlan).await,
-            ("install", "update-workers") => return install_update_workers_command(&request.args).await,
+            ("install", "update-workers") => return install_workers_command(&request.args, false).await,
+            ("install", "recovery-worker-plan") => return install_recovery_plan_command(&request.args, RecoveryPlanCommand::Workers).await,
+            ("install", "recovery-workers") => return install_workers_command(&request.args, true).await,
             ("install", "update-traffic-plan") => return install_update_traffic_command(&request.args, true).await,
             ("install", "update-traffic") => return install_update_traffic_command(&request.args, false).await,
             ("install", "update-ingress-plan") => return install_update_ingress_command(&request.args, true).await,

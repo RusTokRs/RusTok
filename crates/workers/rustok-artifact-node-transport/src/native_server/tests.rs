@@ -112,6 +112,7 @@ struct RecordingPort {
     serving_renewals: Mutex<Vec<ModuleStaticNativeServingRenewCommand>>,
     drain_claims: Mutex<Vec<ModuleStaticNativeDrainClaimCommand>>,
     recovery_drain_claims: Mutex<Vec<ModuleStaticNativeDrainClaimCommand>>,
+    recovery_exits: Mutex<Vec<(rustok_modules::ModuleStaticNativeRecoveryExit, String, Uuid)>>,
     drains: Mutex<Vec<ModuleStaticNativePredecessorDrainCommand>>,
 }
 
@@ -181,6 +182,16 @@ impl ModuleStaticDistributionAgentPort for RecordingPort {
     ) -> Result<Option<rustok_modules::ModuleStaticNativeRecoveryDrainWorkItem>, ModuleStaticDistributionRolloutError> {
         self.recovery_drain_claims.lock().unwrap().push(command);
         Ok(None)
+    }
+
+    async fn record_attested_native_recovery_drain(
+        &self,
+        exit: rustok_modules::ModuleStaticNativeRecoveryExit,
+        node_id: String,
+        actor_id: Uuid,
+    ) -> Result<rustok_modules::ModuleStaticNativePredecessorDrainReceipt, ModuleStaticDistributionRolloutError> {
+        self.recovery_exits.lock().unwrap().push((exit, node_id, actor_id));
+        Err(ModuleStaticDistributionRolloutError::ClaimConflict)
     }
 
     async fn record_attested_native_predecessor_drain(
@@ -639,6 +650,36 @@ async fn native_rpc_requires_its_own_certificate_and_binds_claim_heartbeat_and_r
         predecessor_rollout_id: drain_request.predecessor_rollout_id.clone(),
         dispatch_key: drain_request.idempotency_key.clone(),
     };
+    let exit = rustok_modules::ModuleStaticNativeRecoveryExit {
+        incumbent: rustok_modules::ModuleStaticNativeLaunchBootReceipt {
+            rollout_id: Uuid::parse_str(&drain_claim.predecessor_rollout_id).unwrap(),
+            node_id: execution_principal.node_id.clone(),
+            dispatch_key: Uuid::new_v4(),
+            process_id: 42,
+            artifact_digest: format!("sha256:{}", "a".repeat(64)),
+            signed_evidence_digest: format!("sha256:{}", "b".repeat(64)),
+        },
+        recovery_rollout_id: Uuid::new_v4(),
+        recovery_dispatch_key: Uuid::parse_str(&drain_claim.dispatch_key).unwrap(),
+        retained_artifact_digest: format!("sha256:{}", "c".repeat(64)),
+        rollout_state_revision: 7,
+        candidate_observation_revision: 2,
+        predecessor_observation_revision: 5,
+        trace_id: "transport-recovery-exit-test".into(),
+        correlation_id: Uuid::new_v4(),
+    };
+    let request = RecordRecoveryDrainRequest {
+        protocol_revision: revision,
+        exit_json: serde_json::to_vec(&exit).unwrap(),
+    };
+    for client in [&mut unlisted, &mut allowed, &mut drainer] {
+        assert_eq!(client.record_recovery_drain(request.clone()).await.unwrap_err().code(),
+            tonic::Code::PermissionDenied);
+    }
+    assert!(port.recovery_exits.lock().unwrap().is_empty());
+    assert_eq!(executor.record_recovery_drain(request).await.unwrap_err().code(), tonic::Code::Aborted);
+    assert_eq!(*port.recovery_exits.lock().unwrap(),
+        [(exit, execution_principal.node_id.clone(), execution_principal.actor_id)]);
     for client in [&mut unlisted, &mut allowed, &mut drainer] {
         assert_eq!(client.claim_recovery_drain(drain_claim.clone()).await.unwrap_err().code(),
             tonic::Code::PermissionDenied);

@@ -13,7 +13,7 @@ use super::{
     ModuleStaticDistributionRecoveryRequest, ModuleStaticDistributionRolloutAuthorizer,
     ModuleStaticDistributionRolloutError, ModuleStaticDistributionRolloutRequest,
     ModuleStaticNativeDrainClaimCommand, ModuleStaticNativeDrainWorkItem,
-    ModuleStaticNativeRecoveryDrainWorkItem,
+    ModuleStaticNativeRecoveryDrainWorkItem, ModuleStaticNativeRecoveryExit,
     ModuleStaticNativeLaunchClaimCommand, ModuleStaticNativeLaunchWorkItem,
     ModuleStaticNativeIngressClaimCommand, ModuleStaticNativeIngressWorkItem,
     ModuleStaticNativePredecessorDrainCommand, ModuleStaticNativePredecessorDrainReceipt,
@@ -36,6 +36,15 @@ pub trait ModuleStaticDistributionAgentPort: Send + Sync {
     {
         Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
             "native successor dispatch is not configured".into(),
+        ))
+    }
+
+    /// Recovery dispatches are never returned by the Update launch endpoint.
+    async fn claim_native_recovery_launch(
+        &self, _command: ModuleStaticNativeLaunchClaimCommand,
+    ) -> Result<Option<ModuleStaticNativeLaunchWorkItem>, ModuleStaticDistributionRolloutError> {
+        Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+            "native Recovery launch dispatch is not configured".into(),
         ))
     }
 
@@ -96,6 +105,18 @@ pub trait ModuleStaticDistributionAgentPort: Send + Sync {
     ) -> Result<Option<ModuleStaticNativeRecoveryDrainWorkItem>, ModuleStaticDistributionRolloutError> {
         Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
             "native recovery stop dispatch is not configured".into(),
+        ))
+    }
+
+    /// Only the exact serving executor can attest its Recovery exit.
+    async fn record_attested_native_recovery_drain(
+        &self,
+        _exit: ModuleStaticNativeRecoveryExit,
+        _node_id: String,
+        _actor_id: uuid::Uuid,
+    ) -> Result<ModuleStaticNativePredecessorDrainReceipt, ModuleStaticDistributionRolloutError> {
+        Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+            "native Recovery exit recording is not configured".into(),
         ))
     }
 
@@ -220,6 +241,12 @@ impl ModuleStaticDistributionAgentPort for SeaOrmModuleStaticDistributionAgentSe
         self.inner.claim_authenticated_native_launch(command).await
     }
 
+    async fn claim_native_recovery_launch(
+        &self, command: ModuleStaticNativeLaunchClaimCommand,
+    ) -> Result<Option<ModuleStaticNativeLaunchWorkItem>, ModuleStaticDistributionRolloutError> {
+        self.inner.claim_authenticated_native_recovery_launch(command).await
+    }
+
     async fn claim_native_ingress(
         &self,
         command: ModuleStaticNativeIngressClaimCommand,
@@ -260,6 +287,15 @@ impl ModuleStaticDistributionAgentPort for SeaOrmModuleStaticDistributionAgentSe
         command: ModuleStaticNativeDrainClaimCommand,
     ) -> Result<Option<ModuleStaticNativeRecoveryDrainWorkItem>, ModuleStaticDistributionRolloutError> {
         self.inner.claim_authenticated_native_recovery_drain(command).await
+    }
+
+    async fn record_attested_native_recovery_drain(
+        &self,
+        exit: ModuleStaticNativeRecoveryExit,
+        node_id: String,
+        actor_id: uuid::Uuid,
+    ) -> Result<ModuleStaticNativePredecessorDrainReceipt, ModuleStaticDistributionRolloutError> {
+        self.inner.record_authenticated_native_recovery_drain(exit, node_id, actor_id).await
     }
 
     async fn record_attested_native_predecessor_drain(

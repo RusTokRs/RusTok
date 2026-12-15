@@ -415,6 +415,28 @@ pub(super) async fn validate_serving_continuity(
     activation: &NativeActivation,
     lock_release: bool,
 ) -> Result<(), ModuleStaticDistributionRolloutError> {
+    validate_serving_continuity_inner(tx, heads, serving, activation, lock_release, false).await
+}
+
+/// Historical validation for the exact stopped incumbent. This bypasses
+/// only the stop latch, and never supplies serving authority.
+pub(super) async fn validate_stopped_recovery_continuity(
+    tx: &DatabaseTransaction,
+    heads: &NativeDrainHeads,
+    serving: &StoredServingLease,
+    activation: &NativeActivation,
+) -> Result<(), ModuleStaticDistributionRolloutError> {
+    validate_serving_continuity_inner(tx, heads, serving, activation, true, true).await
+}
+
+async fn validate_serving_continuity_inner(
+    tx: &DatabaseTransaction,
+    heads: &NativeDrainHeads,
+    serving: &StoredServingLease,
+    activation: &NativeActivation,
+    lock_release: bool,
+    allow_recorded_exit: bool,
+) -> Result<(), ModuleStaticDistributionRolloutError> {
     if activation.receipt.lease_key != serving.lease.lease_key
         || activation.receipt.activation_generation > serving.lease.generation
     {
@@ -440,7 +462,15 @@ pub(super) async fn validate_serving_continuity(
     {
         return Ok(());
     }
-    validate_recovery_preparation(tx, heads, &rollout, &release, activation).await
+    validate_recovery_preparation(
+        tx,
+        heads,
+        &rollout,
+        &release,
+        activation,
+        allow_recorded_exit,
+    )
+    .await
 }
 
 /// Staging rollback changes intent, not serving authority. Allow only the
@@ -452,6 +482,7 @@ async fn validate_recovery_preparation(
     incumbent: &ModuleStaticDistributionRollout,
     incumbent_release: &ModuleStaticDistributionRelease,
     activation: &NativeActivation,
+    allow_recorded_exit: bool,
 ) -> Result<(), ModuleStaticDistributionRolloutError> {
     let Some(candidate_id) = heads
         .state
@@ -470,6 +501,8 @@ async fn validate_recovery_preparation(
         || incumbent.rollout_revision.checked_add(1) != Some(candidate.rollout_revision)
         || candidate.topology_reference != incumbent.topology_reference
         || candidate.failure.is_some()
+        || (!allow_recorded_exit
+            && super::native_drain::native_predecessor_drain_recorded(tx, candidate_id).await?)
     {
         return Err(denied());
     }

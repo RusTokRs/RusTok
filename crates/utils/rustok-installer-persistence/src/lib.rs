@@ -30,7 +30,7 @@ pub use persistence::{
 pub use prepared_core::{
     CORE_INSTALL_PREPARATION_CONTRACT, CoreInstallPreparation, CoreInstallPreparationPayload,
     CoreInstallTarget, CoreUpdateLaunch, CoreUpdateLaunchPayload, CoreUpdateLaunchTrust,
-    PreparedCoreFiles, CORE_UPDATE_LAUNCH_CONTRACT,
+    PreparedCoreFiles, CORE_UPDATE_LAUNCH_CONTRACT, CORE_RECOVERY_LAUNCH_CONTRACT,
 };
 pub use prepared_update::{
     CORE_UPDATE_PREPARATION_CONTRACT, CoreUpdateDrainPlan, CoreUpdatePreparation, CoreUpdatePreparationPayload,
@@ -41,7 +41,7 @@ pub use seaorm_ports::{
     verify_installer_identity,
 };
 
-pub use update_launch::{CoreUpdateLaunchPlanView, authorize_core_update_launch_file};
+pub use update_launch::{CoreUpdateLaunchPlanView, authorize_core_update_launch_file, authorize_core_recovery_launch_file};
 pub use update_maintenance::{
     CORE_RECOVERY_MAINTENANCE_CONTRACT, CORE_RECOVERY_TARGET_REHEARSAL_CONTRACT, CoreRecoveryDrainTarget,
     CORE_UPDATE_MAINTENANCE_CONTRACT, CoreUpdateMaintenance, CoreUpdateMaintenancePayload,
@@ -49,7 +49,7 @@ pub use update_maintenance::{
     CoreUpdateRollbackRehearsal, CoreUpdateRollbackRehearsalOutcome, CoreUpdateRollbackRehearsalPayload,
 };
 pub use update_workers::{
-    CORE_UPDATE_WORKERS_CONTRACT, CoreUpdateWorkerPlanView, CoreUpdateWorkers,
+    CORE_RECOVERY_WORKERS_CONTRACT, CORE_UPDATE_WORKERS_CONTRACT, CoreUpdateWorkerPlanView, CoreUpdateWorkers,
     CoreUpdateWorkersPayload,
 };
 

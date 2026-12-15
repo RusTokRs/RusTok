@@ -2,7 +2,8 @@
 //! or change assignments, readiness, ingress or the observed release.
 use super::native_drain::native_drain_transaction;
 use super::native_launch::{
-    load_confirmed_native_boot, load_current_launch_decision, load_launch_plan,
+    load_confirmed_native_boot, load_confirmed_native_recovery_boot,
+    load_current_launch_decision, load_launch_plan, load_recovery_launch_plan,
 };
 use super::*;
 
@@ -43,8 +44,23 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         &self,
         boot: &ModuleStaticNativeLaunchBootReceipt,
     ) -> Result<ModuleStaticNativeWorkerPlan, ModuleStaticDistributionRolloutError> {
+        self.inspect_worker_plan(boot, false).await
+    }
+
+    pub async fn inspect_native_recovery_worker_plan(
+        &self,
+        boot: &ModuleStaticNativeLaunchBootReceipt,
+    ) -> Result<ModuleStaticNativeWorkerPlan, ModuleStaticDistributionRolloutError> {
+        self.inspect_worker_plan(boot, true).await
+    }
+
+    async fn inspect_worker_plan(
+        &self,
+        boot: &ModuleStaticNativeLaunchBootReceipt,
+        recovery: bool,
+    ) -> Result<ModuleStaticNativeWorkerPlan, ModuleStaticDistributionRolloutError> {
         let tx = native_drain_transaction(&self.db).await?;
-        let (plan, launch_expiry) = load_worker_plan(&tx, boot).await?;
+        let (plan, launch_expiry) = load_worker_plan(&tx, boot, recovery).await?;
         if rollout_lease_database_now(&tx).await? >= launch_expiry {
             return Err(worker_admission_denied());
         }
@@ -60,8 +76,31 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         node_id: &str,
     ) -> Result<(ModuleStaticNativeWorkerPlan, DateTime<Utc>), ModuleStaticDistributionRolloutError>
     {
+        self.inspect_current_worker_plan(rollout_id, node_id, false).await
+    }
+
+    pub async fn inspect_current_native_recovery_worker_plan(
+        &self,
+        rollout_id: Uuid,
+        node_id: &str,
+    ) -> Result<(ModuleStaticNativeWorkerPlan, DateTime<Utc>), ModuleStaticDistributionRolloutError>
+    {
+        self.inspect_current_worker_plan(rollout_id, node_id, true).await
+    }
+
+    async fn inspect_current_worker_plan(
+        &self,
+        rollout_id: Uuid,
+        node_id: &str,
+        recovery: bool,
+    ) -> Result<(ModuleStaticNativeWorkerPlan, DateTime<Utc>), ModuleStaticDistributionRolloutError>
+    {
         let tx = native_drain_transaction(&self.db).await?;
-        let launch = load_launch_plan(&tx, rollout_id, node_id).await?;
+        let launch = if recovery {
+            load_recovery_launch_plan(&tx, rollout_id, node_id).await?
+        } else {
+            load_launch_plan(&tx, rollout_id, node_id).await?
+        };
         let decision = load_current_launch_decision(&tx, &launch)
             .await?
             .ok_or_else(worker_admission_denied)?;
@@ -82,7 +121,7 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
             artifact_digest: launch.candidate_artifact_digest.clone(),
             process_id,
         };
-        let plan = worker_plan(launch, &boot, dispatch.actor_id)?;
+        let plan = worker_plan(launch, &boot, dispatch.actor_id, recovery)?;
         tx.commit().await.map_err(store_error)?;
         Ok((plan, decision.expires_at))
     }
@@ -92,6 +131,21 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
     pub async fn authorize_native_workers(
         &self,
         command: ModuleStaticNativeWorkerAuthorizationCommand,
+    ) -> Result<ModuleStaticNativeWorkerPlan, ModuleStaticDistributionRolloutError> {
+        self.authorize_workers(command, false).await
+    }
+
+    pub async fn authorize_native_recovery_workers(
+        &self,
+        command: ModuleStaticNativeWorkerAuthorizationCommand,
+    ) -> Result<ModuleStaticNativeWorkerPlan, ModuleStaticDistributionRolloutError> {
+        self.authorize_workers(command, true).await
+    }
+
+    async fn authorize_workers(
+        &self,
+        command: ModuleStaticNativeWorkerAuthorizationCommand,
+        recovery: bool,
     ) -> Result<ModuleStaticNativeWorkerPlan, ModuleStaticDistributionRolloutError> {
         if !valid_digest(&command.expected_plan_digest)
             || !valid_worker_evidence(&command.boot, &command.worker_evidence_digest)
@@ -104,10 +158,16 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         let tx = native_drain_transaction(&self.db).await?;
         // Same ordering as launch: the host authorizer validates authority
         // within this transaction before acquiring rollout owner locks.
-        self.authorizer
-            .authorize_native_worker_intent(&tx, &command)
-            .await?;
-        let (plan, launch_expiry) = load_worker_plan(&tx, &command.boot).await?;
+        if recovery {
+            self.authorizer
+                .authorize_native_recovery_worker_intent(&tx, &command)
+                .await?;
+        } else {
+            self.authorizer
+                .authorize_native_worker_intent(&tx, &command)
+                .await?;
+        }
+        let (plan, launch_expiry) = load_worker_plan(&tx, &command.boot, recovery).await?;
         if plan.plan_digest != command.expected_plan_digest {
             return Err(ModuleStaticDistributionRolloutError::StaleRollout);
         }
@@ -138,6 +198,28 @@ pub async fn consume_native_worker_admission(
         &ModuleStaticNativeWorkerPlan,
     ) -> Result<(), ModuleStaticDistributionRolloutError>,
 ) -> Result<ModuleStaticNativeWorkerPlan, ModuleStaticDistributionRolloutError> {
+    consume_worker_admission(db, command, verify, false).await
+}
+
+/// Trusted Recovery host boundary. An Update grant cannot admit workers here.
+pub async fn consume_native_recovery_worker_admission(
+    db: &DatabaseConnection,
+    command: ModuleStaticNativeWorkerConsumeCommand,
+    verify: impl FnOnce(
+        &ModuleStaticNativeWorkerPlan,
+    ) -> Result<(), ModuleStaticDistributionRolloutError>,
+) -> Result<ModuleStaticNativeWorkerPlan, ModuleStaticDistributionRolloutError> {
+    consume_worker_admission(db, command, verify, true).await
+}
+
+async fn consume_worker_admission(
+    db: &DatabaseConnection,
+    command: ModuleStaticNativeWorkerConsumeCommand,
+    verify: impl FnOnce(
+        &ModuleStaticNativeWorkerPlan,
+    ) -> Result<(), ModuleStaticDistributionRolloutError>,
+    recovery: bool,
+) -> Result<ModuleStaticNativeWorkerPlan, ModuleStaticDistributionRolloutError> {
     if command.admission_key.is_nil()
         || command.admission_key == command.boot.dispatch_key
         || !valid_worker_evidence(&command.boot, &command.worker_evidence_digest)
@@ -145,7 +227,7 @@ pub async fn consume_native_worker_admission(
         return Err(ModuleStaticDistributionRolloutError::InvalidCommand);
     }
     let tx = native_drain_transaction(db).await?;
-    let (plan, launch_expiry) = load_worker_plan(&tx, &command.boot).await?;
+    let (plan, launch_expiry) = load_worker_plan(&tx, &command.boot, recovery).await?;
     let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
     let handle = vec![
         backend.uuid_value(command.boot.rollout_id),
@@ -219,7 +301,7 @@ pub(super) async fn load_consumed_native_worker(
     (ModuleStaticNativeWorkerPlan, DateTime<Utc>, DateTime<Utc>),
     ModuleStaticDistributionRolloutError,
 > {
-    let (plan, launch_expiry) = load_worker_plan(tx, boot).await?;
+    let (plan, launch_expiry) = load_worker_plan(tx, boot, false).await?;
     let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
     let receipt = tx
         .query_one_raw(Statement::from_sql_and_values(
@@ -250,18 +332,28 @@ pub(super) async fn load_consumed_native_worker(
 async fn load_worker_plan(
     tx: &DatabaseTransaction,
     boot: &ModuleStaticNativeLaunchBootReceipt,
+    recovery: bool,
 ) -> Result<(ModuleStaticNativeWorkerPlan, DateTime<Utc>), ModuleStaticDistributionRolloutError> {
-    let (launch, executor_actor_id, launch_expiry) = load_confirmed_native_boot(tx, boot).await?;
-    Ok((worker_plan(launch, boot, executor_actor_id)?, launch_expiry))
+    let (launch, executor_actor_id, launch_expiry) = if recovery {
+        load_confirmed_native_recovery_boot(tx, boot).await?
+    } else {
+        load_confirmed_native_boot(tx, boot).await?
+    };
+    Ok((worker_plan(launch, boot, executor_actor_id, recovery)?, launch_expiry))
 }
 
 fn worker_plan(
     launch: ModuleStaticNativeLaunchPlan,
     boot: &ModuleStaticNativeLaunchBootReceipt,
     executor_actor_id: Uuid,
+    recovery: bool,
 ) -> Result<ModuleStaticNativeWorkerPlan, ModuleStaticDistributionRolloutError> {
     let plan_digest = digest_json(&(
-        "rustok.static_distribution.native_workers",
+        if recovery {
+            "rustok.static_distribution.native_recovery_workers"
+        } else {
+            "rustok.static_distribution.native_workers"
+        },
         &launch.launch_plan_digest,
         boot,
         executor_actor_id,

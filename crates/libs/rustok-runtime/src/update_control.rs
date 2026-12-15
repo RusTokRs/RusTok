@@ -30,6 +30,7 @@ pub struct NativeUpdateWorkerHandoff {
 
 pub const MANAGED_UPDATE_WORKER_FRAME_MAX: usize = 512;
 const PREFIX: u8 = b'U';
+const RECOVERY_WORKER_PREFIX: u8 = b'R';
 const TRAFFIC_PREFIX: u8 = b'V';
 const SERVING_PREFIX: u8 = b'Q';
 
@@ -44,13 +45,29 @@ pub struct ManagedUpdateWorkerAdmission {
 
 impl ManagedUpdateWorkerAdmission {
     pub fn encode(&self) -> io::Result<Vec<u8>> {
+        self.encode_for(PREFIX)
+    }
+
+    pub fn encode_recovery(&self) -> io::Result<Vec<u8>> {
+        self.encode_for(RECOVERY_WORKER_PREFIX)
+    }
+
+    fn encode_for(&self, prefix: u8) -> io::Result<Vec<u8>> {
         self.validate()?;
-        encode_frame(PREFIX, self)
+        encode_frame(prefix, self)
     }
 
     /// One bounded line, with an unambiguous clean EOF before the prefix.
     pub fn read(input: impl BufRead) -> io::Result<Option<Self>> {
-        let frame: Option<Self> = read_frame(PREFIX, input)?;
+        Self::read_for(PREFIX, input)
+    }
+
+    pub fn read_recovery(input: impl BufRead) -> io::Result<Option<Self>> {
+        Self::read_for(RECOVERY_WORKER_PREFIX, input)
+    }
+
+    fn read_for(prefix: u8, input: impl BufRead) -> io::Result<Option<Self>> {
+        let frame: Option<Self> = read_frame(prefix, input)?;
         if let Some(frame) = &frame {
             frame.validate()?;
         }
@@ -212,6 +229,23 @@ fn invalid_frame() -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recovery_worker_frames_are_not_update_frames() {
+        let worker = ManagedUpdateWorkerAdmission {
+            launch_dispatch: Uuid::new_v4(),
+            process_id: 42,
+            admission_key: Uuid::new_v4(),
+            worker_evidence_digest: format!("sha256:{}", "a".repeat(64)),
+        };
+        let recovery = worker.encode_recovery().unwrap();
+        let update = worker.encode().unwrap();
+        assert_eq!(ManagedUpdateWorkerAdmission::read_recovery(recovery.as_slice()).unwrap(), Some(worker));
+        assert!(ManagedUpdateWorkerAdmission::read(recovery.as_slice()).is_err());
+        assert!(ManagedUpdateWorkerAdmission::read_recovery(update.as_slice()).is_err());
+        assert!(ManagedUpdateWorkerAdmission::read_recovery(std::io::empty()).unwrap().is_none());
+    }
+
 
     #[test]
     fn successor_frames_are_bounded_and_do_not_accept_first_install_bytes() {

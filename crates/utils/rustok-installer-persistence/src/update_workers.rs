@@ -21,6 +21,7 @@ use crate::{
 };
 
 pub const CORE_UPDATE_WORKERS_CONTRACT: &str = "rustok.core_update_workers";
+pub const CORE_RECOVERY_WORKERS_CONTRACT: &str = "rustok.core_recovery_workers";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -53,12 +54,17 @@ pub struct CoreUpdateWorkerPlanView {
 }
 
 impl CoreUpdateWorkers {
-    fn verified_digest(&self, key: &str) -> Result<String, InstallExecutionError> {
+    fn verified_digest(&self, key: &str, recovery: bool) -> Result<String, InstallExecutionError> {
         let p = &self.payload;
+        let (contract, description) = if recovery {
+            (CORE_RECOVERY_WORKERS_CONTRACT, "Recovery workers")
+        } else {
+            (CORE_UPDATE_WORKERS_CONTRACT, "update workers")
+        };
         let (signer, evidence) =
-            verify_core_supervisor_evidence(p, key, &self.signature, "update workers")?;
+            verify_core_supervisor_evidence(p, key, &self.signature, description)?;
         let now = Utc::now();
-        if p.contract != CORE_UPDATE_WORKERS_CONTRACT
+        if p.contract != contract
             || p.signer_key_digest != signer
             || p.issued_at > now
             || p.expires_at <= now
@@ -89,6 +95,7 @@ impl CoreUpdateWorkers {
         plan: &ModuleStaticNativeWorkerPlan,
         digest: String,
         tools_until: DateTime<Utc>,
+        recovery: bool,
     ) -> Result<ModuleStaticNativeWorkerAuthorizationCommand, InstallExecutionError> {
         let p = &self.payload;
         if p.boot != plan.boot || p.worker_plan_digest != plan.plan_digest {
@@ -96,17 +103,18 @@ impl CoreUpdateWorkers {
                 "signed worker approval differs from the confirmed owner boot",
             ));
         }
+        let purpose = if recovery { "recovery" } else { "update" };
         Ok(ModuleStaticNativeWorkerAuthorizationCommand {
             boot: p.boot.clone(),
             expected_plan_digest: p.worker_plan_digest.clone(),
             context: ModuleCommandContext {
                 actor_id: p.actor_id,
                 tenant_id: None,
-                trace_id: format!("native-update-workers:{}", p.boot.rollout_id),
+                trace_id: format!("native-{purpose}-workers:{}", p.boot.rollout_id),
                 correlation_id: p.boot.rollout_id,
                 idempotency_key: Uuid::new_v5(
                     &Uuid::NAMESPACE_OID,
-                    format!("rustok.native.update.workers:{digest}").as_bytes(),
+                    format!("rustok.native.{purpose}.workers:{digest}").as_bytes(),
                 ),
             },
             worker_evidence_digest: digest,
@@ -119,8 +127,25 @@ impl CoreUpdateWorkers {
         host: CoreUpdateHost<'_>,
         database_url: &str,
     ) -> Result<NativeUpdateWorkerHandoff, InstallExecutionError> {
+        self.authorize_for(host, database_url, false).await
+    }
+
+    pub async fn authorize_recovery(
+        &self,
+        host: CoreUpdateHost<'_>,
+        database_url: &str,
+    ) -> Result<NativeUpdateWorkerHandoff, InstallExecutionError> {
+        self.authorize_for(host, database_url, true).await
+    }
+
+    async fn authorize_for(
+        &self,
+        host: CoreUpdateHost<'_>,
+        database_url: &str,
+        recovery: bool,
+    ) -> Result<NativeUpdateWorkerHandoff, InstallExecutionError> {
         let p = &self.payload;
-        let digest = self.verified_digest(host.supervisor_public_key)?;
+        let digest = self.verified_digest(host.supervisor_public_key, recovery)?;
         let (db, tools_until) = verify_native_update_host(
             host,
             database_url,
@@ -135,21 +160,26 @@ impl CoreUpdateWorkers {
         .await?;
         let read = ModuleControlPlane::new(db.clone())
             .static_distribution_rollout(WorkerAuthority::default(), ());
-        let plan = read
-            .inspect_native_worker_plan(&p.boot)
-            .await
-            .map_err(|cause| error(format!("exact native worker plan unavailable: {cause}")))?;
-        let command = self.command(&plan, digest, tools_until)?;
+        let plan = if recovery {
+            read.inspect_native_recovery_worker_plan(&p.boot).await
+        } else {
+            read.inspect_native_worker_plan(&p.boot).await
+        }
+        .map_err(|cause| error(format!("exact native worker plan unavailable: {cause}")))?;
+        let command = self.command(&plan, digest, tools_until, recovery)?;
         let owner = ModuleControlPlane::new(db).static_distribution_rollout(
             WorkerAuthority {
                 decision: Some(command.clone()),
+                recovery,
             },
             (),
         );
-        owner
-            .authorize_native_workers(command.clone())
-            .await
-            .map_err(|cause| error(format!("native worker admission refused: {cause}")))?;
+        if recovery {
+            owner.authorize_native_recovery_workers(command.clone()).await
+        } else {
+            owner.authorize_native_workers(command.clone()).await
+        }
+        .map_err(|cause| error(format!("native worker admission refused: {cause}")))?;
         Ok(NativeUpdateWorkerHandoff {
             rollout_id: p.boot.rollout_id,
             admission: ManagedUpdateWorkerAdmission {
@@ -166,6 +196,7 @@ impl CoreUpdateWorkers {
 #[derive(Default)]
 struct WorkerAuthority {
     decision: Option<ModuleStaticNativeWorkerAuthorizationCommand>,
+    recovery: bool,
 }
 
 fn denied() -> ModuleStaticDistributionRolloutError {
@@ -181,7 +212,19 @@ impl ModuleStaticDistributionRolloutAuthorizer for WorkerAuthority {
         _: &DatabaseTransaction,
         command: &ModuleStaticNativeWorkerAuthorizationCommand,
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
-        if self.decision.as_ref() == Some(command) && Utc::now() < command.expires_at {
+        if !self.recovery && self.decision.as_ref() == Some(command) && Utc::now() < command.expires_at {
+            Ok(())
+        } else {
+            Err(denied())
+        }
+    }
+
+    async fn authorize_native_recovery_worker_intent(
+        &self,
+        _: &DatabaseTransaction,
+        command: &ModuleStaticNativeWorkerAuthorizationCommand,
+    ) -> Result<(), ModuleStaticDistributionRolloutError> {
+        if self.recovery && self.decision.as_ref() == Some(command) && Utc::now() < command.expires_at {
             Ok(())
         } else {
             Err(denied())
@@ -273,23 +316,29 @@ mod tests {
         let trusted = STANDARD.encode(public);
         let mut signed = sign(payload.clone());
         assert_ne!(
-            signed.verified_digest(&trusted).unwrap(),
+            signed.verified_digest(&trusted, false).unwrap(),
             payload.boot.signed_evidence_digest
         );
+        assert!(signed.verified_digest(&trusted, true).is_err());
+        let mut recovery_payload = payload.clone();
+        recovery_payload.contract = CORE_RECOVERY_WORKERS_CONTRACT.into();
+        let recovery = sign(recovery_payload);
+        assert!(recovery.verified_digest(&trusted, true).is_ok());
+        assert!(recovery.verified_digest(&trusted, false).is_err());
         let wrong_key = SigningKey::from_bytes(&[9; 32]).verifying_key();
         assert!(
             signed
-                .verified_digest(&STANDARD.encode(wrong_key.to_bytes()))
+                .verified_digest(&STANDARD.encode(wrong_key.to_bytes()), false)
                 .is_err()
         );
         signed.payload.boot.process_id += 1;
-        assert!(signed.verified_digest(&trusted).is_err());
+        assert!(signed.verified_digest(&trusted, false).is_err());
         payload.contract = crate::CORE_UPDATE_LAUNCH_CONTRACT.into();
-        assert!(sign(payload.clone()).verified_digest(&trusted).is_err());
+        assert!(sign(payload.clone()).verified_digest(&trusted, false).is_err());
         payload.contract = CORE_UPDATE_WORKERS_CONTRACT.into();
         payload.expires_at = now + chrono::Duration::seconds(31);
-        assert!(sign(payload.clone()).verified_digest(&trusted).is_err());
+        assert!(sign(payload.clone()).verified_digest(&trusted, false).is_err());
         payload.expires_at = now - chrono::Duration::seconds(1);
-        assert!(sign(payload).verified_digest(&trusted).is_err());
+        assert!(sign(payload).verified_digest(&trusted, false).is_err());
     }
 }

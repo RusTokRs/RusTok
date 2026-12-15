@@ -1,4 +1,5 @@
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    println!("cargo:rerun-if-changed=proto/rustok/artifact_node/artifact_node.proto");
     let protoc = protoc_bin_vendored::protoc_bin_path()?;
     // Keep generated code reproducible without a host-installed protobuf compiler.
     unsafe {

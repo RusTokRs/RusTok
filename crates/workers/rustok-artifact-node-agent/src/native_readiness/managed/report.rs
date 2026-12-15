@@ -1,7 +1,8 @@
 //! Send local clean-exit evidence to the owner using a drain-only certificate.
 
 use rustok_artifact_node_transport::proto::{
-    ClaimPredecessorDrainRequest, RecordPredecessorDrainRequest, claim_predecessor_drain_response,
+    ClaimPredecessorDrainRequest, RecordPredecessorDrainRequest, RecordRecoveryDrainRequest,
+    claim_predecessor_drain_response,
 };
 use rustok_modules::{
     ModuleCommandContext, ModuleReconciliationPhase, ModuleStaticDistributionAssignmentWorkItem,
@@ -9,6 +10,7 @@ use rustok_modules::{
     ModuleStaticDistributionRolloutStatus, ModuleStaticDistributionTransitionKind,
     ModuleStaticNativeDrainWorkItem, ModuleStaticNativeLaunchBootReceipt,
     ModuleStaticNativePredecessorDrainReceipt, ModuleStaticNativeRecoveryDrainWorkItem,
+    ModuleStaticNativeRecoveryExit,
 };
 use std::time::Duration;
 use tokio::time::{Instant, sleep, timeout};
@@ -288,16 +290,77 @@ impl NativeRecoveryDrainClient {
             .ok_or("native recovery drain has no usable time remaining")?;
         Ok(Some(NativeRecoveryDrainPlan { work, deadline }))
     }
+    /// Report only the persisted local evidence, retrying the exact bytes
+    /// after transient transport failures. A definite denial retains the fence.
+    pub(super) async fn record_exit(
+        &mut self,
+        exit: &ModuleStaticNativeRecoveryExit,
+    ) -> Result<(), String> {
+        let request = RecordRecoveryDrainRequest {
+            protocol_revision: REVISION,
+            exit_json: serde_json::to_vec(exit)
+                .map_err(|_| "could not encode native Recovery exit")?,
+        };
+        for attempt in 0..3 {
+            let response = match timeout(
+                RPC_TIMEOUT,
+                self.controller.record_recovery_drain(request.clone()),
+            )
+            .await
+            {
+                Ok(Ok(response)) => response.into_inner(),
+                Ok(Err(error))
+                    if matches!(
+                        error.code(),
+                        tonic::Code::Unavailable | tonic::Code::DeadlineExceeded
+                    ) && attempt < 2 =>
+                {
+                    continue;
+                }
+                Ok(Err(error)) => return Err(rpc_error(error)),
+                Err(_) if attempt < 2 => continue,
+                Err(_) => {
+                    return Err(
+                        "native Recovery exit acknowledgement timed out; fence retained".into(),
+                    );
+                }
+            };
+            validate_protocol(response.protocol_revision)?;
+            let receipt = serde_json::from_slice(&response.receipt_json)
+                .map_err(|_| "invalid native Recovery exit acknowledgement".to_string())?;
+            let node_id =
+                Uuid::parse_str(&exit.incumbent.node_id).map_err(|_| "invalid Recovery node")?;
+            return validate_receipt(
+                &receipt,
+                exit.recovery_rollout_id,
+                exit.incumbent.rollout_id,
+                node_id,
+                exit.recovery_dispatch_key,
+            );
+        }
+        Err("native Recovery exit was not acknowledged; fence retained".into())
+    }
 }
 
 impl NativeRecoveryDrainPlan {
-    pub(super) fn exit_identity(&self) -> (Uuid, Uuid, String) {
-        let work = &self.work.work;
-        (
-            work.candidate.rollout_id,
-            work.dispatch_key,
-            work.candidate.assignments[0].candidate_artifact_digest.clone(),
-        )
+    pub(super) fn into_exit(
+        self,
+        incumbent: ModuleStaticNativeLaunchBootReceipt,
+    ) -> ModuleStaticNativeRecoveryExit {
+        let work = self.work.work;
+        ModuleStaticNativeRecoveryExit {
+            incumbent,
+            recovery_rollout_id: work.candidate.rollout_id,
+            recovery_dispatch_key: work.dispatch_key,
+            retained_artifact_digest: work.candidate.assignments[0]
+                .candidate_artifact_digest
+                .clone(),
+            rollout_state_revision: work.rollout_state_revision,
+            candidate_observation_revision: work.candidate.assignments[0].observation_revision,
+            predecessor_observation_revision: work.predecessor.assignments[0].observation_revision,
+            trace_id: work.trace_id,
+            correlation_id: work.correlation_id,
+        }
     }
 
     pub(super) fn is_live(&self) -> bool {

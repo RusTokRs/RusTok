@@ -18,7 +18,7 @@ use rustok_modules::{
     ModuleStaticNativeWorkerConsumeCommand,
 };
 use rustok_runtime::{
-    InstanceLayout, MANAGED_CORE_UPDATE_COMMAND, MANAGED_CORE_UPDATE_DISPATCH_ENV,
+    InstanceLayout, MANAGED_CORE_RECOVERY_COMMAND, MANAGED_CORE_UPDATE_COMMAND, MANAGED_CORE_UPDATE_DISPATCH_ENV,
     MANAGED_CORE_UPDATE_EVIDENCE_ENV, MANAGED_CORE_UPDATE_LAUNCH_FILE_ENV,
     MANAGED_CORE_UPDATE_OPS_ENV, MANAGED_CORE_UPDATE_ROLLOUT_ENV, MANAGED_CORE_UPDATE_SIGNER_ENV,
     MANAGED_UPDATE_WORKER_FRAME_MAX, ManagedUpdateServingAdmission, ManagedUpdateTrafficAdmission,
@@ -77,16 +77,7 @@ pub trait NativeIngressExchange: Send + Sync {
     }
 }
 
-/// Local evidence of clean exit, not a rollout-owner receipt or permission
-/// to start the retained artifact.
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct NativeRecoveryExit {
-    pub incumbent: ModuleStaticNativeLaunchBootReceipt,
-    pub recovery_rollout_id: Uuid,
-    pub recovery_dispatch_key: Uuid,
-    pub retained_artifact_digest: String,
-}
+pub use rustok_modules::ModuleStaticNativeRecoveryExit as NativeRecoveryExit;
 
 enum IngressExit {
     Ordinary,
@@ -110,6 +101,7 @@ pub struct NativeSuccessorIngress<'a> {
 pub struct NativeSuccessorLaunch {
     work: ModuleStaticNativeLaunchWorkItem,
     deadline: Instant,
+    recovery: bool,
 }
 
 impl NativeSuccessorLaunch {
@@ -224,6 +216,7 @@ pub struct ManagedSuccessorBoot {
     fence: FirstInstallFence,
     receipt: ModuleStaticNativeLaunchBootReceipt,
     output: BufReader<ChildStdout>,
+    recovery: bool,
     admission_attempted: bool,
     admitted_worker_key: Option<Uuid>,
     traffic_attempted: bool,
@@ -306,9 +299,13 @@ impl ManagedSuccessorBoot {
             worker_evidence_digest: command.worker_evidence_digest,
         };
         let admission_key = request.admission_key;
-        let frame = request
-            .encode()
-            .map_err(|_| "invalid successor worker admission frame")?;
+        let recovery = self.recovery;
+        let frame = if recovery {
+            request.encode_recovery()
+        } else {
+            request.encode()
+        }
+        .map_err(|_| "invalid successor worker admission frame")?;
         let stdin = self
             .child
             .stdin
@@ -323,9 +320,12 @@ impl ManagedSuccessorBoot {
                 .take((MANAGED_UPDATE_WORKER_FRAME_MAX + 1) as u64)
                 .read_until(b'\n', &mut reply)
                 .await?;
-            if ManagedUpdateWorkerAdmission::read(reply.as_slice())? != Some(request)
-                || reply.as_slice() != frame
-            {
+            let observed = if recovery {
+                ManagedUpdateWorkerAdmission::read_recovery(reply.as_slice())?
+            } else {
+                ManagedUpdateWorkerAdmission::read(reply.as_slice())?
+            };
+            if observed != Some(request) || reply.as_slice() != frame {
                 return Err(std::io::Error::other(
                     "successor worker acknowledgement differs",
                 ));
@@ -377,13 +377,24 @@ impl ManagedSuccessorBoot {
         })
     }
 
+    async fn wait_for_diagnostics(&mut self) -> Result<ModuleStaticNativeReadinessObservation, String> {
+        loop {
+            match self.observe_readiness().await {
+                Ok(observation) => return Ok(observation),
+                Err(error) if self.child.id().is_none() => return Err(error),
+                Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
+            }
+        }
+    }
+
     /// Delivers a pre-authorized one-use decision to the exact child. The
     /// acknowledgement is local only, not evidence of published ingress.
     pub async fn confirm_local_traffic(
         &mut self,
         command: ModuleStaticNativeTrafficCommand,
     ) -> Result<(), String> {
-        if self.traffic_attempted
+        if self.recovery
+            || self.traffic_attempted
             || command.boot != self.receipt
             || Some(command.worker_admission_key) != self.admitted_worker_key
             || command.loopback_port != self.loopback_port
@@ -890,6 +901,9 @@ impl ManagedSuccessorBoot {
         F: FnOnce(ModuleStaticNativeReadinessObservation) -> G,
         G: std::future::Future<Output = Result<Option<ModuleStaticNativeTrafficHandoff>, String>>,
     {
+        if self.recovery {
+            return self.drain_after_successor_failure("Recovery cannot enter the Update traffic supervisor".into()).await;
+        }
         let deadline = Instant::now() + max_wait;
         tokio::pin!(shutdown);
         let handoff = tokio::select! {
@@ -931,15 +945,7 @@ impl ManagedSuccessorBoot {
         let observation = tokio::select! {
             biased;
             _ = &mut shutdown => return self.drain().await,
-            result = tokio::time::timeout_at(ready_until, async {
-                loop {
-                    match self.observe_readiness().await {
-                        Ok(observation) => return Ok(observation),
-                        Err(error) if self.child.id().is_none() => return Err(error),
-                        Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
-                    }
-                }
-            }) => match result {
+            result = tokio::time::timeout_at(ready_until, self.wait_for_diagnostics()) => match result {
                 Ok(Ok(observation)) => observation,
                 Ok(Err(error)) => return Err(format!("successor exited before diagnostic readiness; fence retained: {error}")),
                 Err(_) => return self.drain_after_successor_failure("successor did not reach diagnostic readiness".into()).await,
@@ -1044,6 +1050,9 @@ impl ManagedSuccessorBoot {
                 let address =
                     std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, ingress.port));
                 let exchange = ingress.exchange;
+                let mut recovery_reporter = super::NativeRecoveryDrainClient::from_authenticated(
+                    ingress.observer.controller.clone(),
+                );
                 let result = self
                     .supervise_ingress_publication(
                         ingress.observer,
@@ -1080,7 +1089,9 @@ impl ManagedSuccessorBoot {
                 return match result {
                     Ok(IngressExit::Ordinary) => self.drain().await,
                     Ok(IngressExit::Recovery(result)) => {
-                        exchange.record_recovery_exit(result?).await?;
+                        let exit = result?;
+                        exchange.record_recovery_exit(exit.clone()).await?;
+                        recovery_reporter.record_exit(&exit).await?;
                         self.fence.release()
                     }
                     Err(error) => self.drain_after_successor_failure(error).await,
@@ -1117,11 +1128,7 @@ impl ManagedSuccessorBoot {
         if !status.success() {
             return Err("Recovery process did not exit cleanly; local fence retained".into());
         }
-        let (recovery_rollout_id, recovery_dispatch_key, retained_artifact_digest) = plan.exit_identity();
-        Ok(NativeRecoveryExit {
-            incumbent: self.receipt.clone(), recovery_rollout_id, recovery_dispatch_key,
-            retained_artifact_digest,
-        })
+        Ok(plan.into_exit(self.receipt.clone()))
     }
 
     async fn drain_after_successor_failure(self, error: String) -> Result<(), String> {
@@ -1129,6 +1136,82 @@ impl ManagedSuccessorBoot {
             Ok(()) => Err(error),
             Err(drain) => Err(format!("{error}; {drain}")),
         }
+    }
+
+    /// Consume a separately signed worker decision and measure diagnostics
+    /// without traffic or ingress. Keep ownership of the exact child until
+    /// explicit shutdown or the end of its original launch window.
+    pub async fn supervise_recovery_workers<F, G>(
+        mut self,
+        delivery: impl std::future::Future<
+            Output = Result<rustok_runtime::NativeUpdateWorkerHandoff, String>,
+        >,
+        record: F,
+        shutdown: impl std::future::Future<Output = ()>,
+        deadline: Instant,
+    ) -> Result<(), String>
+    where
+        F: FnOnce(ModuleStaticNativeReadinessObservation) -> G,
+        G: std::future::Future<Output = Result<(), String>>,
+    {
+        if !self.recovery {
+            return self.drain_after_successor_failure("Recovery worker supervision requires a Recovery child".into()).await;
+        }
+        tokio::pin!(shutdown);
+        let handoff = tokio::select! {
+            biased;
+            _ = &mut shutdown => return self.drain().await,
+            reason = watch_successor_exit(&mut self.child) => return Err(reason),
+            result = timeout_at(deadline, delivery) => match result {
+                Ok(Ok(handoff)) => handoff,
+                Ok(Err(error)) => return self.drain_after_successor_failure(error).await,
+                Err(_) => return self.drain_after_successor_failure("Recovery worker handoff timed out".into()).await,
+            }
+        };
+        let command = match worker_handoff_command(
+            &self.receipt, handoff, chrono::Utc::now().timestamp_millis(),
+        ) {
+            Ok(command) => command,
+            Err(error) => return self.drain_after_successor_failure(error).await,
+        };
+        let confirmed = tokio::select! {
+            biased;
+            _ = &mut shutdown => return self.drain().await,
+            result = timeout_at(deadline, self.confirm_worker_admission(command)) => result,
+        };
+        match confirmed {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => return self.drain_after_successor_failure(error).await,
+            Err(_) => return self.drain_after_successor_failure("Recovery worker admission outcome timed out".into()).await,
+        }
+        let ready_until = deadline.min(Instant::now() + Duration::from_secs(30));
+        let observation = tokio::select! {
+            biased;
+            _ = &mut shutdown => return self.drain().await,
+            result = timeout_at(ready_until, self.wait_for_diagnostics()) => match result {
+                Ok(Ok(observation)) => observation,
+                Ok(Err(error)) => return Err(format!("Recovery child exited before diagnostics; fence retained: {error}")),
+                Err(_) => return self.drain_after_successor_failure("Recovery diagnostics did not become available".into()).await,
+            }
+        };
+        let recorded = tokio::select! {
+            biased;
+            _ = &mut shutdown => return self.drain().await,
+            reason = watch_successor_exit(&mut self.child) => return Err(reason),
+            result = timeout_at(ready_until, record(observation)) => result,
+        };
+        match recorded {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => return self.drain_after_successor_failure(error).await,
+            Err(_) => return self.drain_after_successor_failure("Recovery diagnostic record timed out".into()).await,
+        }
+        tokio::select! {
+            biased;
+            _ = &mut shutdown => {},
+            _ = tokio::time::sleep_until(deadline) => {},
+            reason = watch_successor_exit(&mut self.child) => return Err(reason),
+        }
+        self.drain().await
     }
 
     /// Own the paused PID until deliberate shutdown, without emitting a
@@ -1480,7 +1563,7 @@ impl NativeReadinessObserver {
         let work = &grant.work;
         let mut child = crate::native_process::command(&snapshot)
             .map_err(|_| "could not initialize the managed successor command")?
-            .arg(MANAGED_CORE_UPDATE_COMMAND)
+            .arg(if grant.recovery { MANAGED_CORE_RECOVERY_COMMAND } else { MANAGED_CORE_UPDATE_COMMAND })
             .env(
                 MANAGED_CORE_UPDATE_LAUNCH_FILE_ENV,
                 config.signed_evidence_file,
@@ -1556,6 +1639,7 @@ impl NativeReadinessObserver {
             fence,
             receipt,
             output: reader,
+            recovery: grant.recovery,
             admission_attempted: false,
             admitted_worker_key: None,
             traffic_attempted: false,
@@ -1576,6 +1660,25 @@ impl NativeReadinessObserver {
         signed_evidence_digest: &str,
         dispatch_key: Uuid,
     ) -> Result<Option<NativeSuccessorLaunch>, String> {
+        self.claim_launch_for(predecessor, signed_evidence_digest, dispatch_key, false).await
+    }
+
+    pub async fn claim_recovery_launch(
+        &mut self,
+        predecessor: &ModuleStaticNativePredecessorDrainReceipt,
+        signed_evidence_digest: &str,
+        dispatch_key: Uuid,
+    ) -> Result<Option<NativeSuccessorLaunch>, String> {
+        self.claim_launch_for(predecessor, signed_evidence_digest, dispatch_key, true).await
+    }
+
+    async fn claim_launch_for(
+        &mut self,
+        predecessor: &ModuleStaticNativePredecessorDrainReceipt,
+        signed_evidence_digest: &str,
+        dispatch_key: Uuid,
+        recovery: bool,
+    ) -> Result<Option<NativeSuccessorLaunch>, String> {
         if predecessor.rollout_id.is_nil()
             || predecessor.predecessor_rollout_id.is_nil()
             || predecessor.idempotency_key.is_nil()
@@ -1589,16 +1692,19 @@ impl NativeReadinessObserver {
             );
         }
         let sent = Instant::now();
-        let response = timeout_at(
-            sent + RPC_TIMEOUT,
-            self.controller
-                .claim_successor_launch(ClaimSuccessorLaunchRequest {
-                    protocol_revision: REVISION,
-                    rollout_id: predecessor.rollout_id.to_string(),
-                    signed_evidence_digest: signed_evidence_digest.to_owned(),
-                    dispatch_key: dispatch_key.to_string(),
-                }),
-        )
+        let request = ClaimSuccessorLaunchRequest {
+            protocol_revision: REVISION,
+            rollout_id: predecessor.rollout_id.to_string(),
+            signed_evidence_digest: signed_evidence_digest.to_owned(),
+            dispatch_key: dispatch_key.to_string(),
+        };
+        let response = timeout_at(sent + RPC_TIMEOUT, async {
+            if recovery {
+                self.controller.claim_recovery_launch(request).await
+            } else {
+                self.controller.claim_successor_launch(request).await
+            }
+        })
         .await
         .map_err(|_| "native successor launch claim timed out")?
         .map_err(rpc_error)?
@@ -1615,7 +1721,7 @@ impl NativeReadinessObserver {
         validate_successor_work(&work, predecessor, signed_evidence_digest, dispatch_key)?;
         let deadline = successor_deadline(&work, sent, Instant::now())
             .ok_or("native successor dispatch has no usable time remaining")?;
-        Ok(Some(NativeSuccessorLaunch { work, deadline }))
+        Ok(Some(NativeSuccessorLaunch { work, deadline, recovery }))
     }
 
     /// Revalidate only the originally dispatched work after local rehashing
@@ -1629,10 +1735,11 @@ impl NativeReadinessObserver {
             return Err("native successor dispatch expired".into());
         }
         let replacement = self
-            .claim_successor_launch(
+            .claim_launch_for(
                 &grant.work.drain_receipt,
                 &grant.work.signed_evidence_digest,
                 grant.work.dispatch_key,
+                grant.recovery,
             )
             .await?
             .ok_or("owner no longer authorizes the native successor dispatch")?;
@@ -1968,6 +2075,7 @@ mod tests {
         rustok_runtime::materialize_role(&layout, request).unwrap();
         let mut dispatch = NativeSuccessorLaunch {
             work,
+            recovery: false,
             deadline: Instant::now() + Duration::from_secs(10),
         };
         let image = dispatch.verify_staged_image(&layout).await.unwrap();

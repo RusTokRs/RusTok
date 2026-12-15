@@ -205,6 +205,7 @@ pub fn resolve_instance_root_from_environment() -> Result<PathBuf, RuntimeCompos
 
 /// Worker permit on the private stdin pipe of a signed first-install Core.
 pub const MANAGED_CORE_UPDATE_COMMAND: &str = "native-managed-update";
+pub const MANAGED_CORE_RECOVERY_COMMAND: &str = "native-managed-recovery";
 pub const MANAGED_CORE_UPDATE_LAUNCH_FILE_ENV: &str = "RUSTOK_CORE_UPDATE_LAUNCH_FILE";
 pub const MANAGED_CORE_UPDATE_SIGNER_ENV: &str = "RUSTOK_CORE_UPDATE_SUPERVISOR_PUBLIC_KEY";
 pub const MANAGED_CORE_UPDATE_ROLLOUT_ENV: &str = "RUSTOK_CORE_UPDATE_ROLLOUT_ID";

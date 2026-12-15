@@ -348,9 +348,32 @@ performed afterwards.
 - [x] Use the journal and exact-process checks in the opted-in supervisor.
   The disposable Content fixture verified withdrawal of loopback ingress,
   clean exit of the exact PID and a one-use local exit record.
-- [ ] Record the exact exit with the owner, then verify authorized launch
-  and observed cutover to the retained artifact with user data preserved. A registered grant, a dispatch receipt, or a fixture restart
-  alone is not a rollback. Follow the
+- [x] Record the exact exit with the owner over Recovery-only mTLS; a retry
+  returns the same receipt and no stop or launch authority. The disposable
+  Content fixture verified one durable record for the exact PID and dispatch,
+  while the observed rollout stayed unchanged.
+- [x] Verify separate signed authorization for paused Recovery launch against
+  the durable exit receipt, exact retained artifact and still-matching journal.
+  The Content fixture rejected the wrong exit and the Update command, then
+  accepted an exact retry without dispatch, boot, or traffic.
+- [x] Deliver Recovery launch over its execution-only RPC and verify the
+  retained PID, image digest and matching owner boot acknowledgement. The
+  disposable Content fixture used a retained image supporting the Recovery
+  boot protocol and verified that the application listener, workers, and
+  cutover were not started.
+- [x] Add separate signed Recovery worker authorization for the confirmed
+  retained PID. Update evidence and a PID that does not match the owner boot
+  are refused. The grant is persisted without starting workers or opening
+  an application listener.
+- [x] Consume that grant once in the exact Recovery process and measure
+  diagnostics-only readiness without migrating or exposing business routes.
+  Browser-smoke's disabled Email degrades readiness by design; the healthy
+  Content fixture uses a loopback TLS SMTP probe and requires `Ok` without
+  opening GraphQL or login.
+- [ ] Observe separately authorized traffic cutover to the retained
+  artifact with user data preserved. A registered
+  grant, a dispatch receipt, or a fixture restart alone is not a rollback.
+  Follow the
   [module release and rollback plan](../../../../docs/modules/module-release-rollback-plan.md).
 
 Record the [developer quickstart scenario](../../rustok-cli/docs/implementation-plan.md#first-developer-scenario)

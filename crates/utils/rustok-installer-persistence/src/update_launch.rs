@@ -29,6 +29,7 @@ pub struct CoreUpdateLaunchPlanView {
     pub policy_revision: String,
     pub launch_plan_digest: String,
     pub drain_evidence_digest: String,
+    pub drain_dispatch_key: Uuid,
     pub artifact_digest: String,
 }
 
@@ -42,6 +43,7 @@ impl CoreUpdateLaunchPlanView {
             policy_revision: plan.candidate.policy_revision,
             launch_plan_digest: plan.launch_plan_digest,
             drain_evidence_digest: plan.drain_receipt.evidence_digest,
+            drain_dispatch_key: plan.drain_receipt.idempotency_key,
             artifact_digest: plan.candidate_artifact_digest,
         }
     }
@@ -53,10 +55,27 @@ pub async fn authorize_core_update_launch_file(
     launch_file: &Path,
     schema_evidence_file: &Path,
 ) -> Result<NativeUpdateLaunchHandoff, InstallExecutionError> {
+    authorize_launch_file(host, database_url, launch_file, schema_evidence_file, false).await
+}
+
+pub async fn authorize_core_recovery_launch_file(
+    host: CoreUpdateHost<'_>, database_url: &str, launch_file: &Path, schema_evidence_file: &Path,
+) -> Result<NativeUpdateLaunchHandoff, InstallExecutionError> {
+    authorize_launch_file(host, database_url, launch_file, schema_evidence_file, true).await
+}
+
+async fn authorize_launch_file(
+    host: CoreUpdateHost<'_>, database_url: &str, launch_file: &Path, schema_evidence_file: &Path,
+    recovery: bool,
+) -> Result<NativeUpdateLaunchHandoff, InstallExecutionError> {
     let (launch, launch_file_digest) = load_launch_document(launch_file)?;
     let p = &launch.payload;
     let key = host.supervisor_public_key;
-    let signed = launch.verify_trusted_signature(key)?;
+    let signed = if recovery {
+        launch.verify_recovery_signature(key)?
+    } else {
+        launch.verify_trusted_signature(key)?
+    };
     if !schema_evidence_file.is_absolute()
         || p.node_id.is_nil()
         || p.rollout_id.is_nil()
@@ -93,35 +112,30 @@ pub async fn authorize_core_update_launch_file(
     // rederives the same digest in the authorizing transaction below.
     let read = ModuleControlPlane::new(db.clone())
         .static_distribution_rollout(LaunchAuthority::default(), ());
-    let plan = read
-        .inspect_native_launch_plan(p.rollout_id, &p.node_id.to_string())
-        .await
-        .map_err(|cause| {
-            error(format!(
-                "native launch requires a current confirmed stop: {cause}"
-            ))
-        })?;
-    let mut command = launch.verify_for_launch(
-        CoreUpdateLaunchTrust {
-            supervisor_public_key: key,
-            placement: &p.placement,
-            target: &p.target,
-            operations_release_id: ops,
-        },
-        &plan,
-        launch_context(p.actor_id, p.rollout_id, &signed),
-    )?;
+    let node = p.node_id.to_string();
+    let plan = if recovery {
+        read.inspect_native_recovery_launch_plan(p.rollout_id, &node).await
+    } else {
+        read.inspect_native_launch_plan(p.rollout_id, &node).await
+    }.map_err(|cause| error(format!("native launch requires a current confirmed stop: {cause}")))?;
+    let trust = CoreUpdateLaunchTrust {
+        supervisor_public_key: key, placement: &p.placement, target: &p.target, operations_release_id: ops,
+    };
+    let context = launch_context(p.actor_id, p.rollout_id, &signed);
+    let mut command = if recovery {
+        launch.verify_for_recovery_launch(trust, &plan, context)?
+    } else {
+        launch.verify_for_launch(trust, &plan, context)?
+    };
     command.expires_at = command.expires_at.min(tools_until);
     let owner = ModuleControlPlane::new(db).static_distribution_rollout(
-        LaunchAuthority {
-            decision: Some((command.clone(), p.issued_at)),
-        },
-        (),
+        LaunchAuthority { decision: Some((command.clone(), p.issued_at, recovery)) }, (),
     );
-    owner
-        .authorize_native_launch(command.clone())
-        .await
-        .map_err(|cause| error(format!("native successor launch refused: {cause}")))?;
+    if recovery {
+        owner.authorize_native_recovery_launch(command.clone()).await
+    } else {
+        owner.authorize_native_launch(command.clone()).await
+    }.map_err(|cause| error(format!("native successor launch refused: {cause}")))?;
     Ok(NativeUpdateLaunchHandoff {
         rollout_id: p.rollout_id,
         predecessor_rollout_id: p.predecessor_rollout_id,
@@ -173,7 +187,18 @@ fn launch_context(actor: Uuid, rollout: Uuid, digest: &str) -> ModuleCommandCont
 
 #[derive(Default)]
 struct LaunchAuthority {
-    decision: Option<(ModuleStaticNativeLaunchAuthorizationCommand, DateTime<Utc>)>,
+    decision: Option<(ModuleStaticNativeLaunchAuthorizationCommand, DateTime<Utc>, bool)>,
+}
+
+impl LaunchAuthority {
+    fn authorize_exact(&self, command: &ModuleStaticNativeLaunchAuthorizationCommand, recovery: bool)
+        -> Result<(), ModuleStaticDistributionRolloutError>
+    {
+        let now = Utc::now();
+        self.decision.as_ref().filter(|(expected, issued, is_recovery)| {
+            recovery == *is_recovery && command == expected && *issued <= now && now < expected.expires_at
+        }).map(|_| ()).ok_or_else(denied)
+    }
 }
 
 fn denied() -> ModuleStaticDistributionRolloutError {
@@ -189,14 +214,13 @@ impl ModuleStaticDistributionRolloutAuthorizer for LaunchAuthority {
         _: &DatabaseTransaction,
         command: &ModuleStaticNativeLaunchAuthorizationCommand,
     ) -> Result<(), ModuleStaticDistributionRolloutError> {
-        let now = Utc::now();
-        if self.decision.as_ref().is_some_and(|(expected, issued)| {
-            command == expected && *issued <= now && now < expected.expires_at
-        }) {
-            Ok(())
-        } else {
-            Err(denied())
-        }
+        self.authorize_exact(command, false)
+    }
+
+    async fn authorize_native_recovery_launch_intent(
+        &self, _: &DatabaseTransaction, command: &ModuleStaticNativeLaunchAuthorizationCommand,
+    ) -> Result<(), ModuleStaticDistributionRolloutError> {
+        self.authorize_exact(command, true)
     }
 
     async fn authorize_request(

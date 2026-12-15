@@ -332,6 +332,7 @@ async fn spawn_proxy_fixture(root: &Path, frames: &str) -> ManagedSuccessorBoot 
         fence,
         receipt,
         output,
+        recovery: false,
         admission_attempted: false,
         admitted_worker_key: None,
         traffic_attempted: false,

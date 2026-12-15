@@ -14,7 +14,7 @@ use rustok_modules::{
     ModuleStaticNativeLaunchBootCommand, ModuleStaticNativeLaunchBootReceipt,
     ModuleStaticNativeServingLease, ModuleStaticNativeTrafficCommand,
     ModuleStaticNativeWorkerConsumeCommand, confirm_native_serving_continuity,
-    consume_native_traffic, consume_native_worker_admission, record_native_launch_boot,
+    consume_native_recovery_worker_admission, consume_native_traffic, consume_native_worker_admission, record_native_launch_boot, record_native_recovery_launch_boot,
     revalidate_native_traffic, verify_native_serving_lease,
 };
 use rustok_runtime::{
@@ -102,7 +102,7 @@ pub async fn run_managed_update() -> Result<()> {
     let verified = tokio::select! {
         biased;
         signal = &mut shutdown => return signal,
-        result = verify_and_record_boot() => result?,
+        result = verify_and_record_boot(false) => result?,
     };
     {
         let mut pipe = std::io::stdout().lock();
@@ -122,7 +122,7 @@ pub async fn run_managed_update() -> Result<()> {
     tokio::select! {
         biased;
         signal = &mut shutdown => return signal,
-        result = verified.consume_workers(&frame) => result?,
+        result = verified.consume_workers(&frame, false) => result?,
     }
     {
         let mut pipe = std::io::stdout().lock();
@@ -167,6 +167,105 @@ pub async fn run_managed_update() -> Result<()> {
         permit.send_replace(CoreAdmission::Closed);
         result
     };
+    run_with_shutdown(true, Some(admission), Some(startup), lifetime).await
+}
+
+/// The Recovery pipe admits at most one independent worker decision. It
+/// never accepts Update worker, traffic, or serving frames.
+pub async fn run_managed_recovery() -> Result<()> {
+    let (request, incoming) = tokio::sync::oneshot::channel();
+    let (finished, ended) = tokio::sync::oneshot::channel();
+    let (permit, admission) = tokio::sync::watch::channel(CoreAdmission::Waiting);
+    let pipe_permit = permit.clone();
+    std::thread::Builder::new()
+        .name("rustok-recovery-stdin".into())
+        .spawn(move || {
+            let mut input = std::io::stdin().lock();
+            let result = (|| {
+                let Some(frame) = ManagedUpdateWorkerAdmission::read_recovery(&mut input)? else {
+                    return Ok(());
+                };
+                if request.send(frame).is_err() {
+                    return Ok(());
+                }
+                read_managed_shutdown(input)
+            })();
+            pipe_permit.send_replace(CoreAdmission::Closed);
+            let _ = finished.send(result);
+        })?;
+    let shutdown = async {
+        tokio::select! {
+            biased;
+            result = ended => {
+                result.map_err(|_| Error::Message("Recovery control watcher exited".into()))??;
+                Ok(())
+            },
+            signal = wait_for_shutdown_signal() => signal,
+        }
+    };
+    tokio::pin!(shutdown);
+    let verified = tokio::select! {
+        biased;
+        result = &mut shutdown => return result,
+        result = verify_and_record_boot(true) => result?,
+    };
+    let launch_expires_at = verified.launch.payload.expires_at;
+    let remaining = (launch_expires_at - chrono::Utc::now())
+        .to_std()
+        .map_err(|_| Error::BadRequest("managed Recovery launch expired".into()))?;
+    let deadline = Instant::now() + remaining;
+    {
+        let mut pipe = std::io::stdout().lock();
+        serde_json::to_writer(&mut pipe, &verified.receipt)
+            .map_err(|_| Error::Message("cannot encode managed Recovery boot receipt".into()))?;
+        pipe.write_all(b"\n")?;
+        pipe.flush()?;
+    }
+    let lifetime = async {
+        let result = tokio::select! {
+            biased;
+            result = &mut shutdown => result,
+            _ = sleep_until(deadline) => Ok(()),
+        };
+        permit.send_replace(CoreAdmission::Closed);
+        result
+    };
+    tokio::pin!(lifetime);
+    let frame = tokio::select! {
+        biased;
+        result = &mut lifetime => return result,
+        result = incoming => match result {
+            Ok(frame) => frame,
+            Err(_) => return lifetime.await,
+        },
+    };
+    tokio::select! {
+        biased;
+        result = &mut lifetime => return result,
+        result = verified.consume_workers(&frame, true) => result?,
+    }
+    {
+        let mut pipe = std::io::stdout().lock();
+        pipe.write_all(&frame.encode_recovery()?)?;
+        pipe.flush()?;
+    }
+    if !permit.send_if_modified(|phase| {
+        if *phase != CoreAdmission::Waiting {
+            return false;
+        }
+        *phase = CoreAdmission::Workers;
+        true
+    }) {
+        return lifetime.await;
+    }
+
+    let startup = AdmittedWorkerStartup {
+        database_uri: verified.database_uri.clone(),
+        target: verified.launch.payload.target.clone(),
+        launch_expires_at,
+    };
+    // Only the diagnostics phase is reachable in Recovery. The shared
+    // managed host enforces loopback, the admitted database and no migrations.
     run_with_shutdown(true, Some(admission), Some(startup), lifetime).await
 }
 
@@ -407,7 +506,11 @@ impl VerifiedBoot {
         }
     }
 
-    async fn consume_workers(&self, frame: &ManagedUpdateWorkerAdmission) -> Result<()> {
+    async fn consume_workers(
+        &self,
+        frame: &ManagedUpdateWorkerAdmission,
+        recovery: bool,
+    ) -> Result<()> {
         if frame.launch_dispatch != self.receipt.dispatch_key
             || frame.process_id != self.receipt.process_id
             || frame.process_id != std::process::id()
@@ -424,29 +527,31 @@ impl VerifiedBoot {
                 "worker admission target no longer matches the signed database".into(),
             ));
         }
-        consume_native_worker_admission(
-            &self.db,
-            ModuleStaticNativeWorkerConsumeCommand {
-                boot: self.receipt.clone(),
-                admission_key: frame.admission_key,
-                worker_evidence_digest: frame.worker_evidence_digest.clone(),
-            },
-            |plan| {
-                verify_owner_launch(
-                    &self.launch,
-                    CoreUpdateLaunchTrust {
-                        supervisor_public_key: &self.key,
-                        placement: self.layout.placement(),
-                        target: &target,
-                        operations_release_id: self.operations_release_id,
-                    },
-                    &plan.launch,
-                    self.receipt.dispatch_key,
-                    &self.receipt.signed_evidence_digest,
-                )
-            },
-        )
-        .await
+        let command = ModuleStaticNativeWorkerConsumeCommand {
+            boot: self.receipt.clone(),
+            admission_key: frame.admission_key,
+            worker_evidence_digest: frame.worker_evidence_digest.clone(),
+        };
+        let verify = |plan: &rustok_modules::ModuleStaticNativeWorkerPlan| {
+            verify_owner_launch(
+                &self.launch,
+                CoreUpdateLaunchTrust {
+                    supervisor_public_key: &self.key,
+                    placement: self.layout.placement(),
+                    target: &target,
+                    operations_release_id: self.operations_release_id,
+                },
+                &plan.launch,
+                self.receipt.dispatch_key,
+                &self.receipt.signed_evidence_digest,
+                recovery,
+            )
+        };
+        if recovery {
+            consume_native_recovery_worker_admission(&self.db, command, verify).await
+        } else {
+            consume_native_worker_admission(&self.db, command, verify).await
+        }
         .map_err(|_| {
             Error::BadRequest("managed successor has no current matching worker admission".into())
         })?;
@@ -454,7 +559,7 @@ impl VerifiedBoot {
     }
 }
 
-async fn verify_and_record_boot() -> Result<VerifiedBoot> {
+async fn verify_and_record_boot(recovery: bool) -> Result<VerifiedBoot> {
     if [
         "RUSTOK_CORE_INSTALL_PREPARATION_FILE",
         "RUSTOK_CORE_INSTALL_SUPERVISOR_PUBLIC_KEY",
@@ -501,6 +606,7 @@ async fn verify_and_record_boot() -> Result<VerifiedBoot> {
             rollout_id,
             node_id,
             operations_release_id,
+            recovery,
         )?;
         let layout = rustok_runtime::resolve_instance_layout_from_environment().map_err(|_| {
             Error::BadRequest("cannot resolve the managed successor instance".into())
@@ -575,37 +681,27 @@ async fn verify_and_record_boot() -> Result<VerifiedBoot> {
         ));
     }
 
-    let expected = launch
-        .verify_trusted_signature(&key)
-        .map_err(install_error)?;
-    let receipt = record_native_launch_boot(
-        &db,
-        ModuleStaticNativeLaunchBootCommand {
-            rollout_id,
-            node_id: node_id.to_string(),
-            dispatch_key,
-            signed_evidence_digest: expected.clone(),
-            process_id: std::process::id(),
+    let expected = if recovery {
+        launch.verify_recovery_signature(&key)
+    } else {
+        launch.verify_trusted_signature(&key)
+    }.map_err(install_error)?;
+    let command = ModuleStaticNativeLaunchBootCommand {
+        rollout_id, node_id: node_id.to_string(), dispatch_key,
+        signed_evidence_digest: expected.clone(), process_id: std::process::id(),
+    };
+    let verify = |plan: &rustok_modules::ModuleStaticNativeLaunchPlan| verify_owner_launch(
+        &launch,
+        CoreUpdateLaunchTrust {
+            supervisor_public_key: &key, placement: layout.placement(), target: &target, operations_release_id,
         },
-        |plan| {
-            verify_owner_launch(
-                &launch,
-                CoreUpdateLaunchTrust {
-                    supervisor_public_key: &key,
-                    placement: layout.placement(),
-                    target: &target,
-                    operations_release_id,
-                },
-                plan,
-                dispatch_key,
-                &expected,
-            )
-        },
-    )
-    .await
-    .map_err(|_| {
-        Error::BadRequest("managed successor has no current matching owner dispatch".into())
-    })?;
+        plan, dispatch_key, &expected, recovery,
+    );
+    let receipt = if recovery {
+        record_native_recovery_launch_boot(&db, command, verify).await
+    } else {
+        record_native_launch_boot(&db, command, verify).await
+    }.map_err(|_| Error::BadRequest("managed successor has no current matching owner dispatch".into()))?;
     Ok(VerifiedBoot {
         receipt,
         db,
@@ -641,18 +737,17 @@ fn verify_owner_launch(
     plan: &rustok_modules::ModuleStaticNativeLaunchPlan,
     dispatch_key: Uuid,
     expected: &str,
+    recovery: bool,
 ) -> std::result::Result<(), ModuleStaticDistributionRolloutError> {
-    let checked = launch.verify_for_launch(
-        trust,
-        plan,
-        ModuleCommandContext {
-            actor_id: launch.payload.actor_id,
-            tenant_id: None,
-            trace_id: "managed-successor-boot".into(),
-            correlation_id: dispatch_key,
-            idempotency_key: dispatch_key,
-        },
-    );
+    let context = ModuleCommandContext {
+        actor_id: launch.payload.actor_id, tenant_id: None, trace_id: "managed-successor-boot".into(),
+        correlation_id: dispatch_key, idempotency_key: dispatch_key,
+    };
+    let checked = if recovery {
+        launch.verify_for_recovery_launch(trust, plan, context)
+    } else {
+        launch.verify_for_launch(trust, plan, context)
+    };
     match checked {
         Ok(verified) if verified.signed_evidence_digest == expected => Ok(()),
         _ => Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
@@ -668,10 +763,13 @@ fn authenticate_local_launch(
     rollout: Uuid,
     node: Uuid,
     operations_release: Uuid,
+    recovery: bool,
 ) -> Result<()> {
-    let actual_evidence = launch
-        .verify_trusted_signature(key)
-        .map_err(install_error)?;
+    let actual_evidence = if recovery {
+        launch.verify_recovery_signature(key)
+    } else {
+        launch.verify_trusted_signature(key)
+    }.map_err(install_error)?;
     if actual_evidence != expected_evidence
         || launch.payload.rollout_id != rollout
         || launch.payload.node_id != node

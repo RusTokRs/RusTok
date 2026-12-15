@@ -1,8 +1,8 @@
 //! Operator-side successor authorization. Neither the stop journal nor this
 //! inspection can be used by a native agent to claim worker or traffic work.
 use super::native_drain::{
-    load_launch_predecessor_receipt, load_native_drain_plan, lock_native_drain_heads,
-    native_drain_assignments, native_drain_transaction,
+    load_launch_predecessor_receipt, load_native_drain_plan, load_stopped_recovery_drain_plan,
+    lock_native_drain_heads, native_drain_assignments, native_drain_transaction,
 };
 use super::*;
 
@@ -101,6 +101,19 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         Ok(plan)
     }
 
+    /// Read the exact retained artifact and recorded exit after Recovery.
+    /// This cannot issue executable work or grant workers or traffic.
+    pub async fn inspect_native_recovery_launch_plan(
+        &self,
+        rollout_id: Uuid,
+        node_id: &str,
+    ) -> Result<ModuleStaticNativeLaunchPlan, ModuleStaticDistributionRolloutError> {
+        let tx = native_drain_transaction(&self.db).await?;
+        let plan = load_recovery_launch_plan(&tx, rollout_id, node_id).await?;
+        tx.commit().await.map_err(store_error)?;
+        Ok(plan)
+    }
+
     /// Revalidate a stored decision for the exact independently verified
     /// evidence at the owner clock. This trusted host read, like inspection,
     /// does not issue executable work, a worker lease, or ingress authority.
@@ -138,6 +151,18 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         command: ModuleStaticNativeLaunchClaimCommand,
     ) -> Result<Option<ModuleStaticNativeLaunchWorkItem>, ModuleStaticDistributionRolloutError>
     {
+        self.claim_launch(command, false).await
+    }
+
+    pub(super) async fn claim_authenticated_native_recovery_launch(
+        &self, command: ModuleStaticNativeLaunchClaimCommand,
+    ) -> Result<Option<ModuleStaticNativeLaunchWorkItem>, ModuleStaticDistributionRolloutError> {
+        self.claim_launch(command, true).await
+    }
+
+    async fn claim_launch(
+        &self, command: ModuleStaticNativeLaunchClaimCommand, recovery: bool,
+    ) -> Result<Option<ModuleStaticNativeLaunchWorkItem>, ModuleStaticDistributionRolloutError> {
         if command.rollout_id.is_nil()
             || command.dispatch_key.is_nil()
             || command.actor_id.is_nil()
@@ -147,7 +172,11 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
             return Err(ModuleStaticDistributionRolloutError::InvalidCommand);
         }
         let tx = native_drain_transaction(&self.db).await?;
-        let plan = match load_launch_plan(&tx, command.rollout_id, &command.node_id).await {
+        let plan = match if recovery {
+            load_recovery_launch_plan(&tx, command.rollout_id, &command.node_id).await
+        } else {
+            load_launch_plan(&tx, command.rollout_id, &command.node_id).await
+        } {
             Ok(plan) => plan,
             Err(
                 ModuleStaticDistributionRolloutError::StaleRollout
@@ -160,6 +189,11 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
             }
             Err(error) => return Err(error),
         };
+        if recovery && !super::native_drain::is_recovery_stop_executor(
+            &tx, command.rollout_id, plan.drain_receipt.idempotency_key, command.actor_id,
+        ).await? {
+            return Ok(None);
+        }
         let Some(decision) =
             load_launch_decision(&tx, &plan, &command.signed_evidence_digest).await?
         else {
@@ -217,6 +251,21 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         &self,
         command: ModuleStaticNativeLaunchAuthorizationCommand,
     ) -> Result<ModuleStaticNativeLaunchPlan, ModuleStaticDistributionRolloutError> {
+        self.authorize_launch(command, false).await
+    }
+
+    pub async fn authorize_native_recovery_launch(
+        &self,
+        command: ModuleStaticNativeLaunchAuthorizationCommand,
+    ) -> Result<ModuleStaticNativeLaunchPlan, ModuleStaticDistributionRolloutError> {
+        self.authorize_launch(command, true).await
+    }
+
+    async fn authorize_launch(
+        &self,
+        command: ModuleStaticNativeLaunchAuthorizationCommand,
+        recovery: bool,
+    ) -> Result<ModuleStaticNativeLaunchPlan, ModuleStaticDistributionRolloutError> {
         if command.rollout_id.is_nil()
             || !valid_text(&command.node_id, MAX_NODE_ID_BYTES)
             || !valid_digest(&command.expected_launch_plan_digest)
@@ -227,10 +276,17 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
             return Err(ModuleStaticDistributionRolloutError::InvalidCommand);
         }
         let tx = native_drain_transaction(&self.db).await?;
-        self.authorizer
-            .authorize_native_launch_intent(&tx, &command)
-            .await?;
-        let plan = load_launch_plan(&tx, command.rollout_id, &command.node_id).await?;
+        let plan = if recovery {
+            self.authorizer
+                .authorize_native_recovery_launch_intent(&tx, &command)
+                .await?;
+            load_recovery_launch_plan(&tx, command.rollout_id, &command.node_id).await?
+        } else {
+            self.authorizer
+                .authorize_native_launch_intent(&tx, &command)
+                .await?;
+            load_launch_plan(&tx, command.rollout_id, &command.node_id).await?
+        };
         if plan.launch_plan_digest != command.expected_launch_plan_digest {
             return Err(ModuleStaticDistributionRolloutError::StaleRollout);
         }
@@ -263,6 +319,25 @@ pub async fn record_native_launch_boot(
         &ModuleStaticNativeLaunchPlan,
     ) -> Result<(), ModuleStaticDistributionRolloutError>,
 ) -> Result<ModuleStaticNativeLaunchBootReceipt, ModuleStaticDistributionRolloutError> {
+    record_launch_boot(db, command, verify, false).await
+}
+
+/// Recovery boot is a distinct, paused acknowledgement. The Update worker
+/// gate uses only its Update plan and cannot consume this receipt.
+pub async fn record_native_recovery_launch_boot(
+    db: &DatabaseConnection,
+    command: ModuleStaticNativeLaunchBootCommand,
+    verify: impl FnOnce(&ModuleStaticNativeLaunchPlan) -> Result<(), ModuleStaticDistributionRolloutError>,
+) -> Result<ModuleStaticNativeLaunchBootReceipt, ModuleStaticDistributionRolloutError> {
+    record_launch_boot(db, command, verify, true).await
+}
+
+async fn record_launch_boot(
+    db: &DatabaseConnection,
+    command: ModuleStaticNativeLaunchBootCommand,
+    verify: impl FnOnce(&ModuleStaticNativeLaunchPlan) -> Result<(), ModuleStaticDistributionRolloutError>,
+    recovery: bool,
+) -> Result<ModuleStaticNativeLaunchBootReceipt, ModuleStaticDistributionRolloutError> {
     if command.rollout_id.is_nil()
         || command.dispatch_key.is_nil()
         || command.process_id == 0
@@ -272,7 +347,11 @@ pub async fn record_native_launch_boot(
         return Err(ModuleStaticDistributionRolloutError::InvalidCommand);
     }
     let tx = native_drain_transaction(db).await?;
-    let plan = load_launch_plan(&tx, command.rollout_id, &command.node_id).await?;
+    let plan = if recovery {
+        load_recovery_launch_plan(&tx, command.rollout_id, &command.node_id).await?
+    } else {
+        load_launch_plan(&tx, command.rollout_id, &command.node_id).await?
+    };
     let decision = load_launch_decision(&tx, &plan, &command.signed_evidence_digest)
         .await?
         .ok_or(ModuleStaticDistributionRolloutError::ClaimConflict)?;
@@ -319,6 +398,24 @@ pub(super) async fn load_confirmed_native_boot(
     boot: &ModuleStaticNativeLaunchBootReceipt,
 ) -> Result<(ModuleStaticNativeLaunchPlan, Uuid, DateTime<Utc>), ModuleStaticDistributionRolloutError>
 {
+    validate_boot_receipt(boot)?;
+    let plan = load_launch_plan(tx, boot.rollout_id, &boot.node_id).await?;
+    resolve_confirmed_boot(tx, boot, plan).await
+}
+
+pub(super) async fn load_confirmed_native_recovery_boot(
+    tx: &DatabaseTransaction,
+    boot: &ModuleStaticNativeLaunchBootReceipt,
+) -> Result<(ModuleStaticNativeLaunchPlan, Uuid, DateTime<Utc>), ModuleStaticDistributionRolloutError>
+{
+    validate_boot_receipt(boot)?;
+    let plan = load_recovery_launch_plan(tx, boot.rollout_id, &boot.node_id).await?;
+    resolve_confirmed_boot(tx, boot, plan).await
+}
+
+fn validate_boot_receipt(
+    boot: &ModuleStaticNativeLaunchBootReceipt,
+) -> Result<(), ModuleStaticDistributionRolloutError> {
     if boot.rollout_id.is_nil()
         || boot.dispatch_key.is_nil()
         || boot.process_id == 0
@@ -328,7 +425,15 @@ pub(super) async fn load_confirmed_native_boot(
     {
         return Err(ModuleStaticDistributionRolloutError::InvalidCommand);
     }
-    let plan = load_launch_plan(tx, boot.rollout_id, &boot.node_id).await?;
+    Ok(())
+}
+
+async fn resolve_confirmed_boot(
+    tx: &DatabaseTransaction,
+    boot: &ModuleStaticNativeLaunchBootReceipt,
+    plan: ModuleStaticNativeLaunchPlan,
+) -> Result<(ModuleStaticNativeLaunchPlan, Uuid, DateTime<Utc>), ModuleStaticDistributionRolloutError>
+{
     if plan.candidate_artifact_digest != boot.artifact_digest {
         return Err(ModuleStaticDistributionRolloutError::ClaimConflict);
     }
@@ -354,14 +459,41 @@ pub(super) async fn load_launch_plan(
     // The old process is already stopped. Its exact claim remains part of
     // evidence, but renewal or a currently live process is not required.
     let plan = load_native_drain_plan(tx, &heads, rollout_id, node_id, false).await?;
+    launch_plan_from_drain(
+        tx,
+        plan,
+        node_id,
+        "rustok.static_distribution.native_launch",
+    )
+    .await
+}
+
+pub(super) async fn load_recovery_launch_plan(
+    tx: &DatabaseTransaction,
+    rollout_id: Uuid,
+    node_id: &str,
+) -> Result<ModuleStaticNativeLaunchPlan, ModuleStaticDistributionRolloutError> {
+    let heads = lock_native_drain_heads(tx).await?;
+    let plan = load_stopped_recovery_drain_plan(tx, &heads, rollout_id, node_id).await?;
+    launch_plan_from_drain(
+        tx,
+        plan,
+        node_id,
+        "rustok.static_distribution.native_recovery_launch",
+    )
+    .await
+}
+
+async fn launch_plan_from_drain(
+    tx: &DatabaseTransaction,
+    plan: ModuleStaticNativeDrainPlan,
+    node_id: &str,
+    domain: &str,
+) -> Result<ModuleStaticNativeLaunchPlan, ModuleStaticDistributionRolloutError> {
     let drain_receipt = load_launch_predecessor_receipt(tx, &plan, node_id).await?;
     let (next, _) = native_drain_assignments(&plan.candidate, &plan.predecessor, node_id)?;
-    let launch_plan_digest = digest_json(&(
-        "rustok.static_distribution.native_launch",
-        &plan.plan_digest,
-        &drain_receipt,
-    ))
-    .map_err(promotion_error)?;
+    let launch_plan_digest =
+        digest_json(&(domain, &plan.plan_digest, &drain_receipt)).map_err(promotion_error)?;
     Ok(ModuleStaticNativeLaunchPlan {
         launch_plan_digest,
         node_id: node_id.to_owned(),

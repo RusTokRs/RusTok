@@ -2037,9 +2037,35 @@ backend preflight.
   PID/listener before withdrawing local ingress and closing only its owned
   child's control pipe. It writes a one-use local record only after clean
   exit and releases the local fence only after recording that evidence.
-  The Content PostgreSQL fixture observed this exact stop and closed ingress;
-  owner heads did not move. Importing that exit into the owner, authorized
-  Recovery launch, and traffic cutover remain open.
+  The agent now submits its local exit evidence over the separate
+  `RecordRecoveryDrain` mTLS RPC before releasing the local fence. The
+  controller derives the executor identity from the certificate; the owner
+  compares the boot, PID, artifact pair, dispatch key and exact plan under
+  its locks. It accepts an exact historical retry without granting authority
+  and fences further serving renewal after exit. The Content PostgreSQL
+  fixture observed the real stop, closed ingress and one durable exit record;
+  owner heads did not move. A separate Recovery launch plan now binds the
+  exact retained artifact, recorded exit and still-matching journal without
+  requiring the stopped incumbent's lease to remain live. An independent
+  `rustok.core_recovery_launch` document is verified by the CLI and owner;
+  the Update path cannot accept it. The Content fixture rejected a mismatched
+  exit, accepted the exact Recovery approval and replayed it with no
+  dispatch, boot or traffic changes. The separate Recovery launch RPC now
+  allows only the matching execution principal from the recorded stop. The
+  supervisor rehashes the prepared retained image; the dedicated server
+  command verifies the PostgreSQL target, signed evidence, exact executable,
+  and live launch dispatch, then records only the paused PID. The disposable
+  Content fixture booted the exact Recovery-capable retained artifact and
+  observed the matching owner record, closed application listener and
+  unchanged journal and rollout heads. Older retained executables need this
+  host capability; an ordinary serving start is never a fallback. An
+  independently signed `rustok.core_recovery_workers` approval now records
+  a short-lived grant for the confirmed retained PID under a Recovery-only
+  plan digest. Update commands cannot register or consume it. The Recovery
+  process accepts only a Recovery worker frame on its private pipe, consumes
+  the owner grant once, and opens only loopback diagnostics until the
+  original launch window closes. That observation is not authority to expose
+  any business route. Recovery traffic and observed cutover remain open.
   The signed first-install `install apply` route remains fresh-target-only.
   It checks the prepared PostgreSQL primary before starting an installer
   session or applying schema and must reject an installed target, not use

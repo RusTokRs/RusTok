@@ -241,6 +241,114 @@ pub(super) async fn run_local_first_install() -> Result<(), Box<dyn std::error::
 }
 
 #[cfg(any(target_os = "linux", windows))]
+pub(super) async fn run_local_recovery_boot() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    use rustok_artifact_node_agent::{NativeReadinessObserver, NativeSuccessorBootConfig};
+    use rustok_modules::ModuleStaticNativePredecessorDrainReceipt;
+    use rustok_runtime::NativeUpdateLaunchHandoff;
+    use std::{collections::BTreeMap, path::PathBuf, time::Duration};
+    use tokio::time::{Instant, timeout_at};
+
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Config {
+        handoff_file: PathBuf,
+        signed_evidence_file: PathBuf,
+        stopped_receipt_file: PathBuf,
+        boot_receipt_file: PathBuf,
+        worker_handoff_file: Option<PathBuf>,
+        readiness_file: Option<PathBuf>,
+        operations_release_id: uuid::Uuid,
+        loopback_port: u16,
+        environment: BTreeMap<String, String>,
+    }
+    init_tracing()?;
+    if std::env::var("RUSTOK_INSTANCE_ROOT")?.trim().is_empty() {
+        return Err("native Recovery boot requires its explicit prepared instance root".into());
+    }
+    let config_path = PathBuf::from(std::env::var_os("RUSTOK_ARTIFACT_NODE_AGENT_RECOVERY_BOOT_CONFIG")
+        .ok_or("native Recovery boot config is required")?);
+    let config: Config = read_local_handoff(&config_path).await?.ok_or("native Recovery boot config is missing")?;
+    let paths = [&config.handoff_file, &config.signed_evidence_file, &config.stopped_receipt_file, &config.boot_receipt_file];
+    if paths.iter().enumerate().any(|(i, path)| !path.is_absolute() || paths[..i].contains(path))
+        || config.boot_receipt_file.parent().is_none_or(|path| !path.is_dir())
+        || !matches!(std::fs::symlink_metadata(&config.boot_receipt_file), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+    {
+        return Err("native Recovery boot needs separate absolute input paths and a fresh receipt path".into());
+    }
+
+    let workers = match (&config.worker_handoff_file, &config.readiness_file) {
+        (None, None) => None,
+        (Some(delivery), Some(readiness))
+            if delivery != readiness
+                && [delivery, readiness].into_iter().all(|path| {
+                    path.is_absolute()
+                        && !paths.contains(&path)
+                        && path.parent().is_some_and(std::path::Path::is_dir)
+                        && matches!(std::fs::symlink_metadata(path), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+                }) => Some((delivery, readiness)),
+        _ => return Err("Recovery workers need distinct fresh absolute handoff and readiness paths".into()),
+    };
+
+    let stopped: ModuleStaticNativePredecessorDrainReceipt = read_local_handoff(&config.stopped_receipt_file)
+        .await?.ok_or("confirmed Recovery exit receipt is missing")?;
+    let handoff: NativeUpdateLaunchHandoff = read_local_handoff(&config.handoff_file)
+        .await?.ok_or("signed Recovery launch handoff is missing")?;
+    let settings = NativeRolePreparerConfig::from_environment()?;
+    let tls = MutualTlsClientConfig::from_env_prefix(CONTROLLER_TLS_PREFIX)?;
+    let layout = resolve_instance_layout_from_environment()?;
+    let key = std::env::var("RUSTOK_ARTIFACT_NODE_AGENT_RECOVERY_LAUNCH_PUBLIC_KEY")?;
+    let boot_config = NativeSuccessorBootConfig {
+        signed_evidence_file: &config.signed_evidence_file, supervisor_public_key: &key,
+        operations_release_id: config.operations_release_id, runtime_environment: &config.environment,
+        loopback_port: config.loopback_port,
+    };
+    boot_config.validate_handoff(&stopped, &handoff)?;
+    let remaining = handoff.expires_unix_ms
+        .checked_sub(chrono::Utc::now().timestamp_millis())
+        .and_then(|ms| ms.checked_sub(500))
+        .and_then(|ms| u64::try_from(ms).ok())
+        .filter(|ms| (1..=300_000).contains(ms))
+        .ok_or("Recovery launch handoff has no bounded time left")?;
+    let deadline = Instant::now() + Duration::from_millis(remaining);
+    let mut observer = NativeReadinessObserver::connect(settings.controller_endpoint, tls.tls_config(), settings.node_id).await?;
+    let shutdown = shutdown_signal();
+    tokio::pin!(shutdown);
+    let dispatch_key = uuid::Uuid::new_v4();
+    let grant = tokio::select! {
+        biased;
+        _ = &mut shutdown => return Ok(()),
+        result = timeout_at(Instant::now() + Duration::from_secs(10),
+            observer.claim_recovery_launch(&stopped, &handoff.signed_evidence_digest, dispatch_key)) => {
+            result.map_err(|_| "native Recovery launch claim timed out")??
+                .ok_or("no current signed Recovery launch dispatch for this executor")?
+        }
+    };
+    let boot = observer.start_managed_successor(grant, &layout, boot_config).await?;
+    if let Err(error) = publish_local_record(&config.boot_receipt_file, boot.receipt()).await {
+        boot.drain().await?;
+        return Err(error.into());
+    }
+    if let Some((delivery, readiness)) = workers {
+        boot.supervise_recovery_workers(
+            async {
+                loop {
+                    if let Some(handoff) = read_local_handoff(delivery).await? {
+                        return Ok(handoff);
+                    }
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            },
+            |observation| publish_local_record(readiness, observation),
+            shutdown,
+            deadline,
+        ).await?;
+    } else {
+        boot.supervise_paused(shutdown, deadline.saturating_duration_since(Instant::now())).await?;
+    }
+    Ok(())
+}
+
+#[cfg(any(target_os = "linux", windows))]
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LocalSuccessorConfig {

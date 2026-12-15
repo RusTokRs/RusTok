@@ -183,6 +183,11 @@ fn main() -> eyre::Result<()> {
         runtime.block_on(rustok_server::host::run_managed_update())?;
         return Ok(());
     }
+    if matches!(args.as_slice(), [command] if command == OsStr::new(rustok_runtime::MANAGED_CORE_RECOVERY_COMMAND)) {
+        let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build()?;
+        runtime.block_on(rustok_server::host::run_managed_recovery())?;
+        return Ok(());
+    }
     let managed = matches!(args.as_slice(), [command] if command == OsStr::new("native-managed"));
     if !args.is_empty() && !managed {
         return Err(eyre::eyre!("Unknown rustok-server command"));

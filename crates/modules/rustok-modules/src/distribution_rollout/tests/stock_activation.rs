@@ -70,6 +70,32 @@ fn signed(payload: Value, key: &SigningKey) -> Value {
     })
 }
 
+/// Optional live SMTP check for Recovery without changing the stock runtime's
+/// readiness policy or the configuration of the already serving fixture.
+fn recovery_smtp_fixture(fixture: &SuccessorBootFixture) -> Option<tempfile::TempDir> {
+    let port = std::env::var_os("RUSTOK_NATIVE_STOCK_RECOVERY_SMTP_PORT");
+    let ca = std::env::var_os("RUSTOK_NATIVE_STOCK_RECOVERY_SMTP_CA");
+    let (port, ca) = match (port, ca) {
+        (None, None) => return None,
+        (Some(port), Some(ca)) => (port, ca),
+        _ => panic!("provide both the loopback SMTP port and fixture CA"),
+    };
+    let port = port.to_str().unwrap().parse::<u16>().unwrap();
+    assert_ne!(port, 0);
+    let ca = PathBuf::from(ca);
+    assert!(ca.is_absolute());
+    let ca = serde_json::to_string(&std::fs::read_to_string(ca).unwrap()).unwrap();
+    let source = std::fs::read_to_string(fixture.config.path().join("browser-smoke.yaml")).unwrap();
+    let original = "    email:\n      enabled: false\n      provider: none";
+    assert_eq!(source.matches(original).count(), 1);
+    let config = source.replacen(original, &format!(
+        "    email:\n      enabled: true\n      provider: smtp\n      from: readiness@example.test\n      smtp:\n        host: localhost\n        port: {port}\n        ca_pem: {ca}",
+    ), 1);
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("browser-smoke.yaml"), config).unwrap();
+    Some(root)
+}
+
 fn public_key(key: &SigningKey) -> String {
     STANDARD.encode(key.verifying_key().to_bytes())
 }
@@ -526,6 +552,24 @@ impl StockActivation {
                         )).await.unwrap().unwrap();
                         let key = row.try_get::<uuid::Uuid>("", "dispatch_key").unwrap();
                         assert_eq!(record["recovery_dispatch_key"], json!(key));
+                        let rows = db.query_all_raw(Statement::from_sql_and_values(
+                            DbBackend::Postgres,
+                            "SELECT predecessor_rollout_id, predecessor_pid, idempotency_key,
+                                    candidate_artifact_digest, predecessor_artifact_digest, request_digest
+                             FROM module_static_native_predecessor_drains WHERE rollout_id = $1",
+                            [pending.rollout_id.into()],
+                        )).await.unwrap();
+                        let [stored] = rows.as_slice() else { panic!("expected one durable Recovery exit") };
+                        assert_eq!(stored.try_get::<uuid::Uuid>("", "predecessor_rollout_id").unwrap(), handoff.rollout_id);
+                        assert_eq!(stored.try_get::<i64>("", "predecessor_pid").unwrap(), i64::from(pid));
+                        assert_eq!(stored.try_get::<uuid::Uuid>("", "idempotency_key").unwrap(), key);
+                        assert_eq!(stored.try_get::<String>("", "candidate_artifact_digest").unwrap(), file_digest(&predecessor));
+                        assert_eq!(stored.try_get::<String>("", "predecessor_artifact_digest").unwrap(), artifact.as_str());
+                        assert!(stored.try_get::<String>("", "request_digest").unwrap().starts_with("sha256:"));
+                        println!("PASS: owner persisted the authenticated Recovery exit for the exact dispatch without activating the retained artifact");
+                        if std::env::var_os("RUSTOK_NATIVE_STOCK_RECOVERY_LAUNCH_CLI").is_some() {
+                            self.verify_recovery_launch_cli(db, fixture, proof, &pending, &incumbent, operator).await;
+                        }
                         assert!(TcpStream::connect(endpoint).await.is_err());
                         assert!(TcpStream::connect(("127.0.0.1", exchange.port)).await.is_err());
                         println!("PASS: real Recovery closed ingress and cleanly stopped the exact Content PID; owner heads did not cut over");
@@ -580,6 +624,300 @@ impl StockActivation {
             probe
                 .verify_after_shutdown(db, fixture, &predecessor, old_ingress_port)
                 .await;
+        }
+    }
+
+    async fn verify_recovery_launch_cli(
+        &self,
+        db: &DatabaseConnection,
+        fixture: &SuccessorBootFixture,
+        proof: &SignedSuccessorBootFixture,
+        pending: &crate::ModuleStaticDistributionRollout,
+        incumbent: &crate::ModuleStaticDistributionRollout,
+        operator: &ModuleCommandContext,
+    ) {
+        let artifact = &pending.assignments[0].candidate_artifact_digest;
+        let maintained_backup = self.target.join("recovery-source.dump");
+        let plan_config = self.target.join("recovery-launch-plan.json");
+        let placement = &self.launch["payload"]["placement"];
+        let target = &self.launch["payload"]["target"];
+        let ops = &self.launch["payload"]["operations_release_id"];
+        let node = &pending.assignments[0].node_id;
+        std::fs::write(&plan_config, json!({
+            "controller_endpoint": self.controller_endpoint, "tools": self.tools,
+            "recovery_backup": maintained_backup, "inspection": {
+                "node_id": node, "placement": placement, "target": target,
+                "operations_release_id": ops, "candidate_artifact_digest": artifact,
+                "recovery_backup_digest": file_digest(&maintained_backup)
+            }
+        }).to_string()).unwrap();
+        let plan: Value = cli_json(self.cli_command("recovery-launch-plan")
+            .env("RUSTOK_INSTALL_RECOVERY_DRAIN_CONFIG", &plan_config)
+            .args(["--rollout-id", &pending.rollout_id.to_string()])
+            .output().await.unwrap());
+        assert_eq!(plan["rollout_id"], json!(pending.rollout_id));
+        assert_eq!(plan["predecessor_rollout_id"], json!(incumbent.rollout_id));
+        assert_eq!(plan["artifact_digest"], *artifact);
+        let schema = self.target.join("recovery-launch-schema.json");
+        let journal = rustok_core::migrations::observe_postgres_migration_journal(db).await.unwrap();
+        std::fs::write(&schema, serde_json::to_vec(&journal).unwrap()).unwrap();
+        let signed_launch = self.target.join("recovery-launch-evidence.json");
+        let launch_config = self.target.join("recovery-launch-config.json");
+        std::fs::write(&launch_config, json!({
+            "controller_endpoint": self.controller_endpoint, "tools": self.tools,
+            "launch_file": signed_launch, "schema_evidence": schema,
+            "recovery_evidence": maintained_backup
+        }).to_string()).unwrap();
+        let signer = SigningKey::from_bytes(&[103; 32]);
+        let now = Utc::now();
+        let launch = |receipt: Value| json!({
+            "contract": "rustok.core_recovery_launch", "launch_plan_digest": plan["launch_plan_digest"],
+            "drain_evidence_digest": receipt, "rollout_id": pending.rollout_id,
+            "predecessor_rollout_id": incumbent.rollout_id, "distribution_release_id": pending.distribution_release_id,
+            "artifact_digest": artifact, "node_id": node, "actor_id": operator.actor_id,
+            "policy_revision": pending.policy_revision, "placement": placement, "target": target,
+            "operations_release_id": ops, "schema_evidence_digest": file_digest(&schema),
+            "recovery_evidence_digest": file_digest(&maintained_backup),
+            "signer_key_digest": digest(signer.verifying_key().as_bytes()),
+            "issued_at": now, "expires_at": now + chrono::Duration::seconds(120),
+        });
+        let write = |payload| std::fs::write(&signed_launch, signed(payload, &signer).to_string()).unwrap();
+        let command = |name: &str| {
+            let mut cmd = self.cli_command(name);
+            cmd.env("RUSTOK_INSTALL_RECOVERY_LAUNCH_CONFIG", &launch_config)
+                .env("RUSTOK_INSTALL_RECOVERY_LAUNCH_SUPERVISOR_PUBLIC_KEY", public_key(&signer))
+                .env("RUSTOK_INSTALL_UPDATE_LAUNCH_CONFIG", &launch_config)
+                .env("RUSTOK_INSTALL_LAUNCH_SUPERVISOR_PUBLIC_KEY", public_key(&signer));
+            cmd
+        };
+        write(launch(json!(format!("sha256:{}", "1".repeat(64)))));
+        let refused = command("recovery-launch").output().await.unwrap();
+        assert!(!refused.status.success(), "a signed launch for the wrong exit must be refused");
+        let authorization = || Statement::from_sql_and_values(DbBackend::Postgres,
+            "SELECT launch_plan_digest, dispatch_key, booted_pid FROM module_static_native_launch_authorizations WHERE rollout_id = $1",
+            [pending.rollout_id.into()]);
+        assert!(db.query_one_raw(authorization()).await.unwrap().is_none());
+        write(launch(plan["drain_evidence_digest"].clone()));
+        let refused = command("update-launch").output().await.unwrap();
+        assert!(!refused.status.success(), "Recovery signature must not enter the Update launch channel");
+        assert!(db.query_one_raw(authorization()).await.unwrap().is_none());
+        let before = load_rollout_state(db, false).await.unwrap();
+        let handoff: Value = cli_json(command("recovery-launch").output().await.unwrap());
+        assert_eq!(handoff["rollout_id"], json!(pending.rollout_id));
+        assert_eq!(handoff["drain_evidence_digest"], plan["drain_evidence_digest"]);
+        assert_eq!(handoff, cli_json::<Value>(command("recovery-launch").output().await.unwrap()));
+        let row = db.query_one_raw(authorization()).await.unwrap().unwrap();
+        assert_eq!(json!(row.try_get::<String>("", "launch_plan_digest").unwrap()), plan["launch_plan_digest"]);
+        assert!(row.try_get::<Option<uuid::Uuid>>("", "dispatch_key").unwrap().is_none());
+        assert!(row.try_get::<Option<i64>>("", "booted_pid").unwrap().is_none());
+        assert_eq!(load_rollout_state(db, false).await.unwrap(), before);
+        println!("PASS: signed Recovery launch bound to durable exit and retained artifact; no dispatch, boot, or cutover");
+        let worker_plan = || {
+            let mut command = self.cli_command("recovery-worker-plan");
+            command.env("RUSTOK_INSTALL_RECOVERY_DRAIN_CONFIG", &plan_config)
+                .args(["--rollout-id", &pending.rollout_id.to_string()]);
+            command
+        };
+        let pending_plan = worker_plan().output().await.unwrap();
+        assert!(!pending_plan.status.success(), "launch authorization is not a confirmed boot");
+        if let Some(agent) = std::env::var_os("RUSTOK_NATIVE_STOCK_RECOVERY_BOOT_AGENT") {
+            let row = db.query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT idempotency_key FROM module_static_native_predecessor_drains WHERE rollout_id = $1",
+                [pending.rollout_id.into()],
+            )).await.unwrap().unwrap();
+            let exit_key = row.try_get::<uuid::Uuid>("", "idempotency_key").unwrap();
+            rustok_runtime::materialize_role(&proof.layout, rustok_runtime::RoleMaterializationRequest {
+                operation_id: pending.rollout_id, role: "monolith".into(),
+                bundle_digest: pending.bundle_root_digest.clone(), artifact_digest: artifact.clone(),
+            }).unwrap();
+            let handoff_file = self.target.join("recovery-boot-handoff.json");
+            let stopped_file = self.target.join("recovery-boot-stopped.json");
+            let boot_file = self.target.join("recovery-boot-receipt.json");
+            std::fs::write(&handoff_file, handoff.to_string()).unwrap();
+            std::fs::write(&stopped_file, json!({
+                "rollout_id": pending.rollout_id, "predecessor_rollout_id": incumbent.rollout_id,
+                "node_id": node, "idempotency_key": exit_key, "evidence_digest": plan["drain_evidence_digest"]
+            }).to_string()).unwrap();
+            let manifest = PathBuf::from(std::env::var_os("RUSTOK_NATIVE_SUCCESSOR_TEST_MODULES_MANIFEST").unwrap());
+            let config = self.target.join("recovery-boot-config.json");
+            let worker_delivery = self.target.join("recovery-worker-delivery.json");
+            let readiness = self.target.join("recovery-readiness.json");
+            let exercise_workers = std::env::var_os("RUSTOK_NATIVE_STOCK_RECOVERY_WORKERS").is_some();
+            let smtp_config = recovery_smtp_fixture(fixture);
+            assert!(smtp_config.is_none() || exercise_workers, "SMTP readiness requires the worker phase");
+            let recovery_config_dir = smtp_config.as_ref().map_or(fixture.config.path(), tempfile::TempDir::path);
+            let mut settings = json!({
+                "handoff_file": handoff_file, "signed_evidence_file": signed_launch,
+                "stopped_receipt_file": stopped_file, "boot_receipt_file": boot_file,
+                "loopback_port": fixture.port, "operations_release_id": ops,
+                "environment": {
+                    "DATABASE_URL": self.endpoint.as_str(), "RUSTOK_ENV": "browser-smoke",
+                    "RUSTOK_CONFIG_DIR": recovery_config_dir,
+                    "RUSTOK_JWT_KEYRING_FILE": fixture.config.path().join("jwt.json"),
+                    "RUSTOK_MODULES_MANIFEST": std::fs::canonicalize(manifest).unwrap()
+                }
+            });
+            if exercise_workers {
+                settings["worker_handoff_file"] = json!(worker_delivery);
+                settings["readiness_file"] = json!(readiness);
+            }
+            std::fs::write(&config, settings.to_string()).unwrap();
+            let mut agent = Command::new(agent).env_clear()
+                .env("RUSTOK_ARTIFACT_NODE_AGENT_MODE", "native_recovery_boot")
+                .env("RUSTOK_ARTIFACT_NODE_AGENT_RECOVERY_BOOT_CONFIG", config)
+                .env("RUSTOK_ARTIFACT_NODE_AGENT_RECOVERY_LAUNCH_PUBLIC_KEY", public_key(&signer))
+                .env("RUSTOK_INSTANCE_ROOT", &self.root)
+                .env("RUSTOK_ARTIFACT_NODE_AGENT_NODE_ID", node)
+                .env("RUSTOK_ARTIFACT_NODE_AGENT_CONTROLLER_ENDPOINT", &self.controller_endpoint)
+                .env("RUSTOK_ARTIFACT_NODE_AGENT_CONTROLLER_CLIENT_CERT_PEM", self.tls.join("executor.crt"))
+                .env("RUSTOK_ARTIFACT_NODE_AGENT_CONTROLLER_CLIENT_KEY_PEM", self.tls.join("executor.key"))
+                .env("RUSTOK_ARTIFACT_NODE_AGENT_CONTROLLER_SERVER_CA_PEM", self.tls.join("ca.crt"))
+                .env("RUSTOK_ARTIFACT_NODE_AGENT_CONTROLLER_SERVER_DOMAIN", "localhost")
+                .kill_on_drop(true).spawn().unwrap();
+            let boot = tokio::time::timeout(Duration::from_secs(20), async {
+                loop {
+                    if boot_file.is_file() {
+                        break serde_json::from_slice::<crate::ModuleStaticNativeLaunchBootReceipt>(
+                            &std::fs::read(&boot_file).unwrap(),
+                        ).unwrap();
+                    }
+                    assert!(agent.try_wait().unwrap().is_none(), "Recovery boot supervisor exited before acknowledgement");
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            }).await.unwrap();
+            assert_eq!(boot.rollout_id, pending.rollout_id);
+            assert_eq!(&boot.artifact_digest, artifact);
+            let row = db.query_one_raw(authorization()).await.unwrap().unwrap();
+            assert_eq!(row.try_get::<Option<i64>>("", "booted_pid").unwrap(), Some(i64::from(boot.process_id)));
+            assert_eq!(row.try_get::<Option<uuid::Uuid>>("", "dispatch_key").unwrap(), Some(boot.dispatch_key));
+            assert!(std::path::Path::new(&format!("/proc/{}", boot.process_id)).is_dir());
+            assert!(TcpStream::connect(("127.0.0.1", fixture.port)).await.is_err());
+            assert_eq!(load_rollout_state(db, false).await.unwrap(), before);
+            assert_eq!(rustok_core::migrations::observe_postgres_migration_journal(db).await.unwrap(), journal);
+            let workers: Value = cli_json(worker_plan().output().await.unwrap());
+            assert_eq!(workers["boot"], json!(boot));
+            let worker_key = SigningKey::from_bytes(&[104; 32]);
+            let worker_config = self.target.join("recovery-workers-config.json");
+            let write = |contract: &str, pid: u32| {
+                let now = Utc::now();
+                let expiry = workers["launch_expires_at"].as_str().unwrap()
+                    .parse::<chrono::DateTime<Utc>>().unwrap()
+                    .min(now + chrono::Duration::seconds(20));
+                let mut boot = workers["boot"].clone();
+                boot["process_id"] = json!(pid);
+                let evidence = signed(json!({
+                    "contract": contract, "boot": boot,
+                    "worker_plan_digest": workers["worker_plan_digest"], "actor_id": operator.actor_id,
+                    "placement": placement, "target": target, "operations_release_id": ops,
+                    "recovery_evidence_digest": file_digest(&maintained_backup),
+                    "signer_key_digest": digest(worker_key.verifying_key().as_bytes()),
+                    "issued_at": now, "expires_at": expiry,
+                }), &worker_key);
+                std::fs::write(&worker_config, json!({
+                    "controller_endpoint": self.controller_endpoint, "workers": evidence,
+                    "recovery_evidence": maintained_backup, "tools": self.tools,
+                }).to_string()).unwrap();
+            };
+            let authorize_workers = |action: &str| {
+                let mut cmd = self.cli_command(action);
+                cmd.env("RUSTOK_INSTALL_RECOVERY_WORKERS_CONFIG", &worker_config)
+                    .env("RUSTOK_INSTALL_RECOVERY_WORKERS_SUPERVISOR_PUBLIC_KEY", public_key(&worker_key))
+                    .env("RUSTOK_INSTALL_UPDATE_WORKERS_CONFIG", &worker_config)
+                    .env("RUSTOK_INSTALL_WORKERS_SUPERVISOR_PUBLIC_KEY", public_key(&worker_key));
+                cmd
+            };
+            let worker_row = || Statement::from_sql_and_values(DbBackend::Postgres,
+                "SELECT plan_digest, admission_key, consumed_at FROM module_static_native_worker_admissions WHERE rollout_id = $1",
+                [pending.rollout_id.into()]);
+            write("rustok.core_recovery_workers", boot.process_id + 1);
+            assert!(!authorize_workers("recovery-workers").output().await.unwrap().status.success());
+            write("rustok.core_update_workers", boot.process_id);
+            assert!(!authorize_workers("recovery-workers").output().await.unwrap().status.success());
+            assert!(!authorize_workers("update-workers").output().await.unwrap().status.success());
+            write("rustok.core_recovery_workers", boot.process_id);
+            assert!(!authorize_workers("update-workers").output().await.unwrap().status.success());
+            assert!(db.query_one_raw(worker_row()).await.unwrap().is_none());
+
+            let handoff: Value = cli_json(authorize_workers("recovery-workers").output().await.unwrap());
+            assert_eq!(handoff["rollout_id"], json!(boot.rollout_id));
+            assert_eq!(handoff["admission"]["process_id"], json!(boot.process_id));
+            assert_eq!(handoff["admission"]["launch_dispatch"], json!(boot.dispatch_key));
+            assert_eq!(handoff, cli_json::<Value>(authorize_workers("recovery-workers").output().await.unwrap()));
+            let update_attempt = crate::consume_native_worker_admission(
+                db,
+                crate::ModuleStaticNativeWorkerConsumeCommand {
+                    boot: boot.clone(),
+                    admission_key: serde_json::from_value(handoff["admission"]["admission_key"].clone()).unwrap(),
+                    worker_evidence_digest: serde_json::from_value(handoff["admission"]["worker_evidence_digest"].clone()).unwrap(),
+                },
+                |_| panic!("Update must not match a Recovery worker grant"),
+            ).await;
+            assert!(update_attempt.is_err());
+            let row = db.query_one_raw(worker_row()).await.unwrap().unwrap();
+            assert_eq!(json!(row.try_get::<String>("", "plan_digest").unwrap()), workers["worker_plan_digest"]);
+            assert_eq!(json!(row.try_get::<uuid::Uuid>("", "admission_key").unwrap()), handoff["admission"]["admission_key"]);
+            assert!(row.try_get::<Option<chrono::DateTime<Utc>>>("", "consumed_at").unwrap().is_none());
+            assert!(TcpStream::connect(("127.0.0.1", fixture.port)).await.is_err());
+            assert_eq!(load_rollout_state(db, false).await.unwrap(), before);
+            assert_eq!(rustok_core::migrations::observe_postgres_migration_journal(db).await.unwrap(), journal);
+            println!("PASS: separately signed Recovery worker admission binds the retained PID; wrong PID and Update evidence refused; no start or cutover");
+            if exercise_workers {
+                // Deliver only after verifying that authorization alone
+                // leaves both the durable worker receipt and listener closed.
+                let temp = worker_delivery.with_extension("tmp");
+                std::fs::write(&temp, handoff.to_string()).unwrap();
+                std::fs::rename(temp, &worker_delivery).unwrap();
+                let observation = tokio::time::timeout(Duration::from_secs(35), async {
+                    loop {
+                        if readiness.is_file() {
+                            break serde_json::from_slice::<crate::ModuleStaticNativeReadinessObservation>(
+                                &std::fs::read(&readiness).unwrap(),
+                            ).unwrap();
+                        }
+                        assert!(agent.try_wait().unwrap().is_none(), "Recovery agent exited before diagnostic evidence");
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                    }
+                }).await.unwrap();
+                assert_eq!(observation.boot, boot);
+                assert_eq!(observation.loopback_port, fixture.port);
+                assert_eq!(json!(observation.worker_admission_key), handoff["admission"]["admission_key"]);
+                assert!(matches!(observation.status, ModuleStaticNativeReadinessStatus::Ok | ModuleStaticNativeReadinessStatus::Degraded));
+                if smtp_config.is_some() {
+                    assert_eq!(observation.status, ModuleStaticNativeReadinessStatus::Ok,
+                        "Recovery must probe the live fixture SMTP relay");
+                }
+                let http = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(2)).build().unwrap();
+                let base = format!("http://127.0.0.1:{}", fixture.port);
+                let response = http.get(format!("{base}/health")).send().await.unwrap();
+                assert_eq!(response.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
+                for path in ["/api/graphql", "/api/auth/login"] {
+                    let response = http.post(format!("{base}{path}")).json(&json!({})).send().await.unwrap();
+                    assert_eq!(response.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE, "{path} is a traffic-gated route");
+                }
+                let row = db.query_one_raw(worker_row()).await.unwrap().unwrap();
+                let consumed_at = row.try_get::<Option<chrono::DateTime<Utc>>>("", "consumed_at").unwrap().unwrap();
+                assert!(consumed_at <= observation.checked_at);
+                let replay = crate::consume_native_recovery_worker_admission(
+                    db,
+                    crate::ModuleStaticNativeWorkerConsumeCommand {
+                        boot: boot.clone(),
+                        admission_key: observation.worker_admission_key,
+                        worker_evidence_digest: serde_json::from_value(handoff["admission"]["worker_evidence_digest"].clone()).unwrap(),
+                    },
+                    |_| panic!("Recovery can consume a worker grant only once"),
+                ).await;
+                assert!(replay.is_err());
+                assert_eq!(load_rollout_state(db, false).await.unwrap(), before);
+                assert_eq!(rustok_core::migrations::observe_postgres_migration_journal(db).await.unwrap(), journal);
+                println!("PASS: retained Content PID consumed Recovery worker admission once and reported {:?} diagnostics; business routes returned 503; journal and rollout unchanged", observation.status);
+            }
+            let killed = Command::new("/bin/kill").args(["-TERM", &agent.id().unwrap().to_string()]).status().await.unwrap();
+            assert!(killed.success());
+            assert!(tokio::time::timeout(Duration::from_secs(18), agent.wait()).await.unwrap().unwrap().success());
+            assert!(!std::path::Path::new(&format!("/proc/{}", boot.process_id)).exists());
+            assert!(TcpStream::connect(("127.0.0.1", fixture.port)).await.is_err());
+            println!("PASS: agent booted and acknowledged the exact retained Content PID with no listener, workers or cutover before worker delivery");
         }
     }
 

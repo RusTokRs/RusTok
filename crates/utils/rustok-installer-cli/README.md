@@ -296,8 +296,72 @@ absolute `recovery_exit_file` and renewable serving handoff. The agent
 revalidates the granted stop, withdraws loopback ingress, waits for its exact
 child to exit cleanly, and writes the one-use local record. The fixture
 verifies the PID, artifact and dispatch key and does not move owner rollout
-heads. This local record is not a durable owner exit authorization or
-permission to launch the retained binary.
+heads. The agent writes the local record first, then obtains a durable exit
+receipt from a controller that supports `RecordRecoveryDrain`; if the owner
+acknowledgement is missing or invalid, the node retains its fence. The
+receipt is not permission to launch the retained binary. The separate
+`install recovery-launch-plan` command uses the existing read-only Recovery
+inspection config and an explicit rollout ID to resolve the retained image
+and confirmed exit. `install recovery-launch` reads the launch document and
+evidence paths from `RUSTOK_INSTALL_RECOVERY_LAUNCH_CONFIG` (same fields as the
+Update launch config), using the independent key in
+`RUSTOK_INSTALL_RECOVERY_LAUNCH_SUPERVISOR_PUBLIC_KEY`. The signed contract is
+`rustok.core_recovery_launch`, not `rustok.core_update_launch`. This records
+the paused-launch decision only. It cannot dispatch, start workers, or open
+traffic; the Update launch transport does not consume it.
+
+The separately opted-in node mode `native_recovery_boot` reads a bounded
+absolute JSON file named by `RUSTOK_ARTIFACT_NODE_AGENT_RECOVERY_BOOT_CONFIG`.
+Provision `handoff_file`, `signed_evidence_file`, `stopped_receipt_file`,
+`boot_receipt_file`, `operations_release_id`, `loopback_port`, and explicit
+`environment` for the staged retained image. The trusted key comes from
+`RUSTOK_ARTIFACT_NODE_AGENT_RECOVERY_LAUNCH_PUBLIC_KEY`. Obtain the exact stop
+receipt identity from the Recovery launch plan, including its drain dispatch
+key; the mTLS owner response must match it. The node uses the Recovery-only
+claim and a server supporting `native-managed-recovery`. This server checks
+its own image and confirms its PID against the owner before initializing any
+workers or binding a listener. Older executables without that server mode
+cannot take part in managed Recovery. Do not use a normal serving entry point
+to bypass the check.
+
+While that process is paused, `install recovery-worker-plan` uses the same
+read-only config and explicit rollout ID to obtain the confirmed boot
+receipt, worker plan digest and remaining launch window.
+`install recovery-workers` verifies the independently signed
+`rustok.core_recovery_workers` document for that receipt and plan, the
+installed target, and the provisioned artifact, backup and controller tools.
+Use `RUSTOK_INSTALL_RECOVERY_WORKERS_CONFIG` (same fields as the Update
+workers config) and `RUSTOK_INSTALL_RECOVERY_WORKERS_SUPERVISOR_PUBLIC_KEY`.
+The signed approval lasts at most 30 seconds and cannot outlive the launch
+approval. An exact retry does not extend it. Update worker commands do not
+accept this grant. The CLI response records authorization, not readiness or
+traffic publication.
+
+To opt in to worker startup, configure both `worker_handoff_file` and
+`readiness_file` in `native_recovery_boot`. Both must be distinct fresh
+absolute paths with an existing parent. After observing the boot receipt,
+deliver the CLI response atomically at `worker_handoff_file` before the
+worker grant expires. The agent sends it only to its retained PID using a
+Recovery-specific private frame. The host consumes the matching owner grant
+once, revalidates the signed launch and database, and starts with migrations
+off. The agent measures the exact loopback listener and writes one redacted
+diagnostic observation to `readiness_file`. Only `GET /health/ready` and
+`GET /health/live` are open; there is no Recovery traffic or ingress
+admission in this mode. The process is drained on shutdown or by the end of
+its original launch window. The retained binary must support the Recovery
+worker frame as well as Recovery boot.
+
+The browser-smoke configuration deliberately disables Email. Its
+`email_backend` and `module:email` checks are therefore `Degraded`, even
+without Recovery. Do not treat that as a cutover-ready result. For an
+end-to-end `Ok` check, run the stock Recovery worker fixture with
+`RUSTOK_NATIVE_STOCK_RECOVERY_WORKERS=1` and provide both
+`RUSTOK_NATIVE_STOCK_RECOVERY_SMTP_PORT` and
+`RUSTOK_NATIVE_STOCK_RECOVERY_SMTP_CA` (an absolute CA file from the
+disposable TLS relay in `scripts/verify/verify-digital-keys-pilot.py`).
+Only the Recovery child uses that SMTP configuration. The fixture expects
+`Ok` after the live probe and checks that the actual GraphQL and login routes
+still return HTTP 503.
 
 ## Commands
 

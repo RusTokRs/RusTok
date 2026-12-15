@@ -98,6 +98,22 @@ pub struct ModuleStaticNativePredecessorDrainReceipt {
     pub evidence_digest: String,
 }
 
+/// Exact local clean-exit evidence. Authentication is supplied separately
+/// by the controller; the body cannot select a node or actor identity.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModuleStaticNativeRecoveryExit {
+    pub incumbent: ModuleStaticNativeLaunchBootReceipt,
+    pub recovery_rollout_id: Uuid,
+    pub recovery_dispatch_key: Uuid,
+    pub retained_artifact_digest: String,
+    pub rollout_state_revision: u64,
+    pub candidate_observation_revision: u64,
+    pub predecessor_observation_revision: u64,
+    pub trace_id: String,
+    pub correlation_id: Uuid,
+}
+
 impl ModuleStaticNativeDrainAuthorizationCommand {
     pub const MAX_LIFETIME_SECONDS: i64 = NATIVE_DRAIN_DECISION_SECONDS;
 }
@@ -275,6 +291,90 @@ impl<A: ModuleStaticDistributionRolloutAuthorizer, T>
         tx.commit().await.map_err(store_error)?;
         Ok(receipt(command, digest))
     }
+    pub(super) async fn record_authenticated_native_recovery_drain(
+        &self,
+        exit: ModuleStaticNativeRecoveryExit,
+        node_id: String,
+        actor_id: Uuid,
+    ) -> Result<ModuleStaticNativePredecessorDrainReceipt, ModuleStaticDistributionRolloutError>
+    {
+        if exit.incumbent.node_id != node_id || actor_id.is_nil() {
+            return Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+                "Recovery exit does not match the authenticated node".into(),
+            ));
+        }
+        let command = ModuleStaticNativePredecessorDrainCommand {
+            rollout_id: exit.recovery_rollout_id,
+            predecessor_rollout_id: exit.incumbent.rollout_id,
+            node_id,
+            expected_rollout_state_revision: exit.rollout_state_revision,
+            candidate_observation_revision: exit.candidate_observation_revision,
+            predecessor_observation_revision: exit.predecessor_observation_revision,
+            candidate_artifact_digest: exit.retained_artifact_digest.clone(),
+            predecessor_artifact_digest: exit.incumbent.artifact_digest.clone(),
+            predecessor_pid: exit.incumbent.process_id,
+            context: ModuleCommandContext {
+                actor_id,
+                tenant_id: None,
+                trace_id: exit.trace_id.clone(),
+                correlation_id: exit.correlation_id,
+                idempotency_key: exit.recovery_dispatch_key,
+            },
+        };
+        validate_command(&command)?;
+        let digest = digest_json(&(
+            "rustok.static_distribution.native_recovery_exit",
+            &command,
+            &exit,
+        ))
+        .map_err(promotion_error)?;
+        let tx = native_drain_transaction(&self.db).await?;
+        let heads = lock_native_drain_heads(&tx).await?;
+        if already_recorded(&tx, &command, &digest).await? {
+            tx.commit().await.map_err(store_error)?;
+            return Ok(receipt(command, digest));
+        }
+        let (plan, serving, _) = load_native_recovery_drain_context(
+            &tx,
+            &heads,
+            command.rollout_id,
+            &command.node_id,
+            false,
+        )
+        .await?;
+        let (next, old) =
+            native_drain_assignments(&plan.candidate, &plan.predecessor, &command.node_id)?;
+        if plan.rollout_state_revision != command.expected_rollout_state_revision
+            || serving.lease.bridge.boot != exit.incumbent
+            || next.observation_revision != command.candidate_observation_revision
+            || old.observation_revision != command.predecessor_observation_revision
+            || next.candidate_artifact_digest != command.candidate_artifact_digest
+        {
+            return Err(ModuleStaticDistributionRolloutError::ObservationIdentityMismatch);
+        }
+        let matching = load_authorization(&tx, command.rollout_id)
+            .await?
+            .is_some_and(|grant| {
+                grant.plan_digest == plan.plan_digest
+                    && grant.node_id == command.node_id
+                    && grant.trace_id == command.context.trace_id
+                    && grant.correlation_id == command.context.correlation_id
+                    && grant.dispatch.is_some_and(|dispatch| {
+                        dispatch.key == command.context.idempotency_key
+                            && dispatch.actor_id == actor_id
+                    })
+            });
+        if !matching || serving.executor_id != actor_id {
+            return Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+                "Recovery exit does not match a dispatched stop for this executor".into(),
+            ));
+        }
+        // Only evidence is persisted. No launch, health, or traffic decision
+        // may be inferred from this receipt by the Update path.
+        persist(&tx, &command, &digest).await?;
+        tx.commit().await.map_err(store_error)?;
+        Ok(receipt(command, digest))
+    }
 }
 
 pub(super) async fn native_drain_transaction(
@@ -391,7 +491,19 @@ async fn load_native_recovery_drain_plan(
     rollout_id: Uuid,
     node_id: &str,
 ) -> Result<ModuleStaticNativeDrainPlan, ModuleStaticDistributionRolloutError> {
-    let (plan, _, _) = load_native_recovery_drain_context(tx, heads, rollout_id, node_id).await?;
+    let (plan, _, _) =
+        load_native_recovery_drain_context(tx, heads, rollout_id, node_id, true).await?;
+    Ok(plan)
+}
+
+pub(super) async fn load_stopped_recovery_drain_plan(
+    tx: &DatabaseTransaction,
+    heads: &NativeDrainHeads,
+    rollout_id: Uuid,
+    node_id: &str,
+) -> Result<ModuleStaticNativeDrainPlan, ModuleStaticDistributionRolloutError> {
+    let (plan, _, _) =
+        load_native_recovery_drain_context(tx, heads, rollout_id, node_id, false).await?;
     Ok(plan)
 }
 
@@ -400,6 +512,7 @@ async fn load_native_recovery_drain_context(
     heads: &NativeDrainHeads,
     rollout_id: Uuid,
     node_id: &str,
+    require_live_lease: bool,
 ) -> Result<
     (
         ModuleStaticNativeDrainPlan,
@@ -437,7 +550,20 @@ async fn load_native_recovery_drain_context(
     let journal = read_recovery_journal(tx).await?;
     // Sample the lease after the journal I/O, so a slow observation cannot
     // turn an expired lease into a usable dispatch window.
-    let now = current_serving_time(tx, heads, &serving).await?;
+    let now = if require_live_lease {
+        current_serving_time(tx, heads, &serving).await?
+    } else {
+        // The deadline bounded the start of the stop, not local graceful
+        // shutdown time. Confirm the same historical identity and heads.
+        super::native_activation::validate_stopped_recovery_continuity(
+            tx,
+            heads,
+            &serving,
+            &activation,
+        )
+        .await?;
+        rollout_lease_database_now(tx).await?
+    };
     let bridge = &serving.lease.bridge;
     let plan_digest = digest_json(&(
         (
@@ -622,7 +748,9 @@ async fn claim_native_recovery_drain_with_heads(
         return Ok(None);
     }
     let (plan, serving, now) =
-        match load_native_recovery_drain_context(tx, heads, rollout_id, &command.node_id).await {
+        match load_native_recovery_drain_context(tx, heads, rollout_id, &command.node_id, true)
+            .await
+        {
             Ok(context) => context,
             Err(
                 ModuleStaticDistributionRolloutError::StaleRollout
@@ -778,6 +906,17 @@ struct DrainAuthorization {
     dispatch: Option<NativeDrainDispatch>,
 }
 
+pub(super) async fn is_recovery_stop_executor(
+    tx: &DatabaseTransaction,
+    rollout_id: Uuid,
+    dispatch_key: Uuid,
+    actor_id: Uuid,
+) -> Result<bool, ModuleStaticDistributionRolloutError> {
+    Ok(load_authorization(tx, rollout_id).await?
+        .and_then(|grant| grant.dispatch)
+        .is_some_and(|dispatch| dispatch.key == dispatch_key && dispatch.actor_id == actor_id))
+}
+
 async fn load_authorization(
     tx: &DatabaseTransaction,
     rollout_id: Uuid,
@@ -874,7 +1013,7 @@ pub(super) async fn load_launch_predecessor_receipt(
     let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
     let row = tx.query_one_raw(Statement::from_sql_and_values(
         backend.db_backend(),
-        format!("SELECT request_digest FROM module_static_native_predecessor_drains
+        format!("SELECT request_digest, predecessor_pid FROM module_static_native_predecessor_drains
             WHERE rollout_id = {} AND predecessor_rollout_id = {} AND node_id = {} AND role = 'monolith'
                 AND candidate_observation_revision = {} AND predecessor_observation_revision = {}
                 AND candidate_artifact_digest = {} AND predecessor_artifact_digest = {}
@@ -895,7 +1034,12 @@ pub(super) async fn load_launch_predecessor_receipt(
         ],
     )).await.map_err(store_error)?.ok_or(ModuleStaticDistributionRolloutError::InvalidTransition)?;
     let evidence_digest: String = row.try_get("", "request_digest").map_err(store_error)?;
-    if !valid_digest(&evidence_digest) {
+    let predecessor_pid: i64 = row.try_get("", "predecessor_pid").map_err(store_error)?;
+    if !valid_digest(&evidence_digest)
+        || plan
+            .predecessor_pid
+            .is_some_and(|pid| i64::from(pid) != predecessor_pid)
+    {
         return Err(ModuleStaticDistributionRolloutError::ObservationIdentityMismatch);
     }
     Ok(ModuleStaticNativePredecessorDrainReceipt {
