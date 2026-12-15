@@ -586,12 +586,12 @@ pub(super) mod flow_preview {
     pub(in crate::hygiene) fn compare_observed(
         original: &str, observed: &super::super::parity_preview::Observed,
     ) -> Result<Parity, syn::Error> {
-        compare_preview(original, observed, preview(original)?)
+        Ok(compare_preview(original, observed, preview(original)?))
     }
 
     fn compare_preview(
         original: &str, observed: &super::super::parity_preview::Observed, preview: Preview,
-    ) -> Result<Parity, syn::Error> {
+    ) -> Parity {
         let eligible = &observed.sql;
         let legacy: BTreeSet<_> = observed.legacy.iter()
             .filter(|(rule, _)| *rule == RAW_SQL_INTERP.id())
@@ -631,7 +631,7 @@ pub(super) mod flow_preview {
             *counts.entry(line).or_insert(0usize) += 1;
         }
         let preview_lines: BTreeSet<_> = counts.keys().copied().collect();
-        Ok(Parity {
+        Parity {
             legacy_only: legacy.difference(&preview_lines).copied().collect(),
             preview_only: preview_lines.difference(&legacy).copied().collect(),
             shared: legacy.intersection(&preview_lines).copied().collect(),
@@ -641,7 +641,7 @@ pub(super) mod flow_preview {
             split_call_lines: split.into_iter().collect(),
             incomplete: preview.incomplete || observed.parse_failed,
             witnesses,
-        })
+        }
     }
 
     #[test]
@@ -1212,7 +1212,7 @@ fn f(db: Db, value: i32) {
         let budget = r#"format!("SELECT {}", value)"#.len();
         let observed = super::super::parity_preview::Observed::scan(
             std::path::Path::new("src/service.rs"), text);
-        let result = compare_preview(text, &observed, preview_bounded(text, budget).unwrap()).unwrap();
+        let result = compare_preview(text, &observed, preview_bounded(text, budget).unwrap());
         assert!(result.incomplete, "{result:?}");
         assert_eq!(result.shared, [2]);
         assert_eq!(result.legacy_only, [3]);

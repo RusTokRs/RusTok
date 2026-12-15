@@ -1150,7 +1150,7 @@ mod tests {
         fn select(expr: &syn::Expr) -> Option<&syn::Expr> {
             let syn::Expr::Call(call) = expr else { return None; };
             let syn::Expr::Path(path) = call.func.as_ref() else { return None; };
-            path.path.is_ident("sink").then(|| call.args.first()).flatten()
+            if path.path.is_ident("sink") { call.args.first() } else { None }
         }
         fn classify(expr: &syn::Expr) -> Classification<&'static str> {
             if matches!(expr, syn::Expr::Lit(_)) { Classification::Candidate("literal") }
