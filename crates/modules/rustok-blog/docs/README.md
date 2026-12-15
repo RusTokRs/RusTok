@@ -216,8 +216,9 @@ hook. It has no runtime dependency on Newsletter. The source returns only
 currently published, tenant-wide articles, newest publication first regardless
 of pin state. It excludes channel-restricted articles and returns the effective
 locale after Blog's existing fallback rules. It never returns full article bodies.
-A tenant-wide request has no public storefront origin: the source omits article
-links and any root-relative images rather than constructing incomplete email URLs.
+Blog contributes the same canonical article route it publishes to SEO, separate
+from the absolute URL. A tenant-wide request has no selected storefront origin,
+so the source leaves the absolute article URL empty and omits relative images.
 
 ## Verification
 

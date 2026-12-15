@@ -1026,6 +1026,12 @@ mod campaign_port_tests {
                 title: "Fixture article".into(),
                 summary: None,
                 url: None,
+                storefront_route: Some(
+                    rustok_newsletter_ports::NewsletterStorefrontRoute::new(
+                        "/fixture?slug=article",
+                    )
+                    .unwrap(),
+                ),
                 image_url: None,
                 published_at: chrono::Utc::now(),
                 locale: request.locale.expect("campaign preview supplies a locale"),
@@ -1180,6 +1186,10 @@ mod campaign_port_tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].title, "Fixture article");
         assert_eq!(items[0].locale, "fr-CA");
+        assert_eq!(
+            items[0].storefront_route.as_ref().unwrap().as_str(),
+            "/fixture?slug=article"
+        );
         source_enabled.store(false, std::sync::atomic::Ordering::Relaxed);
         let revoked = port
             .fetch_campaign_content(operator(tenant), id)

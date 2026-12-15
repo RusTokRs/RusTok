@@ -7,11 +7,11 @@ use rustok_api::HostRuntimeContext;
 use rustok_core::{ModuleRuntimeExtensions, events::TransactionalEventBus};
 use rustok_newsletter_ports::{
     ContentFetchRequest, ContentSourceSlug, NewsletterApiError, NewsletterContentItem,
-    NewsletterContentProvider, embedded::NewsletterContentSources,
+    NewsletterContentProvider, NewsletterStorefrontRoute, embedded::NewsletterContentSources,
 };
 use uuid::Uuid;
 
-use crate::services::PostService;
+use crate::services::{PostService, canonical_post_route};
 
 const SOURCE: &str = "blog";
 
@@ -80,6 +80,9 @@ impl NewsletterContentProvider for BlogContentProvider {
                     // A root-relative Blog route is not a canonical email link.
                     // This tenant-wide contract does not supply a recipient origin.
                     url: None,
+                    storefront_route: Some(NewsletterStorefrontRoute::new(canonical_post_route(
+                        &post.slug,
+                    ))?),
                     image_url: post.featured_image_url.filter(|value| {
                         url::Url::parse(value).is_ok_and(|image| {
                             matches!(image.scheme(), "http" | "https") && image.has_host()

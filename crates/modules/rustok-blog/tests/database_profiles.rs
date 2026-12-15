@@ -589,6 +589,10 @@ async fn newsletter_content_contract(db: DatabaseConnection) {
     assert_eq!(items[1].locale, "en");
     assert_eq!(items[0].summary.as_deref(), Some("Public excerpt"));
     assert!(items[0].url.is_none());
+    assert_eq!(
+        items[0].storefront_route.as_ref().unwrap().as_str(),
+        rustok_blog::canonical_post_route("newest-public-post"),
+    );
 
     let latest = provider
         .fetch_content(ContentFetchRequest {
