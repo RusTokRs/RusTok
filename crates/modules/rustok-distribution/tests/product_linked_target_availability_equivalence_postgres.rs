@@ -260,6 +260,14 @@ async fn run_axis_terms_scenario(database: &TestDatabase) -> TestResult<()> {
         COMMIT;
         "#, Uuid::from_u128(608), Uuid::from_u128(609), Uuid::from_u128(610)
     )).await?;
+    let [category, category_mode, color_binding, size_binding] =
+        [611, 612, 613, 614].map(Uuid::from_u128);
+    let [size, small, large] = [501, 503, 504].map(Uuid::from_u128);
+    // Use the real Taxonomy owner and Product's current effective form. Raw
+    // axis terms alone are not sufficient evidence of query admission.
+    seed_axis_query_category(database, category, category_mode, color_binding,
+        size_binding, color, size).await?;
+
     let runtime = build_runtime(database).await?;
     run_scheduler_until_idle(&runtime.scheduler, 40).await?;
     for product in [PRODUCT_A_ID, PRODUCT_B_ID] {
@@ -268,8 +276,23 @@ async fn run_axis_terms_scenario(database: &TestDatabase) -> TestResult<()> {
     for variant in [VARIANT_A_ID, VARIANT_B_ID, EXTRA_VARIANT_ID] {
         materialize_current(&runtime, PRODUCT_VARIANT_SOURCE, variant_key(variant)?).await?;
     }
-    let query_runtime = database.fresh_query_runtime().await?;
-    let [size, small, large] = [501, 503, 504].map(Uuid::from_u128);
+    use rustok_index::{PostgresIndexQueryAdmissionCatalog, PostgresIndexQueryPort};
+    use std::sync::Arc;
+    let registry = ModuleRegistry::new()
+        .register(IndexModule)
+        .register(rustok_channel::ChannelModule)
+        .register(rustok_product::ProductModule);
+    let extensions = rustok_distribution::build_runtime_extensions(&registry)?;
+    let admissions = extensions.get::<PostgresIndexQueryAdmissionCatalog>()
+        .cloned().ok_or("missing Product Index admissions")?;
+    let port = PostgresIndexQueryPort::with_admissions(
+        database.query.clone(), runtime.schemas.shared(), admissions,
+    );
+    let catalog = Arc::new(rustok_product::CatalogService::new(
+        database.query.clone(), rustok_core::events::TransactionalEventBus::read_only(),
+    ).with_taxonomy_port(rustok_distribution::in_process_product_taxonomy_port(
+        database.query.clone(),
+    )));
     let pair = |attribute_id, option_id| VariantAxisValueInput { attribute_id, option_id };
     for (pairs, expected) in [
         (vec![pair(color, red), pair(size, small)], true),
@@ -280,12 +303,57 @@ async fn run_axis_terms_scenario(database: &TestDatabase) -> TestResult<()> {
     ] {
         let selection = ProductVariantAxisSelection::try_from(pairs)?;
         let mut query = base_product_query()?;
-        query.filter = variant_axis_scope(&selection)?;
         query.pagination = Pagination::Offset { limit: 1, offset: 0 };
-        query.validate_shape()?;
         let ids: &[Uuid] = if expected { &[PRODUCT_A_ID] } else { &[] };
-        assert_ids_ordered(query_runtime.execute_query(query).await?, ids, u64::from(expected));
+        assert_ids_ordered(
+            execute_axis_query_in_snapshot(&port, catalog.clone(), query, selection, None).await?,
+            ids, u64::from(expected),
+        );
     }
+
+    let red_small = ProductVariantAxisSelection::try_from(vec![pair(color, red), pair(size, small)])?;
+    let before = live_variant_revision(&database.writer, VARIANT_A_ID).await?;
+    // Commit a category policy change from a separate connection AFTER owner
+    // admission, but BEFORE the Index page and count statements. The in-flight
+    // request must keep its original read snapshot, and the next request must
+    // observe the withdrawal even though the Variant terms are unchanged.
+    assert_ids_ordered(execute_axis_query_in_snapshot(
+        &port, catalog.clone(), base_product_query()?, red_small.clone(),
+        Some((database.writer.clone(), color_binding)),
+    ).await?, &[PRODUCT_A_ID], 1);
+    assert_ids_ordered(execute_axis_query_in_snapshot(
+        &port, catalog.clone(), base_product_query()?, red_small.clone(), None,
+    ).await?, &[], 0);
+    assert_eq!(live_variant_revision(&database.writer, VARIANT_A_ID).await?, before);
+    database.writer.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE category_attributes SET visibility_overrides = '{}'::jsonb WHERE tenant_id = $1 AND id = $2",
+        [TENANT_ID.into(), color_binding.into()],
+    )).await?;
+    assert_ids_ordered(execute_axis_query_in_snapshot(
+        &port, catalog.clone(), base_product_query()?, red_small.clone(), None,
+    ).await?, &[PRODUCT_A_ID], 1);
+
+    // Globally invalid dictionary choices are errors, not legitimate empty
+    // populations. Do not return a previously materialized matching result.
+    for filterable in [false, true] {
+        database.writer.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "UPDATE product_attributes SET is_filterable = $3 WHERE tenant_id = $1 AND id = $2",
+            [TENANT_ID.into(), color.into(), filterable.into()],
+        )).await?;
+        let result = execute_axis_query_in_snapshot(
+            &port, catalog.clone(), base_product_query()?, red_small.clone(), None,
+        ).await;
+        if filterable {
+            assert_ids_ordered(result?, &[PRODUCT_A_ID], 1);
+        } else {
+            assert!(matches!(result, Err(rustok_index::IndexQueryExecutionError::Storage {
+                operation: "owner read", ..
+            })));
+        }
+    }
+    assert_eq!(live_variant_revision(&database.writer, VARIANT_A_ID).await?, before);
 
     // A selection that exceeds the entire Query Graph complexity budget must
     // fail admission rather than be silently truncated to a smaller selection.
@@ -297,6 +365,88 @@ async fn run_axis_terms_scenario(database: &TestDatabase) -> TestResult<()> {
     let mut query = base_product_query()?;
     query.filter = variant_axis_scope(&oversized)?;
     assert!(matches!(query.validate_shape(), Err(rustok_index::DomainError::FilterTooComplex)));
+    Ok(())
+}
+
+// Fixture-only composition. The public storefront still uses the selected
+// Direct owner; no raw graph result is substituted for a public catalog page.
+async fn execute_axis_query_in_snapshot(
+    port: &rustok_index::PostgresIndexQueryPort,
+    catalog: std::sync::Arc<rustok_product::CatalogService>,
+    mut query: IndexQuery,
+    selection: rustok_product_ports::ProductVariantAxisSelection,
+    withdraw_category_binding: Option<(DatabaseConnection, Uuid)>,
+) -> Result<IndexQueryPage, rustok_index::IndexQueryExecutionError> {
+    use rustok_distribution::product_index::attribute_terms::resolve_variant_axis_filter_in;
+    use sea_orm::DbErr;
+
+    port.execute_query_from_snapshot(
+        std::time::Instant::now() + std::time::Duration::from_secs(10),
+        move |txn| Box::pin(async move {
+            if let Some(axis) = resolve_variant_axis_filter_in(
+                catalog.as_ref(), txn, query.scope.tenant_id, &selection,
+            ).await.map_err(|error| DbErr::Custom(error.to_string()))? {
+                query.filter = Some(match query.filter.take() {
+                    Some(root) => FilterExpr::And(vec![root, axis]),
+                    None => axis,
+                });
+            }
+            if let Some((writer, binding)) = withdraw_category_binding {
+                let changed = writer.execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "UPDATE category_attributes SET visibility_overrides = '{\"is_filterable\":false}'::jsonb WHERE tenant_id = $1 AND id = $2",
+                    [query.scope.tenant_id.into(), binding.into()],
+                )).await?;
+                if changed.rows_affected() != 1 {
+                    return Err(DbErr::Custom("fixture category withdrawal did not apply".into()));
+                }
+            }
+            Ok(query)
+        }),
+    ).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn seed_axis_query_category(
+    database: &TestDatabase,
+    category: Uuid,
+    category_mode: Uuid,
+    color_binding: Uuid,
+    size_binding: Uuid,
+    color: Uuid,
+    size: Uuid,
+) -> TestResult<()> {
+    use sea_orm::TransactionTrait;
+    use rustok_taxonomy::{SyncModuleCategoryInput, sync_module_category_in_tx};
+    let txn = database.writer.begin().await?;
+    sync_module_category_in_tx(&txn, TENANT_ID, SyncModuleCategoryInput {
+        category_id: category,
+        module_scope: "product".into(),
+        canonical_key: format!("product-category-{category}"),
+        locale: "en".into(),
+        name: "Axis fixture".into(),
+        slug: "axis-fixture".into(),
+        aliases: Vec::new(),
+        description: None,
+        parent_id: None,
+        position: 0,
+        icon_key: None,
+        color: None,
+    }).await?;
+    txn.execute_unprepared(&format!(r#"
+        INSERT INTO catalog_categories (id, tenant_id, code, kind, path, level)
+            VALUES ('{category}', '{TENANT_ID}', 'axis-fixture', 'structural', 'axis-fixture', 0);
+        INSERT INTO category_attribute_schema_assignments (id, tenant_id, category_id, mode)
+            VALUES ('{category_mode}', '{TENANT_ID}', '{category}', 'custom');
+        UPDATE product_attributes SET is_filterable = TRUE
+            WHERE tenant_id = '{TENANT_ID}' AND id IN ('{color}', '{size}');
+        INSERT INTO category_attributes (id, tenant_id, category_id, attribute_id, variant_axis_policy)
+            VALUES ('{color_binding}', '{TENANT_ID}', '{category}', '{color}', 'allowed'),
+                   ('{size_binding}', '{TENANT_ID}', '{category}', '{size}', 'allowed');
+        UPDATE products SET primary_category_id = '{category}'
+            WHERE tenant_id = '{TENANT_ID}' AND id = '{PRODUCT_A_ID}';
+    "#)).await?;
+    txn.commit().await?;
     Ok(())
 }
 

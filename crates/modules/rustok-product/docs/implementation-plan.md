@@ -303,6 +303,20 @@ work.
   Root Product term invalidation on dictionary flag changes, Search invalidation,
   and same-SKU price/stock/channel authority remain open. No new version,
   storage or compatibility path. Cargo check could not start (exit 127).
+- Embedded snapshot evidence continuation (2026-12-15): extends the axis
+  PostgreSQL equivalence fixture with a real Taxonomy category and its custom
+  effective Product form. Composes current owner dictionary/category admission
+  using the existing `PostgresIndexQueryPort::execute_query_from_snapshot`
+  boundary; page, exact count, owner admission and freshness use the same
+  transaction and deadline. The fixture commits a category filterability
+  withdrawal on a second connection between admission and execution, expects
+  the in-flight result to retain its snapshot and the next query to exclude
+  the product, then checks restoration and dictionary refusal without changing
+  Variant revisions. This is ordinary Index-query evidence only, not a public
+  storefront or remote/localized serving plan. The generic Index filter-node
+  budget is unchanged pending measured full-budget parity. Cargo check and
+  focused PostgreSQL test could not start (Cargo missing, exit 127); no
+  execution, performance or convergence claim.
 - Next: verify effective category admission from the existing schema resolver,
   verify selected channel/Variant visibility and the owner list with real
   PostgreSQL fixtures, then connect scope-specific facet operations before totals,
