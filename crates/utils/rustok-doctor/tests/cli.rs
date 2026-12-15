@@ -1473,3 +1473,76 @@ fn report_groups_do_not_mislabel_mixed_severity_for_one_pattern() {
         assert!(markdown.contains(&format!("`[{severity}]` P-TRY-FROM-LEN-PANIC:")));
     }
 }
+
+#[test]
+fn parallel_only_new_preserves_baseline_counts_filters_and_patch_bytes() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    for number in 0..24 {
+        fs::write(
+            root.join(format!("file-{number:02}.rs")),
+            "include!(\"existing.rs\");\n",
+        ).unwrap();
+    }
+    git(root, &["add", "."]);
+    git(root, &["-c", "user.name=Doctor Test", "-c", "user.email=doctor@example.invalid", "commit", "-qm", "baseline"]);
+    for number in 0..24 {
+        fs::write(
+            root.join(format!("file-{number:02}.rs")),
+            if number % 2 == 0 {
+                "\ninclude!(\"existing.rs\");\ninclude!(\"new.rs\");\n"
+            } else {
+                "\ninclude!(\"existing.rs\");\nfn unwrap_value(v: Option<u8>) { v.unwrap(); }\n"
+            },
+        ).unwrap();
+    }
+
+    let run = |threads, patch| {
+        doctor(root, &["--diff", "HEAD", "--only-new", "--confidence", "high",
+            "--threads", threads, "--json", "--patch", patch])
+    };
+    let serial = run("1", "serial.patch");
+    let parallel = run("4", "parallel.patch");
+    assert!(serial.status.success(), "{serial:?}");
+    assert!(parallel.status.success(), "{parallel:?}");
+    assert_eq!(serial.stdout, parallel.stdout);
+    let report: Value = serde_json::from_slice(&serial.stdout).unwrap();
+    assert_eq!(report["baseline"]["existing_findings"], 24);
+    assert_eq!(report["total_findings"], 12);
+    let patch = fs::read_to_string(root.join("serial.patch")).unwrap();
+    assert_eq!(patch, fs::read_to_string(root.join("parallel.patch")).unwrap());
+    assert_eq!(patch.matches("REMEDIATION (P-ZERO-INCLUDE").count(), 12);
+    assert!(!patch.contains("file-01.rs"));
+    git(root, &["apply", "--check", "serial.patch"]);
+}
+
+#[test]
+#[ignore = "manual release-mode timing, not a CI threshold"]
+#[expect(clippy::print_stderr, reason = "Manual benchmark emits elapsed time")]
+fn benchmark_parallel_hygiene() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    // Many independent files, predictable findings, and enough work to exercise workers.
+    let source = (0..64).map(|index| {
+        format!("fn run_{index}(v: Option<u8>) {{ let _ = v.unwrap(); }}\n")
+    }).collect::<String>();
+    for index in 0..128 {
+        fs::write(root.join(format!("file-{index:03}.rs")), &source).unwrap();
+    }
+    let mut reference = None;
+    for threads in ["1", "2", "4"] {
+        for iteration in 1..=3 {
+            let start = std::time::Instant::now();
+            let output = doctor(root, &["--path", ".", "--threads", threads, "--json"]);
+            let elapsed = start.elapsed();
+            assert!(output.status.success(), "{output:?}");
+            if let Some(expected) = &reference {
+                assert_eq!(&output.stdout, expected);
+            } else {
+                reference = Some(output.stdout);
+            }
+            eprintln!("threads={threads} iteration={iteration} files=128 functions=8192 elapsed_ms={}", elapsed.as_millis());
+        }
+    }
+}

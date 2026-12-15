@@ -44,6 +44,12 @@ untracked files. `--diff REF` compares directly with the specified commit and
 selects tracked changes. A change to the development-only dependency set
 also checks otherwise unchanged Rust files under the affected manifest.
 
+The scanner compares the two versions of each file in the same worker,
+rather than retaining every baseline finding until the current scan completes.
+Filtering happens after baseline matching, so excluded findings still count
+toward the baseline's existing-findings total. Patch source snapshots are kept
+only for files with selected findings that have remediation suggestions.
+
 Each baseline occurrence offsets one finding with the same rule, diagnostic
 name, displayed source text, severity, and confidence in the corresponding file.
 Line number shifts preserve matches. Identical repeated occurrences are
@@ -288,3 +294,25 @@ cargo xtask doctor hygiene --path crates/modules/rustok-product/src
 cargo xtask doctor hygiene --staged --strict
 cargo xtask doctor hotspots --all --top 20 --json
 ```
+
+## Manual performance check
+
+From the repository root, run the ignored release-mode integration benchmark:
+
+```sh
+cargo test -p rustok-doctor --release --test cli benchmark_parallel_hygiene -- --ignored --nocapture
+```
+
+It creates a temporary deterministic workload (128 files, 8,192 functions),
+runs the standalone CLI three times each with one, two and four requested
+workers, prints elapsed milliseconds, and asserts identical JSON bytes.
+It includes CLI startup, source discovery, scanning and JSON output; it is
+not a microbenchmark or a memory measurement. Compare repeated runs on the
+same machine and release build; no timing threshold is enforced in CI.
+For real-repository throughput, build with `cargo build -p rustok-doctor --release`
+and time `target/release/rustok-doctor hygiene --all --threads N --json` with
+output redirected to a file outside the scanned tree. On Linux with GNU time,
+`/usr/bin/time -v` also reports peak resident memory; record the commit, machine,
+worker count, selected files and build profile when comparing results. JSON
+reports serialize directly to buffered stdout; object key ordering is not
+part of the report contract.

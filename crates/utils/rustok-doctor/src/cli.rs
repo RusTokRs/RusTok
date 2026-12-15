@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
+use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use crate::{
@@ -326,17 +327,56 @@ struct ScannedFile {
     findings: Vec<Finding>,
     source: Option<String>,
     ast_error: Option<String>,
+    baseline_error: Option<report::AstParseFailure>,
+    existing_findings: usize,
+}
+
+fn selected_finding(options: &Options, finding: &Finding) -> bool {
+    !options.ignored.contains(finding.pattern_id)
+        && options.severity.is_none_or(|limit| finding.severity <= limit)
+        && options.confidence.is_none_or(|confidence| finding.confidence == confidence)
+}
+
+#[derive(serde::Serialize)]
+struct BaselineReport<'a> {
+    commit: &'a str,
+    existing_findings: usize,
+}
+
+#[derive(serde::Serialize)]
+struct CargoReport {
+    build_succeeded: bool,
+}
+
+#[derive(serde::Serialize)]
+struct JsonReport<'a> {
+    ast_parse_failures: &'a [report::AstParseFailure],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    baseline: Option<BaselineReport<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cargo_diagnostics: Option<CargoReport>,
+    findings: &'a [Finding],
+    scanned_files: usize,
+    target: &'a str,
+    total_findings: usize,
 }
 
 fn scan(
     root: &Path,
     targets: &[discovery::Target],
     threads: usize,
-    capture_sources: bool,
+    options: &Options,
     cargo_diagnostics: Option<&CargoDiagnostics>,
     manifest_blobs: Option<&BTreeMap<PathBuf, discovery::Target>>,
+    baseline: Option<&discovery::Baseline>,
 ) -> Result<Vec<ScannedFile>, String> {
     let manifests = load_dev_only_crates_by_manifest(root, targets, manifest_blobs)?;
+    let baseline_manifests = if let Some(base) = baseline {
+        let previous_targets: Vec<_> = base.previous.values().cloned().collect();
+        load_dev_only_crates_by_manifest(root, &previous_targets, Some(&base.manifests))?
+    } else {
+        BTreeMap::new()
+    };
     let empty_crates = BTreeSet::new();
     let workers = if targets.len() > 20 {
         threads.min(targets.len()).max(1)
@@ -346,6 +386,7 @@ fn scan(
     let chunk_size = targets.len().div_ceil(workers).max(1);
     std::thread::scope(|scope| {
         let manifests_ref = &manifests;
+        let baseline_manifests_ref = &baseline_manifests;
         let empty_ref = &empty_crates;
         let handles: Vec<_> = targets
             .chunks(chunk_size)
@@ -355,6 +396,26 @@ fn scan(
                         chunk
                             .iter()
                             .map(|target| {
+                                let (previous, baseline_error) = if let Some(previous) =
+                                    baseline.and_then(|base| base.previous.get(&target.path))
+                                {
+                                    let source = discovery::read(root, previous)?;
+                                    let dev_only = dev_only_crates_for_target(
+                                        &previous.path,
+                                        baseline_manifests_ref,
+                                    )
+                                    .unwrap_or(empty_ref);
+                                    let (findings, error) =
+                                        scan_crate_source_with_status(&previous.path, &source, dev_only);
+                                    let failure = error.map(|message| report::AstParseFailure {
+                                        file: crate::source::report_path(&previous.path),
+                                        baseline: true,
+                                        message,
+                                    });
+                                    (findings, failure)
+                                } else {
+                                    (Vec::new(), None)
+                                };
                                 let source = discovery::read(root, target)?;
                                 let dev_only =
                                     dev_only_crates_for_target(&target.path, manifests_ref)
@@ -364,12 +425,20 @@ fn scan(
                                 if let Some(diagnostics) = cargo_diagnostics {
                                     findings.extend(diagnostics.findings(&target.path, &source)?);
                                 }
-                                let source =
-                                    (capture_sources && !findings.is_empty()).then_some(source);
+                                let existing_findings = remove_existing(&mut findings, &previous);
+                                findings.retain(|finding| selected_finding(options, finding));
+                                if findings.len() < findings.capacity() / 2 || findings.is_empty() {
+                                    findings.shrink_to_fit();
+                                }
+                                let source = (options.patch.is_some()
+                                    && findings.iter().any(|finding| finding.suggested_fix.is_some()))
+                                    .then_some(source);
                                 Ok(ScannedFile {
                                     findings,
                                     source,
                                     ast_error,
+                                    baseline_error,
+                                    existing_findings,
                                 })
                             })
                             .collect::<Result<Vec<_>, String>>()
@@ -390,6 +459,10 @@ fn scan(
 }
 
 fn remove_existing(findings: &mut Vec<Finding>, previous: &[Finding]) -> usize {
+    if previous.is_empty() || findings.is_empty() {
+        return 0;
+    }
+
     fn kind(finding: &Finding) -> (&'static str, &'static str, Severity, bool) {
         (
             finding.pattern_id,
@@ -522,29 +595,8 @@ fn execute(options: Options) -> Result<i32, String> {
     let threads = options
         .threads
         .unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |value| value.get()));
-    let mut previous_findings = BTreeMap::new();
-    let mut ast_failures = Vec::new();
-    if let Some(base) = &baseline {
-        let previous_targets: Vec<_> = base.previous.values().cloned().collect();
-        let scanned = scan(
-            &root,
-            &previous_targets,
-            threads,
-            false,
-            None,
-            Some(&base.manifests),
-        )?;
-        for ((path, target), scanned) in base.previous.iter().zip(scanned) {
-            if let Some(message) = scanned.ast_error {
-                ast_failures.push(report::AstParseFailure {
-                    file: crate::source::report_path(&target.path),
-                    baseline: true,
-                    message,
-                });
-            }
-            previous_findings.insert(path, scanned.findings);
-        }
-    }
+    let mut baseline_failures = Vec::new();
+    let mut current_failures = Vec::new();
     let staged_manifests = options
         .staged
         .then(|| discovery::staged_manifests(&root, &targets))
@@ -556,27 +608,31 @@ fn execute(options: Options) -> Result<i32, String> {
         &root,
         &targets,
         threads,
-        options.patch.is_some(),
+        &options,
         cargo_diagnostics.as_ref(),
         staged_manifests.as_ref(),
+        baseline.as_ref(),
     )?
     .into_iter()
     .enumerate()
     {
         let ScannedFile {
-            findings: mut items,
+            findings: items,
             source: content,
             ast_error,
+            baseline_error,
+            existing_findings: existing,
         } = scanned;
+        existing_findings += existing;
+        if let Some(failure) = baseline_error {
+            baseline_failures.push(failure);
+        }
         if let Some(message) = ast_error {
-            ast_failures.push(report::AstParseFailure {
+            current_failures.push(report::AstParseFailure {
                 file: crate::source::report_path(&targets[index].path),
                 baseline: false,
                 message,
             });
-        }
-        if let Some(previous) = previous_findings.get(&targets[index].path) {
-            existing_findings += remove_existing(&mut items, previous);
         }
         if let Some(content) = content {
             sources.insert(targets[index].path.clone(), content);
@@ -588,11 +644,8 @@ fn execute(options: Options) -> Result<i32, String> {
             " ({existing_findings} matching baseline findings omitted)"
         ));
     }
-    findings.retain(|finding| {
-        !options.ignored.contains(finding.pattern_id)
-            && options.severity.is_none_or(|limit| finding.severity <= limit)
-            && options.confidence.is_none_or(|confidence| finding.confidence == confidence)
-    });
+    let mut ast_failures = baseline_failures;
+    ast_failures.extend(current_failures);
     let fail_on = if options.strict {
         Some(Severity::Medium)
     } else {
@@ -621,23 +674,25 @@ fn execute(options: Options) -> Result<i32, String> {
         report::write(&root, path, &report::patch(&findings, &sources)?)?;
     }
     if options.json {
-        let mut payload = serde_json::json!({
-            "target": description, "scanned_files": count, "total_findings": findings.len(), "findings": findings,
-            "ast_parse_failures": ast_failures,
-        });
-        if let Some(base) = &baseline {
-            payload["baseline"] = serde_json::json!({
-                "commit": base.commit,
-                "existing_findings": existing_findings,
-            });
-        }
-        if let Some(success) = build_succeeded {
-            payload["cargo_diagnostics"] = serde_json::json!({ "build_succeeded": success });
-        }
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&payload).map_err(|error| error.to_string())?
-        );
+        let payload = JsonReport {
+            ast_parse_failures: &ast_failures,
+            baseline: baseline.as_ref().map(|base| BaselineReport {
+                commit: &base.commit,
+                existing_findings,
+            }),
+            cargo_diagnostics: build_succeeded.map(|success| CargoReport {
+                build_succeeded: success,
+            }),
+            findings: &findings,
+            scanned_files: count,
+            target: &description,
+            total_findings: findings.len(),
+        };
+        let mut stdout = BufWriter::new(std::io::stdout().lock());
+        serde_json::to_writer_pretty(&mut stdout, &payload)
+            .map_err(|error| error.to_string())?;
+        stdout.write_all(b"\n").map_err(|error| error.to_string())?;
+        stdout.flush().map_err(|error| error.to_string())?;
         return Ok(exit);
     }
     if let Some(success) = build_succeeded {
