@@ -34,6 +34,7 @@ const PRODUCT_TAXONOMY_SCOPE: &str = "product";
 const TAXONOMY_CATEGORY_ROUTE_KEY_MAX_BYTES: usize = 120;
 // Same parent-edge bound as the Taxonomy owner; its writer remains authoritative.
 const MAX_CATEGORY_CREATE_ANCESTORS: usize = 16;
+const MAX_CATEGORY_MOVE_SIBLINGS: usize = 1_000;
 
 impl ProductCatalogSchemaService {
     #[instrument(skip(self, input), fields(tenant_id = %tenant_id, %actor_id, slug = %input.slug))]
@@ -344,6 +345,64 @@ impl ProductCatalogSchemaService {
         })
     }
 
+    /// Read a consistent placement, owner revision and exact destination sibling snapshot.
+    /// An omitted destination uses the current parent; explicit None selects the root.
+    pub async fn category_move_snapshot(
+        &self,
+        tenant_id: Uuid,
+        category_id: Uuid,
+        destination_parent_id: Option<Option<Uuid>>,
+    ) -> CommerceResult<super::CatalogCategoryMoveSnapshot> {
+        if tenant_id.is_nil() || category_id.is_nil() {
+            return Err(CommerceError::Validation("invalid category move snapshot identity".into()));
+        }
+        let txn = self.db.begin().await?;
+        if txn.get_database_backend() == DatabaseBackend::Postgres {
+            txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ").await?;
+        }
+        let owner = load_live_category_owner_in(self, &txn, tenant_id, category_id).await?;
+        let destination_parent_id = destination_parent_id.unwrap_or(owner.parent_id);
+        if destination_parent_id.is_some_and(|id| id.is_nil() || id == category_id) {
+            return Err(CommerceError::Validation("invalid category move destination".into()));
+        }
+        if let Some(parent_id) = destination_parent_id {
+            load_live_category_owner_in(self, &txn, tenant_id, parent_id).await?;
+        }
+        let taxonomy = self.taxonomy();
+        let owner_revision = taxonomy.read_category_copy_in_tx(
+            &txn, tenant_id, category_id, PLATFORM_FALLBACK_LOCALE,
+        ).await?.owner_revision;
+        let mut destination_sibling_ids = taxonomy.load_category_sibling_ids_in_tx(
+            &txn, tenant_id, destination_parent_id,
+        ).await?;
+        if destination_parent_id == owner.parent_id {
+            if !destination_sibling_ids.contains(&category_id) {
+                return Err(super::taxonomy_projection_error(
+                    "category is absent from its canonical destination sibling set",
+                ));
+            }
+            destination_sibling_ids.retain(|id| *id != category_id);
+        } else if destination_sibling_ids.contains(&category_id) {
+            return Err(super::taxonomy_projection_error(
+                "category appears in a foreign destination sibling set",
+            ));
+        }
+        if destination_sibling_ids.len() > MAX_CATEGORY_MOVE_SIBLINGS {
+            return Err(CommerceError::Validation(
+                "category destination has too many siblings for a safe move snapshot".into(),
+            ));
+        }
+        txn.commit().await?;
+        Ok(super::CatalogCategoryMoveSnapshot {
+            category_id,
+            parent_id: owner.parent_id,
+            position: owner.position,
+            owner_revision,
+            destination_parent_id,
+            destination_sibling_ids,
+        })
+    }
+
     /// Move a live Product category using the Taxonomy owner transaction. Recheck
     /// all effective schema policies before committing any hierarchy changes.
     pub async fn move_category(
@@ -352,25 +411,78 @@ impl ProductCatalogSchemaService {
         actor_id: Uuid,
         input: MoveCatalogCategoryInput,
     ) -> CommerceResult<CatalogCategoryPlacementRecord> {
-        if input.category_id.is_nil()
+        if tenant_id.is_nil()
+            || actor_id.is_nil()
+            || input.category_id.is_nil()
             || input.parent_id.is_some_and(|id| id.is_nil() || id == input.category_id)
             || input.expected_parent_id.is_some_and(|id| id.is_nil())
             || input.position < 0
             || input.expected_position < 0
+            || input.expected_owner_revision <= 0
+            || input.expected_destination_parent_id != input.parent_id
+            || input.expected_destination_sibling_ids.len() > MAX_CATEGORY_MOVE_SIBLINGS
+            || input.expected_destination_sibling_ids.iter().any(|id| id.is_nil() || *id == input.category_id)
+            || input.expected_destination_sibling_ids.iter().collect::<HashSet<_>>().len()
+                != input.expected_destination_sibling_ids.len()
         {
-            return Err(CommerceError::Validation("invalid category placement".into()));
+            return Err(CommerceError::Validation("invalid category placement or move snapshot".into()));
         }
         let txn = ProductWriteTransaction::begin(&self.db, self.event_bus.clone()).await?;
         lock_schema_for_policy_write(&txn, tenant_id).await?;
+        let taxonomy = self.taxonomy();
+        // Acquire Taxonomy's hierarchy fence before reading the placement/sibling snapshot,
+        // then lock the canonical owner row. This makes the revision compare ABA-safe.
+        let current_owner_revision = taxonomy.lock_category_move_owner_in_tx(
+            &txn, tenant_id, input.category_id,
+        ).await?;
         let current = load_live_category_owner_in(self, &txn, tenant_id, input.category_id).await?;
-        if current.parent_id != input.expected_parent_id || current.position != input.expected_position {
-            return Err(CommerceError::Conflict("category placement changed; reload before moving".into()));
+        if current.parent_id != input.expected_parent_id
+            || current.position != input.expected_position
+            || current_owner_revision != input.expected_owner_revision
+        {
+            return Err(CommerceError::Conflict(
+                "category placement or owner revision changed; reload before moving".into(),
+            ));
         }
         if let Some(parent_id) = input.parent_id {
             load_live_category_owner_in(self, &txn, tenant_id, parent_id).await?;
         }
+        let mut destination_sibling_ids = taxonomy.load_category_sibling_ids_in_tx(
+            &txn, tenant_id, input.parent_id,
+        ).await?;
+        if input.parent_id == current.parent_id {
+            if !destination_sibling_ids.contains(&input.category_id) {
+                return Err(super::taxonomy_projection_error(
+                    "category is absent from its canonical destination sibling set",
+                ));
+            }
+            destination_sibling_ids.retain(|id| *id != input.category_id);
+        } else if destination_sibling_ids.contains(&input.category_id) {
+            return Err(super::taxonomy_projection_error(
+                "category appears in a foreign destination sibling set",
+            ));
+        }
+        if destination_sibling_ids != input.expected_destination_sibling_ids {
+            return Err(CommerceError::Conflict(
+                "destination category siblings changed; reload before moving".into(),
+            ));
+        }
+        for sibling_id in &destination_sibling_ids {
+            load_live_category_owner_in(self, &txn, tenant_id, *sibling_id).await?;
+        }
 
-        let taxonomy = self.taxonomy();
+        // A confirmed no-op is receipt-safe but must not manufacture hierarchy events.
+        if current.parent_id == input.parent_id && current.position == input.position {
+            let result = CatalogCategoryPlacementRecord {
+                category_id: input.category_id,
+                parent_id: current.parent_id,
+                position: current.position,
+            };
+            record_product_operation_result(&result);
+            txn.commit().await?;
+            return Ok(result);
+        }
+
         let previous = Self::schema_policy_snapshot_in(&txn, taxonomy.as_ref(), tenant_id).await?;
         let mut affected = taxonomy.move_category_in_tx(
             &txn, tenant_id, input.category_id, input.parent_id, input.position,
@@ -390,6 +502,14 @@ impl ProductCatalogSchemaService {
         if saved.parent_id != input.parent_id || saved.position != input.position {
             return Err(super::taxonomy_projection_error("category move did not persist requested placement"));
         }
+        let saved_owner_revision = taxonomy.read_category_copy_in_tx(
+            &txn, tenant_id, input.category_id, PLATFORM_FALLBACK_LOCALE,
+        ).await?.owner_revision;
+        if Some(saved_owner_revision) != current_owner_revision.checked_add(1) {
+            return Err(super::taxonomy_projection_error(
+                "category move did not advance the canonical owner revision exactly once",
+            ));
+        }
         Self::validate_schema_policy_change_in(&txn, taxonomy.as_ref(), tenant_id, previous).await?;
         for category_id in affected {
             txn.publish_in_tx(tenant_id, Some(actor_id), DomainEvent::CatalogCategoryUpdated { category_id }).await?;
@@ -404,7 +524,7 @@ impl ProductCatalogSchemaService {
         Ok(result)
     }
 
-    pub async fn list_categories(
+    pub async fn list_categories(    pub async fn list_categories(
         &self,
         tenant_id: Uuid,
         locale: &str,

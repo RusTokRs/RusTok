@@ -456,9 +456,11 @@ sibling index. `ProductCatalogSchemaService::category_placement` reads that plac
 embedded write. The exclusive tenant schema/hierarchy fence encloses membership, Taxonomy
 sibling normalization, effective SKU-axis and publish requirement impact checks, readback,
 category update events and receipt commit. Compatibility path/level storage is not the
-navigation authority. The compare is placement-based, not a monotonic revision or full
-sibling-set CAS. Mounted transports, downstream fanout, remote capability and runtime
-verification are pending; this source slice does not add UI controls.
+navigation authority. The compare now includes the positive canonical owner revision and exact ordered destination
+sibling snapshot. Taxonomy advances the aggregate revision for every placement actually
+changed, rejecting target ABA and stale destination membership/order. Mounted Native/delete
+transports, downstream fanout, remote capability and runtime verification remain pending;
+this source slice does not add UI controls.
 
 ### Embedded exact-locale category copy editing
 

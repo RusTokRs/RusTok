@@ -1678,6 +1678,9 @@ impl CommerceCatalogMutation {
             category_id: input.category_id,
             expected_parent_id: input.expected_parent_id,
             expected_position: input.expected_position,
+            expected_owner_revision: parse_category_copy_owner_revision(&input.expected_owner_revision)?,
+            expected_destination_parent_id: input.expected_destination_parent_id,
+            expected_destination_sibling_ids: input.expected_destination_sibling_ids,
             parent_id: input.parent_id,
             position: input.position,
         };

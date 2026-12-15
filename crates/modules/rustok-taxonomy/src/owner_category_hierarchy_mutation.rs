@@ -7,7 +7,7 @@ use sea_orm::{
 use uuid::Uuid;
 
 use crate::{
-    TaxonomyError, TaxonomyResult, TaxonomyScopeType, TaxonomyTermKind,
+    advance_category_owner_revision_in_tx, TaxonomyError, TaxonomyResult, TaxonomyScopeType, TaxonomyTermKind,
     category_hierarchy::validate_candidate_hierarchy,
     entities::{taxonomy_category_hierarchy, taxonomy_term},
     lock_category_hierarchy_writer_in_tx,
@@ -45,6 +45,10 @@ pub async fn move_module_category_in_tx(
         .filter(taxonomy_term::Column::ScopeValue.eq(&module_scope))
         .all(txn)
         .await?;
+    let mut owner_revisions = scoped_terms
+        .iter()
+        .map(|term| (term.id, term.revision))
+        .collect::<HashMap<_, _>>();
     let scoped_ids = scoped_terms
         .iter()
         .map(|term| term.id)
@@ -141,6 +145,15 @@ pub async fn move_module_category_in_tx(
         active.parent_term_id = Set(parent_id);
         active.position = Set(position);
         let row = active.update(txn).await?;
+        let expected_revision = owner_revisions.get(&term_id).copied().ok_or_else(|| {
+            TaxonomyError::invariant(format!(
+                "Module Category owner revision is missing for {term_id} during move"
+            ))
+        })?;
+        let next_revision = advance_category_owner_revision_in_tx(
+            txn, tenant_id, term_id, expected_revision,
+        ).await?;
+        owner_revisions.insert(term_id, next_revision);
         placements.push(crate::dto::TaxonomyCategoryPlacement {
             term_id: row.term_id,
             parent_id: row.parent_term_id,

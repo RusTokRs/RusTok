@@ -614,13 +614,17 @@ pub struct UpdateCatalogCategoryCopyInput {
     pub description: Option<String>,
 }
 
-/// Compare the currently observed placement before changing it. Positions are
-/// zero-based destination sibling indices, not arbitrary sort weights.
+/// Compare the observed placement, canonical owner revision and exact ordered destination
+/// sibling snapshot before changing the hierarchy. Positions are zero-based sibling indices.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MoveCatalogCategoryInput {
     pub category_id: Uuid,
     pub expected_parent_id: Option<Uuid>,
     pub expected_position: i32,
+    pub expected_owner_revision: i64,
+    pub expected_destination_parent_id: Option<Uuid>,
+    /// Ordered destination siblings, excluding the category being moved.
+    pub expected_destination_sibling_ids: Vec<Uuid>,
     pub parent_id: Option<Uuid>,
     pub position: i32,
 }
@@ -630,6 +634,17 @@ pub struct CatalogCategoryPlacementRecord {
     pub category_id: Uuid,
     pub parent_id: Option<Uuid>,
     pub position: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CatalogCategoryMoveSnapshot {
+    pub category_id: Uuid,
+    pub parent_id: Option<Uuid>,
+    pub position: i32,
+    pub owner_revision: i64,
+    pub destination_parent_id: Option<Uuid>,
+    /// Current destination sibling identities in canonical order, excluding this category.
+    pub destination_sibling_ids: Vec<Uuid>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -444,6 +444,31 @@ impl From<rustok_product::services::CatalogCategoryPlacementRecord> for GqlCatal
 }
 
 #[derive(SimpleObject)]
+pub struct GqlCatalogCategoryMoveSnapshot {
+    pub category_id: Uuid,
+    pub parent_id: Option<Uuid>,
+    pub position: i32,
+    /// Positive canonical Category owner revision, encoded as decimal text.
+    pub owner_revision: String,
+    pub destination_parent_id: Option<Uuid>,
+    /// Ordered destination siblings, excluding the category being moved.
+    pub destination_sibling_ids: Vec<Uuid>,
+}
+
+impl From<rustok_product::services::CatalogCategoryMoveSnapshot> for GqlCatalogCategoryMoveSnapshot {
+    fn from(value: rustok_product::services::CatalogCategoryMoveSnapshot) -> Self {
+        Self {
+            category_id: value.category_id,
+            parent_id: value.parent_id,
+            position: value.position,
+            owner_revision: value.owner_revision.to_string(),
+            destination_parent_id: value.destination_parent_id,
+            destination_sibling_ids: value.destination_sibling_ids,
+        }
+    }
+}
+
+#[derive(SimpleObject)]
 pub struct GqlProductCatalogSearchOption {
     pub value: String,
     pub label: String,
@@ -1433,8 +1458,13 @@ pub struct MoveCatalogCategoryInput {
     pub category_id: Uuid,
     pub expected_parent_id: Option<Uuid>,
     pub expected_position: i32,
+    /// Positive ownerRevision from catalogCategoryMoveSnapshot, as decimal text.
+    pub expected_owner_revision: String,
+    /// Must match the requested parent; null represents the root sibling set.
+    pub expected_destination_parent_id: Option<Uuid>,
+    /// Exact ordered destination sibling IDs from catalogCategoryMoveSnapshot.
+    pub expected_destination_sibling_ids: Vec<Uuid>,
     pub parent_id: Option<Uuid>,
-    pub position: i32,
 }
 
 #[derive(InputObject)]

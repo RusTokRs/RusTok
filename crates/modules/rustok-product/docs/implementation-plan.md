@@ -18,7 +18,7 @@ No compilation, tests, database or browser runs in this pass. Source presence is
 | Category create, localized name/description, slug and parent | Product schema service → transactional Taxonomy sync | Entry path inspected; further validation and integration review pending |
 | Category SEO at creation | Product category SEO storage | Blank copy omitted; unsupported nonblank writes refused before any owner write; two regression definitions unrun (`5fff2ad4c0796d53b3603aee91a20b105d7b71ec`) |
 | Category tree and ordering | Taxonomy hierarchy → Product directory | Snapshot, ordering and cycle checks inspected; mutation review pending |
-| Category edit, reparent, delete | Taxonomy + Product lifecycle and dependent references | Embedded move and exact-locale copy read/write exposed through GraphQL; owner-local delete preflight and conservative embedded leaf delete added; mounted delete/Native transport and hierarchy revision pending; no UI controls |
+| Category edit, reparent, delete | Taxonomy + Product lifecycle and dependent references | Embedded move now compares canonical owner revision and exact ordered destination siblings; changed placements advance owner revisions. Copy/SEO and conservative leaf-delete owners exist; Native/delete transports, cleanup and runtime evidence remain pending; no UI controls |
 | Category image set/replace/remove | Product admission → Taxonomy presentation → Media | Admission source inspected; owner retention, revision and delivery review pending |
 | Category SEO read/edit/clear, SEO overrides | Product category SEO / SEO owner | Exact-locale SEO read/replace/clear exposed through GraphQL and receipt-backed owner ports; Native, route metadata, overrides and sitemap review pending |
 | Product create/update/delete, publish/unpublish/archive | CatalogService, command port, receipts, events | Entry points identified; full mutation chain pending |
@@ -68,11 +68,12 @@ Do not change UI code; record any client-only defect separately for maintainer r
   for target/parent/affected siblings, delegates to the scoped Taxonomy move, validates
   before/after effective SKU-axis and publish requirements under the existing exclusive
   fence, reads back the requested placement and publishes existing category-update
-  events in the transaction. A source integration regression covers move, stale
-  placement, cycle and navigation readback. This is not a monotonic revision CAS:
-  placement ABA and destination sibling snapshot protection remain open. GraphQL now
-  exposes the exact placement query and move mutation through selected Product read/write
-  ports, with tenant/permission admission, scoped idempotency and existing public errors.
+  events in the transaction. The move now compares the positive canonical owner revision
+  and exact ordered destination sibling identities from `catalogCategoryMoveSnapshot`;
+  Taxonomy advances the owner revision for every placement actually changed. This rejects
+  target-placement ABA and stale destination membership/order. GraphQL exposes the move
+  snapshot and receipt-backed mutation through selected Product read/write ports, with
+  tenant/permission admission, scoped idempotency and existing public errors.
   Foreign-tenant/actor and root-field source regressions were extended. Native exposure,
   remote profile, downstream fanout and policy-conflict runtime checks remain pending.
   No UI edits or tests run.
@@ -114,8 +115,8 @@ Do not change UI code; record any client-only defect separately for maintainer r
   deletion evidence, and publishes Product deletion/sibling events with the receipt in
   one transaction. Product-owned SEO/schema rows and Media references must be cleared
   separately. Canonical route reservations/aliases are removed by Taxonomy hard deletion;
-  public redirect/tombstone policy, other external consumers, placement ABA, PostgreSQL
-  regression and mounted delete/preflight remain open. Added unrun stale-revision
+  public redirect/tombstone policy, other external consumers, PostgreSQL regression and
+  mounted delete/preflight remain open. Added unrun stale-revision
   Taxonomy source regression. This is not yet a public deletion API.
 - Commerce GraphQL now exposes `catalogCategoryDeletePreflight` and
   `deleteCatalogCategory` through the selected schema read/write ports. Both require
