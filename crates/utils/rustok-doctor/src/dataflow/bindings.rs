@@ -1,7 +1,7 @@
 //! Local syntactic binding identity. Not type or name resolution for Rust items.
 //!
-//! The initial D01 slice is exercised by unit tests before it is wired to
-//! execution-root traversal. Unknown declarations must never expose an older
+//! The initial D01 slices are exercised by unit tests before production
+//! integration. Unknown declarations must never expose an older
 //! same-named binding as if its identity were established.
 
 use std::collections::BTreeMap;
@@ -15,31 +15,32 @@ const MAX_NESTING: usize = 128;
 const MAX_PATTERN_NODES: usize = 8_192;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct BindingId(usize);
+pub(super) struct BindingId(usize);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct ScopeId(usize);
+pub(super) struct ScopeId(usize);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Resolution {
+pub(super) enum Resolution {
     Local(BindingId),
     Unknown,
     Unbound,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Limit {
+pub(super) enum Limit {
     Bindings,
     Scopes,
     Nesting,
     PatternNodes,
+    TraversalNodes,
 }
 
 #[derive(Clone, Copy)]
-struct Limits {
+pub(super) struct Limits {
     bindings: usize,
     scopes: usize,
-    nesting: usize,
+    pub(super) nesting: usize,
     pattern_nodes: usize,
 }
 
@@ -54,9 +55,9 @@ impl Default for Limits {
     }
 }
 
-struct Binding {
-    scope: ScopeId,
-    origin: Span,
+pub(super) struct Binding {
+    pub(super) scope: ScopeId,
+    pub(super) origin: Span,
 }
 
 struct Scope {
@@ -76,7 +77,7 @@ impl Scope {
 }
 
 /// IDs are dense within one execution root and never reused on scope exit.
-struct Bindings {
+pub(super) struct Bindings {
     scopes: Vec<Scope>,
     declarations: Vec<Binding>,
     next_scope: usize,
@@ -84,7 +85,7 @@ struct Bindings {
 }
 
 impl Bindings {
-    fn new(limits: Limits) -> Self {
+    pub(super) fn new(limits: Limits) -> Self {
         Self {
             scopes: vec![Scope::new(ScopeId(0))],
             declarations: Vec::new(),
@@ -93,7 +94,7 @@ impl Bindings {
         }
     }
 
-    fn enter(&mut self) -> Result<ScopeId, Limit> {
+    pub(super) fn enter(&mut self) -> Result<ScopeId, Limit> {
         if self.next_scope >= self.limits.scopes {
             return Err(Limit::Scopes);
         }
@@ -107,18 +108,18 @@ impl Bindings {
     }
 
     /// The execution root cannot be popped.
-    fn exit(&mut self) -> bool {
+    pub(super) fn exit(&mut self) -> bool {
         if self.scopes.len() == 1 {
             return false;
         }
         self.scopes.pop().is_some()
     }
 
-    fn binding(&self, id: BindingId) -> Option<&Binding> {
+    pub(super) fn binding(&self, id: BindingId) -> Option<&Binding> {
         self.declarations.get(id.0)
     }
 
-    fn resolve(&self, ident: &Ident) -> Resolution {
+    pub(super) fn resolve(&self, ident: &Ident) -> Resolution {
         let name = spelling(ident);
         for scope in self.scopes.iter().rev() {
             if let Some(resolution) = scope.names.get(&name) {
@@ -134,10 +135,10 @@ impl Bindings {
     /// Call only after evaluating the initializer, and only on the success
     /// continuation of a refutable declaration. A conditional shadow is
     /// unknown rather than an unconditional reference to either binding.
-    fn declare_pattern(&mut self, pattern: &Pat, conditional: bool) -> Result<(), Limit> {
+    pub(super) fn declare_pattern(&mut self, pattern: &Pat, conditional: bool) -> Result<(), Limit> {
         let mut budget = self.limits.pattern_nodes;
         match pattern_names(pattern, self.limits.nesting, &mut budget)? {
-            Some(names) => self.declare_names(names, conditional),
+            Some(names) => self.declare_names(names, conditional, false),
             None => {
                 self.opaque_declaration();
                 Ok(())
@@ -145,14 +146,33 @@ impl Bindings {
         }
     }
 
-    fn declare_ident(&mut self, ident: &Ident, conditional: bool) -> Result<(), Limit> {
-        self.declare_names(BTreeMap::from([(spelling(ident), ident.span())]), conditional)
+    /// In a refutable pattern, an unadorned identifier can resolve to a
+    /// constant or unit variant. Only explicit binding syntax establishes
+    /// local identity without item resolution.
+    pub(super) fn declare_refutable(&mut self, pattern: &Pat, conditional: bool) -> Result<(), Limit> {
+        let mut budget = self.limits.pattern_nodes;
+        match pattern_names(pattern, self.limits.nesting, &mut budget)? {
+            Some(names) => self.declare_names(names, conditional, true),
+            None => {
+                self.opaque_declaration();
+                Ok(())
+            }
+        }
+    }
+
+    pub(super) fn declare_ident(&mut self, ident: &Ident, conditional: bool) -> Result<(), Limit> {
+        self.declare_names(
+            Names::from([(spelling(ident), PatternName { origin: ident.span(), explicit: true })]),
+            conditional,
+            false,
+        )
     }
 
     fn declare_names(
         &mut self,
-        names: BTreeMap<String, Span>,
+        names: Names,
         conditional: bool,
+        refutable: bool,
     ) -> Result<(), Limit> {
         // Check the entire declaration before changing scope state. Even a
         // conditional name consumes budget: repeated cfg shadows must not
@@ -162,13 +182,13 @@ impl Bindings {
         }
         // INVARIANT: construction creates the root and exit never removes it.
         let scope = self.scopes.last_mut().expect("execution root exists");
-        for (name, origin) in names {
+        for (name, pattern) in names {
             let id = BindingId(self.declarations.len());
             self.declarations.push(Binding {
                 scope: scope.id,
-                origin,
+                origin: pattern.origin,
             });
-            let resolution = if conditional {
+            let resolution = if conditional || (refutable && !pattern.explicit) {
                 Resolution::Unknown
             } else {
                 Resolution::Local(id)
@@ -182,7 +202,7 @@ impl Bindings {
     /// names in this scope, and stop resolution at its barrier. Later explicit
     /// declarations can establish fresh local identities; outer scopes are
     /// restored when this scope exits.
-    fn opaque_declaration(&mut self) {
+    pub(super) fn opaque_declaration(&mut self) {
         // INVARIANT: the execution root cannot be popped.
         let scope = self.scopes.last_mut().expect("execution root exists");
         scope.names.clear();
@@ -192,10 +212,19 @@ impl Bindings {
 
 fn spelling(ident: &Ident) -> String {
     let name = ident.to_string();
-    name.strip_prefix("r#").map_or(name.clone(), str::to_owned)
+    match name.strip_prefix("r#") {
+        Some(raw) => raw.to_owned(),
+        None => name,
+    }
 }
 
-type Names = BTreeMap<String, Span>;
+#[derive(Clone, Copy)]
+struct PatternName {
+    origin: Span,
+    explicit: bool,
+}
+
+type Names = BTreeMap<String, PatternName>;
 
 fn merge_names(into: &mut Names, from: Names) -> bool {
     for (name, origin) in from {
@@ -239,7 +268,13 @@ fn pattern_names(
     let child_depth = depth - 1;
     match pattern {
         Pat::Ident(value) if value.attrs.is_empty() => {
-            let mut names = Names::from([(spelling(&value.ident), value.ident.span())]);
+            let mut names = Names::from([(
+                spelling(&value.ident),
+                PatternName {
+                    origin: value.ident.span(),
+                    explicit: value.by_ref.is_some() || value.mutability.is_some() || value.subpat.is_some(),
+                },
+            )]);
             if let Some((_, subpat)) = &value.subpat {
                 let Some(nested) = pattern_names(subpat, child_depth, budget)? else {
                     return Ok(None);
@@ -270,7 +305,7 @@ fn pattern_names(
             let Some(first) = alternatives.next() else {
                 return Ok(None);
             };
-            let Some(names) = pattern_names(first, child_depth, budget)? else {
+            let Some(mut names) = pattern_names(first, child_depth, budget)? else {
                 return Ok(None);
             };
             for alternative in alternatives {
@@ -279,6 +314,9 @@ fn pattern_names(
                 };
                 if !names.keys().eq(other.keys()) {
                     return Ok(None);
+                }
+                for (name, candidate) in &mut names {
+                    candidate.explicit &= other.get(name).is_some_and(|value| value.explicit);
                 }
             }
             Ok(Some(names))

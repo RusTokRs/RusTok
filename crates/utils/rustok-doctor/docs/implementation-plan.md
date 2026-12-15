@@ -10,11 +10,13 @@ target work and evidence, not functionality that already exists.
 - Active implementation phase: **D01 — binding identity and execution scopes**.
 - D00.1, D00.2 and D00.4 recorded; D00.3 remains blocked on a checkout/toolchain
   for real report and performance evidence. D00 is not fully verified.
-- D01.1 in progress: bounded binding/scope table and pattern extraction are
-  implemented in src/dataflow/bindings.rs with unit fixtures (not executed).
-- Next task: wire the resolver to Syn execution-root traversal (parameters,
-  receiver, let/let-else, for/match/if-let/while-let) in evaluation order;
-  handle refutable identifier ambiguity, cfg alternatives and opaque patterns.
+- D01.1 implementation slice: binding table and bounded single-root Syn
+  traversal implemented with unit fixtures (not executed). Local paths,
+  parameters, receiver, let/let-else, for/match/if-let/while-let and conditional
+  or opaque shadows are modeled conservatively.
+- Next task: D01.2 read/write/place classification and direct local transfers;
+  D01.3 nested execution-root discovery/captures and D01.4 shared cfg/span
+  integration remain open. D01.1 verification is pending; no production cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
 - Last completed source slice: `0c9c539` (direct SQL string mutations).
 - Initial binding core exists, compiled only in unit-test builds until the
@@ -669,10 +671,17 @@ patterns as scope barriers, and checks declaration and scope limits before
 mutation. An optional shadow is conservatively unknown; precise alternatives
 belong to subsequent traversal/CFG work. Pattern names are syntactic
 candidates; ambiguous refutable PatIdent must not be promoted to proven
-binding identity by the future traversal. The module is test-compiled only
-until a real production consumer exists, avoiding dead-code suppressions
-and changes to existing findings. Remove that temporary test-only wiring
-when integrating the traversal; D01.1 is not checked off yet.
+binding identity by the future traversal. The module remains test-compiled only until a real production consumer
+exists, avoiding dead-code suppressions and changes to existing findings.
+The single-root traversal now records local path occurrences in evaluation
+order, including parameters/self, successful pattern scopes and let-else
+initializers; unsupported/refutable ambiguous names resolve conservatively.
+Nested items, closure/async bodies and unsupported expressions are recorded
+as opaque boundaries, not visited with the outer root's bindings. Statement
+macros invalidate visible identities in the current scope. Root discovery,
+read/write classification, aggregate budgets, shared test-only cfg handling,
+span conversion and actual verification remain open. D01.1 is not checked
+off until its acceptance tests can be verified.
 
 ### D02 — Control-flow graph and reachability
 
@@ -928,7 +937,8 @@ be grounded in actual command output.
 | D00.1–D00.2 | Source inventory complete; verification blocked | Environment inspected; 217 native rule dispositions and fixture references recorded above. No Rust checks run. |
 | D00.3 | Pending execution | Capture actual parity and benchmark evidence when toolchain is available. |
 | D00.4 | Contract recorded | Supported semantics, initial resource ceilings, uncertainty, evidence and migration regressions specified; no code shipped. |
-| D01.1 | In progress; implementation slice, verification pending | Input main f9d9d15fe90a200a209b25ef28f3fee99f534626. Binding/scope IDs, scope restoration, source Span, bounded destructuring/or-pattern collection and conservative unknown shadows implemented with unit fixtures. Traversal, receiver/conditional integration and actual Rust checks remain open; no production cutover. |
+| D01.1 | Implementation slice integrated; verification pending | Input main 8eff8026728a59bab92554dcf41681b54f9ba152. Single-root Syn traversal and conservative refutable/conditional pattern resolution added to binding table; fixtures cover evaluation order and scope isolation. No production cutover; Rust checks remain blocked. |
+| D01.2 | Next dependency-ready task | Classify reads/writes, direct places and aliases; retain opaque boundaries. |
 | D02–D09 redesign | Not started | Follow ordered tasks above and update this checkpoint as slices land. |
 
 No compiled/test/benchmark evidence was obtained while authoring this plan.

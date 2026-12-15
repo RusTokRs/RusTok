@@ -5,7 +5,6 @@ mod cli;
 mod compiler;
 // Stage the binding core under unit tests until its AST consumer is wired.
 #[cfg(test)]
-#[path = "dataflow/bindings.rs"]
 mod dataflow;
 mod discovery;
 mod hotspots;
