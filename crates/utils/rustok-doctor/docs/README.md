@@ -222,7 +222,10 @@ Git selections examine full files. Patches preserve
 the scanned content and append comments with the original line numbers.
 Requested report files are written even for an empty result and alongside JSON
 output. Report paths must be distinct from each other, scanned files, and the
-imported diagnostics file. Existing destinations must be regular files; dangling output symlinks and multiply linked destinations on Unix are rejected before reports are written. Markdown escapes table separators and line breaks in source paths and content, while machine-readable reports retain the original values.
+imported diagnostics file. Report destinations named Cargo.toml (including
+aliases resolving to a Cargo manifest) are refused, even if the manifest does
+not yet exist. These conflicts return exit code 2 before any report is written.
+Existing destinations must be regular files; dangling output symlinks and multiply linked destinations on Unix are rejected before reports are written. Markdown escapes table separators and line breaks in source paths and content, while machine-readable reports retain the original values.
 GitHub annotations include remediation guidance when used with `--suggest-fixes`.
 GitHub annotations and JSON use separate invocations. Unknown or ambiguous
 crate selectors return an operational error.

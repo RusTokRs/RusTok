@@ -1299,6 +1299,50 @@ fn output_paths_cannot_overwrite_sources_or_each_other() {
 }
 
 #[test]
+fn report_outputs_cannot_replace_or_create_cargo_manifests() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("nested")).unwrap();
+    fs::write(root.join("nested/source.rs"), "fn main() {}\n").unwrap();
+    let manifest = b"[package]\nname = 'example'\nversion = '0.1.0'\n";
+    fs::write(root.join("Cargo.toml"), manifest).unwrap();
+
+    for flag in ["--csv", "--markdown-report", "--patch"] {
+        let output = doctor(root, &["--path", "nested", flag, "Cargo.toml"]);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("Cargo manifest"));
+        assert_eq!(fs::read(root.join("Cargo.toml")).unwrap(), manifest);
+    }
+
+    let output = doctor(
+        root,
+        &[
+            "--path", "nested", "--csv", "clean.csv",
+            "--markdown-report", "nested/Cargo.toml",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(!root.join("nested/Cargo.toml").exists());
+    assert!(!root.join("clean.csv").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn report_outputs_cannot_replace_a_cargo_manifest_through_a_symlink() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    fs::write(root.join("source.rs"), "fn main() {}\n").unwrap();
+    let manifest = b"[package]\nname = 'example'\nversion = '0.1.0'\n";
+    fs::write(root.join("Cargo.toml"), manifest).unwrap();
+    std::os::unix::fs::symlink(root.join("Cargo.toml"), root.join("alias.csv")).unwrap();
+
+    let output = doctor(root, &["--path", "source.rs", "--csv", "alias.csv"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Cargo manifest"));
+    assert_eq!(fs::read(root.join("Cargo.toml")).unwrap(), manifest);
+}
+
+#[test]
 fn annotations_escape_file_properties() {
     let dir = TempDir::new().unwrap();
     fs::write(

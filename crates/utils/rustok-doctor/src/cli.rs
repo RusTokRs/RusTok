@@ -580,6 +580,17 @@ fn validate_outputs(
             Err(error) => return Err(format!("{}: {error}", path.display())),
         }
         let identity = output_identity(&destination)?;
+        // Manifests are scan inputs (including crate discovery), not report
+        // destinations. Reject direct names and aliases before any writes.
+        if [&destination, &identity].iter().any(|path| {
+            path.file_name()
+                .is_some_and(|name| name.eq_ignore_ascii_case("Cargo.toml"))
+        }) {
+            return Err(format!(
+                "output path conflicts with a Cargo manifest: {}",
+                path.display()
+            ));
+        }
         if sources.contains(&identity) || !outputs.insert(identity) {
             return Err(format!(
                 "output path conflicts with another output, scanned source, or Cargo diagnostics input: {}",
