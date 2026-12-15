@@ -1114,7 +1114,6 @@ nested = { DATETIME(DATETIME($date, dateStyle: "long", calendar: "buddhist", num
     }
 }
 
-
 #[test]
 fn explicit_time_components_and_fractional_seconds_share_portable_vectors() {
     const SOURCE: &str = r#"
@@ -1165,17 +1164,22 @@ fn invalid_time_component_options_fail_catalog_admission() {
         r#"hour: "2-digit", minute: "2-digit", timeStyle: "short""#,
     ] {
         let source = format!("value = {{ DATETIME($date, {options}) }}\n");
-        assert!(matches!(
-            build_fluent_bundle("en-GB", &source),
-            Err(BundleBuildError::InvalidDateTime { .. })
-        ), "{options}");
-        assert!(matches!(
-            extract_locale_entry_schemas("en-GB", &source),
-            Err(BundleBuildError::InvalidDateTime { .. })
-        ), "{options}");
+        assert!(
+            matches!(
+                build_fluent_bundle("en-GB", &source),
+                Err(BundleBuildError::InvalidDateTime { .. })
+            ),
+            "{options}"
+        );
+        assert!(
+            matches!(
+                extract_locale_entry_schemas("en-GB", &source),
+                Err(BundleBuildError::InvalidDateTime { .. })
+            ),
+            "{options}"
+        );
     }
 }
-
 
 #[test]
 fn explicit_date_components_share_portable_vectors() {
@@ -1238,13 +1242,19 @@ fn unsupported_date_component_combinations_are_rejected() {
         r#"era: "short""#,
     ] {
         let source = format!("value = {{ DATETIME($date, {options}) }}\n");
-        assert!(matches!(
-            build_fluent_bundle("en-US", &source),
-            Err(BundleBuildError::InvalidDateTime { .. })
-        ), "{options}");
-        assert!(matches!(
-            extract_locale_entry_schemas("en-US", &source),
-            Err(BundleBuildError::InvalidDateTime { .. })
-        ), "{options}");
+        assert!(
+            matches!(
+                build_fluent_bundle("en-US", &source),
+                Err(BundleBuildError::InvalidDateTime { .. })
+            ),
+            "{options}"
+        );
+        assert!(
+            matches!(
+                extract_locale_entry_schemas("en-US", &source),
+                Err(BundleBuildError::InvalidDateTime { .. })
+            ),
+            "{options}"
+        );
     }
 }

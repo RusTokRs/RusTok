@@ -893,7 +893,9 @@ decimal = { NUMBER($n, style: "decimal") }
         ] {
             for n in values {
                 let args = fluent_args!(n = *n);
-                let expected = prepared.try_format(Some(locale), direct, Some(&args)).unwrap();
+                let expected = prepared
+                    .try_format(Some(locale), direct, Some(&args))
+                    .unwrap();
                 for result in [
                     eager.try_format(Some(locale), alias, Some(&args)),
                     lazy.try_format(Some(locale), alias, Some(&args)),
@@ -928,16 +930,22 @@ decimal = { NUMBER($n, style: "decimal") }
     let amount = fluent_args!(n = "9007199254740993.2500");
     let ratio = fluent_args!(n = "-0.12505");
     assert_eq!(
-        prepared.try_format(Some("en-US"), "money", Some(&amount)).unwrap(),
+        prepared
+            .try_format(Some("en-US"), "money", Some(&amount))
+            .unwrap(),
         "$9,007,199,254,740,993.2500"
     );
     assert_eq!(
-        prepared.try_format(Some("en-US"), "ratio", Some(&ratio)).unwrap(),
+        prepared
+            .try_format(Some("en-US"), "ratio", Some(&ratio))
+            .unwrap(),
         "-12.51%"
     );
     let number = fluent_args!(n = 1.25);
     assert_eq!(
-        prepared.try_format(Some("en-US"), "decimal", Some(&number)).unwrap(),
+        prepared
+            .try_format(Some("en-US"), "decimal", Some(&number))
+            .unwrap(),
         "1.25"
     );
 }

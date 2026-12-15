@@ -191,7 +191,9 @@ impl UiDateTimeFormatter {
         prefs: DateTimeFormatterPreferences,
         components: DateComponents,
     ) -> Result<Self, DateTimeFormatError> {
-        let fields = components.field_set().ok_or(DateTimeFormatError::MissingStyle)?;
+        let fields = components
+            .field_set()
+            .ok_or(DateTimeFormatError::MissingStyle)?;
         let formatter = match fields {
             DateComponentFields::Date(fields) => DateTimeFormatter::try_new(prefs, fields)
                 .map(|formatter| Formatter::DateComponents(Box::new(formatter))),
@@ -206,10 +208,14 @@ impl UiDateTimeFormatter {
         prefs: DateTimeFormatterPreferences,
         components: TimeComponents,
     ) -> Result<Self, DateTimeFormatError> {
-        let fields = components.field_set().ok_or(DateTimeFormatError::MissingStyle)?;
+        let fields = components
+            .field_set()
+            .ok_or(DateTimeFormatError::MissingStyle)?;
         let formatter = NoCalendarFormatter::try_new(prefs, fields)
             .map_err(|_| DateTimeFormatError::FormatterUnavailable)?;
-        Ok(Self { formatter: Formatter::Time(Box::new(formatter)) })
+        Ok(Self {
+            formatter: Formatter::Time(Box::new(formatter)),
+        })
     }
 
     /// Format an ISO date, an offset-free wall time, or an explicit instant.
@@ -508,7 +514,11 @@ impl TimeComponents {
             (true, Some(3)) => T::hmss(SubsecondDigits::S3),
             _ => return None,
         };
-        Some(if padded { fields.with_alignment(Alignment::Column) } else { fields })
+        Some(if padded {
+            fields.with_alignment(Alignment::Column)
+        } else {
+            fields
+        })
     }
 }
 
@@ -526,7 +536,7 @@ enum MonthWidth {
 struct DateComponents {
     year: bool,
     month: Option<MonthWidth>,
-    day: Option<bool>, // true requests two-digit column alignment
+    day: Option<bool>,     // true requests two-digit column alignment
     weekday: Option<bool>, // true requests a long name
     era: bool,
 }
@@ -552,7 +562,11 @@ impl DateComponents {
         {
             return None;
         }
-        let year_style = if self.era { YearStyle::WithEra } else { YearStyle::Full };
+        let year_style = if self.era {
+            YearStyle::WithEra
+        } else {
+            YearStyle::Full
+        };
         let length = match self.month {
             Some(MonthWidth::Long) => Length::Long,
             Some(MonthWidth::Short) => Length::Medium,
@@ -582,39 +596,55 @@ impl DateComponents {
             Alignment::Auto
         };
         use DateComponentFields::{Date, Period};
-        Some(match (self.year, self.month.is_some(), self.day.is_some(), self.weekday.is_some()) {
-            (true, false, false, false) => Period(CalendarPeriodFieldSet::Y(
-                Y::medium().with_year_style(year_style),
-            )),
-            (false, true, false, false) => Period(CalendarPeriodFieldSet::M(
-                M::medium().with_length(length).with_alignment(alignment),
-            )),
-            (true, true, false, false) => Period(CalendarPeriodFieldSet::YM(
-                YM::medium().with_length(length).with_alignment(alignment).with_year_style(year_style),
-            )),
-            (false, false, true, false) => Date(DateFieldSet::D(
-                D::short().with_alignment(alignment),
-            )),
-            (false, false, false, true) => Date(DateFieldSet::E(
-                E::medium().with_length(length),
-            )),
-            (false, false, true, true) => Date(DateFieldSet::DE(
-                DE::medium().with_length(length).with_alignment(alignment),
-            )),
-            (false, true, true, false) => Date(DateFieldSet::MD(
-                MD::medium().with_length(length).with_alignment(alignment),
-            )),
-            (false, true, true, true) => Date(DateFieldSet::MDE(
-                MDE::medium().with_length(length).with_alignment(alignment),
-            )),
-            (true, true, true, false) => Date(DateFieldSet::YMD(
-                YMD::medium().with_length(length).with_alignment(alignment).with_year_style(year_style),
-            )),
-            (true, true, true, true) => Date(DateFieldSet::YMDE(
-                YMDE::medium().with_length(length).with_alignment(alignment).with_year_style(year_style),
-            )),
-            _ => return None,
-        })
+        Some(
+            match (
+                self.year,
+                self.month.is_some(),
+                self.day.is_some(),
+                self.weekday.is_some(),
+            ) {
+                (true, false, false, false) => Period(CalendarPeriodFieldSet::Y(
+                    Y::medium().with_year_style(year_style),
+                )),
+                (false, true, false, false) => Period(CalendarPeriodFieldSet::M(
+                    M::medium().with_length(length).with_alignment(alignment),
+                )),
+                (true, true, false, false) => Period(CalendarPeriodFieldSet::YM(
+                    YM::medium()
+                        .with_length(length)
+                        .with_alignment(alignment)
+                        .with_year_style(year_style),
+                )),
+                (false, false, true, false) => {
+                    Date(DateFieldSet::D(D::short().with_alignment(alignment)))
+                }
+                (false, false, false, true) => {
+                    Date(DateFieldSet::E(E::medium().with_length(length)))
+                }
+                (false, false, true, true) => Date(DateFieldSet::DE(
+                    DE::medium().with_length(length).with_alignment(alignment),
+                )),
+                (false, true, true, false) => Date(DateFieldSet::MD(
+                    MD::medium().with_length(length).with_alignment(alignment),
+                )),
+                (false, true, true, true) => Date(DateFieldSet::MDE(
+                    MDE::medium().with_length(length).with_alignment(alignment),
+                )),
+                (true, true, true, false) => Date(DateFieldSet::YMD(
+                    YMD::medium()
+                        .with_length(length)
+                        .with_alignment(alignment)
+                        .with_year_style(year_style),
+                )),
+                (true, true, true, true) => Date(DateFieldSet::YMDE(
+                    YMDE::medium()
+                        .with_length(length)
+                        .with_alignment(alignment)
+                        .with_year_style(year_style),
+                )),
+                _ => return None,
+            },
+        )
     }
 }
 
@@ -683,31 +713,39 @@ fn parse_styles(
                     _ => return None,
                 })
             }
-            "hour" => components.hour = Some(match value.as_ref() {
-                "numeric" => false,
-                "2-digit" => true,
-                _ => return None,
-            }),
+            "hour" => {
+                components.hour = Some(match value.as_ref() {
+                    "numeric" => false,
+                    "2-digit" => true,
+                    _ => return None,
+                })
+            }
             "minute" if value.as_ref() == "2-digit" => components.minute = true,
             "second" if value.as_ref() == "2-digit" => components.second = true,
             "year" if value.as_ref() == "numeric" => date_components.year = true,
-            "month" => date_components.month = Some(match value.as_ref() {
-                "numeric" => MonthWidth::Numeric,
-                "2-digit" => MonthWidth::TwoDigit,
-                "short" => MonthWidth::Short,
-                "long" => MonthWidth::Long,
-                _ => return None,
-            }),
-            "day" => date_components.day = Some(match value.as_ref() {
-                "numeric" => false,
-                "2-digit" => true,
-                _ => return None,
-            }),
-            "weekday" => date_components.weekday = Some(match value.as_ref() {
-                "short" => false,
-                "long" => true,
-                _ => return None,
-            }),
+            "month" => {
+                date_components.month = Some(match value.as_ref() {
+                    "numeric" => MonthWidth::Numeric,
+                    "2-digit" => MonthWidth::TwoDigit,
+                    "short" => MonthWidth::Short,
+                    "long" => MonthWidth::Long,
+                    _ => return None,
+                })
+            }
+            "day" => {
+                date_components.day = Some(match value.as_ref() {
+                    "numeric" => false,
+                    "2-digit" => true,
+                    _ => return None,
+                })
+            }
+            "weekday" => {
+                date_components.weekday = Some(match value.as_ref() {
+                    "short" => false,
+                    "long" => true,
+                    _ => return None,
+                })
+            }
             "era" if value.as_ref() == "short" => date_components.era = true,
             "timeZone" => zone = Some(parse_time_zone(value).ok()?),
             "calendar" => {
@@ -728,7 +766,9 @@ fn parse_styles(
         }
     }
     if (!components.is_empty() || !date_components.is_empty())
-        && (date.is_some() || time.is_some() || (!components.is_empty() && !date_components.is_empty()))
+        && (date.is_some()
+            || time.is_some()
+            || (!components.is_empty() && !date_components.is_empty()))
     {
         return None;
     }
@@ -852,7 +892,12 @@ fn style_index(date: Option<UiDateStyle>, time: Option<UiTimeStyle>) -> usize {
 
 const MAX_PREFERENCE_FORMATTERS: usize = 64;
 type FormatterCell = OnceLock<Result<UiDateTimeFormatter, DateTimeFormatError>>;
-type PreferenceKey = (DateTimeFormatterPreferences, usize, TimeComponents, DateComponents);
+type PreferenceKey = (
+    DateTimeFormatterPreferences,
+    usize,
+    TimeComponents,
+    DateComponents,
+);
 
 /// Lazily constructed style cache per bundle. Explicit catalog preferences
 /// share a bounded secondary cache; excess combinations are not retained.
@@ -946,16 +991,18 @@ impl DateTimeCache {
             {
                 let (preferences, cell) = self.preference_formatter(&effective)?;
                 preferred = cell;
-                preferred
-                    .get_or_init(|| {
-                        if !effective.date_components.is_empty() {
-                            UiDateTimeFormatter::from_date_components(preferences, effective.date_components)
-                        } else if !effective.components.is_empty() {
-                            UiDateTimeFormatter::from_components(preferences, effective.components)
-                        } else {
-                            UiDateTimeFormatter::from_preferences(preferences, date, time)
-                        }
-                    })
+                preferred.get_or_init(|| {
+                    if !effective.date_components.is_empty() {
+                        UiDateTimeFormatter::from_date_components(
+                            preferences,
+                            effective.date_components,
+                        )
+                    } else if !effective.components.is_empty() {
+                        UiDateTimeFormatter::from_components(preferences, effective.components)
+                    } else {
+                        UiDateTimeFormatter::from_preferences(preferences, date, time)
+                    }
+                })
             } else {
                 self.formatters
                     .get(style_index(date, time))?
@@ -1000,7 +1047,8 @@ pub(crate) fn valid_datetime_call(arguments: &ast::CallArguments<&str>) -> bool 
                 named.set(argument.name.name, unescape_unicode_to_string(value));
             }
             ast::InlineExpression::NumberLiteral { value }
-                if argument.name.name == "fractionalSecondDigits" && valid_number_literal(value) =>
+                if argument.name.name == "fractionalSecondDigits"
+                    && valid_number_literal(value) =>
             {
                 named.set(argument.name.name, FluentValue::try_number(value));
             }
@@ -1025,8 +1073,9 @@ pub(crate) fn valid_datetime_call(arguments: &ast::CallArguments<&str>) -> bool 
                 Some(zone) => {
                     has_explicit_offset(&value) && resolve_zoned_datetime(&value, zone).is_ok()
                 }
-                None => resolve_unzoned_datetime(&value)
-                    .is_ok_and(|(_, time)| (options.time.is_none() && options.components.is_empty()) || time.is_some()),
+                None => resolve_unzoned_datetime(&value).is_ok_and(|(_, time)| {
+                    (options.time.is_none() && options.components.is_empty()) || time.is_some()
+                }),
             }
         }
         Some(ast::InlineExpression::NumberLiteral { value }) => {
