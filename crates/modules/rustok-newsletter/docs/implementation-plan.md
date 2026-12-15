@@ -58,6 +58,10 @@ outcome; retry with the same key. An interrupted receipt may remain in
 processing until the platform can reclaim the lease. These guarantees
 do not apply to the GraphQL surface. No fallback provider exists.
 
+The ordinary server's `mod-newsletter` feature selects the existing owner
+migration for both startup migration and installer schema application.
+The migration uses the same name and SQL as the module registry.
+
 ## Release and Data Rollback Readiness
 
 | Field | Value |

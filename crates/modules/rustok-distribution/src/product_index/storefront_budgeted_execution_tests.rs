@@ -209,6 +209,7 @@ fn authoritative_page(product_id: Uuid) -> StorefrontProductList {
     StorefrontProductList {
         applied_brand_id: None,
         applied_tag_id: None,
+        applied_price_filter: None,
         items: vec![StorefrontProductListItem {
             id: product_id,
             status: ProductStatus::Active,

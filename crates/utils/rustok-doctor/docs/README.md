@@ -110,6 +110,8 @@ Native numerical review additionally recognizes mixed conventional time/storage 
 
 Native asynchronous and state-consistency review additionally recognizes discarded explicit async blocks, discarded inner results after a singly propagated Tokio join, event publication before mutation, repeated event publication, cache invalidation before mutation, cached predecessor values returned after mutation, resource reuse after close, and opposite collection/counter updates. These checks use direct syntax and neighboring statements only; task supervision, cancellation protocols, cache coherence, delivery guarantees and resource types require owner evidence.
 
+Native data-integrity review additionally recognizes patch defaults overwriting existing data, explicit data resets in struct updates, zero affected-row success, discarded affected-row counts, execution of an original query after filtering a clone, double JSON string encoding, conflict on equal expected/current versions, and constant deduplication keys. These patterns do not infer DTO schemas, omission/clear policy, query authorization, database cardinality, wire envelopes or optimistic-locking contracts.
+
 The AST pass currently emits heuristic findings for cancellation-unsafe method
 calls in select! branch futures (excluding generic read/write names because
 those also identify cancellation-safe I/O methods), manual unsafe Send/Sync

@@ -169,6 +169,8 @@ pub struct StorefrontProductList {
     /// Echo of the exact Product tag relation filter, even on empty pages.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub applied_tag_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applied_price_filter: Option<crate::StorefrontPriceFilter>,
     pub items: Vec<StorefrontProductListItem>,
     pub total: u64,
     pub page: u64,
@@ -285,6 +287,8 @@ pub struct StorefrontCatalogFacet {
     /// Confirms that this bucket set was computed with the requested Brand.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub applied_brand_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applied_price_filter: Option<crate::StorefrontPriceFilter>,
     pub code: String,
     pub label: String,
     pub value_type: String,
@@ -326,6 +330,8 @@ pub struct StorefrontProductListQuery {
     pub sort_direction: StorefrontProductSortDirection,
     pub attribute_filters: Vec<ProductAttributeFilter>,
     pub currency_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price_filter: Option<crate::StorefrontPriceFilter>,
     pub page: u64,
     pub per_page: u64,
 }
@@ -340,6 +346,7 @@ impl Default for StorefrontProductListQuery {
             sort_direction: StorefrontProductSortDirection::default(),
             attribute_filters: Vec::new(),
             currency_code: None,
+            price_filter: None,
             page: 1,
             per_page: 12,
         }
@@ -349,6 +356,11 @@ impl Default for StorefrontProductListQuery {
 impl StorefrontProductListQuery {
     pub fn with_tag_id(mut self, tag_id: Option<Uuid>) -> Self {
         self.tag_id = tag_id;
+        self
+    }
+
+    pub fn with_price_filter(mut self, price_filter: Option<crate::StorefrontPriceFilter>) -> Self {
+        self.price_filter = price_filter;
         self
     }
 

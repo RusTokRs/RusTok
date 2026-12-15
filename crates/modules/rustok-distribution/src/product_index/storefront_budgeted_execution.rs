@@ -381,6 +381,7 @@ mod tests {
         let authoritative = StorefrontProductList {
             applied_brand_id: None,
             applied_tag_id: None,
+            applied_price_filter: None,
             items: vec![rustok_product::StorefrontProductListItem {
                 id: entity_id,
                 status: rustok_product::ProductStatus::Active,

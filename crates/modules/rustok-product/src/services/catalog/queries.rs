@@ -244,6 +244,10 @@ impl CatalogService {
         super::tags::validate_storefront_product_tag(list_query.tag_id)?;
         let offset = catalog_page_offset(page, per_page)?;
         helpers::validate_storefront_brand(brand_id)?;
+        if let Some(filter) = &list_query.price_filter {
+            filter.validate_against(list_query.currency_code.as_deref())
+                .map_err(|_| CommerceError::Validation("Invalid storefront price filter".into()))?;
+        }
 
         let tx = helpers::begin_catalog_read_snapshot(&self.db).await?;
 
@@ -308,8 +312,19 @@ impl CatalogService {
                     query = query.filter(condition);
                 }
             }
-            configure_catalog_read_sql(&tx, sql_deadline).await?;
-            let total = query.clone().count(&tx).await?;
+            let price_snapshot = match &list_query.price_filter {
+                Some(filter) => Some(self.match_storefront_price_filter(
+                    &tx, tenant_id, query.clone(), public_channel_slug, filter, sql_deadline,
+                ).await?),
+                None => None,
+            };
+            let total = if let Some(prices) = &price_snapshot {
+                query = query.filter(storefront_price_membership(prices));
+                prices.len() as u64
+            } else {
+                configure_catalog_read_sql(&tx, sql_deadline).await?;
+                query.clone().count(&tx).await?
+            };
             let query = match (list_query.sort_by, list_query.sort_direction) {
                 (StorefrontProductSortBy::PublishedAt, StorefrontProductSortDirection::Asc) => {
                     query
@@ -375,16 +390,15 @@ impl CatalogService {
                     sql_deadline,
                 )
                 .await?;
-            let price_from_by_product = self
-                .load_storefront_product_list_prices(
-                    &tx,
-                    tenant_id,
-                    &product_ids,
-                    list_query.currency_code.as_deref(),
-                    public_channel_slug,
-                    sql_deadline,
-                )
-                .await?;
+            let price_from_by_product = if let Some(mut prices) = price_snapshot {
+                // Card prices are the same observation used to select the page.
+                product_ids.iter().filter_map(|id| prices.remove(id).map(|price| (*id, price))).collect()
+            } else {
+                self.load_storefront_product_list_prices(
+                    &tx, tenant_id, &product_ids, list_query.currency_code.as_deref(),
+                    public_channel_slug, sql_deadline, None,
+                ).await?
+            };
             Ok::<_, CommerceError>((
                 products,
                 translations_by_product,
@@ -468,6 +482,7 @@ impl CatalogService {
         Ok(StorefrontProductList {
             applied_brand_id: brand_id,
             applied_tag_id: list_query.tag_id,
+            applied_price_filter: list_query.price_filter,
             items,
             total,
             page,
@@ -756,6 +771,16 @@ pub(crate) fn product_title_search_condition(
     ))
 }
 
+pub(super) fn storefront_price_membership(
+    prices: &HashMap<Uuid, StorefrontProductListPrice>,
+) -> sea_orm::Condition {
+    if prices.is_empty() {
+        sea_orm::Condition::all().add(sea_orm::sea_query::Expr::cust("1 = 0"))
+    } else {
+        sea_orm::Condition::all().add(entities::product::Column::Id.is_in(prices.keys().copied()))
+    }
+}
+
 fn storefront_primary_images_query(
     tenant_id: Uuid,
     product_ids: &[Uuid],
@@ -779,6 +804,62 @@ fn storefront_primary_images_query(
 }
 
 impl CatalogService {
+    /// Resolve one bounded owner price snapshot for every candidate, before
+    /// sorting and pagination. Never classify just the requested Product page.
+    pub(super) async fn match_storefront_price_filter(
+        &self,
+        txn: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+        candidates: sea_orm::Select<entities::product::Entity>,
+        public_channel_slug: Option<&str>,
+        filter: &crate::StorefrontPriceFilter,
+        sql_deadline: Option<std::time::Instant>,
+    ) -> CommerceResult<HashMap<Uuid, StorefrontProductListPrice>> {
+        const MAX_EMBEDDED_PRICE_PRODUCTS: usize = 256;
+        const MAX_EMBEDDED_PRICE_VARIANTS: u64 = 2048;
+        // Remote Pricing reads Product's variant links itself. Do not make that
+        // round trip while Product holds a read transaction or silently use
+        // embedded prices when a remote owner has been selected.
+        if self.storefront_card_price_port.is_some() || self.pricing_port.is_none() {
+            return Err(rustok_core::error::Error::External(
+                "The selected Pricing profile cannot filter this catalog snapshot".into(),
+            ).into());
+        }
+        let limit = MAX_EMBEDDED_PRICE_PRODUCTS;
+        configure_catalog_read_sql(txn, sql_deadline).await?;
+        let ids = candidates
+            .select_only()
+            .column(entities::product::Column::Id)
+            .order_by_asc(entities::product::Column::Id)
+            .limit((limit + 1) as u64)
+            .into_tuple::<Uuid>()
+            .all(txn)
+            .await?;
+        if ids.len() > limit {
+            return Err(CommerceError::Validation(
+                "Narrow the catalog before filtering by price".into(),
+            ));
+        }
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+
+        let mut prices = self.load_storefront_product_list_prices(
+            txn, tenant_id, &ids, Some(filter.currency_code()), public_channel_slug, sql_deadline,
+            Some(MAX_EMBEDDED_PRICE_VARIANTS),
+        ).await?;
+
+        if prices.values().any(|price| !price.currency_code.eq_ignore_ascii_case(filter.currency_code())
+            || price.amount < rust_decimal::Decimal::ZERO)
+        {
+            return Err(rustok_core::error::Error::Internal(
+                "Pricing returned a card price outside the selected currency or amount domain".into(),
+            ).into());
+        }
+        prices.retain(|_, price| filter.contains(price.amount));
+        Ok(prices)
+    }
+
     pub(crate) async fn load_storefront_product_list_prices(
         &self,
         conn: &(impl ConnectionTrait + AsPricingConnection),
@@ -787,6 +868,7 @@ impl CatalogService {
         currency_code: Option<&str>,
         public_channel_slug: Option<&str>,
         sql_deadline: Option<std::time::Instant>,
+        max_variants: Option<u64>,
     ) -> CommerceResult<HashMap<Uuid, StorefrontProductListPrice>> {
         let Some(port) = &self.pricing_port else {
             return Ok(HashMap::new());
@@ -795,11 +877,18 @@ impl CatalogService {
             return Ok(HashMap::new());
         }
         configure_catalog_read_sql(conn, sql_deadline).await?;
-        let variants = entities::product_variant::Entity::find()
+        let mut query = entities::product_variant::Entity::find()
             .filter(entities::product_variant::Column::TenantId.eq(tenant_id))
-            .filter(entities::product_variant::Column::ProductId.is_in(product_ids.iter().copied()))
-            .all(conn)
-            .await?;
+            .filter(entities::product_variant::Column::ProductId.is_in(product_ids.iter().copied()));
+        if let Some(limit) = max_variants {
+            query = query.limit(limit + 1);
+        }
+        let variants = query.all(conn).await?;
+        if max_variants.is_some_and(|limit| variants.len() as u64 > limit) {
+            return Err(CommerceError::Validation(
+                "Narrow the catalog before filtering by price".into(),
+            ));
+        }
         if variants.is_empty() {
             return Ok(HashMap::new());
         }

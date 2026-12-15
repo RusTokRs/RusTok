@@ -46,11 +46,18 @@ impl ProductStorefrontCatalogListRuntime {
         request: crate::FilteredPublishedProductsRequest,
     ) -> Result<crate::StorefrontProductList, PortError> {
         let tag_id = request.query.tag_id;
+        let price_filter = request.query.price_filter.clone();
         let page = self.port.list_filtered_published_products(context, request).await?;
         if page.applied_tag_id != tag_id {
             return Err(PortError::invariant_violation(
                 "product.storefront_catalog_tag_scope_mismatch",
                 "the Product catalog provider did not apply the requested tag",
+            ));
+        }
+        if page.applied_price_filter != price_filter {
+            return Err(PortError::invariant_violation(
+                "product.storefront_catalog_price_scope_mismatch",
+                "the Product catalog provider did not apply the requested price filter",
             ));
         }
         Ok(page)

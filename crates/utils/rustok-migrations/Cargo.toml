@@ -56,6 +56,7 @@ mcp-schema = ["composition-base", "dep:rustok-mcp"]
 media-schema = ["composition-base", "dep:rustok-media"]
 moderation-schema = ["checkout-schema", "dep:rustok-moderation"]
 navigation-schema = ["composition-base", "dep:rustok-navigation"]
+newsletter-schema = ["composition-base", "dep:rustok-newsletter"]
 pages-schema = ["composition-base", "dep:rustok-pages"]
 product-relations-schema = ["catalog-schema", "dep:rustok-product-relations"]
 profiles-schema = ["social-graph-schema", "taxonomy-schema", "dep:rustok-profiles"]
@@ -106,6 +107,7 @@ rustok-auth = { workspace = true, optional = true }
 rustok-rbac = { workspace = true, optional = true }
 rustok-channel = { workspace = true, optional = true }
 rustok-navigation = { path = "../../modules/rustok-navigation", default-features = false, optional = true, features = ["migrations"] }
+rustok-newsletter = { workspace = true, optional = true, features = ["migrations"] }
 rustok-cart = { path = "../../modules/rustok-cart", default-features = false, optional = true, features = ["migrations"] }
 rustok-customer = { path = "../../modules/rustok-customer", default-features = false, optional = true, features = ["migrations"] }
 rustok-product = { path = "../../modules/rustok-product", default-features = false, optional = true, features = ["migrations"] }

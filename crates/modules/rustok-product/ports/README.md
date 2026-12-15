@@ -17,7 +17,12 @@ Publishes:
 - Canonical DTOs, requests, and domain models. Storefront facets can share the
   list's exact Brand membership predicate. Each nonempty facet reply confirms
   the applied scope, so an older remote provider cannot return unscoped counts
-  for a Brand-filtered grid.
+  for a Brand-filtered grid. The optional price selector is inclusive and bound
+  to one currency; row membership and the price displayed on each card come from
+  the same owner price snapshot. Lists and facet buckets echo the price scope.
+  This first owner path is bounded to 256 candidate Products and 2,048 variants
+  with embedded Pricing. It refuses larger or remote-Pricing scopes instead of
+  filtering a page, mixing price snapshots or falling back to an unselected owner.
 - Optional `grpc-client` and `grpc-server` tonic adapters.
 
 ## Deployment Configuration

@@ -210,6 +210,7 @@ impl ProductCatalogReadPort for MockProductCatalogReadPort {
         Ok(StorefrontProductList {
             applied_brand_id: None,
             applied_tag_id: None,
+            applied_price_filter: None,
             items: vec![StorefrontProductListItem {
                 id: product.id,
                 status: product.status,
