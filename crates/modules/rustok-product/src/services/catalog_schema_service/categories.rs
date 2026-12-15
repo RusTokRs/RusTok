@@ -31,6 +31,8 @@ use rustok_events::DomainEvent;
 
 const PRODUCT_TAXONOMY_SCOPE: &str = "product";
 const TAXONOMY_CATEGORY_ROUTE_KEY_MAX_BYTES: usize = 120;
+// Same parent-edge bound as the Taxonomy owner; its writer remains authoritative.
+const MAX_CATEGORY_CREATE_ANCESTORS: usize = 16;
 
 impl ProductCatalogSchemaService {
     #[instrument(skip(self, input), fields(tenant_id = %tenant_id, %actor_id, slug = %input.slug))]
@@ -57,32 +59,9 @@ impl ProductCatalogSchemaService {
         // from the current Taxonomy hierarchy instead of inheriting a stale Product path.
         let (path, level) = match input.parent_id {
             Some(parent_id) => {
-                let (rows, owners) = load_category_taxonomy_snapshot(
-                    self,
-                    &txn,
-                    tenant_id,
-                    PLATFORM_FALLBACK_LOCALE,
-                )
-                .await?;
-                if !rows.iter().any(|row| row.id == parent_id) {
-                    return Err(CommerceError::Validation(
-                        "parent category not found".into(),
-                    ));
-                }
-                let owners = index_taxonomy_category_owners(&rows, owners)?;
-                let (_, navigation) = taxonomy_category_hierarchy_and_paths(&owners)?;
-                let parent = navigation.get(&parent_id).ok_or_else(|| {
-                    super::taxonomy_projection_error(
-                        "Product category is missing its Taxonomy navigation path",
-                    )
-                })?;
-                let level = parent.level.checked_add(1).ok_or_else(|| {
-                    CommerceError::Validation(
-                        "parent category level must be nonnegative and representable".into(),
-                    )
-                })?;
-                let path = format!("{}/{}", parent.path, input.slug);
-                (path, level)
+                let parent = load_category_parent_path_in(self, &txn, tenant_id, parent_id)
+                    .await?;
+                (format!("{}/{}", parent.path, input.slug), parent.level + 1)
             }
             None => (input.slug.clone(), 0),
         };
@@ -415,6 +394,74 @@ struct ProductCategoryTaxonomyReadRow {
 struct CategoryNavigationPath {
     path: String,
     level: i32,
+}
+
+/// Resolve only the selected parent's live Product ancestry under the caller's
+/// schema/hierarchy writer fence. A directory listing limit must not govern a
+/// point mutation. Preserve the directory's visible-root boundary semantics.
+async fn load_category_parent_path_in(
+    service: &ProductCatalogSchemaService,
+    txn: &DatabaseTransaction,
+    tenant_id: Uuid,
+    parent_id: Uuid,
+) -> CommerceResult<CategoryNavigationPath> {
+    let mut current = Some(parent_id);
+    let mut visited = HashSet::new();
+    let mut slugs = Vec::new();
+
+    while let Some(id) = current {
+        let row = ProductCategoryTaxonomyReadRow::find_by_statement(
+            Statement::from_sql_and_values(
+                txn.get_database_backend(),
+                "SELECT id, code, kind FROM catalog_categories WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL",
+                vec![tenant_id.into(), id.into()],
+            ),
+        )
+        .one(txn)
+        .await?;
+        let Some(row) = row else {
+            if slugs.is_empty() {
+                return Err(CommerceError::Validation("parent category not found".into()));
+            }
+            // The previous strict owner read already validated this Taxonomy parent.
+            // A parent outside the live Product selection ends the visible path.
+            break;
+        };
+
+        if !visited.insert(id) {
+            return Err(super::taxonomy_projection_error(
+                "Product category Taxonomy hierarchy projection contains a cycle",
+            ));
+        }
+        if slugs.len() == MAX_CATEGORY_CREATE_ANCESTORS {
+            return Err(CommerceError::Validation(
+                "category hierarchy cannot exceed depth 16".into(),
+            ));
+        }
+
+        let owners = service.taxonomy().load_scoped_categories(
+            txn.into(),
+            tenant_id,
+            Some(&[id]),
+            PLATFORM_FALLBACK_LOCALE,
+            Some(PLATFORM_FALLBACK_LOCALE),
+        ).await?;
+        let mut owners = index_taxonomy_category_owners(&[row], owners)?;
+        let owner = owners.remove(&id).ok_or_else(|| {
+            super::taxonomy_projection_error("Product category is missing its Taxonomy owner projection")
+        })?;
+        if owner.position < 0 {
+            return Err(super::taxonomy_projection_error(
+                "Product category has a negative Taxonomy sibling position",
+            ));
+        }
+        current = owner.parent_id;
+        slugs.push(owner.slug);
+    }
+
+    let level = (slugs.len() - 1) as i32;
+    slugs.reverse();
+    Ok(CategoryNavigationPath { path: slugs.join("/"), level })
 }
 
 async fn list_categories_from_taxonomy(

@@ -52,10 +52,12 @@ Do not change UI code; record any client-only defect separately for maintainer r
   is not terminally rejected for an unavailable provider. The empty tag operation remains
   a no-op. One focused regression definition is unrun
   (`e8199e4655c34e0174ac97b2b193f31c94d3bbbb`).
-- The bounded category directory currently reads at most 1,000 live categories. Child
-  creation reads that full directory to find the parent, while root creation does not.
-  Review bounded ancestry reads and the directory paging contract before claiming large
-  catalog CRUD parity.
+- Child creation now reads only the selected parent ancestry under the shared writer
+  fence, validates each exact owner, checks cycles/depth, and preserves visible-root
+  semantics. It no longer depends on the 1,000-row directory cap. The directory remains
+  bounded and needs a separate paging contract. A Distribution regression covers the
+  targeted write beyond the cap with unrelated Product fixtures; the SQLite SEO fixture
+  also now asserts refusal before retrying without SEO. Neither regression is executed.
 - The generic Taxonomy placement and cleanup-delete entry points now refuse module-owned
   categories before hierarchy writes, translation evidence or cleanup. Product, Forum and
   other module owners retain their explicitly scoped APIs. The generic global route and

@@ -6704,3 +6704,10 @@ Source regressions authored, unrun.
 - Correction: after tenant-scoped owner lookup under the existing transaction fence, refuse module scope on generic commands before any mutation or cleanup. Keep explicit module-scope owner commands available; do not grant their authority to generic transports.
 - Detection: `rg -n 'Module-owned Category|Module-owned Categories' crates/modules/rustok-taxonomy/src/{category_hierarchy,category_delete}.rs`.
 - Evidence: two source regressions in `crates/modules/rustok-taxonomy/tests/category_hierarchy.rs`, unrun.
+
+### P-PRODUCT-CATEGORY-POINT-WRITE — Directory bounds must not gate ancestry writes
+
+- Category: query scope and lifecycle completeness.
+- Failure: child creation loaded the entire bounded category directory, rejecting valid parent IDs in tenants exceeding its 1,000-row cap and coupling a point mutation to unrelated owner projections.
+- Correction: follow the selected live Product ancestry inside the existing tenant writer fence, validate every exact Taxonomy owner, bound traversal by canonical depth, and retain the visible-root projection rule. Leave the directory cap and authoritative Taxonomy mutation checks intact.
+- Evidence: `category_child_creation_is_independent_of_directory_limit` in Distribution's `tests/product_taxonomy.rs` (source only, unrun).

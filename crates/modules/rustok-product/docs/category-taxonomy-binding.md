@@ -437,7 +437,11 @@ Product subset remains a visible-root boundary: the returned `parent_id` is pres
 the visible path starts at the child.
 
 Creating a child category derives the parent path and level from the same transaction-bound
-Taxonomy hierarchy after acquiring the shared schema/hierarchy writer fence. Persisted Product
+Taxonomy hierarchy after acquiring the shared schema/hierarchy writer fence. The write reads
+only the selected live Product ancestry (at most 16 ancestors for a new child), validating
+each exact Taxonomy owner and detecting cycles. It does not depend on the directory's
+1,000-row listing limit or unrelated category projections. The directory remains bounded;
+the Taxonomy writer still enforces canonical depth and scope. Persisted Product
 `catalog_categories.path` and `level` are retained as compatibility storage, but Product no
 longer reads them for directory navigation or child-path construction. A Taxonomy reparent is
 therefore reflected by the next Product directory read and subsequent child creation without an

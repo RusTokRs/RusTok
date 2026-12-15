@@ -266,6 +266,16 @@ async fn product_category_schema_and_service_use_canonical_same_id_taxonomy() ->
         }],
     };
 
+    // SQLite has no supported localized SEO owner writer. A nonblank SEO
+    // request must fail atomically, not silently lose the supplied text.
+    assert!(matches!(
+        service.create_category(tenant_id, actor_id, parent_input.clone()).await,
+        Err(CommerceError::Validation(_))
+    ));
+    assert!(service.list_categories(tenant_id, "en").await?.is_empty());
+    let mut parent_input = parent_input;
+    parent_input.translations[0].meta_title = None;
+    parent_input.translations[0].meta_description = None;
     let parent = service
         .create_category(tenant_id, actor_id, parent_input)
         .await?;
@@ -376,6 +386,57 @@ async fn product_category_schema_and_service_use_canonical_same_id_taxonomy() ->
         Err(CommerceError::Core(rustok_core::error::Error::Internal(_)))
     ));
 
+    Ok(())
+}
+
+#[tokio::test]
+async fn category_child_creation_is_independent_of_directory_limit() -> TestResult<()> {
+    let db = setup_database().await?;
+    let tenant_id = Uuid::new_v4();
+    let actor_id = Uuid::new_v4();
+    let service = ProductCatalogSchemaService::new(db.clone(), mock_transactional_event_bus())
+        .with_taxonomy_port(in_process_product_taxonomy_port(db.clone()));
+
+    let input = |slug: &str, parent_id| CreateCatalogCategoryInput {
+        code: slug.to_owned(),
+        slug: slug.to_owned(),
+        kind: CatalogCategoryKind::Structural,
+        parent_id,
+        position: 0,
+        rule_config: serde_json::json!({}),
+        metadata: serde_json::json!({}),
+        translations: vec![CategoryTranslationInput {
+            locale: "en".to_owned(),
+            name: slug.to_owned(),
+            description: None,
+            meta_title: None,
+            meta_description: None,
+        }],
+    };
+    let root = service.create_category(tenant_id, actor_id, input("root", None)).await?;
+    let middle = service.create_category(tenant_id, actor_id, input("middle", Some(root.id))).await?;
+
+    // Unrelated Product directory fixtures intentionally have no Taxonomy owners.
+    // The selected ancestry is complete; neither the list cap nor unrelated
+    // owner corruption may be consulted by the targeted parent-path read.
+    let txn = db.begin().await?;
+    for index in 0..1000 {
+        let code = format!("unrelated-{index}");
+        txn.execute_raw(Statement::from_sql_and_values(
+            txn.get_database_backend(),
+            "INSERT INTO catalog_categories (id, tenant_id, code, path) VALUES ($1, $2, $3, $4)",
+            vec![Uuid::new_v4().into(), tenant_id.into(), code.clone().into(), code.into()],
+        )).await?;
+    }
+    txn.commit().await?;
+    assert!(matches!(service.list_categories(tenant_id, "en").await, Err(CommerceError::Validation(_))));
+
+    let child = service.create_category(tenant_id, actor_id, input("child", Some(middle.id))).await?;
+    assert_eq!(child.path, "root/middle/child");
+    assert!(matches!(
+        service.create_category(tenant_id, actor_id, input("missing", Some(Uuid::new_v4()))).await,
+        Err(CommerceError::Validation(_))
+    ));
     Ok(())
 }
 
