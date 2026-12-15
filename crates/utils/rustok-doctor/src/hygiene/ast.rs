@@ -28,7 +28,7 @@ pub(super) struct AstFinding {
 
 pub(super) fn scan(
     file: &syn::File,
-    source: &str,
+    lines: &[crate::source::SourceLine<'_>],
     test_file: bool,
     scan_production: bool,
 ) -> Vec<AstFinding> {
@@ -37,7 +37,7 @@ pub(super) fn scan(
         let mut visitor = AstVisitor::default();
         visitor.visit_file(file);
         findings.extend(visitor.findings);
-        findings.extend(rust_patterns::scan(file, source));
+        findings.extend(rust_patterns::scan(file, lines));
     }
     findings
 }

@@ -1455,3 +1455,21 @@ fn incomplete_baseline_ast_cannot_pass_a_new_findings_gate() {
     assert_eq!(report["ast_parse_failures"][0]["file"], "source.rs");
     assert_eq!(report["ast_parse_failures"][0]["baseline"], true);
 }
+
+#[test]
+fn report_groups_do_not_mislabel_mixed_severity_for_one_pattern() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("source.rs"),
+        "fn convert(items: &[u8]) {\n    let a = u64::try_from(items.len()).unwrap();\n    let b = u32::try_from(items.len()).unwrap();\n}\n",
+    ).unwrap();
+    let output = doctor(root, &["--path", "source.rs", "--markdown-report", "report.md"]);
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let markdown = fs::read_to_string(root.join("report.md")).unwrap();
+    for severity in ["P1-HIGH", "P2-MEDIUM"] {
+        assert!(stdout.contains(&format!("[{severity}] P-TRY-FROM-LEN-PANIC:")));
+        assert!(markdown.contains(&format!("`[{severity}]` P-TRY-FROM-LEN-PANIC:")));
+    }
+}

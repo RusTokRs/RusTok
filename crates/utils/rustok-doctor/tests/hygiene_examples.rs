@@ -3003,3 +3003,26 @@ fn lease_owner_format_is_a_review_candidate_not_proof_of_collision() {
     assert_eq!(leases[0].line, 2);
     assert_eq!(leases[0].confidence, rustok_doctor::Confidence::Heuristic);
 }
+
+#[test]
+fn unsafe_rationale_requires_a_real_comment_at_the_correct_block() {
+    let source = r##"fn run(p: *const u32) {
+    let missing = unsafe { let _ = "SAFETY: fake"; *p };
+    // SAFETY: pointer must remain valid for this access.
+    let documented = unsafe { *p };
+    let unrelated = unsafe { *p };
+    /* SAFETY: next access uses the same valid pointer. */
+    let block_comment = unsafe { *p };
+    let inside = unsafe {
+        /* SAFETY: pointer is valid for this access. */
+        *p
+    };
+}
+"##;
+    let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
+    let missing: Vec<_> = findings.iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-UNSAFE-BLOCK-INVARIANT")
+        .map(|finding| finding.line)
+        .collect();
+    assert_eq!(missing, [2, 5]);
+}

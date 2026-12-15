@@ -13,9 +13,9 @@ use syn::{
     Signature, Token, Type, TypeParamBound, TypePath, UnOp, WherePredicate,
 };
 
-pub(super) fn scan(file: &syn::File, source: &str) -> Vec<AstFinding> {
+pub(super) fn scan(file: &syn::File, lines: &[crate::source::SourceLine<'_>]) -> Vec<AstFinding> {
     let mut visitor = RustPatternVisitor {
-        source_lines: source.lines().collect(),
+        source_lines: lines,
         ..RustPatternVisitor::default()
     };
     visitor.visit_file(file);
@@ -26,7 +26,7 @@ pub(super) fn scan(file: &syn::File, source: &str) -> Vec<AstFinding> {
 struct RustPatternVisitor<'a> {
     findings: Vec<AstFinding>,
     reported: BTreeSet<(usize, &'static str)>,
-    source_lines: Vec<&'a str>,
+    source_lines: &'a [crate::source::SourceLine<'a>],
     loop_depth: usize,
     async_context: bool,
 }
@@ -506,42 +506,31 @@ impl RustPatternVisitor<'_> {
         );
     }
 
-    fn has_nearby_safety_comment(&self, line: usize) -> bool {
-        if self
-            .source_lines
-            .get(line.saturating_sub(1))
-            .is_some_and(|source_line| source_line.contains("SAFETY:"))
+    fn has_nearby_safety_comment(&self, line: usize, end_line: usize) -> bool {
+        let index = line.saturating_sub(1);
+        if self.source_lines.get(index)
+            .is_some_and(|source_line| source_line.comment.contains("SAFETY:"))
         {
             return true;
         }
-        let start = line.saturating_sub(4);
-        let end = line.saturating_sub(1).min(self.source_lines.len());
-        for source_line in self.source_lines[start..end].iter().rev() {
-            let trimmed = source_line.trim();
-            if source_line.contains("SAFETY:") {
-                return true;
-            }
-            if !trimmed.is_empty()
-                && !trimmed.starts_with("//")
-                && !trimmed.starts_with("/*")
-                && !trimmed.starts_with('*')
-            {
+        let end = index.min(self.source_lines.len());
+        for source_line in self.source_lines[end.saturating_sub(3)..end].iter().rev() {
+            if !source_line.code.trim().is_empty() {
                 break;
+            }
+            if source_line.comment.contains("SAFETY:") {
+                return true;
             }
         }
 
+        // Do not borrow a rationale from the next block or statement.
         let start = line.min(self.source_lines.len());
-        let end = (line + 3).min(self.source_lines.len());
-        for source_line in &self.source_lines[start..end] {
-            let trimmed = source_line.trim();
-            if source_line.contains("SAFETY:") {
+        let end = line.saturating_add(3).min(end_line).min(self.source_lines.len());
+        for source_line in &self.source_lines[start..end.max(start)] {
+            if source_line.comment.contains("SAFETY:") {
                 return true;
             }
-            if !trimmed.is_empty()
-                && !trimmed.starts_with("//")
-                && !trimmed.starts_with("/*")
-                && !trimmed.starts_with('*')
-            {
+            if !source_line.code.trim().is_empty() {
                 break;
             }
         }
@@ -2154,7 +2143,7 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 "An unsafe block is empty or contains only an ordinary literal expression. No unsafe operation is visible in this narrow syntax.",
                 "Remove the unnecessary unsafe wrapper while preserving the block's expression and scope. Do not apply this rule to unresolved calls or macro expansions.",
             );
-        } else if !self.has_nearby_safety_comment(line) {
+        } else if !self.has_nearby_safety_comment(line, item.block.brace_token.span.close().start().line) {
             self.add(
                 line,
                 RUST_UNSAFE_BLOCK_INVARIANT,

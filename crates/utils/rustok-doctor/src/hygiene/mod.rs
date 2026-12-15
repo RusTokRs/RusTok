@@ -72,7 +72,7 @@ pub struct Finding {
 
 struct Scan<'a> {
     file: String,
-    lines: Vec<source::SourceLine<'a>>,
+    lines: &'a [source::SourceLine<'a>],
     findings: Vec<Finding>,
     test_file: bool,
     build_file: bool,
@@ -524,9 +524,10 @@ pub(crate) fn scan_crate_source_with_status(
         || parts
             .iter()
             .any(|part| matches!(part.as_str(), "cli" | "bin" | "xtask" | "rustok-doctor"));
+    let lines = source::lines(content);
     let mut scan = Scan {
         file,
-        lines: source::lines(content),
+        lines: &lines,
         findings: Vec::new(),
         test_file,
         build_file: name == "build.rs" || parts.iter().any(|part| part == "examples"),
@@ -596,10 +597,10 @@ pub(crate) fn scan_crate_source_with_status(
     let mut guards: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     let mut sql_bindings = BTreeMap::new();
 
-    for index in 0..scan.lines.len() {
+    for (index, line) in lines.iter().enumerate() {
         let line_number = index + 1;
-        let syntax_line = scan.lines[index].syntax.clone();
-        let comment = scan.lines[index].comment.clone();
+        let syntax_line = line.syntax.as_str();
+        let comment = line.comment.as_str();
         let code_part = syntax_line.trim();
         let line_start = offset;
         let statement_offset = line_start + syntax_line.len() - syntax_line.trim_start().len();
@@ -652,7 +653,7 @@ pub(crate) fn scan_crate_source_with_status(
             let marker = re!(r"\b(?:todo|unimplemented)\s*!\s*[(\[{]")
                 .find(code_part)
                 .or_else(|| {
-                    re!(r"(?i)\b(?:FIXME|TODO|XXX)\b|in production you'd|not production(?: ready)?|dummy implementation|stub for now").find(&comment)
+                    re!(r"(?i)\b(?:FIXME|TODO|XXX)\b|in production you'd|not production(?: ready)?|dummy implementation|stub for now").find(comment)
                 });
             if let Some(marker) = marker {
                 scan.add(
@@ -970,7 +971,7 @@ pub(crate) fn scan_crate_source_with_status(
     {
         for finding in ast::scan(
             &parsed,
-            content,
+            &lines,
             scan.test_file,
             !scan.test_file && !scan.build_file,
         ) {
@@ -1040,8 +1041,9 @@ fn check_rules(
         dev_only_crates,
     } = context;
     let number = index + 1;
-    let code = scan.lines[index].code.clone();
-    let syntax = scan.lines[index].syntax.clone();
+    let lines = scan.lines;
+    let code = lines[index].code.as_str();
+    let syntax = lines[index].syntax.as_str();
     let text = syntax.trim();
 
     if !test_context && !scan.build_file
@@ -1383,8 +1385,8 @@ fn check_rules(
 
         if matched_with_literals(
             re!(r#"\b(?:claim_lease|claim_execution|acquire_lease)\s*\([^;)]*format!\s*\(\s*"worker-[^"]*"\s*,[^;)]*\)"#),
-            &code,
-            &syntax,
+            code,
+            syntax,
         ).is_some() {
             scan.add(
                 number,
@@ -1513,7 +1515,7 @@ fn check_rules(
     }
 
     if !test_context && (re!(r"\b(?:[A-Z0-9_]+_)?SHORT_ID_LEN(?:GTH)?\s*(?::\s*usize)?\s*=\s*12\b|\.\s*simple\s*\(\s*\)\s*\.\s*to_string\s*\(\s*\)\s*\[\s*0?\s*\.\.\s*12\s*\]").is_match(text)
-        || re!(r#"(?i)\b(?:route_)?short_(?:id|identity)"?\s+VARCHAR\s*\(\s*12\s*\)"#).is_match(&code))
+        || re!(r#"(?i)\b(?:route_)?short_(?:id|identity)"?\s+VARCHAR\s*\(\s*12\s*\)"#).is_match(code))
     {
         scan.add(number, ID_ENTROPY, "Bounded Identifier Entropy", Severity::Medium,
             "Possible 12-hex identifier. Verify generator entropy and the uniqueness scope.",
@@ -1567,8 +1569,8 @@ fn check_rules(
         let hint = re!(
             r#"(?i)(?:duplicate|unique|violates|constraint|foreign\s*key|not-null|23505|23503|23502|23514|42P01|P0001|deadlock|syntax\s*error|relation\s*"\w+"\s*does\s*not\s*exist)"#
         );
-        if matched_with_literals(direct, &code, &syntax).is_some()
-            || matched_with_literals(generic, &code, &syntax)
+        if matched_with_literals(direct, code, syntax).is_some()
+            || matched_with_literals(generic, code, syntax)
                 .is_some_and(|captures| hint.is_match(&captures[1]))
         {
             scan.add(number, SQLSTATE_DISCRIM, "SQLSTATE Error Mapping", Severity::High,

@@ -188,8 +188,13 @@ a Git commit. Target selection and source-reading failures exit with code 2.
 High-confidence findings meeting the requested threshold exit with code 1.
 
 Text, JSON, CSV, Markdown, GitHub annotations, and advisory patches report the
-same selected findings. The console summary lists up to ten examples per rule;
+same selected findings. The console summary lists up to ten examples per diagnostic group;
 JSON, CSV, Markdown, annotations, and patches include every selected finding.
+Console and Markdown group by pattern, severity and diagnostic name so one
+pattern cannot mislabel a different impact or diagnostic variant. The lexical
+views preserve byte offsets and distinguish real line/block comments from
+literals; nearby unsafe rationale is accepted only from real comments, not
+string content or comments on later lines outside the block.
 JSON includes an `evidence` object on each finding. Its `kind` is `lexical`, `ast`,
 `rustc`, or `clippy`. Compiler findings also include the lint `code` and the
 one-based, character-counted primary `column`. Text, CSV, Markdown, and GitHub

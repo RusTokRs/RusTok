@@ -56,10 +56,15 @@ pub(crate) fn ast_status(failures: &[AstParseFailure]) -> Vec<String> {
     lines
 }
 
-fn groups(findings: &[Finding]) -> BTreeMap<&str, Vec<&Finding>> {
-    let mut result: BTreeMap<&str, Vec<&Finding>> = BTreeMap::new();
+type GroupKey<'a> = (&'a str, Severity, &'a str);
+
+fn groups(findings: &[Finding]) -> BTreeMap<GroupKey<'_>, Vec<&Finding>> {
+    let mut result = BTreeMap::<_, Vec<_>>::new();
     for finding in findings {
-        result.entry(finding.pattern_id).or_default().push(finding);
+        result
+            .entry((finding.pattern_id, finding.severity, finding.rule_name))
+            .or_default()
+            .push(finding);
     }
     result
 }
@@ -144,11 +149,11 @@ pub(crate) fn print(
     if summary_only {
         return;
     }
-    for (pattern, items) in groups(findings) {
+    for ((pattern, impact, name), items) in groups(findings) {
         println!(
             "=== [{}] {pattern}: {} ({} occurrence(s)) ===",
-            severity(items[0].severity),
-            items[0].rule_name,
+            severity(impact),
+            name,
             items.len()
         );
         for finding in items.iter().take(10) {
@@ -258,11 +263,11 @@ pub(crate) fn markdown(
         "## Discovered Findings by Pattern".to_owned(),
         String::new(),
     ]);
-    for (pattern, items) in groups(findings) {
+    for ((pattern, impact, name), items) in groups(findings) {
         lines.push(format!(
             "### `[{}]` {pattern}: {} ({} occurrence(s))",
-            severity(items[0].severity),
-            items[0].rule_name,
+            severity(impact),
+            name,
             items.len()
         ));
         lines.extend([
