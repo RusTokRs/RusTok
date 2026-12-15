@@ -98,7 +98,7 @@ export function parseFtl(source) {
       continue;
     }
 
-    if (current && /^[ \t]+\S/.test(line)) {
+    if (current && (/^[ \t]+\S/.test(line) || line === "}")) {
       if (currentAttribute) {
         current.attributes.set(
           currentAttribute,
@@ -140,31 +140,94 @@ export function patternVariables(pattern) {
   return variables;
 }
 
-/** Fluent builtins that are function calls rather than message references. */
-const FLUENT_BUILTINS = new Set(["NUMBER", "DATETIME"]);
-
-/**
- * Returns message and term references made by a raw pattern.
- *
- * @param {string|null|undefined} pattern
- * @returns {{ messages: Set<string>, terms: Set<string> }}
+/** Extract exact pattern references, excluding text, strings and call names.
+ * This lightweight scanner is not a replacement for the runtime FTL parser.
  */
 export function patternReferences(pattern) {
   const messages = new Set();
   const terms = new Set();
   if (!pattern) return { messages, terms };
-
-  const cleaned = stripStringLiterals(pattern);
-  for (const match of cleaned.matchAll(/\{\s*-([a-zA-Z][a-zA-Z0-9_-]*)/g)) {
-    terms.add(match[1]);
-  }
-  for (const match of cleaned.matchAll(
-    /\{\s*([a-zA-Z][a-zA-Z0-9_-]*)(?:\.[a-zA-Z][a-zA-Z0-9_-]*)?\s*[}\s]/g,
-  )) {
-    if (FLUENT_BUILTINS.has(match[1])) continue;
-    messages.add(match[1]);
+  const modes = [];
+  const identifier = /(\$|-)?([a-zA-Z][a-zA-Z0-9_-]*)(?:\.([a-zA-Z][a-zA-Z0-9_-]*))?/y;
+  const number = /-?[0-9]+(?:\.[0-9]+)?/y;
+  for (let i = 0; i < pattern.length;) {
+    const ch = pattern[i];
+    if (ch === "{") { modes.push("expression"); i++; continue; }
+    if (ch === "}") { modes.pop(); i++; continue; }
+    if (modes.at(-1) !== "expression") { i++; continue; }
+    if (ch === '"') {
+      i++;
+      while (i < pattern.length) {
+        if (pattern[i] === "\\") i += 2;
+        else if (pattern[i++] === '"') break;
+      }
+      continue;
+    }
+    if (pattern.startsWith("->", i)) {
+      modes[modes.length - 1] = "text";
+      i += 2;
+      continue;
+    }
+    number.lastIndex = i;
+    if (number.exec(pattern)) { i = number.lastIndex; continue; }
+    identifier.lastIndex = i;
+    const match = identifier.exec(pattern);
+    if (!match) { i++; continue; }
+    i = identifier.lastIndex;
+    const [, prefix, name, attribute] = match;
+    const target = name + (attribute ? "." + attribute : "");
+    let next = i;
+    while (next < pattern.length && /\s/.test(pattern[next])) next++;
+    if (prefix === "$") continue;
+    if (prefix === "-") terms.add(target);
+    else if (pattern[next] !== "(" && pattern[next] !== ":") messages.add(target);
   }
   return { messages, terms };
+}
+
+/** Validate exact pattern edges and detect cycles without native recursion. */
+export function referenceGraphProblems(entries) {
+  const graph = new Map();
+  const problems = [];
+  for (const entry of entries) {
+    const owner = (entry.kind === "term" ? "-" : "") + entry.id;
+    for (const { part, pattern } of entryPatterns(entry)) {
+      const key = owner + (part === "value" ? "" : part);
+      const { messages, terms } = patternReferences(pattern);
+      graph.set(key, new Set([...messages, ...Array.from(terms, term => "-" + term)]));
+    }
+  }
+  for (const [key, targets] of graph) {
+    for (const target of targets) {
+      if (!graph.has(target)) problems.push("'" + key + "' references missing pattern '" + target + "'");
+    }
+  }
+  const active = new Set();
+  const complete = new Set();
+  for (const root of graph.keys()) {
+    if (complete.has(root)) continue;
+    const stack = [{ key: root, edges: graph.get(root).values() }];
+    active.add(root);
+    while (stack.length) {
+      const frame = stack.at(-1);
+      const edge = frame.edges.next();
+      if (edge.done) {
+        active.delete(frame.key);
+        complete.add(frame.key);
+        stack.pop();
+        continue;
+      }
+      const target = edge.value;
+      if (!graph.has(target) || complete.has(target)) continue;
+      if (active.has(target)) {
+        problems.push("cyclic reference: '" + frame.key + "' references active ancestor '" + target + "'");
+        continue;
+      }
+      active.add(target);
+      stack.push({ key: target, edges: graph.get(target).values() });
+    }
+  }
+  return problems;
 }
 
 /**

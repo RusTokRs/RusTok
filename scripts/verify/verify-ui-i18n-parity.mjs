@@ -14,9 +14,9 @@
  *   - value presence parity (attribute-only messages stay attribute-only);
  *   - attribute identity parity;
  *   - external variable parity for the value and for every attribute;
- *   - select-expression (plural) parity for the value and every attribute;
+ *   - English count pluralization checks;
  *   - duplicate entries and duplicate attributes inside one file;
- *   - message/term references that resolve to nothing.
+ *   - unresolved exact message/term patterns and potential reference cycles.
  */
 
 import fs from "node:fs";
@@ -25,7 +25,7 @@ import path from "node:path";
 import {
   entryPatterns,
   parseFtl,
-  patternReferences,
+  referenceGraphProblems,
   patternVariables,
   selectorVariables,
 } from "./lib/ftl.mjs";
@@ -137,22 +137,7 @@ function readFtlCatalog(filePath) {
     problems.push(`unparsable line ${lineNumber} (not a comment, entry, or continuation)`);
   }
 
-  for (const [, entry] of [...messages, ...terms]) {
-    const display = entry.kind === "term" ? `-${entry.id}` : entry.id;
-    for (const { part, pattern } of entryPatterns(entry)) {
-      const { messages: messageRefs, terms: termRefs } = patternReferences(pattern);
-      for (const reference of messageRefs) {
-        if (!messages.has(reference)) {
-          problems.push(`'${display}${part === "value" ? "" : part}' references missing message '${reference}'`);
-        }
-      }
-      for (const reference of termRefs) {
-        if (!terms.has(reference)) {
-          problems.push(`'${display}${part === "value" ? "" : part}' references missing term '-${reference}'`);
-        }
-      }
-    }
-  }
+  problems.push(...referenceGraphProblems([...messages.values(), ...terms.values()]));
 
   return { messages, terms, problems };
 }
