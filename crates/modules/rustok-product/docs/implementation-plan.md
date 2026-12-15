@@ -151,9 +151,46 @@ editing UI code. The variant axis feature work has its own client tasks below.
 
 ## Variant axis delivery
 
-**Status on 2026-12-15** — Open. Start at step 1. Record the result of each step
-here, including tests actually run, remaining risks and the next action. Preserve
-the separate category review and downstream checkout work.
+**Status on 2026-12-15** — Step 1 in progress; stages 2–7 remain open.
+Record the result of each step here, including tests actually run, remaining risks
+and the next action. Preserve the separate category review and downstream checkout
+work.
+
+#### Step 1 checkpoint — scoped selection contract (2026-12-15)
+
+- Starting main: `4a13f8cac02f65f624d587ee220f2093c959a994`.
+  Concurrent unrelated main commits were retained during integration.
+- The [owning ADR §11a](../../../../DECISIONS/2026-09-18-unified-variant-axis-architecture.md#11a-scoped-catalog-axis-predicates)
+  now specifies independent root and axis filters, exact canonical UUID pairs,
+  request budgets, dictionary admission vs no-match semantics, same-variant
+  predicates, scope-specific facet self-exclusion and selected-owner price/stock
+  admission. ADR commit `60c62ff0514b59bf0da73980e1ad9d279b8a13cc`
+  preceded source implementation.
+- `rustok-product-ports::ProductVariantAxisSelection` is implemented in
+  [storefront_filters.rs](../ports/src/storefront_filters.rs) at
+  `3a1fd542e7bb94cb96c6e6a1df5cf4438a7396ea`: normalized UUID pairs,
+  bounded structural admission including serde, repeated decoded URL-value
+  round trip, axis-only self-exclusion and a single-eligible-tuple reference
+  predicate. Three focused regression definitions cover these rules, including
+  Red/M, Blue/L and unused Green. This is a contract and test oracle only;
+  tenant/dictionary admission, root deduplication, owner snapshots and
+  production facet/visibility/stock/price execution are not implemented here.
+- Verification attempts: `cargo check -p rustok-product`,
+  `cargo test -p rustok-product --lib`, and
+  `cargo test -p rustok-product-ports --lib variant_axis_selection_tests`
+  each failed to start (Cargo unavailable, exit 127). The local environment has
+  no repository checkout, and `git ls-remote` could not resolve github.com.
+  GitHub repository reads and commits succeeded through the connector.
+  PostgreSQL, Flutter and rustfmt are unavailable; no behavioral test,
+  compilation, mounted-client test or capacity measurement has run.
+- Next: connect the contract to the selected Product query and facet operations,
+  implement tenant dictionary and effective-schema admission and owner-local
+  same-Variant selection before pagination. Then trace Index/Search projection
+  and replay, transport parity, stock/price owner joins and both web clients.
+  Do not enable an adapter that ignores the selection. No checkbox is closed;
+  the existing public list, facets, storage, clients and deployment stay unchanged.
+  Steps 5–7 must remain decisions grounded in actual use cases and measurements,
+  not automatic schema additions.
 
 ### Accepted variant-axis target
 
