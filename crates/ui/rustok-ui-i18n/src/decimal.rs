@@ -143,6 +143,13 @@ pub(crate) const MAX_FLUENT_FRACTION_DIGITS: usize = 19;
 const FLUENT_INTEGER_LIMIT: f64 = (1_u128 << u64::BITS) as f64;
 const MAX_FLUENT_INTEGER_DIGITS: usize = 21;
 const MAX_FLUENT_SIGNIFICANT_DIGITS: usize = 21;
+// Decimal NUMBER shares the ECMAScript safe-integer boundary with next-fluent.
+// Raw Fluent interpolation and exact display strings have their own contracts.
+const MAX_SHARED_NUMBER_INTEGER: f64 = 9_007_199_254_740_991.0;
+
+fn is_shared_number_operand(number: &FluentNumber) -> bool {
+    number.value.abs() <= MAX_SHARED_NUMBER_INTEGER && is_safe_fluent_number(number)
+}
 
 pub(crate) fn is_safe_fluent_number(number: &FluentNumber) -> bool {
     let options = &number.options;
@@ -187,7 +194,7 @@ pub(crate) fn checked_number<'a>(
         mark_format_failure(FormattingFailure::Number);
         return FluentValue::Error;
     };
-    if !is_safe_fluent_number(input) || !valid_number_options(named) {
+    if !is_shared_number_operand(input) || !valid_number_options(named) {
         mark_format_failure(FormattingFailure::Number);
         return FluentValue::Error;
     }
@@ -237,7 +244,7 @@ fn normalize_number(mut number: FluentNumber, named: &FluentArgs) -> Option<Flue
     let significant =
         opts.minimum_significant_digits.is_some() || opts.maximum_significant_digits.is_some();
     if !significant && opts.maximum_fraction_digits.is_none() {
-        return is_safe_fluent_number(&number).then_some(number);
+        return is_shared_number_operand(&number).then_some(number);
     }
 
     let mut decimal = Decimal::try_from_str(&number.value.to_string()).ok()?;
@@ -290,7 +297,7 @@ fn normalize_number(mut number: FluentNumber, named: &FluentArgs) -> Option<Flue
     opts.maximum_significant_digits = None;
     opts.minimum_fraction_digits = (visible_fraction != 0).then_some(visible_fraction);
 
-    is_safe_fluent_number(&number).then_some(number)
+    is_shared_number_operand(&number).then_some(number)
 }
 
 pub(crate) fn bounded_integer(value: &FluentValue<'_>, min: usize, max: usize) -> Option<usize> {
@@ -464,6 +471,13 @@ pub(crate) fn valid_number_call(
     if implicit_style.is_some() || dimension_style(&named) {
         return valid_dimension_call(positional, &named, implicit_style);
     }
-    !matches!(positional, ast::InlineExpression::StringLiteral { .. })
-        && valid_number_options(&named)
+    let valid_operand = match positional {
+        ast::InlineExpression::StringLiteral { .. } => false,
+        ast::InlineExpression::NumberLiteral { value } => {
+            valid_number_literal(value)
+                && value.parse::<FluentNumber>().is_ok_and(|number| is_shared_number_operand(&number))
+        }
+        _ => true,
+    };
+    valid_operand && valid_number_options(&named)
 }

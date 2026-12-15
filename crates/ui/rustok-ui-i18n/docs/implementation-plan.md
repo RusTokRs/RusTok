@@ -824,7 +824,7 @@ The remaining source-level differences must not be confused with verified parity
 
 | Surface | Rust | Next | Outstanding alignment |
 | --- | --- | --- | --- |
-| NUMBER | Bounded f64/u64 selector, ICU4X display; fraction 0–19, significant 1–21 | Safe JS integer selector, Intl display; same explicit precision bounds | Decide common numeric admission at and above 2^53; check inherited options and invalid literals |
+| NUMBER | Decimal NUMBER safe-integer magnitude, ICU4X display; fraction 0–19, significant 1–21 | Safe JS integer selector, Intl display; same explicit precision bounds | Check inherited options, signed zero and invalid literal admission; raw interpolation retains separate contracts |
 | DATETIME | Style-based ICU4X output; default medium date; explicit zone can resolve unambiguous wall times | Intl component/style options; explicit zone rejects civil input; default native Intl date | Align the common default and define civil/instant policy without silently changing the host's time zone |
 | Currency | NUMBER style currency, explicit uppercase code and exact string; preserves domain scale, no catalog rounding | CURRENCY, defaults to USD and Intl currency precision; accepts coercible values | Shared FTL spelling, strict input/code admission and explicit money scale contract |
 | Percent | NUMBER style percent; exact ratios, preserves scaled authored precision subject to explicit bounds | PERCENT; Intl default rounding, supports explicit fraction options | Shared FTL spelling, exact input admission and default precision |
@@ -849,3 +849,15 @@ contract. This closes the function-name mismatch without changing the money
 domain or introducing a second implementation. The Next package still has
 different default precision, input coercion and fallback semantics; complete
 cross-runtime parity is not established. Scoped verification remains pending.
+
+### Decimal NUMBER safe-integer boundary
+
+Decimal NUMBER now applies the shared safe-integer magnitude (2^53 - 1)
+to its input and normalized result, including direct numeric literals at
+catalog admission. A value that rounds beyond the shared range fails rather
+than becoming an unsafe selector. Exact strings, raw Fluent interpolation,
+and currency/percent display retain their independent existing bounds.
+The Next implementation already checks this boundary; matching runtime
+vectors cover both signs, exact variant selection, nested rounding and the
+19-digit fractional boundary. Rust admission still rejects unsafe literals
+earlier than Next resolution. Scoped verification is pending.

@@ -1102,3 +1102,75 @@ scaled = { NUMBER($n, minimumFractionDigits: 2) ->
         }
     }
 }
+
+#[test]
+fn decimal_number_uses_shared_safe_integer_boundary_before_and_after_rounding() {
+    const SOURCE: &str = r#"
+value = { NUMBER($n, useGrouping: "false") }
+round = { NUMBER($n, maximumSignificantDigits: 3, useGrouping: "false") }
+selector = { NUMBER($n) ->
+    [9007199254740991] exact
+   *[other] other
+}
+nested = { NUMBER(NUMBER($n, maximumSignificantDigits: 3)) }
+raw = { $n }
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en-US", SOURCE)];
+    let eager = UiMessages::new("en-US", BUNDLES);
+    let lazy = LazyUiMessages::new("en-US", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    for (key, n, expected) in [
+        ("value", 9_007_199_254_740_991.0, "9007199254740991"),
+        ("value", -9_007_199_254_740_991.0, "-9007199254740991"),
+        ("selector", 9_007_199_254_740_991.0, "exact"),
+        ("round", 9_000_000_000_000_000.0, "9000000000000000"),
+        ("value", 0.0000000000000000001, "0.0000000000000000001"),
+        ("raw", 9_007_199_254_740_992.0, "9,007,199,254,740,992"),
+    ] {
+        let args = fluent_args!(n = n);
+        for result in [
+            eager.try_format(Some("en-US"), key, Some(&args)),
+            lazy.try_format(Some("en-US"), key, Some(&args)),
+            prepared.try_format(Some("en-US"), key, Some(&args)),
+        ] {
+            assert_eq!(result.unwrap(), expected, "{key}: {n}");
+        }
+    }
+    for (key, n) in [
+        ("value", 9_007_199_254_740_992.0),
+        ("value", -9_007_199_254_740_992.0),
+        ("selector", 9_007_199_254_740_992.0),
+        ("round", 9_007_199_254_740_991.0),
+        ("round", -9_007_199_254_740_991.0),
+        ("nested", 9_007_199_254_740_991.0),
+    ] {
+        let args = fluent_args!(n = n);
+        for result in [
+            eager.try_format(Some("en-US"), key, Some(&args)),
+            lazy.try_format(Some("en-US"), key, Some(&args)),
+            prepared.try_format(Some("en-US"), key, Some(&args)),
+        ] {
+            assert!(matches!(result, Err(I18nError::NumericFormattingFailed { .. })), "{key}: {n}");
+        }
+        assert_eq!(eager.format(Some("en-US"), key, Some(&args), "fallback"), "fallback");
+    }
+}
+
+#[test]
+fn decimal_number_rejects_unsafe_integer_literals_at_catalog_admission() {
+    use rustok_ui_i18n::{build_fluent_bundle, extract_locale_entry_schemas};
+    for literal in [
+        "9007199254740992",
+        "-9007199254740992",
+        "9007199254740993",
+        "18446744073709551616",
+        "0.00000000000000000001",
+    ] {
+        let source = format!("value = {{ NUMBER({literal}) }}\n");
+        assert!(matches!(build_fluent_bundle("en", &source), Err(BundleBuildError::InvalidNumber { .. })), "{source}");
+        assert!(matches!(extract_locale_entry_schemas("en", &source), Err(BundleBuildError::InvalidNumber { .. })), "{source}");
+    }
+    let source = "value = { NUMBER(9007199254740991, useGrouping: \"false\") }\n";
+    assert!(build_fluent_bundle("en", source).is_ok());
+    assert!(extract_locale_entry_schemas("en", source).is_ok());
+}

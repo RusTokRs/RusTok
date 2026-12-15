@@ -233,7 +233,10 @@ and are **not** implemented by the current runtime:
   fraction scale before plural selection. An explicit maximum fraction precision
   clamps inherited literal/nested NUMBER scale instead of erasing it. An explicit minimum is a padding floor and retains inherited scale within the maximum. Fraction and significant digit options
   cannot be mixed in the same call. Rounded values must remain representable by
-  Fluent's bounded f64/u64 plural contract. Numeric FTL literals (including selector keys and
+  Fluent's bounded f64/u64 plural contract. Decimal NUMBER additionally enforces
+  the shared JavaScript safe-integer magnitude (2^53 - 1) before and after rounding,
+  including directly authored NUMBER operands. Raw interpolation and dimension
+  display retain their own existing bounds. Numeric FTL literals (including selector keys and
   function arguments) must preserve their decimal value through Fluent's f64 conversion;
   trailing fractional zeroes remain valid. Large integral f64 values whose shortest
   decimal differs from their exact binary integer are rejected as well; use exact
