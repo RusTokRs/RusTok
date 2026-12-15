@@ -231,6 +231,29 @@ impl CatalogService {
         brand_id: Option<Uuid>,
         context: Option<&rustok_api::PortContext>,
     ) -> CommerceResult<StorefrontProductList> {
+        self.list_published_products_with_axis_selection(
+            tenant_id, locale, fallback_locale, public_channel_slug, list_query, brand_id,
+            &rustok_product_ports::ProductVariantAxisSelection::default(), context,
+        ).await
+    }
+
+    /// Owner-local reference operation. Transport admission stays on the existing
+    /// list contract until the scoped facet, selected-provider and client paths agree.
+    /// Current Product storage has root publication/channel visibility, not a separate
+    /// Variant visibility field. Stock and price predicates are NOT inferred from it.
+    #[instrument(skip(self, context))]
+    #[allow(clippy::too_many_arguments)]
+    pub async fn list_published_products_with_axis_selection(
+        &self,
+        tenant_id: Uuid,
+        locale: &str,
+        fallback_locale: Option<&str>,
+        public_channel_slug: Option<&str>,
+        list_query: StorefrontProductListQuery,
+        brand_id: Option<Uuid>,
+        axis_selection: &rustok_product_ports::ProductVariantAxisSelection,
+        context: Option<&rustok_api::PortContext>,
+    ) -> CommerceResult<StorefrontProductList> {
         let started = std::time::Instant::now();
         let budget_ms = context.and_then(|context| context.deadline_ms);
         let sql_deadline = catalog_sql_deadline(started, budget_ms);
@@ -246,6 +269,18 @@ impl CatalogService {
         super::tags::validate_storefront_product_tag(list_query.tag_id)?;
         let offset = catalog_page_offset(page, per_page)?;
         helpers::validate_storefront_brand(brand_id)?;
+        if !axis_selection.is_empty() {
+            if list_query.price_filter.is_some() || list_query.probe_price_filter {
+                return Err(CommerceError::Validation(
+                    "Scoped variant axis selection does not yet support catalog price filtering".into(),
+                ));
+            }
+            if self.category_parents_port.is_some() || self.taxonomy_port.is_none() {
+                return Err(rustok_core::error::Error::External(
+                    "Scoped variant axis selection requires transaction-bound Taxonomy schema admission".into(),
+                ).into());
+            }
+        }
         if let Some(filter) = &list_query.price_filter {
             filter.validate_against(list_query.currency_code.as_deref())
                 .map_err(|_| CommerceError::Validation("Invalid storefront price filter".into()))?;
@@ -319,6 +354,15 @@ impl CatalogService {
                 )
                 .await?
                 {
+                    query = query.filter(condition);
+                }
+            }
+            if !axis_selection.is_empty() {
+                configure_catalog_read_sql(&tx, sql_deadline).await?;
+                let taxonomy = self.taxonomy();
+                if let Some(condition) = attribute_filters::load_catalog_axis_conditions(
+                    &tx, taxonomy.as_ref(), tenant_id, axis_selection,
+                ).await? {
                     query = query.filter(condition);
                 }
             }

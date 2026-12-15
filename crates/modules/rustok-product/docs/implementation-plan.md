@@ -197,9 +197,24 @@ work.
   `cargo test -p rustok-product --lib axis_assignments_match_one_variant_and_admit_exact_dictionary_pairs`
   and the focused ports test all failed to start (Cargo missing, exit 127).
   Local Git DNS access also failed. No runtime result is claimed.
-- Next: establish effective category admission from the existing schema resolver,
-  verify selected channel/Variant visibility, then connect the correlated
-  predicate to root list and scope-specific facet operations before totals,
+- Owner list continuation (2026-12-15): reuses the existing effective-category
+  policy resolver, including disabled/forbidden axes and category filterability
+  overrides, and admits the complete selected dictionary before matching. Bounds
+  category identity acquisition using the existing Taxonomy read budget, then
+  applies the correlated axis condition before count/order/page in the owner-local
+  `list_published_products_with_axis_selection`. The old owner list delegates
+  with an empty selection. A nonempty selection refuses remote-parent-only or
+  missing Taxonomy composition and the existing product-card price filter/probe;
+  neither can prove this scoped request. Existing Product publication/channel
+  visibility is used; separate Variant channel overlays and same-SKU price/stock
+  admission remain open. The current schema map loaders still read tenant-wide
+  schema/binding data; end-to-end capacity and deadlines need evidence before
+  public exposure. A focused category eligibility test is authored, not run.
+  No GraphQL/REST/gRPC or client admission is enabled by this checkpoint.
+  Cargo/PG/Flutter are unavailable locally, and Git DNS failed; source only.
+- Next: verify effective category admission from the existing schema resolver,
+  verify selected channel/Variant visibility and the owner list with real
+  PostgreSQL fixtures, then connect scope-specific facet operations before totals,
   sorting and pagination. Then trace Index/Search projection and replay,
   transport parity, stock/price owner joins and both web clients.
   Do not enable an adapter that ignores the selection. No checkbox is closed;

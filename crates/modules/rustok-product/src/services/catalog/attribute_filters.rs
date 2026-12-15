@@ -169,6 +169,32 @@ pub(super) async fn admit_catalog_axis_selection(
     Ok(())
 }
 
+/// Build the complete owner-local axis predicate inside the caller's catalog
+/// snapshot. Price/stock eligibility is a separate scoped owner contract.
+pub(super) async fn load_catalog_axis_conditions(
+    db: &sea_orm::DatabaseTransaction,
+    taxonomy: &dyn crate::ports::ProductTaxonomyPort,
+    tenant_id: Uuid,
+    selection: &rustok_product_ports::ProductVariantAxisSelection,
+) -> CommerceResult<Option<Condition>> {
+    let Some(assignments) = catalog_axis_assignment_condition(
+        db.get_database_backend(), tenant_id, selection,
+    ) else {
+        return Ok(None);
+    };
+    admit_catalog_axis_selection(db, tenant_id, selection).await?;
+    let categories = crate::ProductCatalogSchemaService::catalog_axis_categories_in(
+        db, taxonomy, tenant_id, selection,
+    ).await?;
+    if categories.is_empty() {
+        return Ok(Some(Condition::all().add(Expr::cust("1 = 0"))));
+    }
+    use sea_orm::ColumnTrait;
+    Ok(Some(assignments.add(
+        crate::entities::product::Column::PrimaryCategoryId.is_in(categories),
+    )))
+}
+
 #[derive(FromQueryResult)]
 struct CatalogAxisDictionaryPair {
     attribute_id: Uuid,
