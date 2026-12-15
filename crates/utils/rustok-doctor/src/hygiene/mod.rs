@@ -2,9 +2,7 @@ use crate::catalog::{Rule, rule::*};
 
 mod ast;
 mod sql;
-#[cfg(test)]
 mod validation_preview;
-#[cfg(test)]
 mod parity_preview;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -512,15 +510,29 @@ pub(crate) fn scan_crate_source_with_status(
     content: &str,
     dev_only_crates: &BTreeSet<String>,
 ) -> (Vec<Finding>, Option<String>) {
-    scan_crate_source_observed(path, content, dev_only_crates, |_, _, _, _| {}, |_, _, _, _| {})
+    // Empty until each rule has explicit recorded corpus and runtime approval.
+    // No CLI/environment switch can bypass that policy.
+    const APPROVED_DATAFLOW_RULES: &[&str] = &[];
+    scan_with_approved_dataflow(path, content, dev_only_crates, APPROVED_DATAFLOW_RULES)
 }
 
-// Migration fixtures observe the scanner's existing SQL, lexical guard
-// and AST file eligibility. The observer never publishes findings.
+fn scan_with_approved_dataflow(path: &Path, content: &str,
+    dev_only_crates: &BTreeSet<String>, approved: &[&str]) -> (Vec<Finding>, Option<String>)
+{
+    if approved.is_empty() {
+        return scan_crate_source_observed(path, content, dev_only_crates, false,
+            |_, _, _, _| {}, |_, _, _, _| {});
+    }
+    parity_preview::scan_with_approval(path, content, dev_only_crates, approved)
+}
+
+// Observe the existing eligibility and occurrences in the same legacy pass.
+// The default path does not build the AST byte-position map.
 fn scan_crate_source_observed(
     path: &Path,
     content: &str,
     dev_only_crates: &BTreeSet<String>,
+    map_ast_evidence: bool,
     mut observe_line: impl FnMut(usize, bool, bool, bool),
     mut observe_occurrence: impl FnMut(usize, &'static str, Option<usize>, Option<(std::ops::Range<usize>, std::ops::Range<usize>)>),
 ) -> (Vec<Finding>, Option<String>) {
@@ -1001,18 +1013,13 @@ fn scan_crate_source_observed(
             scan.test_file,
             !scan.test_file && !scan.build_file,
         );
-        #[cfg(test)]
-        let map = crate::dataflow::SourceMap::new(content, &parsed);
-        for (line, rule, _span) in ast_occurrences {
-            #[cfg(test)]
-            let anchor = _span.and_then(|(span, _, _)| map.as_ref()?.range(span).map(|range| range.start));
-            #[cfg(test)]
-            let evidence = _span.and_then(|(_, source, sink)| {
+        let map = map_ast_evidence.then(|| crate::dataflow::SourceMap::new(content, &parsed)).flatten();
+        for (line, rule, spans) in ast_occurrences {
+            let anchor = spans.and_then(|(span, _, _)| map.as_ref()?.range(span).map(|range| range.start));
+            let evidence = spans.and_then(|(_, source, sink)| {
                 let map = map.as_ref()?;
                 Some((map.range(source)?, map.range(sink)?))
             });
-            #[cfg(not(test))]
-            let (anchor, evidence) = (None, None);
             observe_occurrence(line, rule, anchor, evidence);
         }
         for finding in ast_findings {

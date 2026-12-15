@@ -1,4 +1,4 @@
-//! Private local flow analysis; production integration follows the migration plan.
+//! Private local flow analysis; rule activation follows the migration plan.
 
 mod bindings;
 mod cfg;
@@ -6,7 +6,7 @@ mod facts;
 mod traversal;
 mod positions;
 
-// Internal consumer boundary, currently built only for migration fixtures.
+// Internal consumer boundary shared by migration fixtures and gated selection.
 pub(crate) use cfg::reaching::{visit_completed_calls, visit_guarded_receivers, visit_result_lifecycle, visit_ordered_targets, visit_replaced_results};
 pub(crate) use positions::SourceMap;
 

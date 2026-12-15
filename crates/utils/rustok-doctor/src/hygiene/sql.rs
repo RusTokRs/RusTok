@@ -255,9 +255,7 @@ pub(super) fn check(
 }
 
 
-// D04.1 migration fixture producer. It deliberately does not enter the
-// public finding pipeline; the lexical rule remains the sole reporter.
-#[cfg(test)]
+// D04.1 dataflow producer, compiled but not approved for default reporting.
 pub(super) mod flow_preview {
     use crate::{catalog::rule::RAW_SQL_INTERP, dataflow};
     use super::super::{Confidence, Evidence, Finding, Severity, parity_preview::Witness};
@@ -649,10 +647,12 @@ pub(super) mod flow_preview {
         pub(in crate::hygiene) witnesses: Vec<super::super::parity_preview::Witness>,
     }
 
+    #[cfg(test)]
     fn compare_fixture(original: &str) -> Result<Parity, syn::Error> {
         compare_fixture_at(std::path::Path::new("src/service.rs"), original)
     }
 
+    #[cfg(test)]
     fn compare_fixture_at(path: &std::path::Path, original: &str) -> Result<Parity, syn::Error> {
         let observed = super::super::parity_preview::Observed::scan(path, original);
         compare_observed(original, &observed)

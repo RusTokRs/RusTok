@@ -1,4 +1,4 @@
-//! D04.2 fixture consumer. The production lexical rule is not replaced.
+//! D04.2 dataflow consumer; activation is gated by hygiene policy.
 use std::{collections::{BTreeMap, BTreeSet}, ops::Range, path::Path};
 
 use syn::{Expr, spanned::Spanned};
@@ -464,6 +464,7 @@ pub(super) struct Parity {
 // Compare rule ID and the legacy-oriented source anchor, not just line.
 // Preserve the raw byte ranges in Preview and count multiple witnesses
 // separately. Anchor differences are visible deltas, never coerced matches.
+#[cfg(test)]
 fn compare_fixture_at(path: &Path, original: &str) -> Parity {
     let observed = Observed::scan(path, original);
     compare_observed(original, &observed)

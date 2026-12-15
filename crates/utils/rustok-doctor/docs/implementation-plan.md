@@ -388,6 +388,14 @@ target work and evidence, not functionality that already exists.
   Extend known-positive fixtures and add two regressions; unrun. The
   selector remains test-only and preserves existing evidence labels.
   Input main: `d29ebb6f136b50c3f645edb337b623697b8f7851`.
+- D04.3 dormant production wiring: compile private dataflow and its two
+  consumers in the normal build. Route the existing scanner through a
+  private approval list (empty by default); the default path does not run
+  dataflow or construct its AST position map. Preserve crate dev-dependency
+  context and parse status on the gated path. Invalid comparison evidence
+  now fails closed instead of asserting in production selection. No CLI
+  switch, no approved rules and no legacy removal. Two regression fixtures
+  authored, unrun; input main: `05a014afa01e6e9e024ecea76d785c9f7b9cd736`.
 - Next implementation task: D04.3 — execute scoped checks and corpus runner,
   identify representative verified production positives for missing rules,
   review remaining diagnostic-anchor and semantic deltas, and record per-rule
@@ -396,7 +404,7 @@ target work and evidence, not functionality that already exists.
   actual corpus results remain outstanding. The rehearsal is not a
   production selector, and no rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D04.3 independent validation record projection (see above).
+- Latest implementation slice: D04.3 dormant production wiring (see above).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.

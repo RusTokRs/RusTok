@@ -1,4 +1,4 @@
-//! D04.3 test-only comparison. Never publishes or suppresses findings.
+//! D04.3 conservative per-rule comparison and full-record selection.
 use std::{collections::{BTreeMap, BTreeSet}, ops::Range, path::Path};
 
 use crate::catalog::rule::RAW_SQL_INTERP;
@@ -59,11 +59,20 @@ pub(super) struct Observed {
 }
 
 impl Observed {
+    #[cfg(test)]
     pub(super) fn scan(path: &Path, original: &str) -> Self {
         Self::scan_with_findings(path, original).0
     }
 
+    #[cfg(test)]
     fn scan_with_findings(path: &Path, original: &str) -> (Self, Vec<Finding>) {
+        let (observed, findings, _) = Self::scan_with_status(path, original, &BTreeSet::new());
+        (observed, findings)
+    }
+
+    fn scan_with_status(path: &Path, original: &str, dev_only_crates: &BTreeSet<String>)
+        -> (Self, Vec<Finding>, Option<String>)
+    {
         let mut result = Self {
             legacy: BTreeSet::new(), legacy_multiple: BTreeMap::new(),
             legacy_anchors: BTreeMap::new(), legacy_endpoints: BTreeMap::new(), sql: BTreeSet::new(),
@@ -72,7 +81,7 @@ impl Observed {
         };
         let mut observed_occurrences = BTreeMap::<Key, usize>::new();
         let (findings, parse_error) = super::scan_crate_source_observed(
-            path, original, &BTreeSet::new(), |line, sql, guard, ast| {
+            path, original, dev_only_crates, true, |line, sql, guard, ast| {
                 if sql { result.sql.insert(line); }
                 if guard { result.lexical_guard.insert(line); }
                 if ast { result.ast.insert(line); }
@@ -97,7 +106,7 @@ impl Observed {
         }
         result.legacy_multiple.retain(|_, count| *count > 1);
         result.parse_failed = parse_error.is_some();
-        (result, findings)
+        (result, findings, parse_error)
     }
 }
 
@@ -125,6 +134,7 @@ struct Report {
     sql_incomplete: bool,
     validation_incomplete: bool,
     parse_failed: bool,
+    invalid_comparison: bool,
 }
 
 impl Report {
@@ -137,11 +147,13 @@ impl Report {
         let mut excluded = BTreeSet::new();
         let mut sql_origins = BTreeMap::<_, BTreeSet<_>>::new();
         for witness in &self.witnesses {
-            assert!(witness.anchor < original.len() && original.is_char_boundary(witness.anchor));
-            assert_eq!(witness.key.1, starts.partition_point(|start| *start <= witness.anchor));
-            for range in [&witness.source, &witness.sink] {
-                assert!(original.get(range.clone()).is_some_and(|text| !text.is_empty()),
-                    "invalid original evidence: {witness:?}");
+            if witness.anchor >= original.len() || !original.is_char_boundary(witness.anchor)
+                || witness.key.1 != starts.partition_point(|start| *start <= witness.anchor)
+                || [&witness.source, &witness.sink].into_iter().any(|range|
+                    !original.get(range.clone()).is_some_and(|text| !text.is_empty()))
+            {
+                self.invalid_comparison = true;
+                continue;
             }
             if witness.excluded {
                 excluded.insert(witness.key);
@@ -159,13 +171,13 @@ impl Report {
         self.multiple_sql_origins = sql_origins.into_iter()
             .filter(|(_, origins)| origins.len() > 1)
             .map(|((key, _, _), _)| key).collect();
-        assert_eq!(eligible, self.shared.union(&self.preview_only).copied().collect());
-        assert_eq!(excluded, self.excluded);
+        self.invalid_comparison |= eligible != self.shared.union(&self.preview_only).copied().collect()
+            || excluded != self.excluded;
         let conditional: BTreeSet<_> = self.witnesses.iter()
             .filter(|witness| !witness.excluded && witness.conditional)
             .map(|witness| witness.key).collect();
-        assert_eq!(conditional, self.conditional_validation.iter().copied()
-            .chain(self.conditional_sql.iter().map(|line| (RAW_SQL_INTERP.id(), *line))).collect());
+        self.invalid_comparison |= conditional != self.conditional_validation.iter().copied()
+            .chain(self.conditional_sql.iter().map(|line| (RAW_SQL_INTERP.id(), *line))).collect();
     }
 
     fn reconcile_anchors(&mut self, observed: &Observed) {
@@ -223,7 +235,7 @@ impl Report {
     }
 }
 
-// Test-only cutover rehearsal. Approval is explicit per rule; this
+// Cutover selection. Approval is explicit per rule; this
 // conservative first contract permits exact observed parity only. Actual
 // approval additionally needs corpus review and verified runtime contracts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -237,7 +249,7 @@ impl Report {
         let mut producers = BTreeMap::new();
         let mut selected = BTreeSet::new();
         for rule in std::iter::once(RAW_SQL_INTERP.id()).chain(validation_preview::RULES) {
-            let incomplete = self.parse_failed || if rule == RAW_SQL_INTERP.id() {
+            let incomplete = self.invalid_comparison || self.parse_failed || if rule == RAW_SQL_INTERP.id() {
                 self.sql_incomplete
             } else {
                 self.validation_incomplete
@@ -277,8 +289,8 @@ impl Report {
 
 // The next integration boundary is the full public record, not its key.
 // Retain the original Finding as compatibility payload and attach a preview
-// witness only after a complete, bijective rule handoff. This test-only
-// result is not a production producer or a new evidence kind.
+// witness only after a complete, bijective rule handoff. This internal
+// result does not introduce a new public evidence kind.
 fn rehearse_findings<'a>(report: &'a Report, findings: &'a [Finding], approved: &BTreeSet<&str>)
     -> (BTreeMap<&'static str, Producer>, Vec<(&'a Finding, Option<&'a Witness>)>)
 {
@@ -347,6 +359,7 @@ fn rehearse_records(path: &Path, original: &str, report: &Report,
     (owners, selected)
 }
 
+#[cfg(test)]
 fn rehearse_sql_records(path: &Path, original: &str, report: &Report,
     findings: &[Finding], approved: &BTreeSet<&str>) -> (Producer, Vec<Finding>)
 {
@@ -355,8 +368,23 @@ fn rehearse_sql_records(path: &Path, original: &str, report: &Report,
     (owners[RAW_SQL_INTERP.id()], records)
 }
 
+#[cfg(test)]
 fn compare(path: &Path, original: &str) -> Report {
-    compare_observed(original, &Observed::scan(path, original))
+    let report = compare_observed(original, &Observed::scan(path, original));
+    assert!(!report.invalid_comparison, "invalid comparison: {report:?}");
+    report
+}
+
+pub(super) fn scan_with_approval(path: &Path, original: &str, dev_only_crates: &BTreeSet<String>,
+    approved: &[&str]) -> (Vec<Finding>, Option<String>)
+{
+    let (observed, findings, status) = Observed::scan_with_status(path, original, dev_only_crates);
+    if observed.parse_failed { return (findings, status); }
+    let report = compare_observed(original, &observed);
+    if report.invalid_comparison { return (findings, status); }
+    let (_, selected) = rehearse_records(path, original, &report, &findings,
+        &approved.iter().copied().collect());
+    (selected, status)
 }
 
 fn compare_observed(original: &str, observed: &Observed) -> Report {
@@ -405,9 +433,9 @@ fn compare_observed(original: &str, observed: &Observed) -> Report {
     // them. The fixture report has no authority to remove a public finding.
     let partition: BTreeSet<_> = report.shared.iter().chain(&report.legacy_only)
         .chain(&report.unassessed_legacy).copied().collect();
-    assert_eq!(partition, observed.legacy);
-    assert_eq!(partition.len(), report.shared.len() + report.legacy_only.len()
-        + report.unassessed_legacy.len());
+    report.invalid_comparison |= partition != observed.legacy
+        || partition.len() != report.shared.len() + report.legacy_only.len()
+            + report.unassessed_legacy.len();
     report
 }
 
@@ -481,6 +509,7 @@ const CORPUS: &[&str] = &[
 
 // Corpus-wide readiness is distinct from per-file rehearsal. A ready row
 // still requires manual review, scoped verification and explicit approval.
+#[cfg(test)]
 #[derive(Debug, Default, PartialEq, Eq)]
 struct CorpusRow {
     shared: usize,
@@ -499,6 +528,7 @@ struct CorpusRow {
     incomplete_files: usize,
 }
 
+#[cfg(test)]
 impl CorpusRow {
     fn observe(&mut self, rule: &'static str, report: &Report, control: bool) {
         let count = |keys: &BTreeSet<Key>| keys.iter().filter(|(id, _)| *id == rule).count();
@@ -1197,4 +1227,34 @@ fn independent_handoff_keeps_other_rules_when_validation_metadata_drifts() {
     assert_eq!(owners[sql], Producer::Preview);
     assert_eq!(owners[validation], Producer::Legacy);
     assert_eq!(records, findings);
+}
+
+#[test]
+fn production_entrypoint_preserves_legacy_defaults_and_explicit_approval() {
+    let source = r#"fn f(db: Db, input: i32) {
+    db.execute_unprepared(&format!("SELECT {}", input));
+    validate(input);
+}"#;
+    let path = Path::new("src/service.rs");
+    let dependencies = BTreeSet::from(["test_helper".to_owned()]);
+    let legacy = super::scan_crate_source_observed(path, source, &dependencies, false,
+        |_, _, _, _| {}, |_, _, _, _| {});
+    assert_eq!(super::scan_crate_source_with_status(path, source, &dependencies), legacy);
+    let approved = [RAW_SQL_INTERP.id(), "P-RUST-IGNORED-VALIDATION-RESULT"];
+    assert_eq!(super::scan_with_approved_dataflow(path, source, &dependencies, &approved), legacy);
+    let malformed = "fn f() { validate();";
+    assert_eq!(super::scan_with_approved_dataflow(path, malformed, &dependencies, &approved),
+        super::scan_crate_source_with_status(path, malformed, &dependencies));
+}
+
+#[test]
+fn invalid_comparison_disables_every_approved_rule() {
+    let rule = RAW_SQL_INTERP.id();
+    let mut report = Report { shared: BTreeSet::from([(rule, 1)]),
+        witnesses: vec![Witness { key: (rule, 1), source: 0..1, sink: 0..1,
+            excluded: false, anchor: usize::MAX, conditional: false, guard_uncertain: None }],
+        ..Report::default() };
+    report.reconcile_witnesses("x");
+    assert!(report.invalid_comparison);
+    assert_eq!(report.rehearsal(&BTreeSet::from([rule])).0[rule], Producer::Legacy);
 }
