@@ -7,7 +7,7 @@ use rustok_core::events::TransactionalEventBus;
 use rustok_product::{
     AdminProductListQuery, AdminProductListQueryExt, StorefrontCatalogFacet,
     StorefrontCatalogFacetValue, StorefrontCatalogFacetsRequest, StorefrontProductListQuery,
-    StorefrontProductListQueryExt,
+    StorefrontPriceFilter, StorefrontProductListQueryExt,
 };
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
@@ -144,6 +144,30 @@ async fn admit_storefront_brand_scope(
                 )
                 .extend_with(|_, ext| ext.set("code", "MODULE_NOT_ENABLED")));
             }
+        }
+    }
+    Ok(())
+}
+
+async fn admit_storefront_price_filter(
+    ctx: &Context<'_>,
+    request: Option<&RequestContext>,
+    port_context: &PortContext,
+    operation: &'static str,
+) -> Result<()> {
+    require_module_enabled(ctx, "pricing").await?;
+    if let Some(request) = request {
+        let db = ctx.data::<DatabaseConnection>()?;
+        let enabled = crate::storefront_channel::is_module_enabled_for_request_channel(
+            db, request, "pricing",
+        ).await.map_err(|_| product_catalog_port_error(
+            port_context,
+            PortError::unavailable("product.pricing_channel_unavailable", "Pricing channel policy is unavailable"),
+            operation,
+        ))?;
+        if !enabled {
+            return Err(async_graphql::Error::new("Pricing is not enabled for the current channel")
+                .extend_with(|_, ext| ext.set("code", "MODULE_NOT_ENABLED")));
         }
     }
     Ok(())
@@ -345,6 +369,9 @@ pub struct StorefrontProductCatalogFilter {
     pub attribute_filters: Vec<String>,
     /// Display currency of the catalog-card price snapshot (ISO 4217).
     pub currency_code: Option<String>,
+    /// Inclusive exact decimal bound on the current catalog card's "from" price.
+    pub min_price: Option<String>,
+    pub max_price: Option<String>,
     pub page: Option<u64>,
     pub per_page: Option<u64>,
 }
@@ -767,6 +794,9 @@ impl ProductCatalogQuery {
                 "storefront_product_catalog",
             )
         };
+        let price_filter = StorefrontPriceFilter::from_wire(
+            filter.currency_code.as_deref(), filter.min_price.as_deref(), filter.max_price.as_deref(),
+        ).map_err(|error| product_catalog_port_error(&port_context, error, "storefront_product_catalog_input"))?;
         // Scope admission and the one selected owner call spend the same resolver budget.
         tokio::time::timeout_at(deadline, async {
             require_module_enabled(ctx, PRODUCT_MODULE_SLUG).await?;
@@ -774,6 +804,9 @@ impl ProductCatalogQuery {
             if let Some(brand_id) = brand_id {
                 admit_storefront_catalog_brand(ctx, tenant, request_context, brand_id, &port_context)
                     .await?;
+            }
+            if price_filter.is_some() {
+                admit_storefront_price_filter(ctx, request_context, &port_context, "storefront_product_catalog").await?;
             }
             Ok::<(), async_graphql::Error>(())
         })
@@ -792,6 +825,7 @@ impl ProductCatalogQuery {
         .map_err(|error| map_product_service_error(error, "storefront_product_catalog_input"))?
         .with_tag_id(filter.tag_id)
         .with_pagination(page, per_page)
+        .with_price_filter(price_filter)
         .with_currency_code(filter.currency_code)
         .map_err(|error| map_product_service_error(error, "storefront_product_catalog_input"))?;
 
@@ -894,7 +928,7 @@ impl ProductCatalogQuery {
             .map(|value| value.to_ascii_lowercase());
         let filter = filter.unwrap_or_default();
         let brand_id = filter.brand_id;
-        let list_query = StorefrontProductListQuery::try_new_with_attribute_filters(
+        let mut list_query = StorefrontProductListQuery::try_new_with_attribute_filters(
             filter.search,
             filter.category_id,
             filter.sort_by,
@@ -919,6 +953,15 @@ impl ProductCatalogQuery {
         };
         if let Some(brand_id) = brand_id {
             admit_storefront_catalog_brand(ctx, tenant, request_context, brand_id, &port_context).await?;
+        }
+        let price_filter = StorefrontPriceFilter::from_wire(
+            filter.currency_code.as_deref(), filter.min_price.as_deref(), filter.max_price.as_deref(),
+        ).map_err(|error| product_catalog_port_error(&port_context, error, "storefront_product_catalog_facets_input"))?;
+        if price_filter.is_some() {
+            admit_storefront_price_filter(ctx, request_context, &port_context, "storefront_product_catalog_facets").await?;
+            list_query = list_query.with_currency_code(filter.currency_code)
+                .map_err(|error| map_product_service_error(error, "storefront_product_catalog_facets_input"))?
+                .with_price_filter(price_filter.clone());
         }
         let product_read_runtime =
             crate::graphql_runtime::product_catalog_read_runtime_for_current_graphql_scope(
@@ -951,6 +994,13 @@ impl ProductCatalogQuery {
             return Err(product_catalog_port_error(
                 &port_context,
                 PortError::unavailable("product.brand_scope_unconfirmed", "Product did not confirm the requested brand scope"),
+                "storefront_product_catalog_facets",
+            ));
+        }
+        if facets.iter().any(|facet| facet.applied_price_filter != price_filter) {
+            return Err(product_catalog_port_error(
+                &port_context,
+                PortError::unavailable("product.price_filter_unconfirmed", "Product did not confirm the requested price filter"),
                 "storefront_product_catalog_facets",
             ));
         }

@@ -145,7 +145,7 @@ pub use runtime::{
 #[cfg(feature = "server")]
 pub use rustok_product_ports::{
     LegacyStorefrontHttpProductsRequest, ProductStorefrontAttributeFilterReadPort,
-    ProductStorefrontHttpReadPort,
+    ProductStorefrontHttpReadPort, StorefrontPriceFilter,
 };
 #[cfg(feature = "server")]
 pub use services::{

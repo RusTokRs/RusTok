@@ -363,6 +363,7 @@ INSERT INTO product_attribute_option_translations (id, option_id, locale, label)
                 *facet,
                 rustok_product::StorefrontCatalogFacet {
                     applied_brand_id: None,
+                    applied_price_filter: None,
                     code: (*code).to_owned(),
                     label: (*expected_label).to_owned(),
                     value_type: (*value_type).to_owned(),

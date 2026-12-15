@@ -509,6 +509,22 @@ with combination identity (`combination_identity`) and completeness invariants m
 database layer. Current writers use the unified model; that source fact does not certify the absence
 of historical tables or externally consumed data in an installation.
 
+## Storefront catalog price ranges
+
+The Product catalog GraphQL inputs accept inclusive decimal-string
+`minPrice` / `maxPrice` bounds with one explicit `currencyCode`. The
+filter compares the same quantity-one storefront card "from" amount
+that is returned on the selected products, not a compare-at price or
+a buyer checkout quote. Product matches the full bounded candidate
+population before pagination and intersects attribute counts with that
+price predicate. The drill-down counter omits its own attribute as usual.
+
+The first path requires embedded Pricing and at most 256 Products
+and 2,048 variants in the applicable population. Broader populations
+and the standalone Pricing profile fail closed, rather than silently
+replacing prices, hiding other pages or showing unfiltered counts.
+Storefront UI controls are not enabled by this owner/API slice.
+
 ## Native storefront context admission (2026-10-18)
 
 Catalog list, facets, detail/Pricing and search options now require the canonical trusted

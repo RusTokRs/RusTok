@@ -3,7 +3,7 @@
 //! Facets are computed by the owner so that a consumer never reads Product attribute tables and
 //! never re-implements filter semantics. Every bucket count uses exactly the same product filter
 //! set as the storefront list (tenant, active and published products, channel visibility,
-//! category, exact tag, search) plus every *other* attribute filter of the current selection. A facet's own
+//! category, exact tag, Brand, price and search) plus every *other* attribute filter. A facet's own
 //! filter is excluded, which is the standard "OR within one attribute, AND between attributes"
 //! drill-down behaviour.
 //!
@@ -15,7 +15,8 @@
 
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, JoinType, Order, Query};
 use sea_orm::{
-    Condition, ConnectionTrait, DatabaseTransaction, DbBackend, FromQueryResult, Statement,
+    Condition, ConnectionTrait, DatabaseTransaction, DbBackend, EntityTrait, FromQueryResult,
+    QueryFilter, Statement,
     sea_query,
 };
 use std::{
@@ -26,7 +27,7 @@ use uuid::Uuid;
 
 use rustok_api::{PLATFORM_FALLBACK_LOCALE, PortContext};
 
-use crate::entities::product::ProductStatus;
+use crate::entities::product::{Entity as ProductEntity, ProductStatus};
 use crate::error::{CommerceError, CommerceResult};
 use crate::services::catalog_schema::AttributeValueType;
 
@@ -134,6 +135,10 @@ impl super::CatalogService {
         super::types::validate_storefront_product_search(list_query.search.as_deref())?;
         super::tags::validate_storefront_product_tag(list_query.tag_id)?;
         super::helpers::validate_storefront_brand(brand_id)?;
+        if let Some(filter) = &list_query.price_filter {
+            filter.validate_against(list_query.currency_code.as_deref())
+                .map_err(|_| CommerceError::Validation("Invalid storefront price filter".into()))?;
+        }
         load_catalog_facets(
             self,
             context,
@@ -149,6 +154,7 @@ impl super::CatalogService {
                 category_id: list_query.category_id,
                 tag_id: list_query.tag_id,
                 brand_id,
+                price_filter: list_query.price_filter.as_ref(),
                 attribute_filters: list_query.attribute_filters.as_slice(),
             },
             facet_codes,
@@ -191,6 +197,7 @@ impl super::CatalogService {
                 category_id: list_query.category_id,
                 tag_id: None,
                 brand_id: None,
+                price_filter: None,
                 attribute_filters: list_query.attribute_filters.as_slice(),
             },
             facet_codes,
@@ -222,6 +229,7 @@ pub(super) struct CatalogFacetFilters<'a> {
     pub category_id: Option<Uuid>,
     pub tag_id: Option<Uuid>,
     pub brand_id: Option<Uuid>,
+    pub price_filter: Option<&'a crate::StorefrontPriceFilter>,
     pub attribute_filters: &'a [ProductAttributeFilter],
 }
 
@@ -302,6 +310,24 @@ async fn load_catalog_facets_in_snapshot(
         (None, _) => None,
     };
 
+    // A drill-down facet omits its own attribute. Price eligibility must
+    // therefore cover their shared non-attribute population, never just the
+    // Product grid's selected attribute buckets or its current page.
+    let price_membership = if let Some(filter) = filters.price_filter.filter(|_| !definitions.is_empty()) {
+        let CatalogFacetScope::Storefront { public_channel_slug } = scope else {
+            return Err(CommerceError::Validation("Price filtering is storefront-only".into()));
+        };
+        let candidates = ProductEntity::find().filter(facet_products_condition(
+            db.get_database_backend(), tenant_id, scope, &filters, Vec::new(), category_subtree.as_deref(),
+        ));
+        let prices = catalog.match_storefront_price_filter(
+            db, tenant_id, candidates, public_channel_slug, filter, deadline,
+        ).await?;
+        Some(super::queries::storefront_price_membership(&prices))
+    } else {
+        None
+    };
+
     let mut facets = Vec::with_capacity(definitions.len());
     let mut option_ids = Vec::<Uuid>::new();
     let mut option_bucket_slots = Vec::<(usize, Vec<Uuid>)>::new();
@@ -337,7 +363,7 @@ async fn load_catalog_facets_in_snapshot(
             other_filters.as_slice(),
         )
         .await?;
-        let products_condition = facet_products_condition(
+        let mut products_condition = facet_products_condition(
             db.get_database_backend(),
             tenant_id,
             scope,
@@ -347,6 +373,9 @@ async fn load_catalog_facets_in_snapshot(
         );
 
         configure_catalog_read_sql(db, deadline).await?;
+        if let Some(membership) = &price_membership {
+            products_condition = products_condition.add(membership.clone());
+        }
         let total_products = count_facet_total(db, &definition.id, &products_condition).await?;
 
         let is_enumerable = value_type.is_enumerable_facet();
@@ -384,6 +413,7 @@ async fn load_catalog_facets_in_snapshot(
 
         facets.push(StorefrontCatalogFacet {
             applied_brand_id: filters.brand_id,
+            applied_price_filter: filters.price_filter.cloned(),
             code: definition.code.clone(),
             label: labels
                 .get(&definition.id)

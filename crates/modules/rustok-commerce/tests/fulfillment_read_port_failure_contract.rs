@@ -878,6 +878,7 @@ impl rustok_product::ProductStorefrontCatalogListPort for StorefrontListProbe {
         let page = rustok_product::StorefrontProductList {
             applied_brand_id: request.brand_id,
             applied_tag_id: request.query.tag_id,
+            applied_price_filter: None,
             items: vec![],
             total: 0,
             page: request.query.page,
