@@ -507,6 +507,24 @@ restore retired Index tables or query Product private storage. The common
 owner SQL assignment relation is a building block, not a new serving plan
 or sufficient visibility/freshness evidence.
 
+#### 11c. Scoped Search facts
+
+The Product owner supplies bounded, complete actual SKU tuples from its
+canonical assignment relation, then derives the filterable subset using the
+current dictionary and effective category form. Preserve Product/Variant
+identity, source revision and localized bucket labels. A missing or invisible
+Product is not an empty successful tuple projection; malformed or over-limit
+assignment coverage is an error, never a partial document. Only an explicitly
+authorized channel scope may consume those facts. A scoped read cannot be
+promoted into an unrestricted corpus or used to authorize a different channel.
+
+Search owns document storage, ranked admission and facets under its existing
+projection driver ADR. Projection completeness and current audience/schema
+admission must be established before switching the Commerce read paths; an
+Index revision alone does not prove dictionary or category freshness. This
+does not introduce another option dictionary, a second document writer or
+a public Search filter contract.
+
 ### 12. Events and observability
 
 Variant configuration mutations participate in the existing Product
