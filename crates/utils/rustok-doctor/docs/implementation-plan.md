@@ -412,7 +412,7 @@ target work and evidence, not functionality that already exists.
   actual corpus results remain outstanding. The rehearsal is not a
   production selector, and no rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D05.2 retry-on-unclassified-error preview (see D05; D04 verification remains pending).
+- Latest implementation slice: D05.2 singleton-origin uncertainty hardening (see D05; D04 verification remains pending).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
@@ -685,6 +685,13 @@ Adjacent effects, local transaction evidence and call names; external effects, r
 | `P-SILENT-EVENT-DISCARD` | `L::check_rules` | `examples::event_discard_is_advisory_and_excludes_propagated_results` |
 | `P-TXN-ROLLBACK-SWALLOW` | `L::check_rules` | `examples::identifies_transaction_error_to_option_without_duplicate_let_findings`; `examples::propagated_errors_are_not_reported_as_discarded`; JSON 5, 58 |
 
+  Fifth implementation slice: singleton origin consumers now reject a tracked
+  candidate when the same fact also contains an unknown alternative. Applied
+  to result lifecycle, ordered validation targets, replaced validation
+  results and derivation queries; unknown is not silently treated as a
+  one-definition proof. Two preview regressions cover unknown effects between
+  validation/replacement and mutation. Fixtures authored, unrun; no activation.
+  Input main: `f49dcfc03ba892e77a0166a22dfa2d02caebf6c3`.
 #### D05.3 — Lost values and branch invariants (26)
 
 Adjacent statements, bounded literal gaps and syntactic predicates; reaching definitions, side effects, aliasing and path coverage unresolved.

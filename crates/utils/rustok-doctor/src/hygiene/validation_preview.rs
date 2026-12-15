@@ -2112,6 +2112,32 @@ fn named_decision_recomputed_for_final_target_is_not_stale() {
 }
 
 #[test]
+fn stale_validation_rejects_singleton_origin_with_unknown_intervening_effect() {
+    let text = r#"fn f(mut input: Input, other: Input) -> Result<(), E> {
+    if !validate(input) { return Err(error); }
+    input = other;
+    opaque!();
+    save(input)?;
+    Ok(())
+}"#;
+    assert!(preview(text).unwrap().targets.iter().all(|candidate|
+        candidate.rule_id != RUST_STALE_VALIDATION.id()));
+}
+
+#[test]
+fn validation_result_replacement_does_not_cross_unknown_effect() {
+    let text = r#"fn f(input: Input) -> Result<(), E> {
+    let mut decision = validate(input);
+    opaque!();
+    decision = false;
+    if !decision { return Err(error); }
+    Ok(())
+}"#;
+    assert!(preview(text).unwrap().replacements.iter().all(|candidate|
+        candidate.rule_id != RUST_VALIDATION_RESULT_REPLACED.id()));
+}
+
+#[test]
 fn parity_separates_lexical_and_ast_scope_eligibility() {
     let text = r#"fn f(value: Option<u8>) {
     if value.is_some() { value.unwrap(); }
