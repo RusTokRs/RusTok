@@ -10,6 +10,16 @@ const ROOT_VISITS: usize = 65_536;
 const ROOT_WORK: usize = 2_000_000;
 const FILE_VISITS: usize = 500_000;
 const FILE_WORK: usize = 10_000_000;
+// FileSolutions retains completed roots together. Bound that storage as
+// well as each root's working set; this is an initial conservative ceiling.
+const FILE_RETAINED: usize = 4 * MAX_FACT_ENTRIES;
+
+#[derive(Clone, Copy)]
+enum Order {
+    Fifo,
+    #[cfg(test)]
+    Lifo,
+}
 
 #[derive(Clone, Copy)]
 struct Limits {
@@ -42,6 +52,7 @@ enum SolveError {
     RootWork,
     FileWork,
     Retained,
+    FileRetained,
     Transfer(FactError),
     Preparation(Error),
     Unavailable,
@@ -55,7 +66,7 @@ impl From<FactError> for SolveError {
 
 impl SolveError {
     fn file_exhausted(&self) -> bool {
-        matches!(self, Self::FileVisits | Self::FileWork)
+        matches!(self, Self::FileVisits | Self::FileWork | Self::FileRetained)
     }
 }
 
@@ -114,6 +125,12 @@ impl<P: Clone + Ord> Solution<P> {
     fn solve(
         analysis: &Analysis<'_>, limits: Limits, file: &mut Budget,
     ) -> Result<Self, SolveError> {
+        Self::solve_ordered(analysis, limits, file, Order::Fifo)
+    }
+
+    fn solve_ordered(
+        analysis: &Analysis<'_>, limits: Limits, file: &mut Budget, order: Order,
+    ) -> Result<Self, SolveError> {
         let mut meter = Meter {
             root: Budget { visits: limits.visits, work: limits.work }, file,
         };
@@ -130,7 +147,11 @@ impl<P: Clone + Ord> Solution<P> {
         let mut retained = 0usize;
         let ceiling = limits.retained.min(MAX_FACT_ENTRIES);
 
-        while let Some(node) = queue.pop_front() {
+        while let Some(node) = match order {
+            Order::Fifo => queue.pop_front(),
+            #[cfg(test)]
+            Order::Lifo => queue.pop_back(),
+        } {
             meter.visit()?;
             queued[node.0] = false;
             meter.charge(incoming[node.0].entries() + 1)?;
@@ -181,15 +202,42 @@ impl<P: Clone + Ord> FileSolutions<P> {
     }
 
     fn bounded(flow: &FileFlow<'_>, limits: Limits, file: &mut Budget) -> Self {
+        Self::bounded_retained(flow, limits, file, FILE_RETAINED)
+    }
+
+    fn bounded_retained(
+        flow: &FileFlow<'_>, limits: Limits, file: &mut Budget, retained_limit: usize,
+    ) -> Self {
         let mut result = Self {
             roots: Vec::new(),
             incomplete: flow.discovery_incomplete.is_some() || flow.flow_incomplete,
         };
+        let mut remaining = retained_limit;
         for root in &flow.roots {
+            // Even unavailable roots consume a unit of file work.
+            if file.work == 0 {
+                result.incomplete = true;
+                result.roots.push(Err(SolveError::FileWork));
+                break;
+            }
+            file.work -= 1;
+            let root_limit = limits.retained.min(MAX_FACT_ENTRIES);
+            let allowance = root_limit.min(remaining);
             let solution = match &root.result {
-                Ok(analysis) => Solution::solve(analysis, limits, file),
+                Ok(analysis) => Solution::solve(analysis, Limits { retained: allowance, ..limits }, file)
+                    .map_err(|error| {
+                        if error == SolveError::Retained && allowance < root_limit {
+                            SolveError::FileRetained
+                        } else {
+                            error
+                        }
+                    }),
                 Err(_) => Err(SolveError::Unavailable),
             };
+            if let Ok(completed) = &solution {
+                // The solver enforced allowance before retaining entries.
+                remaining -= completed.retained;
+            }
             let exhausted = solution.as_ref().err().is_some_and(SolveError::file_exhausted);
             result.incomplete |= solution.is_err();
             result.roots.push(solution);
@@ -275,6 +323,38 @@ mod tests {
         assert!(matches!(Solved::solve(&analysis, Limits { visits: 1, ..Limits::default() }, &mut Budget::file()), Err(SolveError::RootVisits)));
         assert!(matches!(Solved::solve(&analysis, Limits { work: 1, ..Limits::default() }, &mut Budget::file()), Err(SolveError::RootWork)));
         assert!(matches!(Solved::solve(&analysis, Limits { retained: 1, ..Limits::default() }, &mut Budget::file()), Err(SolveError::Retained)));
+    }
+
+    #[test]
+    fn worklist_order_agrees_for_branches_loops_and_alias_widening() {
+        for source in [
+            "fn f(flag: bool) { let mut x = true; if flag { x = false; } x; }",
+            "fn f(flag: bool) { let mut x = true; while flag { x = false; } x; }",
+            "fn f(flag: bool) { let x = true; let mut y = &x; let z = &y; if flag { y = unknown(); } let w = x; z; w; }",
+            "fn f(flag: bool) { let mut x = true; while flag { let y = &mut x; if flag { continue; } y; break; } x; }",
+        ] {
+            let item = syn::parse_str(source).unwrap();
+            let analysis = analysis(&item);
+            let fifo = solve(&analysis);
+            let lifo = Solved::solve_ordered(&analysis, Limits::default(), &mut Budget::file(), Order::Lifo).unwrap();
+            assert_eq!(fifo.incoming, lifo.incoming, "{source}");
+            assert_eq!(fifo.retained, lifo.retained, "{source}");
+        }
+    }
+
+    #[test]
+    fn file_retention_limit_preserves_completed_roots() {
+        let file = syn::parse_file("fn a() { let x = true; x; } fn b() { let y = true; y; }").unwrap();
+        let flow = FileFlow::analyze(&file);
+        let first = flow.roots[0].result.as_ref().unwrap();
+        let retained = solve(first).retained;
+        assert!(retained > 0);
+        let result = FileSolutions::<&str>::bounded_retained(
+            &flow, Limits::default(), &mut Budget::file(), retained,
+        );
+        assert!(result.incomplete);
+        assert!(result.roots[0].is_ok());
+        assert!(matches!(&result.roots[1], Err(SolveError::FileRetained)));
     }
 
     #[test]

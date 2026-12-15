@@ -148,11 +148,9 @@ impl<P: Clone + Ord> State<Literal, P> {
         if matches!(&facts.aliases, Aliases::Local(targets) if targets.contains(&binding)) {
             facts.aliases = Aliases::Unknown;
         }
-        // Invalidate observers of the old destination, not unrelated known
-        // literals. This can also weaken a copied alias of that destination.
-        if self.facts.as_ref().is_some_and(|entries| entries.contains_key(&binding)) {
-            next.invalidate(&[binding], false)?;
-        }
+        // A missing sparse entry is unknown, not proof that the place has
+        // no observers. Apply the same kill on both sides of a join.
+        next.invalidate(&[binding], false)?;
         next.replace(binding, facts)?;
         *self = next;
         Ok(())
@@ -205,9 +203,10 @@ impl<P: Clone + Ord> State<Literal, P> {
     }
 
     // Build a bounded reverse alias index from existing sparse entries.
-    // Visit each connected local once; unknown observers are widened, not
-    // used to assert specific alias edges. The solver charges total work
-    // and snapshots across program points in D03.4.
+    // Visit each connected local once. Unknown observers may be affected
+    // by any seed, and their dependents must also be weakened. Otherwise
+    // widening an alias at a join could restore a stale dependent proof.
+    // The solver meters these bounded scans and snapshots.
     fn invalidate(&mut self, seeds: &[BindingId], all: bool) -> Result<(), FactError> {
         let Some(facts) = &self.facts else { return Ok(()); };
         if !all && seeds.is_empty() {
@@ -228,9 +227,13 @@ impl<P: Clone + Ord> State<Literal, P> {
         if all {
             affected.extend(facts.keys().copied());
         } else {
+            // A referenced place missing from the sparse map is also
+            // unknown. Seed it so aliases through it cannot retain proof
+            // just because its own non-default facts disappeared.
+            affected.extend(reverse.keys().filter(|key| !facts.contains_key(*key)).copied());
             let mut visited = BTreeSet::new();
             let mut pending = VecDeque::new();
-            for &seed in seeds {
+            for &seed in seeds.iter().chain(affected.iter()) {
                 if visited.insert(seed) { pending.push_back(seed); }
             }
             while let Some(binding) = pending.pop_front() {
@@ -364,6 +367,38 @@ mod tests {
         assert_eq!(joined.get(x).unwrap(), BindingFacts::unknown());
         assert_eq!(joined.get(y).unwrap().aliases(), &Aliases::Unknown);
         assert_eq!(joined.get(z).unwrap().constant(), &Constant::Known(text("z")));
+    }
+
+    #[test]
+    fn widened_alias_still_invalidates_transitive_observers() {
+        let [x, y, z] = locals();
+        let mut precise = Flow::entry();
+        put(&mut precise, x, 0, "x");
+        precise.assign(y, DefinitionId(1), Value::Borrow { target: x, mutable: false }).unwrap();
+        precise.assign(z, DefinitionId(2), Value::Borrow { target: y, mutable: false }).unwrap();
+        let mut alternative = precise.clone();
+        alternative.replace(y, BindingFacts::unknown()).unwrap();
+        let mut joined = precise.join(&alternative).unwrap();
+        assert_eq!(joined.get(y).unwrap().aliases(), &Aliases::Unknown);
+        precise.effect(Effect::Places(&[x])).unwrap();
+        joined.effect(Effect::Places(&[x])).unwrap();
+        assert!(joined.get(z).unwrap().origins().has_unknown());
+        assert_eq!(precise.join(&joined).unwrap(), joined);
+    }
+
+    #[test]
+    fn replacement_invalidates_observers_even_if_destination_is_missing() {
+        let [x, y, z] = locals();
+        let mut flow = Flow::entry();
+        flow.assign(y, DefinitionId(0), Value::Borrow { target: x, mutable: false }).unwrap();
+        // Install a dependent reference independently of the transfer under test.
+        let mut dependent = BindingFacts::new(Origins::definition(DefinitionId(1)), Constant::Unknown);
+        dependent.aliases = Aliases::local(y);
+        flow.replace(z, dependent).unwrap();
+        assert_eq!(flow.get(x).unwrap(), BindingFacts::unknown());
+        put(&mut flow, x, 2, "new");
+        assert!(flow.get(y).unwrap().origins().has_unknown());
+        assert!(flow.get(z).unwrap().origins().has_unknown());
     }
 
     #[test]

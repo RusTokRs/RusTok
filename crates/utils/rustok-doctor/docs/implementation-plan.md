@@ -69,9 +69,15 @@ target work and evidence, not functionality that already exists.
   incoming sparse states, node/edge transfer application, root/file visit and
   abstract fact-work budgets, aggregate retained-entry ceiling and atomic
   failure results. Five focused fixtures authored, unrun. Input main: `8a5f71856296666504b9811000007f0141cb1781`.
-- Next implementation task: review D03.4 convergence/order independence and
-  resource accounting, including transfer monotonicity and file integration;
-  then D03.5 bounded evidence. No verified phase closure or production cutover.
+- D03.4 review slice: assignment kills no longer depend on sparse entry
+  presence; widened or missing alias observers propagate invalidation to
+  dependent aliases. Alternate LIFO fixture compares completed states with
+  FIFO. File result retention bounded to 524,288 entries in addition to
+  per-root ceilings; unavailable roots consume file work. Four regression
+  fixtures authored, unrun. Input main: `fed3b3b529d757e0f9710f3392d04ceaa8508bc2`.
+- Next implementation task: D03.5 — bounded evidence. D03.4 implementation
+  present, verification pending; no verified phase closure or production
+  cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
 - Last completed source slice: `0c9c539` (direct SQL string mutations).
 - Initial binding core exists, compiled only in unit-test builds until the
@@ -897,8 +903,13 @@ open, but D03 implementation can begin.
   transfers and joins, root/file visit and abstract fact-work budgets,
   retained-entry ceiling across incoming states, no partial solution on failure.
   File results preserve completed roots and explicit incomplete coverage.
-  Five focused fixtures authored, unrun. Order-independence and resource
-  accounting review remain pending; no production integration.
+  Source review corrected sparse-kill and transitive unknown-alias
+  invalidation. FIFO/LIFO comparison, alias regression and file retention
+  fixtures authored; nine fixtures across the solver and transfer review
+  are unrun. File result storage has an additional conservative ceiling
+  of 524,288 entries (four root ceilings), not a measured tuning target.
+  Abstract work charges are engineering bounds, not measured timings.
+  Implementation present; verification pending; no production integration.
 - [ ] D03.5 — Retain bounded source-to-use evidence (definition, transfer,
   guard, invalidation and sink) only as needed by rules. Do not copy source
   strings per node or enumerate all execution paths.
