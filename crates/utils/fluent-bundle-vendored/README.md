@@ -152,3 +152,8 @@ failure, and a term is never entered with a failed local parameter. Omitted
 term-local selectors still choose their default. These are local evaluation
 barriers; the raw resolver can still collect diagnostics from independent
 placeables when no fatal limit is hit.
+
+Term lookup now resolves the precise value/attribute target before evaluating
+arguments, with the existing counted attribute scan. Failed attribute lookup
+cannot invoke a callback supplied as an argument. Each successful nested term
+still installs its own parameters and restores the caller's frame on return.

@@ -64,11 +64,29 @@ impl<'bundle> WriteValue<'bundle> for ast::InlineExpression<&'bundle str> {
                 if !scope.consume_step() {
                     return Ok(());
                 }
-                // Unknown terms must not evaluate arguments. Failed argument
-                // expressions must not enter a term with a partial local frame.
-                if scope.bundle.get_entry_term(id.name).is_none() {
+                // Resolve the precise term target before evaluating any
+                // arguments, including attribute references used as selectors.
+                let Some(term) = scope.bundle.get_entry_term(id.name) else {
                     return scope.write_ref_error(w, self);
-                }
+                };
+                let pattern = if let Some(attr) = attribute {
+                    let mut found = None;
+                    for candidate in &term.attributes {
+                        if !scope.consume_step() {
+                            return Ok(());
+                        }
+                        if candidate.id.name == attr.name {
+                            found = Some(&candidate.value);
+                            break;
+                        }
+                    }
+                    let Some(pattern) = found else {
+                        return scope.write_ref_error(w, self);
+                    };
+                    pattern
+                } else {
+                    &term.value
+                };
                 let before = scope.error_count;
                 let (resolved_positional, resolved_named_args) =
                     scope.get_arguments(arguments.as_ref());
@@ -88,25 +106,7 @@ impl<'bundle> WriteValue<'bundle> for ast::InlineExpression<&'bundle str> {
                 // Each term has its own arguments; restore the caller's scope
                 // even when the nested reference produces a resolver/write error.
                 let previous_args = scope.local_args.replace(resolved_named_args);
-                let result = scope
-                    .bundle
-                    .get_entry_term(id.name)
-                    .and_then(|term| {
-                        if let Some(attr) = attribute {
-                            term.attributes.iter().find_map(|a| {
-                                if !scope.consume_step() {
-                                    Some(Ok(()))
-                                } else if a.id.name == attr.name {
-                                    Some(scope.track(w, &a.value, self))
-                                } else {
-                                    None
-                                }
-                            })
-                        } else {
-                            Some(scope.track(w, &term.value, self))
-                        }
-                    })
-                    .unwrap_or_else(|| scope.write_ref_error(w, self));
+                let result = scope.track(w, pattern, self);
                 scope.local_args = previous_args;
                 result
             }

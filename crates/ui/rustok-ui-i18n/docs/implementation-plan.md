@@ -619,3 +619,10 @@ partial local scope. Missing optional term selectors keep their documented
 default behavior. The vendored raw resolver retains independent-placeable
 diagnostics; ordinary UI lookups remain terminal on formatting errors.
 Scoped verification is pending.
+
+Term scope isolation follow-up: raw term resolution finds the precise
+attribute/value target before argument evaluation, charging each attribute
+comparison only once. Missing attribute selectors cannot execute callbacks
+through discarded arguments. Existing local-frame restoration remains intact;
+regression sources cover parent-local and external values after failure and
+successful attribute selection. Scoped verification is pending.

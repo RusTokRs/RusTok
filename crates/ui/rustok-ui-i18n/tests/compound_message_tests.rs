@@ -1416,3 +1416,50 @@ good = { TOUCH() }
     }
     assert_eq!(calls.load(Ordering::Relaxed), 1);
 }
+
+#[test]
+fn missing_term_attribute_does_not_evaluate_arguments_or_corrupt_parent_frame() {
+    use fluent_bundle::{FluentBundle, FluentResource};
+    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+
+    const SOURCE: &str = r#"
+-inner = Inner
+    .kind = named
+-outer = { -inner.missing(TOUCH()) ->
+    [named] Wrong
+   *[other] Wrong
+} { $name }
+-valid = { -inner.kind ->
+    [named] Named
+   *[other] Other
+} { $name }
+bad = { -outer(name: "Local") }
+good = { -valid(name: "Local") } { $name }
+"#;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let mut bundle = FluentBundle::new(vec!["en".parse().unwrap()]);
+    bundle.add_function("TOUCH", {
+        let calls = Arc::clone(&calls);
+        move |_, _| {
+            calls.fetch_add(1, Ordering::Relaxed);
+            "called".into()
+        }
+    }).unwrap();
+    bundle.add_resource(FluentResource::try_new(SOURCE.to_owned()).unwrap()).unwrap();
+    let args = fluent_args!(name = "External");
+    let mut errors = Vec::new();
+    let message = bundle.get_message("bad").unwrap();
+    let output = bundle.format_pattern(message.value().unwrap(), Some(&args), &mut errors);
+    assert!(!errors.is_empty());
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+    let output = strip_bidi_isolates(&output);
+    assert!(output.ends_with("Local"), "{output}");
+    assert!(!output.contains("External") && !output.contains("Wrong"), "{output}");
+
+    errors.clear();
+    let message = bundle.get_message("good").unwrap();
+    let output = bundle.format_pattern(message.value().unwrap(), Some(&args), &mut errors);
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(strip_bidi_isolates(&output), "Named Local External");
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+}
