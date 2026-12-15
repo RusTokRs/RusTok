@@ -233,7 +233,7 @@ impl super::CatalogService {
         let tx = begin_catalog_read_snapshot(&self.db).await?;
         let result = async {
             configure_catalog_read_sql(&tx, deadline).await?;
-            super::attribute_filters::admit_catalog_axis_selection(&tx, tenant_id, selection).await?;
+            let admission = self.load_catalog_axis_admission_in(&tx, tenant_id, selection).await?;
             // Validate every root filter, even one later self-excluded by a facet.
             let root_conditions = load_catalog_attribute_filter_conditions(
                 &tx, tenant_id, locale, fallback, &list_query.attribute_filters,
@@ -252,11 +252,7 @@ impl super::CatalogService {
                 attribute_filters: &list_query.attribute_filters,
             };
             let scope = CatalogFacetScope::Storefront { public_channel_slug };
-            let taxonomy = self.taxonomy();
             configure_catalog_read_sql(&tx, deadline).await?;
-            let admission = crate::ProductCatalogSchemaService::catalog_axis_category_admission_in(
-                &tx, taxonomy.as_ref(), tenant_id,
-            ).await?;
             let axis_condition = super::attribute_filters::catalog_axis_assignment_condition(
                 tx.get_database_backend(), tenant_id, selection,
             ).map(|condition| {

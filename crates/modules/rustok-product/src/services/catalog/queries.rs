@@ -359,9 +359,8 @@ impl CatalogService {
             }
             if !axis_selection.is_empty() {
                 configure_catalog_read_sql(&tx, sql_deadline).await?;
-                let taxonomy = self.taxonomy();
-                if let Some(condition) = attribute_filters::load_catalog_axis_conditions(
-                    &tx, taxonomy.as_ref(), tenant_id, axis_selection,
+                if let Some(condition) = self.load_catalog_axis_conditions(
+                    &tx, tenant_id, axis_selection,
                 ).await? {
                     query = query.filter(condition);
                 }

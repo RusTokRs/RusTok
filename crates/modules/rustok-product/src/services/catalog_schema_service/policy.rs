@@ -383,25 +383,8 @@ impl ProductCatalogSchemaService {
         Self::axis_policy_snapshot_with_visibility_in(txn, taxonomy_port, tenant_id, false).await
     }
 
-    /// Resolve category eligibility for scoped catalog axis predicates. This is a read
-    /// policy, not a change to the schema write-admission policy or its impact checks.
-    /// The caller owns the Product read snapshot and the selected Taxonomy capability.
-    pub(crate) async fn catalog_axis_categories_in(
-        txn: &DatabaseTransaction,
-        taxonomy_port: &dyn crate::ports::ProductTaxonomyPort,
-        tenant_id: Uuid,
-        selection: &rustok_product_ports::ProductVariantAxisSelection,
-    ) -> CommerceResult<Vec<Uuid>> {
-        let attribute_ids = selection.pairs().iter().map(|pair| pair.attribute_id).collect::<Vec<_>>();
-        if attribute_ids.is_empty() {
-            return Err(CommerceError::Validation(
-                "Catalog axis category admission requires a nonempty selection".into(),
-            ));
-        }
-        let admission = Self::catalog_axis_category_admission_in(txn, taxonomy_port, tenant_id).await?;
-        Ok(admission.categories_for_attributes(&attribute_ids))
-    }
-
+    /// Resolve category eligibility for scoped catalog axis predicates.
+    /// The caller owns the Product read snapshot and selected Taxonomy capability.
     pub(crate) async fn catalog_axis_category_admission_in(
         txn: &DatabaseTransaction,
         taxonomy_port: &dyn crate::ports::ProductTaxonomyPort,

@@ -36,6 +36,48 @@ pub fn variant_axis_scope(
     }))
 }
 
+/// Resolve current owner admission and compose it with the linked predicate.
+/// No public serving path uses this yet: executing the graph in a later
+/// independent snapshot could resurrect a withdrawn dictionary/category
+/// permission. Root channel, publication and freshness checks remain mandatory.
+pub async fn resolve_variant_axis_filter_in(
+    catalog: &rustok_product::CatalogService,
+    db: &sea_orm::DatabaseTransaction,
+    tenant_id: uuid::Uuid,
+    selection: &ProductVariantAxisSelection,
+) -> rustok_product::CommerceResult<Option<rustok_index::FilterExpr>> {
+    let categories = catalog.resolve_catalog_axis_categories_in(db, tenant_id, selection).await?;
+    admitted_variant_axis_filter(selection, categories)
+        .map_err(|error| rustok_product::CommerceError::Validation(error.to_string()))
+}
+
+fn admitted_variant_axis_filter(
+    selection: &ProductVariantAxisSelection,
+    categories: Option<Vec<uuid::Uuid>>,
+) -> Result<Option<rustok_index::FilterExpr>, DomainError> {
+    use rustok_index::{FieldName, FieldPath, FilterExpr, IndexValue};
+    let (Some(scope), Some(categories)) = (variant_axis_scope(selection)?, categories) else {
+        return if selection.is_empty() { Ok(None) } else {
+            // The owner must provide a category result for every nonempty selection.
+            Err(DomainError::EmptySelection)
+        };
+    };
+    if categories.is_empty() {
+        let field = FieldPath::new(FieldName::new("published_at")?);
+        return Ok(Some(FilterExpr::And(vec![
+            FilterExpr::IsNull(field.clone(), true),
+            FilterExpr::IsNull(field, false),
+        ])));
+    }
+    Ok(Some(FilterExpr::And(vec![
+        FilterExpr::In(
+            FieldPath::new(FieldName::new("primary_category_id")?),
+            categories.into_iter().map(IndexValue::Uuid).collect(),
+        ),
+        scope,
+    ])))
+}
+
 #[cfg(test)]
 use chrono::{DateTime, NaiveDate, Utc};
 #[cfg(test)]
@@ -165,6 +207,28 @@ pub(crate) fn attribute_terms_path() -> FieldPath {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn axis_query_requires_current_category_admission_at_the_root() {
+        let selection = ProductVariantAxisSelection::try_from(vec![rustok_product_ports::VariantAxisValueInput {
+            attribute_id: Uuid::from_u128(1), option_id: Uuid::from_u128(2),
+        }]).unwrap();
+        assert!(admitted_variant_axis_filter(&selection, None).is_err());
+        let category = Uuid::from_u128(3);
+        let Some(FilterExpr::And(filters)) = admitted_variant_axis_filter(&selection, Some(vec![category])).unwrap() else {
+            panic!("root category and linked Variant predicates required");
+        };
+        assert_eq!(filters[0], FilterExpr::In(
+            FieldPath::new(FieldName::new("primary_category_id").unwrap()),
+            vec![IndexValue::Uuid(category)],
+        ));
+        assert_eq!(Some(filters[1].clone()), variant_axis_scope(&selection).unwrap());
+        let Some(FilterExpr::And(refusal)) = admitted_variant_axis_filter(&selection, Some(vec![])).unwrap() else {
+            panic!("empty eligible categories must not broaden the query");
+        };
+        assert!(matches!(&refusal[..], [FilterExpr::IsNull(_, true), FilterExpr::IsNull(_, false)]));
+        assert!(admitted_variant_axis_filter(&ProductVariantAxisSelection::default(), None).unwrap().is_none());
+    }
 
     #[test]
     fn axis_scope_groups_alternatives_under_one_variant_link() {

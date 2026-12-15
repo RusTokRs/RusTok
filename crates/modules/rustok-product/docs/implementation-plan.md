@@ -287,6 +287,22 @@ work.
   proof before public routing. Cargo check failed to start (exit 127);
   PostgreSQL fixture and unit test not executed. No new schema version,
   fallback, migration or serving adapter.
+- Current admission continuation (2026-12-15): one Product owner operation
+  resolves active dictionary pairs and the effective category policy in the
+  caller's read transaction. Owner list and combined facets reuse it.
+  Distribution's graph builder combines the resulting primary-category
+  membership at the root with the single linked Variant predicate, refusing
+  absent evidence and producing a false condition for an empty eligible set.
+  The tuple projection deliberately does not contain mutable filterability or
+  effective-category flags: changing those flags must withdraw query admission,
+  not manufacture SKU revisions. Existing lifecycle archive inspection refuses
+  attributes/options referenced by configured axes, allowed choices or EAV.
+  Source regressions cover disabling/re-enabling filterability without altering
+  canonical pairs and independent graph category admission. The shared owner
+  snapshot must still extend to actual graph execution; no public route enabled.
+  Root Product term invalidation on dictionary flag changes, Search invalidation,
+  and same-SKU price/stock/channel authority remain open. No new version,
+  storage or compatibility path. Cargo check could not start (exit 127).
 - Next: verify effective category admission from the existing schema resolver,
   verify selected channel/Variant visibility and the owner list with real
   PostgreSQL fixtures, then connect scope-specific facet operations before totals,

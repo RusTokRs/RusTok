@@ -169,24 +169,59 @@ pub(super) async fn admit_catalog_axis_selection(
     Ok(())
 }
 
-/// Build the complete owner-local axis predicate inside the caller's catalog
-/// snapshot. Price/stock eligibility is a separate scoped owner contract.
-pub(super) async fn load_catalog_axis_conditions(
-    db: &sea_orm::DatabaseTransaction,
-    taxonomy: &dyn crate::ports::ProductTaxonomyPort,
-    tenant_id: Uuid,
-    selection: &rustok_product_ports::ProductVariantAxisSelection,
-) -> CommerceResult<Option<Condition>> {
-    let Some(assignments) = catalog_axis_assignment_condition(
-        db.get_database_backend(), tenant_id, selection,
-    ) else {
-        return Ok(None);
-    };
-    admit_catalog_axis_selection(db, tenant_id, selection).await?;
-    let categories = crate::ProductCatalogSchemaService::catalog_axis_categories_in(
-        db, taxonomy, tenant_id, selection,
-    ).await?;
-    Ok(Some(assignments.add(catalog_axis_category_condition(categories))))
+impl super::CatalogService {
+    /// Resolve current dictionary and effective-category admission in the caller's
+    /// Product read transaction. This is not a cacheable authorization token.
+    /// Index composition must establish the same owner snapshot for execution.
+    /// None means no axis filter; Some(empty) means a valid selection has no
+    /// eligible categories. Never fall back from the selected Taxonomy capability.
+    pub async fn resolve_catalog_axis_categories_in(
+        &self,
+        db: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+        selection: &rustok_product_ports::ProductVariantAxisSelection,
+    ) -> CommerceResult<Option<Vec<Uuid>>> {
+        if selection.is_empty() {
+            return Ok(None);
+        }
+        let admission = self.load_catalog_axis_admission_in(db, tenant_id, selection).await?;
+        let attributes = selection.pairs().iter().map(|pair| pair.attribute_id).collect::<Vec<_>>();
+        Ok(Some(admission.categories_for_attributes(&attributes)))
+    }
+
+    pub(super) async fn load_catalog_axis_admission_in(
+        &self,
+        db: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+        selection: &rustok_product_ports::ProductVariantAxisSelection,
+    ) -> CommerceResult<crate::services::catalog_schema_service::policy::CatalogAxisCategoryAdmission> {
+        if self.category_parents_port.is_some() || self.taxonomy_port.is_none() {
+            return Err(rustok_core::error::Error::External(
+                "Scoped variant axis selection requires transaction-bound Taxonomy schema admission".into(),
+            ).into());
+        }
+        admit_catalog_axis_selection(db, tenant_id, selection).await?;
+        let taxonomy = self.taxonomy();
+        crate::ProductCatalogSchemaService::catalog_axis_category_admission_in(
+            db, taxonomy.as_ref(), tenant_id,
+        ).await
+    }
+
+    pub(super) async fn load_catalog_axis_conditions(
+        &self,
+        db: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+        selection: &rustok_product_ports::ProductVariantAxisSelection,
+    ) -> CommerceResult<Option<Condition>> {
+        let Some(categories) = self.resolve_catalog_axis_categories_in(db, tenant_id, selection).await? else {
+            return Ok(None);
+        };
+        let assignments = catalog_axis_assignment_condition(db.get_database_backend(), tenant_id, selection)
+            .ok_or_else(|| CommerceError::Database(sea_orm::DbErr::Custom(
+                "Nonempty catalog axis admission lost its assignment predicate".into(),
+            )))?;
+        Ok(Some(assignments.add(catalog_axis_category_condition(categories))))
+    }
 }
 
 pub(super) fn catalog_axis_category_condition(categories: Vec<Uuid>) -> Condition {
@@ -643,6 +678,29 @@ mod tests {
         assert!(!matches(&db,tenant,&green).await);
         assert!(admit_catalog_axis_selection(&db,tenant,&select(&[(3,41)])).await.is_err());
         assert!(admit_catalog_axis_selection(&db,id(99),&red_m).await.is_err());
+
+        // Filterability is mutable query admission, not the actual SKU tuple.
+        // A stored Index term can remain unchanged while the current owner
+        // rejects that selection. Re-enabling the flag must work without
+        // rewriting an assignment or changing its canonical identity.
+        let canonical = format!(
+            "SELECT pvav.attribute_id, pvao.option_id {} WHERE pv.tenant_id = $1 AND pv.id = $2 ORDER BY pvav.attribute_id",
+            crate::index_projection::PRODUCT_VARIANT_AXIS_ASSIGNMENTS_FROM,
+        );
+        let before = CatalogAxisDictionaryPair::find_by_statement(insert(&canonical, &[tenant,id(10)]))
+            .all(&db).await.unwrap().into_iter()
+            .map(|row| (row.attribute_id, row.option_id)).collect::<Vec<_>>();
+        db.execute_raw(insert("UPDATE product_attributes SET is_filterable = FALSE WHERE id = $1", &[id(3)])).await.unwrap();
+        assert!(admit_catalog_axis_selection(&db,tenant,&red_m).await.is_err());
+        assert!(!matches(&db,tenant,&red_m).await);
+        let after = CatalogAxisDictionaryPair::find_by_statement(insert(&canonical, &[tenant,id(10)]))
+            .all(&db).await.unwrap().into_iter()
+            .map(|row| (row.attribute_id, row.option_id)).collect::<Vec<_>>();
+        assert_eq!(before, after);
+        db.execute_raw(insert("UPDATE product_attributes SET is_filterable = TRUE WHERE id = $1", &[id(3)])).await.unwrap();
+        admit_catalog_axis_selection(&db,tenant,&red_m).await.unwrap();
+        assert!(matches(&db,tenant,&red_m).await);
+
         db.execute_raw(insert("UPDATE product_variant_attribute_values SET detached_at = 'detached' WHERE id = $1", &[id(101)])).await.unwrap();
         assert!(!matches(&db,tenant,&red_m).await);
         db.execute_raw(insert("UPDATE product_attribute_options SET archived_at = 'archived' WHERE id = $1", &[id(32)])).await.unwrap();
