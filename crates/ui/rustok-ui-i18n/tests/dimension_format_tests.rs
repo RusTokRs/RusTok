@@ -204,7 +204,7 @@ fn dimension_number_rejects_lossy_money_options_and_direct_selectors() {
         "value = { NUMBER(123.45, style: \"currency\", currency: \"USD\") }\n",
         "value = { NUMBER($n, style: \"currency\", currency: \"usd\") }\n",
         "value = { NUMBER($n, style: \"currency\", currency: \"USD\", maximumFractionDigits: 2) }\n",
-        "value = { NUMBER($n, style: \"currency\", currency: \"USD\", currencyDisplay: \"name\") }\n",
+        "value = { NUMBER($n, style: \"currency\", currency: \"USD\", currencyDisplay: \"invalid\") }\n",
         "value = { NUMBER($n, style: \"percent\", currency: \"USD\") }\n",
         "value = { NUMBER($n, style: \"percent\", useGrouping: \"false\") }\n",
         "value = { NUMBER($n, style: \"percent\", minimumFractionDigits: 3, maximumFractionDigits: 2) }\n",
@@ -948,4 +948,45 @@ decimal = { NUMBER($n, style: "decimal") }
             .unwrap(),
         "1.25"
     );
+}
+
+#[test]
+fn currency_display_modes_preserve_exact_amounts_and_alias_parity() {
+    use rustok_ui_i18n::UiCurrencyDisplay;
+
+    const SOURCE: &str = r#"
+symbol = { CURRENCY($amount, currency: "CAD", currencyDisplay: "symbol") }
+narrow = { CURRENCY($amount, currency: "CAD", currencyDisplay: "narrowSymbol") }
+name = { CURRENCY($amount, currency: "USD", currencyDisplay: "name") }
+alias = { NUMBER($amount, style: "currency", currency: "USD", currencyDisplay: "name") }
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en-US", SOURCE)];
+    let eager = UiMessages::new("en-US", BUNDLES);
+    let lazy = LazyUiMessages::new("en-US", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    for (key, amount, expected, code, display) in [
+        ("symbol", "12.3400", "CA$12.3400", "CAD", UiCurrencyDisplay::Symbol),
+        ("narrow", "12.3400", "$12.3400", "CAD", UiCurrencyDisplay::NarrowSymbol),
+        ("name", "1", "1 US dollar", "USD", UiCurrencyDisplay::Name),
+        ("name", "2.00", "2.00 US dollars", "USD", UiCurrencyDisplay::Name),
+        ("alias", "9007199254740993.2500", "9,007,199,254,740,993.2500 US dollars", "USD", UiCurrencyDisplay::Name),
+    ] {
+        let direct = UiCurrencyFormatter::new_with_display("en-US", display)
+            .unwrap()
+            .format(amount, code)
+            .unwrap();
+        assert_eq!(direct, expected, "{key}");
+        let args = fluent_args!(amount = amount);
+        for result in [
+            eager.try_format(Some("en-US"), key, Some(&args)),
+            lazy.try_format(Some("en-US"), key, Some(&args)),
+            prepared.try_format(Some("en-US"), key, Some(&args)),
+        ] {
+            assert_eq!(
+                result.unwrap().replace(['\u{2068}', '\u{2069}'], ""),
+                expected,
+                "{key}"
+            );
+        }
+    }
 }

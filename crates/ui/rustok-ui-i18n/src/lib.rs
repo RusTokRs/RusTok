@@ -55,7 +55,7 @@ pub use bundle::{
 };
 pub use datetime::{DateTimeFormatError, UiDateStyle, UiDateTimeFormatter, UiTimeStyle};
 pub use decimal::{DecimalFormatError, MAX_DECIMAL_INPUT_LEN, UiDecimalFormatter};
-pub use dimension::{UiCurrencyFormatter, UiPercentFormatter};
+pub use dimension::{UiCurrencyDisplay, UiCurrencyFormatter, UiPercentFormatter};
 pub use error::{BundleBuildError, I18nError, MessageKeyError};
 pub use lazy::{LazyUiLocaleTranslator, LazyUiMessages};
 #[allow(deprecated)]

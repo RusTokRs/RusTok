@@ -265,7 +265,16 @@ percent precision options; Next-specific currency rounding is not portable.
 The direct forms `CURRENCY($amount, currency: "EUR")` and
 `PERCENT($ratio, maximumFractionDigits: 2)` use the same implementation and options,
 except that an explicit `style` option is rejected.
-Currency requires an exact decimal string and rejects rounding options. Percent accepts
+Currency requires an exact decimal string and rejects rounding options.
+Both Fluent forms accept `currencyDisplay: "symbol"`, `"narrowSymbol"` or
+`"name"`. The direct Rust API offers
+`UiCurrencyFormatter::new_with_display(locale, UiCurrencyDisplay::Name)`
+(and Symbol/NarrowSymbol). Name formatting uses ICU4X plural-sensitive
+currency data; missing name data is a formatting failure, not a fabricated
+label. Only fixed display-mode slots are retained per catalog; currency
+specific name formatters are constructed on demand. The code-only display
+mode remains a Next extension.
+Percent accepts
 an exact ratio string or a bounded Fluent numeric ratio (absolute value at most
 9,007,199,254,740,991 and at most 19 fractional digits); optional fraction precision
 applies after scaling. The maximum clamps the scaled input's visible fractional

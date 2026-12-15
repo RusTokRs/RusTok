@@ -19,7 +19,12 @@ use fluent_bundle::{FluentArgs, FluentValue};
 use fluent_syntax::{ast, unicode::unescape_unicode_to_string};
 use icu_decimal::DecimalFormatter;
 use icu_decimal::input::Decimal;
-use icu_experimental::dimension::currency::{CurrencyCode, formatter::CurrencyFormatter};
+use icu_experimental::dimension::currency::{
+    CurrencyCode,
+    formatter::{CurrencyFormatter, CurrencyFormatterPreferences},
+    long_formatter::LongCurrencyFormatter,
+    options::Width,
+};
 use icu_experimental::dimension::percent::formatter::PercentFormatter;
 use icu_locale::Locale;
 
@@ -92,23 +97,61 @@ impl UiPercentFormatter {
     }
 }
 
+/// Currency presentation, independent of monetary precision.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum UiCurrencyDisplay {
+    /// Locale-default currency symbol.
+    #[default]
+    Symbol,
+    /// Narrow symbol, which may be ambiguous across currencies.
+    NarrowSymbol,
+    /// Localized currency name, with grammatical number.
+    Name,
+}
+
+enum CurrencyDisplayFormatter {
+    Symbol(CurrencyFormatter),
+    Name(CurrencyFormatterPreferences),
+}
+
 /// Reusable locale-aware currency display formatter.
 ///
 /// The caller supplies a validated, already scaled major-unit amount and
 /// its currency code. This formatter preserves the supplied decimal scale
 /// and does not implement currency minor-unit rules, exchange rates,
-/// accounting signs or cash rounding. ICU's standard symbol is used; when
-/// no symbol is available, ICU may display the code itself.
+/// accounting signs or cash rounding. ICU supplies the requested symbol or
+/// localized name; missing name data returns a typed formatting failure.
 pub struct UiCurrencyFormatter {
-    formatter: CurrencyFormatter,
+    formatter: CurrencyDisplayFormatter,
 }
 
 impl UiCurrencyFormatter {
     /// Construct a formatter using locale-default grouping and currency symbols.
     pub fn new(locale: &str) -> Result<Self, DecimalFormatError> {
+        Self::new_with_display(locale, UiCurrencyDisplay::Symbol)
+    }
+
+    /// Construct a formatter for a selected currency display mode.
+    pub fn new_with_display(
+        locale: &str,
+        display: UiCurrencyDisplay,
+    ) -> Result<Self, DecimalFormatError> {
         let locale = display_locale(locale)?;
-        let formatter = CurrencyFormatter::try_new((&locale).into(), Default::default())
-            .map_err(|_| DecimalFormatError::FormatterUnavailable)?;
+        let prefs: CurrencyFormatterPreferences = (&locale).into();
+        let formatter = match display {
+            UiCurrencyDisplay::Symbol | UiCurrencyDisplay::NarrowSymbol => {
+                let width = if display == UiCurrencyDisplay::Symbol {
+                    Width::Short
+                } else {
+                    Width::Narrow
+                };
+                CurrencyDisplayFormatter::Symbol(
+                    CurrencyFormatter::try_new(prefs, width.into())
+                        .map_err(|_| DecimalFormatError::FormatterUnavailable)?,
+                )
+            }
+            UiCurrencyDisplay::Name => CurrencyDisplayFormatter::Name(prefs),
+        };
         Ok(Self { formatter })
     }
 
@@ -120,14 +163,27 @@ impl UiCurrencyFormatter {
     pub fn format(&self, amount: &str, currency: &str) -> Result<String, DecimalFormatError> {
         let currency = parse_currency_code(currency)?;
         let decimal = parse_exact_decimal(amount)?;
-        Ok(self.format_amount(decimal, &currency))
+        self.format_amount(decimal, &currency)
     }
 
-    fn format_amount(&self, mut decimal: Decimal, currency: &CurrencyCode) -> String {
+    fn format_amount(
+        &self,
+        mut decimal: Decimal,
+        currency: &CurrencyCode,
+    ) -> Result<String, DecimalFormatError> {
         decimal.trim_start();
-        self.formatter
-            .format_fixed_decimal(&decimal, currency)
-            .to_string()
+        match &self.formatter {
+            CurrencyDisplayFormatter::Symbol(formatter) => {
+                Ok(formatter.format_fixed_decimal(&decimal, currency).to_string())
+            }
+            CurrencyDisplayFormatter::Name(prefs) => {
+                // ICU loads currency-specific name data. Do not retain an
+                // unbounded cache keyed by caller-controlled currency codes.
+                let formatter = LongCurrencyFormatter::try_new(*prefs, currency)
+                    .map_err(|_| DecimalFormatError::FormatterUnavailable)?;
+                Ok(formatter.format_fixed_decimal(&decimal).to_string())
+            }
+        }
     }
 }
 
@@ -146,7 +202,7 @@ enum DimensionOptions {
         minimum_fraction: Option<i16>,
         maximum_fraction: Option<i16>,
     },
-    Currency(CurrencyCode),
+    Currency(CurrencyCode, UiCurrencyDisplay),
 }
 
 pub(crate) fn dimension_style(named: &FluentArgs<'_>) -> bool {
@@ -166,6 +222,7 @@ fn parse_options(named: &FluentArgs<'_>, implicit_style: Option<&str>) -> Option
         _ => return None,
     };
     let mut currency = None;
+    let mut currency_display = UiCurrencyDisplay::Symbol;
     let mut minimum_fraction = None;
     let mut maximum_fraction = None;
 
@@ -179,8 +236,14 @@ fn parse_options(named: &FluentArgs<'_>, implicit_style: Option<&str>) -> Option
             ("currency", "currency", FluentValue::String(value)) => {
                 currency = Some(parse_currency_code(value).ok()?);
             }
-            ("currency", "currencyDisplay", FluentValue::String(value))
-                if value.as_ref() == "symbol" => {}
+            ("currency", "currencyDisplay", FluentValue::String(value)) => {
+                currency_display = match value.as_ref() {
+                    "symbol" => UiCurrencyDisplay::Symbol,
+                    "narrowSymbol" => UiCurrencyDisplay::NarrowSymbol,
+                    "name" => UiCurrencyDisplay::Name,
+                    _ => return None,
+                };
+            }
             ("percent", "minimumFractionDigits", value) => {
                 minimum_fraction = Some(
                     i16::try_from(bounded_integer(value, 0, MAX_FLUENT_FRACTION_DIGITS)?).ok()?,
@@ -196,7 +259,7 @@ fn parse_options(named: &FluentArgs<'_>, implicit_style: Option<&str>) -> Option
     }
 
     match style {
-        "currency" => Some(DimensionOptions::Currency(currency?)),
+        "currency" => Some(DimensionOptions::Currency(currency?, currency_display)),
         "percent"
             if minimum_fraction
                 .zip(maximum_fraction)
@@ -271,12 +334,12 @@ pub(crate) fn is_display_number_selector(selector: &ast::InlineExpression<&str>)
             }))
 }
 
-/// Two lazily loaded display formatters per source catalog. Neither a
+/// Fixed lazy formatter slots per source catalog. Neither a
 /// request-controlled currency nor an amount becomes a cache key.
 pub(crate) struct DimensionCache {
     locale: String,
     percent: OnceLock<Result<UiPercentFormatter, DecimalFormatError>>,
-    currency: OnceLock<Result<UiCurrencyFormatter, DecimalFormatError>>,
+    currency: [OnceLock<Result<UiCurrencyFormatter, DecimalFormatError>>; 3],
 }
 
 impl DimensionCache {
@@ -284,7 +347,7 @@ impl DimensionCache {
         Self {
             locale: locale.to_string(),
             percent: OnceLock::new(),
-            currency: OnceLock::new(),
+            currency: std::array::from_fn(|_| OnceLock::new()),
         }
     }
 
@@ -310,13 +373,17 @@ impl DimensionCache {
                         .ok()?;
                     Some(formatter.format_ratio(decimal, minimum_fraction, maximum_fraction))
                 }
-                DimensionOptions::Currency(currency) => {
-                    let formatter = self
-                        .currency
-                        .get_or_init(|| UiCurrencyFormatter::new(&self.locale))
+                DimensionOptions::Currency(currency, display) => {
+                    let index = match display {
+                        UiCurrencyDisplay::Symbol => 0,
+                        UiCurrencyDisplay::NarrowSymbol => 1,
+                        UiCurrencyDisplay::Name => 2,
+                    };
+                    let formatter = self.currency[index]
+                        .get_or_init(|| UiCurrencyFormatter::new_with_display(&self.locale, display))
                         .as_ref()
                         .ok()?;
-                    Some(formatter.format_amount(decimal, &currency))
+                    formatter.format_amount(decimal, &currency).ok()
                 }
             }
         })();

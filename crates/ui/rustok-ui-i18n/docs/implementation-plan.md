@@ -1098,3 +1098,14 @@ chrono-tz offset at the source instant. No new dependency or manually composed
 zone label is needed. CLDR name fallback and the pre-1970 metazone timestamp
 limitation remain engine-owned. Shared tests cover winter/summer names, DST
 overlap, and nested zone changes. Full compilation and tests remain pending.
+
+### Currency display modes
+
+Rust adds native ICU4X narrow-symbol and localized currency-name modes to
+CURRENCY and NUMBER currency aliases, with a public UiCurrencyDisplay option.
+The exact decimal input and domain-owned precision contract remain unchanged.
+Named currency data is loaded on demand without a currency-keyed retained
+cache; unavailable names fail explicitly. Code display remains a Next-only
+option because the pinned ICU4X currency width API does not expose it.
+Shared regression vectors cover symbol width, singular/plural names and
+amounts beyond binary64 exact integer range. Compilation and tests pending.

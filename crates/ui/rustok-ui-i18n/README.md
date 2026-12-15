@@ -276,9 +276,12 @@ and are **not** implemented by the current runtime:
   cached display formatters. They do not accept a `style` override.
   Direct use of either style or display function as a Fluent selector is rejected. Both use locale-default
   grouping (`useGrouping: "true"` or `1`; disabling grouping is unsupported);
-  currency display is the standard symbol only. ICU4X 2.2's experimental
-  formatters are pinned behind private adapters. Accounting patterns, currency name/code
-  options, significant-digit percent rounding and full ECMA-402 parity remain pending.
+  currency display supports `symbol`, `narrowSymbol` and `name` through
+  ICU4X's native currency formatters, without rounding. Name formatting uses
+  plural-sensitive data and fails if the requested currency name is unavailable.
+  ICU4X 2.2's experimental formatters are pinned behind private adapters.
+  Accounting patterns, currency code display, significant-digit percent
+  rounding and full ECMA-402 parity remain pending.
 - **Date/time formatting is a bounded ICU4X subset.** `UiDateTimeFormatter` and
   Fluent `DATETIME` support ISO dates, ISO wall times (optionally UTC Z), and UTC Unix
   milliseconds (integral numeric literals such as `0.0` are also accepted), with date styles
