@@ -116,7 +116,15 @@ impl<'bundle> WriteValue<'bundle> for ast::InlineExpression<&'bundle str> {
                         Ok(())
                     }
                     Some(FluentValue::Error) => self.write_error(w),
-                    Some(value) => w.write_str(&value.into_string(scope)),
+                    Some(value) => {
+                        if scope.bundle.formatter.is_none()
+                            && matches!(&value, FluentValue::Number(number) if number.exceeds_string_output_limit())
+                        {
+                            scope.fail_output_limit();
+                            return Ok(());
+                        }
+                        w.write_str(&value.into_string(scope))
+                    }
                     None => {
                         w.write_char('{')?;
                         self.write_error(w)?;
@@ -130,6 +138,12 @@ impl<'bundle> WriteValue<'bundle> for ast::InlineExpression<&'bundle str> {
                 if let Some(arg) = args.and_then(|args| args.get(id.name)) {
                     if matches!(arg, FluentValue::Error) {
                         return scope.write_ref_error(w, self);
+                    }
+                    if scope.bundle.formatter.is_none()
+                        && matches!(arg, FluentValue::Number(number) if number.exceeds_string_output_limit())
+                    {
+                        scope.fail_output_limit();
+                        return Ok(());
                     }
                     arg.write(w, scope)
                 } else {

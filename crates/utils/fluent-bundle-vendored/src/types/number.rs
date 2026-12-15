@@ -145,6 +145,22 @@ impl FluentNumber {
         Self { value, options }
     }
 
+    // Raw stringification has no diagnostic channel. The resolver checks
+    // this before calling it so a rejected padding request cannot silently
+    // become a successful, unpadded translation.
+    pub(crate) fn exceeds_string_output_limit(&self) -> bool {
+        let Some(minimum) = self.options.minimum_fraction_digits else {
+            return false;
+        };
+        let raw = self.value.to_string();
+        let padding = match raw.split_once('.') {
+            Some((_, fraction)) => minimum.saturating_sub(fraction.len()),
+            None if minimum != 0 => minimum.saturating_add(1),
+            None => 0,
+        };
+        padding > MAX_FORMATTED_BYTES.saturating_sub(raw.len())
+    }
+
     pub fn as_string(&self) -> Cow<'static, str> {
         let mut val = self.value.to_string();
         if let Some(minfd) = self.options.minimum_fraction_digits {

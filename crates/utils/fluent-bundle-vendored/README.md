@@ -25,6 +25,10 @@ The local functional corrections are:
 - `src/types/number.rs`: plain number stringification bounds minimum-fraction
   padding to the resolver's 1 MiB output limit, avoids allocation amplification,
   and treats zero minimum fraction digits as no additional decimal point.
+  Raw resolver interpolation and function results detect rejected padding
+  before stringification, reporting the fatal output limit instead of
+  silently returning the unpadded number. Direct `as_string()` retains its
+  bounded, non-diagnostic compatibility behavior.
 - `src/types/plural.rs`: cardinal and ordinal categories use ICU4X 2.2.0
   (CLDR 48.2.1), matching the workspace's locale/decimal data generation.
   The baked provider's actual fallback locale is inspected so unsupported

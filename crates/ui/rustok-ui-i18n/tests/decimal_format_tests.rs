@@ -862,3 +862,66 @@ selected = { NUMBER($n, useGrouping: 0) ->
         ));
     }
 }
+
+#[test]
+fn raw_numeric_padding_limit_is_fatal_for_arguments_and_function_results() {
+    use fluent_bundle::{
+        FluentArgs, FluentBundle, FluentError, FluentResource, FluentValue,
+        resolver::ResolverError,
+        types::{FluentNumber, FluentNumberOptions},
+    };
+    use rustok_ui_i18n::MAX_FORMATTED_BYTES;
+
+    const SOURCE: &str = "value = { $n }\ncallback = { PAD() }\nsafe = Safe\n";
+    let number = |minimum| {
+        FluentNumber::new(
+            1.5,
+            FluentNumberOptions {
+                minimum_fraction_digits: Some(minimum),
+                ..Default::default()
+            },
+        )
+    };
+    let mut bundle = FluentBundle::new(vec!["en".parse().unwrap()]);
+    bundle
+        .add_function("PAD", move |_, _| {
+            FluentValue::Number(number(usize::MAX))
+        })
+        .unwrap();
+    bundle
+        .add_resource(FluentResource::try_new(SOURCE.to_owned()).unwrap())
+        .unwrap();
+
+    let limit = MAX_FORMATTED_BYTES;
+    let mut args = FluentArgs::new();
+    let value = bundle.get_message("value").unwrap();
+    let pattern = value.value().unwrap();
+    // "1." plus exactly limit - 2 fractional digits fills the buffer.
+    args.set("n", FluentValue::Number(number(limit - 2)));
+    let mut errors = Vec::new();
+    assert_eq!(bundle.format_pattern(pattern, Some(&args), &mut errors).len(), limit);
+    assert!(errors.is_empty());
+
+    let expected = FluentError::ResolverError(ResolverError::OutputLimitExceeded {
+        max_bytes: limit,
+    });
+    for precision in [limit - 1, usize::MAX] {
+        args.set("n", FluentValue::Number(number(precision)));
+        errors.clear();
+        assert_eq!(bundle.format_pattern(pattern, Some(&args), &mut errors), "");
+        assert_eq!(errors, vec![expected.clone()]);
+        errors.clear();
+        let mut streamed = String::new();
+        assert!(bundle.write_pattern(&mut streamed, pattern, Some(&args), &mut errors).is_err());
+        assert_eq!(errors, vec![expected.clone()]);
+    }
+    errors.clear();
+    let callback = bundle.get_message("callback").unwrap();
+    assert_eq!(bundle.format_pattern(callback.value().unwrap(), None, &mut errors), "");
+    assert_eq!(errors, vec![expected]);
+
+    errors.clear();
+    let safe = bundle.get_message("safe").unwrap();
+    assert_eq!(bundle.format_pattern(safe.value().unwrap(), None, &mut errors), "Safe");
+    assert!(errors.is_empty());
+}

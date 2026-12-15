@@ -676,3 +676,12 @@ retain or override grouping without changing the numeric selector. Currency and
 percent dimension option policies remain unchanged. Regression sources cover
 English/German, eager/lazy/prepared lookup and invalid grouping flags.
 Scoped verification remains pending.
+
+### Raw number padding output limit
+
+Raw resolver numeric interpolation and function output now reject requested
+fraction padding beyond the 1 MiB output limit before stringification can
+silently drop the requested precision. The public non-diagnostic number string
+helper retains its bounded compatibility behavior; custom formatters keep their
+own formatting contract. Regression sources exercise exact limit, over-limit,
+streaming, callback output and fresh resolution. Verification pending.
