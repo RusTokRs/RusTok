@@ -87,6 +87,18 @@ The [variant axis delivery plan](docs/implementation-plan.md#variant-axis-delive
 covers these gaps, editor and mobile workflows, and decisions on local
 options, capacity and numeric values.
 
+Product's Search document input remains source-only: Product has not yet
+registered a Search projection source or connected SearchProjectionDriver for
+the Product corpus. Search still has its legacy Commerce read path and retired
+Index-table references. The owner input now derives per-SKU channel availability
+from Inventory's channel-scoped stock evidence and Product's backorder policy,
+preserving missing stock proof without exporting raw counts. It also carries
+channel-selected base prices, not personalized or tiered quotes. Product
+publication and channel visibility facts do not replace Search's separate
+declared-corpus serving admission. Product, Pricing, Inventory, Taxonomy, locale
+and channel changes still need complete owner-driven refresh coverage before
+the new source can serve.
+
 Both mounted category workspaces still lack complete category update/reparent/delete
 and direct localized SEO authoring. The selected Product schema ports and Commerce
 GraphQL now expose category move, exact copy and SEO updates, advisory delete

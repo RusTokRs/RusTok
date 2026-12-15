@@ -10,9 +10,9 @@ use uuid::Uuid;
 
 use crate::{CommerceError, CommerceResult, VariantAxisValueResponse};
 
-/// Localized, audience-scoped facts for the Search-owned projection driver.
-/// These are not yet a document-storage or transport contract. No SKU, price,
-/// inventory or internal combination string is exported.
+/// Product-owned localized source inputs, not yet a document-storage or
+/// transport contract. They include Variant identities, axis labels and the
+/// backorder decision, but never merchant SKU/barcode or combination identity.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ProductSearchAxisFacts {
     pub tenant_id: Uuid,
@@ -28,12 +28,14 @@ pub struct ProductSearchVariantAxisFacts {
     pub variant_id: Uuid,
     pub source_version: u64,
     pub axis_values: Vec<VariantAxisValueResponse>,
+    pub allows_backorder: bool,
 }
 
 /// Exact-locale public Product document inputs, from one caller-owned snapshot.
 /// Direct category memberships are not hierarchy expansion or virtual-rule
-/// evaluation. Channel-selected base prices and channel inventory are attached
-/// by exact SKU; they are not an effective quote or a sellability decision.
+/// evaluation. Channel-selected base prices and per-SKU availability flags are
+/// attached by exact Variant; they are not personalized quotes or stock
+/// reservations and do not replace Cart/checkout admission.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ProductSearchDocumentFacts {
     pub axes: ProductSearchAxisFacts,
@@ -52,15 +54,19 @@ pub struct ProductSearchDocumentFacts {
     pub updated_at: chrono::DateTime<chrono::Utc>,
 }
 
-/// Transaction-bound related-owner inputs for one actual SKU. Missing channel
-/// stock is unproven, not zero or a fallback to Product's stored quantity.
-/// Base prices follow the document channel, but exclude price-list, regional
-/// and quantity-tier pricing; never treat them as a personalized quote.
+/// Transaction-bound related-owner inputs for one actual SKU. Inventory counts
+/// are deliberately not exported: the proof bit distinguishes a missing channel
+/// identity from an explicit zero, while the other flags preserve stock and
+/// backorder admission. Base prices follow the document channel but exclude
+/// price-list, regional and quantity tiers; they are not a personalized quote.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ProductSearchVariantCommerceFacts {
     pub variant_id: Uuid,
     pub channel_base_prices: Vec<ProductSearchBasePriceFacts>,
-    pub channel_available_quantity: Option<i32>,
+    pub channel_stock_proven: bool,
+    pub has_channel_stock: bool,
+    pub allows_backorder: bool,
+    pub available_to_order: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

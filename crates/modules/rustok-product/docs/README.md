@@ -357,6 +357,23 @@ Product validates and stores rules at category creation. The storefront category
 - product-owned admin/storefront UI, native server functions, GraphQL contract types and FBA read port are published by the owner `rustok-product`; `rustok-commerce` only composes the ecommerce family and does not reclaim product service/DTO ownership;
 - cross-module contract changes must be synchronized with `rustok-commerce` and neighboring split modules.
 
+## Search document inputs
+
+Product owns the exact-locale document facts and the refresh source contract.
+`project_search_document_facts_in` currently reads Product, Variant,
+Taxonomy, Pricing and Inventory facts in the caller-owned PostgreSQL snapshot.
+Its per-SKU availability mirrors the storefront admission rule: positive
+public-channel stock or the Product-owned `continue` backorder policy. Search
+facts distinguish missing stock proof, positive stock, backorder permission
+and orderability without persisting raw inventory counts. Channel-selected
+base prices remain base prices, not customer/region/quantity-tier quotes.
+
+This read is not yet registered as a `SearchProjectionSource` and does
+not write through `SearchProjectionDriver`. Search continues to use its
+existing Commerce projector until owner paging, lifecycle refresh, related-owner
+invalidation and the retired Index-table cutover are completed. The host's
+Search audience registry remains an independent serving gate.
+ 
 ## Search metadata
 
 - The Leptos product admin package exports `fetch_catalog_search_options` and neutral option DTOs. The helper requires the host effective locale, uses a current-tenant native `#[server]` endpoint with a parallel GraphQL selected path and is already connected in `apps/admin` through host-owned `SearchAdminComposition` without a direct dependency from search UI on `rustok-product`.

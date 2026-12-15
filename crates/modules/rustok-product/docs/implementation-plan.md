@@ -156,6 +156,20 @@ Record the result of each step here, including tests actually run, remaining ris
 and the next action. Preserve the separate category review and downstream checkout
 work.
 
+#### Step 1 — Search per-SKU channel availability (2026-12-15)
+
+Owner per-SKU channel availability continuation (2026-12-15):
+the Product Search input now carries the Product-owned backorder decision from
+each exact Variant and combines it with Inventory's public-channel stock
+projection. It distinguishes proven stock identity, positive stock, backorder
+permission and whether the SKU can be ordered. The calculation matches the
+existing storefront rule (positive channel stock OR the Variant's continue
+policy); a missing Inventory identity never falls back to unscoped stock.
+Raw quantity counts are not included in Search facts. Focused source coverage
+covers negative, zero, positive and missing stock under restrictive and
+continue policies; uncompiled/unrun. This is owner input only: no Search
+document writer, query/facet switch, event refresh or legacy Index retirement.
+
 #### Step 1 — Search channel base prices (2026-12-15)
 
 Owner channel base price continuation (2026-12-15): Product Search
@@ -179,9 +193,11 @@ uses the selected transaction-bound ProductPricingPort and ProductInventoryPort
 for the actual SKU IDs from the same Product snapshot. Unscoped base prices
 remain typed Decimal/currency pairs, with exact minor-unit validation, bounded
 per-SKU cardinality and duplicate/foreign identity rejection. Channel Inventory
-uses the selected public-channel operation, preserves signed quantity and
-distinguishes missing evidence from explicit zero. No fallback to Product's
-stored stock, no currency mixing, no absent-provider success; errors propagate.
+uses the selected public-channel operation and preserves signed values only
+while validating and deriving per-SKU availability flags; raw inventory counts
+are not projected. Missing stock proof remains distinct from explicit zero.
+No fallback to Product's stored stock, no currency mixing, no absent-provider
+success; errors propagate.
 These are not effective channel/list prices, availability admission or sellability;
 per-SKU channel overlays and selected effective Pricing remain open. Two focused
 regression definitions cover SKU/currency correlation, signed/absent stock and
