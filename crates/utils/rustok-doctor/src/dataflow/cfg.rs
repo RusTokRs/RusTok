@@ -54,6 +54,8 @@ enum NodeKind<'ast> {
     Await(&'ast Expr),
     /// Direct syntactic local-place write after evaluating the RHS.
     Assign(&'ast syn::ExprAssign),
+    /// Direct named-field write through a local base after evaluating the RHS.
+    FieldAssign(&'ast syn::ExprAssign),
     Bind(&'ast Local),
     Borrow(&'ast syn::ExprReference),
     Deferred(&'ast Expr),
@@ -849,6 +851,16 @@ impl<'ast> Lower<'ast> {
                 let tail = self.expr(&value.right, from, depth)?;
                 self.append(tail, NodeKind::Assign(value), expr.span())
             }
+            Expr::Assign(value) if matches!(transparent(&value.left, MAX_DEPTH),
+                Some(Expr::Field(field)) if field.attrs.is_empty()
+                    && matches!(&field.member, syn::Member::Named(_))
+                    && matches!(transparent(&field.base, MAX_DEPTH),
+                        Some(Expr::Path(path)) if path.qself.is_none()
+                            && path.path.get_ident().is_some() && path.attrs.is_empty())) =>
+            {
+                let tail = self.expr(&value.right, from, depth)?;
+                self.append(tail, NodeKind::FieldAssign(value), expr.span())
+            }
             Expr::Reference(value) if matches!(transparent(&value.expr, MAX_DEPTH),
                 Some(Expr::Path(path)) if path.qself.is_none() && path.path.get_ident().is_some() && path.attrs.is_empty()) =>
                 self.append(from, NodeKind::Borrow(value), expr.span()),
@@ -1283,6 +1295,18 @@ mod tests {
         let reached = reachable_from(&graph, graph.entry);
         assert!(!reached[evaluation(&graph, "after").0]);
         assert!(graph.nodes.iter().zip(reached).all(|(node, reachable)| !matches!(&node.kind, NodeKind::Assign(_)) || !reachable));
+    }
+
+    #[test]
+    fn direct_field_assignment_is_reached_only_after_rhs_completes() {
+        let source = block("{ state.saved = input?; after; }");
+        let graph = Lower::block(&source, Limits::default()).expect("graph");
+        let field = graph.nodes.iter().position(|node| matches!(&node.kind, NodeKind::FieldAssign(_))).unwrap();
+        let tried = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::Try(_))).unwrap();
+        let residual = tried.successors.iter().find(|edge| edge.kind == EdgeKind::TryResidual).unwrap();
+        let success = tried.successors.iter().find(|edge| edge.kind == EdgeKind::TrySuccess).unwrap();
+        assert!(!reachable_from(&graph, residual.target)[field]);
+        assert!(reachable_from(&graph, success.target)[field]);
     }
 
     #[test]

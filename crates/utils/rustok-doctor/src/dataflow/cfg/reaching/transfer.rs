@@ -80,6 +80,12 @@ impl Transfers {
                     local(&reference.expr, &paths, Access::MutableBorrow)
                         .map_or(Operation::Unknown, Operation::Mutate)
                 }
+                NodeKind::FieldAssign(assign) => match transparent(&assign.left, DEPTH) {
+                    Some(syn::Expr::Field(field)) if field.attrs.is_empty() =>
+                        local(&field.base, &paths, Access::IndirectPlace)
+                            .map_or(Operation::Unknown, Operation::Mutate),
+                    _ => Operation::Unknown,
+                },
                 // Reuse the identity/link pass's uncertainty boundaries.
                 // In particular unresolved writes and unmapped patterns
                 // must not silently become no-ops in the forward solver.
