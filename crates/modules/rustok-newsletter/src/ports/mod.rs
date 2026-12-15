@@ -1171,6 +1171,20 @@ mod campaign_port_tests {
                 initializations.load(std::sync::atomic::Ordering::Relaxed),
                 0
             );
+            let rejected_context = operator(tenant);
+            let scheduled_at = chrono::Utc::now() + chrono::Duration::hours(1);
+            let rejection = port
+                .schedule_campaign(rejected_context.clone(), id, scheduled_at)
+                .await
+                .unwrap_err();
+            assert_eq!(rejection.kind, PortErrorKind::Validation);
+            assert_eq!(rejection.code, "newsletter.validation");
+            let unchanged = CampaignService::new(db.clone())
+                .get(tenant, id)
+                .await
+                .unwrap();
+            assert_eq!(unchanged.status, crate::CampaignStatus::Draft);
+            assert_eq!(unchanged.scheduled_at, None);
             let repaired = CampaignService::new(db.clone())
                 .update(
                     tenant,
@@ -1186,6 +1200,12 @@ mod campaign_port_tests {
                 .await
                 .unwrap();
             assert_eq!(repaired.content_sources, ["fixture"]);
+            let replay = port
+                .schedule_campaign(rejected_context, id, scheduled_at)
+                .await
+                .unwrap_err();
+            assert_eq!(replay.code, rejection.code);
+            assert_eq!(replay.message, rejection.message);
         }
 
         let disabled_source_tenant = Uuid::new_v4();

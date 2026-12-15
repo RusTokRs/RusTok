@@ -232,6 +232,10 @@ impl CampaignService {
             ));
         }
 
+        // Check persisted inputs before changing lifecycle state. Older drafts
+        // can predate the source-list rules enforced on current edits.
+        Self::parse_content_sources(&stored_content_sources(&campaign)?)?;
+
         let now = Utc::now();
         let expected_status = campaign.status.clone();
         let mut active_model: campaign::ActiveModel = campaign.into();
@@ -453,16 +457,7 @@ impl CampaignService {
     }
 
     fn to_response(&self, model: campaign::Model) -> NewsletterResult<CampaignResponse> {
-        let content_sources: Vec<String> = if model.content_sources.is_null() {
-            Vec::new()
-        } else {
-            serde_json::from_value(model.content_sources.clone()).map_err(|err| {
-                NewsletterError::validation(format!(
-                    "invalid content_sources JSON for campaign {}: {err}",
-                    model.id
-                ))
-            })?
-        };
+        let content_sources = stored_content_sources(&model)?;
 
         Ok(CampaignResponse {
             id: model.id,
@@ -478,6 +473,18 @@ impl CampaignService {
             updated_at: model.updated_at.into(),
         })
     }
+}
+
+fn stored_content_sources(model: &campaign::Model) -> NewsletterResult<Vec<String>> {
+    if model.content_sources.is_null() {
+        return Ok(Vec::new());
+    }
+    serde_json::from_value(model.content_sources.clone()).map_err(|err| {
+        NewsletterError::validation(format!(
+            "invalid content_sources JSON for campaign {}: {err}",
+            model.id,
+        ))
+    })
 }
 
 fn campaign_state_changed() -> NewsletterError {

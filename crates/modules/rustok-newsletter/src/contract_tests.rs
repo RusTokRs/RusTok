@@ -212,10 +212,36 @@ async fn editor_campaign_mutations_enforce_the_owner_source_list_rules() {
         );
     }
 
-    let service = CampaignService::new(db);
+    let service = CampaignService::new(db.clone());
     let saved = service.get(tenant_id, id).await.unwrap();
     assert_eq!(saved.title, "Original");
     assert_eq!(saved.content_sources, ["fixture-new", "blog"]);
+
+    use sea_orm::{ActiveModelTrait, EntityTrait, Set};
+    let saved_row = crate::entities::campaign::Entity::find_by_id(id)
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut invalid_row: crate::entities::campaign::ActiveModel = saved_row.into();
+    invalid_row.content_sources = Set(json!(["blog", "blog"]));
+    invalid_row.update(&db).await.unwrap();
+    let schedule = r#"mutation Schedule($id: UUID!, $at: String!) {
+        newsletterScheduleCampaign(id: $id, input: {scheduledAt: $at}) { id }
+    }"#;
+    let schedule_once = || {
+        Request::new(schedule).variables(Variables::from_json(json!({
+            "id": id,
+            "at": (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339(),
+        })))
+    };
+    let rejected = schema.execute(schedule_once()).await;
+    assert_eq!(rejected.errors.len(), 1);
+    assert!(rejected.errors[0].message.contains("listed more than once"));
+    assert_eq!(
+        service.get(tenant_id, id).await.unwrap().status,
+        crate::CampaignStatus::Draft
+    );
 
     let cleared = schema
         .execute(
@@ -230,5 +256,11 @@ async fn editor_campaign_mutations_enforce_the_owner_source_list_rules() {
             .unwrap()
             .content_sources
             .is_empty()
+    );
+    let scheduled = schema.execute(schedule_once()).await;
+    assert!(scheduled.errors.is_empty(), "{:?}", scheduled.errors);
+    assert_eq!(
+        service.get(tenant_id, id).await.unwrap().status,
+        crate::CampaignStatus::Scheduled
     );
 }
