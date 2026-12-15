@@ -112,6 +112,7 @@ endpoint URLs and provider error text. `rustok-modules` owns the catalog port;
 - Repeated Accept-Language fields share the parser's aggregate byte and range
   bounds. The host receives ranked runtime preferences without re-parsing and
   admits them against one tenant policy snapshot before using the default.
+- Browser negotiation retains canonical exclusions and ranked wildcards. The most specific named range controls exclusion, duplicate identities retain highest quality, and only unmatched enabled locales qualify for a positive wildcard. If every installed language is excluded, language negotiation remains advisory and the host serves the site default.
 - Shared display selection excludes malformed locale identities and storage-only
   `und`, preserves ordered locale fallback and normalizes each scanned row once.
   Storage inventory and repair remain separate from display admission.

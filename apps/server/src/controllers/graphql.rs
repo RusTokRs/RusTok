@@ -1241,7 +1241,7 @@ async fn resolve_ws_locale(
     crate::middleware::locale::resolve_tenant_locale_snapshot(
         runtime_ctx,
         tenant_ctx.id,
-        requested_locale,
+        &rustok_api::locale::RuntimeLocalePreferences::explicit(requested_locale),
     )
     .await
     .map_err(|_| async_graphql::Error::new("Tenant locale policy unavailable"))

@@ -174,7 +174,7 @@ expectContains(
 );
 expectContains(
   "crates/libs/rustok-api/src/locale.rs",
-  "rustok_ui_i18n::accept_language_catalog_locales(header)",
+  "rustok_ui_i18n::parse_accept_language(header)",
   "rustok-api ranked runtime preferences to delegate Accept-Language parsing to rustok-ui-i18n",
 );
 
