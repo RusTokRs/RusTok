@@ -248,7 +248,7 @@ impl RustPatternVisitor<'_> {
         let mut alternatives = BTreeSet::new();
         let mut fallback = false;
         for arm in &dispatch.arms {
-            if arm.guard.is_some() || !arm.attrs.is_empty() {
+            if !arm.attrs.is_empty() {
                 return;
             }
             match &arm.pat {
@@ -589,7 +589,7 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         if is_test_item(&item.attrs) {
             return;
         }
-        if let Some((None, path, _)) = &item.trait_
+        if let Some((path, _)) = &item.trait_
             && path_matches(path, &["Drop", "std::ops::Drop", "core::ops::Drop"])
         {
             for member in &item.items {
@@ -2108,7 +2108,8 @@ fn collect_duplicate_bounds(
             TypeParamBound::Lifetime(lifetime) => format!("'{}", lifetime.ident),
             TypeParamBound::Trait(bound)
                 if bound.lifetimes.is_none()
-                    && matches!(&bound.modifier, syn::TraitBoundModifier::None)
+                    && bound.maybe.is_none()
+                    && bound.modifiers.require_empty().is_ok()
                     && bound.path.segments.iter().all(|segment| matches!(&segment.arguments, PathArguments::None)) =>
             {
                 let path = bound.path.segments.iter()
@@ -2323,7 +2324,7 @@ fn retry_without_visible_bound(loop_: &ExprLoop) -> Option<usize> {
     let mut success = false;
     let mut failure = false;
     for arm in &dispatch.arms {
-        if arm.guard.is_some() || !arm.attrs.is_empty() {
+        if !arm.attrs.is_empty() {
             return None;
         }
         match (result_variant(&arm.pat)?, strip_parens(&arm.body)) {
@@ -2799,7 +2800,7 @@ fn empty_lookup_tail(output: &ReturnType, block: &syn::Block) -> bool {
 
 fn direct_forwarding_function(signature: &Signature, block: &syn::Block) -> bool {
     if signature.asyncness.is_some() || signature.constness.is_some()
-        || signature.unsafety.is_some() || signature.abi.is_some()
+        || !matches!(signature.safety, syn::Safety::Default) || signature.abi.is_some()
         || signature.variadic.is_some() || signature.inputs.is_empty()
         || !signature.generics.params.is_empty() || signature.generics.where_clause.is_some()
     {

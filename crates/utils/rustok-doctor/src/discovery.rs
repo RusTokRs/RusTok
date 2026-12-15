@@ -255,8 +255,8 @@ fn changed_manifest_dirs(
             .get(&path)
             .map(|target| read(root, target))
             .transpose()?;
-        if current.as_deref().map(parse_dev_only_crates)
-            != previous.as_deref().map(parse_dev_only_crates)
+        if current.as_deref().map(parse_dev_only_crates).transpose().map_err(|err| format!("{}: {err}",path.display()))?
+            != previous.as_deref().map(parse_dev_only_crates).transpose().map_err(|err| format!("{}: {err}",path.display()))?
             && let Some(parent) = path.parent()
         {
             changed.insert(parent.to_path_buf());

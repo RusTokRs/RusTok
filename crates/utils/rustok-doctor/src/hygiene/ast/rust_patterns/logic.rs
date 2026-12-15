@@ -1337,7 +1337,7 @@ impl RustPatternVisitor<'_> {
 
     pub(super) fn check_logic_match(&mut self, item: &ExprMatch) {
         if !item.attrs.is_empty() || item.arms.len() != 2
-            || item.arms.iter().any(|arm| !arm.attrs.is_empty() || arm.guard.is_some())
+            || item.arms.iter().any(|arm| !arm.attrs.is_empty())
         {
             return;
         }
