@@ -3514,6 +3514,18 @@ fn variant_combination_identity(axis_values: &[VariantAxisValueInput]) -> Option
     )
 }
 
+#[derive(FromQueryResult)]
+struct StoredAxisAssignment {
+    id: Uuid,
+    option_id: Option<Uuid>,
+}
+
+fn axis_assignment_write_failed() -> CommerceError {
+    CommerceError::Database(sea_orm::DbErr::Custom(
+        "variant axis assignment did not persist the exact requested value".into(),
+    ))
+}
+
 async fn assign_variant_axis_value_rows_in_tx(
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
@@ -3522,6 +3534,14 @@ async fn assign_variant_axis_value_rows_in_tx(
 ) -> CommerceResult<()> {
     for val in axis_values {
         let backend = txn.get_database_backend();
+        let scope = vec![tenant_id.into(), variant_id.into(), val.attribute_id.into()];
+        let previous = IdRow::find_by_statement(Statement::from_sql_and_values(
+            backend,
+            "SELECT id FROM product_variant_attribute_values WHERE tenant_id = $1 AND variant_id = $2 AND attribute_id = $3",
+            scope.clone(),
+        ))
+        .one(txn)
+        .await?;
         let row = IdRow::find_by_statement(Statement::from_sql_and_values(
             backend,
             format!(
@@ -3549,27 +3569,22 @@ async fn assign_variant_axis_value_rows_in_tx(
         .one(txn)
         .await?;
 
-        let value_id = match row {
-            Some(r) => r.id,
-            None => IdRow::find_by_statement(Statement::from_sql_and_values(
-                backend,
-                format!(
-                    "SELECT id FROM product_variant_attribute_values WHERE tenant_id = {tenant_ph} AND variant_id = {variant_ph} AND attribute_id = {attribute_ph}",
-                    tenant_ph = sql_placeholder(backend, 1),
-                    variant_ph = sql_placeholder(backend, 2),
-                    attribute_ph = sql_placeholder(backend, 3),
-                ),
-                vec![tenant_id.into(), variant_id.into(), val.attribute_id.into()],
-            ))
-            .one(txn)
-            .await?
-            .map(|r| r.id)
-            .ok_or_else(|| {
-                CommerceError::Core(CoreError::Internal(
-                    "failed to resolve variant attribute value identity after upsert".to_string(),
-                ))
-            })?,
-        };
+        // A suppressed upsert is not success, even if an older value row exists.
+        let value_id = row.ok_or_else(axis_assignment_write_failed)?.id;
+        if previous.is_some_and(|previous| previous.id != value_id) {
+            return Err(axis_assignment_write_failed());
+        }
+        // Establish the active, scoped row before using its identity for link writes.
+        let active = IdRow::find_by_statement(Statement::from_sql_and_values(
+            backend,
+            "SELECT id FROM product_variant_attribute_values WHERE tenant_id = $1 AND variant_id = $2 AND attribute_id = $3 AND detached_at IS NULL",
+            scope.clone(),
+        ))
+        .one(txn)
+        .await?;
+        if active.is_none_or(|active| active.id != value_id) {
+            return Err(axis_assignment_write_failed());
+        }
 
         txn.execute_raw(Statement::from_sql_and_values(
             backend,
@@ -3582,7 +3597,7 @@ async fn assign_variant_axis_value_rows_in_tx(
         ))
         .await?;
 
-        txn.execute_raw(Statement::from_sql_and_values(
+        let inserted = txn.execute_raw(Statement::from_sql_and_values(
             backend,
             format!(
                 "INSERT INTO product_variant_attribute_value_options (tenant_id, value_id, option_id) VALUES ({tenant_ph}, {value_ph}, {option_ph})",
@@ -3593,6 +3608,25 @@ async fn assign_variant_axis_value_rows_in_tx(
             vec![tenant_id.into(), value_id.into(), val.option_id.into()],
         ))
         .await?;
+        if inserted.rows_affected() != 1 {
+            return Err(axis_assignment_write_failed());
+        }
+
+        // Read at most two rows: a missing, substituted or additional option must fail.
+        let stored = StoredAxisAssignment::find_by_statement(Statement::from_sql_and_values(
+            backend,
+            "SELECT v.id, o.option_id FROM product_variant_attribute_values v
+             LEFT JOIN product_variant_attribute_value_options o
+               ON o.tenant_id = v.tenant_id AND o.value_id = v.id
+             WHERE v.tenant_id = $1 AND v.variant_id = $2 AND v.attribute_id = $3
+               AND v.detached_at IS NULL LIMIT 2",
+            scope,
+        ))
+        .all(txn)
+        .await?;
+        if !matches!(stored.as_slice(), [row] if row.id == value_id && row.option_id == Some(val.option_id)) {
+            return Err(axis_assignment_write_failed());
+        }
     }
 
     Ok(())
@@ -3789,6 +3823,77 @@ mod tests {
         assert!(ensure_variant_combination_available(&db, tenant, product, Uuid::from_u128(6), &tuple).await.is_err());
         assert!(ensure_variant_combination_available(&db, tenant, Uuid::from_u128(7), Uuid::from_u128(6), &tuple).await.is_ok());
         assert!(ensure_variant_combination_available(&db, Uuid::from_u128(8), product, Uuid::from_u128(6), &tuple).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn axis_assignment_refuses_suppressed_or_substituted_storage_writes() {
+        use sea_orm::TransactionTrait;
+
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE product_variant_attribute_values (
+                id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, variant_id TEXT NOT NULL,
+                attribute_id TEXT NOT NULL, detached_at TEXT, updated_at TEXT,
+                UNIQUE (tenant_id, variant_id, attribute_id)
+            );
+            CREATE TABLE product_variant_attribute_value_options (
+                tenant_id TEXT NOT NULL, value_id TEXT NOT NULL, option_id TEXT NOT NULL,
+                PRIMARY KEY (tenant_id, value_id, option_id)
+            );",
+        ).await.unwrap();
+        let tenant = Uuid::from_u128(1);
+        let variant = Uuid::from_u128(2);
+        let attribute = Uuid::from_u128(3);
+        let first = VariantAxisValueInput {
+            attribute_id: attribute,
+            option_id: Uuid::from_u128(4),
+        };
+        let replacement = VariantAxisValueInput {
+            attribute_id: attribute,
+            option_id: Uuid::from_u128(5),
+        };
+        let txn = db.begin().await.unwrap();
+        assign_variant_axis_value_rows_in_tx(&txn, tenant, variant, &[first.clone()])
+            .await.unwrap();
+        let read_id = || {
+            IdRow::find_by_statement(Statement::from_sql_and_values(
+                DatabaseBackend::Sqlite,
+                "SELECT id FROM product_variant_attribute_values WHERE tenant_id = $1 AND variant_id = $2 AND attribute_id = $3",
+                vec![tenant.into(), variant.into(), attribute.into()],
+            ))
+        };
+        let original_id = read_id().one(&txn).await.unwrap().unwrap().id;
+        assign_variant_axis_value_rows_in_tx(&txn, tenant, variant, &[replacement.clone()])
+            .await.unwrap();
+        assert_eq!(read_id().one(&txn).await.unwrap().unwrap().id, original_id);
+        txn.commit().await.unwrap();
+
+        for trigger in [
+            "CREATE TRIGGER reject_axis_write BEFORE UPDATE ON product_variant_attribute_values
+             BEGIN SELECT RAISE(IGNORE); END",
+            "CREATE TRIGGER reject_axis_write BEFORE INSERT ON product_variant_attribute_value_options
+             BEGIN SELECT RAISE(IGNORE); END",
+            "CREATE TRIGGER reject_axis_write AFTER INSERT ON product_variant_attribute_value_options
+             BEGIN DELETE FROM product_variant_attribute_value_options WHERE value_id = NEW.value_id; END",
+        ] {
+            db.execute_unprepared(trigger).await.unwrap();
+            let txn = db.begin().await.unwrap();
+            assert!(matches!(
+                assign_variant_axis_value_rows_in_tx(&txn, tenant, variant, &[first.clone()]).await,
+                Err(CommerceError::Database(_))
+            ));
+            txn.rollback().await.unwrap();
+            db.execute_unprepared("DROP TRIGGER reject_axis_write").await.unwrap();
+            let row = StoredAxisAssignment::find_by_statement(Statement::from_sql_and_values(
+                DatabaseBackend::Sqlite,
+                "SELECT v.id, o.option_id FROM product_variant_attribute_values v
+                 JOIN product_variant_attribute_value_options o ON o.value_id = v.id AND o.tenant_id = v.tenant_id
+                 WHERE v.tenant_id = $1 AND v.variant_id = $2 AND v.attribute_id = $3",
+                vec![tenant.into(), variant.into(), attribute.into()],
+            )).one(&db).await.unwrap().unwrap();
+            assert_eq!(row.id, original_id);
+            assert_eq!(row.option_id, Some(replacement.option_id));
+        }
     }
 
     #[test]

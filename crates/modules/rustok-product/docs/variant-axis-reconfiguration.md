@@ -30,7 +30,12 @@ under the schema fence rather than accepted from the client or inferred from thi
 Every configured option must independently satisfy the effective single-select EAV rules;
 standalone SKU creation and tuple edits also recheck the current effective rules. A conflicting
 standalone tuple is rejected under the parent lock before catalog or collaborator mutations.
-Tuple edits retain existing EAV value IDs through the canonical upsert. Active Products are
+Tuple edits retain existing EAV value IDs through the canonical upsert. The shared axis
+assignment writer requires a returned upsert identity, verifies it against the previous scoped
+row and the active stored row, and checks that exactly the requested option link is persisted.
+Suppressed or altered writes return a storage error rather than a terminal business refusal.
+A focused SQLite fault-injection regression is authored, not executed; deferred PostgreSQL
+constraints and full transaction settlement still require runtime evidence. Active Products are
 checked for required attribute completeness after tuple edits and changed axis applications,
 before the same transaction commits. Focused regressions are authored, not executed.
 
