@@ -1593,3 +1593,49 @@ optional = { -optional }
     assert!(errors.is_empty());
     assert_eq!(calls.load(Ordering::Relaxed), 1);
 }
+
+#[test]
+fn repeated_failed_selectors_bound_retained_diagnostic_payloads() {
+    use fluent_bundle::{
+        FluentBundle, FluentError, FluentResource,
+        resolver::{ResolverError, errors::ReferenceKind},
+    };
+    use rustok_ui_i18n::MAX_FORMATTED_BYTES;
+
+    // A failed selector reports an owned variable identifier but writes no
+    // placeholder. Repeated references can therefore amplify diagnostic
+    // storage without crossing the ordinary output or placeable limits.
+    let identifier = "x".repeat(MAX_FORMATTED_BYTES / 3 + 1);
+    let source = format!(
+        "broken = {{ ${identifier} ->\n   *[other] Other\n}}\nvalue = {{ broken }}{{ broken }}{{ broken }}{{ broken }}\nsafe = Safe\n"
+    );
+    let mut bundle = FluentBundle::new(vec!["en".parse().unwrap()]);
+    bundle
+        .add_resource(FluentResource::try_new(source).unwrap())
+        .unwrap();
+    let value = bundle.get_message("value").unwrap();
+    let pattern = value.value().unwrap();
+    let limit = FluentError::ResolverError(ResolverError::OutputLimitExceeded {
+        max_bytes: MAX_FORMATTED_BYTES,
+    });
+    let mut errors = Vec::new();
+    assert_eq!(bundle.format_pattern(pattern, None, &mut errors), "");
+    assert_eq!(errors.len(), 3);
+    for error in &errors[..2] {
+        assert!(matches!(
+            error,
+            FluentError::ResolverError(ResolverError::Reference(ReferenceKind::Variable { id }))
+                if id == &identifier
+        ));
+    }
+    assert_eq!(errors[2], limit);
+    errors.clear();
+    let mut streamed = String::new();
+    assert!(bundle.write_pattern(&mut streamed, pattern, None, &mut errors).is_err());
+    assert_eq!(errors.len(), 3);
+    assert_eq!(errors[2], limit);
+    errors.clear();
+    let safe = bundle.get_message("safe").unwrap();
+    assert_eq!(bundle.format_pattern(safe.value().unwrap(), None, &mut errors), "Safe");
+    assert!(errors.is_empty());
+}

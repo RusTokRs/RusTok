@@ -716,3 +716,13 @@ reentrant diagnostic reads or fallback lookups do not deadlock. Other threads
 may read the complete report while the logging owner is still emitting it.
 Regression sources cover eager, lazy declaration and lazy resource reentry
 with a bounded test timeout. Verification pending.
+
+### Bounded resolver diagnostic retention
+
+The raw Fluent resolver now budgets owned diagnostic identifiers separately
+from formatted output and materialized arguments (1 MiB per resolution).
+Repeated failed selectors can otherwise clone a long identifier without
+writing its placeholder. The existing fatal output-limit diagnostic stops
+resolution before retaining excess payload, while previously collected errors
+remain inspectable. Regression sources cover buffered and streaming output
+and a fresh successful resolution. Verification pending.

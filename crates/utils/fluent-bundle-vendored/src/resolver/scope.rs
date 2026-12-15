@@ -66,6 +66,7 @@ pub struct Scope<'bundle, 'ast, 'args, 'errors, R, M> {
     /// Count failures even when the caller does not collect diagnostics.
     pub(super) error_count: usize,
     pub(super) remaining_argument_bytes: usize,
+    remaining_diagnostic_bytes: usize,
     pub(crate) output_limit_hit: bool,
     remaining_steps: usize,
     pub(crate) work_limit_hit: bool,
@@ -89,6 +90,7 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
             errors,
             error_count: 0,
             remaining_argument_bytes: MAX_FORMATTED_BYTES,
+            remaining_diagnostic_bytes: MAX_FORMATTED_BYTES,
             output_limit_hit: false,
             remaining_steps: MAX_RESOLUTION_STEPS,
             work_limit_hit: false,
@@ -99,8 +101,18 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
 
     pub fn add_error(&mut self, error: ResolverError) {
         self.error_count = self.error_count.saturating_add(1);
-        if let Some(errors) = self.errors.as_mut() {
-            errors.push(error.into());
+        if self.errors.is_some() {
+            let bytes = error.payload_bytes();
+            if bytes > self.remaining_diagnostic_bytes {
+                // The limit diagnostic itself has no owned string payload,
+                // so fail_output_limit can safely report it through here.
+                self.fail_output_limit();
+                return;
+            }
+            self.remaining_diagnostic_bytes -= bytes;
+            if let Some(errors) = self.errors.as_mut() {
+                errors.push(error.into());
+            }
         }
     }
 

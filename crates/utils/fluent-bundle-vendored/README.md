@@ -169,3 +169,9 @@ Placeable exhaustion is now fatal for raw formatting as well as facade
 lookups: buffered output is discarded and streaming returns a write error
 (already written bytes cannot be recalled). The same single-diagnostic and
 fresh-per-resolution guarantees apply to all three resolver budgets.
+
+Resolver error collection also bounds cumulative owned identifier payloads to
+1 MiB per resolution. Repeated failed selectors cannot retain unbounded copies
+of an authored identifier while producing little or no output. Exhaustion
+stops resolution with the existing fatal output-limit diagnostic; prior errors
+remain available.
