@@ -89,8 +89,11 @@ impl<P: Clone + Ord> BindingFacts<Literal, P> {
 
     fn transferred(&self, definition: DefinitionId, clone_candidate: bool) -> Result<Self, FactError> {
         let mut result = Self::new(
-            if clone_candidate { Origins::definition(definition).join(&Origins::unknown()) }
-            else { Origins::definition(definition) },
+            if clone_candidate || self.origins.has_unknown() {
+                Origins::definition(definition).join(&Origins::unknown())
+            } else {
+                Origins::definition(definition)
+            },
             if clone_candidate { Constant::Unknown } else { self.constant.clone() },
         );
         if !clone_candidate {
@@ -98,12 +101,17 @@ impl<P: Clone + Ord> BindingFacts<Literal, P> {
         }
         // Possible positive evidence survives a transfer conservatively. It
         // is still keyed to its original proof; no new proof is synthesized.
-        for ((origin, property), evidence) in &self.properties {
+        result.retain_possible(self)?;
+        Ok(result)
+    }
+
+    fn retain_possible(&mut self, source: &Self) -> Result<(), FactError> {
+        for ((origin, property), evidence) in &source.properties {
             if *evidence != Evidence::None {
-                result.set_evidence(*origin, property.clone(), Evidence::May)?;
+                self.set_evidence(*origin, property.clone(), Evidence::May)?;
             }
         }
-        Ok(result)
+        Ok(())
     }
 }
 
@@ -117,6 +125,7 @@ impl<P: Clone + Ord> State<Literal, P> {
             return Ok(());
         }
         let mut next = self.clone();
+        let opaque_replacement = matches!(&value, Value::Unknown | Value::CloneCandidate(_));
         let mut facts = match value {
             Value::Unknown => BindingFacts::new(
                 Origins::definition(definition).join(&Origins::unknown()), Constant::Unknown),
@@ -141,9 +150,23 @@ impl<P: Clone + Ord> State<Literal, P> {
                 }
                 let mut facts = BindingFacts::new(Origins::definition(definition), Constant::Unknown);
                 facts.aliases = Aliases::local(target);
+                if let Some(source) = self.facts.as_ref().and_then(|entries| entries.get(&target)) {
+                    facts.retain_possible(source)?;
+                }
                 facts
             }
         };
+        // With an opaque RHS there is no supported strong reset of value
+        // evidence. Any tracked local may contribute to the result. Retain
+        // positive candidates as May (never Must); fail atomically if the
+        // union exceeds the bounded property domain.
+        if opaque_replacement {
+            if let Some(entries) = &self.facts {
+                for source in entries.values() {
+                    facts.retain_possible(source)?;
+                }
+            }
+        }
         // A self-referential alias cannot be established from syntax alone.
         if matches!(&facts.aliases, Aliases::Local(targets) if targets.contains(&binding)) {
             facts.aliases = Aliases::Unknown;
@@ -399,6 +422,45 @@ mod tests {
         put(&mut flow, x, 2, "new");
         assert!(flow.get(y).unwrap().origins().has_unknown());
         assert!(flow.get(z).unwrap().origins().has_unknown());
+    }
+
+    #[test]
+    fn opaque_assignment_retains_possible_evidence_but_literal_resets_it() {
+        let [x, y, _] = locals();
+        let mut flow = Flow::entry();
+        put(&mut flow, x, 0, "input");
+        let mut facts = flow.get(x).unwrap();
+        facts.set_evidence(DefinitionId(0), "hazard", Evidence::May).unwrap();
+        facts.set_evidence(DefinitionId(0), "validated", Evidence::Must).unwrap();
+        flow.replace(x, facts).unwrap();
+        flow.assign(y, DefinitionId(1), Value::Unknown).unwrap();
+        let candidate = flow.get(y).unwrap();
+        assert_eq!(candidate.evidence(DefinitionId(0), "hazard"), Evidence::May);
+        assert_eq!(candidate.evidence(DefinitionId(0), "validated"), Evidence::May);
+        assert!(candidate.origins().has_unknown());
+        assert_eq!(candidate.constant(), &Constant::Unknown);
+        flow.assign(x, DefinitionId(2), Value::Unknown).unwrap();
+        assert_eq!(flow.get(x).unwrap().evidence(DefinitionId(0), "hazard"), Evidence::May);
+        put(&mut flow, x, 3, "literal");
+        assert_eq!(flow.get(x).unwrap().evidence(DefinitionId(0), "hazard"), Evidence::None);
+        assert_eq!(flow.get(y).unwrap().evidence(DefinitionId(0), "hazard"), Evidence::May);
+    }
+
+    #[test]
+    fn copy_and_borrow_preserve_uncertainty_and_positive_candidates() {
+        let [x, y, z] = locals();
+        let mut flow = Flow::entry();
+        flow.assign(x, DefinitionId(0), Value::Unknown).unwrap();
+        let mut facts = flow.get(x).unwrap();
+        facts.set_evidence(DefinitionId(0), "hazard", Evidence::May).unwrap();
+        flow.replace(x, facts).unwrap();
+        flow.assign(y, DefinitionId(1), Value::Local(x)).unwrap();
+        let copied = flow.get(y).unwrap();
+        assert!(copied.origins().has_unknown());
+        assert_eq!(copied.origins().candidates().unwrap(), &BTreeSet::from([DefinitionId(1)]));
+        assert_eq!(copied.evidence(DefinitionId(0), "hazard"), Evidence::May);
+        flow.assign(z, DefinitionId(2), Value::Borrow { target: x, mutable: false }).unwrap();
+        assert_eq!(flow.get(z).unwrap().evidence(DefinitionId(0), "hazard"), Evidence::May);
     }
 
     #[test]

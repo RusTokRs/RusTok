@@ -122,7 +122,7 @@ pub(super) enum FactError {
 }
 
 /// Possible local places referenced by a value. Unknown may alias any tracked
-/// place; an empty known set denotes a supported non-reference value.
+/// place; an empty known set denotes no tracked local alias.
 /// This does not establish a Rust lifetime, pointer identity or borrow proof.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Aliases {
@@ -230,16 +230,16 @@ impl<T: Clone + Eq, P: Clone + Ord> BindingFacts<T, P> {
             && self.aliases == Aliases::Unknown && self.properties.is_empty()
     }
 
-    fn join(&self, other: &Self) -> Result<Self, FactError> {
+    fn join_bounded(&self, other: &Self, limit: usize) -> Result<Self, FactError> {
         let mut result = Self::new(self.origins.join(&other.origins), self.constant.join(&other.constant));
         result.aliases = self.aliases.join(&other.aliases);
         for (key, left) in &self.properties {
             let right = other.properties.get(key).copied().unwrap_or(Evidence::None);
-            result.set_evidence(key.0, key.1.clone(), left.join(right))?;
+            result.set_evidence_bounded(key.0, key.1.clone(), left.join(right), limit)?;
         }
         for (key, right) in &other.properties {
             if !self.properties.contains_key(key) {
-                result.set_evidence(key.0, key.1.clone(), Evidence::None.join(*right))?;
+                result.set_evidence_bounded(key.0, key.1.clone(), Evidence::None.join(*right), limit)?;
             }
         }
         Ok(result)
@@ -330,12 +330,14 @@ impl<T: Clone + Eq, P: Clone + Ord> State<T, P> {
         let mut result = Self::entry();
         let unknown = BindingFacts::unknown();
         for (&binding, value) in left {
-            let joined = value.join(right.get(&binding).unwrap_or(&unknown))?;
+            let remaining = limit.checked_sub(result.entries()).ok_or(FactError::Entries)?;
+            let joined = value.join_bounded(right.get(&binding).unwrap_or(&unknown), remaining)?;
             result.replace_bounded(binding, joined, limit)?;
         }
         for (&binding, value) in right {
             if !left.contains_key(&binding) {
-                result.replace_bounded(binding, unknown.join(value)?, limit)?;
+                let remaining = limit.checked_sub(result.entries()).ok_or(FactError::Entries)?;
+                result.replace_bounded(binding, unknown.join_bounded(value, remaining)?, limit)?;
             }
         }
         Ok(result)
@@ -426,6 +428,36 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn alias_joins_are_commutative_associative_and_idempotent() {
+        let (x, y) = bindings();
+        let values = [Aliases::Unknown, Aliases::none(), Aliases::local(x), Aliases::local(y),
+            Aliases::Local(BTreeSet::from([x, y]))];
+        for a in &values {
+            assert_eq!(a.join(a), *a);
+            for b in &values {
+                assert_eq!(a.join(b), b.join(a));
+                for c in &values {
+                    assert_eq!(a.join(b).join(c), a.join(&b.join(c)));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn aggregate_join_limit_applies_before_property_union_growth() {
+        let (x, y) = bindings();
+        let mut left = state(x, DefinitionId(0), 1, Evidence::May);
+        let right = state(y, DefinitionId(1), 2, Evidence::May);
+        let before = left.clone();
+        let limit = left.entries() + right.entries() - 1;
+        assert_eq!(left.join_bounded(&right, limit), Err(FactError::Entries));
+        assert_eq!(left, before);
+        // A reachable default result requires no retained entry.
+        left.replace(x, BindingFacts::unknown()).unwrap();
+        assert_eq!(left.join_bounded(&TestState::entry(), 0).unwrap(), TestState::entry());
     }
 
     #[test]

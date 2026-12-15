@@ -321,7 +321,6 @@ impl<'ast> Lower<'ast> {
         let result = tail.and_then(|tail| lower.graph.connect(tail, exit, EdgeKind::Normal));
         work.charge(lower.graph.nodes.len())?;
         work.charge(lower.graph.edge_count)?;
-        for node in &lower.graph.nodes { work.charge(node.scopes.len())?; }
         result?;
         Ok(lower.graph)
     }
@@ -343,6 +342,10 @@ impl<'ast> Lower<'ast> {
     }
 
     fn add(&mut self, kind: NodeKind<'ast>, origin: Span) -> Result<NodeId, GraphError> {
+        // Charge scope metadata before allocation; the bounded lowering
+        // caller accounts for consumed work even on failure.
+        self.remaining = self.remaining.checked_sub(self.scopes.len())
+            .ok_or(GraphError::LoweringWork)?;
         let id = self.graph.add(kind, Some(origin))?;
         self.graph.nodes[id.0].scopes.clone_from(&self.scopes);
         Ok(id)

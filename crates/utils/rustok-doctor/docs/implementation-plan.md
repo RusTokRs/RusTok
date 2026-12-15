@@ -85,9 +85,16 @@ target work and evidence, not functionality that already exists.
   file coverage, and reconcile syntactic sites with bounded solver origins.
   Widened origins remain explicit; unavailable and unexamined roots do not
   produce evidence. Four fixtures authored, unrun. Input main: `96e658b78a73db2dc387a062a43649c1efe55985`.
-- Next implementation task: D03.6 — focused regression stabilization of
-  binding, CFG, facts, transfers, solver and evidence before D04 migration.
-  No verified phase closure or production cutover.
+- D03.6 initial stabilization slice: opaque replacements retain bounded
+  positive candidates as May; local copies preserve unknown provenance,
+  borrows preserve possible target evidence, and aggregate joins charge
+  property growth against the remaining allowance. Scope metadata lowering
+  charges before allocation. Five regression fixtures authored, unrun.
+  Input main: `bb3406a0371a85a343fa0a24e1c7c416cdbefaf1`.
+- Next implementation task: finish D03.6 review of CFG/transfer precision
+  and evidence boundaries, then D04.1 SQL migration. Scoped compilation
+  and execution evidence still outstanding; no verified phase closure or
+  production cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
 - Last completed source slice: `0c9c539` (direct SQL string mutations).
 - Initial binding core exists, compiled only in unit-test builds until the
@@ -936,6 +943,14 @@ open, but D03 implementation can begin.
   Public diagnostic output and stable IDs remain unchanged.
 - [ ] D03.6 — Test lattice joins, worklist order independence, loops, kills,
   conflicting facts, unsupported effects, branch-local writes and exhaustion.
+  Initial stabilization review corrected unknown replacement losing possible
+  evidence and local copies losing unknown provenance. Opaque RHS candidates
+  conservatively include all tracked positive evidence as May; literal
+  replacements still reset old evidence. Borrow transfers retain possible
+  target evidence. Property union uses remaining retained allowance and
+  scope metadata growth consumes lowering work before allocation.
+  Five additional fixtures authored, unrun. Further precision/coverage review
+  and actual scoped test execution remain pending.
 
 Exit: common mechanics can serve at least two real consumers without
 domain-specific logic in the engine. Resource and uncertainty behavior is tested.

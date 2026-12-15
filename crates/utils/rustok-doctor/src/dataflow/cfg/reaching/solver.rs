@@ -326,6 +326,18 @@ mod tests {
     }
 
     #[test]
+    fn copied_unknown_rhs_remains_uncertain_after_fixpoint() {
+        let item = syn::parse_str("fn f() { let x = opaque(); let y = x; y; }").unwrap();
+        let analysis = analysis(&item);
+        let solution = solve(&analysis);
+        let (node, binding) = read(&analysis, "y");
+        let facts = solution.at(node).unwrap().get(binding).unwrap();
+        assert!(facts.origins().has_unknown());
+        assert_eq!(facts.origins().candidates().unwrap().len(), 1);
+        assert_eq!(facts.constant(), &Constant::Unknown);
+    }
+
+    #[test]
     fn loop_converges_with_zero_iteration_and_backedge_alternatives() {
         let item = syn::parse_str("fn f(flag: bool) { let mut x = true; while flag { x = false; } x; }").unwrap();
         let analysis = analysis(&item);
