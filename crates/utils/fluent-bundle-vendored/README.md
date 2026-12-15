@@ -38,6 +38,9 @@ The local functional corrections are:
   variable records a resolver error instead of returning an unreported
   placeholder. Missing term-local selector variables still choose the default
   variant; external arguments do not populate term-local parameters.
+  Explicit `FluentValue::Error` arguments now report an unresolved variable
+  in both interpolation and selector evaluation instead of silently rendering
+  an empty value or executing the default branch.
 - `src/resolver/inline_expression.rs`: term calls save and restore the caller's
   local argument frame, including on failed nested references. Nested terms
   never inherit arguments implicitly, and returning from a term cannot expose

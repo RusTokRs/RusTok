@@ -649,3 +649,11 @@ are diagnosed through ordinary parser recovery even in raw FluentResource.
 The UI bundle builder no longer needs a second conditional full parse for
 comment validation. Regression sources cover mixed valid/invalid comment
 blocks, CRLF, EOF, recovery and schema/bundle admission. Verification pending.
+
+### Explicit resolver error arguments
+
+The vendored Fluent resolver diagnoses explicitly supplied `FluentValue::Error`
+variables during interpolation and selector evaluation. They cannot enter a
+selector's default branch. Omitted term-local selector parameters still use
+that branch without inheriting external arguments. Low-level regression
+sources cover both paths; scoped Rust verification remains pending.

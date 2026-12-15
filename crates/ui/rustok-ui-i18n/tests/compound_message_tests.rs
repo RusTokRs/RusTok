@@ -1538,3 +1538,58 @@ fn raw_runtime_parser_validates_comment_syntax_without_losing_following_entries(
         assert!(build_fluent_bundle("en", source).is_ok(), "{source}");
     }
 }
+
+#[test]
+fn explicit_error_arguments_are_not_omitted_optional_selectors() {
+    use fluent_bundle::{FluentArgs, FluentBundle, FluentResource, FluentValue};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    const SOURCE: &str = r#"
+select = { $value ->
+    [yes] Yes
+   *[other] { TOUCH() }
+}
+interpolate = { $value }
+-optional = { $value ->
+    [yes] Yes
+   *[other] { TOUCH() }
+}
+optional = { -optional }
+"#;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let mut bundle = FluentBundle::new(vec!["en".parse().unwrap()]);
+    bundle
+        .add_function("TOUCH", {
+            let calls = Arc::clone(&calls);
+            move |_, _| {
+                calls.fetch_add(1, Ordering::Relaxed);
+                "default".into()
+            }
+        })
+        .unwrap();
+    bundle
+        .add_resource(FluentResource::try_new(SOURCE.to_owned()).unwrap())
+        .unwrap();
+
+    let mut invalid = FluentArgs::new();
+    invalid.set("value", FluentValue::Error);
+    for key in ["select", "interpolate"] {
+        let message = bundle.get_message(key).unwrap();
+        let mut errors = Vec::new();
+        let _ = bundle.format_pattern(message.value().unwrap(), Some(&invalid), &mut errors);
+        assert!(!errors.is_empty(), "{key}");
+        assert_eq!(calls.load(Ordering::Relaxed), 0, "{key}");
+    }
+
+    let optional = bundle.get_message("optional").unwrap();
+    let mut errors = Vec::new();
+    assert_eq!(
+        bundle.format_pattern(optional.value().unwrap(), Some(&invalid), &mut errors),
+        "default"
+    );
+    assert!(errors.is_empty());
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+}

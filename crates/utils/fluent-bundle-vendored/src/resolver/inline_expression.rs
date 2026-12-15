@@ -128,6 +128,9 @@ impl<'bundle> WriteValue<'bundle> for ast::InlineExpression<&'bundle str> {
                 let args = scope.local_args.as_ref().or(scope.args);
 
                 if let Some(arg) = args.and_then(|args| args.get(id.name)) {
+                    if matches!(arg, FluentValue::Error) {
+                        return scope.write_ref_error(w, self);
+                    }
                     arg.write(w, scope)
                 } else {
                     // Interpolation requires a value even inside a term.
@@ -222,6 +225,11 @@ impl<'bundle> ResolveValue<'bundle> for ast::InlineExpression<&'bundle str> {
             Self::VariableReference { id } => {
                 if let Some(local_args) = &scope.local_args {
                     if let Some(arg) = local_args.get(id.name) {
+                        // An explicit error value is not an omitted optional parameter.
+                        if matches!(arg, FluentValue::Error) {
+                            scope.add_error(self.into());
+                            return FluentValue::Error;
+                        }
                         if let FluentValue::String(value) = arg {
                             if value.len() > scope.remaining_argument_bytes {
                                 scope.fail_output_limit();
@@ -232,6 +240,10 @@ impl<'bundle> ResolveValue<'bundle> for ast::InlineExpression<&'bundle str> {
                         return arg.clone();
                     }
                 } else if let Some(arg) = scope.args.and_then(|args| args.get(id.name)) {
+                    if matches!(arg, FluentValue::Error) {
+                        scope.add_error(self.into());
+                        return FluentValue::Error;
+                    }
                     if let FluentValue::String(value) = arg {
                         if value.len() > scope.remaining_argument_bytes {
                             scope.fail_output_limit();
