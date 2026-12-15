@@ -7,7 +7,7 @@ target work and evidence, not functionality that already exists.
 
 ## Resume here
 
-- Active implementation phase: **D01 — binding identity and execution scopes**.
+- Active implementation phase: **D02 — control-flow graph and reachability** (D01 verification pending).
 - D00.1, D00.2 and D00.4 recorded; D00.3 remains blocked on a checkout/toolchain
   for real report and performance evidence. D00 is not fully verified.
 - D01.1 implementation slice: binding table and bounded single-root Syn
@@ -23,8 +23,11 @@ target work and evidence, not functionality that already exists.
 - D01.4 implementation slice: shared cfg policy, test-only root/statement
   exclusion, optional access/root provenance, checked source byte mapping
   (BOM/shebang/Unicode/CRLF), with four new fixtures (not executed).
-- Next task: D01.5 focused source review and regression verification;
-  D01.1–D01.4 actual Rust checks remain pending, no production cutover.
+- D01.5 focused review: corrected cfg-local scope identity and bounded
+  test-only predicate descent; three regression fixtures added, not executed.
+- Next implementation task: D02.1 — bounded CFG nodes/edges and source origin.
+  D01 verification remains blocked; no production cutover or verified phase
+  closure. D02 implementation can proceed independently of execution evidence.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
 - Last completed source slice: `0c9c539` (direct SQL string mutations).
 - Initial binding core exists, compiled only in unit-test builds until the
@@ -714,6 +717,15 @@ proc-macro2 byte ranges plus the exact BOM/shebang prefix stripped by Syn;
 UTF-8 boundaries and source text are checked on demand. This is not Cargo
 feature evaluation, macro expansion or a production report-format change.
 
+D01.5 source review distinguishes conditional execution provenance from
+conditional shadowing within an entered lexical scope. Optional arms and
+blocks retain their local identities while optional declarations within that
+scope remain unknown. The shared cfg test-only predicate is bounded to 64
+levels; malformed or unresolved predicates cannot establish exclusion. The
+source review does not close D01 acceptance: cargo check/test/clippy/fmt,
+remediation gate and measured baseline are still blocked. Proceed with D02
+implementation without removing existing diagnostics or claiming parity.
+
 ### D02 — Control-flow graph and reachability
 
 - [ ] D02.1 — Lower supported statements and expressions into a small internal
@@ -972,8 +984,9 @@ be grounded in actual command output.
 | D01.2 | Implementation slice integrated; verification pending | Direct local access and transfer candidates recorded; three focused fixtures. Copy/move and alias semantics unresolved; opaque effects preserved. |
 | D01.3 | Implementation slice integrated; verification pending | Input main a02072b47e593671d1dbe9cd2338407675c8bc2a. File-root discovery, root-local bindings, unknown capture provenance, bounded aggregate traversal and pattern accounting; four fixtures. Type/pattern const expressions and macro expansions remain outside discovery; shared cfg handling D01.4. |
 | D01.4 | Implementation slice integrated; verification pending | Input main 4b630fe0a63de2b5da5db05799f02437d038ca60. Shared syntax policy, conditional subtree provenance and checked original UTF-8 range mapping; four fixtures. Span mapping is on-demand, not yet consumed by production reports. |
-| D01.5 | Next dependency-ready task | Review binding and root invariants and run available regression checks; retain explicit blocked verification. |
-| D02–D09 redesign | Not started | Follow ordered tasks above and update this checkpoint as slices land. |
+| D01.5 | Source review slice integrated; verification pending | Input main abc889534410c06047543f2687b18a2c48f6541b. Corrected optional scope-local binding resolution; shared cfg predicate recursion is bounded and malformed multi-predicate cfg is not treated as test-only. Three regression fixtures. Environment rechecked: no cargo/rustc/rustfmt or checkout; tests/gates not run. |
+| D02.1 | Next implementation task | Introduce bounded CFG representation and lowering; preserve unresolved D01 acceptance evidence. |
+| D02–D09 redesign | Not started | Follow ordered tasks above and update this checkpoint as slices land; D01 execution evidence remains pending. |
 
 No compiled/test/benchmark evidence was obtained while authoring this plan.
 The GitHub connector permits source and diff review but the project toolchain

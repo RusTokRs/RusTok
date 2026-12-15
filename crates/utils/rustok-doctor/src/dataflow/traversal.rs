@@ -58,6 +58,7 @@ struct Root {
     nesting: usize,
     external: bool,
     optional: bool,
+    optional_binding: bool,
     failure: Option<Limit>,
 }
 
@@ -117,6 +118,7 @@ impl Root {
             nesting: limits.nesting,
             external: false,
             optional: false,
+            optional_binding: false,
             failure: None,
         }
     }
@@ -157,9 +159,13 @@ impl Root {
             return;
         }
         let previous = self.optional;
-        self.optional |= conditional(attrs);
+        let previous_binding = self.optional_binding;
+        let optional = conditional(attrs);
+        self.optional |= optional;
+        self.optional_binding |= optional;
         run(self);
         self.optional = previous;
+        self.optional_binding = previous_binding;
     }
 
     fn record(&mut self, result: Result<(), Limit>) {
@@ -201,7 +207,12 @@ impl Root {
             self.failure = Some(limit);
             return;
         }
+        // A new lexical scope only exists on the paths that enter it. An
+        // enclosing cfg does not by itself make declarations in it optional
+        // relative to uses in the same scope.
+        let previous_binding = std::mem::take(&mut self.optional_binding);
         run(self);
+        self.optional_binding = previous_binding;
         // INVARIANT: this scope was successfully entered above.
         let _exited = self.bindings.exit();
     }
@@ -210,7 +221,7 @@ impl Root {
         if self.failure.is_some() {
             return;
         }
-        let result = self.bindings.declare_bounded(pattern, optional || self.optional, refutable, &mut self.remaining);
+        let result = self.bindings.declare_bounded(pattern, optional || self.optional_binding, refutable, &mut self.remaining);
         self.record(result);
     }
 
@@ -382,7 +393,7 @@ impl<'ast> Visit<'ast> for Root {
                         break;
                     }
                     this.with_attrs(&arm.attrs, |this| this.scoped(|this| {
-                        this.declare(&arm.pat, conditional(&arm.attrs), true);
+                        this.declare(&arm.pat, false, true);
                         if let Some((_, guard)) = &arm.guard {
                             this.visit_expr(guard);
                         }
@@ -1006,6 +1017,34 @@ trait Contract {
         assert!(root.uses.iter().filter(|u| u.origin.start().line == 2).all(|u| u.optional));
         assert!(declaration_lines(&root, 5).is_empty());
         assert!(root.uses.iter().filter(|u| u.origin.start().line == 6).all(|u| u.optional));
+    }
+
+    #[test]
+    fn cfg_enclosing_scope_does_not_make_its_local_bindings_ambiguous() {
+        let root = resolve(r#"fn run(value: u8) {
+    #[cfg(feature = "extra")] {
+        let value = 1;
+        observe(value);
+        #[cfg(feature = "nested")] let value = 2;
+        observe(value);
+        let value = 3;
+        observe(value);
+    }
+    observe(value);
+    match value {
+        #[cfg(feature = "extra")] mut value => observe(value),
+        _ => observe(value),
+    }
+}"#);
+        assert_eq!(declaration_lines(&root, 4), [None, Some(3)]);
+        assert_eq!(declaration_lines(&root, 6), [None, None]);
+        assert_eq!(declaration_lines(&root, 8), [None, Some(7)]);
+        assert_eq!(declaration_lines(&root, 10), [None, Some(1)]);
+        assert_eq!(declaration_lines(&root, 12), [None, Some(12)]);
+        assert_eq!(declaration_lines(&root, 13), [None, Some(1)]);
+        assert!(root.uses.iter().filter(|u| u.origin.start().line == 4).all(|u| u.optional));
+        assert!(root.uses.iter().filter(|u| u.origin.start().line == 12).all(|u| u.optional));
+        assert!(root.uses.iter().filter(|u| u.origin.start().line == 13).all(|u| !u.optional));
     }
 
     #[test]
