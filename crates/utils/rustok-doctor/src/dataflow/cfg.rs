@@ -9,6 +9,7 @@ use crate::syntax::{conditional_attributes, expression_attributes, is_test_item,
 const MAX_NODES: usize = 8_192;
 const MAX_EDGES: usize = 32_768;
 const MAX_DEPTH: usize = 128;
+const MAX_LOWERING_WORK: usize = 65_536;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct NodeId(usize);
@@ -43,6 +44,10 @@ enum NodeKind<'ast> {
     Entry,
     Exit,
     Evaluate(&'ast Expr),
+    /// Operands have already been evaluated; call effects are unresolved.
+    Call(&'ast Expr),
+    /// Direct syntactic local-place write after evaluating the RHS.
+    Assign(&'ast syn::ExprAssign),
     Bind(&'ast Local),
     Deferred(&'ast Expr),
     Condition(&'ast Expr),
@@ -75,6 +80,7 @@ enum GraphError {
     Nesting,
     InvalidNode,
     QueryWork,
+    LoweringWork,
 }
 
 #[derive(Clone, Copy)]
@@ -82,6 +88,7 @@ struct Limits {
     nodes: usize,
     edges: usize,
     depth: usize,
+    work: usize,
 }
 
 impl Default for Limits {
@@ -90,6 +97,7 @@ impl Default for Limits {
             nodes: MAX_NODES,
             edges: MAX_EDGES,
             depth: MAX_DEPTH,
+            work: MAX_LOWERING_WORK,
         }
     }
 }
@@ -261,11 +269,12 @@ struct Target<'ast> {
 struct Lower<'ast> {
     graph: Graph<'ast>,
     targets: Vec<Target<'ast>>,
+    remaining: usize,
 }
 
 impl<'ast> Lower<'ast> {
     fn block(block: &'ast Block, limits: Limits) -> Result<Graph<'ast>, GraphError> {
-        let mut lower = Self { graph: Graph::new(limits)?, targets: Vec::new() };
+        let mut lower = Self { graph: Graph::new(limits)?, targets: Vec::new(), remaining: limits.work };
         let entry = lower.graph.entry;
         let tail = lower.statements(block, entry, limits.depth)?;
         let exit = lower.graph.exit;
@@ -274,12 +283,17 @@ impl<'ast> Lower<'ast> {
     }
 
     fn expression(expression: &'ast Expr, limits: Limits) -> Result<Graph<'ast>, GraphError> {
-        let mut lower = Self { graph: Graph::new(limits)?, targets: Vec::new() };
+        let mut lower = Self { graph: Graph::new(limits)?, targets: Vec::new(), remaining: limits.work };
         let entry = lower.graph.entry;
         let tail = lower.expr(expression, entry, limits.depth)?;
         let exit = lower.graph.exit;
         lower.graph.connect(tail, exit, EdgeKind::Normal)?;
         Ok(lower.graph)
+    }
+
+    fn charge(&mut self) -> Result<(), GraphError> {
+        self.remaining = self.remaining.checked_sub(1).ok_or(GraphError::LoweringWork)?;
+        Ok(())
     }
 
     fn append(
@@ -305,6 +319,14 @@ impl<'ast> Lower<'ast> {
                 self.graph.connect(node, header, EdgeKind::UnknownExit)?;
             }
         }
+        Ok(node)
+    }
+
+    fn call_effect(&mut self, from: NodeId, expr: &'ast Expr) -> Result<NodeId, GraphError> {
+        let node = self.append(from, NodeKind::Call(expr), expr.span())?;
+        // The callee may diverge or unwind but cannot perform a lexical
+        // break/continue in its caller. Operand transfers were lowered above.
+        self.graph.connect(node, self.graph.exit, EdgeKind::UnknownExit)?;
         Ok(node)
     }
 
@@ -384,6 +406,7 @@ impl<'ast> Lower<'ast> {
     }
 
     fn statements(&mut self, block: &'ast Block, mut tail: NodeId, depth: usize) -> Result<NodeId, GraphError> {
+        self.charge()?;
         let depth = depth.checked_sub(1).ok_or(GraphError::Nesting)?;
         for statement in &block.stmts {
             tail = self.statement(statement, tail, depth)?;
@@ -392,6 +415,7 @@ impl<'ast> Lower<'ast> {
     }
 
     fn statement(&mut self, stmt: &'ast Stmt, from: NodeId, depth: usize) -> Result<NodeId, GraphError> {
+        self.charge()?;
         let depth = depth.checked_sub(1).ok_or(GraphError::Nesting)?;
         match stmt {
             Stmt::Expr(expr, _) => self.expr(expr, from, depth),
@@ -438,6 +462,7 @@ impl<'ast> Lower<'ast> {
     }
 
     fn expr(&mut self, expr: &'ast Expr, from: NodeId, depth: usize) -> Result<NodeId, GraphError> {
+        self.charge()?;
         let depth = depth.checked_sub(1).ok_or(GraphError::Nesting)?;
         let attrs = expression_attributes(expr);
         if is_test_item(attrs) {
@@ -475,6 +500,7 @@ impl<'ast> Lower<'ast> {
         no: NodeId,
         depth: usize,
     ) -> Result<(), GraphError> {
+        self.charge()?;
         let depth = depth.checked_sub(1).ok_or(GraphError::Nesting)?;
         let attrs = expression_attributes(expr);
         if is_test_item(attrs) || conditional_attributes(attrs) {
@@ -532,6 +558,7 @@ impl<'ast> Lower<'ast> {
         let mut next = self.expr(&value.expr, from, depth)?;
         let join = self.join(value.span())?;
         for arm in &value.arms {
+            self.charge()?;
             if is_test_item(&arm.attrs) {
                 continue;
             }
@@ -637,6 +664,26 @@ impl<'ast> Lower<'ast> {
             Expr::Paren(value) => self.expr(&value.expr, from, depth),
             Expr::Group(value) => self.expr(&value.expr, from, depth),
             Expr::Lit(_) | Expr::Path(_) => self.append(from, NodeKind::Evaluate(expr), expr.span()),
+            Expr::Call(value) => {
+                let mut tail = self.expr(&value.func, from, depth)?;
+                for argument in &value.args {
+                    tail = self.expr(argument, tail, depth)?;
+                }
+                self.call_effect(tail, expr)
+            }
+            Expr::MethodCall(value) => {
+                let mut tail = self.expr(&value.receiver, from, depth)?;
+                for argument in &value.args {
+                    tail = self.expr(argument, tail, depth)?;
+                }
+                self.call_effect(tail, expr)
+            }
+            Expr::Assign(value) if matches!(value.left.as_ref(), Expr::Path(path)
+                if path.qself.is_none() && path.path.get_ident().is_some() && path.attrs.is_empty()) =>
+            {
+                let tail = self.expr(&value.right, from, depth)?;
+                self.append(tail, NodeKind::Assign(value), expr.span())
+            }
             Expr::Closure(_) | Expr::Async(_) => self.append(from, NodeKind::Deferred(expr), expr.span()),
             Expr::If(value) => {
                 let yes = self.join(value.then_branch.span())?;
@@ -733,7 +780,7 @@ mod tests {
 
     #[test]
     fn unsupported_flow_has_unknown_exit_but_deferred_body_is_not_executed() {
-        let block = block("{\n let f = || { return 1; };\n unsupported();\n 2\n}");
+        let block = block("{\n let f = || { return 1; };\n unsupported!();\n 2\n}");
         let graph = Lower::block(&block, Limits::default()).unwrap_or_else(|e| panic!("{e:?}"));
         let NodeKind::Deferred(expr) = &graph.nodes[2].kind else { panic!("deferred node"); };
         assert!(matches!(expr, Expr::Closure(_)));
@@ -983,6 +1030,59 @@ mod tests {
         let mut budget = QueryBudget { remaining: 0 };
         assert_eq!(graph.dominates(graph.entry, graph.exit, &mut budget), Err(GraphError::QueryWork));
         assert_eq!(graph.may_reach(graph.entry, NodeId(usize::MAX), &mut budget), Err(GraphError::InvalidNode));
+    }
+
+    #[test]
+    fn call_operands_preserve_early_returns_and_question_mark_order() {
+        let source = block("{ invoke(first?, { return rejected; }, last); after; }");
+        let graph = Lower::block(&source, Limits::default()).expect("graph");
+        let reached = reachable_from(&graph, graph.entry);
+        assert!(reached[evaluation(&graph, "first").0]);
+        assert!(reached[evaluation(&graph, "rejected").0]);
+        assert!(!reached[evaluation(&graph, "last").0]);
+        assert!(!reached[evaluation(&graph, "after").0]);
+        let tried = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::Try)).unwrap();
+        assert!(tried.successors.contains(&Edge { target: graph.exit, kind: EdgeKind::TryResidual }));
+        let source = block("{ receiver.method(input?, last); after; }");
+        let graph = Lower::block(&source, Limits::default()).expect("graph");
+        let mut budget = QueryBudget::default();
+        assert_eq!(graph.dominates(evaluation(&graph, "receiver"), evaluation(&graph, "input"), &mut budget), Ok(true));
+        assert_eq!(graph.dominates(evaluation(&graph, "input"), evaluation(&graph, "last"), &mut budget), Ok(true));
+    }
+
+    #[test]
+    fn calls_cannot_lexically_break_the_callers_loop_but_arguments_can() {
+        let source = block("{ loop { invoke(); } after; }");
+        let graph = Lower::block(&source, Limits::default()).expect("graph");
+        assert!(!reachable_from(&graph, graph.entry)[evaluation(&graph, "after").0]);
+        let source = block("{ loop { invoke({ break; }); } after; }");
+        let graph = Lower::block(&source, Limits::default()).expect("graph");
+        assert!(reachable_from(&graph, graph.entry)[evaluation(&graph, "after").0]);
+    }
+
+    #[test]
+    fn direct_assignment_is_reached_only_after_rhs_completes() {
+        let source = block("{ target = input?; after; }");
+        let graph = Lower::block(&source, Limits::default()).expect("graph");
+        let assignment = graph.nodes.iter().position(|node| matches!(&node.kind, NodeKind::Assign(_))).unwrap();
+        let tried = graph.nodes.iter().find(|node| matches!(&node.kind, NodeKind::Try)).unwrap();
+        let residual = tried.successors.iter().find(|edge| edge.kind == EdgeKind::TryResidual).unwrap();
+        assert!(!reachable_from(&graph, residual.target)[assignment]);
+        let success = tried.successors.iter().find(|edge| edge.kind == EdgeKind::TrySuccess).unwrap();
+        assert!(reachable_from(&graph, success.target)[assignment]);
+        let source = block("{ target = { return rejected; }; after; }");
+        let graph = Lower::block(&source, Limits::default()).expect("graph");
+        let reached = reachable_from(&graph, graph.entry);
+        assert!(!reached[evaluation(&graph, "after").0]);
+        assert!(graph.nodes.iter().zip(reached).all(|(node, reachable)| !matches!(&node.kind, NodeKind::Assign(_)) || !reachable));
+    }
+
+    #[test]
+    fn skipped_statements_and_match_arms_consume_lowering_budget() {
+        let source = block("{ #[cfg(test)] hidden; #[cfg(test)] hidden; #[cfg(test)] hidden; }");
+        assert!(matches!(Lower::block(&source, Limits { work: 3, ..Limits::default() }), Err(GraphError::LoweringWork)));
+        let source = block("{ match input { #[cfg(test)] _ => hidden, #[cfg(test)] _ => hidden, _ => visible } }");
+        assert!(matches!(Lower::block(&source, Limits { work: 6, ..Limits::default() }), Err(GraphError::LoweringWork)));
     }
 
     #[test]

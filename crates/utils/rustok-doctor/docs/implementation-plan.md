@@ -7,7 +7,7 @@ target work and evidence, not functionality that already exists.
 
 ## Resume here
 
-- Active implementation phase: **D02 — control-flow graph and reachability** (D01 verification pending).
+- Active implementation phase: **D03 — shared data-flow facts and transfer engine** (D01/D02 verification pending).
 - D00.1, D00.2 and D00.4 recorded; D00.3 remains blocked on a checkout/toolchain
   for real report and performance evidence. D00 is not fully verified.
 - D01.1 implementation slice: binding table and bounded single-root Syn
@@ -37,8 +37,12 @@ target work and evidence, not functionality that already exists.
 - D02.4 implementation slice: forward/reverse adjacency, budgeted reachability
   and focused structural dominance queries; four regression fixtures added
   (not executed). Existing CFG tests now use the common traversal.
-- Next task: D02.5 final CFG source review and regression evidence, then D03.
-  No verified phase closure or production cutover.
+- D02.5 source review: calls/method calls lower operands before unknown call
+  effects; direct syntactic assignment lowers RHS before write; lowering work
+  includes skipped statements/arms. Four regression fixtures added, not executed.
+- Next implementation task: D03.1 — map definitions and uses onto CFG nodes
+  and compute reaching definitions. D01/D02 verification remains pending;
+  no verified phase closure or production cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
 - Last completed source slice: `0c9c539` (direct SQL string mutations).
 - Initial binding core exists, compiled only in unit-test builds until the
@@ -800,6 +804,18 @@ preserved through mutation. Queries share an initial 500,000-unit root budget
 explicitly on exhaustion and return no partial proof. Aggregate file budget
 integration and actual verification remain pending. No dense dominator matrix.
 
+D02.5 review fixes opaque call lowering that previously hid explicit
+argument-level returns and residual exits. Calls/method calls evaluate their
+operands before an unknown call effect; a callee cannot lexically jump to
+its caller's loop labels. Simple unqualified assignment places get an
+explicit write node after RHS evaluation; qualified/projected/compound places
+remain opaque. Lowering work has a separate 65,536-unit ceiling, including
+skipped statements and match arms. The new write/call nodes are syntactic,
+not resolved types or proof of purity. Remaining work includes mapping these
+nodes to root-local bindings, scope exits, aggregate budgets and production
+status. Four focused fixtures added, not executed; D02 acceptance remains
+open, but D03 implementation can begin.
+
 ### D03 — Shared data-flow facts and transfer engine
 
 - [ ] D03.1 — Implement def-use/use-def links and reaching definitions over
@@ -1043,8 +1059,9 @@ be grounded in actual command output.
 | D02.2 | Implementation slice; verification pending | Input main 3c1ecd27da036901ded6e13d89178b85f302280f. Explicit conditional/guard/pattern/return/residual paths and detached continuations; five fixtures. No type-based exhaustiveness or nested opaque expression semantics. |
 | D02.3 | Implementation slice; verification pending | Input main 00bc112b2ad34d2917d1b944d6efc874b8fc8306. Loop/iterator paths, labeled targets, detached control transfers and conservative opaque transfers; five fixtures. No compiler evidence. |
 | D02.4 | Implementation slice; verification pending | Input main 0f72cb29f4d901f35874734b7ee32223f6e63b39. Reverse adjacency, bounded may-reach and non-vacuous structural domination, including opaque/cfg paths. Four fixtures; no compiler evidence. |
-| D02.5 | Next implementation task | Review lowering/query invariants and available regression evidence before D03. |
-| D03–D09 redesign | Not started | Follow ordered tasks above; D01/D02 execution evidence remains pending. |
+| D02.5 | Source review slice; verification pending | Input main 5fff2ad4c0796d53b3603aee91a20b105d7b71ec. Explicit operand ordering, direct assignment nodes, call effects distinct from lexical transfers, and bounded lowering work; four fixtures. No Rust execution evidence. |
+| D03.1 | Next implementation task | Integrate binding/CFG correspondence and reaching definitions. |
+| D03–D09 redesign | Implementation pending | Follow ordered tasks above; D01/D02 execution evidence remains pending. |
 
 No compiled/test/benchmark evidence was obtained while authoring this plan.
 The GitHub connector permits source and diff review but the project toolchain
