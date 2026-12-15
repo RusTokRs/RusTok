@@ -579,3 +579,82 @@ money = { CURRENCY($amount, currency: "USD") }
         }
     }
 }
+
+#[test]
+fn impossible_direct_formatter_compositions_fail_at_admission() {
+    use rustok_ui_i18n::{build_fluent_bundle, extract_locale_entry_schemas};
+    for source in [
+        r#"value = { NUMBER(PERCENT($n)) }"#,
+        r#"value = { PERCENT(CURRENCY($n, currency: "USD")) }"#,
+        r#"value = { CURRENCY(NUMBER($n), currency: "USD") }"#,
+        r#"value = { NUMBER(NUMBER($n), style: "currency", currency: "USD") }"#,
+        r#"value = { PERCENT(DATETIME($n)) }"#,
+        r#"value = { NUMBER(DATETIME($n)) }"#,
+    ] {
+        let source = format!("{source}\n");
+        assert!(matches!(build_fluent_bundle("en", &source), Err(BundleBuildError::InvalidNumber { .. })), "{source}");
+        assert!(matches!(extract_locale_entry_schemas("en", &source), Err(BundleBuildError::InvalidNumber { .. })), "{source}");
+    }
+    let source = "value = { DATETIME(PERCENT($n)) }\n";
+    assert!(matches!(build_fluent_bundle("en", source), Err(BundleBuildError::InvalidDateTime { .. })));
+    assert!(matches!(extract_locale_entry_schemas("en", source), Err(BundleBuildError::InvalidDateTime { .. })));
+    for source in [
+        "value = { NUMBER(NUMBER($n)) }\n",
+        "value = { PERCENT(NUMBER($n)) }\n",
+        "value = { DATETIME(NUMBER($n)) }\n",
+        "value = { DATETIME(DATETIME($n)) }\n",
+    ] {
+        assert!(build_fluent_bundle("en", source).is_ok(), "{source}");
+        assert!(extract_locale_entry_schemas("en", source).is_ok(), "{source}");
+    }
+}
+
+#[test]
+fn failed_formatters_do_not_return_partial_messages_or_fall_through_to_other_locales() {
+    const EN: &str = r#"
+number = Fallback { $n }
+date = Fallback { $n }
+money = Fallback { $n }
+percent = Fallback { $n }
+field = Field
+    .label = Fallback { $n }
+missing = Missing only in primary
+"#;
+    const DE: &str = r#"
+number = Prefix { NUMBER($n) } suffix
+date = Prefix { DATETIME($n) } suffix
+money = Prefix { CURRENCY($n, currency: "USD") } suffix
+percent = Prefix { PERCENT($n) } suffix
+field = Field
+    .label = Prefix { NUMBER($n) } suffix
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en", EN), ("de", DE)];
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    let args = fluent_args!(n = "invalid");
+    for key in ["number", "date", "money", "percent"] {
+        for result in [
+            eager.try_format(Some("de"), key, Some(&args)),
+            lazy.try_format(Some("de"), key, Some(&args)),
+            prepared.try_format(Some("de"), key, Some(&args)),
+        ] {
+            if key == "date" {
+                assert!(matches!(result, Err(I18nError::DateTimeFormattingFailed { .. })));
+            } else {
+                assert!(matches!(result, Err(I18nError::NumericFormattingFailed { .. })));
+            }
+        }
+        assert_eq!(eager.format(Some("de"), key, Some(&args), "terminal fallback"), "terminal fallback");
+    }
+    for result in [
+        eager.try_format_attribute(Some("de"), "field", "label", Some(&args)),
+        lazy.try_format_attribute(Some("de"), "field", "label", Some(&args)),
+        prepared.try_format_attribute(Some("de"), "field", "label", Some(&args)),
+    ] {
+        assert!(matches!(result, Err(I18nError::NumericFormattingFailed { .. })));
+    }
+    assert_eq!(prepared.try_format(Some("de"), "missing", None).unwrap(), "Missing only in primary");
+    let valid = fluent_args!(n = 1);
+    assert_eq!(prepared.try_format(Some("de"), "number", Some(&valid)).unwrap().replace(['\u{2068}', '\u{2069}'], ""), "Prefix 1 suffix");
+}

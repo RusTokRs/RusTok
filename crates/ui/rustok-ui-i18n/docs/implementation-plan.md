@@ -924,3 +924,23 @@ Next runtime changes require its repository-prescribed build and dist check,
 which are unavailable in this session. Matching vectors and separate
 default-policy regressions are authored, not executed. Default date style,
 currency admission and percent defaults still need Next implementation work.
+
+### Strict formatter admission and terminal fallback
+
+Rust rejects statically impossible direct compositions of built-in functions
+before resolution: localized currency/percent display is not another
+formatter's domain input, typed DATETIME is not a numeric operand, and
+NUMBER is not an exact currency string. Valid NUMBER-to-NUMBER,
+NUMBER-to-PERCENT, NUMBER-to-DATETIME and DATETIME-to-DATETIME compositions
+remain supported. This is deliberately not a general expression type checker;
+dynamic input still uses runtime validation.
+
+Regression vectors distinguish a missing message (locale fallback allowed)
+from a present message or attribute whose formatter fails (terminal error,
+no partial output or fallback-locale substitution). Next's NUMBER/DATETIME
+strict translation path already follows the terminal-error policy. Next's
+legacy CURRENCY/PERCENT callbacks still coerce inputs and may return display
+fallback text without a resolver error; catalog checking also does not yet
+validate those two built-ins. NUMBER(DATETIME(...)) remains a separate
+cross-runtime difference. Do not claim full strict parity until Next source
+and generated artifacts can be rebuilt together. Tests remain unexecuted.

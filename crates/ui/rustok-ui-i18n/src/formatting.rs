@@ -167,6 +167,34 @@ pub(crate) fn validate_pattern_formatting(
                 if id.name == crate::bundle::DATETIME_FUNCTION && !valid_datetime_call(arguments) {
                     return Err(error(FormattingFailure::DateTime));
                 }
+                // A direct nested built-in has a known result kind. Reject
+                // impossible compositions at admission instead of trying to
+                // parse localized display text as a domain decimal or date.
+                if let [inner @ ast::InlineExpression::FunctionReference {
+                    id: inner_id, ..
+                }] = arguments.positional.as_slice() {
+                    let outer_is_date = id.name == crate::bundle::DATETIME_FUNCTION;
+                    let outer_is_currency = id.name == crate::bundle::CURRENCY_FUNCTION
+                        || (id.name == crate::bundle::NUMBER_FUNCTION
+                            && arguments.named.iter().any(|arg| {
+                                arg.name.name == "style"
+                                    && matches!(&arg.value, ast::InlineExpression::StringLiteral { value }
+                                        if fluent_syntax::unicode::unescape_unicode_to_string(value).as_ref() == "currency")
+                            }));
+                    let inner_is_date = inner_id.name == crate::bundle::DATETIME_FUNCTION;
+                    let inner_is_number = inner_id.name == crate::bundle::NUMBER_FUNCTION
+                        && !is_display_number_selector(inner);
+                    if is_display_number_selector(inner)
+                        || (inner_is_date && !outer_is_date)
+                        || (inner_is_number && outer_is_currency)
+                    {
+                        return Err(error(if outer_is_date {
+                            FormattingFailure::DateTime
+                        } else {
+                            FormattingFailure::Number
+                        }));
+                    }
+                }
                 pending.extend(arguments.positional.iter().map(Pending::Inline));
                 pending.extend(
                     arguments
