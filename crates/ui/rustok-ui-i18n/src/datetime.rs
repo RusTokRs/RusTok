@@ -21,9 +21,10 @@ use chrono_tz::Tz;
 use fluent_bundle::types::FluentType;
 use fluent_bundle::{FluentArgs, FluentValue};
 use fluent_syntax::{ast, unicode::unescape_unicode_to_string};
-use icu_datetime::fieldsets::{T, YMD, YMDE, YMDET, YMDT};
+use icu_datetime::fieldsets::enums::{CalendarPeriodFieldSet, DateFieldSet};
+use icu_datetime::fieldsets::{D, DE, E, M, MD, MDE, T, Y, YM, YMD, YMDE, YMDET, YMDT};
 use icu_datetime::input::{Date, DateTime, Time};
-use icu_datetime::options::{Alignment, SubsecondDigits};
+use icu_datetime::options::{Alignment, Length, SubsecondDigits, YearStyle};
 use icu_datetime::{DateTimeFormatter, DateTimeFormatterPreferences, NoCalendarFormatter};
 use icu_locale::Locale;
 
@@ -102,6 +103,8 @@ impl std::error::Error for DateTimeFormatError {}
 enum Formatter {
     Date(Box<DateTimeFormatter<YMD>>),
     FullDate(Box<DateTimeFormatter<YMDE>>),
+    DateComponents(Box<DateTimeFormatter<DateFieldSet>>),
+    CalendarPeriod(Box<DateTimeFormatter<CalendarPeriodFieldSet>>),
     Time(Box<NoCalendarFormatter<T>>),
     DateTime(Box<DateTimeFormatter<YMDT>>),
     FullDateTime(Box<DateTimeFormatter<YMDET>>),
@@ -179,6 +182,21 @@ impl UiDateTimeFormatter {
                     }
                 }
             }
+        }
+        .map_err(|_| DateTimeFormatError::FormatterUnavailable)?;
+        Ok(Self { formatter })
+    }
+
+    fn from_date_components(
+        prefs: DateTimeFormatterPreferences,
+        components: DateComponents,
+    ) -> Result<Self, DateTimeFormatError> {
+        let fields = components.field_set().ok_or(DateTimeFormatError::MissingStyle)?;
+        let formatter = match fields {
+            DateComponentFields::Date(fields) => DateTimeFormatter::try_new(prefs, fields)
+                .map(|formatter| Formatter::DateComponents(Box::new(formatter))),
+            DateComponentFields::Period(fields) => DateTimeFormatter::try_new(prefs, fields)
+                .map(|formatter| Formatter::CalendarPeriod(Box::new(formatter))),
         }
         .map_err(|_| DateTimeFormatError::FormatterUnavailable)?;
         Ok(Self { formatter })
@@ -265,6 +283,8 @@ impl UiDateTimeFormatter {
         match &self.formatter {
             Formatter::Date(formatter) => return Ok(formatter.format(&date).to_string()),
             Formatter::FullDate(formatter) => return Ok(formatter.format(&date).to_string()),
+            Formatter::DateComponents(formatter) => return Ok(formatter.format(&date).to_string()),
+            Formatter::CalendarPeriod(formatter) => return Ok(formatter.format(&date).to_string()),
             _ => {}
         }
         let datetime = datetime.ok_or(DateTimeFormatError::MissingTime)?;
@@ -278,6 +298,8 @@ impl UiDateTimeFormatter {
         let result = match &self.formatter {
             Formatter::Date(formatter) => formatter.format(&date).to_string(),
             Formatter::FullDate(formatter) => formatter.format(&date).to_string(),
+            Formatter::DateComponents(formatter) => formatter.format(&date).to_string(),
+            Formatter::CalendarPeriod(formatter) => formatter.format(&date).to_string(),
             Formatter::Time(formatter) => formatter.format(&time).to_string(),
             Formatter::DateTime(formatter) => {
                 formatter.format(&DateTime { date, time }).to_string()
@@ -490,11 +512,118 @@ impl TimeComponents {
     }
 }
 
+// ICU4X supplies complete locale patterns for these field sets, not arbitrary
+// independently sized fields. Reject combinations that cannot be expressed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum MonthWidth {
+    Numeric,
+    TwoDigit,
+    Short,
+    Long,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+struct DateComponents {
+    year: bool,
+    month: Option<MonthWidth>,
+    day: Option<bool>, // true requests two-digit column alignment
+    weekday: Option<bool>, // true requests a long name
+    era: bool,
+}
+
+enum DateComponentFields {
+    Date(DateFieldSet),
+    Period(CalendarPeriodFieldSet),
+}
+
+impl DateComponents {
+    fn is_empty(self) -> bool {
+        self == Self::default()
+    }
+
+    fn field_set(self) -> Option<DateComponentFields> {
+        // The ICU year style can request an era but not an independent era
+        // width. Admit only the abbreviated era with a standalone year or
+        // a numeric date; other ECMA-402 era combinations remain unsupported.
+        if self.era
+            && (!self.year
+                || self.weekday.is_some()
+                || matches!(self.month, Some(MonthWidth::Short | MonthWidth::Long)))
+        {
+            return None;
+        }
+        let year_style = if self.era { YearStyle::WithEra } else { YearStyle::Full };
+        let length = match self.month {
+            Some(MonthWidth::Long) => Length::Long,
+            Some(MonthWidth::Short) => Length::Medium,
+            Some(MonthWidth::Numeric | MonthWidth::TwoDigit) => Length::Short,
+            None if self.weekday == Some(true) => Length::Long,
+            None if self.weekday == Some(false) => Length::Medium,
+            None if self.year => Length::Medium,
+            None => Length::Short,
+        };
+        // Column alignment applies to all numeric fields in the pattern.
+        // Do not silently change one requested width to match another.
+        if let (Some(month), Some(day_padded)) = (self.month, self.day) {
+            if matches!(month, MonthWidth::Numeric | MonthWidth::TwoDigit)
+                && (month == MonthWidth::TwoDigit) != day_padded
+            {
+                return None;
+            }
+        }
+        if let (Some(_), Some(long_weekday)) = (self.month, self.weekday) {
+            if long_weekday != (length == Length::Long) {
+                return None;
+            }
+        }
+        let alignment = if self.month == Some(MonthWidth::TwoDigit) || self.day == Some(true) {
+            Alignment::Column
+        } else {
+            Alignment::Auto
+        };
+        use DateComponentFields::{Date, Period};
+        Some(match (self.year, self.month.is_some(), self.day.is_some(), self.weekday.is_some()) {
+            (true, false, false, false) => Period(CalendarPeriodFieldSet::Y(
+                Y::medium().with_year_style(year_style),
+            )),
+            (false, true, false, false) => Period(CalendarPeriodFieldSet::M(
+                M::medium().with_length(length).with_alignment(alignment),
+            )),
+            (true, true, false, false) => Period(CalendarPeriodFieldSet::YM(
+                YM::medium().with_length(length).with_alignment(alignment).with_year_style(year_style),
+            )),
+            (false, false, true, false) => Date(DateFieldSet::D(
+                D::short().with_alignment(alignment),
+            )),
+            (false, false, false, true) => Date(DateFieldSet::E(
+                E::medium().with_length(length),
+            )),
+            (false, false, true, true) => Date(DateFieldSet::DE(
+                DE::medium().with_length(length).with_alignment(alignment),
+            )),
+            (false, true, true, false) => Date(DateFieldSet::MD(
+                MD::medium().with_length(length).with_alignment(alignment),
+            )),
+            (false, true, true, true) => Date(DateFieldSet::MDE(
+                MDE::medium().with_length(length).with_alignment(alignment),
+            )),
+            (true, true, true, false) => Date(DateFieldSet::YMD(
+                YMD::medium().with_length(length).with_alignment(alignment).with_year_style(year_style),
+            )),
+            (true, true, true, true) => Date(DateFieldSet::YMDE(
+                YMDE::medium().with_length(length).with_alignment(alignment).with_year_style(year_style),
+            )),
+            _ => return None,
+        })
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 struct DateTimeOptions {
     date: Option<UiDateStyle>,
     time: Option<UiTimeStyle>,
     components: TimeComponents,
+    date_components: DateComponents,
     zone: Option<Tz>,
     preferences: DateTimeFormatterPreferences,
     has_preferences: bool,
@@ -524,6 +653,7 @@ fn parse_styles(
         mut date,
         mut time,
         mut components,
+        mut date_components,
         mut zone,
         mut preferences,
         mut has_preferences,
@@ -560,6 +690,25 @@ fn parse_styles(
             }),
             "minute" if value.as_ref() == "2-digit" => components.minute = true,
             "second" if value.as_ref() == "2-digit" => components.second = true,
+            "year" if value.as_ref() == "numeric" => date_components.year = true,
+            "month" => date_components.month = Some(match value.as_ref() {
+                "numeric" => MonthWidth::Numeric,
+                "2-digit" => MonthWidth::TwoDigit,
+                "short" => MonthWidth::Short,
+                "long" => MonthWidth::Long,
+                _ => return None,
+            }),
+            "day" => date_components.day = Some(match value.as_ref() {
+                "numeric" => false,
+                "2-digit" => true,
+                _ => return None,
+            }),
+            "weekday" => date_components.weekday = Some(match value.as_ref() {
+                "short" => false,
+                "long" => true,
+                _ => return None,
+            }),
+            "era" if value.as_ref() == "short" => date_components.era = true,
             "timeZone" => zone = Some(parse_time_zone(value).ok()?),
             "calendar" => {
                 preferences.calendar_algorithm =
@@ -578,7 +727,9 @@ fn parse_styles(
             _ => return None,
         }
     }
-    if !components.is_empty() && (date.is_some() || time.is_some()) {
+    if (!components.is_empty() || !date_components.is_empty())
+        && (date.is_some() || time.is_some() || (!components.is_empty() && !date_components.is_empty()))
+    {
         return None;
     }
     // Keep the implicit default out of the inherited options: an outer
@@ -587,6 +738,7 @@ fn parse_styles(
         date,
         time,
         components,
+        date_components,
         zone,
         preferences,
         has_preferences,
@@ -700,7 +852,7 @@ fn style_index(date: Option<UiDateStyle>, time: Option<UiTimeStyle>) -> usize {
 
 const MAX_PREFERENCE_FORMATTERS: usize = 64;
 type FormatterCell = OnceLock<Result<UiDateTimeFormatter, DateTimeFormatError>>;
-type PreferenceKey = (DateTimeFormatterPreferences, usize, TimeComponents);
+type PreferenceKey = (DateTimeFormatterPreferences, usize, TimeComponents, DateComponents);
 
 /// Lazily constructed style cache per bundle. Explicit catalog preferences
 /// share a bounded secondary cache; excess combinations are not retained.
@@ -738,7 +890,12 @@ impl DateTimeCache {
         if options.preferences.numbering_system.is_some() {
             preferences.numbering_system = options.preferences.numbering_system;
         }
-        let key = (preferences, style_index(options.date, options.time), options.components);
+        let key = (
+            preferences,
+            style_index(options.date, options.time),
+            options.components,
+            options.date_components,
+        );
         let mut cache = self.preference_formatters.lock().ok()?;
         if let Some(cell) = cache.get(&key) {
             return Some((preferences, Arc::clone(cell)));
@@ -769,7 +926,11 @@ impl DateTimeCache {
             };
             let options = parse_styles(named, inherited)?;
             let mut effective = options.clone();
-            if effective.date.is_none() && effective.time.is_none() && effective.components.is_empty() {
+            if effective.date.is_none()
+                && effective.time.is_none()
+                && effective.components.is_empty()
+                && effective.date_components.is_empty()
+            {
                 effective.date = Some(UiDateStyle::Medium);
             }
             let DateTimeOptions {
@@ -779,15 +940,20 @@ impl DateTimeCache {
             // Keep the existing lock-free default path. The preference cache
             // lock is released before any ICU construction or formatting.
             let preferred;
-            let formatter = if effective.has_preferences || !effective.components.is_empty() {
+            let formatter = if effective.has_preferences
+                || !effective.components.is_empty()
+                || !effective.date_components.is_empty()
+            {
                 let (preferences, cell) = self.preference_formatter(&effective)?;
                 preferred = cell;
                 preferred
                     .get_or_init(|| {
-                        if effective.components.is_empty() {
-                            UiDateTimeFormatter::from_preferences(preferences, date, time)
-                        } else {
+                        if !effective.date_components.is_empty() {
+                            UiDateTimeFormatter::from_date_components(preferences, effective.date_components)
+                        } else if !effective.components.is_empty() {
                             UiDateTimeFormatter::from_components(preferences, effective.components)
+                        } else {
+                            UiDateTimeFormatter::from_preferences(preferences, date, time)
                         }
                     })
             } else {
@@ -846,8 +1012,8 @@ pub(crate) fn valid_datetime_call(arguments: &ast::CallArguments<&str>) -> bool 
     };
     // An outer DATETIME may supply only an override. Its complete inherited
     // component set is validated when the typed inner value is resolved.
-    if !options.components.is_empty()
-        && options.components.field_set().is_none()
+    if ((!options.components.is_empty() && options.components.field_set().is_none())
+        || (!options.date_components.is_empty() && options.date_components.field_set().is_none()))
         && !matches!(arguments.positional.first(), Some(ast::InlineExpression::FunctionReference { id, .. }) if id.name == "DATETIME")
     {
         return false;

@@ -305,7 +305,12 @@ and are **not** implemented by the current runtime:
   2-digit), `minute: "2-digit"`, optional `second: "2-digit"`, and optional
   integer `fractionalSecondDigits` from 1 to 3 when seconds are selected. These
   options inherit across nested calls and cannot be mixed with style shortcuts.
-  Localized zone-name display, other individual ECMA-402 fields, mixed date/time
+  Date-only component formatting supports numeric year, numeric/2-digit/short/long
+  month, numeric/2-digit day, short/long weekday and an abbreviated era with a
+  numeric year. Only ICU4X-representable combinations are admitted; incompatible
+  field widths, unsupported combinations and mixtures with time components or
+  style shortcuts are rejected. See the public API guide for the exact subset.
+  Localized zone-name display, remaining ECMA-402 field widths, mixed date/time
   components and time styles long/full remain unsupported. The explicit formatter
   honors complete Unicode locale preferences, while Fluent uses the source catalog locale.
   Malformed or unrecognized values rejected by ICU4X's strict preference parser

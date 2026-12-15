@@ -1175,3 +1175,76 @@ fn invalid_time_component_options_fail_catalog_admission() {
         ), "{options}");
     }
 }
+
+
+#[test]
+fn explicit_date_components_share_portable_vectors() {
+    const SOURCE: &str = r#"
+year = { DATETIME($date, year: "numeric", calendar: "gregory") }
+month = { DATETIME($date, month: "long", calendar: "gregory") }
+short-month = { DATETIME($date, month: "short", calendar: "gregory") }
+day = { DATETIME($date, day: "numeric", calendar: "gregory") }
+weekday = { DATETIME($date, weekday: "long", calendar: "gregory") }
+month-day = { DATETIME($date, month: "long", day: "numeric", calendar: "gregory") }
+year-month = { DATETIME($date, year: "numeric", month: "long", calendar: "gregory") }
+date = { DATETIME($date, year: "numeric", month: "long", day: "numeric", calendar: "gregory") }
+full-date = { DATETIME($date, year: "numeric", month: "long", day: "numeric", weekday: "long", calendar: "gregory") }
+era = { DATETIME($date, year: "numeric", era: "short", calendar: "gregory") }
+nested = { DATETIME(DATETIME($date, year: "numeric", month: "short", calendar: "gregory"), month: "long") }
+rollover = { DATETIME($instant, year: "numeric", month: "long", day: "numeric", calendar: "gregory", timeZone: "Asia/Tokyo") }
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en-US", SOURCE)];
+    let eager = UiMessages::new("en-US", BUNDLES);
+    let lazy = LazyUiMessages::new("en-US", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    let args = fluent_args!(date = "2025-01-15", instant = "2025-01-15T23:30:00Z");
+    for (key, expected) in [
+        ("year", "2025"),
+        ("month", "January"),
+        ("short-month", "Jan"),
+        ("day", "15"),
+        ("weekday", "Wednesday"),
+        ("month-day", "January 15"),
+        ("year-month", "January 2025"),
+        ("date", "January 15, 2025"),
+        ("full-date", "Wednesday, January 15, 2025"),
+        ("era", "2025 AD"),
+        ("nested", "January 2025"),
+        ("rollover", "January 16, 2025"),
+    ] {
+        for result in [
+            eager.try_format(Some("en-US"), key, Some(&args)),
+            lazy.try_format(Some("en-US"), key, Some(&args)),
+            prepared.try_format(Some("en-US"), key, Some(&args)),
+        ] {
+            assert_eq!(strip_isolates(&result.unwrap()), expected, "{key}");
+        }
+    }
+}
+
+#[test]
+fn unsupported_date_component_combinations_are_rejected() {
+    use rustok_ui_i18n::{build_fluent_bundle, extract_locale_entry_schemas};
+    for options in [
+        r#"year: "invalid""#,
+        r#"month: "invalid""#,
+        r#"day: "invalid""#,
+        r#"weekday: "invalid""#,
+        r#"era: "invalid", year: "numeric""#,
+        r#"month: "long", dateStyle: "long""#,
+        r#"year: "numeric", day: "numeric""#,
+        r#"month: "numeric", day: "2-digit""#,
+        r#"month: "long", weekday: "short", day: "numeric""#,
+        r#"era: "short""#,
+    ] {
+        let source = format!("value = {{ DATETIME($date, {options}) }}\n");
+        assert!(matches!(
+            build_fluent_bundle("en-US", &source),
+            Err(BundleBuildError::InvalidDateTime { .. })
+        ), "{options}");
+        assert!(matches!(
+            extract_locale_entry_schemas("en-US", &source),
+            Err(BundleBuildError::InvalidDateTime { .. })
+        ), "{options}");
+    }
+}

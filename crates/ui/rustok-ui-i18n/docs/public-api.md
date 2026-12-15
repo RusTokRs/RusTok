@@ -210,6 +210,19 @@ The hour may also be `numeric`; minutes are required, seconds are optional,
 and fractional digits require seconds and an integer from 1 to 3. Component
 options inherit across nested calls, cannot mix with date/time styles, and
 reject date-only input. ICU4X supplies localized patterns and truncates subseconds.
+Date-only components also use localized ICU4X patterns, not concatenated fields.
+The admitted field sets are year, month, year/month, day, weekday, day/weekday,
+month/day, month/day/weekday, year/month/day and year/month/day/weekday.
+Use numeric year, numeric or 2-digit day, numeric/2-digit/short/long month,
+short or long weekday, and short era with numeric year alone or numeric
+year/month[/day]. A numeric month and day must request matching padding;
+when both month and weekday appear, long weekday requires long month, and
+short weekday requires a non-long month. Other combinations, year 2-digit,
+narrow names, independent era widths, and mixed date/time components are not
+admitted. Widths are mapped to ICU4X length and alignment; locale-specific
+patterns may differ from Intl. Date-only components accept civil dates without
+a zone, inherit explicit options and follow the existing instant/zone policy.
+
 The style cache remains finite (14 default combinations plus at most
 64 explicit preference/style/component combinations per bundle). ICU4X owns data availability.
 

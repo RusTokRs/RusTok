@@ -1067,3 +1067,15 @@ The matching Next component syntax is already supported in source. Shared
 regression vectors are authored; local Rust compilation, tests and Next runtime
 verification remain pending. Date components, localized zone names and the
 remaining number/unit/relative/list formatting extensions are not delivered here.
+
+### Explicit date-only components
+
+Rust Fluent DATETIME now uses ICU4X date and calendar-period field sets for
+standalone year/month/day/weekday and the supported combined date fields,
+including numeric-year and abbreviated-era display. Widths follow ICU4X
+length/alignment/year-style options; impossible combinations are rejected
+rather than synthesized from separate localized strings. The bounded cache
+keys include the authored date components. Matching Next regression vectors
+cover civil dates, nested options and zone rollover; Next retains broader
+Intl component options. This is a bounded source-level extension, not full
+ECMA-402 parity. Compilation, tests, and distribution verification are pending.
