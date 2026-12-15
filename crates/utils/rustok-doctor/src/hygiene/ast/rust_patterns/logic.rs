@@ -300,6 +300,109 @@ fn assignment(statement: &Stmt) -> Option<(&Ident, &Expr)> {
 }
 
 
+fn bool_literal(expr: &Expr) -> bool {
+    matches!(strip_parens(expr), Expr::Lit(value) if value.attrs.is_empty() && matches!(&value.lit, Lit::Bool(_)))
+}
+
+fn replacement(statement: &Stmt) -> Option<(&Ident, &Expr)> {
+    local_binding(statement).or_else(|| assignment(statement))
+}
+
+fn changed_name(statement: &Stmt) -> Option<&Ident> {
+    let (binding, value) = replacement(statement)?;
+    (literal(value) || name(value).is_some_and(|other| other != binding))
+        .then_some(binding)
+}
+
+fn validation_call(expr: &Expr) -> Option<SimpleCall<'_>> {
+    let call = simple_call(expr)?;
+    predicate_method_name(&call.method.to_string()).then_some(call)
+}
+
+fn negative_name_guard(statement: &Stmt) -> Option<&Ident> {
+    let Expr::Unary(negated) = strip_parens(rejection_guard(statement)?) else {
+        return None;
+    };
+    if !negated.attrs.is_empty() || !matches!(&negated.op, UnOp::Not(_)) {
+        return None;
+    }
+    name(&negated.expr)
+}
+
+fn transaction_name(receiver: &Ident) -> bool {
+    receiver == "tx" || receiver == "txn" || receiver == "transaction"
+}
+
+fn transaction_finalizer(statement: &Stmt) -> Option<&Ident> {
+    let Stmt::Expr(expr, Some(_)) = statement else {
+        return None;
+    };
+    let Expr::Try(tried) = strip_parens(expr) else {
+        return None;
+    };
+    if !tried.attrs.is_empty() {
+        return None;
+    }
+    let expression = match strip_parens(&tried.expr) {
+        Expr::Await(awaited) if awaited.attrs.is_empty() => strip_parens(&awaited.base),
+        expression => expression,
+    };
+    let Expr::MethodCall(call) = expression else {
+        return None;
+    };
+    if !call.attrs.is_empty() || call.turbofish.is_some() || !call.args.is_empty()
+        || !(call.method == "commit" || call.method == "rollback")
+    {
+        return None;
+    }
+    name(&call.receiver).filter(|receiver| transaction_name(receiver))
+}
+
+fn retry_on_error(statement: &Stmt) -> Option<(&Ident, SimpleCall<'_>)> {
+    let Stmt::Expr(expr, _) = statement else {
+        return None;
+    };
+    let Expr::If(guard) = strip_parens(expr) else {
+        return None;
+    };
+    if !guard.attrs.is_empty() || guard.else_branch.is_some() {
+        return None;
+    }
+    let Expr::MethodCall(check) = strip_parens(&guard.cond) else {
+        return None;
+    };
+    if !check.attrs.is_empty() || check.turbofish.is_some() || !check.args.is_empty()
+        || check.method != "is_err"
+    {
+        return None;
+    }
+    let [retry] = guard.then_branch.stmts.as_slice() else {
+        return None;
+    };
+    Some((name(&check.receiver)?, fallible_mutation(retry)?))
+}
+
+fn success_field_receiver(statement: &Stmt) -> Option<&Ident> {
+    let Stmt::Expr(Expr::Assign(assign), Some(_)) = statement else {
+        return None;
+    };
+    if !assign.attrs.is_empty() || !matches!(strip_parens(&assign.right),
+        Expr::Lit(value) if value.attrs.is_empty() && matches!(&value.lit, Lit::Bool(value) if value.value))
+    {
+        return None;
+    }
+    let Expr::Field(field) = strip_parens(&assign.left) else {
+        return None;
+    };
+    let syn::Member::Named(member) = &field.member else {
+        return None;
+    };
+    if !field.attrs.is_empty() || !matches!(member.to_string().as_str(), "completed" | "committed" | "saved" | "success" | "is_complete" | "is_saved") {
+        return None;
+    }
+    name(&field.base)
+}
+
 impl RustPatternVisitor<'_> {
     pub(super) fn check_logic_binary(&mut self, item: &ExprBinary) {
         if !item.attrs.is_empty() {
@@ -494,9 +597,138 @@ impl RustPatternVisitor<'_> {
         }
     }
 
+
+    fn check_effect_pair(&mut self, first: &Stmt, second: &Stmt) {
+        let line = second.span().start().line;
+        if let Some((binding, expr)) = local_binding(first)
+            && call_name(expr).is_some_and(|method| predicate_method_name(&method.to_string()))
+            && let Some((next_binding, value)) = replacement(second)
+            && binding == next_binding && bool_literal(value)
+        {
+            self.add(
+                line, RUST_VALIDATION_RESULT_REPLACED, "Validation Result Replaced With Boolean", super::Severity::High,
+                "A validation-like result is bound and immediately replaced with a boolean literal under the same name.",
+                "Check whether the original decision should control admission. Keep deliberate policy overrides explicit and independently justified.",
+            );
+        }
+
+        if let (Some(previous), Some(next)) = (fallible_mutation(first), fallible_mutation(second))
+            && let (Some(previous_receiver), Some(next_receiver)) = (previous.receiver, next.receiver)
+            && previous_receiver != next_receiver && previous.argument == next.argument
+            && !transaction_name(previous_receiver) && !transaction_name(next_receiver)
+        {
+            self.add(
+                line, RUST_PARTIAL_MUTATION_SEQUENCE, "Separate Mutation Receivers With Shared Target", super::Severity::Medium,
+                "Two adjacent mutation-like calls on different named receivers propagate errors and use the same named target. If the second fails, the first may already have taken effect.",
+                "Review shared transaction ownership, idempotency, outbox or compensation. Distinct receivers do not prove distinct resources or missing atomicity.",
+            );
+        }
+
+        if let Some(receiver) = transaction_finalizer(first)
+            && (transaction_finalizer(second) == Some(receiver)
+                || fallible_mutation(second).is_some_and(|call| call.receiver == Some(receiver)))
+        {
+            self.add(
+                line, RUST_TRANSACTION_AFTER_FINALIZATION, "Transaction-Like Receiver Reused After Finalization", super::Severity::High,
+                "The same transaction-named receiver is immediately finalized again or used for a mutation after a successful commit/rollback-like call.",
+                "Verify the transaction type and lifecycle. Finalize once and begin a new transaction for subsequent transactional work, unless the API explicitly permits reuse.",
+            );
+        }
+
+        if let Some((binding, value)) = local_binding(first)
+            && let Some(original) = simple_call(value)
+            && mutation_name(original.method)
+            && let Some((checked, retry)) = retry_on_error(second)
+            && checked == binding && original == retry
+            && original.receiver != Some(binding) && original.argument != binding
+        {
+            self.add(
+                line, RUST_RETRY_UNCLASSIFIED_MUTATION, "Mutation Retried On Any Error", super::Severity::High,
+                "A mutation-like result is checked only with is_err and the same call is retried once, without visible error classification.",
+                "Check whether the first attempt could have committed despite returning an error. Retry only with an appropriate failure policy and an idempotency or reconciliation contract.",
+            );
+        }
+
+        if let Some(receiver) = success_field_receiver(first)
+            && fallible_mutation(second).is_some_and(|call| call.receiver != Some(receiver))
+        {
+            self.add(
+                line, RUST_SUCCESS_BEFORE_MUTATION, "Success Flag Set Before Fallible Mutation", super::Severity::Medium,
+                "A success-shaped field is set to true before a separate mutation-like call that can return early through ?.",
+                "Review which state is externally observable on failure. Publish success after required work completes or restore/reconcile state on failure.",
+            );
+        }
+    }
+
+    fn check_stale_validation(&mut self, first: &Stmt, second: &Stmt, rest: &[Stmt]) {
+        let Some(changed) = changed_name(second) else {
+            return;
+        };
+        let target = if let Some(guard) = negative_validation(first) {
+            if guard.argument != changed || guard.receiver == Some(changed) {
+                return;
+            }
+            rest.first()
+        } else if let Some((decision, expr)) = local_binding(first)
+            && let Some(check) = validation_call(expr)
+            && check.argument == changed && decision != changed
+            && check.receiver != Some(changed) && check.argument != decision
+            && check.receiver != Some(decision)
+            && rest.first().and_then(negative_name_guard) == Some(decision)
+        {
+            rest.get(1)
+        } else {
+            return;
+        };
+        let Some(target) = target else {
+            return;
+        };
+        if fallible_mutation(target).is_some_and(|call| call.argument == changed) {
+            self.add(
+                target.span().start().line, RUST_STALE_VALIDATION, "Checked Value Replaced Before Mutation", super::Severity::High,
+                "A validation-like check covers an earlier value of a simple name that is replaced before the mutation uses it, without a fresh visible check.",
+                "Validate the final target/value or bind the validated value to the operation. Check intentional normalization and any invariant preserved by the replacement.",
+            );
+        }
+    }
+
+    // Extend only existing loss-of-result rules across up to three simple
+    // literal bindings. Stop at every other statement, including calls, uses,
+    // macros, branches and rebinding of the value being tracked.
+    fn check_literal_gap(&mut self, first: &Stmt, rest: &[Stmt]) {
+        let tracked = local_binding(first).or_else(|| assignment(first));
+        if tracked.is_none() && discarded(first).is_none() {
+            return;
+        }
+        for (offset, next) in rest.iter().take(4).enumerate() {
+            if offset > 0 {
+                if successful_exit(next) {
+                    self.check_flow_pair(first, next);
+                    break;
+                }
+                if let (Some((binding, value)), Some((next_binding, new_value))) =
+                    (tracked, replacement(next))
+                    && binding == next_binding && arithmetic(value) && literal(new_value)
+                {
+                    self.check_flow_pair(first, next);
+                    break;
+                }
+            }
+            let Some((binding, value)) = local_binding(next) else {
+                break;
+            };
+            if !literal(value) || tracked.is_some_and(|(tracked, _)| tracked == binding) {
+                break;
+            }
+        }
+    }
+
     pub(super) fn check_logic_block(&mut self, block: &Block) {
-        for pair in block.stmts.windows(2) {
+        for (index, pair) in block.stmts.windows(2).enumerate() {
             self.check_flow_pair(&pair[0], &pair[1]);
+            self.check_effect_pair(&pair[0], &pair[1]);
+            self.check_stale_validation(&pair[0], &pair[1], &block.stmts[index + 2..]);
+            self.check_literal_gap(&pair[0], &block.stmts[index + 1..]);
             if let (Some((first, value)), Some((second, replacement))) =
                 (local_binding(&pair[0]), local_binding(&pair[1]))
                 && first == second && config_field(value) && literal(replacement)

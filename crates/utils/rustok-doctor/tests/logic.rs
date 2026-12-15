@@ -235,3 +235,141 @@ fn explicit(input: Input) -> Result<(), Error> {
         assert_eq!(lines, [expected], "{id}");
     }
 }
+
+
+#[test]
+fn detects_bounded_flow_and_effect_lifecycle_candidates() {
+    let source = r#"
+fn lost(input: Input, x: i32) -> Result<(), Error> {
+    let total = x + 1;
+    let label = "total";
+    let total = 0;
+    let valid = validate(input);
+    let marker = 1;
+    let mode = false;
+    Ok(())
+}
+fn dropped(input: Input) -> Result<(), Error> {
+    let saved = repo.save(input);
+    let marker = 1;
+    Ok(())
+}
+fn replaced(input: Input) {
+    let valid = validate(input);
+    let valid = true;
+}
+fn stale(mut input: Input, other: Input) -> Result<(), Error> {
+    if !validate(input) { return Err(Error); }
+    input = other;
+    repo.save(input)?;
+    let valid = validate(input);
+    input = other;
+    if !valid { return Err(Error); }
+    repo.update(input)?;
+    Ok(())
+}
+fn partial(input: Input) -> Result<(), Error> {
+    repo.save(input)?;
+    index.update(input)?;
+    tx.commit()?;
+    tx.insert(input)?;
+    txn.rollback()?;
+    txn.commit()?;
+    Ok(())
+}
+async fn retry(input: Input) -> Result<(), Error> {
+    let saved = repo.save(input).await;
+    if saved.is_err() { repo.save(input).await?; }
+    state.completed = true;
+    repo.update(input).await?;
+    Ok(())
+}
+"#;
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    for (id, lines) in [
+        ("P-RUST-CALCULATION-OVERWRITTEN", &[5][..]),
+        ("P-RUST-VALIDATION-BEFORE-SUCCESS", &[9][..]),
+        ("P-RUST-MUTATION-BEFORE-SUCCESS", &[14][..]),
+        ("P-RUST-VALIDATION-RESULT-REPLACED", &[18][..]),
+        ("P-RUST-STALE-VALIDATION", &[23, 27][..]),
+        ("P-RUST-PARTIAL-MUTATION-SEQUENCE", &[32][..]),
+        ("P-RUST-TRANSACTION-AFTER-FINALIZATION", &[34, 36][..]),
+        ("P-RUST-RETRY-UNCLASSIFIED-MUTATION", &[41][..]),
+        ("P-RUST-SUCCESS-BEFORE-MUTATION", &[43][..]),
+    ] {
+        let matching: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).collect();
+        assert_eq!(matching.iter().map(|f| f.line).collect::<Vec<_>>(), lines, "{id}");
+        assert!(matching.iter().all(|f| f.confidence == Confidence::Heuristic), "{id}");
+    }
+}
+
+#[test]
+fn bounded_flow_stops_at_uses_unknown_effects_and_new_validation() {
+    let source = r#"
+fn lost(input: Input, x: i32) -> Result<(), Error> {
+    let total = x + 1;
+    let label = "total";
+    consume(total);
+    let total = 0;
+    let valid = validate(input);
+    let marker = 1;
+    if !valid { return Err(Error); }
+    Ok(())
+}
+fn long_gap(input: Input) -> Result<(), Error> {
+    let saved = repo.save(input);
+    let a = 1;
+    let b = 2;
+    let c = 3;
+    let d = 4;
+    Ok(())
+}
+fn stale(mut input: Input, other: Input) -> Result<(), Error> {
+    if !validate(input) { return Err(Error); }
+    input = other;
+    if !validate(input) { return Err(Error); }
+    repo.save(input)?;
+    let valid = validate(input);
+    input = other;
+    let valid = validate(input);
+    if !valid { return Err(Error); }
+    repo.update(input)?;
+    Ok(())
+}
+fn partial(input: Input, other: Input) -> Result<(), Error> {
+    repo.save(input)?;
+    index.update(other)?;
+    tx.save(input)?;
+    tx.update(input)?;
+    tx.commit()?;
+    repo.save(input)?;
+    Ok(())
+}
+async fn retry(input: Input) -> Result<(), Error> {
+    let saved = repo.save(input).await;
+    if saved.is_err() { classify(); repo.save(input).await?; }
+    state.completed = false;
+    repo.update(input).await?;
+    state.completed = true;
+    state.update(input).await?;
+    Ok(())
+}
+"#;
+    let ids = [
+        "P-RUST-CALCULATION-OVERWRITTEN",
+        "P-RUST-VALIDATION-BEFORE-SUCCESS",
+        "P-RUST-MUTATION-BEFORE-SUCCESS",
+        "P-RUST-VALIDATION-RESULT-REPLACED",
+        "P-RUST-STALE-VALIDATION",
+        "P-RUST-PARTIAL-MUTATION-SEQUENCE",
+        "P-RUST-TRANSACTION-AFTER-FINALIZATION",
+        "P-RUST-RETRY-UNCLASSIFIED-MUTATION",
+        "P-RUST-SUCCESS-BEFORE-MUTATION",
+    ];
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    let matches: Vec<_> = findings.iter().filter(|f| ids.contains(&f.pattern_id)).collect();
+    assert!(matches.is_empty(), "{matches:?}");
+    let test_source = "fn sample() { tx.commit()?; tx.rollback()?; }";
+    assert!(scan_source(Path::new("tests/flow.rs"), test_source)
+        .iter().all(|f| !ids.contains(&f.pattern_id)));
+}
