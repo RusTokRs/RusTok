@@ -1360,3 +1360,54 @@ async fn retired_cleanup_requires_proof_and_replays_unknown_outcome() {
     let page = restarted.list_category_media_retain_attempts(tenant, &admin(), &context, None, 50).await.unwrap();
     assert_eq!(page.attempts[0].state, CategoryMediaRetainState::Released);
 }
+
+#[tokio::test]
+async fn deleted_category_pending_group_can_be_retired_and_cleaned_without_a_live_owner() {
+    use rustok_taxonomy::CategoryMediaRetainState;
+    let (db, service) = setup().await;
+    SysEventsMigration.up(&SchemaManager::new(&db)).await.unwrap();
+    let events = TransactionalEventBus::new(std::sync::Arc::new(OutboxTransport::new(db.clone())));
+    let tenant = Uuid::new_v4();
+    let category = create_term(&service, tenant, TaxonomyTermKind::Category, "DeletedPending").await;
+    let asset = Uuid::new_v4();
+    let validator = FakeMediaValidator::new(tenant, [asset]);
+    let retention = RecordingRetention(Default::default());
+    let cleanup = RecordingRetiredCleanup { calls: Default::default() };
+    let context = PortContext::new(tenant.to_string(), PortActor::service("deleted-retain-test"), "en", "first");
+    let input = SetTaxonomyCategoryPresentationInput {
+        icon_key: None, color: None, image_media_id: Some(asset.into()),
+        cover_media_id: Some(asset.into()), expected_revision: Some(0),
+    };
+    let old = service.prepare_retained_category_media_assignments(
+        tenant, &admin(), category, &input, context.clone(), Some(&validator), &retention,
+    ).await.unwrap();
+    let calls = retention.0.lock().unwrap().clone();
+    assert_eq!(calls.len(), 2);
+    service.delete_term(tenant, category, admin()).await.unwrap();
+    let page = service.list_category_media_retain_attempts(tenant, &admin(), &context, None, 50).await.unwrap();
+    assert_eq!(page.attempts.len(), 2);
+    assert!(page.attempts.iter().all(|a| a.state == CategoryMediaRetainState::PendingStale));
+    let foreign = Uuid::new_v4();
+    let foreign_context = PortContext::new(foreign.to_string(), PortActor::service("deleted-retain-test"), "en", "foreign");
+    assert!(service.retire_category_media_retain_attempt(foreign, &admin(), &foreign_context, calls[0].1).await.is_err());
+    service.retire_category_media_retain_attempt(tenant, &admin(), &context, calls[0].1).await.unwrap();
+    service.retire_category_media_retain_attempt(tenant, &admin(), &context, calls[1].1).await.unwrap();
+    let txn = db.begin().await.unwrap();
+    assert!(apply_prepared_category_media_assignments_in_tx(&txn, tenant, category, old, &events).await.is_err());
+    txn.rollback().await.unwrap();
+    let page = service.list_category_media_retain_attempts(tenant, &admin(), &context, None, 50).await.unwrap();
+    assert!(page.attempts.iter().all(|a| a.state == CategoryMediaRetainState::Retired));
+
+    assert!(service.cleanup_retired_category_media_assignment(
+        tenant, &admin(), &context, calls[0].1, &cleanup,
+    ).await.is_err());
+    let restarted = TaxonomyService::new(db);
+    for (_, assignment) in &calls {
+        restarted.cleanup_retired_category_media_assignment(
+            tenant, &admin(), &context, *assignment, &cleanup,
+        ).await.unwrap();
+    }
+    let page = restarted.list_category_media_retain_attempts(tenant, &admin(), &context, None, 50).await.unwrap();
+    assert_eq!(page.attempts.len(), 2);
+    assert!(page.attempts.iter().all(|a| a.state == CategoryMediaRetainState::Released));
+}

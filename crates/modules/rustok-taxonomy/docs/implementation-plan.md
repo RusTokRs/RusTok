@@ -803,3 +803,17 @@ is not current Media evidence after an authority change/restore and does not
 permit tenant deletion. Migration rollback refuses to discard cleanup evidence.
 No admin transport, automatic runtime activation, or old-writer cutover is
 enabled. Source regression definitions are unrun.
+
+Administrative retirement now also admits Pending attempts whose Category
+has been physically deleted. The ordinary Category row lock remains canonical
+for existing owners. The missing-owner PostgreSQL path takes a nonwaiting
+term-table write fence, requires read-committed isolation and complete owner
+visibility, and rechecks the global term identity; SQLite reuses the existing
+writer reservation. A replacement or conflicting owner is refused. The
+journal group is then reloaded and retired atomically, with permanent
+assignment history and live-slot checks. Missing-owner observation itself
+never authorizes release; the existing proof-bound cleanup still requires
+durable retirement and an admitted Media generation fence. Regression source
+covers deletion, tenant mismatch, old prepared write refusal, group retirement
+replay and cleanup after an unknown result. PostgreSQL contention and runtime
+execution are unverified. No tenant-deletion barrier is removed.

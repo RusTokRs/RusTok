@@ -578,6 +578,50 @@ fn observe_attempt(
     PendingCurrent
 }
 
+/// Retirement of an absent Category must not race an insertion or another
+/// recovery. Existing Categories use the ordinary owner lock; only the
+/// missing-owner path takes a nonwaiting relation fence on PostgreSQL.
+async fn lock_retain_retirement_owner(
+    txn: &DatabaseTransaction,
+    tenant: Uuid,
+    term: Uuid,
+) -> TaxonomyResult<()> {
+    match crate::category_presentation::lock_category_for_presentation(txn, tenant, term).await {
+        Ok(()) => return Ok(()),
+        Err(TaxonomyError::TermNotFound(id)) if id == term => {}
+        Err(error) => return Err(error),
+    }
+    let backend = txn.get_database_backend();
+    match backend {
+        DbBackend::Postgres => {
+            // Refuse stale snapshots and filtered owner evidence. The lock
+            // conflicts with term writers and other missing-owner recoveries.
+            txn.execute_unprepared("LOCK TABLE taxonomy_terms IN SHARE ROW EXCLUSIVE MODE NOWAIT").await?;
+            let admission = txn.query_one_raw(Statement::from_string(backend,
+                "SELECT current_setting('transaction_isolation') = 'read committed'
+                    AND NOT row_security_active('taxonomy_terms'::regclass)
+                    AND NOT row_security_active('taxonomy_category_media_retain_attempts'::regclass)
+                    AND NOT row_security_active('taxonomy_category_media_assignment_ids'::regclass)
+                    AND NOT row_security_active('taxonomy_category_presentations'::regclass) AS admitted".to_owned(),
+            )).await?.ok_or_else(|| TaxonomyError::invariant("Missing Category recovery admission"))?;
+            if !admission.try_get::<bool>("", "admitted")? {
+                return Err(TaxonomyError::conflict("Missing Category recovery requires complete read-committed owner visibility"));
+            }
+        }
+        // The caller has already reserved the SQLite writer before any read.
+        DbBackend::Sqlite => {}
+        _ => return Err(TaxonomyError::internal("Category Media retain retirement backend unsupported")),
+    }
+    // Check by global term identity, not just the requested tenant/kind.
+    // A replacement, foreign owner, or non-Category row is not absence.
+    if txn.query_one_raw(Statement::from_sql_and_values(backend,
+        "SELECT 1 FROM taxonomy_terms WHERE id=$1", vec![term.into()],
+    )).await?.is_some() {
+        return Err(TaxonomyError::conflict("Missing Category recovery owner changed"));
+    }
+    Ok(())
+}
+
 impl crate::TaxonomyService {
     /// Release an exact never-committed retired generation. A local retirement
     /// is monotonic, so no SQL lock is held across Media I/O. A crash before
@@ -650,7 +694,8 @@ impl crate::TaxonomyService {
     /// of a hold, nor does it automatically retry the original command.
     ///
     /// A replay of the same retired assignment is harmless and cannot retire
-    /// a successor. Deleted categories require separate quiescent recovery.
+    /// a successor. Missing Categories use a fenced absence check rather than
+    /// treating a failed owner lookup as permission to release anything.
     pub async fn retire_category_media_retain_attempt(
         &self,
         tenant: Uuid,
@@ -686,9 +731,13 @@ impl crate::TaxonomyService {
             backend, target_sql, target_values.clone(),
         )).await?.ok_or_else(|| TaxonomyError::conflict("Category Media retain attempt not found"))?;
         let term_id: Uuid = target.try_get("", "term_id")?;
-        // All reservations and publication take this same owner lock. Reload
-        // the selected generation after admission, never act on a pre-lock read.
-        crate::category_presentation::lock_category_for_presentation(&txn, tenant, term_id).await?;
+        if term_id.is_nil() {
+            return Err(TaxonomyError::invariant("Invalid Category Media retain owner identity"));
+        }
+        // All reservations and publication take the same owner lock. For a
+        // deleted owner, fence recreation and competing missing-owner recovery.
+        // Reload the selected generation after admission.
+        lock_retain_retirement_owner(&txn, tenant, term_id).await?;
         let target = txn.query_one_raw(Statement::from_sql_and_values(
             backend, target_sql, target_values,
         )).await?.ok_or_else(|| TaxonomyError::conflict("Category Media retain attempt not found"))?;
@@ -720,6 +769,13 @@ impl crate::TaxonomyService {
                 return Err(TaxonomyError::conflict("Invalid or committed Category Media retain group"));
             }
             ensure_unused_generation(&txn, id).await?;
+            if txn.query_one_raw(Statement::from_sql_and_values(backend,
+                "SELECT 1 FROM taxonomy_category_presentations
+                 WHERE tenant_id=$1 AND (image_assignment_id=$2 OR cover_assignment_id=$2) LIMIT 1",
+                vec![tenant.into(), id.into()],
+            )).await?.is_some() {
+                return Err(TaxonomyError::conflict("Category Media retain group is still assigned"));
+            }
             ids.push(id);
         }
         if !ids.contains(&assignment_id) {
