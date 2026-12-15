@@ -17,13 +17,18 @@ pub(crate) fn run(
     let mut excluded_generated = 0usize;
     let mut excluded_vendor = 0usize;
     for target in targets {
-        let vendor = target.path.components().any(|part| {
-            let name = part.as_os_str().to_string_lossy().to_ascii_lowercase();
-            name == "vendor"
-                || name == "vendored"
-                || name.starts_with("vendored-")
-                || name.starts_with("vendored_")
-        });
+        let vendor = target
+            .path
+            .ancestors()
+            .skip(1)
+            .filter_map(Path::file_name)
+            .any(|part| {
+                let name = part.to_string_lossy().to_ascii_lowercase();
+                name == "vendor"
+                    || name == "vendored"
+                    || name.starts_with("vendored-")
+                    || name.starts_with("vendored_")
+            });
         if vendor {
             excluded_vendor += 1;
             continue;

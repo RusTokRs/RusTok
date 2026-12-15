@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 
 use crate::{Confidence, Finding, Severity};
@@ -27,10 +28,13 @@ pub(crate) fn build_status(success: bool) -> &'static str {
     }
 }
 
-fn groups(findings: &[Finding]) -> BTreeMap<&str, Vec<&Finding>> {
-    let mut result: BTreeMap<&str, Vec<&Finding>> = BTreeMap::new();
+fn groups(findings: &[Finding]) -> BTreeMap<(&str, &str, Severity), Vec<&Finding>> {
+    let mut result = BTreeMap::new();
     for finding in findings {
-        result.entry(finding.pattern_id).or_default().push(finding);
+        result
+            .entry((finding.pattern_id, finding.rule_name, finding.severity))
+            .or_insert_with(Vec::new)
+            .push(finding);
     }
     result
 }
@@ -115,11 +119,11 @@ pub(crate) fn print(
     if summary_only {
         return;
     }
-    for (pattern, items) in groups(findings) {
+    for ((pattern, rule_name, impact), items) in groups(findings) {
         println!(
             "=== [{}] {pattern}: {} ({} occurrence(s)) ===",
-            severity(items[0].severity),
-            items[0].rule_name,
+            severity(impact),
+            rule_name,
             items.len()
         );
         for finding in items.iter().take(10) {
@@ -221,11 +225,11 @@ pub(crate) fn markdown(
         "## Discovered Findings by Pattern".to_owned(),
         String::new(),
     ]);
-    for (pattern, items) in groups(findings) {
+    for ((pattern, rule_name, impact), items) in groups(findings) {
         lines.push(format!(
             "### `[{}]` {pattern}: {} ({} occurrence(s))",
-            severity(items[0].severity),
-            items[0].rule_name,
+            severity(impact),
+            rule_name,
             items.len()
         ));
         lines.extend([
@@ -390,8 +394,30 @@ pub(crate) fn annotations(findings: &[Finding], suggestions: bool) {
     }
 }
 
-pub(crate) fn write(root: &Path, path: &Path, content: &str) -> Result<(), String> {
-    let target = root.join(path);
-    fs::write(&target, content).map_err(|error| format!("{}: {error}", target.display()))?;
-    Ok(())
+pub(crate) fn write(target: &Path, content: &str) -> Result<(), String> {
+    let publish = || -> io::Result<()> {
+        let parent = target.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        let mut builder = tempfile::Builder::new();
+        let permissions = match fs::metadata(target) {
+            Ok(metadata) => Some(metadata.permissions()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        };
+        #[cfg(unix)]
+        if permissions.is_none() {
+            use std::os::unix::fs::PermissionsExt;
+            builder.permissions(fs::Permissions::from_mode(0o666));
+        }
+        let mut temporary = builder.tempfile_in(parent)?;
+        temporary.write_all(content.as_bytes())?;
+        if let Some(permissions) = permissions {
+            if permissions.readonly() {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            temporary.as_file().set_permissions(permissions)?;
+        }
+        temporary.persist(target)?;
+        Ok(())
+    };
+    publish().map_err(|error| format!("{}: {error}", target.display()))
 }

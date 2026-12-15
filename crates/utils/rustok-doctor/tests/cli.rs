@@ -1044,6 +1044,107 @@ fn output_paths_cannot_overwrite_sources_or_each_other() {
 }
 
 #[test]
+fn output_paths_protect_input_manifests_and_file_aliases() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("src")).unwrap();
+    let source = b"fn example() {}";
+    let manifest = b"[package]\nname = \"example\"\n";
+    fs::write(root.join("src/example.rs"), source).unwrap();
+    fs::write(root.join("Cargo.toml"), manifest).unwrap();
+    fs::hard_link(root.join("src/example.rs"), root.join("source.csv")).unwrap();
+    fs::hard_link(root.join("Cargo.toml"), root.join("manifest.csv")).unwrap();
+    for destination in ["source.csv", "Cargo.toml", "manifest.csv"] {
+        let result = doctor(root, &["--path", "src", "--csv", destination]);
+        assert_eq!(result.status.code(), Some(2), "{destination}");
+        assert_eq!(fs::read(root.join("src/example.rs")).unwrap(), source);
+        assert_eq!(fs::read(root.join("Cargo.toml")).unwrap(), manifest);
+    }
+    let capture = br#"{"reason":"build-finished","success":true}"#;
+    fs::write(root.join("cargo.jsonl"), capture).unwrap();
+    fs::hard_link(root.join("cargo.jsonl"), root.join("capture.csv")).unwrap();
+    let result = doctor(
+        root,
+        &["--path", "src", "--cargo-diagnostics", "cargo.jsonl", "--csv", "capture.csv"],
+    );
+    assert_eq!(result.status.code(), Some(2));
+    assert_eq!(fs::read(root.join("cargo.jsonl")).unwrap(), capture);
+    fs::write(root.join("report.csv"), "previous report").unwrap();
+    fs::hard_link(root.join("report.csv"), root.join("report.md")).unwrap();
+    let result = doctor(
+        root,
+        &[
+            "--path",
+            "src",
+            "--csv",
+            "report.csv",
+            "--markdown-report",
+            "report.md",
+        ],
+    );
+    assert_eq!(result.status.code(), Some(2));
+    assert_eq!(
+        fs::read_to_string(root.join("report.csv")).unwrap(),
+        "previous report"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn output_paths_resolve_existing_links_and_reject_dangling_destinations() {
+    use std::os::unix::fs::symlink;
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    fs::write(root.join("source.rs"), "fn example() {}").unwrap();
+    symlink("report.csv", root.join("alias")).unwrap();
+    let result = doctor(
+        root,
+        &[
+            "--path",
+            "source.rs",
+            "--csv",
+            "report.csv",
+            "--patch",
+            "alias",
+        ],
+    );
+    assert_eq!(result.status.code(), Some(2));
+    assert!(!root.join("report.csv").exists());
+    fs::write(root.join("report.csv"), "old").unwrap();
+    let result = doctor(root, &["--path", "source.rs", "--csv", "alias"]);
+    assert!(result.status.success());
+    assert!(root.join("alias").is_symlink());
+    assert!(
+        fs::read_to_string(root.join("report.csv"))
+            .unwrap()
+            .starts_with("pattern_id")
+    );
+}
+
+#[test]
+fn reports_label_distinct_diagnostics_that_share_a_pattern() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("source.rs"),
+        "fn run() {\n    let _ = operation();\n    std::hint::black_box(value);\n}\n",
+    )
+    .unwrap();
+    let result = doctor(
+        root,
+        &["--path", "source.rs", "--markdown-report", "report.md"],
+    );
+    assert!(result.status.success());
+    for output in [
+        String::from_utf8(result.stdout).unwrap(),
+        fs::read_to_string(root.join("report.md")).unwrap(),
+    ] {
+        assert!(output.contains("P-ANTI-SWALLOW: Zero Error Swallowing (1 occurrence(s))"));
+        assert!(output.contains("P-ANTI-SWALLOW: Dummy Compiler Suppression (1 occurrence(s))"));
+    }
+}
+
+#[test]
 fn annotations_escape_file_properties() {
     let dir = TempDir::new().unwrap();
     fs::write(
@@ -1090,7 +1191,7 @@ fn hotspots_rank_selected_files_and_exclude_generated_and_vendored() {
     fs::create_dir_all(root.join("tests")).unwrap();
     fs::create_dir_all(root.join("vendor")).unwrap();
     fs::write(root.join("src/long.rs"), "a\nb\nc\n").unwrap();
-    fs::write(root.join("src/short.rs"), "a\n").unwrap();
+    fs::write(root.join("src/vendored_adapter.rs"), "a\n").unwrap();
     fs::write(root.join("tests/test.rs"), "a\nb\n").unwrap();
     fs::write(root.join("src/generated.rs"), "// @generated\na\nb\nc\nd\n").unwrap();
     fs::write(root.join("vendor/copied.rs"), "a\nb\nc\nd\n").unwrap();

@@ -399,8 +399,12 @@ fn threshold(severity: Severity, limit: &str) -> bool {
 }
 
 fn output_identity(path: &Path) -> Result<PathBuf, String> {
-    if path.exists() {
-        return fs::canonicalize(path).map_err(|error| format!("{}: {error}", path.display()));
+    match fs::symlink_metadata(path) {
+        Ok(_) => {
+            return fs::canonicalize(path).map_err(|error| format!("{}: {error}", path.display()));
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("{}: {error}", path.display())),
     }
     let parent = path
         .parent()
@@ -416,32 +420,77 @@ fn output_identity(path: &Path) -> Result<PathBuf, String> {
 fn validate_outputs(
     root: &Path,
     targets: &[discovery::Target],
-    options: &Options,
+    options: &mut Options,
 ) -> Result<(), String> {
-    if options.csv.is_none() && options.markdown.is_none() && options.patch.is_none() {
-        return Ok(());
-    }
-    let mut sources = BTreeSet::new();
-    for target in targets {
-        let path = root.join(&target.path);
-        if path.exists() || path.parent().is_some_and(Path::exists) {
-            sources.insert(output_identity(&path)?);
-        }
-    }
-    if let Some(path) = &options.cargo_diagnostics {
-        sources.insert(output_identity(&root.join(path))?);
-    }
-    let mut outputs = BTreeSet::new();
-    for path in [&options.csv, &options.markdown, &options.patch]
+    let mut destinations = BTreeSet::new();
+    let mut existing = Vec::new();
+    for path in [&mut options.csv, &mut options.markdown, &mut options.patch]
         .into_iter()
         .flatten()
     {
-        let identity = output_identity(&root.join(path))?;
-        if sources.contains(&identity) || !outputs.insert(identity) {
+        let resolved = output_identity(&root.join(&*path))?;
+        if !destinations.insert(resolved.clone()) {
+            return Err(format!("output paths conflict: {}", path.display()));
+        }
+        if resolved
+            .try_exists()
+            .map_err(|error| format!("{}: {error}", path.display()))?
+        {
+            if !resolved.is_file() {
+                return Err(format!(
+                    "expected a regular output file: {}",
+                    path.display()
+                ));
+            }
+            let handle = fs::OpenOptions::new()
+                .write(true)
+                .open(&resolved)
+                .and_then(same_file::Handle::from_file)
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+            if existing.contains(&handle) {
+                return Err(format!("output paths conflict: {}", path.display()));
+            }
+            existing.push(handle);
+        }
+        *path = resolved;
+    }
+    if destinations.is_empty() {
+        return Ok(());
+    }
+    let manifest_paths: BTreeSet<_> = targets
+        .iter()
+        .flat_map(|target| target.path.ancestors().skip(1))
+        .map(|dir| dir.join("Cargo.toml"))
+        .collect();
+    let manifests = manifest_paths
+        .iter()
+        .filter(|path| root.join(path).is_file());
+    for input in targets
+        .iter()
+        .map(|target| &target.path)
+        .chain(manifests)
+        .chain(&options.cargo_diagnostics)
+    {
+        let path = root.join(input);
+        // Staged inputs can exist only in the index.
+        if !path.parent().is_some_and(Path::exists) {
+            continue;
+        }
+        if destinations.contains(&output_identity(&path)?) {
             return Err(format!(
-                "output path conflicts with another output, scanned source, or Cargo diagnostics input: {}",
-                path.display()
+                "output path conflicts with input: {}",
+                input.display()
             ));
+        }
+        if !existing.is_empty() && path.is_file() {
+            let handle = same_file::Handle::from_path(&path)
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+            if existing.contains(&handle) {
+                return Err(format!(
+                    "output path conflicts with input: {}",
+                    input.display()
+                ));
+            }
         }
     }
     Ok(())
@@ -451,7 +500,7 @@ fn validate_outputs(
     clippy::print_stdout,
     reason = "The CLI emits JSON and build status on stdout"
 )]
-fn execute(options: Options) -> Result<i32, String> {
+fn execute(mut options: Options) -> Result<i32, String> {
     let root = root()?;
     let baseline = options
         .only_new
@@ -473,7 +522,7 @@ fn execute(options: Options) -> Result<i32, String> {
             options.json,
         );
     }
-    validate_outputs(&root, &targets, &options)?;
+    validate_outputs(&root, &targets, &mut options)?;
     let cargo_diagnostics = options
         .cargo_diagnostics
         .as_ref()
@@ -550,17 +599,16 @@ fn execute(options: Options) -> Result<i32, String> {
         }))
     };
     if let Some(path) = &options.csv {
-        report::write(&root, path, &report::csv(&findings)?)?;
+        report::write(path, &report::csv(&findings)?)?;
     }
     if let Some(path) = &options.markdown {
         report::write(
-            &root,
             path,
             &report::markdown(&findings, count, &description, build_succeeded),
         )?;
     }
     if let Some(path) = &options.patch {
-        report::write(&root, path, &report::patch(&findings, &sources)?)?;
+        report::write(path, &report::patch(&findings, &sources)?)?;
     }
     if options.json {
         let mut payload = serde_json::json!({
