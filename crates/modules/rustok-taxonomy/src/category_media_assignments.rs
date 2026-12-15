@@ -2,6 +2,7 @@
 //! Confirmation is separated from the transaction-bound writer.
 use rustok_api::{PortActorKind, PortContext, PortErrorKind};
 use rustok_events::TaxonomyCategoryMediaDetachedEvent;
+use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, Statement, TransactionTrait};
 use uuid::Uuid;
 
 use crate::{
@@ -9,7 +10,7 @@ use crate::{
     TaxonomyScopeType, TaxonomyTermKind, entities::{taxonomy_category_presentation, taxonomy_term},
 };
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 struct Slot {
     media_id: Option<Uuid>,
     assignment_id: Option<Uuid>,
@@ -53,7 +54,7 @@ impl Slot {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 struct Snapshot {
     revision: i64,
     image: Slot,
@@ -140,9 +141,12 @@ pub struct PreparedCategoryMediaAssignments {
     input: SetTaxonomyCategoryPresentationInput,
     actor_id: Option<Uuid>,
     backfill: bool,
+    journal_intent: Option<String>,
+    owner_created_at: chrono::DateTime<chrono::FixedOffset>,
 }
 
 impl PreparedCategoryMediaAssignments {
+    #[cfg(test)]
     pub(crate) async fn prepare(
         owner: &taxonomy_term::Model,
         row: Option<&taxonomy_category_presentation::Model>,
@@ -150,10 +154,24 @@ impl PreparedCategoryMediaAssignments {
         context: PortContext,
         retention: &dyn TaxonomyCategoryMediaRetentionPort,
     ) -> TaxonomyResult<Self> {
-        Self::prepare_inner(owner, row, input, context, retention, false).await
+        let planned = Self::plan(owner, row, input, &context, false)?;
+        planned.confirm(context, retention).await
+    }
+
+    pub(crate) async fn prepare_durable(
+        db: &DatabaseConnection,
+        owner: &taxonomy_term::Model,
+        row: Option<&taxonomy_category_presentation::Model>,
+        input: SetTaxonomyCategoryPresentationInput,
+        context: PortContext,
+        retention: &dyn TaxonomyCategoryMediaRetentionPort,
+    ) -> TaxonomyResult<Self> {
+        let planned = Self::plan(owner, row, input, &context, false)?;
+        planned.reserve(db, &context).await?.confirm(context, retention).await
     }
 
     pub(crate) async fn prepare_backfill(
+        db: &DatabaseConnection,
         owner: &taxonomy_term::Model,
         row: &taxonomy_category_presentation::Model,
         context: PortContext,
@@ -166,15 +184,15 @@ impl PreparedCategoryMediaAssignments {
             cover_media_id: row.cover_media_id.map(Into::into),
             expected_revision: Some(row.revision),
         };
-        Self::prepare_inner(owner, Some(row), input, context, retention, true).await
+        let planned = Self::plan(owner, Some(row), input, &context, true)?;
+        planned.reserve(db, &context).await?.confirm(context, retention).await
     }
 
-    async fn prepare_inner(
+    fn plan(
         owner: &taxonomy_term::Model,
         row: Option<&taxonomy_category_presentation::Model>,
         input: SetTaxonomyCategoryPresentationInput,
-        context: PortContext,
-        retention: &dyn TaxonomyCategoryMediaRetentionPort,
+        context: &PortContext,
         backfill: bool,
     ) -> TaxonomyResult<Self> {
         let tenant_id = owner.tenant_id;
@@ -208,13 +226,106 @@ impl PreparedCategoryMediaAssignments {
         if before != after && before.revision.checked_add(1).is_none() {
             return Err(TaxonomyError::conflict("Category presentation revision is exhausted"));
         }
-        // All candidate identities are allocated before external calls. Each
-        // changed nonempty slot is independently retained even for one asset.
-        for (old, new) in [(before.image, after.image), (before.cover, after.cover)] {
+        Ok(Self {
+            tenant_id, term_id, scope_type: owner.scope_type,
+            scope_value: owner.scope_value.clone(), canonical_key: owner.canonical_key.clone(),
+            before, after, input, actor_id, backfill, journal_intent: None,
+            owner_created_at: owner.created_at,
+        })
+    }
+
+    fn candidates(&self) -> [(i32, Slot, Slot); 2] {
+        [(0, self.before.image, self.after.image), (1, self.before.cover, self.after.cover)]
+    }
+
+    /// Store exact candidate identities before the first Media call. The
+    /// canonical Category lock serializes journal discovery and reservation.
+    /// A different authorized intent has its own candidates; it never adopts
+    /// a hold from an ambiguous attempt. No database lock crosses Media I/O.
+    async fn reserve(mut self, db: &DatabaseConnection, context: &PortContext) -> TaxonomyResult<Self> {
+        let candidates: Vec<_> = self.candidates().into_iter()
+            .filter(|(_, old, new)| old != new && new.assignment_id.is_some()).collect();
+        if candidates.is_empty() {
+            return Ok(self);
+        }
+        if context.actor.id.is_empty() || context.actor.id.len() > 256 {
+            return Err(TaxonomyError::validation("Invalid Category Media retain actor identity"));
+        }
+        // Only stable authorization/intent facts, never trace, bearer tokens,
+        // deadlines or claims. Each retry is independently authorized.
+        let intent = serde_json::json!({
+            "actor": &context.actor,
+            "scope_type": self.scope_type,
+            "scope_value": &self.scope_value,
+            "canonical_key": &self.canonical_key,
+            "owner_created_at": self.owner_created_at,
+            "before": self.before,
+            "input": &self.input,
+            "backfill": self.backfill,
+        }).to_string();
+        let txn = db.begin().await?;
+        let backend = txn.get_database_backend();
+        if backend == DbBackend::Sqlite {
+            // SQLite has no SELECT FOR UPDATE. Reserve the writer before
+            // reading the owner or journal to avoid check-then-insert races.
+            txn.execute_unprepared("UPDATE taxonomy_category_media_retain_attempts SET committed=committed WHERE 1=0").await?;
+        }
+        crate::category_presentation::lock_category_for_presentation(&txn, self.tenant_id, self.term_id).await?;
+        let owner = crate::category_presentation::load_category(&txn, self.tenant_id, self.term_id).await?;
+        let row = crate::category_presentation::category_presentation_row(&txn, self.tenant_id, self.term_id).await?;
+        self.verify_current(&owner, row.as_ref())?;
+        let records = txn.query_all_raw(Statement::from_sql_and_values(backend,
+            "SELECT assignment_id, slot, media_id, committed FROM taxonomy_category_media_retain_attempts
+             WHERE tenant_id=$1 AND term_id=$2 AND presentation_revision=$3 AND intent=$4 ORDER BY slot LIMIT 3",
+            vec![self.tenant_id.into(), self.term_id.into(), self.before.revision.into(), intent.clone().into()],
+        )).await?;
+        if records.is_empty() {
+            for (slot, _, new) in &candidates {
+                let id = new.assignment_id.ok_or_else(|| TaxonomyError::invariant("Missing retain candidate identity"))?;
+                let asset = new.media_id.ok_or_else(|| TaxonomyError::invariant("Missing retain candidate asset"))?;
+                // Never send a previously committed generation to Media even
+                // if a fresh UUID happened to collide with existing history.
+                ensure_unused_generation(&txn, id).await?;
+                txn.execute_raw(Statement::from_sql_and_values(backend,
+                    "INSERT INTO taxonomy_category_media_retain_attempts
+                     (assignment_id,tenant_id,term_id,presentation_revision,slot,media_id,intent)
+                     VALUES ($1,$2,$3,$4,$5,$6,$7)",
+                    vec![id.into(),self.tenant_id.into(),self.term_id.into(),self.before.revision.into(),
+                         (*slot).into(),asset.into(),intent.clone().into()],
+                )).await?;
+            }
+        } else {
+            if records.len() != candidates.len() {
+                return Err(TaxonomyError::invariant("Incomplete Category Media retain journal"));
+            }
+            for (record, (slot, _, new)) in records.iter().zip(candidates.iter()) {
+                let id: Uuid = record.try_get("", "assignment_id")?;
+                let asset: Uuid = record.try_get("", "media_id")?;
+                if id.is_nil() || record.try_get::<i32>("", "slot")? != *slot
+                    || Some(asset) != new.media_id || record.try_get::<bool>("", "committed")?
+                {
+                    return Err(TaxonomyError::conflict("Category Media retain attempt cannot be resumed"));
+                }
+                ensure_unused_generation(&txn, id).await?;
+                match *slot {
+                    0 => self.after.image.assignment_id = Some(id),
+                    1 => self.after.cover.assignment_id = Some(id),
+                    _ => return Err(TaxonomyError::invariant("Invalid Category Media retain slot")),
+                }
+            }
+            self.before.check_generations(self.after)?;
+        }
+        txn.commit().await?;
+        self.journal_intent = Some(intent);
+        Ok(self)
+    }
+
+    async fn confirm(self, context: PortContext, retention: &dyn TaxonomyCategoryMediaRetentionPort) -> TaxonomyResult<Self> {
+        for (_, old, new) in self.candidates() {
             if old != new && let (Some(media_id), Some(assignment_id)) = (new.media_id, new.assignment_id) {
                 retention.retain_confirmed(context.clone(), media_id.into(), assignment_id)
-                     .await.map_err(|error| {
-                        if backfill && error.kind == PortErrorKind::NotFound {
+                    .await.map_err(|error| {
+                        if self.backfill && error.kind == PortErrorKind::NotFound {
                             TaxonomyError::validation("Legacy Category Media asset was not found")
                         } else {
                             TaxonomyError::internal(format!("Category Media retain failed: {}", error.code))
@@ -222,13 +333,30 @@ impl PreparedCategoryMediaAssignments {
                     })?;
             }
         }
-        // On any error, including an ambiguous Media response, no compensation
-        // release is attempted. A future quiescent reconciliation owns that work.
-        Ok(Self {
-            tenant_id, term_id, scope_type: owner.scope_type,
-            scope_value: owner.scope_value.clone(), canonical_key: owner.canonical_key.clone(),
-            before, after, input, actor_id, backfill,
-        })
+        // Never release on error. A pending candidate may already have a live hold.
+        Ok(self)
+    }
+
+    /// Complete the exact pending rows inside the presentation/events savepoint.
+    /// A failed outer commit also rolls back these completion marks.
+    pub(crate) async fn complete_journal_in_tx(&self, txn: &DatabaseTransaction) -> TaxonomyResult<()> {
+        for (slot, old, new) in self.candidates() {
+            if old == new || new.assignment_id.is_none() { continue; }
+            let intent = self.journal_intent.as_ref().ok_or_else(|| TaxonomyError::invariant(
+                "Category Media retain candidate has no durable journal",
+            ))?;
+            let result = txn.execute_raw(Statement::from_sql_and_values(txn.get_database_backend(),
+                "UPDATE taxonomy_category_media_retain_attempts SET committed=TRUE
+                 WHERE assignment_id=$1 AND tenant_id=$2 AND term_id=$3 AND presentation_revision=$4
+                   AND slot=$5 AND media_id=$6 AND intent=$7 AND committed=FALSE",
+                vec![new.assignment_id.into(),self.tenant_id.into(),self.term_id.into(),
+                     self.before.revision.into(),slot.into(),new.media_id.into(),intent.clone().into()],
+            )).await?;
+            if result.rows_affected() != 1 {
+                return Err(TaxonomyError::conflict("Category Media retain journal is no longer pending"));
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn verify_current(
@@ -241,6 +369,7 @@ impl PreparedCategoryMediaAssignments {
         if owner.kind != TaxonomyTermKind::Category
             || self.scope_type != owner.scope_type || self.scope_value != owner.scope_value
             || self.canonical_key != owner.canonical_key
+            || self.owner_created_at != owner.created_at
             || self.tenant_id != tenant_id || self.term_id != term_id
             || row.is_some_and(|row| row.tenant_id != tenant_id || row.term_id != term_id)
             || self.before != Snapshot::from_row(row)?
@@ -284,6 +413,21 @@ pub(crate) struct PreparedCategoryMediaWrite {
     pub(crate) cover_assignment_id: Option<Uuid>,
     pub(crate) actor_id: Option<Uuid>,
     pub(crate) detachments: Vec<TaxonomyCategoryMediaDetachedEvent>,
+}
+
+async fn ensure_unused_generation(txn: &DatabaseTransaction, id: Uuid) -> TaxonomyResult<()> {
+    let backend = txn.get_database_backend();
+    let key = match backend {
+        DbBackend::Postgres => id.into(),
+        DbBackend::Sqlite => id.simple().to_string().into(),
+        _ => return Err(TaxonomyError::internal("Category Media retain journal backend unsupported")),
+    };
+    if txn.query_one_raw(Statement::from_sql_and_values(backend,
+        "SELECT 1 FROM taxonomy_category_media_assignment_ids WHERE assignment_id=$1", vec![key],
+    )).await?.is_some() {
+        return Err(TaxonomyError::conflict("Category Media generation already committed"));
+    }
+    Ok(())
 }
 
 /// Capture only real protected generations. Legacy assets have no hold
@@ -443,6 +587,7 @@ mod tests {
             scope_value: owner.scope_value.clone(), canonical_key: owner.canonical_key.clone(),
             before, after: before.desired(None, None).unwrap(),
             input: input(5, None, None), actor_id: None, backfill: false,
+            journal_intent: None, owner_created_at: owner.created_at,
         };
         assert!(prepared.verify_current(&owner, Some(&row)).is_ok());
         let mut changed_owner = owner.clone();

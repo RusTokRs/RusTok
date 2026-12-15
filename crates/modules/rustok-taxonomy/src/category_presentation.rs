@@ -188,7 +188,8 @@ impl TaxonomyService {
         Ok(saved)
     }
 
-    /// Staged preparation of both slots; no SQL mutation or event publication.
+    /// Staged preparation of both slots; only pending retain evidence is written.
+    /// No presentation mutation or event publication.
     /// The caller must supply the deployment-selected, authorized Media pair.
     /// Existing transport commands do not call this until coordinated cutover.
     pub async fn prepare_retained_category_media_assignments(
@@ -220,8 +221,8 @@ impl TaxonomyService {
         validate_changed_media_references(
             media_validator, tenant_id, row.as_ref(), input.image_media_id, input.cover_media_id,
         ).await?;
-        PreparedCategoryMediaAssignments::prepare(
-            &owner, row.as_ref(), input, context, retention,
+        PreparedCategoryMediaAssignments::prepare_durable(
+            self.database(), &owner, row.as_ref(), input, context, retention,
         ).await
     }
 
@@ -246,8 +247,8 @@ impl TaxonomyService {
         validate_changed_media_references(
             media_validator, tenant_id, row.as_ref(), input.image_media_id, cover,
         ).await?;
-        PreparedCategoryMediaAssignments::prepare(
-            &owner, row.as_ref(), SetTaxonomyCategoryPresentationInput {
+        PreparedCategoryMediaAssignments::prepare_durable(
+            self.database(), &owner, row.as_ref(), SetTaxonomyCategoryPresentationInput {
                 icon_key: row.as_ref().and_then(|row| row.icon_key.clone()),
                 color: row.as_ref().and_then(|row| row.color.clone()),
                 image_media_id: input.image_media_id,
@@ -308,7 +309,7 @@ impl TaxonomyService {
                     return Err(TaxonomyError::conflict("Category Media backfill snapshot changed"));
                 }
                 let prepared = PreparedCategoryMediaAssignments::prepare_backfill(
-                    &owner, &row, context.clone(), retention,
+                    self.database(), &owner, &row, context.clone(), retention,
                 ).await?;
                 let txn = self.database().begin().await?;
                 apply_prepared_category_media_assignments_in_tx(
@@ -451,6 +452,7 @@ pub async fn apply_prepared_category_media_assignments_in_tx(
         let owner = load_category(&work, tenant_id, term_id).await?;
         let existing = category_presentation_row(&work, tenant_id, term_id).await?;
         prepared.verify_current(&owner, existing.as_ref())?;
+        prepared.complete_journal_in_tx(&work).await?;
         let write = prepared.into_write();
         let assignments = (write.image_assignment_id, write.cover_assignment_id);
         let saved = persist_category_presentation(
@@ -514,7 +516,7 @@ async fn validate_changed_media_references(
     validate_media_references(validator, tenant_id, image, cover).await
 }
 
-async fn category_presentation_row<C: ConnectionTrait>(
+pub(crate) async fn category_presentation_row<C: ConnectionTrait>(
     db: &C,
     tenant_id: Uuid,
     term_id: Uuid,
@@ -787,7 +789,7 @@ async fn validate_media_references(
     Ok(())
 }
 
-async fn load_category<C>(
+pub(crate) async fn load_category<C>(
     db: &C,
     tenant_id: Uuid,
     term_id: Uuid,

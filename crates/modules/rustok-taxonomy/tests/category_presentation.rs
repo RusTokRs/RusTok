@@ -679,6 +679,8 @@ async fn staged_retained_writer_persists_exact_generations_and_rejects_stale_pre
     assert_eq!(row.image_assignment_id, Some(calls[0].1));
     assert_eq!(row.cover_assignment_id, Some(calls[1].1));
     assert_ne!(row.image_assignment_id, row.cover_assignment_id);
+    assert_eq!(calls.len(), 4);
+    assert_eq!(&calls[..2], &calls[2..]);
     let txn = db.begin().await.unwrap();
     assert!(matches!(
         apply_prepared_category_media_assignments_in_tx(&txn, tenant_id, category_id, stale, &events).await,
@@ -987,7 +989,7 @@ impl TaxonomyCategoryMediaRetentionPort for PartialBackfillRetention {
         let mut calls = self.calls.lock().unwrap();
         calls.push(assignment_id);
         if self.fail_second && calls.len() == 2 {
-            return Err(PortError::not_found("media.missing", "Missing asset"));
+            return Err(PortError::timeout("media.timeout", "Uncertain retain outcome"));
         }
         Ok(())
     }
@@ -1020,12 +1022,13 @@ async fn staged_backfill_stops_at_partial_retain_failure_and_retries_without_ski
     assert!(failure.has_more);
     let failed = failure.failed.unwrap();
     assert_eq!(failed.category_id, id);
-    assert_eq!(failed.kind, CategoryMediaBackfillFailureKind::InvalidLegacyReference);
+    assert_eq!(failed.kind, CategoryMediaBackfillFailureKind::Unavailable);
     assert_eq!(taxonomy_category_presentation::Entity::find_by_id((tenant, id))
         .one(&db).await.unwrap().unwrap(), before);
     let failed_ids = failing.calls.lock().unwrap().clone();
     let retry = RecordingRetention(Default::default());
-    let success = service.backfill_category_media_assignments(
+    let restarted = TaxonomyService::new(db.clone());
+    let success = restarted.backfill_category_media_assignments(
         tenant, &admin(), context, failure.next_after, 1, &retry, &events,
     ).await.unwrap();
     assert_eq!(success.completed, vec![id]);
@@ -1033,8 +1036,9 @@ async fn staged_backfill_stops_at_partial_retain_failure_and_retries_without_ski
     let after = taxonomy_category_presentation::Entity::find_by_id((tenant, id))
         .one(&db).await.unwrap().unwrap();
     assert_eq!(after.revision, 2);
-    assert!(!failed_ids.contains(&after.image_assignment_id.unwrap()));
-    assert!(!failed_ids.contains(&after.cover_assignment_id.unwrap()));
+    assert_eq!(after.image_assignment_id, Some(failed_ids[0]));
+    assert_eq!(after.cover_assignment_id, Some(failed_ids[1]));
+    assert_eq!(retry.0.lock().unwrap().iter().map(|(_, id)| *id).collect::<Vec<_>>(), failed_ids);
 }
 
 
@@ -1180,5 +1184,68 @@ async fn category_media_generation_migration_refuses_ambiguous_existing_ids_atom
         let current = service.get_category_presentation(tenant, admin(), id).await.unwrap();
         assert_eq!(current.image_media_id, Some(asset.into()));
         assert_eq!(current.revision, 1);
+    }
+}
+
+
+#[tokio::test]
+async fn staged_retain_journal_survives_outer_rollback_and_separates_intents() {
+    let (db, service) = setup().await;
+    SysEventsMigration.up(&SchemaManager::new(&db)).await.unwrap();
+    let events = TransactionalEventBus::new(std::sync::Arc::new(OutboxTransport::new(db.clone())));
+    let tenant = Uuid::new_v4();
+    let id = create_term(&service, tenant, TaxonomyTermKind::Category, "JournalRollback").await;
+    let asset = Uuid::new_v4();
+    let validator = FakeMediaValidator::new(tenant, [asset]);
+    let retention = RecordingRetention(Default::default());
+    let context = PortContext::new(tenant.to_string(), PortActor::service("journal-test"), "en", "first");
+    let input = SetTaxonomyCategoryPresentationInput {
+        icon_key: None, color: None, image_media_id: Some(asset.into()),
+        cover_media_id: None, expected_revision: Some(0),
+    };
+    let prepared = service.prepare_retained_category_media_assignments(
+        tenant, &admin(), id, &input, context.clone(), Some(&validator), &retention,
+    ).await.unwrap();
+    let first = retention.0.lock().unwrap()[0].1;
+    let backend = db.get_database_backend();
+    let pending = db.query_one_raw(Statement::from_sql_and_values(backend,
+        "SELECT committed FROM taxonomy_category_media_retain_attempts WHERE assignment_id=$1",
+        vec![first.into()])).await.unwrap().unwrap();
+    assert!(!pending.try_get::<bool>("", "committed").unwrap());
+    let txn = db.begin().await.unwrap();
+    apply_prepared_category_media_assignments_in_tx(&txn, tenant, id, prepared, &events).await.unwrap();
+    let staged = txn.query_one_raw(Statement::from_sql_and_values(backend,
+        "SELECT committed FROM taxonomy_category_media_retain_attempts WHERE assignment_id=$1",
+        vec![first.into()])).await.unwrap().unwrap();
+    assert!(staged.try_get::<bool>("", "committed").unwrap());
+    txn.rollback().await.unwrap();
+
+    // Different normalized intent and actor must not reuse the candidate.
+    let alternative = SetTaxonomyCategoryPresentationInput { color: Some("#112233".into()), ..input.clone() };
+    let _other = service.prepare_retained_category_media_assignments(
+        tenant, &admin(), id, &alternative, context.clone(), Some(&validator), &retention,
+    ).await.unwrap();
+    let other_context = PortContext::new(tenant.to_string(), PortActor::service("other-actor"), "en", "other");
+    let _other_actor = service.prepare_retained_category_media_assignments(
+        tenant, &admin(), id, &input, other_context, Some(&validator), &retention,
+    ).await.unwrap();
+    let restarted = TaxonomyService::new(db.clone());
+    let retry = restarted.prepare_retained_category_media_assignments(
+        tenant, &admin(), id, &input, context, Some(&validator), &retention,
+    ).await.unwrap();
+    let calls = retention.0.lock().unwrap().clone();
+    assert_eq!(calls.len(), 4);
+    assert_ne!(calls[1].1, first);
+    assert_ne!(calls[2].1, first);
+    assert_ne!(calls[1].1, calls[2].1);
+    assert_eq!(calls[3].1, first);
+    let txn = db.begin().await.unwrap();
+    apply_prepared_category_media_assignments_in_tx(&txn, tenant, id, retry, &events).await.unwrap();
+    txn.commit().await.unwrap();
+    for (index, (_, assignment)) in calls.into_iter().take(3).enumerate() {
+        let row = db.query_one_raw(Statement::from_sql_and_values(backend,
+            "SELECT committed FROM taxonomy_category_media_retain_attempts WHERE assignment_id=$1",
+            vec![assignment.into()])).await.unwrap().unwrap();
+        assert_eq!(row.try_get::<bool>("", "committed").unwrap(), index == 0);
     }
 }

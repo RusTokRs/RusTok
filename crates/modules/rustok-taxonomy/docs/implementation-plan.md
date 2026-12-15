@@ -742,3 +742,20 @@ not Media hold evidence, pending retain attempts, or release authority.
 The original detachment fence is unchanged. PostgreSQL migration locking
 and registry storage growth need deployment review; the new race and
 rollback regressions are unrun. No retention activation is implied.
+
+Staged retain recovery now writes pending per-slot candidates to an owner-local
+journal before any retain I/O, under the canonical Category lock (SQLite
+reserves its writer first). Exact normalized intent, actor, owner incarnation,
+prior revision and generations determine retry identity; another intent does
+not adopt the hold. Both candidate rows are reserved in one transaction.
+A reauthorized retry confirms the same IDs through Media's assignment-scoped
+receipt and live lookup. The local writer consumes pending rows atomically
+with the presentation and Events; an outer rollback keeps them pending.
+Stale owner snapshots and completed rows cannot be replayed. No journal
+entry is a detachment fact; no automatic release, expiry, or abandonment
+is enabled. A terminal Media failure may require explicit authorized recovery
+rather than endless replay of a finalized receipt. Historical pending rows
+from a losing intent remain conservative evidence for quiescent reconciliation.
+Journal inventory/administrative resolution and cutover remain open; migration
+rollback refuses to discard any journal evidence. Existing transports and
+the temporary SQL fence remain unchanged. Source regressions are unrun.
