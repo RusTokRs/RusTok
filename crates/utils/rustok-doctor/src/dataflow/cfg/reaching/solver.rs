@@ -317,13 +317,14 @@ pub(crate) fn visit_completed_calls<P: Clone + Ord>(
     mut classify: impl FnMut(&syn::Expr) -> Classification<P>,
     mutation_policy: Option<MutationPolicy>,
     mut select: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
-    mut visit: impl FnMut(&syn::Expr, BTreeSet<P>),
+    mut visit: impl FnMut(&syn::Expr, BTreeSet<P>, bool),
 ) -> bool {
     let flow = FileFlow::analyze(file);
     let solved = FileSolutions::<P>::bounded_classified(
         &flow, Limits::default(), &mut Budget::file(), FILE_RETAINED, &mut classify, mutation_policy,
     );
     let mut work = QueryBudget::default();
+    let mut incomplete = solved.incomplete;
     for (root, solution) in flow.roots.iter().zip(&solved.roots) {
         let (Ok(analysis), Ok(solution)) = (&root.result, solution) else {
             continue;
@@ -353,6 +354,9 @@ pub(crate) fn visit_completed_calls<P: Clone + Ord>(
                 && let Some(&usage_index) = paths.get(&std::ptr::from_ref(path))
             {
                 let usage = &analysis.root.uses[usage_index];
+                // Optional uses are not currently projected from the
+                // reaching state. Do not report their absence as parity.
+                incomplete |= usage.optional;
                 if !usage.optional && usage.access == access
                     && let Resolution::Local(binding) = usage.resolution
                     && let Some(id) = analysis.use_nodes[usage_index]
@@ -362,10 +366,10 @@ pub(crate) fn visit_completed_calls<P: Clone + Ord>(
                     properties.extend(state.possible_properties(binding).cloned());
                 }
             }
-            if !properties.is_empty() { visit(expression, properties); }
+            if !properties.is_empty() { visit(expression, properties, root.optional); }
         }
     }
-    solved.incomplete
+    incomplete
 }
 
 #[cfg(test)]

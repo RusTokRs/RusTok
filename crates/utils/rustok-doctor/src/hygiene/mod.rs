@@ -508,6 +508,17 @@ pub(crate) fn scan_crate_source_with_status(
     content: &str,
     dev_only_crates: &BTreeSet<String>,
 ) -> (Vec<Finding>, Option<String>) {
+    scan_crate_source_observed(path, content, dev_only_crates, |_| {})
+}
+
+// The migration fixture observer sees the same SQL scope eligibility as
+// the production rule. It does not publish or alter findings.
+fn scan_crate_source_observed(
+    path: &Path,
+    content: &str,
+    dev_only_crates: &BTreeSet<String>,
+    mut observe_sql_line: impl FnMut(usize),
+) -> (Vec<Finding>, Option<String>) {
     let file = source::report_path(path);
     let name = path
         .file_name()
@@ -736,6 +747,9 @@ pub(crate) fn scan_crate_source_with_status(
             pending_test = true;
         }
         let test_context = scan.test_file || !test_scopes.is_empty() || pending_test;
+        if sql_scope_eligible(has_unprepared_sql, test_context, scan.migration) {
+            observe_sql_line(line_number);
+        }
         if pending_test {
             if opens > 0 {
                 test_scopes.push(depth);
@@ -1022,6 +1036,10 @@ struct RuleContext<'a> {
     has_unprepared_sql: bool,
     has_bounded_facts: bool,
     dev_only_crates: &'a BTreeSet<String>,
+}
+
+fn sql_scope_eligible(has_unprepared_sql: bool, test_context: bool, migration: bool) -> bool {
+    has_unprepared_sql && !test_context && !migration
 }
 
 fn check_rules(
@@ -1579,9 +1597,7 @@ fn check_rules(
             "Suspected hidden N+1 query: calling database helper function inside loop body. Batch before the loop.",
             "Batch retrieve entities before the loop into a HashMap keyed by entity ID.");
     }
-    if has_unprepared_sql
-        && !test_context
-        && !scan.migration
+    if sql_scope_eligible(has_unprepared_sql, test_context, scan.migration)
         && (syntax.contains("execute_unprepared") || text.contains('=')
             || syntax.contains("push_str") || syntax.contains("clear"))
     {

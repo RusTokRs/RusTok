@@ -229,6 +229,8 @@ mod flow_preview {
     struct Candidate {
         rule_id: &'static str,
         sink: Range<usize>,
+        call_anchor: usize,
+        optional_root: bool,
         formats: Vec<Range<usize>>,
     }
 
@@ -425,14 +427,20 @@ mod flow_preview {
             }
         }
         let policy = dataflow::MutationPolicy { select: select_mutation, reset_pattern };
-        let flow_incomplete = dataflow::visit_completed_calls(&file, classify, Some(policy), select, |expr, properties| {
+        let flow_incomplete = dataflow::visit_completed_calls(&file, classify, Some(policy), select, |expr, properties, optional_root| {
             let Expr::MethodCall(call) = expr else { return; };
             let Some(sink) = map.range(call.method.span()) else {
                 incomplete.set(true);
                 return;
             };
+            let Some(dot) = map.range(call.dot_token.span) else {
+                incomplete.set(true);
+                return;
+            };
             let formats = properties.into_iter().map(|(start, end)| start..end).collect();
-            result.candidates.push(Candidate { rule_id: RAW_SQL_INTERP.id(), sink, formats });
+            result.candidates.push(Candidate {
+                rule_id: RAW_SQL_INTERP.id(), sink, call_anchor: dot.start, optional_root, formats,
+            });
         });
         result.incomplete |= flow_incomplete || incomplete.get();
         result.candidates.sort_by_key(|candidate| candidate.sink.start);
@@ -449,14 +457,20 @@ mod flow_preview {
         preview_only: Vec<usize>,
         shared: Vec<usize>,
         multiple_preview_sinks: Vec<(usize, usize)>,
+        excluded_preview_lines: Vec<usize>,
+        optional_root_lines: Vec<usize>,
+        split_call_lines: Vec<(usize, usize)>,
         incomplete: bool,
     }
 
     fn compare_fixture(original: &str) -> Result<Parity, syn::Error> {
-        // Fixed production-source fixture path; path eligibility and other
-        // production filters must be reconciled before a general file scan.
-        let (legacy, parse_error) = crate::hygiene::scan_crate_source_with_status(
-            std::path::Path::new("src/service.rs"), original, &BTreeSet::new());
+        compare_fixture_at(std::path::Path::new("src/service.rs"), original)
+    }
+
+    fn compare_fixture_at(path: &std::path::Path, original: &str) -> Result<Parity, syn::Error> {
+        let mut eligible = BTreeSet::new();
+        let (legacy, parse_error) = super::super::scan_crate_source_observed(
+            path, original, &BTreeSet::new(), |line| { eligible.insert(line); });
         let legacy: BTreeSet<_> = legacy.into_iter()
             .filter(|finding| finding.pattern_id == RAW_SQL_INTERP.id())
             .map(|finding| finding.line).collect();
@@ -464,8 +478,25 @@ mod flow_preview {
         let starts: Vec<_> = std::iter::once(0)
             .chain(original.match_indices('\n').map(|(index, _)| index + 1)).collect();
         let mut counts = BTreeMap::new();
+        let mut excluded = BTreeSet::new();
+        let mut optional = BTreeSet::new();
+        let mut split = BTreeSet::new();
+        let line_at = |offset| starts.partition_point(|start| *start <= offset);
         for candidate in preview.candidates {
-            let line = starts.partition_point(|start| *start <= candidate.sink.start);
+            // The lexical regex starts at the dot. Retain the method span
+            // separately instead of moving source evidence to fit parity.
+            let line = line_at(candidate.call_anchor);
+            let method_line = line_at(candidate.sink.start);
+            if !eligible.contains(&line) {
+                excluded.insert(line);
+                continue;
+            }
+            if candidate.optional_root {
+                optional.insert(line);
+            }
+            if line != method_line {
+                split.insert((line, method_line));
+            }
             *counts.entry(line).or_insert(0usize) += 1;
         }
         let preview_lines: BTreeSet<_> = counts.keys().copied().collect();
@@ -474,8 +505,84 @@ mod flow_preview {
             preview_only: preview_lines.difference(&legacy).copied().collect(),
             shared: legacy.intersection(&preview_lines).copied().collect(),
             multiple_preview_sinks: counts.into_iter().filter(|(_, count)| *count > 1).collect(),
+            excluded_preview_lines: excluded.into_iter().collect(),
+            optional_root_lines: optional.into_iter().collect(),
+            split_call_lines: split.into_iter().collect(),
             incomplete: preview.incomplete || parse_error.is_some(),
         })
+    }
+
+    #[test]
+    fn parity_observes_actual_path_eligibility() {
+        let text = r#"fn f(db: Db, value: i32) {
+    db.execute_unprepared(&format!("SELECT {}", value));
+}"#;
+        for path in ["tests/query.rs", "src/query_tests.rs", "migration/src/m20260101_query.rs"] {
+            let result = compare_fixture_at(std::path::Path::new(path), text).unwrap();
+            assert!(result.shared.is_empty(), "{path}: {result:?}");
+            assert!(result.legacy_only.is_empty(), "{path}: {result:?}");
+            assert!(result.preview_only.is_empty(), "{path}: {result:?}");
+            assert_eq!(result.excluded_preview_lines, [2], "{path}");
+        }
+        // SQL has no build-file or vendored exclusion in the legacy rule.
+        for path in ["build.rs", "examples/query.rs", "src/vendored/query.rs"] {
+            let result = compare_fixture_at(std::path::Path::new(path), text).unwrap();
+            assert_eq!(result.shared, [2], "{path}: {result:?}");
+        }
+    }
+
+    #[test]
+    fn parity_keeps_production_calls_outside_test_scopes() {
+        let text = r#"#[cfg(test)]
+mod tests {
+    fn f(db: Db, value: i32) {
+        db.execute_unprepared(&format!("SELECT {}", value));
+    }
+}
+fn production(db: Db, value: i32) {
+    db.execute_unprepared(&format!("SELECT {}", value));
+}"#;
+        let result = compare_fixture(text).unwrap();
+        assert_eq!(result.shared, [8]);
+        assert!(result.legacy_only.is_empty());
+        assert!(result.preview_only.is_empty());
+    }
+
+    #[test]
+    fn optional_root_is_reported_separately_from_unconditional_coverage() {
+        let text = r#"#[cfg(feature = "query")]
+fn f(db: Db, value: i32) {
+    db.execute_unprepared(&format!("SELECT {}", value));
+}"#;
+        let result = compare_fixture(text).unwrap();
+        assert_eq!(result.shared, [3]);
+        assert_eq!(result.optional_root_lines, [3]);
+    }
+
+    #[test]
+    fn optional_local_operand_does_not_silently_claim_complete_parity() {
+        let text = r#"fn f(db: Db, value: i32) {
+    let sql = format!("SELECT {}", value);
+    #[cfg(feature = "query")]
+    db.execute_unprepared(&sql);
+}"#;
+        assert!(compare_fixture(text).unwrap().incomplete);
+    }
+
+    #[test]
+    fn split_call_anchor_and_method_evidence_remain_distinct() {
+        let text = r#"fn f(db: Db, value: i32) {
+    db
+        .
+        execute_unprepared(&format!("SELECT {}", value));
+}"#;
+        let result = preview(text).unwrap();
+        let candidate = &result.candidates[0];
+        assert_eq!(&text[candidate.sink.clone()], "execute_unprepared");
+        assert_eq!(&text[candidate.call_anchor..candidate.call_anchor + 1], ".");
+        let comparison = compare_fixture(text).unwrap();
+        assert_eq!(comparison.split_call_lines, [(3, 4)]);
+        assert_eq!(comparison.preview_only, [3]);
     }
 
     #[test]

@@ -138,15 +138,22 @@ target work and evidence, not functionality that already exists.
   shared/legacy-only/preview-only lines, preview sink multiplicity and
   incomplete status, without publishing preview diagnostics. Six fixtures
   authored, unrun. Input main: `297ff79e79de6179ff5a7f8846553b65f16a7fd4`.
-- Next implementation task: D04.1 — expand parity fixtures and reconcile
-  path/test/migration eligibility, optional roots, source evidence and known
-  differences; then prepare the scoped verification gate. Explicit reset
-  coverage, compound operand order, arbitrary mutations, opaque reference
-  creation, macro expansion, type resolution and full parity remain limited
-  or unverified. D03 real-consumer exit evidence and scoped verification
-  remain outstanding; no verified phase closure or cutover.
+- D04.1 parity coverage slice: the existing production scan exposes
+  SQL scope eligibility to the fixture comparison through a no-op-by-default
+  observer; path/test/migration filtering is shared without changing public
+  findings. Excluded preview lines, optional roots and split dot/method
+  anchors are reported separately; skipped optional local operands mark
+  projection incomplete. Five regression fixtures authored, unrun. Input
+  main: `3eada3e3b62a92e70edd78daf0cf48170f40968f`.
+- Next implementation task: D04.1 — reconcile remaining known parity
+  differences, document fixture coverage and the scoped verification gate.
+  Explicit reset coverage, compound operand order, arbitrary mutations,
+  opaque reference creation, optional transfers, macro expansion, type
+  resolution and full parity remain limited or unverified. D03 real-consumer
+  exit evidence and scoped verification remain outstanding; no verified
+  phase closure or cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D04.1 SQL static replacement and fixture parity (see above).
+- Latest implementation slice: D04.1 SQL parity coverage (see above).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
