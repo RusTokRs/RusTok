@@ -1753,7 +1753,7 @@ pub(super) fn compare_observed(original: &str, observed: &Observed) -> Parity {
 }
 
 #[cfg(test)]
-fn assert_rule_parity(parity: &super::parity_preview::Parity, rule: &str) {
+fn assert_rule_parity(parity: &Parity, rule: &str) {
     assert!(!parity.incomplete, "{parity:?}");
     assert!(
         parity.legacy_only.iter().all(|(id, _)| *id != rule),
