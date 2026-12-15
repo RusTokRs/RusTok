@@ -881,3 +881,63 @@ fn parity_does_not_erase_legacy_only_or_preview_only_candidates() {
     assert!(parity.legacy_only.contains(&(CHECK_THEN_UNWRAP.id(), 2)));
     assert!(parity.preview_only.contains(&(CHECK_THEN_UNWRAP.id(), 3)));
 }
+
+#[test]
+fn macro_and_capture_on_success_route_are_incomplete_not_unconsumed_proof() {
+    let text = r#"fn f(input: Input) -> Result<(), E> {
+    let decision = validate(input);
+    observe!(decision);
+    Ok(())
+}
+fn g(input: Input) -> Result<(), E> {
+    let decision = validate(input);
+    let deferred = || consume(decision);
+    Ok(())
+}"#;
+    let result = preview(text).unwrap();
+    assert!(result.incomplete);
+    assert!(result.lifecycle.is_empty());
+}
+
+#[test]
+fn hidden_consumers_before_boolean_replacement_are_not_proof_of_discard() {
+    let text = r#"fn f(input: Input) {
+    let mut decision = validate(input);
+    observe!(decision);
+    decision = true;
+}
+fn g(input: Input) {
+    let mut decision = validate(input);
+    let deferred = || consume(decision);
+    decision = false;
+}"#;
+    let result = preview(text).unwrap();
+    assert!(result.incomplete);
+    assert!(result.replacements.is_empty());
+}
+
+#[test]
+fn opaque_effect_on_detached_exit_does_not_hide_other_success_route() {
+    let text = r#"fn f(input: Input, flag: bool) -> Result<(), E> {
+    let decision = validate(input);
+    if flag { observe!(decision); return Err(error); }
+    Ok(())
+}"#;
+    let result = preview(text).unwrap();
+    assert_eq!(result.lifecycle.len(), 1);
+    assert_eq!(result.lifecycle[0].rule_id, RUST_VALIDATION_BEFORE_SUCCESS.id());
+}
+
+#[test]
+fn loop_rechecking_before_each_unwrap_retains_advisory_candidate() {
+    let text = r#"fn f(input: Input, flag: bool) {
+    while flag {
+        let value = obtain(input);
+        if value.is_some() { value.unwrap(); }
+    }
+}"#;
+    let result = preview(text).unwrap();
+    assert!(result.candidates.iter().any(|candidate|
+        candidate.rule_id == CHECK_THEN_UNWRAP.id()
+        && candidate.outcome == GuardOutcome::True && candidate.uncertain));
+}

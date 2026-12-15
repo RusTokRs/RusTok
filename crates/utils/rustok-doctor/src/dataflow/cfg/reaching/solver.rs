@@ -486,6 +486,12 @@ pub(crate) fn visit_guarded_receivers(
                     Ok(false) => continue,
                     Err(_) => return true,
                 }
+                let Some(definition) = analysis.definitions.get(checked_definition.0) else { return true; };
+                match analysis.graph.definition_may_repeat(condition, definition.node, use_node, &mut work) {
+                    Ok(false) => {}
+                    Ok(true) => { incomplete = true; continue; }
+                    Err(_) => return true,
+                }
                 let Some(branch) = analysis.graph.node(condition) else { return true; };
                 let mut outcome = GuardOutcome::Merged;
                 for edge in &branch.successors {
@@ -631,7 +637,11 @@ pub(crate) fn visit_result_lifecycle(
                     }
                 }
                 if !consumed {
-                    visit(expression, Some(exit_expression));
+                    match analysis.graph.hidden_consumer_on_route(node, exit, &reachable, &mut work) {
+                        Ok(false) => visit(expression, Some(exit_expression)),
+                        Ok(true) => incomplete = true,
+                        Err(_) => return true,
+                    }
                 }
             }
         }
@@ -734,7 +744,14 @@ pub(crate) fn visit_ordered_targets(
                     && matches!(expression, syn::Expr::Try(_))
                 {
                     match analysis.graph.dominates(operation, check_node, &mut work) {
-                        Ok(true) => visit(guard, expression, TargetRelation::OperationBeforeSameDefinition),
+                        Ok(true) => {
+                            let Some(definition) = analysis.definitions.get(checked_definition.0) else { return true; };
+                            match analysis.graph.definition_may_repeat(operation, definition.node, check_node, &mut work) {
+                                Ok(false) => visit(guard, expression, TargetRelation::OperationBeforeSameDefinition),
+                                Ok(true) => incomplete = true,
+                                Err(_) => return true,
+                            }
+                        }
                         Ok(false) => {}
                         Err(_) => return true,
                     }
@@ -794,7 +811,12 @@ pub(crate) fn visit_ordered_targets(
                     let Some(ids) = origins.candidates() else { incomplete = true; continue; };
                     if ids.len() != 1 || !ids.contains(&checked_definition) { continue; }
                     if state.observed_reference_overlap(checked, target) { continue; }
-                    visit(guard, expression, TargetRelation::GuardBeforeDifferentBinding);
+                    let Some(definition) = analysis.definitions.get(checked_definition.0) else { return true; };
+                    match analysis.graph.definition_may_repeat(continuation, definition.node, target_node, &mut work) {
+                        Ok(false) => visit(guard, expression, TargetRelation::GuardBeforeDifferentBinding),
+                        Ok(true) => incomplete = true,
+                        Err(_) => return true,
+                    }
                 }
             }
         }
@@ -876,7 +898,13 @@ pub(crate) fn visit_replaced_results(
                     Err(_) => return true,
                 }
             }
-            if !consumed { visit(source, value); }
+            if !consumed {
+                match analysis.graph.hidden_consumer_on_route(definition.node, node, &reached, &mut work) {
+                    Ok(false) => visit(source, value),
+                    Ok(true) => incomplete = true,
+                    Err(_) => return true,
+                }
+            }
         }
     }
     incomplete

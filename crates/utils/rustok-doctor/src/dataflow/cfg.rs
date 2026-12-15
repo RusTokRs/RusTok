@@ -226,6 +226,56 @@ impl<'ast> Graph<'ast> {
         Ok(self.reachable(from, None, work)?[to.0])
     }
 
+    /// A static definition can execute again between a check and a use
+    /// without revisiting the check. Equal definition IDs then do not
+    /// identify the same dynamic instance. Only modeled paths are queried.
+    fn definition_may_repeat(
+        &self, check: NodeId, definition: NodeId, usage: NodeId,
+        work: &mut QueryBudget,
+    ) -> Result<bool, GraphError> {
+        if self.node(usage).is_none() || self.node(check).is_none()
+            || self.node(definition).is_none() {
+            return Err(GraphError::InvalidNode);
+        }
+        if definition == check || !self.may_reach(check, definition, work)? {
+            return Ok(false);
+        }
+        Ok(self.reachable(definition, Some(check), work)?[usage.0])
+    }
+
+    /// A macro, deferred body or other opaque syntax may hide a local
+    /// read. Walk only predecessors on routes from the selected source.
+    /// No capture or macro-expansion claim is made.
+    fn hidden_consumer_on_route(
+        &self, from: NodeId, to: NodeId, reached: &[bool], work: &mut QueryBudget,
+    ) -> Result<bool, GraphError> {
+        if reached.len() != self.nodes.len() || self.node(from).is_none()
+            || self.node(to).is_none() {
+            return Err(GraphError::InvalidNode);
+        }
+        work.charge(self.nodes.len())?;
+        let mut seen = vec![false; self.nodes.len()];
+        let mut pending = vec![to];
+        seen[to.0] = true;
+        while let Some(id) = pending.pop() {
+            work.charge(1)?;
+            if !reached[id.0] || id == from { continue; }
+            if id != to && matches!(&self.nodes[id.0].kind,
+                NodeKind::Opaque | NodeKind::Deferred(_) | NodeKind::Compound(_))
+            {
+                return Ok(true);
+            }
+            for edge in self.predecessors(id)? {
+                work.charge(1)?;
+                if !seen[edge.target.0] && reached[edge.target.0] {
+                    seen[edge.target.0] = true;
+                    pending.push(edge.target);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     /// A shared successor can dominate a use without its incoming edge
     /// dominating that use (notably short-circuit boolean joins).
     fn edge_dominates(
@@ -762,6 +812,11 @@ impl<'ast> Lower<'ast> {
             Expr::Paren(value) => self.expr(&value.expr, from, depth),
             Expr::Group(value) => self.expr(&value.expr, from, depth),
             Expr::Lit(_) | Expr::Path(_) => self.append(from, NodeKind::Evaluate(expr), expr.span()),
+            // The unit tuple has no hidden operands or user-defined
+            // operator effects. In particular Ok(()) must not introduce a
+            // spurious opaque consumer of a preceding local result.
+            Expr::Tuple(value) if value.elems.is_empty() =>
+                self.append(from, NodeKind::Evaluate(expr), expr.span()),
             Expr::Call(value) => {
                 let mut tail = self.expr(&value.func, from, depth)?;
                 for argument in &value.args {
@@ -1124,6 +1179,25 @@ mod tests {
         assert_eq!(graph.dominates(guard, sink, &mut budget), Ok(false));
         assert_eq!(graph.dominates(checked, sink, &mut budget), Ok(false));
         assert_eq!(graph.may_reach(graph.entry, sink, &mut budget), Ok(true));
+    }
+
+    #[test]
+    fn repeated_definition_between_guard_and_use_is_a_distinct_instance() {
+        let mut graph = Graph::new(Limits::default()).unwrap();
+        let definition = graph.add(NodeKind::Join, None).unwrap();
+        let check = graph.add(NodeKind::Join, None).unwrap();
+        let usage = graph.add(NodeKind::Join, None).unwrap();
+        graph.connect(graph.entry, definition, EdgeKind::Normal).unwrap();
+        graph.connect(definition, check, EdgeKind::Normal).unwrap();
+        graph.connect(check, definition, EdgeKind::Backedge).unwrap();
+        graph.connect(definition, usage, EdgeKind::Normal).unwrap();
+        let mut work = QueryBudget::default();
+        assert_eq!(graph.definition_may_repeat(check, definition, usage, &mut work), Ok(true));
+
+        // Rechecking before the use prevents this particular stale path.
+        let checked_use = graph.add(NodeKind::Join, None).unwrap();
+        graph.connect(check, checked_use, EdgeKind::Normal).unwrap();
+        assert_eq!(graph.definition_may_repeat(check, definition, checked_use, &mut work), Ok(false));
     }
 
     #[test]

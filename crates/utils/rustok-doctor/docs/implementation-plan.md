@@ -201,15 +201,22 @@ target work and evidence, not functionality that already exists.
   Existing scanner eligibility is observed independently for SQL, lexical
   guard and AST file rules. Five fixtures authored, unrun.
   Input main: `0aa30197ccd79a023dd05bd46700d06317774ad8`.
-- Next implementation task: D04.2 — refine repeated-loop guard outcomes and
-  opaque consumer coverage, audit remaining fixture assertions and complete
-  the acceptance matrix before D04.3 corpus reconciliation. Named decision
-  reassignment, nested success expressions, alias completeness, type and
-  predicate resolution, suspension and arbitrary mutations remain limited.
-  D04.1 verification, D03 real-consumer exit evidence, D04.3 corpus parity
-  and scoped verification remain outstanding; no verified closure or cutover.
+- D04.2 hardening slice: reject same-static-definition guard/operation
+  pairs when a modeled path can reexecute that definition without revisiting
+  the relevant check; keep rechecked loop candidates advisory. Hidden
+  consumer boundaries on routes from a validation declaration to a
+  replacement or success now suppress narrow unconsumed candidates and
+  mark coverage incomplete. Unit tuples are explicit non-opaque evaluation
+  nodes. Five regression fixtures authored, unrun. Input main: `325d5c1b3d9ef0ff9927a6965aac90cf5a933a02`.
+- Next implementation task: D04.3 — corpus reconciliation of SQL and all
+  eight validation rules, including explicit scope/anchor/coverage deltas.
+  Named decision reassignment, nested success expressions, capture and
+  macro expansion, alias completeness, type and predicate resolution,
+  suspension and arbitrary mutations remain limited. D04.1/D04.2 scoped
+  verification, D03 real-consumer exit evidence and D04.3 corpus parity
+  remain outstanding; no verified closure or cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D04.2 validation comparison and named decisions (see above).
+- Latest implementation slice: D04.2 validation hardening and acceptance matrix (see above).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
@@ -410,6 +417,28 @@ Adjacent statement/name guards and bounded windows; no reaching definitions or d
 | `P-RUST-MUTATION-BEFORE-VALIDATION` | `F::check_flow_pair` | `logic::reports_local_data_flow_and_ordering_candidates`; `logic::local_flow_rules_preserve_consumers_and_explicit_propagation` |
 | `P-RUST-VALIDATION-RESULT-REPLACED` | `F::check_effect_pair` | `logic::detects_bounded_flow_and_effect_lifecycle_candidates`; `logic::bounded_flow_stops_at_uses_unknown_effects_and_new_validation` |
 | `P-RUST-STALE-VALIDATION` | `F::check_stale_validation` | `logic::detects_bounded_flow_and_effect_lifecycle_candidates`; `logic::bounded_flow_stops_at_uses_unknown_effects_and_new_validation`; +2 named references |
+
+D04.2 fixture acceptance matrix (authored, not executed):
+
+| Rule | Required comparison and boundary evidence |
+| --- | --- |
+| P-CHECK-THEN-UNWRAP | Direct and negated predicates, true/false/merged outcomes, short circuit, unreachable sites, same-binding shadow/reassignment, repeat-definition paths; no safety proof |
+| P-RUST-INVERTED-RESULT-GUARD | Conventional Result polarity, explicit return, false continuation, changed origins, unknown effects, deliberate recovery |
+| P-RUST-IGNORED-VALIDATION-RESULT | Semicolon, wildcard, await; exclude propagated, returned, nested operands; no inferred return contract |
+| P-RUST-VALIDATION-BEFORE-SUCCESS | Named decision, direct root-tail and explicit unit success, intervening reads, hidden consumers and detached paths |
+| P-RUST-GUARD-TARGET-MISMATCH | Rejecting continuation, different local identity, observed reference overlap, stale checked version |
+| P-RUST-MUTATION-BEFORE-VALIDATION | Propagated operation, same definition, dominance, branch bypass, root separation and repeated definition boundary |
+| P-RUST-VALIDATION-RESULT-REPLACED | Boolean assignment and same-scope shadow, visible/hidden consumers, unrelated scopes and unreachable replacement |
+| P-RUST-STALE-VALIDATION | Direct/named rejecting decisions, explicit replacement, fresh check, self assignment, ambiguous versions |
+
+Compare by rule ID and legacy-oriented anchor, retain original byte ranges
+and witness multiplicity. Scope exclusions, incomplete coverage and
+legacy-only/preview-only differences must remain distinct. A positive
+candidate is advisory; absence is not proof of a safe operation. Run
+`cargo check -p rustok-doctor`, `cargo test -p rustok-doctor`, scoped
+Clippy and the repository remediation gate; review selected D04.3 corpus
+deltas and CLI/JSON contracts. No production producer switch or legacy
+removal before evidence is recorded. D04.2 remains unchecked.
 
 #### D05.1 — Authority, identity and guarded query facts (13)
 
