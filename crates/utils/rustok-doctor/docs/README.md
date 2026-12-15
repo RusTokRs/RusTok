@@ -28,7 +28,10 @@ instead of silently choosing one. `--strict` and `--fail-on` are also exclusive.
 The Git selectors examine full files. `--changed` selects tracked changes
 relative to HEAD and untracked files. `--diff REF` selects tracked changes
 relative to a commit and `--staged` reads the staged blobs, even if the
-working-tree files have since changed. Git selectors require Git.
+working-tree files have since changed. Git selectors require Git. All Git
+selectors reject unresolved index stages for Rust sources and Cargo manifests
+with exit code 2, even when the working file matches the comparison commit.
+Resolving the file content alone is not sufficient; the index must be resolved.
 
 ## Checking new findings
 

@@ -1000,6 +1000,64 @@ fn changed_and_diff_select_complete_working_tree_files() {
 }
 
 #[test]
+fn git_selectors_reject_unmerged_rust_and_manifests_even_with_clean_working_content() {
+    for (name, base, ours, theirs) in [
+        ("source.rs", "fn base() {}\n", "fn ours() {}\n", "fn theirs() {}\n"),
+        (
+            "Cargo.toml",
+            "[dependencies]\nhelper = '1'\n",
+            "[dependencies]\nhelper = '2'\n",
+            "[dependencies]\nhelper = '3'\n",
+        ),
+    ] {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path();
+        git(root, &["init", "-q", "-b", "main", "--template="]);
+        git(root, &["config", "user.name", "Doctor Test"]);
+        git(root, &["config", "user.email", "doctor@example.invalid"]);
+        fs::write(root.join(name), base).unwrap();
+        git(root, &["add", "--", name]);
+        git(root, &["commit", "-qm", "base"]);
+        git(root, &["checkout", "-qb", "other"]);
+        fs::write(root.join(name), theirs).unwrap();
+        git(root, &["commit", "-qam", "theirs"]);
+        git(root, &["checkout", "-q", "main"]);
+        fs::write(root.join(name), ours).unwrap();
+        git(root, &["commit", "-qam", "ours"]);
+        let merge = command(root, "git", &["merge", "--no-edit", "other"]);
+        assert!(!merge.status.success(), "{merge:?}");
+        let conflicts = command(root, "git", &["ls-files", "--unmerged"]);
+        assert!(conflicts.status.success(), "{conflicts:?}");
+        assert!(!conflicts.stdout.is_empty());
+
+        // Removing conflict markers does not resolve index stages.
+        fs::write(root.join(name), ours).unwrap();
+        for selector in [
+            &["--staged"][..],
+            &["--changed"],
+            &["--diff", "HEAD"],
+            &["--changed", "--only-new"],
+            &["--diff", "HEAD", "--only-new"],
+        ] {
+            let args = [selector, &["--strict", "--json", "--csv", "out.csv"]].concat();
+            let output = doctor(root, &args);
+            assert_eq!(output.status.code(), Some(2), "{name} {args:?}: {output:?}");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(stderr.contains("Unmerged") && stderr.contains(name), "{stderr}");
+            assert!(output.stdout.is_empty());
+            assert!(!root.join("out.csv").exists());
+        }
+
+        let hotspots = doctor(root, &["hotspots", "--changed", "--json"]);
+        assert_eq!(hotspots.status.code(), Some(2), "{hotspots:?}");
+
+        git(root, &["add", "--", name]);
+        let output = doctor(root, &["--changed", "--only-new", "--strict", "--json"]);
+        assert!(output.status.success(), "{output:?}");
+    }
+}
+
+#[test]
 fn only_new_filters_shifted_findings_and_reports_added_occurrences() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
