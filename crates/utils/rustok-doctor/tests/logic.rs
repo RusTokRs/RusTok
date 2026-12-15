@@ -683,6 +683,8 @@ fn arithmetic() {
     let distinct = size_mib * duration_ms;
     let display = unrelated as f64;
     let fraction = discount_percent as f64 / 100.0;
+    let already_float = (discount_percent / 100.0) as f64;
+    let typed_float = (discount_percent / 100f32) as f64;
     let price_cents = (price * 100.0).round() as i64;
     let tax_amount = subtotal * tax_rate;
     let remaining = stock - reserved;

@@ -1405,7 +1405,9 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
             );
         }
 
-        if self.loop_depth > 0 && method == "remove" && item.args.first().is_some_and(is_zero) {
+        if self.loop_depth > 0 && method == "remove" && item.args.len() == 1
+            && item.turbofish.is_none() && item.args.first().is_some_and(is_zero)
+        {
             self.add(
                 item.span().start().line,
                 RUST_VEC_FRONT_REMOVE,
@@ -1808,7 +1810,7 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 .last()
                 .map(|segment| segment.ident.to_string());
 
-            if is_box_leak(path) {
+            if function.qself.is_none() && item.args.len() == 1 && is_box_leak(path) {
                 self.add(
                     item.span().start().line,
                     RUST_LIFETIME_ESCAPE_HACK,
@@ -1920,7 +1922,9 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         }
         self.check_logic_cast(item);
         if item.attrs.is_empty() && float_cast_target(&item.ty)
+            && !conditional_expression(&item.expr)
             && let Expr::Binary(division) = strip_parens(&item.expr)
+            && division.attrs.is_empty()
             && matches!(&division.op, BinOp::Div(_))
             && literal_integer_fraction(&division.left, &division.right)
         {
@@ -2595,9 +2599,15 @@ fn format_rebuilds_prefix(left: &Expr, right: &Expr) -> bool {
 
 // Literal-only numeric checks intentionally avoid inferred types and target-dependent widths.
 fn unsigned_literal(expression: &Expr) -> Option<(u128, &str)> {
+    if conditional_expression(expression) {
+        return None;
+    }
     let Expr::Lit(literal) = strip_parens(expression) else {
         return None;
     };
+    if !literal.attrs.is_empty() {
+        return None;
+    }
     let Lit::Int(number) = &literal.lit else {
         return None;
     };
@@ -2618,14 +2628,21 @@ fn unsigned_max(primitive: &str) -> Option<u128> {
 fn explicit_unsigned_pair<'a>(left: &'a Expr, right: &'a Expr) -> Option<(u128, u128, &'a str, u128)> {
     let (left, left_type) = unsigned_literal(left)?;
     let (right, right_type) = unsigned_literal(right)?;
-    if !right_type.is_empty() && left_type != right_type {
-        return None;
-    }
-    let max = unsigned_max(left_type)?;
-    (left <= max && right <= max).then_some((left, right, left_type, max))
+    let primitive = match (left_type, right_type) {
+        ("", right) => right,
+        (left, "") => left,
+        (left, right) if left == right => left,
+        _ => return None,
+    };
+    let max = unsigned_max(primitive)?;
+    (left <= max && right <= max).then_some((left, right, primitive, max))
 }
 
 fn overflowing_literal_policy(call: &ExprMethodCall) -> Option<(&str, &'static str)> {
+    // Unlike binary operators, method resolution needs a known receiver type.
+    if unsigned_literal(&call.receiver)?.1.is_empty() {
+        return None;
+    }
     let (left, right, primitive, max) = explicit_unsigned_pair(&call.receiver, call.args.first()?)?;
     let name = call.method.to_string();
     let (operation, policy) = if let Some(operation) = name.strip_prefix("wrapping_") {
@@ -2662,6 +2679,9 @@ fn explicit_nan(expression: &Expr) -> bool {
 }
 
 fn reversed_literal_range(expression: &Expr) -> bool {
+    if conditional_expression(expression) {
+        return false;
+    }
     let Expr::Range(range) = strip_parens(expression) else {
         return false;
     };
@@ -3043,13 +3063,12 @@ fn stringifying_error(expr: &Expr) -> bool {
 }
 
 fn path_matches(path: &Path, candidates: &[&str]) -> bool {
-    let name = path
-        .segments
-        .iter()
-        .map(|segment| segment.ident.to_string())
-        .collect::<Vec<_>>()
-        .join("::");
-    candidates.contains(&name.as_str())
+    candidates.iter().any(|candidate| {
+        let mut expected = candidate.split("::");
+        path.segments.iter().all(|segment|
+            expected.next().is_some_and(|name| segment.ident == name))
+            && expected.next().is_none()
+    })
 }
 
 fn is_tokio_spawn(call: &ExprCall) -> bool {
@@ -3307,13 +3326,7 @@ fn primitive_width(name: &str) -> Option<u64> {
 }
 
 fn literal_length(expr: &Expr) -> Option<u64> {
-    match strip_parens(expr) {
-        Expr::Lit(value) => match &value.lit {
-            Lit::Int(number) => number.base10_parse().ok(),
-            _ => None,
-        },
-        _ => None,
-    }
+    u64::try_from(unsigned_literal(expr)?.0).ok()
 }
 
 fn fixed_array_size(ty: &Type) -> Option<u64> {
@@ -3704,21 +3717,11 @@ impl<'ast> Visit<'ast> for TypeParameterUseVisitor<'_> {
 }
 
 fn is_box_leak(path: &Path) -> bool {
-    let mut segments = path.segments.iter().rev();
-    matches!(
-        (segments.next(), segments.next()),
-        (Some(last), Some(owner)) if last.ident == "leak" && owner.ident == "Box"
-    )
+    path_matches(path, &["Box::leak", "std::boxed::Box::leak", "alloc::boxed::Box::leak"])
 }
 
 fn is_zero(expression: &Expr) -> bool {
-    match strip_parens(expression) {
-        Expr::Lit(literal) => match &literal.lit {
-            Lit::Int(value) => value.base10_parse::<u64>().ok() == Some(0),
-            _ => false,
-        },
-        _ => false,
-    }
+    unsigned_literal(expression).is_some_and(|(value, _)| value == 0)
 }
 
 fn is_borrowed_format_macro(expression: &Expr) -> bool {

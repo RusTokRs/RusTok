@@ -1244,9 +1244,11 @@ impl RustPatternVisitor<'_> {
                 "Keep exact minor units or decimal arithmetic in domain calculations. Preserve intentional bounded display or approximate analytics conversions.",
             );
         }
-        if let Expr::Binary(divided) = strip_parens(&item.expr)
+        if !super::conditional_expression(&item.expr)
+            && let Expr::Binary(divided) = strip_parens(&item.expr)
             && divided.attrs.is_empty() && matches!(&divided.op, BinOp::Div(_))
-            && percentage_name(&divided.left) && number_is(&divided.right, 100)
+            && percentage_name(&divided.left)
+            && super::unsigned_literal(&divided.right).is_some_and(|(value, _)| value == 100)
         {
             self.add(
                 line, RUST_PERCENT_DIVISION_BEFORE_FLOAT, "Percentage Divided Before Float Conversion", super::Severity::Medium,

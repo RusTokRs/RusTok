@@ -1527,6 +1527,8 @@ fn run(items: &mut Vec<u32>, count: usize) {
     items.remove(0);
     for _ in 0..count {
         items.remove(1);
+        custom.remove(0, key);
+        custom.remove::<Key>(0);
     }
 }
 "#;
@@ -1784,6 +1786,8 @@ fn run(value: String) {
     let leaked_again = std::boxed::Box::leak(Box::new(String::from("value")));
     let raw = Box::into_raw(Box::new(String::from("raw")));
     let owned = custom::leak(String::from("owned"));
+    let custom_box = custom::Box::leak(value);
+    let allocated = alloc::boxed::Box::leak(Box::new(value));
 }
 "#;
     let findings = rustok_doctor::scan_source(Path::new("src/lifetime.rs"), source);
@@ -1792,7 +1796,7 @@ fn run(value: String) {
         .filter(|finding| finding.pattern_id == "P-RUST-LIFETIME-ESCAPE-HACK")
         .map(|finding| finding.line)
         .collect();
-    assert_eq!(lines, [3, 4]);
+    assert_eq!(lines, [3, 4, 8]);
 }
 
 #[test]
@@ -2475,6 +2479,10 @@ fn numbers() {
     let custom = value == custom::f64::NAN;
     let fraction = (3u32 / 2) as f64;
     let fraction2 = (5u8 / 2u8) as f32;
+    let right_typed = (5 / 2u8) as f32;
+    let mismatched = (5u16 / 2u8) as f32;
+    let invalid_literal = (300 / 2u8) as f32;
+    let conditional = (#[cfg(feature = "fraction")] (5u8 / 2)) as f32;
     let exact = (4u32 / 2) as f64;
     let floating = 3f64 / 2f64;
     let inferred = (3 / 2) as f64;
@@ -2487,8 +2495,12 @@ fn numbers() {
     let intentional = counter.wrapping_add(1);
     let target_dependent = 0usize.saturating_sub(1);
     let signed = 127i8.saturating_add(1);
+    let ambiguous_receiver = 255.wrapping_add(1u8);
     for _ in 10..2 {} // reversed
     for _ in 10u32..=2u32 {} // reversed
+    for _ in 10..2u32 {} // right endpoint determines type
+    for _ in 300..2u8 {} // invalid endpoint
+    for _ in 10u16..2u8 {} // incompatible endpoints
     for _ in (2..10).rev() {}
     for _ in 2..2 {}
     for _ in start..end {}
@@ -2516,9 +2528,9 @@ fn fixture() {
     let findings = rustok_doctor::scan_source(Path::new("src/numeric.rs"), source);
     for (rule, expected) in [
         ("P-RUST-NAN-COMPARISON", &["let nan =", "let unordered ="][..]),
-        ("P-RUST-INTEGER-DIVISION-BEFORE-FLOAT", &["let fraction =", "let fraction2 ="][..]),
+        ("P-RUST-INTEGER-DIVISION-BEFORE-FLOAT", &["let fraction =", "let fraction2 =", "let right_typed ="][..]),
         ("P-RUST-LITERAL-OVERFLOW-POLICY", &["let wrapped =", "let clamped =", "let product =", "let huge ="][..]),
-        ("P-RUST-REVERSED-LITERAL-RANGE", &["for _ in 10..2", "for _ in 10u32..=2u32"][..]),
+        ("P-RUST-REVERSED-LITERAL-RANGE", &["for _ in 10..2 {}", "for _ in 10u32..=2u32", "for _ in 10..2u32"][..]),
         ("P-RUST-UNCHECKED-ALLOCATION-SIZE", &["let layout =", "let layout2 ="][..]),
         ("P-RUST-DURATION-UNIT-MISMATCH", &["let seconds =", "let nanos ="][..]),
         ("P-RUST-STRING-FORMAT-ALLOCATION", &["text.push_str(&std::format!"][..]),
