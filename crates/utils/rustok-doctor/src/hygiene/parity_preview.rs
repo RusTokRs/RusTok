@@ -314,32 +314,45 @@ fn rehearse_findings<'a>(report: &'a Report, findings: &'a [Finding], approved: 
     (owners, records)
 }
 
-// Exercise a real independent record producer for SQL only. Selection
-// stays test-only: even an approved file must pass every evidence gate and
-// match all public fields before replacing any SQL record.
+// Independently project each approved rule, then compare every public field.
+// Fail atomically for that rule, leaving other approved rules independent.
+fn rehearse_records(path: &Path, original: &str, report: &Report,
+    findings: &[Finding], approved: &BTreeSet<&str>) -> (BTreeMap<&'static str, Producer>, Vec<Finding>)
+{
+    let (mut owners, _) = rehearse_findings(report, findings, approved);
+    let mut replacements = BTreeMap::<Key, Finding>::new();
+    for (&rule, owner) in &mut owners {
+        if *owner != Producer::Preview { continue; }
+        let projected = if rule == RAW_SQL_INTERP.id() {
+            flow_preview::project_findings(path, original, &report.witnesses)
+        } else {
+            validation_preview::project_findings(path, original, rule, &report.witnesses)
+        };
+        let Some(projected) = projected else { *owner = Producer::Legacy; continue; };
+        let mut by_line: BTreeMap<_, _> = projected.into_iter().map(|f| (f.line, f)).collect();
+        let mut staged = Vec::new();
+        let mut matches = true;
+        for legacy in findings.iter().filter(|f| f.pattern_id == rule) {
+            let Some(candidate) = by_line.remove(&legacy.line) else { matches = false; break; };
+            if &candidate != legacy { matches = false; break; }
+            staged.push(candidate);
+        }
+        if !matches || !by_line.is_empty() { *owner = Producer::Legacy; continue; }
+        for candidate in staged {
+            replacements.insert((candidate.pattern_id, candidate.line), candidate);
+        }
+    }
+    let selected = findings.iter().map(|legacy| replacements.remove(&(legacy.pattern_id, legacy.line))
+        .unwrap_or_else(|| legacy.clone())).collect();
+    (owners, selected)
+}
+
 fn rehearse_sql_records(path: &Path, original: &str, report: &Report,
     findings: &[Finding], approved: &BTreeSet<&str>) -> (Producer, Vec<Finding>)
 {
-    let rule = RAW_SQL_INTERP.id();
-    let fallback = || (Producer::Legacy, findings.to_vec());
-    let (owners, _) = rehearse_findings(report, findings, approved);
-    if owners.get(rule) != Some(&Producer::Preview) { return fallback(); }
-    let Some(projected) = flow_preview::project_findings(path, original, &report.witnesses) else {
-        return fallback();
-    };
-    let mut by_line: BTreeMap<_, _> = projected.into_iter().map(|f| (f.line, f)).collect();
-    let mut selected = Vec::with_capacity(findings.len());
-    for legacy in findings {
-        if legacy.pattern_id != rule {
-            selected.push(legacy.clone());
-            continue;
-        }
-        let Some(candidate) = by_line.remove(&legacy.line) else { return fallback(); };
-        if &candidate != legacy { return fallback(); }
-        selected.push(candidate);
-    }
-    if !by_line.is_empty() { return fallback(); }
-    (Producer::Preview, selected)
+    let sql_only = approved.iter().copied().filter(|rule| *rule == RAW_SQL_INTERP.id()).collect();
+    let (owners, records) = rehearse_records(path, original, report, findings, &sql_only);
+    (owners[RAW_SQL_INTERP.id()], records)
 }
 
 fn compare(path: &Path, original: &str) -> Report {
@@ -720,6 +733,15 @@ fn every_migrated_rule_retains_a_known_legacy_positive() {
             && source.get(witness.source.clone()).is_some_and(|value| !value.is_empty())
             && source.get(witness.sink.clone()).is_some_and(|value| !value.is_empty())),
             "{rule}: missing original evidence");
+        let findings = super::scan_source(path, source);
+        let projected = if rule == RAW_SQL_INTERP.id() {
+            flow_preview::project_findings(path, source, &report.witnesses)
+        } else {
+            validation_preview::project_findings(path, source, rule, &report.witnesses)
+        }.unwrap_or_else(|| panic!("{rule}: cannot project known positive: {report:?}"));
+        assert_eq!(projected.iter().find(|f| f.line == line),
+            findings.iter().find(|f| f.pattern_id == rule && f.line == line),
+            "{rule}: independent public metadata differs");
         assert_eq!(report, compare(path, source), "{rule}: nondeterministic report");
     }
     assert_eq!(covered, std::iter::once(RAW_SQL_INTERP.id()).chain(validation_preview::RULES).collect());
@@ -1135,4 +1157,44 @@ fn sql_record_handoff_rejects_metadata_drift_and_invalid_evidence() {
     let witness = report.witnesses.iter_mut().find(|w| w.key.0 == rule).unwrap();
     witness.sink = 0..2;
     assert!(flow_preview::project_findings(path, source, &report.witnesses).is_none());
+}
+
+#[test]
+fn independent_validation_projection_distinguishes_guard_mismatch_variants() {
+    let source = r#"fn f(first: Option<u8>, second: Option<u8>) -> Option<u8> {
+    if first.is_none() { return None; }
+    let value = second.unwrap();
+    Some(value)
+}"#;
+    let path = Path::new("src/service.rs");
+    let rule = "P-RUST-GUARD-TARGET-MISMATCH";
+    let (observed, findings) = Observed::scan_with_findings(path, source);
+    let report = compare_observed(source, &observed);
+    let records = validation_preview::project_findings(path, source, rule, &report.witnesses).unwrap();
+    assert_eq!(records.len(), 1, "{report:?}");
+    assert_eq!(records[0].severity, super::Severity::Medium);
+    assert_eq!(&records[0], findings.iter().find(|f| f.pattern_id == rule).unwrap());
+}
+
+#[test]
+fn independent_handoff_keeps_other_rules_when_validation_metadata_drifts() {
+    let source = r#"fn f(db: Db, input: i32) {
+    db.execute_unprepared(&format!("SELECT {}", input));
+    validate(input);
+}"#;
+    let path = Path::new("src/service.rs");
+    let (observed, mut findings) = Observed::scan_with_findings(path, source);
+    let report = compare_observed(source, &observed);
+    let sql = RAW_SQL_INTERP.id();
+    let validation = "P-RUST-IGNORED-VALIDATION-RESULT";
+    let approved = BTreeSet::from([sql, validation]);
+    let (owners, records) = rehearse_records(path, source, &report, &findings, &approved);
+    assert_eq!(owners[sql], Producer::Preview, "{report:?}");
+    assert_eq!(owners[validation], Producer::Preview, "{report:?}");
+    assert_eq!(records, findings);
+    findings.iter_mut().find(|f| f.pattern_id == validation).unwrap().message.push_str(" drift");
+    let (owners, records) = rehearse_records(path, source, &report, &findings, &approved);
+    assert_eq!(owners[sql], Producer::Preview);
+    assert_eq!(owners[validation], Producer::Legacy);
+    assert_eq!(records, findings);
 }

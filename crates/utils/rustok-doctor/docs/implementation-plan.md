@@ -380,6 +380,14 @@ target work and evidence, not functionality that already exists.
   mismatch, invalid evidence or multiplicity. Retain the current public
   lexical evidence label pending schema review. Two regression fixtures
   authored, unrun. Input main: `81fddc0f21320166e1fa3607a362fe8a93e29186`.
+- D04.3 independent validation record projection: build all eight public
+  rule contracts from preview witnesses and original source; distinguish
+  the two guard-target mismatch variants and derive lexical receiver text
+  from the predicate. Generalize full-record handoff to all nine rules,
+  with per-rule atomic fallback on invalid evidence or metadata drift.
+  Extend known-positive fixtures and add two regressions; unrun. The
+  selector remains test-only and preserves existing evidence labels.
+  Input main: `d29ebb6f136b50c3f645edb337b623697b8f7851`.
 - Next implementation task: D04.3 — execute scoped checks and corpus runner,
   identify representative verified production positives for missing rules,
   review remaining diagnostic-anchor and semantic deltas, and record per-rule
@@ -388,7 +396,7 @@ target work and evidence, not functionality that already exists.
   actual corpus results remain outstanding. The rehearsal is not a
   production selector, and no rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D04.3 independent SQL record projection (see above).
+- Latest implementation slice: D04.3 independent validation record projection (see above).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
