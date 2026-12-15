@@ -565,18 +565,24 @@ pub(crate) fn visit_result_lifecycle(
 ) -> bool {
     use super::NodeKind;
     use crate::dataflow::traversal::{Body, direct_pattern};
+    use syn::spanned::Spanned;
 
-    fn tail(body: Body<'_>) -> Option<&syn::Expr> {
+    // The graph evaluates the inner expression; the legacy diagnostic
+    // identifies the outer tail statement. Preserve both independently.
+    fn tail(body: Body<'_>) -> Option<(&syn::Expr, proc_macro2::Span)> {
+        fn anchored(expression: &syn::Expr) -> Option<(&syn::Expr, proc_macro2::Span)> {
+            Some((transparent(expression, 128)?, expression.span()))
+        }
         let block = match body {
             Body::Function(_, block) | Body::Block(block) => block,
             Body::Closure(value) => match value.body.as_ref() {
                 syn::Expr::Block(value) => &value.block,
-                expression => return transparent(expression, 128),
+                expression => return anchored(expression),
             },
-            Body::Expression(expression) => return transparent(expression, 128),
+            Body::Expression(expression) => return anchored(expression),
         };
         match block.stmts.last()? {
-            syn::Stmt::Expr(expression, None) => transparent(expression, 128),
+            syn::Stmt::Expr(expression, None) => anchored(expression),
             _ => None,
         }
     }
@@ -587,6 +593,7 @@ pub(crate) fn visit_result_lifecycle(
     let mut work = QueryBudget::default();
     for (root, solution) in flow.roots.iter().zip(&solved.roots) {
         let (Ok(analysis), Ok(solution)) = (&root.result, solution) else { continue; };
+        if work.charge(128).is_err() { return true; }
         let root_tail = tail(root.body);
         let mut exits = Vec::new();
         let mut definitions = Vec::new();
@@ -601,13 +608,13 @@ pub(crate) fn visit_result_lifecycle(
                     {
                         visit(expression, None, root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(*expression)), Some(anchor));
                     }
-                    if root_tail.is_some_and(|tail| std::ptr::eq(tail, *expression))
+                    if let Some((_, anchor)) = root_tail.filter(|(tail, _)| std::ptr::eq(*tail, *expression))
                         && success(expression)
                     {
-                        exits.push((id, *expression));
+                        exits.push((id, *expression, Some(anchor)));
                     }
                 }
-                NodeKind::Return(expression) if success(expression) => exits.push((id, *expression)),
+                NodeKind::Return(expression) if success(expression) => exits.push((id, *expression, None)),
                 NodeKind::Bind(local) => {
                     let Some(init) = local.init.as_ref().filter(|init| init.diverge.is_none()) else { continue; };
                     if !select(&init.expr) { continue; }
@@ -636,7 +643,7 @@ pub(crate) fn visit_result_lifecycle(
                 Ok(reached) => reached,
                 Err(_) => return true,
             };
-            for &(exit, exit_expression) in &exits {
+            for &(exit, exit_expression, exit_anchor) in &exits {
                 if work.charge(1).is_err() { return true; }
                 if !reachable[exit.0] { continue; }
                 match analysis.graph.dominates(node, exit, &mut work) {
@@ -676,7 +683,7 @@ pub(crate) fn visit_result_lifecycle(
                 if !consumed {
                     match analysis.graph.hidden_consumer_on_route(node, exit, &reachable, &mut work) {
                         Ok(false) => visit(expression, Some(exit_expression),
-                            root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(expression)) || analysis.root.optional_expressions.contains(&std::ptr::from_ref(exit_expression)), None),
+                            root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(expression)) || analysis.root.optional_expressions.contains(&std::ptr::from_ref(exit_expression)), exit_anchor),
                         Ok(true) => incomplete = true,
                         Err(_) => return true,
                     }

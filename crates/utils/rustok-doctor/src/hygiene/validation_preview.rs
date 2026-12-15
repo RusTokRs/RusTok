@@ -86,7 +86,16 @@ fn returned_status(expr: &Expr) -> Option<bool> {
     result_status(ret.expr.as_deref()?)
 }
 
-fn result_status(expr: &Expr) -> Option<bool> {
+fn result_status(mut expr: &Expr) -> Option<bool> {
+    // Match the legacy constructor's transparent outer parentheses, but
+    // keep the original return expression as the caller's evidence.
+    for _ in 0..128 {
+        match expr {
+            Expr::Paren(value) if value.attrs.is_empty() => expr = &value.expr,
+            Expr::Group(value) if value.attrs.is_empty() => expr = &value.expr,
+            _ => break,
+        }
+    }
     let Expr::Call(call) = expr else { return None; };
     if !call.attrs.is_empty() || call.args.len() != 1 { return None; }
     let Expr::Path(path) = call.func.as_ref() else { return None; };
@@ -1157,4 +1166,36 @@ fn different_admission_functions_do_not_discharge_target_mismatch() {
     assert!(result.targets.iter().any(|candidate|
         candidate.rule_id == RUST_GUARD_TARGET_MISMATCH.id()
         && text[candidate.guard.clone()].contains("authorize_delete")));
+}
+
+#[test]
+fn parenthesized_success_tail_retains_statement_anchor_and_inner_evidence() {
+    let text = r#"fn f(input: Input) -> Result<(), E> {
+    let decision = validate(input);
+    (
+        Ok(())
+    )
+}"#;
+    let parity = compare_fixture_at(Path::new("src/service.rs"), text);
+    let key = (RUST_VALIDATION_BEFORE_SUCCESS.id(), 3);
+    assert!(parity.shared.contains(&key), "{parity:?}");
+    assert!(parity.witnesses.iter().any(|witness| witness.key == key
+        && &text[witness.anchor..witness.anchor + 1] == "("
+        && &text[witness.source.clone()] == "validate(input)"
+        && &text[witness.sink.clone()] == "Ok(())"));
+}
+
+#[test]
+fn explicit_parenthesized_success_retains_return_evidence() {
+    let text = r#"fn f(input: Input) -> Result<(), E> {
+    let decision = validate(input);
+    return (
+        Ok(())
+    );
+}"#;
+    let parity = compare_fixture_at(Path::new("src/service.rs"), text);
+    let key = (RUST_VALIDATION_BEFORE_SUCCESS.id(), 3);
+    assert!(parity.shared.contains(&key), "{parity:?}");
+    assert!(parity.witnesses.iter().any(|witness| witness.key == key
+        && text[witness.sink.clone()].starts_with("return (")));
 }

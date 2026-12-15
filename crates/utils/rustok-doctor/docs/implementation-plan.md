@@ -288,6 +288,13 @@ target work and evidence, not functionality that already exists.
   exhaustion and a real oversized traversal root with retained earlier
   witnesses and legacy fallback. Three regression tests authored, unrun.
   Input main: `94a4819a1824d803219b643fef3dabc496487d8c`.
+- D04.3 final diagnostic-coordinate slice: retain the outer parenthesized
+  root-tail anchor separately from the inner successful constructor evidence;
+  recognize transparent outer parentheses around an explicit returned
+  constructor. Two regression tests authored, unrun. Add Auth validation and
+  RBAC permission authorizer/policy sources to the fixed corpus (15 files);
+  these are production-path review inputs, not verified positive findings.
+  Input main: `d77f9483ad43f41152cb5bde6f629cb5a8531596`.
 - Next implementation task: D04.3 — execute scoped checks and corpus runner,
   identify representative verified production positives for missing rules,
   review remaining diagnostic-anchor and semantic deltas, and record per-rule
@@ -296,7 +303,7 @@ target work and evidence, not functionality that already exists.
   actual corpus results remain outstanding. The rehearsal is not a
   production selector, and no rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D04.3 resource budget and fallback boundaries (see above).
+- Latest implementation slice: D04.3 final diagnostic-coordinate reconciliation (see above).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
@@ -1221,7 +1228,8 @@ domain-specific logic in the engine. Resource and uncertainty behavior is tested
   Initial fixed corpus: Outbox Storage transactional source, Taxonomy
   category delete/presentation, route-key migration and Doctor logic tests
   (test-path scope control), plus Auth lifecycle and Outbox consumers, drain,
-  idempotency and replay audit. See `src/hygiene/parity_preview.rs` for exact
+  idempotency and replay audit, Auth validation and RBAC permission
+  authorizer/policy (15 inputs). See `src/hygiene/parity_preview.rs` for exact
   paths and size limits. Run explicitly with
   `cargo test -p rustok-doctor compare_selected_repository_corpus -- --ignored --nocapture`
   in a checkout and retain revision plus per-file output. This runner reports
