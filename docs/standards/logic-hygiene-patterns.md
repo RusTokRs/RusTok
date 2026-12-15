@@ -5380,6 +5380,46 @@ runtime behavior. These patterns are not blanket bans.
 - **Category:** Local asynchronous and state consistency review. **Review:** Adjacent simple push/remove on a conventional named collection and opposite +=/-= 1 of its corresponding named counter. Custom collections and inverse counters require owner evidence.
 - **Correction:** Verify the actual task, effect ordering, freshness, delivery and lifecycle contracts before changing behavior. This is an advisory source candidate, not proof.
 
+### P-RUST-PATCH-ABSENCE-DEFAULT-OVERWRITE — Patch absence overwrites existing field with default
+
+- **Category:** Local data integrity and component boundary review. **Review:** Direct assignment to a conventional data field on an existing-object name from the corresponding patch/input field with unwrap_or_default or an explicit empty fallback. Omission versus clearing semantics are unresolved.
+- **Correction:** Verify owner update, serialization, query, cardinality and concurrency contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-DATA-FIELD-RESET-ON-UPDATE — Stored data field reset in struct update
+
+- **Category:** Local data integrity and component boundary review. **Review:** Named existing-object struct update explicitly resets a conventional data field to None, empty string or named empty/default constructor. Deliberate clearing remains valid.
+- **Correction:** Verify owner update, serialization, query, cardinality and concurrency contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-ZERO-AFFECTED-ROWS-SUCCESS — Zero affected rows reported as success
+
+- **Category:** Local data integrity and component boundary review. **Review:** Adjacent named propagated mutation with simple argument and direct rows_affected == 0 guard returning Ok(()). Idempotent no-op and write cardinality are owner contracts.
+- **Correction:** Verify owner update, serialization, query, cardinality and concurrency contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-AFFECTED-ROWS-DISCARDED — Affected row count ignored before success
+
+- **Category:** Local data integrity and component boundary review. **Review:** Direct rows_affected field or zero-argument method discarded or bound immediately before unit Ok return. No database type or required cardinality is inferred.
+- **Correction:** Verify owner update, serialization, query, cardinality and concurrency contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-FILTERED-QUERY-NOT-EXECUTED — Original query executed instead of filtered clone
+
+- **Category:** Local data integrity and component boundary review. **Review:** Named clone/filter of a conventional query receiver followed immediately by propagated all/one/fetch execution on the original receiver. Intentional independent queries and actual authorization/filter contract are unresolved.
+- **Correction:** Verify owner update, serialization, query, cardinality and concurrency contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-JSON-STRING-DOUBLE-ENCODING — Serialized JSON string encoded again
+
+- **Category:** Local data integrity and component boundary review. **Review:** Adjacent local bindings use qualified serde_json to_string/to_string_pretty with ?; the second serializes the first binding directly or by shared reference. Deliberate JSON string envelopes remain valid.
+- **Correction:** Verify owner update, serialization, query, cardinality and concurrency contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-VERSION-CONFLICT-ON-EQUALITY — Matching version rejected as conflict
+
+- **Category:** Local data integrity and component boundary review. **Review:** Direct rejecting if compares expected and current version or revision names/fields with equality and returns a conventional conflict-shaped error. Actual optimistic locking semantics remain owner review.
+- **Correction:** Verify owner update, serialization, query, cardinality and concurrency contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-CONSTANT-DEDUP-KEY — Deduplication key ignores every element
+
+- **Category:** Local data integrity and component boundary review. **Review:** Direct dedup_by_key with a sole wildcard-input closure returning a literal. Conventional consecutive deduplication collapses equal keys; intentional reduction and custom methods remain valid.
+- **Correction:** Verify owner update, serialization, query, cardinality and concurrency contracts before changing behavior. This is an advisory source candidate, not proof.
+
 ### P-RUST-EMPTY-LOOKUP-CONTRACT — Distinguish an empty provider from an implemented lookup
 
 - **Category:** Operation completeness. **Failure:** ignoring lookup inputs and returning None or an empty collection can disguise missing implementation as an authoritative absence.
@@ -5681,6 +5721,14 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-CACHED-PRE-MUTATION-RETURNED: Named propagated cache lookup, adjacent mutation on another receiver using the same named key, then Ok of the cached binding. Predecessor returns and freshness policy require owner review.
 - P-RUST-RESOURCE-USED-AFTER-CLOSE: Adjacent propagated zero-argument close (optionally awaited) and propagated one-simple-argument read/write/send on the same conventional resource receiver. No resolved lifecycle type.
 - P-RUST-COLLECTION-COUNTER-DIRECTION: Adjacent simple push/remove on a conventional named collection and opposite +=/-= 1 of its corresponding named counter. Custom collections and inverse counters require owner evidence.
+- P-RUST-PATCH-ABSENCE-DEFAULT-OVERWRITE: Direct assignment to a conventional data field on an existing-object name from the corresponding patch/input field with unwrap_or_default or an explicit empty fallback. Omission versus clearing semantics are unresolved.
+- P-RUST-DATA-FIELD-RESET-ON-UPDATE: Named existing-object struct update explicitly resets a conventional data field to None, empty string or named empty/default constructor. Deliberate clearing remains valid.
+- P-RUST-ZERO-AFFECTED-ROWS-SUCCESS: Adjacent named propagated mutation with simple argument and direct rows_affected == 0 guard returning Ok(()). Idempotent no-op and write cardinality are owner contracts.
+- P-RUST-AFFECTED-ROWS-DISCARDED: Direct rows_affected field or zero-argument method discarded or bound immediately before unit Ok return. No database type or required cardinality is inferred.
+- P-RUST-FILTERED-QUERY-NOT-EXECUTED: Named clone/filter of a conventional query receiver followed immediately by propagated all/one/fetch execution on the original receiver. Intentional independent queries and actual authorization/filter contract are unresolved.
+- P-RUST-JSON-STRING-DOUBLE-ENCODING: Adjacent local bindings use qualified serde_json to_string/to_string_pretty with ?; the second serializes the first binding directly or by shared reference. Deliberate JSON string envelopes remain valid.
+- P-RUST-VERSION-CONFLICT-ON-EQUALITY: Direct rejecting if compares expected and current version or revision names/fields with equality and returns a conventional conflict-shaped error. Actual optimistic locking semantics remain owner review.
+- P-RUST-CONSTANT-DEDUP-KEY: Direct dedup_by_key with a sole wildcard-input closure returning a literal. Conventional consecutive deduplication collapses equal keys; intentional reduction and custom methods remain valid.
 - P-RUST-CONSTANT-VALIDATION: detects attribute-free private free functions or inherited-visibility implementation methods with validation/admission-shaped names, conventional bool return, nonempty explicitly ignored nonreceiver inputs and a sole boolean literal tail. Names and constants are review evidence, not proof of missing authorization.
 - P-RUST-EMPTY-LOOKUP-CONTRACT: detects analogous lookup-shaped functions/methods returning conventional Option::None or an empty Vec via Vec::new or vec![]. Does not infer whether an empty provider is intentional.
 - P-RUST-PASSTHROUGH-FUNCTION: detects attribute-free private nonasync, nonconst, safe, ABI-less, nongeneric free functions forwarding all simple arguments unchanged and in order to a qualified function in a sole tail call. Does not establish whether a deliberate boundary is unnecessary.

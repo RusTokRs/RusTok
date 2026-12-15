@@ -809,3 +809,114 @@ mod tests {
     assert!(scan_source(Path::new("tests/effects.rs"), "fn sample() { let _ = async { work().await }; }")
         .iter().all(|f| !ids.contains(&f.pattern_id)));
 }
+
+
+#[test]
+fn detects_local_data_integrity_candidates() {
+    let source = r#"
+fn patch() {
+    existing.name = patch.name.unwrap_or_default();
+    let updated = Entity {
+        description: None,
+        name: String::new(),
+        ..existing
+    };
+}
+async fn rows(input: Input) -> Result<(), Error> {
+    let result = repo.update(input).await?;
+    if result.rows_affected == 0 { return Ok(()); }
+    let affected = result.rows_affected;
+    Ok(())
+}
+async fn query() -> Result<(), Error> {
+    let filtered = query.clone().filter(predicate);
+    let records = query.all(db).await?;
+    Ok(())
+}
+fn encoding() -> Result<(), Error> {
+    let encoded = serde_json::to_string(&input)?;
+    let wire = serde_json::to_string(&encoded)?;
+    Ok(())
+}
+fn concurrency() -> Result<(), Error> {
+    if entity.version == expected_version { return Err(Error::Conflict); }
+    if expected_revision == current_revision { return Err(Error::RevisionConflict); }
+    records.dedup_by_key(|_| 0);
+    Ok(())
+}
+"#;
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    for (id, lines) in [
+        ("P-RUST-PATCH-ABSENCE-DEFAULT-OVERWRITE", &[3][..]),
+        ("P-RUST-DATA-FIELD-RESET-ON-UPDATE", &[5, 6][..]),
+        ("P-RUST-ZERO-AFFECTED-ROWS-SUCCESS", &[12][..]),
+        ("P-RUST-AFFECTED-ROWS-DISCARDED", &[14][..]),
+        ("P-RUST-FILTERED-QUERY-NOT-EXECUTED", &[18][..]),
+        ("P-RUST-JSON-STRING-DOUBLE-ENCODING", &[23][..]),
+        ("P-RUST-VERSION-CONFLICT-ON-EQUALITY", &[27, 28][..]),
+        ("P-RUST-CONSTANT-DEDUP-KEY", &[29][..]),
+    ] {
+        let matching: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).collect();
+        assert_eq!(matching.iter().map(|f| f.line).collect::<Vec<_>>(), lines, "{id}");
+        assert!(matching.iter().all(|f| f.confidence == Confidence::Heuristic), "{id}");
+    }
+}
+
+#[test]
+fn data_integrity_rules_preserve_explicit_update_and_boundary_contracts() {
+    let source = r#"
+fn patch() {
+    if let Some(name) = patch.name { existing.name = name; }
+    existing.description = patch.description.unwrap_or(existing.description);
+    let updated = Entity { name: input.name, ..existing };
+    let new = Entity { name: String::new(), ..template };
+}
+async fn rows(input: Input) -> Result<(), Error> {
+    let result = repo.update(input).await?;
+    if result.rows_affected == 0 { return Err(Error::Conflict); }
+    let affected = result.rows_affected;
+    if affected != 1 { return Err(Error::Conflict); }
+    Ok(())
+}
+async fn query() -> Result<(), Error> {
+    let filtered = query.clone().filter(predicate);
+    let records = filtered.all(db).await?;
+    let separate = query.clone().filter(other);
+    observe(separate);
+    let records = query.all(db).await?;
+    Ok(())
+}
+fn encoding() -> Result<(), Error> {
+    let encoded = serde_json::to_string(&input)?;
+    let wire = serde_json::to_string(&other)?;
+    let decoded = serde_json::from_str(&encoded)?;
+    Ok(())
+}
+fn concurrency() -> Result<(), Error> {
+    if entity.version != expected_version { return Err(Error::Conflict); }
+    if expected_version == current_revision { return Err(Error::Conflict); }
+    if entity.version == expected_version { return Err(Error::Other); }
+    records.dedup_by_key(|record| record.id);
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    fn example() { records.dedup_by_key(|_| 0); }
+}
+"#;
+    let ids = [
+        "P-RUST-PATCH-ABSENCE-DEFAULT-OVERWRITE",
+        "P-RUST-DATA-FIELD-RESET-ON-UPDATE",
+        "P-RUST-ZERO-AFFECTED-ROWS-SUCCESS",
+        "P-RUST-AFFECTED-ROWS-DISCARDED",
+        "P-RUST-FILTERED-QUERY-NOT-EXECUTED",
+        "P-RUST-JSON-STRING-DOUBLE-ENCODING",
+        "P-RUST-VERSION-CONFLICT-ON-EQUALITY",
+        "P-RUST-CONSTANT-DEDUP-KEY",
+    ];
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    let matches: Vec<_> = findings.iter().filter(|f| ids.contains(&f.pattern_id)).collect();
+    assert!(matches.is_empty(), "{matches:?}");
+    assert!(scan_source(Path::new("tests/integrity.rs"), "fn sample() { records.dedup_by_key(|_| 0); }")
+        .iter().all(|f| !ids.contains(&f.pattern_id)));
+}

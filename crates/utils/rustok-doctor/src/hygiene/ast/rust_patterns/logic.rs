@@ -887,6 +887,161 @@ fn collection_count(collection: &Ident, counter: &Ident) -> bool {
         | ("messages", "message_count" | "messages_count"))
 }
 
+
+fn data_field(field: &Ident) -> bool {
+    matches!(field.to_string().as_str(),
+        "name" | "title" | "description" | "email" | "phone" | "address" | "metadata" | "settings" | "tags")
+}
+
+fn explicit_empty_data(expr: &Expr) -> bool {
+    named(expr, &["None"])
+        || matches!(strip_parens(expr), Expr::Lit(value) if value.attrs.is_empty()
+            && matches!(&value.lit, Lit::Str(value) if value.value().is_empty()))
+        || matches!(strip_parens(expr), Expr::Call(call) if call.attrs.is_empty() && call.args.is_empty()
+            && matches!(strip_parens(&call.func), Expr::Path(path) if path.attrs.is_empty()
+                && path.qself.is_none() && super::path_matches(&path.path,
+                    &["Default::default", "std::default::Default::default", "core::default::Default::default",
+                      "String::new", "Vec::new"])))
+}
+
+fn patch_default_source(expr: &Expr) -> Option<(&Ident, &Ident)> {
+    let Expr::MethodCall(call) = strip_parens(expr) else {
+        return None;
+    };
+    if !call.attrs.is_empty() || call.turbofish.is_some()
+        || !((call.method == "unwrap_or_default" && call.args.is_empty())
+            || (call.method == "unwrap_or" && call.args.len() == 1
+                && call.args.first().is_some_and(explicit_empty_data)))
+    {
+        return None;
+    }
+    let (source, field) = field_name(&call.receiver)?;
+    matches!(source.to_string().as_str(), "patch" | "update" | "input" | "request")
+        .then_some((source, field))
+}
+
+fn rows_affected_receiver(expr: &Expr) -> Option<&Ident> {
+    if let Some((receiver, field)) = field_name(expr) {
+        return (field == "rows_affected").then_some(receiver);
+    }
+    let (receiver, method) = no_argument_method(expr)?;
+    (method == "rows_affected").then_some(receiver)
+}
+
+fn zero_rows_guard(statement: &Stmt) -> Option<&Ident> {
+    let Stmt::Expr(expr, _) = statement else {
+        return None;
+    };
+    let Expr::If(guard) = strip_parens(expr) else {
+        return None;
+    };
+    if !guard.attrs.is_empty() || guard.else_branch.is_some()
+        || !direct_return(&guard.then_branch).is_some_and(|value| result_constructor(value, "Ok"))
+    {
+        return None;
+    }
+    let Expr::Binary(compare) = strip_parens(&guard.cond) else {
+        return None;
+    };
+    if !compare.attrs.is_empty() || !matches!(&compare.op, BinOp::Eq(_)) {
+        return None;
+    }
+    if super::unsigned_literal(&compare.right).is_some_and(|(value, _)| value == 0) {
+        rows_affected_receiver(&compare.left)
+    } else if super::unsigned_literal(&compare.left).is_some_and(|(value, _)| value == 0) {
+        rows_affected_receiver(&compare.right)
+    } else {
+        None
+    }
+}
+
+fn mutation_binding(statement: &Stmt) -> Option<&Ident> {
+    let (binding, value) = local_binding(statement)?;
+    let call = propagated_expression(value)?;
+    (mutation_name(call.method) && call.receiver != Some(binding) && call.argument != binding)
+        .then_some(binding)
+}
+
+fn discarded_filter(statement: &Stmt) -> Option<&Ident> {
+    let (filtered, value) = local_binding(statement)?;
+    let Expr::MethodCall(filter) = strip_parens(value) else {
+        return None;
+    };
+    if !filter.attrs.is_empty() || filter.turbofish.is_some() || filter.method != "filter"
+        || filter.args.len() != 1
+    {
+        return None;
+    }
+    let receiver = clone_receiver(&filter.receiver)?;
+    (receiver != filtered
+        && matches!(receiver.to_string().as_str(), "query" | "select" | "base_query"))
+        .then_some(receiver)
+}
+
+fn executed_query(statement: &Stmt) -> Option<&Ident> {
+    let expr = local_binding(statement).map(|(_, value)| value).or_else(|| discarded(statement))?;
+    let call = propagated_expression(expr)?;
+    matches!(call.method.to_string().as_str(), "all" | "one" | "fetch_all" | "fetch_one" | "fetch_optional")
+        .then_some(call.receiver?)
+}
+
+fn json_string_source(expr: &Expr) -> Option<&Expr> {
+    let Expr::Try(tried) = strip_parens(expr) else {
+        return None;
+    };
+    let Expr::Call(call) = strip_parens(&tried.expr) else {
+        return None;
+    };
+    let Expr::Path(path) = strip_parens(&call.func) else {
+        return None;
+    };
+    if !tried.attrs.is_empty() || !call.attrs.is_empty() || !path.attrs.is_empty()
+        || path.qself.is_some() || call.args.len() != 1
+        || !super::path_matches(&path.path, &["serde_json::to_string", "serde_json::to_string_pretty"])
+    {
+        return None;
+    }
+    let argument = call.args.first()?;
+    match strip_parens(argument) {
+        Expr::Reference(reference) if reference.attrs.is_empty() && reference.mutability.is_none() =>
+            Some(&reference.expr),
+        expression => Some(expression),
+    }
+}
+
+fn expected_version(expr: &Expr) -> bool {
+    named(expr, &["expected_version", "expected_revision"])
+}
+
+fn current_version(expr: &Expr) -> bool {
+    named(expr, &["current_version", "current_revision"])
+        || field_name(expr).is_some_and(|(_, field)| field == "version" || field == "revision")
+}
+
+fn matching_version_kind(left: &Expr, right: &Expr) -> bool {
+    let kind = |expr: &Expr| {
+        name(expr).or_else(|| field_name(expr).map(|(_, field)| field))
+            .map(|ident| ident.to_string().ends_with("revision"))
+    };
+    kind(left).zip(kind(right)).is_some_and(|(left, right)| left == right)
+}
+
+fn conflict_error(expr: &Expr) -> bool {
+    let path = match strip_parens(expr) {
+        Expr::Path(path) => path,
+        Expr::Call(call) if call.attrs.is_empty() => {
+            let Expr::Path(path) = strip_parens(&call.func) else {
+                return false;
+            };
+            path
+        }
+        _ => return false,
+    };
+    path.attrs.is_empty() && path.qself.is_none()
+        && path.path.segments.last().is_some_and(|segment|
+            matches!(segment.ident.to_string().as_str(), "Conflict" | "VersionConflict" | "RevisionConflict" | "StaleVersion" | "StaleRevision"))
+}
+
 impl RustPatternVisitor<'_> {
 
     fn check_numeric_binary(&mut self, item: &ExprBinary) {
@@ -1049,6 +1204,7 @@ impl RustPatternVisitor<'_> {
             return;
         }
         self.check_domain_guard(item);
+        self.check_version_guard(item);
         let line = item.span().start().line;
         if let Some((_, otherwise)) = &item.else_branch {
             match strip_parens(otherwise) {
@@ -1100,6 +1256,7 @@ impl RustPatternVisitor<'_> {
 
     pub(super) fn check_logic_statement(&mut self, statement: &Stmt) {
         self.check_numeric_binding(statement);
+        self.check_patch_assignment(statement);
         let Some(expr) = discarded(statement) else {
             return;
         };
@@ -1414,6 +1571,13 @@ impl RustPatternVisitor<'_> {
                 "Review the intended quantifier and element checks, including empty collections. Keep deliberate emptiness or constant-policy checks when required.",
             );
         }
+        if item.method == "dedup_by_key" && literal(body) {
+            self.add(
+                item.span().start().line, RUST_CONSTANT_DEDUP_KEY, "Deduplication Key Ignores Every Element", super::Severity::Medium,
+                "A dedup_by_key closure ignores its element and returns one literal key. Ordinary consecutive deduplication can collapse all elements to one.",
+                "Verify the actual identity key. Preserve deliberate single-element reduction and custom deduplication semantics.",
+            );
+        }
         if item.method == "filter_map" && name(body).is_some_and(|ident| ident == "None") {
             self.add(
                 item.span().start().line, RUST_FILTER_MAP_ALWAYS_NONE, "Filter Map Discards Every Element", super::Severity::Medium,
@@ -1530,6 +1694,16 @@ impl RustPatternVisitor<'_> {
             };
             if !field.attrs.is_empty() {
                 continue;
+            }
+            if item.rest.as_ref().is_some_and(|base| name(base).is_some_and(|ident|
+                matches!(ident.to_string().as_str(), "existing" | "previous" | "current" | "entity" | "record" | "model")))
+                && data_field(destination) && explicit_empty_data(&field.expr)
+            {
+                self.add(
+                    field.span().start().line, RUST_DATA_FIELD_RESET_ON_UPDATE, "Stored Data Field Reset in Struct Update", super::Severity::Medium,
+                    "A conventional data field is explicitly set to None, an empty string or an empty/default constructor while other fields are preserved from an existing-object-shaped struct update base.",
+                    "Verify whether clearing this field is part of the update contract. Preserve omitted values and distinguish intentional clearing from accidental data loss.",
+                );
             }
             if item.rest.as_ref().is_some_and(|base| name(base).is_some())
                 && identity_field(destination) && explicit_identity_default(&field.expr)
@@ -1662,10 +1836,103 @@ impl RustPatternVisitor<'_> {
         }
     }
 
+
+    fn check_data_sequence(&mut self, first: &Stmt, second: &Stmt) {
+        let line = second.span().start().line;
+        if let Some(binding) = mutation_binding(first)
+            && zero_rows_guard(second) == Some(binding)
+        {
+            self.add(
+                line, RUST_ZERO_AFFECTED_ROWS_SUCCESS, "Zero Affected Rows Reported as Success", super::Severity::Medium,
+                "A propagated mutation result is followed by an explicit zero rows_affected guard returning Ok(()). No changed row is required on this path.",
+                "Verify whether zero rows means not found, stale version, denied scope or an intentional idempotent no-op. Preserve that distinction in the owner contract.",
+            );
+        }
+
+        if let Some(receiver) = discarded_filter(first)
+            && executed_query(second) == Some(receiver)
+        {
+            self.add(
+                line, RUST_FILTERED_QUERY_NOT_EXECUTED, "Original Query Executed Instead of Filtered Clone", super::Severity::High,
+                "A query-like name is cloned and filtered into a distinct binding, but the next statement executes the original query rather than the filtered binding.",
+                "Verify whether the filter is required for the executed query, particularly tenant, authorization or pagination constraints. Keep intentional independent queries explicit.",
+            );
+        }
+
+        if let Some((encoded, value)) = local_binding(first)
+            && json_string_source(value).is_some()
+            && let Some((_, encoded_again)) = local_binding(second)
+            && json_string_source(encoded_again).and_then(name) == Some(encoded)
+        {
+            self.add(
+                line, RUST_JSON_STRING_DOUBLE_ENCODING, "Serialized JSON String Encoded Again", super::Severity::Medium,
+                "A string produced by qualified serde_json serialization is immediately serialized again as the next binding's input. This normally creates a quoted and escaped JSON string rather than the original JSON document.",
+                "Check the wire/storage schema. Serialize once unless the consumer deliberately expects JSON text inside a JSON string.",
+            );
+        }
+
+        if successful_exit(second)
+            && let Some(value) = discarded(first).or_else(|| local_binding(first).map(|(_, value)| value))
+            && rows_affected_receiver(value).is_some()
+        {
+            self.add(
+                line, RUST_AFFECTED_ROWS_DISCARDED, "Affected Row Count Ignored Before Success", super::Severity::Medium,
+                "A direct rows_affected field or method result is discarded or bound immediately before returning Ok(()), without inspecting the count.",
+                "Verify the required affected-row cardinality and distinguish stale/missing targets from successful writes where the contract requires it.",
+            );
+        }
+    }
+
+    fn check_patch_assignment(&mut self, statement: &Stmt) {
+        let Stmt::Expr(Expr::Assign(assign), Some(_)) = statement else {
+            return;
+        };
+        if !assign.attrs.is_empty() {
+            return;
+        }
+        if let (Some((target, field)), Some((source, patch_field))) =
+            (field_name(&assign.left), patch_default_source(&assign.right))
+            && target != source && field == patch_field && data_field(field)
+            && matches!(target.to_string().as_str(), "existing" | "current" | "entity" | "model" | "record")
+        {
+            self.add(
+                statement.span().start().line, RUST_PATCH_ABSENCE_DEFAULT_OVERWRITE, "Patch Absence Overwrites Existing Field With Default", super::Severity::Medium,
+                "An existing-object field is assigned from the corresponding patch/input field using an empty/default fallback. Missing input can replace the stored value rather than leave it unchanged.",
+                "Verify the update contract, including omitted versus explicitly cleared fields. Preserve existing data on absence when patch semantics require it.",
+            );
+        }
+    }
+
+    fn check_version_guard(&mut self, item: &ExprIf) {
+        if !item.attrs.is_empty() || item.else_branch.is_some() {
+            return;
+        }
+        let Some(error) = direct_return(&item.then_branch).and_then(|value| constructor_argument(value, "Err")) else {
+            return;
+        };
+        let Expr::Binary(compare) = strip_parens(&item.cond) else {
+            return;
+        };
+        if !compare.attrs.is_empty() || !matches!(&compare.op, BinOp::Eq(_)) || !conflict_error(error) {
+            return;
+        }
+        if matching_version_kind(&compare.left, &compare.right)
+            && ((expected_version(&compare.left) && current_version(&compare.right))
+                || (expected_version(&compare.right) && current_version(&compare.left)))
+        {
+            self.add(
+                item.span().start().line, RUST_VERSION_CONFLICT_ON_EQUALITY, "Matching Version Rejected as Conflict", super::Severity::High,
+                "A direct equality comparison of expected and current version/revision returns a conflict-shaped error when they match.",
+                "Verify optimistic concurrency polarity and the owner contract. A conventional equality check should permit the matching version and reject mismatches.",
+            );
+        }
+    }
+
     pub(super) fn check_logic_block(&mut self, block: &Block) {
         for (index, pair) in block.stmts.windows(2).enumerate() {
             self.check_flow_pair(&pair[0], &pair[1]);
             self.check_effect_pair(&pair[0], &pair[1]);
+            self.check_data_sequence(&pair[0], &pair[1]);
             self.check_async_state_sequence(&pair[0], &pair[1], block.stmts.get(index + 2));
             self.check_domain_sequence(&pair[0], &pair[1]);
             self.check_invariant_sequence(&pair[0], &pair[1], block.stmts.get(index + 2));
