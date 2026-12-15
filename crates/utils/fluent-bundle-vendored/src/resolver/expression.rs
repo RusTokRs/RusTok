@@ -23,7 +23,7 @@ impl<'bundle> WriteValue<'bundle> for ast::Expression<&'bundle str> {
         R: Borrow<FluentResource>,
         M: MemoizerKind,
     {
-        match self {
+        scope.with_expression(Ok(()), |scope| match self {
             Self::Inline(exp) => exp.write(w, scope),
             Self::Select { selector, variants } => {
                 let before = scope.error_count;
@@ -86,7 +86,7 @@ impl<'bundle> WriteValue<'bundle> for ast::Expression<&'bundle str> {
                 scope.add_error(ResolverError::MissingDefault);
                 Ok(())
             }
-        }
+        })
     }
 
     fn write_error<W>(&self, w: &mut W) -> fmt::Result

@@ -2023,3 +2023,49 @@ fn active_call_and_reference_depth_is_bounded_and_next_lookup_recovers() {
         assert!(errors.is_empty());
     }
 }
+
+#[test]
+fn expression_depth_is_bounded_across_references_and_recovers_after_exhaustion() {
+    use fluent_bundle::{
+        FluentBundle, FluentError, FluentResource, FluentValue,
+        resolver::{MAX_EXPRESSION_DEPTH, ResolverError},
+    };
+    let nested = |count: usize, leaf: &str| {
+        format!("{}{}{}", "PASS(".repeat(count), leaf, ")".repeat(count))
+    };
+    // Each authored resource expression is below the parser depth limit.
+    // Their active runtime call frames accumulate across message references.
+    let source = format!(
+        "safe = Safe\ninner = {{ {} }}\nat-limit = {{ {} }}\nover-limit = {{ {} }}\n",
+        nested(49, "\"x\""),
+        nested(49, "inner"),
+        nested(50, "inner"),
+    );
+    let mut bundle: FluentBundle<FluentResource> =
+        FluentBundle::new(vec!["en".parse().unwrap()]);
+    bundle.set_use_isolating(false);
+    bundle.add_function("PASS", |positional, _| {
+        positional.first().cloned().unwrap_or(FluentValue::Error)
+    }).unwrap();
+    bundle.add_resource(FluentResource::try_new(source).unwrap()).unwrap();
+
+    let at = bundle.get_message("at-limit").unwrap();
+    let mut errors = Vec::new();
+    assert_eq!(bundle.format_pattern(at.value().unwrap(), None, &mut errors), "x");
+    assert!(errors.is_empty());
+
+    let over = bundle.get_message("over-limit").unwrap();
+    let expected = FluentError::ResolverError(ResolverError::ExpressionDepthLimitExceeded {
+        max_depth: MAX_EXPRESSION_DEPTH,
+    });
+    assert_eq!(bundle.format_pattern(over.value().unwrap(), None, &mut errors), "");
+    assert_eq!(errors, vec![expected.clone()]);
+    errors.clear();
+    let mut streamed = String::new();
+    assert!(bundle.write_pattern(&mut streamed, over.value().unwrap(), None, &mut errors).is_err());
+    assert_eq!(errors, vec![expected]);
+    errors.clear();
+    let safe = bundle.get_message("safe").unwrap();
+    assert_eq!(bundle.format_pattern(safe.value().unwrap(), None, &mut errors), "Safe");
+    assert!(errors.is_empty());
+}

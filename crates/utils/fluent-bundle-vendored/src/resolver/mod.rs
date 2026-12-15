@@ -11,7 +11,7 @@ mod scope;
 
 pub use errors::ResolverError;
 pub(crate) use scope::BoundedWriter;
-pub use scope::{MAX_FORMATTED_BYTES, MAX_RESOLUTION_STEPS, Scope};
+pub use scope::{MAX_EXPRESSION_DEPTH, MAX_FORMATTED_BYTES, MAX_RESOLUTION_STEPS, Scope};
 
 use std::borrow::Borrow;
 use std::fmt;

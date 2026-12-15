@@ -9,6 +9,9 @@ use std::borrow::Borrow;
 use std::fmt;
 
 const MAX_PLACEABLES: u8 = 100;
+
+/// Maximum active expression frames across referenced patterns and call arguments.
+pub const MAX_EXPRESSION_DEPTH: usize = 100;
 // Bound active recursive transitions independently of cumulative work.
 const MAX_RESOLUTION_DEPTH: usize = 100;
 
@@ -87,6 +90,8 @@ pub struct Scope<'bundle, 'ast, 'args, 'errors, R, M> {
     remaining_steps: usize,
     pub(crate) work_limit_hit: bool,
     placeable_limit_hit: bool,
+    expression_depth: usize,
+    expression_depth_limit_hit: bool,
     depth_limit_hit: bool,
     resolution_depth: usize,
     /// Makes the resolver bail.
@@ -113,6 +118,8 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
             remaining_steps: MAX_RESOLUTION_STEPS,
             work_limit_hit: false,
             placeable_limit_hit: false,
+            expression_depth: 0,
+            expression_depth_limit_hit: false,
             depth_limit_hit: false,
             resolution_depth: 0,
             dirty: false,
@@ -174,7 +181,8 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
 
     /// Every resource limit is fatal for both buffered and streaming output.
     pub(crate) fn limit_hit(&self) -> bool {
-        self.output_limit_hit || self.work_limit_hit || self.placeable_limit_hit || self.depth_limit_hit
+        self.output_limit_hit || self.work_limit_hit || self.placeable_limit_hit
+            || self.expression_depth_limit_hit || self.depth_limit_hit
     }
 
     // A reference enters another pattern; argument evaluation can recurse
@@ -198,6 +206,30 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
 
     fn leave_resolution(&mut self) {
         self.resolution_depth -= 1;
+    }
+
+    /// Bound active expression frames independently of total work and placeables.
+    /// The closure's normal and error returns both release their frame.
+    pub(super) fn with_expression<T>(
+        &mut self,
+        on_limit: T,
+        resolve: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        if self.limit_hit() {
+            return on_limit;
+        }
+        if self.expression_depth >= MAX_EXPRESSION_DEPTH {
+            self.dirty = true;
+            self.expression_depth_limit_hit = true;
+            self.add_error(ResolverError::ExpressionDepthLimitExceeded {
+                max_depth: MAX_EXPRESSION_DEPTH,
+            });
+            return on_limit;
+        }
+        self.expression_depth += 1;
+        let result = resolve(self);
+        self.expression_depth -= 1;
+        result
     }
 
     /// Charge both pattern and nested inline placeables to the same budget.

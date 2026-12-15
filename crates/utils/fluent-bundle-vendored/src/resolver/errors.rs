@@ -70,6 +70,10 @@ pub enum ResolverError {
     ResolutionLimitExceeded {
         max_steps: usize,
     },
+    /// The active expression frame budget was exhausted.
+    ExpressionDepthLimitExceeded {
+        max_depth: usize,
+    },
     /// A formatted buffer, cumulative string argument or diagnostic payload budget was exceeded.
     OutputLimitExceeded {
         max_bytes: usize,
@@ -131,6 +135,9 @@ impl std::fmt::Display for ResolverError {
             }
             Self::ResolutionLimitExceeded { max_steps } => {
                 write!(f, "Fluent resolution exceeds the {max_steps}-step budget")
+            }
+            Self::ExpressionDepthLimitExceeded { max_depth } => {
+                write!(f, "Fluent expression depth exceeds {max_depth}")
             }
             Self::OutputLimitExceeded { max_bytes } => {
                 write!(f, "Fluent output exceeds the {max_bytes}-byte limit")

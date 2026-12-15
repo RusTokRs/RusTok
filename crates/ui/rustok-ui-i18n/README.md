@@ -429,3 +429,9 @@ before the resolver stops. Exhaustion is fatal for buffered and streaming
 formatting and reports `ResolverError::ResolutionDepthExceeded`. The counter
 is local to a resolution. The next-fluent resolver limits active expression
 frames to 100; the two implementations do not count identical frame types.
+
+`MAX_EXPRESSION_DEPTH` (100 active resolver frames) bounds nested expression
+evaluation across message references and call arguments, separately from the
+parser's per-source nesting limit, counted steps and expanded placeables.
+Exhaustion produces `ExpressionDepthLimitExceeded`, aborts buffered and
+streaming resolution, and does not carry state into subsequent formatting calls.
