@@ -441,12 +441,26 @@ pub(crate) fn visit_guarded_receivers(
         // A direct if condition has a distinct statement anchor. Do not
         // attribute short-circuit operands, while guards or other conditions
         // to an unrelated if merely because their source ranges overlap.
+        fn direct_guard_condition(mut expression: &syn::Expr) -> Option<&syn::Expr> {
+            for _ in 0..128 {
+                expression = match expression {
+                    syn::Expr::Paren(value) if value.attrs.is_empty() => &value.expr,
+                    syn::Expr::Group(value) if value.attrs.is_empty() => &value.expr,
+                    syn::Expr::Unary(value) if value.attrs.is_empty()
+                        && matches!(&value.op, syn::UnOp::Not(_)) => &value.expr,
+                    _ => return Some(expression),
+                };
+            }
+            None
+        }
         let mut if_anchors = BTreeMap::new();
         for node in &analysis.graph.nodes {
             if work.charge(1).is_err() { return true; }
             if let NodeKind::IfFalse(value) = &node.kind {
                 if work.charge(128).is_err() { return true; }
-                if let Some(condition) = transparent(&value.cond, 128) {
+                if let Some(condition) = direct_guard_condition(&value.cond)
+                    && guard(condition).is_some()
+                {
                     if_anchors.insert(std::ptr::from_ref(condition), value.if_token.span);
                 }
             }
@@ -456,10 +470,14 @@ pub(crate) fn visit_guarded_receivers(
             if work.charge(1).is_err() { return true; }
             let NodeKind::Condition(expression) = &node.kind else { continue; };
             if !solution.at(NodeId(index)).is_some_and(State::is_reachable) { continue; }
+            // A short-circuit operand is not itself an if guard. Require the
+            // exact top-level predicate (after transparent !/paren wrappers)
+            // to belong to a real if statement before pairing it with a sink.
+            let Some(&if_anchor) = if_anchors.get(&std::ptr::from_ref(*expression)) else { continue; };
             let Some(operand) = guard(expression) else { continue; };
             match receiver(operand, &mut work) {
                 Ok(Some((binding, definition, uncertain))) => {
-                    guards.entry(binding).or_default().push((NodeId(index), *expression, definition, uncertain));
+                    guards.entry(binding).or_default().push((NodeId(index), *expression, definition, uncertain, if_anchor));
                 }
                 Ok(None) => incomplete = true,
                 Err(_) => return true,
@@ -494,7 +512,7 @@ pub(crate) fn visit_guarded_receivers(
                 None => Box::new(guards.iter()
                     .flat_map(|(id, entries)| entries.iter().map(move |entry| (*id, entry)))),
             };
-            for (binding, &(condition, checked, checked_definition, checked_uncertain)) in candidates {
+            for (binding, &(condition, checked, checked_definition, checked_uncertain, if_anchor)) in candidates {
                 if work.charge(1).is_err() { return true; }
                 // Reject unrelated branches before querying return-state
                 // origins. An exited local must not abort other roots.
@@ -546,7 +564,7 @@ pub(crate) fn visit_guarded_receivers(
                 // unchanged across a loop, a custom predicate or a call.
                 let conditional = root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(checked)) || analysis.root.optional_expressions.contains(&std::ptr::from_ref(expression));
                 visit(checked, expression, outcome, uncertain || checked_uncertain || conditional, conditional,
-                    if_anchors.get(&std::ptr::from_ref(checked)).copied());
+                    Some(if_anchor));
             }
         }
     }
