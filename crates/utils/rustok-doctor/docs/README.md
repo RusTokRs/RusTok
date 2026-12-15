@@ -112,6 +112,8 @@ Native asynchronous and state-consistency review additionally recognizes discard
 
 Native data-integrity review additionally recognizes patch defaults overwriting existing data, explicit data resets in struct updates, zero affected-row success, discarded affected-row counts, execution of an original query after filtering a clone, double JSON string encoding, conflict on equal expected/current versions, and constant deduplication keys. These patterns do not infer DTO schemas, omission/clear policy, query authorization, database cardinality, wire envelopes or optimistic-locking contracts.
 
+Native component-contract review additionally recognizes omitted authority/query/ordinary parameters, configuration literals, reordered or duplicated inputs in a narrow single-statement same-named direct delegation, explicit access-error to NotFound mapping, and contrasting qualified tonic status mappings. The pass does not resolve callee signatures, types, receiver-bound authority or transport concealment policy; deliberate adapters and fail-closed disclosure policies remain valid.
+
 The AST pass currently emits heuristic findings for cancellation-unsafe method
 calls in select! branch futures (excluding generic read/write names because
 those also identify cancellation-safe I/O methods), manual unsafe Send/Sync

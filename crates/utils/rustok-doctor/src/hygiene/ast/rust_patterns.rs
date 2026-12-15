@@ -486,6 +486,9 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         self.loop_depth = 0;
         self.async_context = item.sig.asyncness.is_some();
         self.check_async_mutex(&item.sig, &item.block);
+        if item.attrs.is_empty() {
+            self.check_logic_forwarding(&item.sig, &item.block);
+        }
         if matches!(&item.vis, syn::Visibility::Inherited) && item.sig.abi.is_none() {
             self.check_string_dispatch(&item.sig, &item.block);
             if item.attrs.is_empty() {
@@ -562,6 +565,9 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         self.loop_depth = 0;
         self.async_context = item.sig.asyncness.is_some();
         self.check_async_mutex(&item.sig, &item.block);
+        if item.attrs.is_empty() {
+            self.check_logic_forwarding(&item.sig, &item.block);
+        }
         if item.attrs.is_empty() && matches!(&item.vis, syn::Visibility::Inherited)
             && item.sig.abi.is_none()
         {

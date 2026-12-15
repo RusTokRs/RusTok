@@ -924,3 +924,87 @@ mod tests {
     assert!(scan_source(Path::new("tests/integrity.rs"), "fn sample() { records.dedup_by_key(|_| 0); }")
         .iter().all(|f| !ids.contains(&f.pattern_id)));
 }
+
+
+#[test]
+fn detects_direct_delegation_and_error_boundary_candidates() {
+    let source = r#"
+fn load(tenant_id: Id, id: Id) -> Result<Value, Error> { backend::load(id) }
+fn list(filter: Filter, sort: Sort, page: Page) -> Result<Value, Error> { backend::list(page) }
+fn connect(timeout_ms: u64, id: Id) -> Result<Value, Error> { backend::connect(100, id) }
+fn save(input: Input, extra: Extra) -> Result<(), Error> { backend::save(input) }
+fn transfer(source: Id, target: Id) -> Result<(), Error> { backend::transfer(target, source) }
+fn copy(source: Id, target: Id) -> Result<(), Error> { backend::copy(source, source) }
+impl Adapter {
+    async fn load(&self, actor: Actor, id: Id) -> Result<Value, Error> {
+        self.inner.load(id).await
+    }
+}
+fn convert(error: Error) -> Result<(), ApiError> {
+    match error {
+        Error::Forbidden => Err(ApiError::NotFound),
+        Error::NotFound => Err(tonic::Status::already_exists("missing")),
+        Error::Unavailable => Err(tonic::Status::invalid_argument("temporary")),
+        _ => Err(ApiError::Internal),
+    }
+}
+"#;
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    for (id, lines) in [
+        ("P-RUST-FORWARDING-AUTHORITY-OMITTED", &[2, 9][..]),
+        ("P-RUST-FORWARDING-QUERY-PARAMETER-OMITTED", &[3][..]),
+        ("P-RUST-FORWARDING-CONFIG-LITERAL", &[4][..]),
+        ("P-RUST-FORWARDING-INPUT-OMITTED", &[5][..]),
+        ("P-RUST-FORWARDING-ARGUMENT-ORDER", &[6][..]),
+        ("P-RUST-FORWARDING-DUPLICATE-ARGUMENT", &[7][..]),
+        ("P-RUST-AUTH-ERROR-AS-NOT-FOUND", &[15][..]),
+        ("P-RUST-GRPC-ERROR-STATUS-MISMATCH", &[16, 17][..]),
+    ] {
+        let matching: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).collect();
+        assert_eq!(matching.iter().map(|f| f.line).collect::<Vec<_>>(), lines, "{id}");
+        assert!(matching.iter().all(|f| f.confidence == Confidence::Heuristic), "{id}");
+    }
+}
+
+#[test]
+fn component_rules_preserve_distinct_calls_and_explicit_error_contracts() {
+    let source = r#"
+fn load(tenant_id: Id, id: Id) -> Result<Value, Error> { backend::load(tenant_id, id) }
+fn list(filter: Filter, sort: Sort, page: Page) -> Result<Value, Error> { backend::list(filter, sort, page) }
+fn connect(timeout_ms: u64, id: Id) -> Result<Value, Error> { backend::connect(timeout_ms, id) }
+fn save(input: Input, extra: Extra) -> Result<(), Error> { backend::save_with_extra(input, extra) }
+fn copy(source: Id, target: Id) -> Result<(), Error> { backend::copy(source, transform(target)) }
+fn load_scoped(tenant_id: Id, id: Id) -> Result<Value, Error> {
+    authorize(tenant_id)?;
+    backend::load_scoped(id)
+}
+fn convert(error: Error) -> Result<(), ApiError> {
+    match error {
+        Error::Forbidden => Err(ApiError::Forbidden),
+        Error::NotFound => Err(tonic::Status::not_found("missing")),
+        Error::Unavailable => Err(tonic::Status::unavailable("temporary")),
+        Error::Forbidden if conceal => Err(ApiError::NotFound),
+        _ => Err(ApiError::Internal),
+    }
+}
+#[cfg(test)]
+mod tests {
+    fn load(tenant_id: Id, id: Id) -> Result<Value, Error> { backend::load(id) }
+}
+"#;
+    let ids = [
+        "P-RUST-FORWARDING-AUTHORITY-OMITTED",
+        "P-RUST-FORWARDING-QUERY-PARAMETER-OMITTED",
+        "P-RUST-FORWARDING-CONFIG-LITERAL",
+        "P-RUST-FORWARDING-INPUT-OMITTED",
+        "P-RUST-FORWARDING-ARGUMENT-ORDER",
+        "P-RUST-FORWARDING-DUPLICATE-ARGUMENT",
+        "P-RUST-AUTH-ERROR-AS-NOT-FOUND",
+        "P-RUST-GRPC-ERROR-STATUS-MISMATCH",
+    ];
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    let matches: Vec<_> = findings.iter().filter(|f| ids.contains(&f.pattern_id)).collect();
+    assert!(matches.is_empty(), "{matches:?}");
+    assert!(scan_source(Path::new("tests/contracts.rs"), "fn load(tenant_id: Id, id: Id) -> Result<Value, Error> { backend::load(id) }")
+        .iter().all(|f| !ids.contains(&f.pattern_id)));
+}

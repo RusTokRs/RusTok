@@ -5420,6 +5420,46 @@ runtime behavior. These patterns are not blanket bans.
 - **Category:** Local data integrity and component boundary review. **Review:** Direct dedup_by_key with a sole wildcard-input closure returning a literal. Conventional consecutive deduplication collapses equal keys; intentional reduction and custom methods remain valid.
 - **Correction:** Verify owner update, serialization, query, cardinality and concurrency contracts before changing behavior. This is an advisory source candidate, not proof.
 
+### P-RUST-FORWARDING-AUTHORITY-OMITTED — Authority input missing from direct delegation
+
+- **Category:** Direct delegation and error boundary review. **Review:** Single same-named direct delegation omits a plain authority-shaped input. The receiver may already own the scope; no security bypass is established.
+- **Correction:** Verify actual owner signatures, authority, policy and error contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-FORWARDING-QUERY-PARAMETER-OMITTED — Query input missing from direct delegation
+
+- **Category:** Direct delegation and error boundary review. **Review:** Single same-named direct delegation omits a plain filter, sort or pagination input. Fixed boundary policy can be intentional.
+- **Correction:** Verify actual owner signatures, authority, policy and error contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-FORWARDING-CONFIG-LITERAL — Configuration input replaced by literal during delegation
+
+- **Category:** Direct delegation and error boundary review. **Review:** Equal-arity same-named direct delegation replaces an unused configuration-shaped parameter at its position with a literal. Actual configuration precedence is unresolved.
+- **Correction:** Verify actual owner signatures, authority, policy and error contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-FORWARDING-INPUT-OMITTED — Input missing from same-named direct delegation
+
+- **Category:** Direct delegation and error boundary review. **Review:** Single same-named direct delegation forwards fewer simple named inputs and omits an ordinary non-policy parameter. Receiver-bound or intentionally different contracts remain valid.
+- **Correction:** Verify actual owner signatures, authority, policy and error contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-FORWARDING-ARGUMENT-ORDER — Direct delegation reorders inputs
+
+- **Category:** Direct delegation and error boundary review. **Review:** Equal-arity same-named direct delegation forwards every input exactly once in a different order. Actual callee signature/types are unresolved; adapter reorder may be required.
+- **Correction:** Verify actual owner signatures, authority, policy and error contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-FORWARDING-DUPLICATE-ARGUMENT — Direct delegation repeats input and omits another
+
+- **Category:** Direct delegation and error boundary review. **Review:** Equal-arity same-named direct delegation repeats a simple parameter and omits another. Deliberate shared arguments remain valid.
+- **Correction:** Verify actual owner signatures, authority, policy and error contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-AUTH-ERROR-AS-NOT-FOUND — Access error translated into missing entity
+
+- **Category:** Direct delegation and error boundary review. **Review:** Unguarded explicit access-denial/authentication variant arm maps to Err(NotFound). Intentional concealment is permitted; check internal and public error contracts.
+- **Correction:** Verify actual owner signatures, authority, policy and error contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-GRPC-ERROR-STATUS-MISMATCH — Error variant translated to incompatible gRPC status
+
+- **Category:** Direct delegation and error boundary review. **Review:** Unguarded explicit error variant maps to Err(tonic::Status::<contrasting status>(...)) for narrow NotFound/AlreadyExists or InvalidArgument/Unavailable pairs. Domain/transport policy remains owner review.
+- **Correction:** Verify actual owner signatures, authority, policy and error contracts before changing behavior. This is an advisory source candidate, not proof.
+
 ### P-RUST-EMPTY-LOOKUP-CONTRACT — Distinguish an empty provider from an implemented lookup
 
 - **Category:** Operation completeness. **Failure:** ignoring lookup inputs and returning None or an empty collection can disguise missing implementation as an authoritative absence.
@@ -5729,6 +5769,14 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-JSON-STRING-DOUBLE-ENCODING: Adjacent local bindings use qualified serde_json to_string/to_string_pretty with ?; the second serializes the first binding directly or by shared reference. Deliberate JSON string envelopes remain valid.
 - P-RUST-VERSION-CONFLICT-ON-EQUALITY: Direct rejecting if compares expected and current version or revision names/fields with equality and returns a conventional conflict-shaped error. Actual optimistic locking semantics remain owner review.
 - P-RUST-CONSTANT-DEDUP-KEY: Direct dedup_by_key with a sole wildcard-input closure returning a literal. Conventional consecutive deduplication collapses equal keys; intentional reduction and custom methods remain valid.
+- P-RUST-FORWARDING-AUTHORITY-OMITTED: Single same-named direct delegation omits a plain authority-shaped input. The receiver may already own the scope; no security bypass is established.
+- P-RUST-FORWARDING-QUERY-PARAMETER-OMITTED: Single same-named direct delegation omits a plain filter, sort or pagination input. Fixed boundary policy can be intentional.
+- P-RUST-FORWARDING-CONFIG-LITERAL: Equal-arity same-named direct delegation replaces an unused configuration-shaped parameter at its position with a literal. Actual configuration precedence is unresolved.
+- P-RUST-FORWARDING-INPUT-OMITTED: Single same-named direct delegation forwards fewer simple named inputs and omits an ordinary non-policy parameter. Receiver-bound or intentionally different contracts remain valid.
+- P-RUST-FORWARDING-ARGUMENT-ORDER: Equal-arity same-named direct delegation forwards every input exactly once in a different order. Actual callee signature/types are unresolved; adapter reorder may be required.
+- P-RUST-FORWARDING-DUPLICATE-ARGUMENT: Equal-arity same-named direct delegation repeats a simple parameter and omits another. Deliberate shared arguments remain valid.
+- P-RUST-AUTH-ERROR-AS-NOT-FOUND: Unguarded explicit access-denial/authentication variant arm maps to Err(NotFound). Intentional concealment is permitted; check internal and public error contracts.
+- P-RUST-GRPC-ERROR-STATUS-MISMATCH: Unguarded explicit error variant maps to Err(tonic::Status::<contrasting status>(...)) for narrow NotFound/AlreadyExists or InvalidArgument/Unavailable pairs. Domain/transport policy remains owner review.
 - P-RUST-CONSTANT-VALIDATION: detects attribute-free private free functions or inherited-visibility implementation methods with validation/admission-shaped names, conventional bool return, nonempty explicitly ignored nonreceiver inputs and a sole boolean literal tail. Names and constants are review evidence, not proof of missing authorization.
 - P-RUST-EMPTY-LOOKUP-CONTRACT: detects analogous lookup-shaped functions/methods returning conventional Option::None or an empty Vec via Vec::new or vec![]. Does not infer whether an empty provider is intentional.
 - P-RUST-PASSTHROUGH-FUNCTION: detects attribute-free private nonasync, nonconst, safe, ABI-less, nongeneric free functions forwarding all simple arguments unchanged and in order to a qualified function in a sole tail call. Does not establish whether a deliberate boundary is unnecessary.
