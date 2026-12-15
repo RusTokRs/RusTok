@@ -424,6 +424,55 @@ not independent aggregated sets of `{colors}` and `{sizes}`.
 Channel overlays for visibility/availability apply after canonical combination
 semantics, not as a replacement.
 
+#### 11a. Scoped catalog axis predicates
+
+For the [Variant axis delivery](../crates/modules/rustok-product/docs/implementation-plan.md#variant-axis-delivery)
+list and facet operation, keep existing product-level `attribute_filters` unchanged.
+Introduce a separate Product-owned axis selection: a flat set of
+`{ attribute_id, option_id }` pairs. Both IDs are non-nil canonical dictionary UUIDs.
+There is no code/label alias, ProductOption identity, inferred scope or fallback to
+product-level EAV. The same attribute can be independently selected in both scopes.
+Resolve selected IDs against the tenant's active, filterable, single-select variant/both
+dictionary and enforce option ownership; unknown, archived, non-filterable or mismatched
+IDs are invalid selections, not empty results. Per-product eligibility also requires the
+effective schema and configured axis membership. A valid dictionary choice without a
+matching eligible assignment simply yields no match.
+
+For this read operation, admit at most eight distinct selected axes, at most twenty
+distinct selected options per axis, and at most 160 raw pairs before deduplication.
+These reuse the existing catalog filter and facet choice budgets, not the larger owner
+configuration limits. Normalize duplicates and order by attribute UUID then option UUID.
+The future URL representation is repeated `axis=<attribute-uuid>:<option-uuid>`
+parameters (canonical lowercase hyphenated UUIDs); parse the exact pair and normalize
+before execution. Reject malformed, nil or over-budget values without truncation.
+Use one typed selection contract at transport boundaries; do not enable an adapter
+until the selected provider supports it.
+
+A nonempty axis selection means one existential Variant scope. OR choices within an
+axis, AND axes on the **same eligible variant**, AND independent product predicates
+at the Product root. An empty axis selection imposes no new root condition. Product
+publication, caller admission, channel visibility, effective schema and active,
+non-detached actual assignments must be proved before matching. Unused configured
+choices are not assignments. No parser of `combination_identity` can supply these facts.
+Count distinct Product IDs before sorting and pagination. For an axis facet, remove
+only the selected pairs for that attribute from the axis scope, then count products
+with an eligible variant satisfying the remaining axis predicates and the bucket
+choice on that same variant. Product-level filters with the same attribute remain
+in force. Conversely, product facets omit only their own product predicate.
+Facet identity includes scope; never merge counts by bare code.
+
+An availability or qualifying-price condition introduced for a scoped operation must
+bind to that same eligible variant through the selected Inventory/Pricing owners.
+The existing product-card price filter is not a variant-price predicate and must not
+be silently reinterpreted. Unsupported combinations must fail explicitly until
+complete owner evidence is available; no post-page intersection or partial-provider
+fallback. Index and Search preserve variant identity and scope and apply the
+[Query Graph invariants](./2026-12-03-index-query-graph.md#invariants).
+Product owns catalog facet semantics; Search owns ranked result admission and counts.
+The reference tuple evaluator is an equivalence-test oracle, not proof of visibility,
+schema eligibility, stock or price. No new storage or public query route is admitted
+by this decision alone.
+
 ### 12. Events and observability
 
 Variant configuration mutations participate in the existing Product
