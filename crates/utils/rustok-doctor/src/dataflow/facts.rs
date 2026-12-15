@@ -338,12 +338,13 @@ impl<T: Clone + Eq, P: Clone + Ord> State<T, P> {
         if left == right { return false; }
         let Some(entries) = &self.facts else { return false; };
         let (Some(a), Some(b)) = (entries.get(&left), entries.get(&right)) else { return false; };
-        let (Aliases::Local(a_targets), Aliases::Local(b_targets)) = (&a.aliases, &b.aliases)
+        if a.possible_aliases.contains(&right) || b.possible_aliases.contains(&left)
+            || !a.possible_aliases.is_disjoint(&b.possible_aliases) {
+            return false;
+        }
+        let (Some(a), Some(b)) = (self.referenced_places(left), self.referenced_places(right))
             else { return false; };
-        a_targets.is_disjoint(b_targets)
-            && !a_targets.contains(&right)
-            && !b_targets.contains(&left)
-            && a.possible_aliases.is_disjoint(&b.possible_aliases)
+        a.iter().all(|binding| !b.contains(binding))
     }
 
     pub(super) fn entries(&self) -> usize {
@@ -442,6 +443,12 @@ mod tests {
         let unknown = BindingId(4);
         let other_target = BindingId(5);
         let mut flow = TestState::entry();
+        let mut first_target = BindingFacts::new(Origins::definition(DefinitionId(6)), Constant::Unknown);
+        first_target.aliases = Aliases::none();
+        flow.replace(first, first_target).unwrap();
+        let mut other_target_facts = BindingFacts::new(Origins::definition(DefinitionId(7)), Constant::Unknown);
+        other_target_facts.aliases = Aliases::none();
+        flow.replace(other_target, other_target_facts).unwrap();
 
         let mut first_ref = BindingFacts::new(Origins::definition(DefinitionId(0)), Constant::Unknown);
         first_ref.aliases = Aliases::local(first);
