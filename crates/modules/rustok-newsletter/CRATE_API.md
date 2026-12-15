@@ -74,8 +74,9 @@
   `ContentSourceSlug` values. The empty list is valid; source availability
   is checked at preview time. Invalid saved lists fail preview before invoking
   providers and fail scheduling before changing campaign state. The draft
-  remains editable. After repair, a new scheduling command uses a new
-  idempotency key; retrying a recorded rejection replays that rejection.
+  remains editable. The scheduling write rejects a source list that changed
+  after validation, even if the campaign is still a draft. After repair, use a
+  new idempotency key to schedule; retrying a recorded rejection replays it.
 - Campaign updates, schedule/cancel transitions and deletions check the observed
   status and tenant at write time. A stale transition returns a conflict instead
   of writing over the newer state. Only draft and cancelled campaigns can be deleted.
