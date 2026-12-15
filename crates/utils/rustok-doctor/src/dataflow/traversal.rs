@@ -65,9 +65,9 @@ pub(super) enum ScopeKey {
 pub(super) struct Root {
     pub(super) bindings: Bindings,
     pub(super) uses: Vec<Occurrence>,
-    // Exact AST identities of calls inside conditional compilation.
+    // Exact AST identities of visited expressions inside conditional compilation.
     // Bounded by the same traversal node budget as ordinary occurrences.
-    pub(super) optional_calls: BTreeSet<*const Expr>,
+    pub(super) optional_expressions: BTreeSet<*const Expr>,
     // Whole expression statements with a semicolon, not their operands.
     pub(super) discarded_expressions: BTreeSet<*const Expr>,
     pub(super) pattern_defs: BTreeMap<*const Pat, Vec<BindingId>>,
@@ -136,7 +136,7 @@ impl Root {
         Self {
             bindings: Bindings::new(limits),
             uses: Vec::new(),
-            optional_calls: BTreeSet::new(),
+            optional_expressions: BTreeSet::new(),
             discarded_expressions: BTreeSet::new(),
             pattern_defs: BTreeMap::new(),
             shadows: BTreeMap::new(),
@@ -447,7 +447,11 @@ impl<'ast> Visit<'ast> for Root {
     }
 
     fn visit_expr(&mut self, expression: &'ast Expr) {
-        self.with_attrs(expression_attributes(expression), |this| this.nested(|this| match expression {
+        self.with_attrs(expression_attributes(expression), |this| this.nested(|this| {
+            if this.optional {
+                this.optional_expressions.insert(std::ptr::from_ref(expression));
+            }
+            match expression {
             Expr::Path(path) => this.visit_expr_path(path),
             Expr::If(value) => {
                 this.scoped(ScopeKey::If(std::ptr::from_ref(value)), |this| {
@@ -512,12 +516,7 @@ impl<'ast> Visit<'ast> for Root {
                 };
                 this.place(&value.expr, access);
             }
-            Expr::Call(_) | Expr::MethodCall(_) => {
-                if this.optional {
-                    this.optional_calls.insert(std::ptr::from_ref(expression));
-                }
-                visit::visit_expr(this, expression);
-            }
+            Expr::Call(_) | Expr::MethodCall(_) => visit::visit_expr(this, expression),
             Expr::Closure(_) | Expr::Async(_) | Expr::Const(_) => this.opaque(expression.span()),
             Expr::Macro(_) | Expr::Let(_) => this.opaque(expression.span()),
             // Reuse Syn child traversal only for supported expression shapes.
@@ -532,6 +531,7 @@ impl<'ast> Visit<'ast> for Root {
             // Future Syn variants and unsupported constructs
             // are opaque instead of being traversed under the wrong root.
             _ => this.opaque(expression.span()),
+            }
         }));
     }
 

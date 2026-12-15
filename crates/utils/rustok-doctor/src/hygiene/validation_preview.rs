@@ -18,6 +18,7 @@ struct Candidate {
     sink: Range<usize>,
     outcome: GuardOutcome,
     uncertain: bool,
+    conditional: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -25,6 +26,7 @@ struct LifecycleCandidate {
     rule_id: &'static str,
     source: Range<usize>,
     success: Option<Range<usize>>,
+    conditional: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -32,6 +34,7 @@ struct TargetCandidate {
     rule_id: &'static str,
     guard: Range<usize>,
     operation: Range<usize>,
+    conditional: bool,
 }
 
 #[derive(Default)]
@@ -211,7 +214,7 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
     };
     let mut result = Preview::default();
     let incomplete = dataflow::visit_guarded_receivers(&file, guard_receiver, sink_receiver,
-        |guard, sink, outcome, uncertain| {
+        |guard, sink, outcome, uncertain, conditional| {
             let (rule_id, sink_span) = match sink {
                 Expr::MethodCall(call) => (CHECK_THEN_UNWRAP.id(), call.method.span()),
                 Expr::Return(_) => {
@@ -231,12 +234,12 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
                 result.incomplete = true;
                 return;
             };
-            result.candidates.push(Candidate { rule_id, guard, sink, outcome, uncertain });
+            result.candidates.push(Candidate { rule_id, guard, sink, outcome, uncertain, conditional });
         });
     result.incomplete |= incomplete;
     let lifecycle_incomplete = dataflow::visit_result_lifecycle(&file, validation_result,
         |expr| returned_status(expr).or_else(|| result_status(expr)) == Some(true),
-        |source, exit| {
+        |source, exit, conditional| {
             let Some(source) = map.range(source.span()) else {
                 result.incomplete = true;
                 return;
@@ -250,13 +253,13 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
             };
             let rule_id = if success.is_some() { RUST_VALIDATION_BEFORE_SUCCESS.id() }
                 else { RUST_IGNORED_VALIDATION_RESULT.id() };
-            result.lifecycle.push(LifecycleCandidate { rule_id, source, success });
+            result.lifecycle.push(LifecycleCandidate { rule_id, source, success, conditional });
         });
     result.incomplete |= lifecycle_incomplete;
     let targets_incomplete = dataflow::visit_ordered_targets(&file,
         |guard| rejecting_target(guard).map(|(_, target)| target),
         rejecting_decision, validation_target, operation_target,
-        |guard, operation, relation| {
+        |guard, operation, relation, conditional| {
             let kind = if let Some((kind, _)) = rejecting_target(guard) { kind }
                 else if rejecting_decision(guard).is_some() { CheckKind::Validation }
                 else { return; };
@@ -278,7 +281,7 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
                 result.incomplete = true;
                 return;
             };
-            result.targets.push(TargetCandidate { rule_id, guard, operation });
+            result.targets.push(TargetCandidate { rule_id, guard, operation, conditional });
         });
     result.incomplete |= targets_incomplete;
     let replacements_incomplete = dataflow::visit_replaced_results(&file, validation_result,
@@ -294,13 +297,13 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
             }
             false
         },
-        |source, replacement| {
+        |source, replacement, conditional| {
             let (Some(source), Some(replacement)) = (map.range(source.span()), map.range(replacement.span())) else {
                 result.incomplete = true;
                 return;
             };
             result.replacements.push(LifecycleCandidate {
-                rule_id: RUST_VALIDATION_RESULT_REPLACED.id(), source, success: Some(replacement),
+                rule_id: RUST_VALIDATION_RESULT_REPLACED.id(), source, success: Some(replacement), conditional,
             });
         });
     result.incomplete |= replacements_incomplete;
@@ -334,6 +337,7 @@ pub(super) struct Parity {
     pub(super) excluded: Vec<Key>,
     pub(super) multiple_evidence: Vec<(Key, usize)>,
     pub(super) witnesses: Vec<Witness>,
+    pub(super) conditional: BTreeSet<Key>,
     pub(super) incomplete: bool,
 }
 
@@ -360,28 +364,30 @@ pub(super) fn compare_observed(original: &str, observed: &Observed) -> Parity {
     let mut counts = BTreeMap::new();
     let mut excluded = BTreeSet::new();
     let mut witnesses = Vec::new();
-    let mut record = |rule, offset, source: Range<usize>, sink: Range<usize>| {
+    let mut conditional_keys = BTreeSet::new();
+    let mut record = |rule, offset, source: Range<usize>, sink: Range<usize>, conditional| {
         let line = line_at(offset);
         let key = (rule, line);
         let eligible = if rule == CHECK_THEN_UNWRAP.id() { lexical } else { ast };
         let is_excluded = !eligible.contains(&line);
         witnesses.push(Witness { key, source, sink, excluded: is_excluded });
         if !is_excluded {
+            if conditional { conditional_keys.insert(key); }
             *counts.entry(key).or_insert(0usize) += 1;
         } else { excluded.insert(key); }
     };
     for candidate in preview.candidates {
-        record(candidate.rule_id, candidate.guard.start, candidate.guard, candidate.sink);
+        record(candidate.rule_id, candidate.guard.start, candidate.guard, candidate.sink, candidate.conditional);
     }
     for candidate in preview.lifecycle.into_iter().chain(preview.replacements) {
         let sink = candidate.success.unwrap_or_else(|| candidate.source.clone());
-        record(candidate.rule_id, sink.start, candidate.source, sink);
+        record(candidate.rule_id, sink.start, candidate.source, sink, candidate.conditional);
     }
     for candidate in preview.targets {
         let anchor = if candidate.rule_id == RUST_MUTATION_BEFORE_VALIDATION.id() {
             candidate.guard.start
         } else { candidate.operation.start };
-        record(candidate.rule_id, anchor, candidate.guard, candidate.operation);
+        record(candidate.rule_id, anchor, candidate.guard, candidate.operation, candidate.conditional);
     }
     let projected: BTreeSet<_> = counts.keys().copied().collect();
     Parity {
@@ -391,6 +397,7 @@ pub(super) fn compare_observed(original: &str, observed: &Observed) -> Parity {
         excluded: excluded.into_iter().collect(),
         multiple_evidence: counts.into_iter().filter(|(_, count)| *count > 1).collect(),
         witnesses,
+        conditional: conditional_keys,
         incomplete: preview.incomplete || observed.parse_failed,
     }
 }
@@ -945,4 +952,44 @@ fn loop_rechecking_before_each_unwrap_retains_advisory_candidate() {
     assert!(result.candidates.iter().any(|candidate|
         candidate.rule_id == CHECK_THEN_UNWRAP.id()
         && candidate.outcome == GuardOutcome::True && candidate.uncertain));
+}
+
+#[test]
+fn conditional_validation_roots_and_sites_are_distinguished_from_plain_roots() {
+    let text = r#"#[cfg(feature = "optional")]
+fn optional(input: Input) {
+    validate(input);
+}
+fn normal(input: Input) {
+    #[cfg(feature = "optional")]
+    { validate(input); }
+    validate(input);
+}"#;
+    let result = preview(text).unwrap();
+    assert_eq!(result.lifecycle.len(), 3);
+    assert!(result.lifecycle[0].conditional);
+    assert!(result.lifecycle[1].conditional);
+    assert!(!result.lifecycle[2].conditional);
+    let parity = compare_fixture_at(Path::new("src/service.rs"), text);
+    assert!(parity.conditional.contains(&(RUST_IGNORED_VALIDATION_RESULT.id(), 3)));
+    assert!(parity.conditional.contains(&(RUST_IGNORED_VALIDATION_RESULT.id(), 7)));
+    assert!(!parity.conditional.contains(&(RUST_IGNORED_VALIDATION_RESULT.id(), 8)));
+}
+
+#[test]
+fn test_only_root_is_not_a_conditional_production_candidate() {
+    let text = r#"#[cfg(all(test, feature = "extra"))]
+fn test_only(input: Input) {
+    validate(input);
+}
+#[cfg(any(test, feature = "extra"))]
+fn possible_production(input: Input) {
+    validate(input);
+}"#;
+    let result = preview(text).unwrap();
+    assert_eq!(result.lifecycle.len(), 1);
+    assert!(result.lifecycle[0].conditional);
+    let parity = compare_fixture_at(Path::new("src/service.rs"), text);
+    assert!(parity.conditional.contains(&(RUST_IGNORED_VALIDATION_RESULT.id(), 7)));
+    assert!(!parity.conditional.contains(&(RUST_IGNORED_VALIDATION_RESULT.id(), 3)));
 }

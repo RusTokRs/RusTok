@@ -231,16 +231,21 @@ target work and evidence, not functionality that already exists.
   Only absolute owned plain static formats opt into evidence reset;
   borrowed or nonplain static expressions retain possible prior evidence.
   Four regression fixtures authored, unrun. Input main: `2d41425a66bbf45d943438029a42a7239934079d`.
-- Next implementation task: D04.3 — reconcile Validation scope and
-  conditional evidence, add known production positive corpus cases and
-  document fallback/cutover contract. Format recognition remains syntactic:
-  no macro expansion, type checking, literal range proof or general SQL
-  taint analysis. Named decision reassignment, nested success expressions,
-  captures, alias completeness and arbitrary mutations remain limited.
-  D04.1/D04.2 scoped verification, D03 real-consumer exit evidence and
-  actual corpus results remain outstanding; no verified closure or cutover.
+- D04.3 validation scope slice: preserve conditional root and selected
+  expression identity in validation candidates and the unified report,
+  separately from uncertainty and excluded paths. Existing SQL call
+  metadata uses the same bounded traversal index. Test-only roots remain
+  excluded; endpoint metadata is not complete conditional provenance.
+  Three fixtures authored, unrun. Input main: `57bb92e308924b340ed0d3284cb1cc00f213cea5`.
+- Next implementation task: D04.3 — reconcile remaining validation
+  anchors and known fixture differences, add known production positive
+  corpus cases and document fallback/cutover contract. Format recognition
+  remains syntactic; named decision reassignment, nested success
+  expressions, captures, alias completeness and arbitrary mutations remain
+  limited. D04.1/D04.2 scoped verification, D03 real-consumer exit evidence
+  and actual corpus results remain outstanding; no verified closure or cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D04.3 SQL format semantic reconciliation (see above).
+- Latest implementation slice: D04.3 validation conditional evidence (see above).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.

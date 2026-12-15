@@ -84,6 +84,7 @@ struct Report {
     witnesses: Vec<Witness>,
     possible_anchor_deltas: BTreeSet<(Key, Key)>,
     conditional_sql: Vec<usize>,
+    conditional_validation: BTreeSet<Key>,
     split_sql_anchors: Vec<(usize, usize)>,
     sql_incomplete: bool,
     validation_incomplete: bool,
@@ -126,6 +127,7 @@ fn compare(path: &Path, original: &str) -> Report {
     }
     let validation = validation_preview::compare_observed(original, &observed);
     report.validation_incomplete = validation.incomplete;
+    report.conditional_validation = validation.conditional;
     report.shared.extend(validation.shared);
     report.record_missing(validation.legacy_only, validation.incomplete);
     report.preview_only.extend(validation.preview_only);
@@ -264,4 +266,18 @@ fn invalid_format_replacement_does_not_turn_fallback_into_confirmed_loss() {
     assert!(report.witnesses.iter().any(|witness|
         witness.key.0 == RAW_SQL_INTERP.id()
         && source[witness.source.clone()].contains("SELECT")));
+}
+
+#[test]
+fn conditional_validation_is_not_conflated_with_scope_exclusion() {
+    let source = r#"#[cfg(feature = "extra")]
+fn f(input: Input) { validate(input); }
+fn g(input: Input) { validate(input); }"#;
+    let key = ("P-RUST-IGNORED-VALIDATION-RESULT", 2);
+    let report = compare(Path::new("src/service.rs"), source);
+    assert!(report.conditional_validation.contains(&key));
+    assert!(!report.conditional_validation.contains(&("P-RUST-IGNORED-VALIDATION-RESULT", 3)));
+    let excluded = compare(Path::new("tests/service.rs"), source);
+    assert!(excluded.excluded.contains(&key));
+    assert!(excluded.conditional_validation.is_empty());
 }

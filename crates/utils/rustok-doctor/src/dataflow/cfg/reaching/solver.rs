@@ -338,7 +338,7 @@ pub(crate) fn visit_completed_calls<P: Clone + Ord>(
             if !solution.at(NodeId(index)).is_some_and(State::is_reachable) { continue; }
             let Some(argument) = select(expression) else { continue; };
             let conditional = root.optional
-                || analysis.root.optional_calls.contains(&std::ptr::from_ref(*expression));
+                || analysis.root.optional_expressions.contains(&std::ptr::from_ref(*expression));
             let mut properties = BTreeSet::new();
             if let Some(property) = classify(argument).candidate() {
                 properties.insert(property);
@@ -387,7 +387,7 @@ pub(crate) fn visit_guarded_receivers(
     file: &syn::File,
     mut guard: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
     mut sink: impl for<'a> FnMut(&'a syn::Expr) -> Option<GuardSink<'a>>,
-    mut visit: impl FnMut(&syn::Expr, &syn::Expr, GuardOutcome, bool),
+    mut visit: impl FnMut(&syn::Expr, &syn::Expr, GuardOutcome, bool, bool),
 ) -> bool {
     use super::super::EdgeKind;
     use super::NodeKind;
@@ -509,7 +509,8 @@ pub(crate) fn visit_guarded_receivers(
                 }
                 // Even exact static definition IDs cannot prove a value is
                 // unchanged across a loop, a custom predicate or a call.
-                visit(checked, expression, outcome, uncertain || checked_uncertain || root.optional);
+                let conditional = root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(checked)) || analysis.root.optional_expressions.contains(&std::ptr::from_ref(expression));
+                visit(checked, expression, outcome, uncertain || checked_uncertain || conditional, conditional);
             }
         }
     }
@@ -524,7 +525,7 @@ pub(crate) fn visit_result_lifecycle(
     file: &syn::File,
     mut select: impl FnMut(&syn::Expr) -> bool,
     mut success: impl FnMut(&syn::Expr) -> bool,
-    mut visit: impl FnMut(&syn::Expr, Option<&syn::Expr>),
+    mut visit: impl FnMut(&syn::Expr, Option<&syn::Expr>, bool),
 ) -> bool {
     use super::NodeKind;
     use crate::dataflow::traversal::{Body, direct_pattern};
@@ -562,7 +563,7 @@ pub(crate) fn visit_result_lifecycle(
                     if analysis.root.discarded_expressions.contains(&std::ptr::from_ref(*expression))
                         && select(expression)
                     {
-                        visit(expression, None);
+                        visit(expression, None, root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(*expression)));
                     }
                     if root_tail.is_some_and(|tail| std::ptr::eq(tail, *expression))
                         && success(expression)
@@ -575,7 +576,7 @@ pub(crate) fn visit_result_lifecycle(
                     let Some(init) = local.init.as_ref().filter(|init| init.diverge.is_none()) else { continue; };
                     if !select(&init.expr) { continue; }
                     if matches!(&local.pat, syn::Pat::Wild(value) if value.attrs.is_empty()) {
-                        visit(&init.expr, None);
+                        visit(&init.expr, None, root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(init.expr.as_ref())));
                     } else if direct_pattern(&local.pat, 128).is_some() {
                         definitions.push((id, init.expr.as_ref()));
                     }
@@ -638,7 +639,8 @@ pub(crate) fn visit_result_lifecycle(
                 }
                 if !consumed {
                     match analysis.graph.hidden_consumer_on_route(node, exit, &reachable, &mut work) {
-                        Ok(false) => visit(expression, Some(exit_expression)),
+                        Ok(false) => visit(expression, Some(exit_expression),
+                            root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(expression)) || analysis.root.optional_expressions.contains(&std::ptr::from_ref(exit_expression))),
                         Ok(true) => incomplete = true,
                         Err(_) => return true,
                     }
@@ -658,7 +660,7 @@ pub(crate) fn visit_ordered_targets(
     mut select_decision: impl for<'a> FnMut(&'a syn::ExprIf) -> Option<&'a syn::Expr>,
     mut select_validation: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
     mut select_operation: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
-    mut visit: impl FnMut(&syn::ExprIf, &syn::Expr, TargetRelation),
+    mut visit: impl FnMut(&syn::ExprIf, &syn::Expr, TargetRelation, bool),
 ) -> bool {
     use super::NodeKind;
     let flow = FileFlow::analyze(file);
@@ -747,7 +749,8 @@ pub(crate) fn visit_ordered_targets(
                         Ok(true) => {
                             let Some(definition) = analysis.definitions.get(checked_definition.0) else { return true; };
                             match analysis.graph.definition_may_repeat(operation, definition.node, check_node, &mut work) {
-                                Ok(false) => visit(guard, expression, TargetRelation::OperationBeforeSameDefinition),
+                                Ok(false) => visit(guard, expression, TargetRelation::OperationBeforeSameDefinition,
+                            root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(guard.cond.as_ref())) || analysis.root.optional_expressions.contains(&std::ptr::from_ref(expression))),
                                 Ok(true) => incomplete = true,
                                 Err(_) => return true,
                             }
@@ -795,7 +798,8 @@ pub(crate) fn visit_ordered_targets(
                         }
                     }
                     if !rechecked {
-                        visit(guard, expression, TargetRelation::GuardBeforeReplacement);
+                        visit(guard, expression, TargetRelation::GuardBeforeReplacement,
+                            root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(guard.cond.as_ref())) || analysis.root.optional_expressions.contains(&std::ptr::from_ref(expression)) || analysis.root.optional_expressions.contains(&std::ptr::from_ref(value)));
                     }
                 } else if !named && checked != target {
                     match analysis.graph.dominates(continuation, operation, &mut work) {
@@ -813,7 +817,8 @@ pub(crate) fn visit_ordered_targets(
                     if state.observed_reference_overlap(checked, target) { continue; }
                     let Some(definition) = analysis.definitions.get(checked_definition.0) else { return true; };
                     match analysis.graph.definition_may_repeat(continuation, definition.node, target_node, &mut work) {
-                        Ok(false) => visit(guard, expression, TargetRelation::GuardBeforeDifferentBinding),
+                        Ok(false) => visit(guard, expression, TargetRelation::GuardBeforeDifferentBinding,
+                            root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(guard.cond.as_ref())) || analysis.root.optional_expressions.contains(&std::ptr::from_ref(expression))),
                         Ok(true) => incomplete = true,
                         Err(_) => return true,
                     }
@@ -831,7 +836,7 @@ pub(crate) fn visit_replaced_results(
     file: &syn::File,
     mut select: impl FnMut(&syn::Expr) -> bool,
     mut replacement: impl FnMut(&syn::Expr) -> bool,
-    mut visit: impl FnMut(&syn::Expr, &syn::Expr),
+    mut visit: impl FnMut(&syn::Expr, &syn::Expr, bool),
 ) -> bool {
     let flow = FileFlow::analyze(file);
     let solved = FileSolutions::<()>::solve(&flow);
@@ -900,7 +905,7 @@ pub(crate) fn visit_replaced_results(
             }
             if !consumed {
                 match analysis.graph.hidden_consumer_on_route(definition.node, node, &reached, &mut work) {
-                    Ok(false) => visit(source, value),
+                    Ok(false) => visit(source, value, root.optional || analysis.root.optional_expressions.contains(&std::ptr::from_ref(source)) || analysis.root.optional_expressions.contains(&std::ptr::from_ref(value))),
                     Ok(true) => incomplete = true,
                     Err(_) => return true,
                 }
