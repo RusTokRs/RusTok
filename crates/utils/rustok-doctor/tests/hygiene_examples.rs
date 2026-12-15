@@ -3342,6 +3342,38 @@ fn select_review_requires_a_call_in_a_tokio_shaped_macro() {
 }
 
 #[test]
+fn sql_interpolation_follows_direct_aliases_and_nearest_shadow() {
+    let source = r#"fn run(db: Db, input: &str) {
+    let sql = format!("SELECT {}", input);
+    let copied = sql.clone();
+    let borrowed = &sql;
+    db.execute_unprepared(&copied);
+    db.execute_unprepared(borrowed);
+    let mut assigned = "SELECT 1".to_owned();
+    assigned = copied;
+    db.execute_unprepared(&assigned);
+    {
+        let sql = "SELECT 1".to_owned();
+        let clean = &sql;
+        db.execute_unprepared(clean);
+    }
+    let moved = sql;
+    db.execute_unprepared(&moved);
+    assigned = "SELECT 1".to_owned();
+    db.execute_unprepared(&assigned);
+    let unknown = moved.as_bytes();
+    db.execute_unprepared(unknown);
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/sql.rs"), source);
+    let lines: Vec<_> = findings.iter()
+        .filter(|finding| finding.pattern_id == "P-RAW-SQL-INTERP")
+        .map(|finding| finding.line)
+        .collect();
+    assert_eq!(lines, [5, 6, 9, 16]);
+}
+
+#[test]
 fn sql_interpolation_preserves_outer_assignments_and_scans_all_calls_on_a_line() {
     let source = r##"fn write(db: Db, input: &str) {
     let mut sql = format!("SELECT {}", input);

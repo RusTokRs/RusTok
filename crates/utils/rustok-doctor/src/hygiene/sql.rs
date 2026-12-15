@@ -119,8 +119,19 @@ pub(super) fn check(
                 .filter(|found| found.start() == after);
             let existing_depth = bindings.iter().rev()
                 .find_map(|(scope_depth, scope)| scope.contains_key(name).then_some(*scope_depth));
-            if format.is_some() || existing_depth.is_some() {
-                let dynamic = format.is_some_and(|found| dynamic_format(code, syntax, found.end() - 1));
+            // Read the nearest source binding before introducing a shadow or
+            // updating the destination. Restrict propagation to a complete,
+            // direct alias expression; arbitrary calls are not modeled.
+            let alias = re!(r"^\s*&?\s*([A-Za-z_]\w*)\s*(?:\.\s*clone\s*\(\s*\)\s*)?;")
+                .captures(&syntax[after..])
+                .and_then(|capture| {
+                    bindings.values().rev().find_map(|scope| scope.get(&capture[1]).copied())
+                });
+            if format.is_some() || existing_depth.is_some() || alias.is_some() {
+                let dynamic = format.map_or_else(
+                    || alias.unwrap_or(false),
+                    |found| dynamic_format(code, syntax, found.end() - 1),
+                );
                 if is_declaration {
                     bindings.entry(depth).or_default().insert(name.to_owned(), dynamic);
                 } else if let Some(owner_depth) = existing_depth {
