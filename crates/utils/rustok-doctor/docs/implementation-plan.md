@@ -268,7 +268,10 @@ target work and evidence, not functionality that already exists.
   different-target guard when a compatible rejecting guard checks the actual
   current target definition and dominates the operation without a repeated
   definition. Branch-local checks and different kinds do not discharge the
-  candidate. Three regression tests authored, unrun. Input main:
+  candidate. Compatibility is restricted to matching direct admission
+  function names or matching Option/Result predicate and polarity; distinct
+  admission functions and unresolved method receivers cannot discharge it.
+  Four regression tests authored, unrun. Input main:
   `8a7e6745f396cb37af2f750ffc0354b98e9bf189`.
 - Next implementation task: D04.3 — execute scoped checks and corpus runner,
   identify representative verified production positives for missing rules,

@@ -198,6 +198,27 @@ fn rejecting_target(guard: &syn::ExprIf) -> Option<(CheckKind, &Expr)> {
     Some((kind, argument))
 }
 
+// Only narrow syntactic compatibility is admitted. Distinct admission
+// functions can enforce unrelated permissions even with identical targets;
+// method receiver identity is not available at this selector boundary.
+fn compatible_rejection(first: &syn::ExprIf, second: &syn::ExprIf) -> bool {
+    fn admission_function(guard: &syn::ExprIf) -> Option<&syn::Ident> {
+        let Expr::Unary(negated) = rejecting_condition(guard)? else { return None; };
+        let Expr::Call(call) = negated.expr.as_ref() else { return None; };
+        let Expr::Path(path) = call.func.as_ref() else { return None; };
+        path.path.get_ident()
+    }
+    match (rejecting_target(first), rejecting_target(second)) {
+        (Some((CheckKind::Admission, _)), Some((CheckKind::Admission, _))) =>
+            admission_function(first).zip(admission_function(second))
+                .is_some_and(|(left, right)| left == right),
+        (Some((CheckKind::OptionResult, _)), Some((CheckKind::OptionResult, _))) =>
+            predicate(&first.cond).zip(predicate(&second.cond))
+                .is_some_and(|((left, lp), (right, rp))| left.method == right.method && lp == rp),
+        _ => false,
+    }
+}
+
 fn operation_target(expr: &Expr) -> Option<&Expr> {
     if let Expr::Try(value) = expr {
         if !value.attrs.is_empty() { return None; }
@@ -277,12 +298,7 @@ fn preview(original: &str) -> Result<Preview, syn::Error> {
     let targets_incomplete = dataflow::visit_ordered_targets(&file,
         |guard| rejecting_target(guard).map(|(_, target)| target),
         rejecting_decision, validation_target, operation_target,
-        // A validation-shaped check is not interchangeable with an
-        // admission check or Option/Result rejection.
-        |first, second| match (rejecting_target(first), rejecting_target(second)) {
-            (Some((left, _)), Some((right, _))) => left == right,
-            _ => false,
-        },
+        compatible_rejection,
         |guard, operation, relation, conditional| {
             let kind = if let Some((kind, _)) = rejecting_target(guard) { kind }
                 else if rejecting_decision(guard).is_some() { CheckKind::Validation }
@@ -1125,4 +1141,18 @@ fn g(actor: Input, target: Input, flag: bool) -> Result<(), E> {
     let result = preview(text).unwrap();
     assert_eq!(result.targets.iter().filter(|candidate|
         candidate.rule_id == RUST_GUARD_TARGET_MISMATCH.id()).count(), 2);
+}
+
+#[test]
+fn different_admission_functions_do_not_discharge_target_mismatch() {
+    let text = r#"fn f(actor: Input, target: Input) -> Result<(), E> {
+    if !authorize_delete(actor) { return Err(error); }
+    if !authorize_read(target) { return Err(error); }
+    delete(target)?;
+    Ok(())
+}"#;
+    let result = preview(text).unwrap();
+    assert!(result.targets.iter().any(|candidate|
+        candidate.rule_id == RUST_GUARD_TARGET_MISMATCH.id()
+        && text[candidate.guard.clone()].contains("authorize_delete")));
 }
