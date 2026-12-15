@@ -32,7 +32,10 @@
     Sources may supply a validated `storefront_route` independent of deployment.
     It is the owner's route key, not an email URL. The storefront host must
     apply its route mapping and trusted public base; Newsletter does not infer
-    a tenant or storefront from an admin request. The separate `url` field is
+    a tenant or storefront from an admin request. A host that serves canonical
+    module routes can call `NewsletterStorefrontRoute::resolve_on` with the
+    selected storefront's trusted configured base, including its mount prefix.
+    The separate `url` field is
     for sources that already know their canonical absolute URL.
     All three port writes require a non-empty `PortContext.idempotency_key`.
     For the same tenant, actor and operation, an exact retry replays the

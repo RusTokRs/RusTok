@@ -149,6 +149,49 @@ impl NewsletterStorefrontRoute {
     pub fn as_str(&self) -> &str {
         self.0.as_str()
     }
+
+    /// Resolve on the explicitly selected storefront's canonical-route base.
+    ///
+    /// `storefront_base` must come from trusted deployment configuration, not
+    /// request headers or content. Its path is a mount prefix (including a locale
+    /// segment if required). This does not select a storefront or map a custom
+    /// route layout.
+    pub fn resolve_on(&self, storefront_base: &str) -> Result<url::Url, NewsletterApiError> {
+        let invalid = || NewsletterApiError::InvalidStorefrontBase;
+        let authority = storefront_base
+            .strip_prefix("https://")
+            .or_else(|| storefront_base.strip_prefix("http://"))
+            .and_then(|rest| rest.split(['/', '?', '#']).next())
+            .ok_or_else(invalid)?;
+        if authority.is_empty() || authority.contains('@') {
+            return Err(invalid());
+        }
+        if storefront_base.contains('\\')
+            || storefront_base
+                .chars()
+                .any(|c| c.is_control() || c.is_whitespace())
+        {
+            return Err(invalid());
+        }
+        let mut destination = url::Url::parse(storefront_base).map_err(|_| invalid())?;
+        if !destination.has_host()
+            || !destination.username().is_empty()
+            || destination.password().is_some()
+            || destination.query().is_some()
+            || destination.fragment().is_some()
+        {
+            return Err(invalid());
+        }
+        let (owner_path, query) = self
+            .as_str()
+            .split_once('?')
+            .map_or((self.as_str(), None), |(path, query)| (path, Some(query)));
+        let mounted_path = format!("{}{owner_path}", destination.path().trim_end_matches('/'));
+        // Set only path and query; the content route can never replace the authority.
+        destination.set_path(&mounted_path);
+        destination.set_query(query);
+        Ok(destination)
+    }
 }
 
 impl TryFrom<String> for NewsletterStorefrontRoute {
@@ -208,6 +251,10 @@ pub enum NewsletterApiError {
     InvalidSlug(String),
     #[error("invalid root-relative Newsletter storefront route")]
     InvalidStorefrontRoute,
+    #[error(
+        "Newsletter storefront base must be an HTTP(S) URL without credentials, query, or fragment"
+    )]
+    InvalidStorefrontBase,
     #[error("invalid status: {0}")]
     InvalidStatus(String),
     #[error("provider not found: {0}")]
@@ -219,6 +266,53 @@ pub enum NewsletterApiError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn storefront_route_preserves_the_selected_origin_mount_and_query() {
+        let route = NewsletterStorefrontRoute::new("/modules/blog?slug=release%2Dnotes").unwrap();
+        for (base, expected) in [
+            (
+                "https://store.example.test",
+                "https://store.example.test/modules/blog?slug=release%2Dnotes",
+            ),
+            (
+                "https://second.example.test:8443/store/fr/",
+                "https://second.example.test:8443/store/fr/modules/blog?slug=release%2Dnotes",
+            ),
+            (
+                "https://second.example.test/store/fr",
+                "https://second.example.test/store/fr/modules/blog?slug=release%2Dnotes",
+            ),
+        ] {
+            assert_eq!(route.resolve_on(base).unwrap().as_str(), expected);
+        }
+    }
+
+    #[test]
+    fn storefront_route_rejects_bad_bases_without_selecting_a_fallback() {
+        let route = NewsletterStorefrontRoute::new("/modules/blog?slug=release-notes").unwrap();
+        for base in [
+            "",
+            "/store/fr",
+            "//store.example.test",
+            "data:text/plain,store",
+            "https://user:secret@store.example.test",
+            "https://@store.example.test",
+            "https:///store.example.test",
+            "https://store.example.test?wrong=1",
+            "https://store.example.test/#admin",
+            "https://store.example.test\\admin",
+            "https://store.example.test\n",
+        ] {
+            assert!(
+                matches!(
+                    route.resolve_on(base),
+                    Err(NewsletterApiError::InvalidStorefrontBase)
+                ),
+                "{base:?}"
+            );
+        }
+    }
 
     #[test]
     fn storefront_route_serializes_as_the_canonical_owner_key() {

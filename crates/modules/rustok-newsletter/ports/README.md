@@ -36,6 +36,12 @@ to the request tenant and return only publication-eligible content, using the
 registered slug and respecting the item limit. A source can return a validated
 `NewsletterStorefrontRoute` even without a configured public URL. Consumers
 must select a storefront and resolve its route before using it as a link.
+For storefronts that serve canonical module routes, call
+`route.resolve_on("https://store.example/fr")` with the selected storefront's
+configured base (including any mount or locale prefix). For example,
+`/modules/blog?slug=release` resolves to
+`https://store.example/fr/modules/blog?slug=release`. Do not pass a request
+host or the admin URL. Custom route layouts still own their mapping.
 
 A separate workspace that consumes this package from the repository needs
 the same Fluent path patches as the RusToK workspace, because the shared
