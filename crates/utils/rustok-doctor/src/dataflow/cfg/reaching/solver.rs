@@ -1662,10 +1662,10 @@ pub(crate) fn visit_success_before_mutations(
                 incomplete = true;
                 continue;
             };
-            let Some(definition) = origins.known() else {
+            if origins.known().is_none() {
                 incomplete = true;
                 continue;
-            };
+            }
             sources.push((source_node, *assign, binding, base));
         }
 

@@ -3186,7 +3186,7 @@ fn free_function() -> Result<(), E> {
 }"#;
     let (witnesses, _) = success_before_mutation_preview(Path::new("src/service.rs"), source);
     assert_eq!(witnesses.iter().filter(|w| !w.excluded).map(|w| w.key.1).collect::<BTreeSet<_>>(),
-        BTreeSet::from([9, 18, 26]), "{witnesses:?}");
+        BTreeSet::from([9, 19, 27]), "{witnesses:?}");
     assert!(witnesses.iter().all(|w| w.key.0 == RUST_SUCCESS_BEFORE_MUTATION.id()));
 }
 
