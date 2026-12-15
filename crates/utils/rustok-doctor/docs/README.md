@@ -180,7 +180,8 @@ JSON, CSV, Markdown, annotations, and patches include every selected finding.
 JSON includes an `evidence` object on each finding. Its `kind` is `lexical`, `ast`,
 `rustc`, or `clippy`. Compiler findings also include the lint `code` and the
 one-based, character-counted primary `column`. Text, CSV, Markdown, and GitHub
-annotations display the source-check kind or lint code.
+annotations display the source-check kind or lint code and the compiler column
+when available. Source-only findings leave the column unspecified.
 Git selections examine full files. Patches preserve
 the scanned content and append comments with the original line numbers.
 Requested report files are written even for an empty result and alongside JSON
@@ -190,11 +191,17 @@ GitHub annotations include remediation guidance when used with `--suggest-fixes`
 GitHub annotations and JSON use separate invocations. Unknown or ambiguous
 crate selectors return an operational error.
 
-Use `--severity P0|P1|P2` to filter findings, `--ignore-rule` for a
-comma-separated list of pattern IDs, and `--suggest-fixes` for guidance.
+Use `--severity P0|P1|P2` to filter by cumulative impact threshold,
+`--confidence high|heuristic` to select an evidence confidence, `--ignore-rule`
+for a comma-separated list of pattern IDs, and `--suggest-fixes` for guidance.
 `--strict` fails on high-confidence findings at any severity and `--fail-on`
-accepts the same severity thresholds. The potential impact and confidence
-fields have separate meanings.
+accepts the same cumulative severity thresholds. A severity filter narrower
+than the requested failure threshold, or a heuristic-only filter combined
+with either gate, is rejected with exit code 2. Explicit rule exclusions
+still apply to both reports and the gate. Impact and confidence are independent.
+Event publication discard candidates are heuristic: the scanner cannot
+resolve the result type or delivery policy and excludes directly propagated
+results when the wildcard statement is complete within its bounded scan.
 
 ```text
 cargo xtask doctor hygiene --crate product --json

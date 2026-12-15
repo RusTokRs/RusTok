@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use crate::{Confidence, Finding, Severity};
+use crate::{Confidence, Evidence, Finding, Severity};
 
 fn severity(value: Severity) -> &'static str {
     match value {
@@ -24,6 +24,13 @@ pub(crate) fn build_status(success: bool) -> &'static str {
         "Cargo reported a successful build for the imported diagnostics."
     } else {
         "Cargo reported a failed build. The imported diagnostics are incomplete."
+    }
+}
+
+fn column(finding: &Finding) -> Option<usize> {
+    match &finding.evidence {
+        Evidence::Rustc { column, .. } | Evidence::Clippy { column, .. } => Some(*column),
+        Evidence::Lexical | Evidence::Ast => None,
     }
 }
 
@@ -123,8 +130,9 @@ pub(crate) fn print(
             items.len()
         );
         for finding in items.iter().take(10) {
+            let column = column(finding).map_or_else(String::new, |value| format!(":{value}"));
             println!(
-                "  {}:{} [{}] ({})",
+                "  {}:{}{column} [{}] ({})",
                 finding.file,
                 finding.line,
                 confidence(finding.confidence),
@@ -157,6 +165,7 @@ pub(crate) fn csv(findings: &[Finding]) -> Result<String, String> {
             "suggested_fix",
             "confidence",
             "evidence",
+            "column",
         ])
         .map_err(|error| error.to_string())?;
     for finding in findings {
@@ -172,6 +181,7 @@ pub(crate) fn csv(findings: &[Finding]) -> Result<String, String> {
                 finding.suggested_fix.as_deref().unwrap_or(""),
                 confidence(finding.confidence),
                 finding.evidence.label(),
+                &column(finding).map_or_else(String::new, |value| value.to_string()),
             ])
             .map_err(|error| error.to_string())?;
     }
@@ -230,8 +240,8 @@ pub(crate) fn markdown(
         ));
         lines.extend([
             String::new(),
-            "| File | Line | Confidence | Evidence | Snippet | Recommendation |".to_owned(),
-            "|---|---|---|---|---|---|".to_owned(),
+            "| File | Line | Column | Confidence | Evidence | Snippet | Recommendation |".to_owned(),
+            "|---|---|---|---|---|---|---|".to_owned(),
         ]);
         for finding in &items {
             let snippet = finding.content.replace('|', "\\|").replace('`', "'");
@@ -243,10 +253,11 @@ pub(crate) fn markdown(
                 .replace('|', "\\|")
                 .replace('`', "'");
             lines.push(format!(
-                "| `{}:{}` | {} | {} | `{}` | `{}` | {} |",
+                "| `{}:{}` | {} | {} | {} | `{}` | `{}` | {} |",
                 finding.file,
                 finding.line,
                 finding.line,
+                column(finding).map_or_else(String::new, |value| value.to_string()),
                 confidence(finding.confidence),
                 finding.evidence.label(),
                 snippet.trim(),
@@ -379,8 +390,9 @@ pub(crate) fn annotations(findings: &[Finding], suggestions: bool) {
             .replace('\n', "%0A")
             .replace(':', "%3A")
             .replace(',', "%2C");
+        let column = column(finding).map_or_else(String::new, |value| format!(",col={value}"));
         println!(
-            "::{level} file={},line={},title={}::[{}] {message} ({})",
+            "::{level} file={},line={}{column},title={}::[{}] {message} ({})",
             file,
             finding.line,
             finding.pattern_id,

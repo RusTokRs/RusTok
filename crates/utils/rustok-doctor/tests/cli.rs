@@ -386,8 +386,18 @@ fn cargo_diagnostics_join_selected_sources_and_existing_reports() {
     let findings = report["findings"].as_array().unwrap();
     assert_eq!(findings.len(), mappings.len());
     let mut csv = csv::Reader::from_path(root.join("out.csv")).unwrap();
-    assert_eq!(csv.records().count(), findings.len());
+    let column = csv.headers().unwrap().iter().position(|name| name == "column").unwrap();
+    let records: Vec<_> = csv.records().map(Result::unwrap).collect();
+    assert_eq!(records.len(), findings.len());
+    assert!(records.iter().all(|record| record.get(column) == Some("1")));
     let markdown = fs::read_to_string(root.join("out.md")).unwrap();
+    assert!(markdown.contains("| Line | Column | Confidence |"));
+    assert!(markdown.contains("| `selected.rs:1` | 1 | 1 |"));
+    let annotations = doctor(root, &[
+        "--path", "selected.rs", "--cargo-diagnostics", "cargo.jsonl", "--github-annotations",
+    ]);
+    assert!(annotations.status.success());
+    assert!(String::from_utf8_lossy(&annotations.stdout).contains("file=selected.rs,line=1,col=1,title="));
     let patch = fs::read_to_string(root.join("out.patch")).unwrap();
     for (code, id, kind, confidence) in mappings {
         let finding = findings
@@ -1358,4 +1368,33 @@ fn hotspots_measure_staged_contents() {
     );
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["files"][0]["lines"], 3);
+}
+
+#[test]
+fn confidence_and_severity_filters_cannot_hide_gate_findings() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    fs::write(root.join("source.rs"), "include!(\"local.rs\");\nfn run(v: Option<u8>) { v.unwrap(); }\n").unwrap();
+    for args in [
+        &["--severity", "P0", "--fail-on", "P1"][..],
+        &["--severity", "P1", "--strict"][..],
+        &["--confidence", "heuristic", "--strict"][..],
+        &["--confidence", "unknown"][..],
+    ] {
+        let output = doctor(root, &[&["--path", "source.rs"][..], args].concat());
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(output.stdout.is_empty());
+    }
+    for (confidence, exit) in [("high", 1), ("heuristic", 0)] {
+        let mut args = vec!["--path", "source.rs", "--confidence", confidence, "--json"];
+        if confidence == "high" {
+            args.extend(["--severity", "P1", "--fail-on", "P1"]);
+        }
+        let output = doctor(root, &args);
+        assert_eq!(output.status.code(), Some(exit), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let findings = report["findings"].as_array().unwrap();
+        assert!(!findings.is_empty());
+        assert!(findings.iter().all(|finding| finding["confidence"] == confidence));
+    }
 }

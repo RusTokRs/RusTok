@@ -2911,3 +2911,23 @@ fn nested() {
     let findings = rustok_doctor::scan_source(Path::new("src/ownership.rs"), &long);
     assert!(findings.iter().all(|finding| finding.pattern_id != rule));
 }
+
+#[test]
+fn event_discard_is_advisory_and_excludes_propagated_results() {
+    let source = r#"async fn run() -> Result<(), Error> {
+    let _ = outbox.publish(event).await?;
+    let _ = outbox.publish(event)
+        .await?;
+    let _ = outbox.publish(event).await;
+    outbox.publish(event).await.ok();
+    Ok(())
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
+    let event_findings: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.pattern_id == "P-SILENT-EVENT-DISCARD")
+        .collect();
+    assert_eq!(event_findings.iter().map(|finding| finding.line).collect::<Vec<_>>(), [5, 6]);
+    assert!(event_findings.iter().all(|finding| finding.confidence == rustok_doctor::Confidence::Heuristic));
+}

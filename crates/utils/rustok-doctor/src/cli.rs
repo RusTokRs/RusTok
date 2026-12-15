@@ -22,14 +22,15 @@ struct Options {
     only_new: bool,
     summary_only: bool,
     strict: bool,
-    severity: Option<String>,
+    severity: Option<Severity>,
+    confidence: Option<Confidence>,
     json: bool,
     suggest_fixes: bool,
     markdown: Option<PathBuf>,
     csv: Option<PathBuf>,
     patch: Option<PathBuf>,
     annotations: bool,
-    fail_on: Option<String>,
+    fail_on: Option<Severity>,
     ignored: BTreeSet<String>,
     threads: Option<usize>,
     cargo_diagnostics: Option<PathBuf>,
@@ -44,7 +45,7 @@ fn usage() {
     println!(
         "Usage: cargo xtask doctor hygiene [--crate NAME | --path PATH | --all-modules | --all | --staged | --changed | --diff REF]"
     );
-    println!("  [--severity P0|P1|P2] [--strict | --fail-on P0|P1|P2] [--ignore-rule IDS]");
+    println!("  [--severity P0|P1|P2] [--confidence high|heuristic] [--strict | --fail-on P0|P1|P2] [--ignore-rule IDS]");
     println!("  [--json] [--summary-only] [--suggest-fixes] [--csv FILE]");
     println!("  [--markdown-report FILE] [--patch FILE] [--github-annotations] [--threads N]");
     println!("  [--cargo-diagnostics FILE] [--only-new with --diff REF or --changed]");
@@ -85,14 +86,21 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
             "--only-new" => options.only_new = true,
             "--summary-only" => options.summary_only = true,
             "--strict" => options.strict = true,
-            "--severity" => options.severity = Some(value()?),
+            "--severity" => options.severity = Some(parse_severity(&value()?)?),
+            "--confidence" => {
+                options.confidence = Some(match value()?.as_str() {
+                    "high" => Confidence::High,
+                    "heuristic" => Confidence::Heuristic,
+                    other => return Err(format!("invalid confidence: {other}")),
+                });
+            }
             "--json" => options.json = true,
             "--suggest-fixes" => options.suggest_fixes = true,
             "--markdown-report" => options.markdown = Some(value()?.into()),
             "--csv" => options.csv = Some(value()?.into()),
             "--patch" => options.patch = Some(value()?.into()),
             "--github-annotations" => options.annotations = true,
-            "--fail-on" => options.fail_on = Some(value()?),
+            "--fail-on" => options.fail_on = Some(parse_severity(&value()?)?),
             "--cargo-diagnostics" => options.cargo_diagnostics = Some(value()?.into()),
             "--ignore-rule" => {
                 for rule in value()?.split(',').map(str::trim) {
@@ -119,14 +127,6 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
             _ => return Err(format!("unknown argument: {argument}")),
         }
     }
-    for threshold in [options.severity.as_deref(), options.fail_on.as_deref()]
-        .into_iter()
-        .flatten()
-    {
-        if !matches!(threshold, "P0" | "P1" | "P2") {
-            return Err(format!("invalid severity: {threshold}"));
-        }
-    }
     let selections = [
         options.crate_names.is_some(),
         options.path.is_some(),
@@ -142,6 +142,19 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
     if options.strict && options.fail_on.is_some() {
         return Err("--strict and --fail-on are mutually exclusive".to_owned());
     }
+    let gate = if options.strict {
+        Some(Severity::Medium)
+    } else {
+        options.fail_on
+    };
+    if let Some(gate) = gate {
+        if options.severity.is_some_and(|limit| limit < gate) {
+            return Err("--severity must include every severity covered by --strict or --fail-on".to_owned());
+        }
+        if options.confidence == Some(Confidence::Heuristic) {
+            return Err("--confidence heuristic cannot be combined with --strict or --fail-on".to_owned());
+        }
+    }
     if options.threads == Some(0) {
         return Err("threads must be a positive integer".to_owned());
     }
@@ -151,6 +164,7 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
     if options.hotspots
         && (options.strict
             || options.severity.is_some()
+            || options.confidence.is_some()
             || options.fail_on.is_some()
             || options.summary_only
             || options.suggest_fixes
@@ -398,13 +412,13 @@ fn remove_existing(findings: &mut Vec<Finding>, previous: &[Finding]) -> usize {
     before - findings.len()
 }
 
-fn threshold(severity: Severity, limit: &str) -> bool {
-    let maximum = match limit {
-        "P0" => Severity::Critical,
-        "P1" => Severity::High,
-        _ => Severity::Medium,
-    };
-    severity <= maximum
+fn parse_severity(value: &str) -> Result<Severity, String> {
+    match value {
+        "P0" => Ok(Severity::Critical),
+        "P1" => Ok(Severity::High),
+        "P2" => Ok(Severity::Medium),
+        _ => Err(format!("invalid severity: {value}")),
+    }
 }
 
 fn output_identity(path: &Path) -> Result<PathBuf, String> {
@@ -546,22 +560,20 @@ fn execute(options: Options) -> Result<i32, String> {
     }
     findings.retain(|finding| {
         !options.ignored.contains(finding.pattern_id)
-            && options
-                .severity
-                .as_deref()
-                .is_none_or(|limit| threshold(finding.severity, limit))
+            && options.severity.is_none_or(|limit| finding.severity <= limit)
+            && options.confidence.is_none_or(|confidence| finding.confidence == confidence)
     });
     let fail_on = if options.strict {
-        Some("P2")
+        Some(Severity::Medium)
     } else {
-        options.fail_on.as_deref()
+        options.fail_on
     };
     let exit = if build_succeeded == Some(false) {
         2
     } else {
         i32::from(fail_on.is_some_and(|limit| {
             findings.iter().any(|finding| {
-                finding.confidence == Confidence::High && threshold(finding.severity, limit)
+                finding.confidence == Confidence::High && finding.severity <= limit
             })
         }))
     };

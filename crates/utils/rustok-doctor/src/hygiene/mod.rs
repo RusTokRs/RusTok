@@ -105,7 +105,6 @@ impl Scan<'_> {
                 || pattern_id == NIL_IDENTITY_FALLBACK
                 || pattern_id == NIL_UUID_COMPARE
                 || pattern_id == SQLITE_UNLOCKED_RACE
-                || pattern_id == SILENT_EVENT_DISCARD
                 || pattern_id == THISERROR_SOURCE_FIELD_COLLISION
                 || pattern_id == DEV_DEP_PROD_LEAK
             {
@@ -153,7 +152,7 @@ fn closing(open: u8) -> Option<u8> {
     }
 }
 
-fn discarded_result_propagates(statement: &str) -> bool {
+fn discarded_result_propagates(statement: &str) -> Option<bool> {
     let mut delimiters = Vec::new();
     for (offset, byte) in statement.bytes().enumerate() {
         if let Some(end) = closing(byte) {
@@ -161,10 +160,10 @@ fn discarded_result_propagates(statement: &str) -> bool {
         } else if delimiters.last() == Some(&byte) {
             delimiters.pop();
         } else if byte == b';' && delimiters.is_empty() {
-            return statement[..offset].trim_end().ends_with('?');
+            return Some(statement[..offset].trim_end().ends_with('?'));
         }
     }
-    false
+    None
 }
 
 fn bare_result_error_type(line: &str) -> Option<&'static str> {
@@ -1143,7 +1142,7 @@ fn check_rules(
                     }
                 }
             }
-            let propagates = discarded_result_propagates(&statement);
+            let propagates = discarded_result_propagates(&statement).unwrap_or(false);
             if !propagates {
                 if let Some(capture) = re!(r"\blet\s+_\s*=\s*(?:\w+\.)?(?:transaction|txn|tx)\s*\.\s*(rollback|commit)\s*\(\s*\)\s*\.\s*await\b").captures(&statement) {
                 let operation = &capture[1];
@@ -1444,7 +1443,21 @@ fn check_rules(
         }
 
         if !test_context
-            && (re!(r"\blet\s+_\s*=\s*[^;]*(?:event_dispatcher|outbox|events_port|event_sink)\s*\.\s*(?:dispatch|publish|enqueue)\s*\(").is_match(text)
+            && (re!(r"\blet\s+_\s*=\s*[^;]*(?:event_dispatcher|outbox|events_port|event_sink)\s*\.\s*(?:dispatch|publish|enqueue)\s*\(")
+                .find(text)
+                .is_some_and(|matched| {
+                    let mut statement = text[matched.start()..].to_owned();
+                    let mut propagates = discarded_result_propagates(&statement);
+                    for following in scan.lines.iter().skip(index + 1).take(5) {
+                        if propagates.is_some() {
+                            break;
+                        }
+                        statement.push(' ');
+                        statement.push_str(following.syntax.trim());
+                        propagates = discarded_result_propagates(&statement);
+                    }
+                    propagates == Some(false)
+                })
                 || re!(r"[A-Za-z_]\w*\s*\.\s*(?:publish|enqueue)\s*\([^)]*\)\s*\.await\s*\.\s*ok\s*\(\s*\)\s*;").is_match(text))
         {
             scan.add(
@@ -1452,8 +1465,8 @@ fn check_rules(
                 SILENT_EVENT_DISCARD,
                 "Silent Domain Event Discard",
                 Severity::High,
-                "Silent discarding of event publication via 'let _ =' or '.ok()'. Failed event dispatch causes state desynchronization.",
-                "Propagate publication error with '?' or handle failure with transactional rollback.",
+                "Possible discarded event publication result via 'let _ =' or '.ok()'. Verify the result type and delivery contract.",
+                "Propagate required publication failures or handle them according to the owner delivery contract.",
             );
         }
 
