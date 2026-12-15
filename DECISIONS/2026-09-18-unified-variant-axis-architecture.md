@@ -473,6 +473,29 @@ The reference tuple evaluator is an equivalence-test oracle, not proof of visibi
 schema eligibility, stock or price. No new storage or public query route is admitted
 by this decision alone.
 
+#### 11b. Canonical axis assignment projection and version admission
+
+Publish actual axis pairs from Product-owned EAV, correlated by tenant, Product
+and Variant UUID. The canonical projection must verify configured axis membership,
+allowed option membership, active select definitions with variant/both scope,
+same-attribute active option ownership and non-detached assignments. It does not
+materialize unused choices or parse the derived combination string. An ambiguous
+select assignment must not be advertised as two alternatives. Keep the owner
+projection independent of localized labels and the query's filterability,
+effective category policy, channel, stock and price predicates. Those predicates
+require their own current authority before selection or aggregation.
+
+ProductVariant Index v2 currently has no typed axis pair field. Do not change
+a registered schema or replay payload under an existing source version/event
+identity. A new projection contract requires a coordinated schema-version change,
+updated Product links and consumer admission, complete replay/rebuild evidence,
+and explicit withdrawal of unsupported shapes. The existing v2 contract stays
+unchanged until that cutover. Search consumes owner projections and retains
+variant correlation through ranked predicates and facets; it does not restore
+retired Index tables or query Product private storage. The common owner SQL
+assignment relation is a building block, not a new serving plan or sufficient
+visibility/freshness evidence.
+
 ### 12. Events and observability
 
 Variant configuration mutations participate in the existing Product
