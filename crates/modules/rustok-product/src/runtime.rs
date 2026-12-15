@@ -95,6 +95,7 @@ impl ProductCatalogReadProfile {
 #[derive(Clone)]
 pub struct ProductCatalogReadRuntime {
     read_port: Arc<dyn ProductCatalogReadPort>,
+    search_projection_catalog: Option<Arc<CatalogService>>,
     variant_identity_read_port: Option<Arc<dyn ProductVariantIdentityReadPort>>,
     schema_read_port: Option<Arc<dyn ProductCatalogSchemaReadPort>>,
     storefront_attribute_filter_read_port:
@@ -114,6 +115,7 @@ impl ProductCatalogReadRuntime {
     ) -> Self {
         Self {
             read_port,
+            search_projection_catalog: None,
             variant_identity_read_port: None,
             schema_read_port: None,
             storefront_attribute_filter_read_port: None,
@@ -164,6 +166,8 @@ impl ProductCatalogReadRuntime {
         taxonomy_port: Option<Arc<dyn crate::ports::ProductTaxonomyPort>>,
         flex_schema: Option<Arc<dyn flex_ports::FlexAttachedSchemaReadPort>>,
     ) -> Self {
+        let search_projection_ready =
+            pricing_port.is_some() && inventory_port.is_some() && taxonomy_port.is_some();
         let mut catalog = CatalogService::new(db.clone(), event_bus.clone());
         catalog.pricing_port = pricing_port;
         catalog.inventory_port = inventory_port;
@@ -177,7 +181,11 @@ impl ProductCatalogReadRuntime {
             schema_service = schema_service.with_taxonomy_port(taxonomy);
         }
         let schema_service = Arc::new(schema_service);
-        Self::new(catalog.clone(), ProductCatalogReadProfile::EmbeddedNative)
+        let mut runtime = Self::new(catalog.clone(), ProductCatalogReadProfile::EmbeddedNative);
+        if search_projection_ready {
+            runtime.search_projection_catalog = Some(catalog.clone());
+        }
+        runtime
             .with_schema_read_port(schema_service.clone())
             .with_storefront_attribute_filter_read_port(schema_service)
             .with_storefront_http_read_port(catalog.clone())
@@ -245,6 +253,12 @@ impl ProductCatalogReadRuntime {
 
     pub fn read_port(&self) -> Arc<dyn ProductCatalogReadPort> {
         self.read_port.clone()
+    }
+
+    /// Search must read the same owner service and collaborators selected for Product.
+    /// External or partially configured runtimes intentionally expose no local source.
+    pub(crate) fn search_projection_catalog_service(&self) -> Option<Arc<CatalogService>> {
+        self.search_projection_catalog.clone()
     }
 
     pub fn with_storefront_attribute_filter_read_port(
