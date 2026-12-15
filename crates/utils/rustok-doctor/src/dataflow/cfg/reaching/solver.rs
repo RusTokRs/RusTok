@@ -7,7 +7,7 @@ use super::{
     Analysis, DefinitionId, Error, FileFlow, NodeId, QueryBudget, UseLink,
     evidence::{Evidence, EvidenceError}, transfer::{Mutation, Transfers},
 };
-use crate::dataflow::{MutationPolicy, bindings::Resolution, traversal::{Access, transparent}};
+use crate::dataflow::{Classification, MutationPolicy, bindings::Resolution, traversal::{Access, transparent}};
 use crate::dataflow::facts::{FactError, MAX_FACT_ENTRIES, State, transfer::Literal};
 
 const ROOT_VISITS: usize = 65_536;
@@ -98,9 +98,9 @@ impl Meter<'_> {
 
     fn prepare<P: Clone + Ord>(
         &mut self, analysis: &Analysis<'_>,
-        classify: &mut impl FnMut(&syn::Expr) -> Option<P>,
+        classify: &mut impl FnMut(&syn::Expr) -> Classification<P>,
         mutation_policy: Option<MutationPolicy>,
-    ) -> Result<(Transfers, BTreeMap<DefinitionId, P>, BTreeMap<NodeId, Mutation<P>>), SolveError> {
+    ) -> Result<(Transfers, BTreeMap<DefinitionId, Classification<P>>, BTreeMap<NodeId, Mutation<P>>), SolveError> {
         let allowance = self.root.work.min(self.file.work);
         let mut work = QueryBudget { remaining: allowance };
         let transfers = Transfers::build(analysis, &mut work).and_then(|transfers| {
@@ -146,12 +146,12 @@ impl<P: Clone + Ord> Solution<P> {
     fn solve_ordered(
         analysis: &Analysis<'_>, limits: Limits, file: &mut Budget, order: Order,
     ) -> Result<Self, SolveError> {
-        Self::solve_classified(analysis, limits, file, order, &mut |_| None, None)
+        Self::solve_classified(analysis, limits, file, order, &mut |_| Classification::Unknown, None)
     }
 
     fn solve_classified(
         analysis: &Analysis<'_>, limits: Limits, file: &mut Budget, order: Order,
-        classify: &mut impl FnMut(&syn::Expr) -> Option<P>,
+        classify: &mut impl FnMut(&syn::Expr) -> Classification<P>,
         mutation_policy: Option<MutationPolicy>,
     ) -> Result<Self, SolveError> {
         let mut meter = Meter {
@@ -234,12 +234,12 @@ impl<'flow, 'ast, P: Clone + Ord> FileSolutions<'flow, 'ast, P> {
     fn bounded_retained(
         flow: &'flow FileFlow<'ast>, limits: Limits, file: &mut Budget, retained_limit: usize,
     ) -> Self {
-        Self::bounded_classified(flow, limits, file, retained_limit, &mut |_| None, None)
+        Self::bounded_classified(flow, limits, file, retained_limit, &mut |_| Classification::Unknown, None)
     }
 
     fn bounded_classified(
         flow: &'flow FileFlow<'ast>, limits: Limits, file: &mut Budget,
-        retained_limit: usize, classify: &mut impl FnMut(&syn::Expr) -> Option<P>,
+        retained_limit: usize, classify: &mut impl FnMut(&syn::Expr) -> Classification<P>,
         mutation_policy: Option<MutationPolicy>,
     ) -> Self {
         let mut result = Self {
@@ -314,7 +314,7 @@ impl<'flow, 'ast, P: Clone + Ord> FileSolutions<'flow, 'ast, P> {
 /// reachability and property queries. True means incomplete coverage.
 pub(crate) fn visit_completed_calls<P: Clone + Ord>(
     file: &syn::File,
-    mut classify: impl FnMut(&syn::Expr) -> Option<P>,
+    mut classify: impl FnMut(&syn::Expr) -> Classification<P>,
     mutation_policy: Option<MutationPolicy>,
     mut select: impl for<'a> FnMut(&'a syn::Expr) -> Option<&'a syn::Expr>,
     mut visit: impl FnMut(&syn::Expr, BTreeSet<P>),
@@ -337,7 +337,7 @@ pub(crate) fn visit_completed_calls<P: Clone + Ord>(
             if !solution.at(NodeId(index)).is_some_and(State::is_reachable) { continue; }
             let Some(argument) = select(expression) else { continue; };
             let mut properties = BTreeSet::new();
-            if let Some(property) = classify(argument) {
+            if let Some(property) = classify(argument).candidate() {
                 properties.insert(property);
             }
             // Read a direct argument at its own operand node, not after the

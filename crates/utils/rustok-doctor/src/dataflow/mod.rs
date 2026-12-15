@@ -18,3 +18,23 @@ pub(crate) struct MutationPolicy {
     pub(crate) select: for<'a> fn(&'a syn::Expr) -> Option<(&'a syn::Expr, Option<&'a syn::Expr>)>,
     pub(crate) reset_pattern: fn(&syn::Pat) -> bool,
 }
+
+/// Rule-owned classification of a whole RHS, not a proof of Rust type or
+/// purity. Independent means the consumer's positive properties are fully
+/// represented by this expression's own candidate, if any.
+#[derive(Clone)]
+pub(crate) enum Classification<P> {
+    Unknown,
+    Candidate(P),
+    Independent(Option<P>),
+}
+
+impl<P> Classification<P> {
+    fn candidate(self) -> Option<P> {
+        match self {
+            Self::Unknown => None,
+            Self::Candidate(property) => Some(property),
+            Self::Independent(property) => property,
+        }
+    }
+}

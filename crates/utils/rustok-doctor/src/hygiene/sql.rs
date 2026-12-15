@@ -222,7 +222,7 @@ pub(super) fn check(
 #[cfg(test)]
 mod flow_preview {
     use crate::{catalog::rule::RAW_SQL_INTERP, dataflow};
-    use std::{cell::Cell, collections::BTreeSet, ops::Range};
+    use std::{cell::Cell, collections::{BTreeMap, BTreeSet}, ops::Range};
     use syn::{Expr, parse::Parser, punctuated::Punctuated, spanned::Spanned};
 
     #[derive(Debug, PartialEq, Eq)]
@@ -366,22 +366,31 @@ mod flow_preview {
         // Bound classification work across definitions and direct arguments.
         let remaining = Cell::new(500_000usize);
         let incomplete = Cell::new(false);
-        let classify = |expr: &Expr| -> Option<(usize, usize)> {
-            let value = format_argument(expr)?;
+        let classify = |expr: &Expr| -> dataflow::Classification<(usize, usize)> {
+            use dataflow::Classification::{Candidate, Independent, Unknown};
+            let Some(value) = format_argument(expr) else { return Unknown; };
             let Some(format) = map.range(value.mac.span()) else {
                 incomplete.set(true);
-                return None;
+                return Unknown;
             };
             let Some(left) = remaining.get().checked_sub(format.len()) else {
                 remaining.set(0);
                 incomplete.set(true);
-                return None;
+                return Unknown;
             };
             remaining.set(left);
+            // Only absolute std/alloc paths opt into replacement. A
+            // shadowable macro name is still an opaque RHS. Dynamic qualified
+            // formatting contributes its own direct origin, not unrelated
+            // local properties. This is a syntactic preview contract.
+            let absolute = value.mac.path.leading_colon.is_some()
+                && value.mac.path.segments.len() == 2;
             match format_dynamic(&value.mac) {
-                Some(true) => Some((format.start, format.end)),
-                Some(false) => None,
-                None => { incomplete.set(true); None }
+                Some(dynamic) if absolute =>
+                    Independent(dynamic.then_some((format.start, format.end))),
+                Some(true) => Candidate((format.start, format.end)),
+                Some(false) => Unknown,
+                None => { incomplete.set(true); Unknown }
             }
         };
         fn select(expr: &Expr) -> Option<&Expr> {
@@ -429,6 +438,124 @@ mod flow_preview {
         result.candidates.sort_by_key(|candidate| candidate.sink.start);
         result.candidates.dedup_by_key(|candidate| candidate.sink.start);
         Ok(result)
+    }
+
+    // The lexical producer reports per line, while the preview reports
+    // per sink span. Compare at their common rule/line granularity and
+    // retain multiplicity separately. Never merge these into public findings.
+    #[derive(Debug, PartialEq, Eq)]
+    struct Parity {
+        legacy_only: Vec<usize>,
+        preview_only: Vec<usize>,
+        shared: Vec<usize>,
+        multiple_preview_sinks: Vec<(usize, usize)>,
+        incomplete: bool,
+    }
+
+    fn compare_fixture(original: &str) -> Result<Parity, syn::Error> {
+        // Fixed production-source fixture path; path eligibility and other
+        // production filters must be reconciled before a general file scan.
+        let (legacy, parse_error) = crate::hygiene::scan_crate_source_with_status(
+            std::path::Path::new("src/service.rs"), original, &BTreeSet::new());
+        let legacy: BTreeSet<_> = legacy.into_iter()
+            .filter(|finding| finding.pattern_id == RAW_SQL_INTERP.id())
+            .map(|finding| finding.line).collect();
+        let preview = preview(original)?;
+        let starts: Vec<_> = std::iter::once(0)
+            .chain(original.match_indices('\n').map(|(index, _)| index + 1)).collect();
+        let mut counts = BTreeMap::new();
+        for candidate in preview.candidates {
+            let line = starts.partition_point(|start| *start <= candidate.sink.start);
+            *counts.entry(line).or_insert(0usize) += 1;
+        }
+        let preview_lines: BTreeSet<_> = counts.keys().copied().collect();
+        Ok(Parity {
+            legacy_only: legacy.difference(&preview_lines).copied().collect(),
+            preview_only: preview_lines.difference(&legacy).copied().collect(),
+            shared: legacy.intersection(&preview_lines).copied().collect(),
+            multiple_preview_sinks: counts.into_iter().filter(|(_, count)| *count > 1).collect(),
+            incomplete: preview.incomplete || parse_error.is_some(),
+        })
+    }
+
+    #[test]
+    fn absolute_static_replacement_drops_only_destination_origins() {
+        let text = r#"fn f(db: Db, value: i32) {
+    let mut sql = ::std::format!("SELECT {}", value);
+    let other = ::std::format!("DELETE {}", value);
+    sql = ::std::format!("SELECT {}", 1);
+    db.execute_unprepared(&sql);
+    db.execute_unprepared(&other);
+    sql = ::alloc::format!("SELECT {}", value);
+    db.execute_unprepared(&sql);
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 2);
+        assert_eq!(result.candidates[0].formats.len(), 1);
+        assert!(text[result.candidates[0].formats[0].clone()].contains("DELETE"));
+        assert_eq!(result.candidates[1].formats.len(), 1);
+        assert!(text[result.candidates[1].formats[0].clone()].contains("alloc::format"));
+    }
+
+    #[test]
+    fn shadowable_static_format_does_not_claim_independent_replacement() {
+        let text = r#"fn f(db: Db, value: i32) {
+    let mut sql = ::std::format!("SELECT {}", value);
+    sql = format!("SELECT {}", 1);
+    db.execute_unprepared(&sql);
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 1);
+    }
+
+    #[test]
+    fn conditional_static_replacement_retains_other_path() {
+        let text = r#"fn f(db: Db, flag: bool, value: i32) {
+    let mut sql = ::std::format!("SELECT {}", value);
+    if flag { sql = ::std::format!("SELECT 1"); }
+    db.execute_unprepared(&sql);
+    if flag { sql = ::std::format!("SELECT 2"); }
+    else { sql = ::std::format!("SELECT 3"); }
+    db.execute_unprepared(&sql);
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 1);
+        assert_eq!(result.candidates[0].sink.start, text.find("execute_unprepared").unwrap());
+    }
+
+    #[test]
+    fn parity_reports_shared_lines_and_multiple_sinks_without_duplicate_findings() {
+        let text = r#"fn f(db: Db, value: i32) {
+    db.execute_unprepared(&format!("SELECT {}", value)); db.execute_unprepared(&format!("SELECT {}", value));
+}"#;
+        let result = compare_fixture(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.shared, [2]);
+        assert!(result.legacy_only.is_empty());
+        assert!(result.preview_only.is_empty());
+        assert_eq!(result.multiple_preview_sinks, [(2, 2)]);
+    }
+
+    #[test]
+    fn parity_distinguishes_unreachable_and_new_format_candidates() {
+        let text = r#"fn f(db: Db, width: usize) {
+    db.execute_unprepared(&format!("{:width$}", 1));
+    return;
+    db.execute_unprepared(&format!("SELECT {width}"));
+}"#;
+        let result = compare_fixture(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.preview_only, [2]);
+        assert_eq!(result.legacy_only, [4]);
+    }
+
+    #[test]
+    fn parity_carries_incomplete_coverage_without_declaring_agreement() {
+        let result = compare_fixture("fn f(db: Db) { db.execute_unprepared(&format!(concat!(\"SELECT \", \"1\"))); }").unwrap();
+        assert!(result.incomplete);
     }
 
     #[test]

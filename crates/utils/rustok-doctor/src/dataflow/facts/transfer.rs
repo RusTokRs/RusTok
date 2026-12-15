@@ -54,6 +54,8 @@ impl Literal {
 #[derive(Clone)]
 pub(in crate::dataflow) enum Value {
     Unknown,
+    /// Consumer-classified fresh result. No literal, alias or Must proof.
+    Independent,
     Literal(Literal),
     Local(BindingId),
     Borrow { target: BindingId, mutable: bool },
@@ -138,7 +140,7 @@ impl<P: Clone + Ord> State<Literal, P> {
         let mut next = self.clone();
         let opaque_replacement = matches!(&value, Value::Unknown | Value::CloneCandidate(_));
         let mut facts = match value {
-            Value::Unknown => BindingFacts::new(
+            Value::Unknown | Value::Independent => BindingFacts::new(
                 Origins::definition(definition).join(&Origins::unknown()), Constant::Unknown),
             Value::Literal(literal) => {
                 let mut facts = BindingFacts::new(Origins::definition(definition), Constant::Known(literal));

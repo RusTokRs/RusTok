@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Analysis, DefinitionId, DefinitionKind, Error, NodeId, NodeKind, QueryBudget};
 use crate::dataflow::{
-    MutationPolicy,
+    Classification, MutationPolicy,
     bindings::{BindingId, Resolution, ScopeId},
     facts::{FactError, State, transfer::{Effect, Literal, Value}},
     traversal::{Access, ScopeKey, direct_pattern, transparent},
@@ -95,16 +95,17 @@ impl Transfers {
     /// identities and direct-pattern policy as ordinary transfer lowering.
     pub(super) fn seed_properties<P: Clone + Ord>(
         analysis: &Analysis<'_>, work: &mut QueryBudget,
-        classify: &mut impl FnMut(&syn::Expr) -> Option<P>,
-    ) -> Result<BTreeMap<DefinitionId, P>, Error> {
+        classify: &mut impl FnMut(&syn::Expr) -> Classification<P>,
+    ) -> Result<BTreeMap<DefinitionId, Classification<P>>, Error> {
         let mut seeds = BTreeMap::new();
         for (index, definition) in analysis.definitions.iter().enumerate() {
             work.charge(1)?;
             let node = analysis.graph.node(definition.node).ok_or(Error::Identity)?;
-            if let Some(expr) = rhs(&node.kind, definition.kind)
-                && let Some(property) = classify(expr)
-            {
-                let _previous = seeds.insert(DefinitionId(index), property);
+            if let Some(expr) = rhs(&node.kind, definition.kind) {
+                let classification = classify(expr);
+                if !matches!(&classification, Classification::Unknown) {
+                    let _previous = seeds.insert(DefinitionId(index), classification);
+                }
             }
         }
         Ok(seeds)
@@ -115,7 +116,7 @@ impl Transfers {
     /// rule-classified expression, never invent a nested evaluation result.
     pub(super) fn seed_mutations<P: Clone + Ord>(
         analysis: &Analysis<'_>, work: &mut QueryBudget,
-        classify: &mut impl FnMut(&syn::Expr) -> Option<P>,
+        classify: &mut impl FnMut(&syn::Expr) -> Classification<P>,
         policy: MutationPolicy,
     ) -> Result<BTreeMap<NodeId, Mutation<P>>, Error> {
         let mut paths = BTreeMap::new();
@@ -161,7 +162,7 @@ impl Transfers {
                 continue;
             };
             let Some(target) = local(target, &paths, access) else { continue; };
-            let property = classify(source);
+            let property = classify(source).candidate();
             let source = match value(source, &paths) {
                 Value::Local(binding) | Value::CloneCandidate(binding)
                 | Value::Borrow { target: binding, mutable: false } => Some(binding),
@@ -189,7 +190,7 @@ impl Transfers {
 
     pub(super) fn apply_node_seeded<P: Clone + Ord, E: From<FactError>>(
         &self, node: NodeId, state: &mut State<Literal, P>,
-        seeds: &BTreeMap<DefinitionId, P>,
+        seeds: &BTreeMap<DefinitionId, Classification<P>>,
         mutations: &BTreeMap<NodeId, Mutation<P>>,
         charge: &mut impl FnMut(usize) -> Result<(), E>,
     ) -> Result<(), E> {
@@ -204,8 +205,17 @@ impl Transfers {
             charge(8 * (next.entries() + 4))?;
             match operation {
                 Operation::Assign(binding, definition, value) => {
-                    next.assign_with_property(*binding, *definition, value.clone(),
-                        seeds.get(definition).cloned())?;
+                    let classification = seeds.get(definition).cloned()
+                        .unwrap_or(Classification::Unknown);
+                    let value = if matches!(&classification, Classification::Independent(_))
+                        && matches!(value, Value::Unknown)
+                    {
+                        Value::Independent
+                    } else {
+                        value.clone()
+                    };
+                    next.assign_with_property(*binding, *definition, value,
+                        classification.candidate())?;
                 }
                 Operation::Mutate(binding) => next.effect(Effect::Places(&[*binding]))?,
                 Operation::Unknown => next.effect(Effect::Unknown)?,

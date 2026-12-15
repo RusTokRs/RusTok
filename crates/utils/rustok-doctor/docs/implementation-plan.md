@@ -130,15 +130,23 @@ target work and evidence, not functionality that already exists.
   captured names and named width/precision. Unsupported templates mark the
   preview incomplete. Five regression fixtures authored, unrun. Input main:
   `2db346e27b5f02753d28001b0877b1cab0492d00`.
-- Next implementation task: D04.1 — qualified static format replacements,
-  expand explicit reset/alias coverage where justified, then compare old/new
-  producers. Compound operand order, arbitrary mutations, opaque reference
-  creation, optional argument coverage, macro expansion, type resolution,
-  full coverage and parity remain limited or unverified. D03 real-consumer
-  exit evidence and scoped verification remain outstanding; no verified
-  phase closure or cutover.
+- D04.1 static-replacement/parity slice: rule-owned classification
+  distinguishes opaque, positive and independent RHS results. Absolute
+  std/alloc format macros replace destination candidates without importing
+  unrelated local evidence; shadowable macros remain conservative. The
+  fixture comparison uses the actual legacy finding pipeline and reports
+  shared/legacy-only/preview-only lines, preview sink multiplicity and
+  incomplete status, without publishing preview diagnostics. Six fixtures
+  authored, unrun. Input main: `297ff79e79de6179ff5a7f8846553b65f16a7fd4`.
+- Next implementation task: D04.1 — expand parity fixtures and reconcile
+  path/test/migration eligibility, optional roots, source evidence and known
+  differences; then prepare the scoped verification gate. Explicit reset
+  coverage, compound operand order, arbitrary mutations, opaque reference
+  creation, macro expansion, type resolution and full parity remain limited
+  or unverified. D03 real-consumer exit evidence and scoped verification
+  remain outstanding; no verified phase closure or cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D04.1 SQL clear/format contract (see above).
+- Latest implementation slice: D04.1 SQL static replacement and fixture parity (see above).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
