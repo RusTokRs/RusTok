@@ -22,9 +22,12 @@ use fluent_bundle::types::FluentType;
 use fluent_bundle::{FluentArgs, FluentValue};
 use fluent_syntax::{ast, unicode::unescape_unicode_to_string};
 use icu_datetime::fieldsets::enums::{CalendarPeriodFieldSet, DateFieldSet};
-use icu_datetime::fieldsets::zone::{LocalizedOffsetLong, LocalizedOffsetShort};
+use icu_datetime::fieldsets::zone::{
+    GenericLong, GenericShort, LocalizedOffsetLong, LocalizedOffsetShort, SpecificLong,
+    SpecificShort,
+};
 use icu_datetime::fieldsets::{Combo, D, DE, E, M, MD, MDE, T, Y, YM, YMD, YMDE, YMDET, YMDT};
-use icu_datetime::input::{Date, DateTime, Time, UtcOffset, ZonedDateTime};
+use icu_datetime::input::{Date, DateTime, Time, TimeZone as IcuTimeZone, UtcOffset, ZonedDateTime};
 use icu_datetime::options::{Alignment, Length, SubsecondDigits, YearStyle};
 use icu_datetime::{DateTimeFormatter, DateTimeFormatterPreferences, NoCalendarFormatter};
 use icu_locale::Locale;
@@ -109,6 +112,10 @@ enum Formatter {
     Time(Box<NoCalendarFormatter<T>>),
     ShortOffset(Box<NoCalendarFormatter<Combo<T, LocalizedOffsetShort>>>),
     LongOffset(Box<NoCalendarFormatter<Combo<T, LocalizedOffsetLong>>>),
+    SpecificShort(Box<NoCalendarFormatter<Combo<T, SpecificShort>>>),
+    SpecificLong(Box<NoCalendarFormatter<Combo<T, SpecificLong>>>),
+    GenericShort(Box<NoCalendarFormatter<Combo<T, GenericShort>>>),
+    GenericLong(Box<NoCalendarFormatter<Combo<T, GenericLong>>>),
     DateTime(Box<DateTimeFormatter<YMDT>>),
     FullDateTime(Box<DateTimeFormatter<YMDET>>),
 }
@@ -217,13 +224,29 @@ impl UiDateTimeFormatter {
         let formatter = match components.zone_name {
             None => NoCalendarFormatter::try_new(prefs, fields)
                 .map(|formatter| Formatter::Time(Box::new(formatter))),
-            Some(OffsetStyle::Short) => {
+            Some(ZoneNameStyle::ShortOffset) => {
                 NoCalendarFormatter::try_new(prefs, fields.with_zone(LocalizedOffsetShort))
                     .map(|formatter| Formatter::ShortOffset(Box::new(formatter)))
             }
-            Some(OffsetStyle::Long) => {
+            Some(ZoneNameStyle::LongOffset) => {
                 NoCalendarFormatter::try_new(prefs, fields.with_zone(LocalizedOffsetLong))
                     .map(|formatter| Formatter::LongOffset(Box::new(formatter)))
+            }
+            Some(ZoneNameStyle::SpecificShort) => {
+                NoCalendarFormatter::try_new(prefs, fields.with_zone(SpecificShort))
+                    .map(|formatter| Formatter::SpecificShort(Box::new(formatter)))
+            }
+            Some(ZoneNameStyle::SpecificLong) => {
+                NoCalendarFormatter::try_new(prefs, fields.with_zone(SpecificLong))
+                    .map(|formatter| Formatter::SpecificLong(Box::new(formatter)))
+            }
+            Some(ZoneNameStyle::GenericShort) => {
+                NoCalendarFormatter::try_new(prefs, fields.with_zone(GenericShort))
+                    .map(|formatter| Formatter::GenericShort(Box::new(formatter)))
+            }
+            Some(ZoneNameStyle::GenericLong) => {
+                NoCalendarFormatter::try_new(prefs, fields.with_zone(GenericLong))
+                    .map(|formatter| Formatter::GenericLong(Box::new(formatter)))
             }
         }
         .map_err(|_| DateTimeFormatError::FormatterUnavailable)?;
@@ -289,14 +312,14 @@ impl UiDateTimeFormatter {
         date: NaiveDate,
         datetime: Option<NaiveDateTime>,
     ) -> Result<String, DateTimeFormatError> {
-        self.format_parts_with_offset(date, datetime, None)
+        self.format_parts_with_zone(date, datetime, None)
     }
 
-    fn format_parts_with_offset(
+    fn format_parts_with_zone(
         &self,
         date: NaiveDate,
         datetime: Option<NaiveDateTime>,
-        offset: Option<UtcOffset>,
+        zone: Option<(Tz, UtcOffset)>,
     ) -> Result<String, DateTimeFormatError> {
         if !(1..=9999).contains(&date.year()) {
             return Err(DateTimeFormatError::InvalidDateTime);
@@ -322,6 +345,20 @@ impl UiDateTimeFormatter {
             datetime.nanosecond(),
         )
         .map_err(|_| DateTimeFormatError::InvalidDateTime)?;
+        // The named field sets require an IANA identity and a reference time.
+        // Supply the offset from chrono-tz so ICU can identify the correct
+        // occurrence of an ambiguous local time without resolving it again.
+        let named_zone = || {
+            let (iana, offset) = zone.ok_or(DateTimeFormatError::InvalidTimeZone)?;
+            let info = IcuTimeZone::from_iana_id(iana.name())
+                .with_offset(Some(offset))
+                .at_date_time(DateTime { date, time });
+            Ok::<_, DateTimeFormatError>(ZonedDateTime {
+                date,
+                time,
+                zone: info,
+            })
+        };
         let result = match &self.formatter {
             Formatter::Date(formatter) => formatter.format(&date).to_string(),
             Formatter::FullDate(formatter) => formatter.format(&date).to_string(),
@@ -332,16 +369,20 @@ impl UiDateTimeFormatter {
                 .format(&ZonedDateTime {
                     date,
                     time,
-                    zone: offset.ok_or(DateTimeFormatError::InvalidTimeZone)?,
+                    zone: zone.ok_or(DateTimeFormatError::InvalidTimeZone)?.1,
                 })
                 .to_string(),
             Formatter::LongOffset(formatter) => formatter
                 .format(&ZonedDateTime {
                     date,
                     time,
-                    zone: offset.ok_or(DateTimeFormatError::InvalidTimeZone)?,
+                    zone: zone.ok_or(DateTimeFormatError::InvalidTimeZone)?.1,
                 })
                 .to_string(),
+            Formatter::SpecificShort(formatter) => formatter.format(&named_zone()?).to_string(),
+            Formatter::SpecificLong(formatter) => formatter.format(&named_zone()?).to_string(),
+            Formatter::GenericShort(formatter) => formatter.format(&named_zone()?).to_string(),
+            Formatter::GenericLong(formatter) => formatter.format(&named_zone()?).to_string(),
             Formatter::DateTime(formatter) => {
                 formatter.format(&DateTime { date, time }).to_string()
             }
@@ -524,9 +565,13 @@ fn resolve_unzoned_datetime(
 // Explicit time components are distinct from style shortcuts. Keep authored
 // fields separately so nested DATETIME calls inherit the original options.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum OffsetStyle {
-    Short,
-    Long,
+enum ZoneNameStyle {
+    ShortOffset,
+    LongOffset,
+    SpecificShort,
+    SpecificLong,
+    GenericShort,
+    GenericLong,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -535,7 +580,7 @@ struct TimeComponents {
     minute: bool,
     second: bool,
     fraction: Option<usize>,
-    zone_name: Option<OffsetStyle>,
+    zone_name: Option<ZoneNameStyle>,
 }
 
 impl TimeComponents {
@@ -791,8 +836,12 @@ fn parse_styles(
             "era" if value.as_ref() == "short" => date_components.era = true,
             "timeZoneName" => {
                 components.zone_name = Some(match value.as_ref() {
-                    "shortOffset" => OffsetStyle::Short,
-                    "longOffset" => OffsetStyle::Long,
+                    "shortOffset" => ZoneNameStyle::ShortOffset,
+                    "longOffset" => ZoneNameStyle::LongOffset,
+                    "short" => ZoneNameStyle::SpecificShort,
+                    "long" => ZoneNameStyle::SpecificLong,
+                    "shortGeneric" => ZoneNameStyle::GenericShort,
+                    "longGeneric" => ZoneNameStyle::GenericLong,
                     _ => return None,
                 })
             }
@@ -901,8 +950,10 @@ impl DateTimeInput {
                     .offset()
                     .fix()
                     .local_minus_utc();
-                let offset = UtcOffset::try_from_seconds(seconds).ok();
-                formatter.format_parts_with_offset(local.date(), Some(local), offset)
+                let zone = UtcOffset::try_from_seconds(seconds)
+                    .ok()
+                    .map(|offset| (zone, offset));
+                formatter.format_parts_with_zone(local.date(), Some(local), zone)
             }
         }
     }

@@ -1320,3 +1320,39 @@ fn unsupported_or_civil_offset_component_literals_fail_admission() {
         ));
     }
 }
+
+#[test]
+fn localized_specific_and_generic_zone_names_share_portable_vectors() {
+    const SOURCE: &str = r#"
+short = { DATETIME($date, hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "America/New_York", timeZoneName: "short") }
+long = { DATETIME($date, hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "America/New_York", timeZoneName: "long") }
+short-generic = { DATETIME($date, hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "America/New_York", timeZoneName: "shortGeneric") }
+long-generic = { DATETIME($date, hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "America/New_York", timeZoneName: "longGeneric") }
+nested = { DATETIME(DATETIME($date, hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "America/New_York", timeZoneName: "short"), timeZone: "America/Los_Angeles", timeZoneName: "long") }
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en-US", SOURCE)];
+    let eager = UiMessages::new("en-US", BUNDLES);
+    let lazy = LazyUiMessages::new("en-US", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    for (key, instant, expected) in [
+        ("short", "2025-01-15T12:00:00Z", "07:00 EST"),
+        ("short", "2025-07-15T12:00:00Z", "08:00 EDT"),
+        ("long", "2025-01-15T12:00:00Z", "07:00 Eastern Standard Time"),
+        ("long", "2025-07-15T12:00:00Z", "08:00 Eastern Daylight Time"),
+        ("short-generic", "2025-01-15T12:00:00Z", "07:00 ET"),
+        ("long-generic", "2025-07-15T12:00:00Z", "08:00 Eastern Time"),
+        ("short", "2025-11-02T01:30:00-04:00", "01:30 EDT"),
+        ("short", "2025-11-02T01:30:00-05:00", "01:30 EST"),
+        ("nested", "2025-07-15T12:00:00Z", "05:00 Pacific Daylight Time"),
+    ] {
+        let args = fluent_args!(date = instant);
+        for result in [
+            eager.try_format(Some("en-US"), key, Some(&args)),
+            lazy.try_format(Some("en-US"), key, Some(&args)),
+            prepared.try_format(Some("en-US"), key, Some(&args)),
+        ] {
+            let actual = strip_isolates(&result.unwrap()).replace(['\u{a0}', '\u{202f}'], " ");
+            assert_eq!(actual, expected, "{key}: {instant}");
+        }
+    }
+}

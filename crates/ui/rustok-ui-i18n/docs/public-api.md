@@ -228,7 +228,12 @@ or `"longOffset"`. These require an instant, even when the zone defaults to UTC.
 The effective IANA offset is calculated from the original instant, including
 DST overlaps and gaps; ICU4X owns localized offset text and layout. The
 formatter cache includes the offset display style, not the date or zone.
-Specific/generic names and zone display with other field sets remain pending.
+The same time-only field sets support `short`, `long`, `shortGeneric`
+and `longGeneric` zone names. ICU4X receives the IANA identity and the
+instant-derived offset and reference time, and owns CLDR name fallback.
+Historical metazone name changes before 1970 are outside ICU4X's name
+timestamp range; identical text across CLDR versions is not guaranteed.
+Zone display with other field sets remains pending.
 
 The style cache remains finite (14 default combinations plus at most
 64 explicit preference/style/component combinations per bundle). ICU4X owns data availability.

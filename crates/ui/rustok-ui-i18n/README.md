@@ -312,8 +312,12 @@ and are **not** implemented by the current runtime:
   style shortcuts are rejected. See the public API guide for the exact subset.
   Time-only components also accept `timeZoneName: "shortOffset"` or
   `"longOffset"` with an instant. Offsets are derived from the original instant
-  using chrono-tz and localized by ICU4X. Specific and generic zone names,
-  remaining ECMA-402 field widths, mixed date/time
+  using chrono-tz and localized by ICU4X. Specific (`short`, `long`) and
+  generic (`shortGeneric`, `longGeneric`) names are available for the same
+  time-only field sets. ICU4X owns localized name selection and fallback;
+  historical names before 1970 may differ from Intl because ICU4X's name
+  timestamps cannot represent earlier metazone transitions.
+  Remaining ECMA-402 field widths, mixed date/time
   components and time styles long/full remain unsupported. The explicit formatter
   honors complete Unicode locale preferences, while Fluent uses the source catalog locale.
   Malformed or unrecognized values rejected by ICU4X's strict preference parser

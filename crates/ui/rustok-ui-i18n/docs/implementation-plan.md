@@ -1089,3 +1089,12 @@ even without an explicit zone. Nested calls retain display options and
 recompute the offset after a zone override. Shared DST/offset vectors are
 added to both runtimes; Next's specific/generic names remain extensions.
 Local compilation and runtime verification remain pending.
+
+### Specific and generic zone names
+
+The existing time-only component path now accepts all six ECMA-402 zone-name
+styles, using ICU4X's specific/generic field sets with the IANA identity and
+chrono-tz offset at the source instant. No new dependency or manually composed
+zone label is needed. CLDR name fallback and the pre-1970 metazone timestamp
+limitation remain engine-owned. Shared tests cover winter/summer names, DST
+overlap, and nested zone changes. Full compilation and tests remain pending.
