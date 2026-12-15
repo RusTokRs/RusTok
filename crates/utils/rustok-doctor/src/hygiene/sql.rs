@@ -215,3 +215,161 @@ pub(super) fn check(
     }
     false
 }
+
+
+// D04.1 migration fixture producer. It deliberately does not enter the
+// public finding pipeline; the lexical rule remains the sole reporter.
+#[cfg(test)]
+mod flow_preview {
+    use super::dynamic_format;
+    use crate::{catalog::rule::RAW_SQL_INTERP, dataflow, source};
+    use std::ops::Range;
+    use syn::{Expr, spanned::Spanned};
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct Candidate {
+        rule_id: &'static str,
+        sink: Range<usize>,
+        format: Range<usize>,
+    }
+
+    #[derive(Default)]
+    struct Preview {
+        candidates: Vec<Candidate>,
+        incomplete: bool,
+    }
+
+    // These are syntactic candidates only: a macro of this name may be
+    // shadowed, and the method receiver's type is not resolved.
+    fn format_argument(mut expr: &Expr) -> Option<&syn::ExprMacro> {
+        for _ in 0..128 {
+            match expr {
+                Expr::Paren(value) if value.attrs.is_empty() => expr = &value.expr,
+                Expr::Group(value) if value.attrs.is_empty() => expr = &value.expr,
+                Expr::Reference(value) if value.attrs.is_empty() && value.mutability.is_none() => {
+                    expr = &value.expr;
+                }
+                Expr::Macro(value) if value.attrs.is_empty() => {
+                    let path = &value.mac.path;
+                    let mut segments = path.segments.iter();
+                    let first = segments.next()?;
+                    let valid = if first.ident == "format" {
+                        path.leading_colon.is_none() && segments.next().is_none()
+                    } else if first.ident == "std" || first.ident == "alloc" {
+                        segments.next().is_some_and(|part| part.ident == "format")
+                            && segments.next().is_none()
+                    } else {
+                        false
+                    };
+                    return valid.then_some(value);
+                }
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    fn preview(original: &str) -> Result<Preview, syn::Error> {
+        let file = syn::parse_file(original)?;
+        let Some(map) = dataflow::SourceMap::new(original, &file) else {
+            return Ok(Preview { incomplete: true, ..Preview::default() });
+        };
+        let views = source::lex(original);
+        let mut result = Preview::default();
+        // Bound additional lexical classification work independently of the
+        // engine's root and file budgets, including overlapping macro spans.
+        let mut remaining = 500_000usize;
+        let flow_incomplete = dataflow::visit_completed_calls(&file, |expr| {
+            let Expr::MethodCall(call) = expr else { return; };
+            if call.method != "execute_unprepared" || call.args.len() != 1 {
+                return;
+            }
+            let Some(value) = call.args.first().and_then(format_argument) else { return; };
+            let (Some(sink), Some(format)) = (map.range(call.method.span()), map.range(value.mac.span())) else {
+                result.incomplete = true;
+                return;
+            };
+            let Some(left) = remaining.checked_sub(format.len()) else {
+                remaining = 0;
+                result.incomplete = true;
+                return;
+            };
+            remaining = left;
+            let code = &views.code[format.clone()];
+            let syntax = &views.syntax[format.clone()];
+            let Some(opening) = syntax.find(['(', '[', '{']) else {
+                result.incomplete = true;
+                return;
+            };
+            if dynamic_format(code, syntax, opening) {
+                result.candidates.push(Candidate { rule_id: RAW_SQL_INTERP.id(), sink, format });
+            }
+        });
+        result.incomplete |= flow_incomplete;
+        result.candidates.sort_by_key(|candidate| candidate.sink.start);
+        result.candidates.dedup_by_key(|candidate| candidate.sink.start);
+        Ok(result)
+    }
+
+    #[test]
+    fn direct_dynamic_formats_reuse_rule_identity_and_original_spans() {
+        let text = r##"fn f(db: Db, value: i32) {
+    db.execute_unprepared(&format!("SELECT {}", value));
+    db.execute_unprepared(&std::format!(r#"SELECT {id}"#, id = value));
+    db.execute_unprepared(&format!("SELECT {value}"));
+}"##;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 3);
+        for candidate in result.candidates {
+            assert_eq!(candidate.rule_id, "P-RAW-SQL-INTERP");
+            assert_eq!(&text[candidate.sink], "execute_unprepared");
+            assert!(text[candidate.format].contains("format!"));
+        }
+    }
+
+    #[test]
+    fn static_formats_and_unrelated_calls_do_not_become_candidates() {
+        let text = r#"fn f(db: Db, value: i32) {
+    db.execute_unprepared(&format!("SELECT {}", 1));
+    db.execute_unprepared(&format!("SELECT {id}", id = "literal"));
+    db.execute_unprepared(&format!("SELECT '{{value}}'"));
+    db.execute_prepared(&format!("SELECT {}", value));
+    db.execute_unprepared("SELECT 1");
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert!(result.candidates.is_empty());
+    }
+
+    #[test]
+    fn completed_cfg_excludes_detached_calls_and_retains_branch_candidates() {
+        let text = r#"fn f(db: Db, flag: bool, value: i32) {
+    if flag { db.execute_unprepared(&format!("SELECT {}", value)); }
+    return;
+    db.execute_unprepared(&format!("DELETE {}", value));
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 1);
+        assert!(text[result.candidates[0].format.clone()].contains("SELECT"));
+    }
+
+    #[test]
+    fn same_line_sinks_are_distinct_and_public_report_stays_lexical() {
+        let text = r#"fn f(db: Db, value: i32) {
+    db.execute_unprepared(&format!("SELECT {}", value)); db.execute_unprepared(&format!("SELECT {}", value));
+}"#;
+        let result = preview(text).unwrap();
+        assert!(!result.incomplete);
+        assert_eq!(result.candidates.len(), 2);
+        assert_ne!(result.candidates[0].sink, result.candidates[1].sink);
+        let findings = crate::scan_source(std::path::Path::new("src/service.rs"), text);
+        assert_eq!(findings.iter().filter(|finding| finding.pattern_id == RAW_SQL_INTERP.id()).count(), 1);
+    }
+
+    #[test]
+    fn parse_failure_is_not_an_empty_completed_scan() {
+        assert!(preview("fn f( {").is_err());
+    }
+}

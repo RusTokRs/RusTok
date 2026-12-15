@@ -7,7 +7,7 @@ target work and evidence, not functionality that already exists.
 
 ## Resume here
 
-- Active implementation phase: **D03 — shared data-flow facts and transfer engine** (D01/D02 verification pending).
+- Active implementation phase: **D04 — SQL and validation migration** (D00–D03 verification pending).
 - D00.1, D00.2 and D00.4 recorded; D00.3 remains blocked on a checkout/toolchain
   for real report and performance evidence. D00 is not fully verified.
 - D01.1 implementation slice: binding table and bounded single-root Syn
@@ -97,13 +97,20 @@ target work and evidence, not functionality that already exists.
   Parenthesized direct local assignments use the same AST identity in both
   lowering and binding links. Four fixtures authored, unrun. Input main:
   `912c4f1a6a603406e70ac2afc940d372b8b90933`.
-- Next implementation task: D04.1 — begin SQL migration as an internal
-  parallel producer, keeping the existing diagnostic producer until parity
-  is verified. D03 implementation available within documented syntax
-  limits; scoped compilation, tests, Clippy, remediation and real-consumer
-  exit evidence remain outstanding. No verified phase closure or cutover.
+- D04.1 initial implementation slice: a neutral completed-call projection
+  feeds a fixture-only SQL producer for direct format macro arguments to
+  execute_unprepared. It reuses the lexical format classifier and rule ID,
+  preserves original sink/format byte ranges, and excludes detached CFG calls.
+  Five fixtures authored, unrun. Public findings still come only from the
+  lexical producer. Input main: `24dd8a9d63cac4a1e96438bdd44c10418f9fa3f0`.
+- Next implementation task: D04.1 — model dynamic SQL values in the shared
+  fact transfers and project resolved local arguments (assignment, borrow,
+  clone), then model string mutations and compare old/new producers.
+  Macro expansion, type resolution, full coverage and parity remain
+  unverified. D03 real-consumer exit evidence and scoped verification remain
+  outstanding; no verified phase closure or cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Last completed source slice: `0c9c539` (direct SQL string mutations).
+- Latest implementation slice: D04.1 direct-format fixture producer (see above).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.

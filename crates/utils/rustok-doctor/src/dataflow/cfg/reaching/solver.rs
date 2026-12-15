@@ -281,6 +281,30 @@ impl<'flow, 'ast, P: Clone + Ord> FileSolutions<'flow, 'ast, P> {
     }
 }
 
+/// Project modeled reachable call sites from completed root solutions only.
+/// A true return value means file coverage is incomplete. No rule semantics
+/// or diagnostic selection belong in this neutral consumer boundary.
+pub(crate) fn visit_completed_calls(
+    file: &syn::File,
+    mut visit: impl FnMut(&syn::Expr),
+) -> bool {
+    let flow = FileFlow::analyze(file);
+    let solved = FileSolutions::<()>::solve(&flow);
+    for (root, solution) in flow.roots.iter().zip(&solved.roots) {
+        let (Ok(analysis), Ok(solution)) = (&root.result, solution) else {
+            continue;
+        };
+        for (index, node) in analysis.graph.nodes.iter().enumerate() {
+            if let super::NodeKind::Call(expression) = &node.kind
+                && solution.at(NodeId(index)).is_some_and(State::is_reachable)
+            {
+                visit(expression);
+            }
+        }
+    }
+    solved.incomplete
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
