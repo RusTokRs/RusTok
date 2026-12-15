@@ -47,3 +47,13 @@ Custom route layouts still own their mapping.
 A separate workspace that consumes this package from the repository needs
 the same Fluent path patches as the RusToK workspace, because the shared
 API's locale types use the vendored Fluent crates.
+
+## Verify an independent source
+
+Run `cargo test --locked -p rustok-newsletter-ports --features embedded --test native_source`.
+The test is a separate Rust crate that registers a Classifieds source through
+`RusToKModule`, retrieves it by its source slug, and reads a localized item.
+It links the platform registration contract, but not the Newsletter
+implementation. The Newsletter owner's tests separately exercise tenant
+enablement, permissions, and campaign reads. Neither test deploys a module
+or sends mail.
