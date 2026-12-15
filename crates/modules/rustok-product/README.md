@@ -48,6 +48,13 @@ Product detail pricing, or legacy list pricing. See
 
 ## Known Limitations / Pending Implementation
 
+The inspected Product schema command and both mounted category workspaces do not yet
+expose complete category update/reparent/delete or direct localized SEO authoring.
+Taxonomy hierarchy primitives are not a substitute for Product's inherited-form,
+SKU and membership admission. Missing Taxonomy provider writes now return retryable
+unavailability rather than terminal validation. Follow the existing
+[category CRUD review](docs/implementation-plan.md#category-crud-boundary-continuation-2026-12-15-source-only).
+
 Category creation persists localized Product SEO title/description only on PostgreSQL.
 Blank optional SEO fields are treated as absent. A create with nonblank SEO on an
 unsupported storage backend is rejected before Taxonomy or Product writes rather than
