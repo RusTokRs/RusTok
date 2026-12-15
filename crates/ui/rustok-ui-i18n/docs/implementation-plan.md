@@ -979,3 +979,17 @@ currency precision options, alternate display styles and numeric/bigint
 currency inputs remain extensions, not part of the portable FTL subset.
 Next generated output and scoped verification remain pending. No Rust
 runtime change is needed for these default-scale semantics.
+
+### Next default DATETIME presentation and direct composition checks
+
+Next source commit `6e85a4fcf2dfd4fa1925a265d2be6ee0ba8eaefa` aligns
+the implicit Fluent DATETIME default with Rust medium date presentation,
+retains explicit options separately for nested calls, and rejects
+date operands and irrelevant currency/unit display options in decimal
+NUMBER. Its catalog checker now diagnoses direct incompatible built-in
+compositions and direct display selectors, respecting application overrides.
+Standalone Next dateTime() is unchanged. Explicit Intl component options,
+currency numeric inputs and rounding extensions, exact-output scale limits,
+locale data differences, and admission timing remain distinct. This is a
+source-level alignment, not a verified generated distribution or complete
+parity claim. Regression and build verification remain pending.
