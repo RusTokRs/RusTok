@@ -63,12 +63,13 @@ Taxonomy depth bound and 10,000-identity bound fail closed, and cycles or missin
 parent proofs are rejected. Virtual-rule evaluation, category/channel policy
 parity and related-owner invalidation remain open.
 A SQLite regression definition covers duplicate, inactive, deleted, virtual,
-foreign and stale primary-mirror assignments; the Product category-ancestor
-source regressions additionally cover shared parents, inactive/virtual ancestor
+foreign and stale primary-mirror assignments; the pure Product category-ancestor assembly
+regressions additionally cover shared parents, inactive/virtual ancestor
 omission, missing proof, cycles and depth bounds. Unrun. Root attribute
-terms/sort keys, selected Pricing/Inventory facts, per-SKU channel visibility
-beyond stock/backorder, document paging, driver ownership transfer and retired
-Index SQL removal remain open. No serving route or document writer changed.
+terms/sort keys, channel-selected base prices and per-SKU stock/backorder facts
+are now present in the owner read; full effective Pricing, per-SKU channel
+visibility beyond stock/backorder, channel-specific overlays, document paging,
+driver ownership transfer and retired Index SQL removal remain open. No serving route or document writer changed.
 
 Owner root attribute continuation (2026-12-15): the document input now
 includes typed root EAV values, effective filter/search/numeric-sort flags,

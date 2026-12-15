@@ -241,10 +241,13 @@ Taxonomy depth bound and 10,000-identity bound fail closed, and cycles or missin
 parent proofs are rejected. Virtual-rule evaluation, category/channel policy
 parity and related-owner invalidation remain open.
 A SQLite regression definition covers duplicate, inactive, deleted, virtual,
-foreign and stale primary-mirror assignments; the new category-ancestor source
-regressions cover shared parents, inactive/virtual ancestor omission, missing
-proof, cycles and depth bounds. Unrun. Root attribute terms/sort keys, selected
-Pricing/Inventory facts, per-SKU channel visibility beyond stock/backorder,
+foreign and stale primary-mirror assignments; the pure category-ancestor
+assembly regressions cover shared parents, inactive/virtual ancestor omission,
+missing proof, cycles and depth bounds. the pure category-ancestor assembly regressions cover shared parents,
+inactive/virtual ancestor omission, missing proof, cycles and depth bounds.
+Unrun. Root attribute terms/sort keys, channel-selected base prices and per-SKU
+stock/backorder facts are now present in the owner read; full effective Pricing,
+per-SKU channel visibility beyond stock/backorder, channel-specific overlays,
 document paging, driver ownership transfer and retired Index SQL removal remain open. No serving route or document writer changed.
 
 #### Step 1 — Search owner-read graph admission (2026-12-15)
