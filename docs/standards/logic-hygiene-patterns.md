@@ -5199,6 +5199,41 @@ runtime behavior. These patterns are not blanket bans.
 - **Category:** Local data flow and effect lifecycle. **Review:** A success-shaped named field of a simple receiver is set to true immediately before a fallible mutation on another receiver or unqualified function. External observability and recovery are not inferred.
 - **Correction:** Verify actual preconditions, transaction ownership, error policy and state invariants at the owner boundary before changing behavior. This is an advisory source candidate, not proof.
 
+### P-RUST-MATCH-ERROR-FALLBACK — Match error replaced with success or default
+
+- **Category:** Branch completeness and local invariant integrity. **Review:** Two unguarded conventional Ok/Err arms with Err(_) and direct literal or qualified Default::default fallback; the success arm forwards its binding or returns Ok while the error arm also returns Ok with a default. Intentional recovery remains valid.
+- **Correction:** Verify actual owner contracts, return semantics and edge cases before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-VALIDATION-FAIL-OPEN — Validation fallback permits success
+
+- **Category:** Branch completeness and local invariant integrity. **Review:** Direct validation/admission-named call, including await, immediately followed by unwrap_or(true). The actual Result/Option or custom return type and acceptance policy are unresolved.
+- **Correction:** Verify actual owner contracts, return semantics and edge cases before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-CONSTANT-QUANTIFIER — Collection predicate ignores every element
+
+- **Category:** Branch completeness and local invariant integrity. **Review:** Direct all/any method with a sole wildcard-input closure returning a boolean literal, including a single-expression block. Deliberate emptiness checks and constant policy remain valid.
+- **Correction:** Verify actual owner contracts, return semantics and edge cases before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-FILTER-MAP-ALWAYS-NONE — Filter map discards every element
+
+- **Category:** Branch completeness and local invariant integrity. **Review:** Direct filter_map with a wildcard-input closure returning only None. No iterator type, side effects of consuming it, or owner projection contract are inferred.
+- **Correction:** Verify actual owner contracts, return semantics and edge cases before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-INDEX-UPPER-BOUND-GAP — Upper bound guard allows equality
+
+- **Category:** Branch completeness and local invariant integrity. **Review:** Early rejecting index > collection.len() guard immediately followed by direct indexing, or a reference to that indexing, of the same simple receiver/index names. Does not infer custom indexing or independent bounds.
+- **Correction:** Verify actual owner contracts, return semantics and edge cases before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-PRE-MUTATION-SNAPSHOT-RETURNED — Pre-mutation snapshot returned after mutation
+
+- **Category:** Branch completeness and local invariant integrity. **Review:** Adjacent named receiver clone, fallible mutation on the same receiver, and Ok of the earlier clone (tail or return). Deliberate predecessor returns and shared clone semantics require owner review.
+- **Correction:** Verify actual owner contracts, return semantics and edge cases before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-LOOP-FIRST-SUCCESS — Loop returns success after first mutation
+
+- **Category:** Branch completeness and local invariant integrity. **Review:** For loop over a plain binding with exactly two statements: a direct fallible mutation of the binding and explicit return Ok(()). A deliberate first-item operation remains valid.
+- **Correction:** Verify actual owner contracts, return semantics and edge cases before changing behavior. This is an advisory source candidate, not proof.
+
 ### P-RUST-EMPTY-LOOKUP-CONTRACT — Distinguish an empty provider from an implemented lookup
 
 - **Category:** Operation completeness. **Failure:** ignoring lookup inputs and returning None or an empty collection can disguise missing implementation as an authoritative absence.
@@ -5469,6 +5504,13 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-TRANSACTION-AFTER-FINALIZATION: A direct successful commit/rollback-like call with ? on tx, txn or transaction immediately followed by another finalizer or fallible mutation on that same receiver. No resolved transaction type or API lifecycle.
 - P-RUST-RETRY-UNCLASSIFIED-MUTATION: A named mutation-like call followed by an is_err guard on that result whose sole statement repeats the same fallible call, including matching await shape. No error classification or idempotency proof.
 - P-RUST-SUCCESS-BEFORE-MUTATION: A success-shaped named field of a simple receiver is set to true immediately before a fallible mutation on another receiver or unqualified function. External observability and recovery are not inferred.
+- P-RUST-MATCH-ERROR-FALLBACK: Two unguarded conventional Ok/Err arms with Err(_) and direct literal or qualified Default::default fallback; the success arm forwards its binding or returns Ok while the error arm also returns Ok with a default. Intentional recovery remains valid.
+- P-RUST-VALIDATION-FAIL-OPEN: Direct validation/admission-named call, including await, immediately followed by unwrap_or(true). The actual Result/Option or custom return type and acceptance policy are unresolved.
+- P-RUST-CONSTANT-QUANTIFIER: Direct all/any method with a sole wildcard-input closure returning a boolean literal, including a single-expression block. Deliberate emptiness checks and constant policy remain valid.
+- P-RUST-FILTER-MAP-ALWAYS-NONE: Direct filter_map with a wildcard-input closure returning only None. No iterator type, side effects of consuming it, or owner projection contract are inferred.
+- P-RUST-INDEX-UPPER-BOUND-GAP: Early rejecting index > collection.len() guard immediately followed by direct indexing, or a reference to that indexing, of the same simple receiver/index names. Does not infer custom indexing or independent bounds.
+- P-RUST-PRE-MUTATION-SNAPSHOT-RETURNED: Adjacent named receiver clone, fallible mutation on the same receiver, and Ok of the earlier clone (tail or return). Deliberate predecessor returns and shared clone semantics require owner review.
+- P-RUST-LOOP-FIRST-SUCCESS: For loop over a plain binding with exactly two statements: a direct fallible mutation of the binding and explicit return Ok(()). A deliberate first-item operation remains valid.
 - P-RUST-CONSTANT-VALIDATION: detects attribute-free private free functions or inherited-visibility implementation methods with validation/admission-shaped names, conventional bool return, nonempty explicitly ignored nonreceiver inputs and a sole boolean literal tail. Names and constants are review evidence, not proof of missing authorization.
 - P-RUST-EMPTY-LOOKUP-CONTRACT: detects analogous lookup-shaped functions/methods returning conventional Option::None or an empty Vec via Vec::new or vec![]. Does not infer whether an empty provider is intentional.
 - P-RUST-PASSTHROUGH-FUNCTION: detects attribute-free private nonasync, nonconst, safe, ABI-less, nongeneric free functions forwarding all simple arguments unchanged and in order to a qualified function in a sole tail call. Does not establish whether a deliberate boundary is unnecessary.

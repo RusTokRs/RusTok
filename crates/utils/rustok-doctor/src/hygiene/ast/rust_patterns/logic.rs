@@ -1,7 +1,7 @@
 use super::{RustPatternVisitor, local_path_name, predicate_method_name, strip_parens};
 use crate::catalog::rule::*;
 use syn::spanned::Spanned;
-use syn::{BinOp, Block, Expr, ExprBinary, ExprIf, Ident, Lit, Pat, Stmt, UnOp};
+use syn::{BinOp, Block, Expr, ExprBinary, ExprForLoop, ExprIf, ExprMatch, ExprMethodCall, Ident, Lit, Pat, Stmt, UnOp};
 
 #[derive(PartialEq, Eq)]
 enum Predicate<'a> {
@@ -82,20 +82,11 @@ fn direct_return(block: &Block) -> Option<&Expr> {
 }
 
 fn result_constructor(expr: &Expr, constructor: &str) -> bool {
-    let Expr::Call(call) = strip_parens(expr) else {
+    let Some(argument) = constructor_argument(expr, constructor) else {
         return false;
     };
-    if !call.attrs.is_empty() || call.args.len() != 1 {
-        return false;
-    }
-    let Expr::Path(path) = strip_parens(&call.func) else {
-        return false;
-    };
-    if path.qself.is_some() || !path.path.is_ident(constructor) {
-        return false;
-    }
     constructor != "Ok"
-        || matches!(call.args.first().map(strip_parens), Some(Expr::Tuple(tuple)) if tuple.elems.is_empty() && tuple.attrs.is_empty())
+        || matches!(strip_parens(argument), Expr::Tuple(tuple) if tuple.elems.is_empty() && tuple.attrs.is_empty())
 }
 
 fn literal(expr: &Expr) -> bool {
@@ -401,6 +392,136 @@ fn success_field_receiver(statement: &Stmt) -> Option<&Ident> {
         return None;
     }
     name(&field.base)
+}
+
+
+fn constructor_argument<'a>(expr: &'a Expr, constructor: &str) -> Option<&'a Expr> {
+    let Expr::Call(call) = strip_parens(expr) else {
+        return None;
+    };
+    let Expr::Path(path) = strip_parens(&call.func) else {
+        return None;
+    };
+    if !call.attrs.is_empty() || !path.attrs.is_empty() || path.qself.is_some()
+        || !path.path.is_ident(constructor) || call.args.len() != 1
+    {
+        return None;
+    }
+    call.args.first()
+}
+
+fn variant_pattern<'a>(pat: &'a Pat, variant: &str) -> Option<&'a Pat> {
+    let Pat::TupleStruct(pattern) = pat else {
+        return None;
+    };
+    if !pattern.attrs.is_empty() || pattern.qself.is_some()
+        || !pattern.path.is_ident(variant) || pattern.elems.len() != 1
+    {
+        return None;
+    }
+    pattern.elems.first()
+}
+
+fn plain_pattern(pat: &Pat) -> Option<&Ident> {
+    let Pat::Ident(binding) = pat else {
+        return None;
+    };
+    if !binding.attrs.is_empty() || binding.by_ref.is_some() || binding.mutability.is_some()
+        || binding.subpat.is_some()
+    {
+        return None;
+    }
+    Some(&binding.ident)
+}
+
+fn direct_tail(expr: &Expr) -> Option<&Expr> {
+    match strip_parens(expr) {
+        Expr::Block(block) if block.attrs.is_empty() && block.label.is_none() => {
+            let [Stmt::Expr(value, None)] = block.block.stmts.as_slice() else {
+                return None;
+            };
+            Some(strip_parens(value))
+        }
+        expression => Some(expression),
+    }
+}
+
+fn true_literal(expr: &Expr) -> bool {
+    matches!(strip_parens(expr), Expr::Lit(value) if value.attrs.is_empty()
+        && matches!(&value.lit, Lit::Bool(value) if value.value))
+}
+
+fn literal_default(expr: &Expr) -> bool {
+    if literal(expr) || matches!(strip_parens(expr), Expr::Tuple(tuple) if tuple.attrs.is_empty() && tuple.elems.is_empty()) {
+        return true;
+    }
+    matches!(strip_parens(expr), Expr::Call(call) if call.attrs.is_empty() && call.args.is_empty()
+        && matches!(strip_parens(&call.func), Expr::Path(path) if path.attrs.is_empty()
+            && path.qself.is_none() && super::path_matches(&path.path, &["Default::default", "std::default::Default::default", "core::default::Default::default"])))
+}
+
+fn unchecked_upper_bound(statement: &Stmt) -> Option<(&Ident, &Ident)> {
+    let Expr::Binary(comparison) = strip_parens(rejection_guard(statement)?) else {
+        return None;
+    };
+    if !comparison.attrs.is_empty() || !matches!(&comparison.op, BinOp::Gt(_)) {
+        return None;
+    }
+    let Expr::MethodCall(length) = strip_parens(&comparison.right) else {
+        return None;
+    };
+    if !length.attrs.is_empty() || length.method != "len" || !length.args.is_empty()
+        || length.turbofish.is_some()
+    {
+        return None;
+    }
+    Some((name(&comparison.left)?, name(&length.receiver)?))
+}
+
+fn index_access(statement: &Stmt) -> Option<(&Ident, &Ident)> {
+    let expr = match statement {
+        Stmt::Expr(expr, _) => expr,
+        Stmt::Local(local) if local.attrs.is_empty() => {
+            let init = local.init.as_ref()?;
+            if init.diverge.is_some() {
+                return None;
+            }
+            &init.expr
+        }
+        _ => return None,
+    };
+    let expr = match strip_parens(expr) {
+        Expr::Reference(reference) if reference.attrs.is_empty() => strip_parens(&reference.expr),
+        expr => expr,
+    };
+    let Expr::Index(index) = expr else {
+        return None;
+    };
+    if !index.attrs.is_empty() {
+        return None;
+    }
+    Some((name(&index.index)?, name(&index.expr)?))
+}
+
+fn clone_receiver(expr: &Expr) -> Option<&Ident> {
+    let Expr::MethodCall(call) = strip_parens(expr) else {
+        return None;
+    };
+    if !call.attrs.is_empty() || call.method != "clone" || !call.args.is_empty()
+        || call.turbofish.is_some()
+    {
+        return None;
+    }
+    name(&call.receiver)
+}
+
+fn returned_ok_name(statement: &Stmt) -> Option<&Ident> {
+    let expr = match statement {
+        Stmt::Expr(Expr::Return(ret), _) if ret.attrs.is_empty() => ret.expr.as_deref()?,
+        Stmt::Expr(expr, None) => expr,
+        _ => return None,
+    };
+    name(constructor_argument(expr, "Ok")?)
 }
 
 impl RustPatternVisitor<'_> {
@@ -723,10 +844,138 @@ impl RustPatternVisitor<'_> {
         }
     }
 
+
+    pub(super) fn check_logic_match(&mut self, item: &ExprMatch) {
+        if !item.attrs.is_empty() || item.arms.len() != 2
+            || item.arms.iter().any(|arm| !arm.attrs.is_empty() || arm.guard.is_some())
+        {
+            return;
+        }
+        let mut success = None;
+        let mut failure = None;
+        for arm in &item.arms {
+            if let Some(pat) = variant_pattern(&arm.pat, "Ok") {
+                success = Some((pat, arm));
+            } else if let Some(pat) = variant_pattern(&arm.pat, "Err")
+                && matches!(pat, Pat::Wild(wild) if wild.attrs.is_empty())
+            {
+                failure = Some(arm);
+            }
+        }
+        let (Some((success_pat, success)), Some(failure)) = (success, failure) else {
+            return;
+        };
+        let (Some(success_body), Some(failure_body)) =
+            (direct_tail(&success.body), direct_tail(&failure.body))
+        else {
+            return;
+        };
+        let both_ok = constructor_argument(success_body, "Ok").is_some()
+            && constructor_argument(failure_body, "Ok").is_some_and(literal_default);
+        let default_value = plain_pattern(success_pat).is_some_and(|binding| name(success_body) == Some(binding))
+            && literal_default(failure_body);
+        if both_ok || default_value {
+            self.add(
+                failure.span().start().line, RUST_MATCH_ERROR_FALLBACK, "Match Error Replaced With Success or Default", super::Severity::High,
+                "An unguarded Err(_) arm drops the error and returns a literal/default fallback or successful result, while the Ok arm preserves success.",
+                "Verify whether the owner permits this fallback. Preserve typed failures or explicitly document and observe intentional recovery.",
+            );
+        }
+    }
+
+    pub(super) fn check_logic_method(&mut self, item: &ExprMethodCall) {
+        if !item.attrs.is_empty() || item.turbofish.is_some() || item.args.len() != 1 {
+            return;
+        }
+        let Some(argument) = item.args.first() else {
+            return;
+        };
+        if item.method == "unwrap_or" && true_literal(argument)
+            && call_name(&item.receiver).is_some_and(|method| predicate_method_name(&method.to_string()))
+        {
+            self.add(
+                item.span().start().line, RUST_VALIDATION_FAIL_OPEN, "Validation Fallback Permits Success", super::Severity::High,
+                "A direct validation/admission-shaped call uses unwrap_or(true), which can convert an absent decision or an error into acceptance.",
+                "Confirm the actual return type and admission policy. Fail closed or propagate an unavailable decision unless an explicit owner policy permits acceptance.",
+            );
+        }
+        let Expr::Closure(closure) = strip_parens(argument) else {
+            return;
+        };
+        if !closure.attrs.is_empty() || closure.inputs.len() != 1
+            || !closure.inputs.first().is_some_and(|pat| matches!(pat, Pat::Wild(wild) if wild.attrs.is_empty()))
+        {
+            return;
+        }
+        let Some(body) = direct_tail(&closure.body) else {
+            return;
+        };
+        if matches!(item.method.to_string().as_str(), "all" | "any") && bool_literal(body) {
+            self.add(
+                item.span().start().line, RUST_CONSTANT_QUANTIFIER, "Collection Predicate Ignores Every Element", super::Severity::Medium,
+                "An all/any closure ignores its element and returns a constant boolean. The result cannot establish an element-specific invariant.",
+                "Review the intended quantifier and element checks, including empty collections. Keep deliberate emptiness or constant-policy checks when required.",
+            );
+        }
+        if item.method == "filter_map" && name(body).is_some_and(|ident| ident == "None") {
+            self.add(
+                item.span().start().line, RUST_FILTER_MAP_ALWAYS_NONE, "Filter Map Discards Every Element", super::Severity::Medium,
+                "A filter_map closure ignores the element and always returns None, with no other visible statements.",
+                "Verify the intended transformation or filtering policy. Retain deliberate empty projections and iterator-consumption behavior if required.",
+            );
+        }
+    }
+
+    pub(super) fn check_logic_for(&mut self, item: &ExprForLoop) {
+        if !item.attrs.is_empty() {
+            return;
+        }
+        let [first, second] = item.body.stmts.as_slice() else {
+            return;
+        };
+        if let Some(binding) = plain_pattern(&item.pat)
+            && fallible_mutation(first).is_some_and(|call| call.argument == binding)
+            && matches!(second, Stmt::Expr(Expr::Return(_), _))
+            && successful_exit(second)
+        {
+            self.add(
+                second.span().start().line, RUST_LOOP_FIRST_SUCCESS, "Loop Returns Success After First Mutation", super::Severity::Medium,
+                "A for loop has only a fallible mutation of its current item and an unconditional return Ok(()). Later elements cannot be processed on that success path.",
+                "Verify whether the contract processes one item or the entire collection. Move the success return outside the loop when every item must be handled.",
+            );
+        }
+    }
+
+    fn check_invariant_sequence(&mut self, first: &Stmt, second: &Stmt, third: Option<&Stmt>) {
+        if let (Some(checked), Some(accessed)) = (unchecked_upper_bound(first), index_access(second))
+            && checked == accessed
+        {
+            self.add(
+                second.span().start().line, RUST_INDEX_UPPER_BOUND_GAP, "Upper Bound Guard Allows Index Equal to Length", super::Severity::High,
+                "An index > collection.len() rejection guard immediately precedes indexing the same collection with that index. Equality is not rejected.",
+                "Use >= for ordinary zero-based indexing, or use get/get_mut and handle absence. Verify custom indexing semantics.",
+            );
+        }
+        if let Some((snapshot, expr)) = local_binding(first)
+            && let Some(receiver) = clone_receiver(expr)
+            && snapshot != receiver
+            && fallible_mutation(second).is_some_and(|call| call.receiver == Some(receiver) && call.argument != snapshot)
+            && third.and_then(returned_ok_name) == Some(snapshot)
+        {
+            self.add(
+                third.map_or(second.span().start().line, |stmt| stmt.span().start().line),
+                RUST_PRE_MUTATION_SNAPSHOT_RETURNED, "Pre-Mutation Snapshot Returned After Mutation", super::Severity::Medium,
+                "A named receiver is cloned, immediately mutated, and the earlier clone is returned as Ok(snapshot). The returned value may not represent the updated state.",
+                "Review the return contract (predecessor versus successor) and clone semantics. Return authoritative updated state if required; retain intentional previous-value results.",
+            );
+        }
+    }
+
     pub(super) fn check_logic_block(&mut self, block: &Block) {
         for (index, pair) in block.stmts.windows(2).enumerate() {
             self.check_flow_pair(&pair[0], &pair[1]);
             self.check_effect_pair(&pair[0], &pair[1]);
+            self.check_invariant_sequence(&pair[0], &pair[1], block.stmts.get(index + 2));
             self.check_stale_validation(&pair[0], &pair[1], &block.stmts[index + 2..]);
             self.check_literal_gap(&pair[0], &block.stmts[index + 1..]);
             if let (Some((first, value)), Some((second, replacement))) =

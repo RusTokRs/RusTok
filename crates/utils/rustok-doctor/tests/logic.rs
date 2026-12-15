@@ -373,3 +373,131 @@ async fn retry(input: Input) -> Result<(), Error> {
     assert!(scan_source(Path::new("tests/flow.rs"), test_source)
         .iter().all(|f| !ids.contains(&f.pattern_id)));
 }
+
+
+#[test]
+fn detects_local_branch_and_invariant_candidates() {
+    let source = r#"
+fn fallback() {
+    let count = match load() {
+        Ok(value) => value,
+        Err(_) => 0,
+    };
+    let result = match write() {
+        Ok(()) => Ok(()),
+        Err(_) => Ok(Default::default()),
+    };
+    let permitted = authorize(user).unwrap_or(true);
+    let valid = items.iter().all(|_| true);
+    let exists = items.iter().any(|_| { false });
+    let empty = items.iter().filter_map(|_| None);
+}
+fn bounds(index: usize, items: Vec<i32>) -> Result<(), Error> {
+    if index > items.len() { return Err(Error); }
+    let item = &items[index];
+    Ok(())
+}
+fn stale(input: Input) -> Result<State, Error> {
+    let previous = state.clone();
+    state.update(input)?;
+    Ok(previous)
+}
+fn first(items: Vec<Input>) -> Result<(), Error> {
+    for item in items {
+        repo.save(item)?;
+        return Ok(());
+    }
+    Ok(())
+}
+"#;
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    for (id, lines) in [
+        ("P-RUST-MATCH-ERROR-FALLBACK", &[5, 9][..]),
+        ("P-RUST-VALIDATION-FAIL-OPEN", &[11][..]),
+        ("P-RUST-CONSTANT-QUANTIFIER", &[12, 13][..]),
+        ("P-RUST-FILTER-MAP-ALWAYS-NONE", &[14][..]),
+        ("P-RUST-INDEX-UPPER-BOUND-GAP", &[18][..]),
+        ("P-RUST-PRE-MUTATION-SNAPSHOT-RETURNED", &[24][..]),
+        ("P-RUST-LOOP-FIRST-SUCCESS", &[29][..]),
+    ] {
+        let matching: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).collect();
+        assert_eq!(matching.iter().map(|f| f.line).collect::<Vec<_>>(), lines, "{id}");
+        assert!(matching.iter().all(|f| f.confidence == Confidence::Heuristic), "{id}");
+    }
+}
+
+#[test]
+fn branch_and_invariant_rules_preserve_distinct_behaviors() {
+    let source = r#"
+fn fallback() {
+    let count = match load() {
+        Ok(value) => value,
+        Err(error) => return Err(error),
+    };
+    let count = match load() {
+        Ok(value) => value,
+        Err(_) => { record_failure(); 0 },
+    };
+    let permitted = authorize(user).unwrap_or(false);
+    let ready = optional.unwrap_or(true);
+    let valid = items.iter().all(|item| validate(item));
+    let exists = items.iter().any(|_| ready);
+    let selected = items.iter().filter_map(|item| Some(item));
+}
+fn bounds(index: usize, items: Vec<i32>) -> Result<(), Error> {
+    if index >= items.len() { return Err(Error); }
+    let item = &items[index];
+    if index > items.len() { return Err(Error); }
+    let other = items.get(index);
+    Ok(())
+}
+fn fresh(input: Input) -> Result<State, Error> {
+    let previous = state.clone();
+    state.update(input)?;
+    Ok(state)
+}
+fn all(items: Vec<Input>) -> Result<(), Error> {
+    for item in items {
+        repo.save(item)?;
+    }
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    fn example() { let _ = items.iter().all(|_| true); }
+}
+"#;
+    let ids = [
+        "P-RUST-MATCH-ERROR-FALLBACK",
+        "P-RUST-VALIDATION-FAIL-OPEN",
+        "P-RUST-CONSTANT-QUANTIFIER",
+        "P-RUST-FILTER-MAP-ALWAYS-NONE",
+        "P-RUST-INDEX-UPPER-BOUND-GAP",
+        "P-RUST-PRE-MUTATION-SNAPSHOT-RETURNED",
+        "P-RUST-LOOP-FIRST-SUCCESS",
+    ];
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    let matches: Vec<_> = findings.iter().filter(|f| ids.contains(&f.pattern_id)).collect();
+    assert!(matches.is_empty(), "{matches:?}");
+    assert!(scan_source(Path::new("tests/branches.rs"), "fn example() { let _ = items.iter().all(|_| true); }")
+        .iter().all(|f| !ids.contains(&f.pattern_id)));
+}
+
+
+#[test]
+fn detects_unit_success_replacing_match_error() {
+    let source = r#"
+fn save() -> Result<(), Error> {
+    match write() {
+        Ok(()) => Ok(()),
+        Err(_) => Ok(()),
+    }
+}
+"#;
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    let lines: Vec<_> = findings.iter()
+        .filter(|f| f.pattern_id == "P-RUST-MATCH-ERROR-FALLBACK")
+        .map(|f| f.line)
+        .collect();
+    assert_eq!(lines, [5]);
+}

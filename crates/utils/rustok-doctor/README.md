@@ -67,6 +67,8 @@ Native local data-flow review additionally recognizes immediately overwritten ar
 
 Native lifecycle review additionally recognizes validation decisions replaced by boolean constants, stale checks before mutation, adjacent fallible mutations of one named target across distinct receivers, immediate reuse of a transaction-named receiver after finalization, direct retries on any error, and success-shaped fields set before fallible mutations. Existing overwritten-calculation and ignored-result-before-success checks also look across at most three unrelated literal bindings; all other intervening statements stop that scan. These patterns do not establish atomicity, compensation, idempotency, resolved types or actual external effects.
 
+Native branch and invariant review additionally recognizes direct match error-to-default/success fallback, validation-like unwrap_or(true), constant all/any predicates, filter_map closures that always discard elements, a narrow exclusive-upper-bound indexing gap, a pre-mutation clone returned after mutation, and a two-statement loop that returns success after its first mutation. Intentional fallback, predecessor return, empty-collection behavior, custom indexing, and complete multi-field validation remain owner-review topics; the checks do not infer type or domain invariants.
+
 Use `--only-new` with a Git base to gate new source findings and keep the
 ordinary diff report available for reviewing existing findings.
 

@@ -863,6 +863,7 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         if is_test_item(&item.attrs) {
             return;
         }
+        self.check_logic_for(item);
         for attribute in &item.attrs {
             self.visit_attribute(attribute);
         }
@@ -1035,6 +1036,7 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         if is_test_item(&item.attrs) {
             return;
         }
+        self.check_logic_method(item);
         let method = item.method.to_string();
         if self.loop_depth > 0 && slice_membership(item) {
             self.add(
@@ -1858,6 +1860,14 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
             );
         }
         visit::visit_expr_binary(self, item);
+    }
+
+    fn visit_expr_match(&mut self, item: &'ast syn::ExprMatch) {
+        if is_test_item(&item.attrs) {
+            return;
+        }
+        self.check_logic_match(item);
+        visit::visit_expr_match(self, item);
     }
 
     fn visit_expr_if(&mut self, item: &'ast ExprIf) {
