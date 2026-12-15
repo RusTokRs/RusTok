@@ -56,6 +56,14 @@ title advance, while other authored copy is preserved. This is the existing
 value-comparison heuristic, not explicit persisted title provenance. The focused
 regression is authored but unrun.
 
+After the transactional event write, changed applications re-read the bounded configuration,
+SKU membership/identities, Product revision and relevant EAV, including removed axes. They
+require the exact approved tuples and positions, retained configuration row identities and
+unchanged removed-axis assignments before recording the result. Contradictory storage
+settlement refuses the transaction as a storage error. The focused planner/settlement regression
+is authored, not executed; this does not establish deferred-constraint or cross-owner runtime
+evidence.
+
 Changed configuration/assignments advance the Product revision, index invalidation and
 `ProductUpdated` event atomically with the existing durable receipt. No-ops still complete their
 receipt without an extra revision/event. The response remains `Vec<VariantAxisConfigResponse>`:
