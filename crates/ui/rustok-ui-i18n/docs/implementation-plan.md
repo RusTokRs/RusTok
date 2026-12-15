@@ -993,3 +993,13 @@ currency numeric inputs and rounding extensions, exact-output scale limits,
 locale data differences, and admission timing remain distinct. This is a
 source-level alignment, not a verified generated distribution or complete
 parity claim. Regression and build verification remain pending.
+
+### Shared percent numeric operand boundary
+
+Fluent PERCENT and NUMBER style percent now use the same safe numeric
+operand boundary as decimal NUMBER, before scaling. Quoted exact decimal
+ratios and direct domain formatting retain their independent wider
+precision contract. This deliberately rejects numeric ratios outside the
+safe ECMAScript integer range; callers needing larger exact values must
+pass decimal strings. Regression cases distinguish input admission from
+large, exact scaled display output. Verification remains pending.

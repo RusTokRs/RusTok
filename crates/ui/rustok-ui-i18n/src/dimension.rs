@@ -24,7 +24,7 @@ use icu_experimental::dimension::percent::formatter::PercentFormatter;
 use icu_locale::Locale;
 
 use crate::decimal::{
-    DecimalFormatError, MAX_FLUENT_FRACTION_DIGITS, bounded_integer, is_safe_fluent_number,
+    DecimalFormatError, MAX_FLUENT_FRACTION_DIGITS, bounded_integer, is_shared_number_operand,
     parse_exact_decimal, round_half_expand,
 };
 use crate::formatting::{FormattingFailure, mark_format_failure};
@@ -216,7 +216,7 @@ fn parse_input(value: &FluentValue<'_>, options: &DimensionOptions) -> Option<De
         FluentValue::String(value) => parse_exact_decimal(value).ok(),
         FluentValue::Number(number)
             if matches!(options, DimensionOptions::Percent { .. })
-                && is_safe_fluent_number(number) =>
+                && is_shared_number_operand(number) =>
         {
             let mut decimal = parse_exact_decimal(&number.value.to_string()).ok()?;
             // A Fluent numeric literal can carry a visible fractional scale.

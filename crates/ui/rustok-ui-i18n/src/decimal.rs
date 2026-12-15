@@ -147,7 +147,7 @@ const MAX_FLUENT_SIGNIFICANT_DIGITS: usize = 21;
 // Raw Fluent interpolation and exact display strings have their own contracts.
 const MAX_SHARED_NUMBER_INTEGER: f64 = 9_007_199_254_740_991.0;
 
-fn is_shared_number_operand(number: &FluentNumber) -> bool {
+pub(crate) fn is_shared_number_operand(number: &FluentNumber) -> bool {
     number.value.abs() <= MAX_SHARED_NUMBER_INTEGER && is_safe_fluent_number(number)
 }
 

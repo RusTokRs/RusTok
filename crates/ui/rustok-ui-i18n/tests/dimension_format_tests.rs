@@ -724,3 +724,50 @@ percent-nested = { PERCENT(NUMBER($n, minimumFractionDigits: 4)) }
         }
     }
 }
+
+#[test]
+fn percent_numeric_operands_share_safe_integer_bounds_but_exact_strings_do_not() {
+    const SOURCE: &str = r#"
+value = { PERCENT($n) }
+alias = { NUMBER($n, style: "percent") }
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en-US", SOURCE)];
+    let eager = UiMessages::new("en-US", BUNDLES);
+    let lazy = LazyUiMessages::new("en-US", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    for key in ["value", "alias"] {
+        let safe = fluent_args!(n = 9_007_199_254_740_991.0);
+        let exact = fluent_args!(n = "9007199254740992");
+        for (args, expected) in [
+            (&safe, "900,719,925,474,099,100%"),
+            (&exact, "900,719,925,474,099,200%"),
+        ] {
+            for result in [
+                eager.try_format(Some("en-US"), key, Some(args)),
+                lazy.try_format(Some("en-US"), key, Some(args)),
+                prepared.try_format(Some("en-US"), key, Some(args)),
+            ] {
+                assert_eq!(result.unwrap(), expected, "{key}");
+            }
+        }
+        for n in [9_007_199_254_740_992.0, -9_007_199_254_740_992.0, 1e-20] {
+            let args = fluent_args!(n = n);
+            for result in [
+                eager.try_format(Some("en-US"), key, Some(&args)),
+                lazy.try_format(Some("en-US"), key, Some(&args)),
+                prepared.try_format(Some("en-US"), key, Some(&args)),
+            ] {
+                assert!(matches!(result, Err(I18nError::NumericFormattingFailed { .. })), "{key}: {n}");
+            }
+        }
+    }
+    use rustok_ui_i18n::{build_fluent_bundle, extract_locale_entry_schemas};
+    for source in [
+        "value = { PERCENT(9007199254740992) }\n",
+        "value = { PERCENT(-9007199254740992) }\n",
+    ] {
+        assert!(matches!(build_fluent_bundle("en", source), Err(BundleBuildError::InvalidNumber { .. })));
+        assert!(matches!(extract_locale_entry_schemas("en", source), Err(BundleBuildError::InvalidNumber { .. })));
+    }
+    assert!(build_fluent_bundle("en", "value = { PERCENT(\"9007199254740992\") }\n").is_ok());
+}

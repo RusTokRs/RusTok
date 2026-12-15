@@ -231,7 +231,8 @@ The direct forms `CURRENCY($amount, currency: "EUR")` and
 `PERCENT($ratio, maximumFractionDigits: 2)` use the same implementation and options,
 except that an explicit `style` option is rejected.
 Currency requires an exact decimal string and rejects rounding options. Percent accepts
-an exact ratio string or a bounded Fluent numeric ratio; optional fraction precision
+an exact ratio string or a bounded Fluent numeric ratio (absolute value at most
+9,007,199,254,740,991 and at most 19 fractional digits); optional fraction precision
 applies after scaling. The maximum clamps the scaled input's visible fractional
 scale without stripping in-range trailing zeroes; the minimum is a padding floor.
 Signed zero is accepted for precision options that permit zero. Percent retains the
