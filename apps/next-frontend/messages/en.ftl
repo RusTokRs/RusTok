@@ -175,8 +175,10 @@ Catalog-resultsRegion = Catalog results
 Catalog-pageNumber = Page { $page }
 Catalog-previousPage = Previous page
 Catalog-nextPage = Next page
-# plural-exempt: displayed result range, not a count noun.
-Catalog-pageStatus = Showing { $first }–{ $last } of { $total } products
+Catalog-pageStatus = { $total ->
+    [one] Showing { $first }–{ $last } of { $total } product
+   *[other] Showing { $first }–{ $last } of { $total } products
+}
 PageBuilder-buyerHandoffError = This purchase link is incomplete or invalid. Please contact the store or open the product page.
 PageBuilder-catalogHandoffError = This catalog link contains invalid filters.
 PageBuilder-productHandoffError = This product link contains an invalid product or variant identifier.
