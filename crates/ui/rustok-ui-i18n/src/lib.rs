@@ -77,14 +77,13 @@ pub use locale::{
 pub use messages::{
     MAX_MESSAGE_KEY_LEN, MAX_SCHEMA_EXPANSION_UNITS, MessageEntrySchema, MessageSchema,
     PreparedUiMessages, ResolvedMessage, SchemaVariablePolicy, UiLocaleTranslator, UiMessages,
-    UiTranslator,
-    extract_locale_entry_schemas, extract_locale_schemas, resolve_fluent_attribute,
+    UiTranslator, extract_locale_entry_schemas, extract_locale_schemas, resolve_fluent_attribute,
     resolve_fluent_attribute_with_locale, resolve_fluent_message,
     resolve_fluent_message_with_locale, try_resolve_fluent_attribute,
     try_resolve_fluent_attribute_with_locale, try_resolve_fluent_message,
-    try_resolve_fluent_message_with_locale, validate_catalog_schemas, validate_catalog_schemas_with_policy,
-    validate_message_attribute,
-    validate_message_key, with_kebab_key,
+    try_resolve_fluent_message_with_locale, validate_catalog_schemas,
+    validate_catalog_schemas_with_policy, validate_message_attribute, validate_message_key,
+    with_kebab_key,
 };
 
 #[cfg(test)]

@@ -612,18 +612,22 @@ pub(crate) fn charge_retained_catalog_schema(
     schemas: &LocaleSchema,
 ) -> Result<(), BundleBuildError> {
     let mut charge = |cost: usize| -> Result<(), BundleBuildError> {
-        *remaining = remaining.checked_sub(cost).ok_or_else(|| {
-            BundleBuildError::SchemaExpansionLimit {
-                locale: locale.to_string(),
-                max_units: MAX_CATALOG_SCHEMA_UNITS,
-            }
-        })?;
+        *remaining =
+            remaining
+                .checked_sub(cost)
+                .ok_or_else(|| BundleBuildError::SchemaExpansionLimit {
+                    locale: locale.to_string(),
+                    max_units: MAX_CATALOG_SCHEMA_UNITS,
+                })?;
         Ok(())
     };
     for (message, entry) in schemas {
         charge(64usize.saturating_add(message.len()))?;
         for (name_len, schema) in entry.value.iter().map(|value| (0, value)).chain(
-            entry.attributes.iter().map(|(name, schema)| (name.len(), schema)),
+            entry
+                .attributes
+                .iter()
+                .map(|(name, schema)| (name.len(), schema)),
         ) {
             charge(64usize.saturating_add(name_len))?;
             for variable in &schema.variables {
@@ -1859,15 +1863,18 @@ pub(crate) fn resolve_candidates_with_provider<'bundle, 'args>(
 mod retained_schema_budget_tests {
     use super::*;
 
-
     #[test]
     fn graph_edges_are_unique_and_keep_exact_pattern_identity() {
         let source = "shared = { $name }\n    .label = { $label }\n-brand = Brand\napp = { shared } { shared } { shared.label } { -brand } { -brand }\n";
         let resource = fluent_syntax::parser::parse(source).unwrap();
-        let app = resource.body.iter().find_map(|entry| match entry {
-            ast::Entry::Message(message) if message.id.name == "app" => message.value.as_ref(),
-            _ => None,
-        }).unwrap();
+        let app = resource
+            .body
+            .iter()
+            .find_map(|entry| match entry {
+                ast::Entry::Message(message) if message.id.name == "app" => message.value.as_ref(),
+                _ => None,
+            })
+            .unwrap();
         let mut contract = PatternContract::default();
         collect_pattern_contract(app, &mut contract);
         assert_eq!(
@@ -1892,8 +1899,8 @@ mod retained_schema_budget_tests {
                 attributes: BTreeMap::from([(String::from("label"), schema)]),
             },
         )]);
-        let per_locale = (64 + "message".len()) + 64 + (64 + "label".len())
-            + 2 * (64 + "name".len());
+        let per_locale =
+            (64 + "message".len()) + 64 + (64 + "label".len()) + 2 * (64 + "name".len());
         let mut remaining = 2 * per_locale;
         charge_retained_catalog_schema("en", &mut remaining, &entries).unwrap();
         charge_retained_catalog_schema("fr", &mut remaining, &entries).unwrap();
@@ -1906,11 +1913,16 @@ mod retained_schema_budget_tests {
     }
     #[test]
     fn retained_budget_counts_empty_values_and_attribute_only_entries() {
-        let empty = MessageSchema { variables: BTreeSet::new() };
+        let empty = MessageSchema {
+            variables: BTreeSet::new(),
+        };
         let entries = BTreeMap::from([
             (
                 String::from("plain"),
-                MessageEntrySchema { value: Some(empty.clone()), attributes: BTreeMap::new() },
+                MessageEntrySchema {
+                    value: Some(empty.clone()),
+                    attributes: BTreeMap::new(),
+                },
             ),
             (
                 String::from("field"),
@@ -1931,5 +1943,4 @@ mod retained_schema_budget_tests {
                 if locale == "en" && max_units == MAX_CATALOG_SCHEMA_UNITS
         ));
     }
-
 }

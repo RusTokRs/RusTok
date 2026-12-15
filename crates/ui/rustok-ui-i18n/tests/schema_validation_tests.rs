@@ -431,7 +431,9 @@ fn subset_policy_allows_omitted_variables_without_weakening_the_default() {
         assert!(value.contains("Ada"));
         assert!(!value.contains("Team"));
         assert_eq!(
-            prepared.try_format_attribute(Some("ru"), "field", "hint", None).unwrap(),
+            prepared
+                .try_format_attribute(Some("ru"), "field", "hint", None)
+                .unwrap(),
             "Hint"
         );
     }
@@ -452,8 +454,11 @@ fn subset_policy_rejects_new_variables_extra_patterns_and_invalid_graphs() {
     ] {
         assert!(
             validate_catalog_schemas_with_policy(
-                &[("en", EN), ("ru", ru)], "en", SchemaVariablePolicy::AllowSubset,
-            ).is_err(),
+                &[("en", EN), ("ru", ru)],
+                "en",
+                SchemaVariablePolicy::AllowSubset,
+            )
+            .is_err(),
             "{ru}"
         );
     }

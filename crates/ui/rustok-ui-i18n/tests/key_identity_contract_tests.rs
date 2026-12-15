@@ -84,7 +84,9 @@ fn explicit_attributes_and_dotted_value_aliases_have_independent_fallbacks() {
         eager.try_format_attribute(Some("ru-RU"), "account", "broken", None),
         lazy.try_format_attribute(Some("ru-RU"), "account", "broken", None),
     ] {
-        assert!(matches!(result, Err(I18nError::FormattingFailed { locale, .. }) if locale == "ru"));
+        assert!(
+            matches!(result, Err(I18nError::FormattingFailed { locale, .. }) if locale == "ru")
+        );
     }
     for value in [
         eager.format_attribute(Some("ru-RU"), "account", "broken", None, "fallback"),
@@ -93,6 +95,13 @@ fn explicit_attributes_and_dotted_value_aliases_have_independent_fallbacks() {
         assert_eq!(value, "fallback");
     }
     let args = fluent_args!(name = "Ada");
-    assert!(eager.try_format_attribute(Some("ru-RU"), "account", "broken", Some(&args)).is_ok());
-    assert!(lazy.try_format_attribute(Some("ru-RU"), "account", "broken", Some(&args)).is_ok());
+    assert!(
+        eager
+            .try_format_attribute(Some("ru-RU"), "account", "broken", Some(&args))
+            .is_ok()
+    );
+    assert!(
+        lazy.try_format_attribute(Some("ru-RU"), "account", "broken", Some(&args))
+            .is_ok()
+    );
 }

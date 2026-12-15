@@ -157,8 +157,12 @@ pub(crate) fn validate_pattern_formatting(
                 }
                 let valid_numeric_call = match id.name {
                     crate::bundle::NUMBER_FUNCTION => valid_number_call(arguments, None),
-                    crate::bundle::CURRENCY_FUNCTION => valid_number_call(arguments, Some("currency")),
-                    crate::bundle::PERCENT_FUNCTION => valid_number_call(arguments, Some("percent")),
+                    crate::bundle::CURRENCY_FUNCTION => {
+                        valid_number_call(arguments, Some("currency"))
+                    }
+                    crate::bundle::PERCENT_FUNCTION => {
+                        valid_number_call(arguments, Some("percent"))
+                    }
                     _ => true,
                 };
                 if !valid_numeric_call {
@@ -170,9 +174,9 @@ pub(crate) fn validate_pattern_formatting(
                 // A direct nested built-in has a known result kind. Reject
                 // impossible compositions at admission instead of trying to
                 // parse localized display text as a domain decimal or date.
-                if let [inner @ ast::InlineExpression::FunctionReference {
-                    id: inner_id, ..
-                }] = arguments.positional.as_slice() {
+                if let [inner @ ast::InlineExpression::FunctionReference { id: inner_id, .. }] =
+                    arguments.positional.as_slice()
+                {
                     let outer_is_date = id.name == crate::bundle::DATETIME_FUNCTION;
                     let outer_is_currency = id.name == crate::bundle::CURRENCY_FUNCTION
                         || (id.name == crate::bundle::NUMBER_FUNCTION

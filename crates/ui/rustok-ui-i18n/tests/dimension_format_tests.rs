@@ -440,7 +440,12 @@ ratio = { NUMBER($ratio, style: "percent", minimumFractionDigits: 2, maximumFrac
     // Shared vectors with next-fluent's explicit CURRENCY/PERCENT options.
     // The common subset supplies money scale from the domain, not ISO defaults.
     for (key, arg, value, expected) in [
-        ("money", "amount", "9007199254740993.2500", "$9,007,199,254,740,993.2500"),
+        (
+            "money",
+            "amount",
+            "9007199254740993.2500",
+            "$9,007,199,254,740,993.2500",
+        ),
         ("money", "amount", "-12.3400", "-$12.3400"),
         ("money", "amount", "00012.3400", "$12.3400"),
         ("ratio", "ratio", "0.12505", "12.51%"),
@@ -475,7 +480,11 @@ nested = { PERCENT(NUMBER($n, minimumFractionDigits: 4)) }
     let eager = UiMessages::new("en-US", BUNDLES);
     let lazy = LazyUiMessages::new("en-US", BUNDLES);
     let prepared = eager.prepare().unwrap();
-    let args = fluent_args!(amount = "9007199254740993.25", ratio = "-0.12505", n = 0.125);
+    let args = fluent_args!(
+        amount = "9007199254740993.25",
+        ratio = "-0.12505",
+        n = 0.125
+    );
     for locale in ["en-US", "de-DE"] {
         for (direct, style) in [("money", "money-style"), ("ratio", "ratio-style")] {
             let expected = eager.try_format(Some(locale), style, Some(&args)).unwrap();
@@ -488,10 +497,24 @@ nested = { PERCENT(NUMBER($n, minimumFractionDigits: 4)) }
             }
         }
     }
-    assert_eq!(prepared.try_format(Some("en-US"), "money", Some(&args)).unwrap(),
-        "$9,007,199,254,740,993.25");
-    assert_eq!(prepared.try_format(Some("en-US"), "ratio", Some(&args)).unwrap(), "-12.51%");
-    assert_eq!(prepared.try_format(Some("en-US"), "nested", Some(&args)).unwrap(), "12.50%");
+    assert_eq!(
+        prepared
+            .try_format(Some("en-US"), "money", Some(&args))
+            .unwrap(),
+        "$9,007,199,254,740,993.25"
+    );
+    assert_eq!(
+        prepared
+            .try_format(Some("en-US"), "ratio", Some(&args))
+            .unwrap(),
+        "-12.51%"
+    );
+    assert_eq!(
+        prepared
+            .try_format(Some("en-US"), "nested", Some(&args))
+            .unwrap(),
+        "12.50%"
+    );
     for (key, invalid) in [
         ("money", fluent_args!(amount = 12.5)),
         ("money", fluent_args!(amount = "NaN")),
@@ -502,9 +525,15 @@ nested = { PERCENT(NUMBER($n, minimumFractionDigits: 4)) }
             lazy.try_format(Some("en-US"), key, Some(&invalid)),
             prepared.try_format(Some("en-US"), key, Some(&invalid)),
         ] {
-            assert!(matches!(result, Err(I18nError::NumericFormattingFailed { .. })));
+            assert!(matches!(
+                result,
+                Err(I18nError::NumericFormattingFailed { .. })
+            ));
         }
-        assert_eq!(eager.format(Some("en-US"), key, Some(&invalid), "fallback"), "fallback");
+        assert_eq!(
+            eager.format(Some("en-US"), key, Some(&invalid), "fallback"),
+            "fallback"
+        );
     }
 }
 
@@ -526,8 +555,20 @@ fn direct_display_functions_reject_invalid_catalog_options_and_selectors() {
         "value = { CURRENCY($n, currency: \"USD\") ->\n    [one] one\n   *[other] other\n}",
     ] {
         let source = format!("{source}\n");
-        assert!(matches!(build_fluent_bundle("en", &source), Err(BundleBuildError::InvalidNumber { .. })), "{source}");
-        assert!(matches!(extract_locale_entry_schemas("en", &source), Err(BundleBuildError::InvalidNumber { .. })), "{source}");
+        assert!(
+            matches!(
+                build_fluent_bundle("en", &source),
+                Err(BundleBuildError::InvalidNumber { .. })
+            ),
+            "{source}"
+        );
+        assert!(
+            matches!(
+                extract_locale_entry_schemas("en", &source),
+                Err(BundleBuildError::InvalidNumber { .. })
+            ),
+            "{source}"
+        );
     }
 }
 
@@ -592,12 +633,30 @@ fn impossible_direct_formatter_compositions_fail_at_admission() {
         r#"value = { NUMBER(DATETIME($n)) }"#,
     ] {
         let source = format!("{source}\n");
-        assert!(matches!(build_fluent_bundle("en", &source), Err(BundleBuildError::InvalidNumber { .. })), "{source}");
-        assert!(matches!(extract_locale_entry_schemas("en", &source), Err(BundleBuildError::InvalidNumber { .. })), "{source}");
+        assert!(
+            matches!(
+                build_fluent_bundle("en", &source),
+                Err(BundleBuildError::InvalidNumber { .. })
+            ),
+            "{source}"
+        );
+        assert!(
+            matches!(
+                extract_locale_entry_schemas("en", &source),
+                Err(BundleBuildError::InvalidNumber { .. })
+            ),
+            "{source}"
+        );
     }
     let source = "value = { DATETIME(PERCENT($n)) }\n";
-    assert!(matches!(build_fluent_bundle("en", source), Err(BundleBuildError::InvalidDateTime { .. })));
-    assert!(matches!(extract_locale_entry_schemas("en", source), Err(BundleBuildError::InvalidDateTime { .. })));
+    assert!(matches!(
+        build_fluent_bundle("en", source),
+        Err(BundleBuildError::InvalidDateTime { .. })
+    ));
+    assert!(matches!(
+        extract_locale_entry_schemas("en", source),
+        Err(BundleBuildError::InvalidDateTime { .. })
+    ));
     for source in [
         "value = { NUMBER(NUMBER($n)) }\n",
         "value = { PERCENT(NUMBER($n)) }\n",
@@ -605,7 +664,10 @@ fn impossible_direct_formatter_compositions_fail_at_admission() {
         "value = { DATETIME(DATETIME($n)) }\n",
     ] {
         assert!(build_fluent_bundle("en", source).is_ok(), "{source}");
-        assert!(extract_locale_entry_schemas("en", source).is_ok(), "{source}");
+        assert!(
+            extract_locale_entry_schemas("en", source).is_ok(),
+            "{source}"
+        );
     }
 }
 
@@ -640,23 +702,44 @@ field = Field
             prepared.try_format(Some("de"), key, Some(&args)),
         ] {
             if key == "date" {
-                assert!(matches!(result, Err(I18nError::DateTimeFormattingFailed { .. })));
+                assert!(matches!(
+                    result,
+                    Err(I18nError::DateTimeFormattingFailed { .. })
+                ));
             } else {
-                assert!(matches!(result, Err(I18nError::NumericFormattingFailed { .. })));
+                assert!(matches!(
+                    result,
+                    Err(I18nError::NumericFormattingFailed { .. })
+                ));
             }
         }
-        assert_eq!(eager.format(Some("de"), key, Some(&args), "terminal fallback"), "terminal fallback");
+        assert_eq!(
+            eager.format(Some("de"), key, Some(&args), "terminal fallback"),
+            "terminal fallback"
+        );
     }
     for result in [
         eager.try_format_attribute(Some("de"), "field", "label", Some(&args)),
         lazy.try_format_attribute(Some("de"), "field", "label", Some(&args)),
         prepared.try_format_attribute(Some("de"), "field", "label", Some(&args)),
     ] {
-        assert!(matches!(result, Err(I18nError::NumericFormattingFailed { .. })));
+        assert!(matches!(
+            result,
+            Err(I18nError::NumericFormattingFailed { .. })
+        ));
     }
-    assert_eq!(prepared.try_format(Some("de"), "missing", None).unwrap(), "Missing only in primary");
+    assert_eq!(
+        prepared.try_format(Some("de"), "missing", None).unwrap(),
+        "Missing only in primary"
+    );
     let valid = fluent_args!(n = 1);
-    assert_eq!(prepared.try_format(Some("de"), "number", Some(&valid)).unwrap().replace(['\u{2068}', '\u{2069}'], ""), "Prefix 1 suffix");
+    assert_eq!(
+        prepared
+            .try_format(Some("de"), "number", Some(&valid))
+            .unwrap()
+            .replace(['\u{2068}', '\u{2069}'], ""),
+        "Prefix 1 suffix"
+    );
 }
 
 #[test]
@@ -757,7 +840,10 @@ alias = { NUMBER($n, style: "percent") }
                 lazy.try_format(Some("en-US"), key, Some(&args)),
                 prepared.try_format(Some("en-US"), key, Some(&args)),
             ] {
-                assert!(matches!(result, Err(I18nError::NumericFormattingFailed { .. })), "{key}: {n}");
+                assert!(
+                    matches!(result, Err(I18nError::NumericFormattingFailed { .. })),
+                    "{key}: {n}"
+                );
             }
         }
     }
@@ -766,8 +852,14 @@ alias = { NUMBER($n, style: "percent") }
         "value = { PERCENT(9007199254740992) }\n",
         "value = { PERCENT(-9007199254740992) }\n",
     ] {
-        assert!(matches!(build_fluent_bundle("en", source), Err(BundleBuildError::InvalidNumber { .. })));
-        assert!(matches!(extract_locale_entry_schemas("en", source), Err(BundleBuildError::InvalidNumber { .. })));
+        assert!(matches!(
+            build_fluent_bundle("en", source),
+            Err(BundleBuildError::InvalidNumber { .. })
+        ));
+        assert!(matches!(
+            extract_locale_entry_schemas("en", source),
+            Err(BundleBuildError::InvalidNumber { .. })
+        ));
     }
     assert!(build_fluent_bundle("en", "value = { PERCENT(\"9007199254740992\") }\n").is_ok());
 }

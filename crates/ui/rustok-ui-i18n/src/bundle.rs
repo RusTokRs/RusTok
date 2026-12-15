@@ -144,7 +144,10 @@ fn build_fluent_bundle_with_schema(
             locale: normalized_locale.to_string(),
             errors: vec![error],
         })?;
-    for (name, style) in [(CURRENCY_FUNCTION, "currency"), (PERCENT_FUNCTION, "percent")] {
+    for (name, style) in [
+        (CURRENCY_FUNCTION, "currency"),
+        (PERCENT_FUNCTION, "percent"),
+    ] {
         let dimensions = Arc::clone(&dimensions);
         bundle
             .add_function(name, move |positional, named| {

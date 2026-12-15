@@ -481,7 +481,9 @@ pub(crate) fn valid_number_call(
         ast::InlineExpression::StringLiteral { .. } => false,
         ast::InlineExpression::NumberLiteral { value } => {
             valid_number_literal(value)
-                && value.parse::<FluentNumber>().is_ok_and(|number| is_shared_number_operand(&number))
+                && value
+                    .parse::<FluentNumber>()
+                    .is_ok_and(|number| is_shared_number_operand(&number))
         }
         _ => true,
     };

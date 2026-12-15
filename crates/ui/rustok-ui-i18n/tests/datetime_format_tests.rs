@@ -868,7 +868,9 @@ missing-time = { DATETIME(DATETIME($civil), timeStyle: "short") }
         wall = "1970-01-01T09:00:00",
     );
     let civil = UiDateTimeFormatter::new("en-GB", Some(UiDateStyle::Medium), None)
-        .unwrap().format("2025-01-15").unwrap();
+        .unwrap()
+        .format("2025-01-15")
+        .unwrap();
     for (key, expected) in [
         ("zone", "00:00:00"),
         ("inherited", "09:00"),
@@ -890,9 +892,15 @@ missing-time = { DATETIME(DATETIME($civil), timeStyle: "short") }
             lazy.try_format(Some("en-GB"), key, Some(&args)),
             prepared.try_format(Some("en-GB"), key, Some(&args)),
         ] {
-            assert!(matches!(result, Err(I18nError::DateTimeFormattingFailed { .. })), "{key}");
+            assert!(
+                matches!(result, Err(I18nError::DateTimeFormattingFailed { .. })),
+                "{key}"
+            );
         }
-        assert_eq!(eager.format(Some("en-GB"), key, Some(&args), "fallback"), "fallback");
+        assert_eq!(
+            eager.format(Some("en-GB"), key, Some(&args), "fallback"),
+            "fallback"
+        );
     }
 }
 
@@ -900,8 +908,14 @@ missing-time = { DATETIME(DATETIME($civil), timeStyle: "short") }
 fn datetime_display_values_are_not_direct_selectors() {
     use rustok_ui_i18n::{build_fluent_bundle, extract_locale_entry_schemas};
     let source = "value = { DATETIME($instant) ->\n    [one] one\n   *[other] other\n}\n";
-    assert!(matches!(build_fluent_bundle("en", source), Err(BundleBuildError::InvalidDateTime { .. })));
-    assert!(matches!(extract_locale_entry_schemas("en", source), Err(BundleBuildError::InvalidDateTime { .. })));
+    assert!(matches!(
+        build_fluent_bundle("en", source),
+        Err(BundleBuildError::InvalidDateTime { .. })
+    ));
+    assert!(matches!(
+        extract_locale_entry_schemas("en", source),
+        Err(BundleBuildError::InvalidDateTime { .. })
+    ));
 }
 
 #[test]
@@ -957,15 +971,33 @@ tokyo = { DATETIME($date, timeStyle: "medium", hourCycle: "h23", timeZone: "Asia
             lazy.try_format(Some("en-GB"), key, Some(&args)),
             prepared.try_format(Some("en-GB"), key, Some(&args)),
         ] {
-            assert!(matches!(result, Err(I18nError::DateTimeFormattingFailed { .. })), "{key}: {date}");
+            assert!(
+                matches!(result, Err(I18nError::DateTimeFormattingFailed { .. })),
+                "{key}: {date}"
+            );
         }
-        assert_eq!(eager.format(Some("en-GB"), key, Some(&args), "fallback"), "fallback");
+        assert_eq!(
+            eager.format(Some("en-GB"), key, Some(&args), "fallback"),
+            "fallback"
+        );
     }
     // Direct domain-facing formatting continues to resolve unambiguous wall times.
-    let direct = UiDateTimeFormatter::new("en-GB-u-hc-h23", None, Some(UiTimeStyle::Medium)).unwrap();
-    assert_eq!(direct.format_in_time_zone("2025-01-15T12:00:00", "America/New_York").unwrap(), "12:00:00");
-    assert_eq!(direct.format_in_time_zone("2025-03-09T02:30:00", "America/New_York"), Err(DateTimeFormatError::NonexistentLocalTime));
-    assert_eq!(direct.format_in_time_zone("2025-11-02T01:30:00", "America/New_York"), Err(DateTimeFormatError::AmbiguousLocalTime));
+    let direct =
+        UiDateTimeFormatter::new("en-GB-u-hc-h23", None, Some(UiTimeStyle::Medium)).unwrap();
+    assert_eq!(
+        direct
+            .format_in_time_zone("2025-01-15T12:00:00", "America/New_York")
+            .unwrap(),
+        "12:00:00"
+    );
+    assert_eq!(
+        direct.format_in_time_zone("2025-03-09T02:30:00", "America/New_York"),
+        Err(DateTimeFormatError::NonexistentLocalTime)
+    );
+    assert_eq!(
+        direct.format_in_time_zone("2025-11-02T01:30:00", "America/New_York"),
+        Err(DateTimeFormatError::AmbiguousLocalTime)
+    );
 }
 
 #[test]
@@ -976,8 +1008,14 @@ fn fluent_datetime_rejects_even_unambiguous_civil_literals_with_zone() {
         "value = { DATETIME(\"2025-01-15T12:00:00.123\", timeZone: \"America/New_York\") }\n",
         "value = { DATETIME(\"2025-01-15\", timeZone: \"UTC\") }\n",
     ] {
-        assert!(matches!(build_fluent_bundle("en", source), Err(BundleBuildError::InvalidDateTime { .. })));
-        assert!(matches!(extract_locale_entry_schemas("en", source), Err(BundleBuildError::InvalidDateTime { .. })));
+        assert!(matches!(
+            build_fluent_bundle("en", source),
+            Err(BundleBuildError::InvalidDateTime { .. })
+        ));
+        assert!(matches!(
+            extract_locale_entry_schemas("en", source),
+            Err(BundleBuildError::InvalidDateTime { .. })
+        ));
     }
 }
 
@@ -1039,14 +1077,20 @@ nested = { DATETIME(DATETIME($date, dateStyle: "long", calendar: "buddhist", num
         ] {
             let locale = format!("en-US-u-ca-{calendar}-nu-latn");
             let expected = UiDateTimeFormatter::new(&locale, Some(UiDateStyle::Long), None)
-                .unwrap().format(instant).unwrap();
+                .unwrap()
+                .format(instant)
+                .unwrap();
             assert!(expected.contains(year), "{key}: {expected}");
             for result in [
                 eager.try_format(Some(requested), key, Some(&args)),
                 lazy.try_format(Some(requested), key, Some(&args)),
                 prepared.try_format(Some(requested), key, Some(&args)),
             ] {
-                assert_eq!(strip_isolates(&result.unwrap()), expected, "{requested}: {key}");
+                assert_eq!(
+                    strip_isolates(&result.unwrap()),
+                    expected,
+                    "{requested}: {key}"
+                );
             }
         }
         for (key, expected) in [
@@ -1060,7 +1104,11 @@ nested = { DATETIME(DATETIME($date, dateStyle: "long", calendar: "buddhist", num
                 lazy.try_format(Some(requested), key, Some(&args)),
                 prepared.try_format(Some(requested), key, Some(&args)),
             ] {
-                assert_eq!(strip_isolates(&result.unwrap()), expected, "{requested}: {key}");
+                assert_eq!(
+                    strip_isolates(&result.unwrap()),
+                    expected,
+                    "{requested}: {key}"
+                );
             }
         }
     }

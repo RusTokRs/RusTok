@@ -21,8 +21,7 @@ use crate::error::{BundleBuildError, I18nError};
 use crate::locale::{locale_candidates, parse_language_identifier};
 use crate::messages::{
     ConcurrentFluentBundle, MessagePart, PreparedUiMessages, ResolvedMessage, SchemaVariablePolicy,
-    UiMessages,
-    effective_locale, normalize_default_locale, resolve_candidates_with_provider,
+    UiMessages, effective_locale, normalize_default_locale, resolve_candidates_with_provider,
     try_resolve_candidates_with_provider,
 };
 

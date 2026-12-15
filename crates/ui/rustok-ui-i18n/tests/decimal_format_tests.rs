@@ -1150,9 +1150,15 @@ raw = { $n }
             lazy.try_format(Some("en-US"), key, Some(&args)),
             prepared.try_format(Some("en-US"), key, Some(&args)),
         ] {
-            assert!(matches!(result, Err(I18nError::NumericFormattingFailed { .. })), "{key}: {n}");
+            assert!(
+                matches!(result, Err(I18nError::NumericFormattingFailed { .. })),
+                "{key}: {n}"
+            );
         }
-        assert_eq!(eager.format(Some("en-US"), key, Some(&args), "fallback"), "fallback");
+        assert_eq!(
+            eager.format(Some("en-US"), key, Some(&args), "fallback"),
+            "fallback"
+        );
     }
 }
 
@@ -1167,8 +1173,20 @@ fn decimal_number_rejects_unsafe_integer_literals_at_catalog_admission() {
         "0.00000000000000000001",
     ] {
         let source = format!("value = {{ NUMBER({literal}) }}\n");
-        assert!(matches!(build_fluent_bundle("en", &source), Err(BundleBuildError::InvalidNumber { .. })), "{source}");
-        assert!(matches!(extract_locale_entry_schemas("en", &source), Err(BundleBuildError::InvalidNumber { .. })), "{source}");
+        assert!(
+            matches!(
+                build_fluent_bundle("en", &source),
+                Err(BundleBuildError::InvalidNumber { .. })
+            ),
+            "{source}"
+        );
+        assert!(
+            matches!(
+                extract_locale_entry_schemas("en", &source),
+                Err(BundleBuildError::InvalidNumber { .. })
+            ),
+            "{source}"
+        );
     }
     let source = "value = { NUMBER(9007199254740991, useGrouping: \"false\") }\n";
     assert!(build_fluent_bundle("en", source).is_ok());
@@ -1267,7 +1285,9 @@ category = { NUMBER(1.0000) ->
 
 #[test]
 fn external_numeric_metadata_rejects_currency_display_in_decimal_domain() {
-    use fluent_bundle::types::{FluentNumber, FluentNumberCurrencyDisplayStyle, FluentNumberOptions};
+    use fluent_bundle::types::{
+        FluentNumber, FluentNumberCurrencyDisplayStyle, FluentNumberOptions,
+    };
     let number = FluentNumber::new(
         0.125,
         FluentNumberOptions {
@@ -1284,8 +1304,15 @@ percent = { PERCENT($n) }
 "#;
     let messages = UiMessages::new("en-US", &[("en-US", SOURCE)]);
     for key in ["number", "percent"] {
-        assert!(messages.try_format(Some("en-US"), key, Some(&args)).is_err());
-        assert_eq!(messages.format(Some("en-US"), key, Some(&args), "fallback"), "fallback");
+        assert!(
+            messages
+                .try_format(Some("en-US"), key, Some(&args))
+                .is_err()
+        );
+        assert_eq!(
+            messages.format(Some("en-US"), key, Some(&args), "fallback"),
+            "fallback"
+        );
     }
 }
 

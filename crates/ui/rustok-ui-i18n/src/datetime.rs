@@ -371,7 +371,10 @@ fn resolve_local_instant(
     }
 }
 
-fn resolve_zoned_instant(value: &str, zone: Tz) -> Result<ChronoDateTime<Utc>, DateTimeFormatError> {
+fn resolve_zoned_instant(
+    value: &str,
+    zone: Tz,
+) -> Result<ChronoDateTime<Utc>, DateTimeFormatError> {
     // Maximum length: 19 base + 10 fraction + 6 offset. Validate the exact
     // ASCII grammar ourselves because Chrono accepts more ISO spellings.
     if value.len() == 10 {
@@ -541,9 +544,9 @@ enum DateTimeInput {
 // The strict ISO parser validates the entire string separately. This helper
 // only distinguishes an explicit instant from civil fields.
 fn has_explicit_offset(value: &str) -> bool {
-    value.get(19..).is_some_and(|suffix| {
-        suffix.ends_with('Z') || suffix.contains('+') || suffix.contains('-')
-    })
+    value
+        .get(19..)
+        .is_some_and(|suffix| suffix.ends_with('Z') || suffix.contains('+') || suffix.contains('-'))
 }
 
 impl DateTimeInput {
@@ -563,7 +566,9 @@ impl DateTimeInput {
             }
             FluentValue::Number(number) if is_safe_fluent_number(number) => {
                 let millis = unix_millis_from_number(number.value)?;
-                Some(Self::Instant(ChronoDateTime::from_timestamp_millis(millis)?))
+                Some(Self::Instant(ChronoDateTime::from_timestamp_millis(
+                    millis,
+                )?))
             }
             _ => None,
         }
@@ -693,9 +698,13 @@ impl DateTimeCache {
         let result = (|| {
             let [value] = positional else { return None };
             let inherited = match value {
-                FluentValue::Custom(value) => {
-                    Some(&value.as_ref().as_any().downcast_ref::<DateTimeValue>()?.options)
-                }
+                FluentValue::Custom(value) => Some(
+                    &value
+                        .as_ref()
+                        .as_any()
+                        .downcast_ref::<DateTimeValue>()?
+                        .options,
+                ),
                 _ => None,
             };
             let options = parse_styles(named, inherited)?;
@@ -723,7 +732,11 @@ impl DateTimeCache {
             .as_ref()
             .ok()?;
             let display = input.format(formatter, zone).ok()?;
-            Some(DateTimeValue { input, options, display })
+            Some(DateTimeValue {
+                input,
+                options,
+                display,
+            })
         })();
         match result {
             Some(value) => FluentValue::Custom(Box::new(value)),
