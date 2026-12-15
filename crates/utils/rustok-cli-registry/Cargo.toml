@@ -17,6 +17,13 @@ workspace = true
 
 [features]
 default = ["full-distribution"]
+content = [
+    "dep:rustok-blog-cli",
+    "dep:rustok-media-cli",
+    "dep:rustok-profiles-cli",
+    "dep:rustok-social-graph-cli",
+    "rustok-installer-cli/content",
+]
 digital-case = ["dep:rustok-media-cli", "rustok-installer-cli/digital-case"]
 full-distribution = [
     "rustok-cli-platform/full-distribution",

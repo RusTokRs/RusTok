@@ -158,14 +158,14 @@ mod tests {
     }
 
     #[test]
-    fn content_release_selects_only_core_and_editorial_owners() {
+    fn content_release_selects_only_reviewed_owners() {
         use std::collections::BTreeSet;
 
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let core = rustok_manifest::load_modules_manifest(root.join("modules.browser-smoke.toml"))
             .unwrap();
-        let content = rustok_manifest::load_modules_manifest(root.join("modules.content.toml"))
-            .unwrap();
+        let content =
+            rustok_manifest::load_modules_manifest(root.join("modules.content.toml")).unwrap();
         let source = rustok_manifest::load_modules_manifest(root.join("modules.toml")).unwrap();
         validate_modules_manifest(&content).unwrap();
         let cargo = include_str!("../../../../../apps/server/Cargo.toml");
@@ -175,18 +175,44 @@ mod tests {
             graph.effective_module_slugs(&roots).unwrap()
         };
 
-        let editorial: BTreeSet<_> = [
-            "blog", "comments", "content", "forms", "media", "page_builder", "pages", "seo",
+        let content_owners: BTreeSet<_> = [
+            "blog",
+            "comments",
+            "content",
+            "flex",
+            "forms",
+            "forum",
+            "media",
+            "moderation",
+            "navigation",
+            "notifications",
+            "page_builder",
+            "profiles",
+            "pages",
+            "reactions",
+            "seo",
+            "social_graph",
             "taxonomy",
         ]
         .into_iter()
         .collect();
         assert_eq!(
-            content.modules.keys().map(String::as_str).collect::<BTreeSet<_>>(),
-            core.modules.keys().map(String::as_str).chain(editorial.iter().copied()).collect()
+            content
+                .modules
+                .keys()
+                .map(String::as_str)
+                .collect::<BTreeSet<_>>(),
+            core.modules
+                .keys()
+                .map(String::as_str)
+                .chain(content_owners.iter().copied())
+                .collect()
         );
-        for slug in &editorial {
-            assert_eq!(content.modules[*slug].depends_on, source.modules[*slug].depends_on, "{slug}");
+        for slug in &content_owners {
+            assert_eq!(
+                content.modules[*slug].depends_on, source.modules[*slug].depends_on,
+                "{slug}"
+            );
         }
         for (slug, spec) in &core.modules {
             assert_eq!(content.modules[slug].required, spec.required, "{slug}");
@@ -195,11 +221,16 @@ mod tests {
         let actual = select(&content);
         assert!(base.is_subset(&actual));
         assert_eq!(
-            actual.difference(&base).map(String::as_str).collect::<BTreeSet<_>>(),
-            editorial
+            actual
+                .difference(&base)
+                .map(String::as_str)
+                .collect::<BTreeSet<_>>(),
+            content_owners
         );
         assert_eq!(
-            content.settings.and_then(|settings| settings.default_enabled),
+            content
+                .settings
+                .and_then(|settings| settings.default_enabled),
             Some(Vec::new())
         );
     }

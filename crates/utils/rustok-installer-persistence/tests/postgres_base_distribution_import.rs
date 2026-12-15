@@ -114,11 +114,11 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target() -> Result
         return Err("the other profile check requires the stock installer CLI".into());
     }
     let profile = std::env::var("RUSTOK_STOCK_INSTALL_PROFILE").unwrap_or_else(|_| "core".into());
-    let digital_case = match profile.as_str() {
-        "core" => false,
-        "digital_case" => true,
-        _ => return Err("unsupported stock install fixture profile".into()),
-    };
+    if !matches!(profile.as_str(), "core" | "digital_case" | "content") {
+        return Err("unsupported stock install fixture profile".into());
+    }
+    let content = profile == "content";
+    let digital_case = profile == "digital_case";
     let stock = if stock_cli.is_some() {
         let core = PathBuf::from(
             std::env::var_os("RUSTOK_NATIVE_STARTUP_PROBE_TEST_BINARY")
@@ -530,33 +530,50 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target() -> Result
                 native_handoff::Fixture::verify_installed_login(ingress, &password).await
                     .map_err(|error| format!("after the refused apply: {error}"))?;
                 println!("PASS: repeat stock apply refused before writes; existing Active rollout still serves");
-                native_handoff::Fixture::verify_installed_admin(ingress, &password, digital_case).await
+                native_handoff::Fixture::verify_installed_admin(ingress, &password, &profile).await
                     .map_err(|error| format!("Active module catalog: {error}"))?;
                 Ok(())
             }).await?;
-            for table in [
-                "forum_categories", "nodes", "carts", "products",
-                "orders", "scripts", "workflows", "taxonomy_terms",
-            ] {
+            let (absent, present): (&[&str], &[&str]) = if content {
+                // Moderation selects historical Checkout migrations, not Checkout runtime.
+                (&["accounting_journal_transactions", "scripts", "workflows"],
+                 &["forum_categories", "nodes", "taxonomy_terms", "comments", "profiles",
+                   "menus", "media_assets", "flex_attached_field_definitions"])
+            } else if digital_case {
+                (&["forum_categories", "nodes", "carts", "products", "orders", "scripts",
+                   "workflows", "taxonomy_terms"],
+                 &["media_assets", "accounting_journal_transactions", "flex_attached_field_definitions",
+                   "digital_key_units"])
+            } else {
+                (&["forum_categories", "nodes", "carts", "products", "orders", "scripts",
+                   "workflows", "taxonomy_terms", "media_assets", "accounting_journal_transactions"],
+                 &[])
+            };
+            for &table in absent {
                 assert_postgres_table_missing(&target_db, table).await?;
             }
-            if digital_case {
+            {
                 use sea_orm::{ConnectionTrait, DbBackend, Statement};
-                for table in [
-                    "media_assets", "accounting_journal_transactions", "flex_attached_field_definitions",
-                    "digital_key_units",
-                ] {
+                for &table in present {
                     let row = target_db.query_one_raw(Statement::from_sql_and_values(
                         DbBackend::Postgres,
                         "SELECT to_regclass($1) IS NOT NULL AS exists",
                         [format!("public.{table}").into()],
                     )).await?.ok_or("Digital Case relation check returned no row")?;
-                    assert!(row.try_get::<bool>("", "exists")?, "Digital Case did not install {table}");
+                    assert!(row.try_get::<bool>("", "exists")?, "stock CLI did not install {table}");
                 }
-            } else {
-                for table in ["media_assets", "accounting_journal_transactions"] {
-                    assert_postgres_table_missing(&target_db, table).await?;
-                }
+            }
+            if content {
+                use rustok_migrations::verification::observe_postgres_migration_journal;
+                // The real scoped server has already become Active with auto-migration
+                // disabled, so these are the CLI's entries verified by the server.
+                let versions: Vec<_> = observe_postgres_migration_journal(&target_db)
+                    .await?.into_iter().map(|(version, _)| version).collect();
+                assert_eq!(versions.iter().filter(|version| version.starts_with(
+                    "m20250101_000000_bind_standard_scope_"
+                )).count(), 1, "Content must install one scoped Standard journal");
+                assert!(!versions.iter().any(|version| version == "m20250101_000000_bind_iggy_installation_schema"));
+                println!("Content Standard journal: {}", serde_json::to_string(&versions)?);
             }
             process.kill().await?;
             wrong_db.close().await?;

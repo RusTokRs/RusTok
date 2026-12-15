@@ -18,6 +18,7 @@ workspace = true
 [features]
 default = ["full-distribution"]
 full-distribution = ["rustok-cli-registry/full-distribution"]
+content = ["rustok-cli-registry/content"]
 digital-case = ["rustok-cli-registry/digital-case"]
 # Explicit opt-in; the standard installer schema remains the default.
 iggy-schema = ["rustok-cli-registry/iggy-schema"]

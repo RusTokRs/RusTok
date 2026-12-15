@@ -76,10 +76,11 @@ RusToK defines 6 standard platform distribution profiles:
 - **Included Modules:**
   - *All `core` modules*
   - **Publishing:** `rustok-content`, `rustok-pages`, `rustok-page-builder`, `rustok-blog`
-  - **Rich Media & Assets:** `rustok-media`, `rustok-storage`, `rustok-taxonomy`
-  - **Interactivity:** `rustok-comments`, `rustok-forms`, `rustok-seo`
-  - **Localization:** `rustok-translation`
-- **Excluded:** Cart, checkout, payments, inventory, messenger, video calls.
+  - **Rich Media & Taxonomy:** `rustok-media`, `rustok-taxonomy`
+  - **Discussion:** `rustok-forum`, `rustok-comments`, `rustok-reactions`, `rustok-moderation`, `rustok-notifications`
+  - **Public author profiles:** `rustok-profiles` and its `rustok-social-graph` dependency
+  - **Site tools:** `rustok-navigation`, `rustok-forms`, `rustok-seo`, `flex`
+- **Excluded runtimes:** Cart, checkout, payments, inventory, Groups, Messenger, and Calls.
 
 ### 2.4 Profile: `social` (Community & Social Hub)
 - **Target:** Public or private community forums, member portals, discussion clubs.
@@ -126,8 +127,10 @@ RusToK defines 6 standard platform distribution profiles:
 | `cart` / `order` / `payment` / `fulfillment` | ❌ | ✅ | ❌ | ❌ | ❌ | ✅ |
 | `content` / `pages` / `blog` | ❌ | ❌ | ✅ | ❌ | ❌ | ✅ |
 | `page-builder` / `seo` / `forms` | ❌ | ❌ | ✅ | ❌ | ❌ | ✅ |
-| `profiles` / `social-graph` / `groups` | ❌ | ❌ | ❌ | ✅ | ✅ | ✅ |
-| `forum` / `moderation` | ❌ | ❌ | ❌ | ✅ | ❌ | ✅ |
+| `profiles` / `social_graph` | ❌ | ❌ | ✅ | ✅ | ✅ | ✅ |
+| `groups` | ❌ | ❌ | ❌ | ✅ | ✅ | ✅ |
+| `forum` / `moderation` | ❌ | ❌ | ✅ | ✅ | ❌ | ✅ |
+| `navigation` | ❌ | ❌ | ✅ | ❌ | ❌ | ✅ |
 | `messenger` | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
 | `docs` / `calls` / `calendar` / `tasks` | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
 | `ai` / `mcp` | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
@@ -169,12 +172,30 @@ owns the install and rollout steps.
 ### Content build input
 
 [The Content release manifest](../../modules.content.toml) adds the editorial
-owners to the current Core composition: Content, Pages, Page Builder, Blog,
-Comments, Forms, SEO, Media, and Taxonomy. Translation is already in Core;
-Storage is a library, not a separate entry in this manifest. The input
-selects the native server with no embedded UI and does not change tenant
-enablement. It does not select a setup-wizard preset or prove an installable
-release.
+and discussion owners to the current Core composition: Content, Pages,
+Page Builder, Blog, Comments, Forms, SEO, Media, Taxonomy, Forum, Reactions,
+Moderation, Notifications, Flex, Profiles, Social Graph, and Navigation.
+Forum's declared dependencies
+(Content, Events, Media, Taxonomy) are already selected. Reactions,
+Moderation and Notifications extend Forum via its published providers;
+they are not unconditional Forum lifecycle dependencies. Forum topic/reply
+reactions remain subject to its `use_reactions` setting. Selecting Reactions
+does not by itself register a generic Comments subject provider.
+
+Profiles provides the public user profile; its declared dependencies are
+Media, Social Graph, and Taxonomy. Social Graph in turn requires Index and
+Events. Navigation uses Channel and owns localized nested menus with bindings
+for header, footer, sidebar and mobile. Menu links currently store literal
+URLs, not Pages identities, so renaming a Page slug does not update a link.
+The existing Moderation schema feature brings Checkout/Commerce migrations
+into the inventory without selecting their runtime modules.
+
+The selected Content, Blog, Forum and Comments features compile
+`rustok-content-orchestration` with its live bridge. Orchestration and Storage
+are libraries, not separately installable entries. Forum's UI packages
+remain owner-owned; this input selects the native server without an embedded
+UI. It does not change tenant enablement, select a setup-wizard preset, or
+prove an installable release.
 
 Resolve its reviewed Cargo features without rewriting the default manifest:
 
@@ -183,6 +204,10 @@ cargo run --locked --quiet -p rustok-manifest --bin rustok-release-composition -
   server modules.content.toml apps/server/Cargo.toml
 ```
 
+The 30-module input passed the release-selector tests, the Profiles/Media
+provider composition guard, and server `cargo check` locally on base
+`a02072b47e`. The Cargo graph includes the full orchestration bridge, with
+Checkout and Digital Keys present only as migration dependencies.
 The next installation gate is a matching Content CLI and migration inventory,
 then one admitted signed bundle tested through the production installer.
 

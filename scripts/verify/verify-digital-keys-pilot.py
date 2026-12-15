@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build Core and Digital Case, optionally running the disposable PostgreSQL acceptance pilot."""
+"""Build Core and Digital Case, optionally running the disposable PostgreSQL acceptance pilot; also verifies stock Content installation."""
 
 import argparse
 import base64
@@ -31,6 +31,7 @@ MANIFESTS = {
     "core": "modules.browser-smoke.toml",
     "digital_case": "modules.digital-case.toml",
 }
+STOCK_MANIFESTS = {**MANIFESTS, "content": "modules.content.toml"}
 CORE_FEATURES = {"redis-cache", "mod-translation"}
 EMAIL = "digital-pilot@example.invalid"
 TENANT = "default"
@@ -806,6 +807,12 @@ def stock_install(profile, binary, work, db, env, pg_bin, lease_test, tls_fixtur
         evidence = f"PASS: {profile} rejected the other signed composition before target writes"
         require(evidence in result, "stock installer fixture did not exercise the other profile")
         print(evidence, flush=True)
+    if profile == "content":
+        prefix = "Content Standard journal: "
+        journals = [line for line in result.splitlines() if line.startswith(prefix)]
+        require(len(journals) == 1 and json.loads(journals[0][len(prefix):]),
+                "stock installer fixture did not provide the Content migration journal")
+        print(journals[0], flush=True)
     print(f"PASS: {profile} stock install apply, Active, and administrator login", flush=True)
 
 
@@ -816,7 +823,7 @@ def run_stock_profile(profile, binary, work, pg_bin, pg_share, lease_test, tls_f
     run(sys.executable, ROOT / "scripts/dev/provision-jwt-keyring.py", "--output", jwt)
     config = work / "config"
     env = pilot_environment(work, config, jwt, "Unused-Aa1!" + secrets.token_hex(16))
-    env["RUSTOK_MODULES_MANIFEST"] = str(ROOT / MANIFESTS[profile])
+    env["RUSTOK_MODULES_MANIFEST"] = str(ROOT / STOCK_MANIFESTS[profile])
     with smtp_readiness_fixture(work) as (smtp_port, smtp_ca, _), postgres(pg_bin, pg_share, work) as db:
         configure_smtp_readiness(config, smtp_port, smtp_ca)
         stock_install(profile, binary, work, db, env, pg_bin, lease_test, tls_fixture,
@@ -1158,6 +1165,8 @@ def main():
                           help="verify only stock Core installation with a built server")
     binaries.add_argument("--digital-case-install-binary", type=Path,
                           help="verify only stock Digital Case installation with a built server")
+    binaries.add_argument("--content-install-binary", type=Path,
+                          help="verify Content stock installation and its scoped migration journal")
     binaries.add_argument("--stock-install-pair", type=Path, nargs=3,
                           metavar=("SERVER_DIR", "CORE_CLI", "DIGITAL_CASE_CLI"),
                           help="verify both stock installs and both crossed receipts on separate databases")
@@ -1168,7 +1177,13 @@ def main():
     parser.add_argument("--other-profile-server", type=Path,
                         help="also require rejection of a signed receipt for this other server build")
     args = parser.parse_args()
-    stock_install_binary = args.core_install_binary or args.digital_case_install_binary
+    single_stock = {
+        "core": args.core_install_binary,
+        "digital_case": args.digital_case_install_binary,
+        "content": args.content_install_binary,
+    }
+    profile, stock_install_binary = next(((name, path) for name, path in single_stock.items() if path),
+                                         (None, None))
     stock_server = stock_install_binary or args.core_readiness_binary
     pair = args.stock_install_pair
     if args.managed_lease_test or args.native_tls_fixture or stock_install_binary or pair:
@@ -1202,7 +1217,6 @@ def main():
     elif stock_install_binary:
         if not stock_install_binary.is_file():
             parser.error("stock install requires an existing server binary")
-        profile = "core" if args.core_install_binary else "digital_case"
         stock_runs = [(profile, stock_install_binary.resolve(), other_server, None)]
     if stock_runs or other_server is not None:
         needed = ["RUSTOK_PREPARED_CORE_TEST_CONTROLLER", "RUSTOK_NATIVE_FIRST_INSTALL_AGENT_BINARY"]

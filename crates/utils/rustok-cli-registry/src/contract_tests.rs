@@ -68,7 +68,7 @@ fn test_selected_distribution_registry_integration() {
 
     assert_eq!(
         registry.len(),
-        if cfg!(feature = "full-distribution") {
+        if cfg!(any(feature = "full-distribution", feature = "content")) {
             9
         } else if cfg!(feature = "digital-case") {
             6
@@ -87,11 +87,15 @@ fn test_selected_distribution_registry_integration() {
     assert!(namespaces.contains("core"));
     assert_eq!(
         namespaces.contains("blog"),
-        cfg!(feature = "full-distribution")
+        cfg!(any(feature = "full-distribution", feature = "content"))
     );
     assert_eq!(
         namespaces.contains("media"),
-        cfg!(any(feature = "full-distribution", feature = "digital-case"))
+        cfg!(any(
+            feature = "full-distribution",
+            feature = "content",
+            feature = "digital-case"
+        ))
     );
     assert!(namespaces.contains("module"));
     assert!(namespaces.contains("rbac"));
@@ -102,6 +106,6 @@ fn test_selected_distribution_registry_integration() {
     );
     assert_eq!(
         namespaces.contains("social_graph"),
-        cfg!(feature = "full-distribution")
+        cfg!(any(feature = "full-distribution", feature = "content"))
     );
 }

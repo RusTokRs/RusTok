@@ -386,7 +386,7 @@ impl Fixture {
     pub(super) async fn verify_installed_admin(
         port: u16,
         password: &str,
-        digital_case: bool,
+        profile: &str,
     ) -> Result<(), Box<dyn Error>> {
         let token = Self::verify_installed_login(port, password).await?;
         let catalog = Self::install_fixture_json(
@@ -417,14 +417,17 @@ impl Fixture {
             "events",
             "iggy_connector",
         ]);
-        if digital_case {
-            expected.extend([
-                "accounting",
-                "flex",
-                "digital_key",
-                "media",
-                "digiseller_connector",
-            ]);
+        match profile {
+            "core" => {}
+            "digital_case" => expected.extend([
+                "accounting", "flex", "digital_key", "media", "digiseller_connector",
+            ]),
+            "content" => expected.extend([
+                "blog", "comments", "content", "flex", "forms", "forum", "media", "moderation",
+                "navigation", "notifications", "page_builder", "pages", "profiles", "reactions",
+                "seo", "social_graph", "taxonomy",
+            ]),
+            _ => return Err("unsupported stock install fixture profile".into()),
         }
         let actual: std::collections::BTreeSet<_> = rows
             .iter()

@@ -1,4 +1,4 @@
-# Content release build: editorial owners with no automatic tenant enablement.
+# Content release build: editorial and forum owners with no automatic tenant enablement.
 schema = 2
 app = "rustok-server"
 
@@ -39,6 +39,16 @@ forms = { crate = "rustok-forms", source = "path", path = "crates/modules/rustok
 seo = { crate = "rustok-seo", source = "path", path = "crates/modules/rustok-seo", depends_on = ["content"] }
 media = { crate = "rustok-media", source = "path", path = "crates/modules/rustok-media" }
 taxonomy = { crate = "rustok-taxonomy", source = "path", path = "crates/modules/rustok-taxonomy", depends_on = ["events"] }
+
+forum = { crate = "rustok-forum", source = "path", path = "crates/modules/rustok-forum", depends_on = ["content", "events", "media", "taxonomy"] }
+reactions = { crate = "rustok-reactions", source = "path", path = "crates/modules/rustok-reactions", depends_on = ["events"] }
+moderation = { crate = "rustok-moderation", source = "path", path = "crates/modules/rustok-moderation" }
+notifications = { crate = "rustok-notifications", source = "path", path = "crates/modules/rustok-notifications" }
+flex = { crate = "flex", source = "path", path = "crates/modules/flex" }
+
+profiles = { crate = "rustok-profiles", source = "path", path = "crates/modules/rustok-profiles", depends_on = ["media", "social_graph", "taxonomy"] }
+social_graph = { crate = "rustok-social-graph", source = "path", path = "crates/modules/rustok-social-graph", depends_on = ["index", "events"] }
+navigation = { crate = "rustok-navigation", source = "path", path = "crates/modules/rustok-navigation", depends_on = ["channel"] }
 
 [settings]
 default_enabled = []
