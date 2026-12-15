@@ -722,6 +722,171 @@ fn numeric_binding(statement: &Stmt) -> Option<(&Ident, &Expr)> {
     Some((binding, value))
 }
 
+
+fn propagated_call(statement: &Stmt) -> Option<SimpleCall<'_>> {
+    let Stmt::Expr(expr, Some(_)) = statement else {
+        return None;
+    };
+    propagated_expression(expr)
+}
+
+fn propagated_expression(expr: &Expr) -> Option<SimpleCall<'_>> {
+    let Expr::Try(tried) = strip_parens(expr) else {
+        return None;
+    };
+    if !tried.attrs.is_empty() {
+        return None;
+    }
+    simple_call(&tried.expr)
+}
+
+fn event_receiver(receiver: &Ident) -> bool {
+    matches!(receiver.to_string().as_str(), "events" | "event_bus" | "event_dispatcher" | "event_sink" | "events_port" | "publisher")
+}
+
+fn event_publication(statement: &Stmt) -> Option<SimpleCall<'_>> {
+    let call = propagated_call(statement)?;
+    (call.receiver.is_some_and(event_receiver)
+        && matches!(call.method.to_string().as_str(), "publish" | "dispatch" | "emit"))
+        .then_some(call)
+}
+
+fn cache_receiver(receiver: &Ident) -> bool {
+    matches!(receiver.to_string().as_str(), "cache" | "local_cache" | "redis_cache")
+}
+
+fn cache_invalidation(statement: &Stmt) -> Option<SimpleCall<'_>> {
+    let call = propagated_call(statement)?;
+    (call.receiver.is_some_and(cache_receiver)
+        && matches!(call.method.to_string().as_str(), "invalidate" | "evict" | "remove"))
+        .then_some(call)
+}
+
+fn cached_lookup(expr: &Expr) -> Option<SimpleCall<'_>> {
+    let call = propagated_expression(expr)?;
+    (call.receiver.is_some_and(cache_receiver)
+        && matches!(call.method.to_string().as_str(), "get" | "lookup" | "fetch"))
+        .then_some(call)
+}
+
+fn no_argument_method(expr: &Expr) -> Option<(&Ident, &Ident)> {
+    let Expr::MethodCall(call) = strip_parens(expr) else {
+        return None;
+    };
+    if !call.attrs.is_empty() || call.turbofish.is_some() || !call.args.is_empty() {
+        return None;
+    }
+    Some((name(&call.receiver)?, &call.method))
+}
+
+fn finalized_resource(statement: &Stmt) -> Option<&Ident> {
+    let Stmt::Expr(expr, Some(_)) = statement else {
+        return None;
+    };
+    let Expr::Try(tried) = strip_parens(expr) else {
+        return None;
+    };
+    if !tried.attrs.is_empty() {
+        return None;
+    }
+    let value = match strip_parens(&tried.expr) {
+        Expr::Await(awaited) if awaited.attrs.is_empty() => awaited.base.as_ref(),
+        value => value,
+    };
+    let (receiver, method) = no_argument_method(value)?;
+    (method == "close" && matches!(receiver.to_string().as_str(),
+        "conn" | "connection" | "stream" | "socket" | "channel" | "writer" | "reader"))
+        .then_some(receiver)
+}
+
+fn resource_reused(statement: &Stmt, receiver: &Ident) -> bool {
+    propagated_call(statement).is_some_and(|call| call.receiver == Some(receiver)
+        && matches!(call.method.to_string().as_str(), "write" | "write_all" | "send" | "read" | "read_exact"))
+}
+
+fn result_spawn(expr: &Expr) -> bool {
+    let Expr::Call(call) = strip_parens(expr) else {
+        return false;
+    };
+    if !call.attrs.is_empty() || !super::is_tokio_spawn(call) {
+        return false;
+    }
+    let Some(Expr::Async(block)) = call.args.first().map(strip_parens) else {
+        return false;
+    };
+    if !block.attrs.is_empty() {
+        return false;
+    }
+    let Some(Stmt::Expr(tail, None)) = block.block.stmts.last() else {
+        return false;
+    };
+    constructor_argument(tail, "Ok").is_some() || constructor_argument(tail, "Err").is_some()
+}
+
+fn singly_joined(statement: &Stmt) -> Option<&Ident> {
+    let expr = discarded(statement)?;
+    let Expr::Try(tried) = strip_parens(expr) else {
+        return None;
+    };
+    if !tried.attrs.is_empty() {
+        return None;
+    }
+    let Expr::Await(awaited) = strip_parens(&tried.expr) else {
+        return None;
+    };
+    if !awaited.attrs.is_empty() {
+        return None;
+    }
+    name(&awaited.base)
+}
+
+fn counter_direction(statement: &Stmt) -> Option<(&Ident, bool)> {
+    let Stmt::Expr(Expr::Binary(binary), Some(_)) = statement else {
+        return None;
+    };
+    if !binary.attrs.is_empty() || super::unsigned_literal(&binary.right)?.0 != 1 {
+        return None;
+    }
+    let increases = match &binary.op {
+        BinOp::AddAssign(_) => true,
+        BinOp::SubAssign(_) => false,
+        _ => return None,
+    };
+    Some((name(&binary.left)?, increases))
+}
+
+fn collection_direction(statement: &Stmt) -> Option<(&Ident, bool)> {
+    let Stmt::Expr(expr, Some(_)) = statement else {
+        return None;
+    };
+    let Expr::MethodCall(call) = strip_parens(expr) else {
+        return None;
+    };
+    if !call.attrs.is_empty() || call.turbofish.is_some() {
+        return None;
+    }
+    let increases = if call.method == "push" && call.args.len() == 1
+        && call.args.first().is_some_and(simple_operand)
+    {
+        true
+    } else if call.method == "remove" && call.args.len() == 1
+        && call.args.first().is_some_and(simple_operand)
+    {
+        false
+    } else {
+        return None;
+    };
+    Some((name(&call.receiver)?, increases))
+}
+
+fn collection_count(collection: &Ident, counter: &Ident) -> bool {
+    matches!((collection.to_string().as_str(), counter.to_string().as_str()),
+        ("items", "item_count" | "items_count")
+        | ("entries", "entry_count" | "entries_count")
+        | ("records", "record_count" | "records_count")
+        | ("messages", "message_count" | "messages_count"))
+}
+
 impl RustPatternVisitor<'_> {
 
     fn check_numeric_binary(&mut self, item: &ExprBinary) {
@@ -939,6 +1104,13 @@ impl RustPatternVisitor<'_> {
             return;
         };
         let line = expr.span().start().line;
+        if matches!(strip_parens(expr), Expr::Async(block) if block.attrs.is_empty() && !block.block.stmts.is_empty()) {
+            self.add(
+                line, RUST_DISCARDED_ASYNC_BLOCK, "Explicit Async Block Discarded Without Polling", super::Severity::High,
+                "An explicit nonempty async block is used as a discarded statement or wildcard initializer. Constructing a future does not execute its body.",
+                "Await, return or transfer the future to a supervised task when work is required. Preserve deliberate unused-future examples and capture/drop semantics.",
+            );
+        }
         if call_name(expr).is_some_and(|method| predicate_method_name(&method.to_string())) {
             self.add(
                 line, RUST_IGNORED_VALIDATION_RESULT, "Validation-Like Call Result Discarded", super::Severity::High,
@@ -1408,10 +1580,93 @@ impl RustPatternVisitor<'_> {
         }
     }
 
+
+    fn check_async_state_sequence(&mut self, first: &Stmt, second: &Stmt, third: Option<&Stmt>) {
+        let line = second.span().start().line;
+
+        if let Some((handle, value)) = local_binding(first)
+            && result_spawn(value) && singly_joined(second) == Some(handle)
+        {
+            self.add(
+                line, RUST_JOIN_INNER_RESULT_DISCARDED, "Spawned Task Inner Result Discarded", super::Severity::High,
+                "A qualified Tokio spawn of an explicit async block with a direct Result-shaped tail is joined with a single ? and its remaining result discarded. The join error and the task's returned error are different layers.",
+                "Handle or propagate the task's inner result as well as the join failure. Preserve an explicit policy for best-effort work.",
+            );
+        }
+
+        if let (Some(publication), Some(mutation)) = (event_publication(first), fallible_mutation(second))
+            && publication.argument == mutation.argument && publication.receiver != mutation.receiver
+        {
+            self.add(
+                line, RUST_EVENT_BEFORE_MUTATION, "Event Published Before Related Mutation", super::Severity::Medium,
+                "A direct fallible publication on an event-shaped receiver precedes a mutation-shaped call on a different receiver with the same named argument.",
+                "Verify whether the event announces committed state or is a deliberate command/precondition. Use the owner transaction/outbox contract for committed-state events.",
+            );
+        }
+
+        if let (Some(previous), Some(next)) = (event_publication(first), event_publication(second))
+            && previous == next
+        {
+            self.add(
+                line, RUST_REPEATED_EVENT_PUBLICATION, "Adjacent Identical Event Publications", super::Severity::High,
+                "Two adjacent fallible event publications have identical simple receiver, method, argument and await shape.",
+                "Verify delivery and idempotency contracts. Remove accidental duplicate publication or explicitly document intentional repeated delivery.",
+            );
+        }
+
+        if let (Some(invalidation), Some(mutation)) = (cache_invalidation(first), fallible_mutation(second))
+            && invalidation.argument == mutation.argument && invalidation.receiver != mutation.receiver
+        {
+            self.add(
+                line, RUST_CACHE_INVALIDATION_BEFORE_MUTATION, "Cache Invalidated Before Related Mutation", super::Severity::Medium,
+                "A cache-named receiver invalidates, evicts or removes a named key immediately before a fallible mutation using that name on a different receiver.",
+                "Verify whether a reader can refill the cache with old state before the mutation completes. Follow the owner's post-commit invalidation or versioning contract; deliberate pre-invalidation can be valid.",
+            );
+        }
+
+        if let Some((cached, value)) = local_binding(first)
+            && let Some(lookup) = cached_lookup(value)
+            && lookup.argument != cached && lookup.receiver != Some(cached)
+            && fallible_mutation(second).is_some_and(|call|
+                call.argument == lookup.argument && call.receiver != lookup.receiver
+                    && call.receiver != Some(cached))
+            && let Some(exit) = third
+            && returned_ok_name(exit) == Some(cached)
+        {
+            self.add(
+                exit.span().start().line, RUST_CACHED_PRE_MUTATION_RETURNED, "Cached Value Returned After Related Mutation", super::Severity::Medium,
+                "A named cached lookup is followed by a fallible mutation on another receiver using the same named key, then the original cached value is returned as Ok.",
+                "Verify predecessor versus successor semantics and freshness. Return the authoritative updated value when the contract requires it.",
+            );
+        }
+
+        if let Some(receiver) = finalized_resource(first)
+            && resource_reused(second, receiver)
+        {
+            self.add(
+                line, RUST_RESOURCE_USED_AFTER_CLOSE, "Resource-Like Receiver Used After Close", super::Severity::High,
+                "A conventionally named resource receiver is closed with error propagation and immediately reused for a fallible read/write/send-like call.",
+                "Verify the resource type and close semantics. Reopen or acquire a new resource before use unless the API explicitly permits reuse.",
+            );
+        }
+
+        if let (Some((collection, grows)), Some((counter, increases))) =
+            (collection_direction(first), counter_direction(second))
+            && grows != increases && collection_count(collection, counter)
+        {
+            self.add(
+                line, RUST_COLLECTION_COUNTER_DIRECTION, "Collection and Named Counter Move in Opposite Directions", super::Severity::Medium,
+                "A push or remove on a conventionally named collection is followed by an opposite +/-= 1 update of its corresponding named counter.",
+                "Verify whether the counter measures collection size or an inverse quantity. Keep size-derived counters synchronized with actual successful changes.",
+            );
+        }
+    }
+
     pub(super) fn check_logic_block(&mut self, block: &Block) {
         for (index, pair) in block.stmts.windows(2).enumerate() {
             self.check_flow_pair(&pair[0], &pair[1]);
             self.check_effect_pair(&pair[0], &pair[1]);
+            self.check_async_state_sequence(&pair[0], &pair[1], block.stmts.get(index + 2));
             self.check_domain_sequence(&pair[0], &pair[1]);
             self.check_invariant_sequence(&pair[0], &pair[1], block.stmts.get(index + 2));
             self.check_stale_validation(&pair[0], &pair[1], &block.stmts[index + 2..]);

@@ -73,6 +73,8 @@ Native domain-invariant review additionally recognizes rejecting guards that req
 
 Native numerical review additionally recognizes mixed conventional time/storage suffixes, minor-unit money float casts, percentage division before float conversion, money rounding before cents scaling, direct unscaled percentage amount calculations, remaining-stock addition of consumption, unusual pagination offset operators, reversed elapsed subtraction, and checked arithmetic failure mapped to zero/default. Named roles, actual types, currencies, sign conventions and rounding policies are unresolved; intentional display conversions, signed deltas and normalized rates remain valid.
 
+Native asynchronous and state-consistency review additionally recognizes discarded explicit async blocks, discarded inner results after a singly propagated Tokio join, event publication before mutation, repeated event publication, cache invalidation before mutation, cached predecessor values returned after mutation, resource reuse after close, and opposite collection/counter updates. These checks use direct syntax and neighboring statements only; task supervision, cancellation protocols, cache coherence, delivery guarantees and resource types require owner evidence.
+
 Use `--only-new` with a Git base to gate new source findings and keep the
 ordinary diff report available for reviewing existing findings.
 

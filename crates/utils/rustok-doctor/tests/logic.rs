@@ -711,3 +711,101 @@ mod tests {
     assert!(scan_source(Path::new("tests/numeric.rs"), "fn sample() { let offset = page / page_size; }")
         .iter().all(|f| !ids.contains(&f.pattern_id)));
 }
+
+
+#[test]
+fn detects_local_async_and_state_consistency_candidates() {
+    let source = r#"
+async fn work(key: Key, event: Event) -> Result<(), Error> {
+    let _ = async { repo.save(key).await?; Ok(()) };
+    let handle = tokio::spawn(async { Ok(()) });
+    handle.await?;
+    events.publish(event).await?;
+    repo.save(event).await?;
+    events.publish(event).await?;
+    events.publish(event).await?;
+    cache.invalidate(key).await?;
+    repo.update(key).await?;
+    conn.close().await?;
+    conn.write(key).await?;
+    items.push(key);
+    item_count -= 1;
+    entries.remove(index);
+    entry_count += 1;
+    Ok(())
+}
+async fn stale(key: Key) -> Result<Value, Error> {
+    let cached = cache.get(key).await?;
+    repo.update(key).await?;
+    Ok(cached)
+}
+"#;
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    for (id, lines) in [
+        ("P-RUST-DISCARDED-ASYNC-BLOCK", &[3][..]),
+        ("P-RUST-JOIN-INNER-RESULT-DISCARDED", &[5][..]),
+        ("P-RUST-EVENT-BEFORE-MUTATION", &[7][..]),
+        ("P-RUST-REPEATED-EVENT-PUBLICATION", &[9][..]),
+        ("P-RUST-CACHE-INVALIDATION-BEFORE-MUTATION", &[11][..]),
+        ("P-RUST-RESOURCE-USED-AFTER-CLOSE", &[13][..]),
+        ("P-RUST-COLLECTION-COUNTER-DIRECTION", &[15, 17][..]),
+        ("P-RUST-CACHED-PRE-MUTATION-RETURNED", &[23][..]),
+    ] {
+        let matching: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).collect();
+        assert_eq!(matching.iter().map(|f| f.line).collect::<Vec<_>>(), lines, "{id}");
+        assert!(matching.iter().all(|f| f.confidence == Confidence::Heuristic), "{id}");
+    }
+}
+
+#[test]
+fn async_state_rules_preserve_propagation_order_and_distinct_effects() {
+    let source = r#"
+async fn work(key: Key, event: Event, other: Event) -> Result<(), Error> {
+    let pending = async { repo.save(key).await?; Ok(()) };
+    pending.await?;
+    async { repo.save(key).await?; Ok(()) }.await?;
+    let handle = tokio::spawn(async { Ok(()) });
+    handle.await??;
+    let handle = tokio::spawn(async { 42 });
+    handle.await?;
+    repo.save(event).await?;
+    events.publish(event).await?;
+    events.publish(other).await?;
+    outbox.publish(key).await?;
+    repo.update(key).await?;
+    cache.invalidate(key).await?;
+    repo.update(other).await?;
+    conn.close().await?;
+    other_conn.write(key).await?;
+    items.push(key);
+    item_count += 1;
+    entries.remove(index);
+    entry_count -= 1;
+    Ok(())
+}
+async fn fresh(key: Key) -> Result<Value, Error> {
+    let cached = cache.get(key).await?;
+    repo.update(key).await?;
+    Ok(fresh)
+}
+#[cfg(test)]
+mod tests {
+    fn example() { let _ = async { work().await }; }
+}
+"#;
+    let ids = [
+        "P-RUST-DISCARDED-ASYNC-BLOCK",
+        "P-RUST-JOIN-INNER-RESULT-DISCARDED",
+        "P-RUST-EVENT-BEFORE-MUTATION",
+        "P-RUST-REPEATED-EVENT-PUBLICATION",
+        "P-RUST-CACHE-INVALIDATION-BEFORE-MUTATION",
+        "P-RUST-RESOURCE-USED-AFTER-CLOSE",
+        "P-RUST-COLLECTION-COUNTER-DIRECTION",
+        "P-RUST-CACHED-PRE-MUTATION-RETURNED",
+    ];
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    let matches: Vec<_> = findings.iter().filter(|f| ids.contains(&f.pattern_id)).collect();
+    assert!(matches.is_empty(), "{matches:?}");
+    assert!(scan_source(Path::new("tests/effects.rs"), "fn sample() { let _ = async { work().await }; }")
+        .iter().all(|f| !ids.contains(&f.pattern_id)));
+}

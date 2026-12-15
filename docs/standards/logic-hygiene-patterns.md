@@ -5340,6 +5340,46 @@ runtime behavior. These patterns are not blanket bans.
 - **Category:** Local numeric and business arithmetic review. **Review:** Direct checked add/sub/mul/div/rem method on simple named receiver with one simple operand followed by unwrap_or(0) or unwrap_or_default. Custom methods and deliberate saturation/default policy remain valid.
 - **Correction:** Verify the numeric representation, units, sign, rounding, error and owner contracts before changing behavior. This is an advisory source candidate, not proof.
 
+### P-RUST-DISCARDED-ASYNC-BLOCK — Explicit async block discarded without polling
+
+- **Category:** Local asynchronous and state consistency review. **Review:** Direct nonempty async block as a statement or wildcard initializer. Awaited, returned or named future bindings are not matched; capture/drop effects remain possible.
+- **Correction:** Verify the actual task, effect ordering, freshness, delivery and lifecycle contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-JOIN-INNER-RESULT-DISCARDED — Spawned task inner result discarded
+
+- **Category:** Local asynchronous and state consistency review. **Review:** Adjacent named qualified Tokio spawn of an explicit async block with direct Ok/Err tail, then discarded handle.await? with a single question mark. No inferred task types or cross-block tracking.
+- **Correction:** Verify the actual task, effect ordering, freshness, delivery and lifecycle contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-EVENT-BEFORE-MUTATION — Event published before related mutation
+
+- **Category:** Local asynchronous and state consistency review. **Review:** Adjacent propagated event-shaped publication and mutation on different simple receivers with the same named argument. Outbox receivers are excluded; commands and precondition events may be deliberate.
+- **Correction:** Verify the actual task, effect ordering, freshness, delivery and lifecycle contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-REPEATED-EVENT-PUBLICATION — Adjacent identical event publications
+
+- **Category:** Local asynchronous and state consistency review. **Review:** Adjacent propagated publication calls on recognized event receivers with identical receiver, method, argument and await shape. Delivery, deduplication and idempotency contracts remain owner review.
+- **Correction:** Verify the actual task, effect ordering, freshness, delivery and lifecycle contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-CACHE-INVALIDATION-BEFORE-MUTATION — Cache invalidated before related mutation
+
+- **Category:** Local asynchronous and state consistency review. **Review:** Adjacent propagated invalidate/evict/remove on a recognized cache receiver and mutation on a different receiver with the same named argument. No cache-coherence or concurrency proof.
+- **Correction:** Verify the actual task, effect ordering, freshness, delivery and lifecycle contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-CACHED-PRE-MUTATION-RETURNED — Cached value returned after related mutation
+
+- **Category:** Local asynchronous and state consistency review. **Review:** Named propagated cache lookup, adjacent mutation on another receiver using the same named key, then Ok of the cached binding. Predecessor returns and freshness policy require owner review.
+- **Correction:** Verify the actual task, effect ordering, freshness, delivery and lifecycle contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-RESOURCE-USED-AFTER-CLOSE — Resource-like receiver used after close
+
+- **Category:** Local asynchronous and state consistency review. **Review:** Adjacent propagated zero-argument close (optionally awaited) and propagated one-simple-argument read/write/send on the same conventional resource receiver. No resolved lifecycle type.
+- **Correction:** Verify the actual task, effect ordering, freshness, delivery and lifecycle contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-COLLECTION-COUNTER-DIRECTION — Collection and named counter move in opposite directions
+
+- **Category:** Local asynchronous and state consistency review. **Review:** Adjacent simple push/remove on a conventional named collection and opposite +=/-= 1 of its corresponding named counter. Custom collections and inverse counters require owner evidence.
+- **Correction:** Verify the actual task, effect ordering, freshness, delivery and lifecycle contracts before changing behavior. This is an advisory source candidate, not proof.
+
 ### P-RUST-EMPTY-LOOKUP-CONTRACT — Distinguish an empty provider from an implemented lookup
 
 - **Category:** Operation completeness. **Failure:** ignoring lookup inputs and returning None or an empty collection can disguise missing implementation as an authoritative absence.
@@ -5633,6 +5673,14 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-PAGINATION-OFFSET-OPERATOR: Offset-shaped binding divides conventional page by page size or adds size to page minus one. Page numbering and offset contracts are unresolved.
 - P-RUST-REVERSED-ELAPSED-SUBTRACTION: Elapsed/duration-shaped binding subtracts conventional matching end name from start name. Signed intervals and clock semantics remain owner review.
 - P-RUST-CHECKED-ARITHMETIC-ZERO-FALLBACK: Direct checked add/sub/mul/div/rem method on simple named receiver with one simple operand followed by unwrap_or(0) or unwrap_or_default. Custom methods and deliberate saturation/default policy remain valid.
+- P-RUST-DISCARDED-ASYNC-BLOCK: Direct nonempty async block as a statement or wildcard initializer. Awaited, returned or named future bindings are not matched; capture/drop effects remain possible.
+- P-RUST-JOIN-INNER-RESULT-DISCARDED: Adjacent named qualified Tokio spawn of an explicit async block with direct Ok/Err tail, then discarded handle.await? with a single question mark. No inferred task types or cross-block tracking.
+- P-RUST-EVENT-BEFORE-MUTATION: Adjacent propagated event-shaped publication and mutation on different simple receivers with the same named argument. Outbox receivers are excluded; commands and precondition events may be deliberate.
+- P-RUST-REPEATED-EVENT-PUBLICATION: Adjacent propagated publication calls on recognized event receivers with identical receiver, method, argument and await shape. Delivery, deduplication and idempotency contracts remain owner review.
+- P-RUST-CACHE-INVALIDATION-BEFORE-MUTATION: Adjacent propagated invalidate/evict/remove on a recognized cache receiver and mutation on a different receiver with the same named argument. No cache-coherence or concurrency proof.
+- P-RUST-CACHED-PRE-MUTATION-RETURNED: Named propagated cache lookup, adjacent mutation on another receiver using the same named key, then Ok of the cached binding. Predecessor returns and freshness policy require owner review.
+- P-RUST-RESOURCE-USED-AFTER-CLOSE: Adjacent propagated zero-argument close (optionally awaited) and propagated one-simple-argument read/write/send on the same conventional resource receiver. No resolved lifecycle type.
+- P-RUST-COLLECTION-COUNTER-DIRECTION: Adjacent simple push/remove on a conventional named collection and opposite +=/-= 1 of its corresponding named counter. Custom collections and inverse counters require owner evidence.
 - P-RUST-CONSTANT-VALIDATION: detects attribute-free private free functions or inherited-visibility implementation methods with validation/admission-shaped names, conventional bool return, nonempty explicitly ignored nonreceiver inputs and a sole boolean literal tail. Names and constants are review evidence, not proof of missing authorization.
 - P-RUST-EMPTY-LOOKUP-CONTRACT: detects analogous lookup-shaped functions/methods returning conventional Option::None or an empty Vec via Vec::new or vec![]. Does not infer whether an empty provider is intentional.
 - P-RUST-PASSTHROUGH-FUNCTION: detects attribute-free private nonasync, nonconst, safe, ABI-less, nongeneric free functions forwarding all simple arguments unchanged and in order to a qualified function in a sole tail call. Does not establish whether a deliberate boundary is unnecessary.
