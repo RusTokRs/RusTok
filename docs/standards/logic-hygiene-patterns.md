@@ -6671,3 +6671,15 @@ Source regressions authored, unrun.
   Regression source: [storefront header](../../apps/storefront/src/widgets/header/mod.rs),
   [admin dashboard](../../apps/admin/src/pages/dashboard.rs).
   SSR rendering/browser checks are not established by source inspection alone.
+
+### P-PRODUCT-CATEGORY-SEO-STORAGE — Reject unsupported optional writes
+
+- Category: persistence integrity; dimensions: branch completeness and side-effect completeness.
+- Failure: category creation silently skipped supplied SEO copy on non-PostgreSQL storage,
+  while blank strings on PostgreSQL materialized empty SEO-only rows.
+- Correction: normalize blank optional copy to absence, then validate the selected storage
+  capability before beginning the cross-owner write; retain the same guard at persistence.
+  A backend with no canonical SEO storage must not acknowledge a nonempty SEO write.
+- Detection: `rg -n 'ensure_category_seo_backend|write_category_seo_translation_in_tx' crates/modules/rustok-product`.
+- Evidence: Product category creation source correction and two unrun regression definitions
+  in `crates/modules/rustok-product/src/services/catalog_schema_service/categories.rs`.
