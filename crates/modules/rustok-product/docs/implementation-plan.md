@@ -183,10 +183,25 @@ work.
   GitHub repository reads and commits succeeded through the connector.
   PostgreSQL, Flutter and rustfmt are unavailable; no behavioral test,
   compilation, mounted-client test or capacity measurement has run.
-- Next: connect the contract to the selected Product query and facet operations,
-  implement tenant dictionary and effective-schema admission and owner-local
-  same-Variant selection before pagination. Then trace Index/Search projection
-  and replay, transport parity, stock/price owner joins and both web clients.
+- Owner predicate checkpoint: `f2103a8bda0fa492a4a146ab3b71f840ce951d84`
+  adds exact tenant-owned active dictionary-pair admission and a correlated
+  assignment predicate in [attribute_filters.rs](../src/services/catalog/attribute_filters.rs).
+  The predicate requires configured/allowed axes, active EAV and option ownership,
+  and binds every axis to one Variant. The SQLite regression definition covers
+  Red/M, Red/L, OR colors, unused Green, foreign/mismatched dictionary IDs,
+  detached EAV and archived options. The owner list and facet paths do not yet
+  invoke these helpers: the effective-form and selected visibility/availability
+  admission are not established by an assignment predicate alone. No public
+  route accepts the new selection.
+- Verification retry: `cargo check -p rustok-product`,
+  `cargo test -p rustok-product --lib axis_assignments_match_one_variant_and_admit_exact_dictionary_pairs`
+  and the focused ports test all failed to start (Cargo missing, exit 127).
+  Local Git DNS access also failed. No runtime result is claimed.
+- Next: establish effective category admission from the existing schema resolver,
+  verify selected channel/Variant visibility, then connect the correlated
+  predicate to root list and scope-specific facet operations before totals,
+  sorting and pagination. Then trace Index/Search projection and replay,
+  transport parity, stock/price owner joins and both web clients.
   Do not enable an adapter that ignores the selection. No checkbox is closed;
   the existing public list, facets, storage, clients and deployment stay unchanged.
   Steps 5–7 must remain decisions grounded in actual use cases and measurements,
