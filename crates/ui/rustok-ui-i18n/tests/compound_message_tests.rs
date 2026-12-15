@@ -1639,3 +1639,87 @@ fn repeated_failed_selectors_bound_retained_diagnostic_payloads() {
     assert_eq!(bundle.format_pattern(safe.value().unwrap(), None, &mut errors), "Safe");
     assert!(errors.is_empty());
 }
+
+#[test]
+fn argument_budget_counts_numeric_metadata_and_stops_oversized_temporary_writes() {
+    use fluent_bundle::{
+        FluentArgs, FluentBundle, FluentError, FluentResource, FluentValue,
+        resolver::ResolverError,
+        types::{FluentNumber, FluentNumberOptions},
+    };
+    use rustok_ui_i18n::MAX_FORMATTED_BYTES;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    const SOURCE: &str = r#"
+metadata = { OUTER($n, $n) }
+callback = { OUTER(BIG()) }
+bridge = { $text }{ TOUCH() }
+temporary = { OUTER($text, bridge) }
+safe = { OUTER("ok") }
+"#;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::clone(&calls);
+    let mut bundle = FluentBundle::new(vec!["en".parse().unwrap()]);
+    bundle.set_use_isolating(false);
+    bundle
+        .add_function("OUTER", move |_, _| {
+            observed.fetch_add(1, Ordering::Relaxed);
+            FluentValue::from("Called")
+        })
+        .unwrap();
+    let observed = Arc::clone(&calls);
+    bundle
+        .add_function("TOUCH", move |_, _| {
+            observed.fetch_add(1, Ordering::Relaxed);
+            FluentValue::from("Touched")
+        })
+        .unwrap();
+    let number = |bytes| {
+        FluentValue::Number(FluentNumber::new(
+            1.0,
+            FluentNumberOptions {
+                currency: Some("x".repeat(bytes)),
+                ..Default::default()
+            },
+        ))
+    };
+    bundle
+        .add_function("BIG", move |_, _| number(MAX_FORMATTED_BYTES + 1))
+        .unwrap();
+    bundle
+        .add_resource(FluentResource::try_new(SOURCE.to_owned()).unwrap())
+        .unwrap();
+
+    let limit = MAX_FORMATTED_BYTES;
+    let mut args = FluentArgs::new();
+    args.set("n", number(limit / 2 + 1));
+    args.set("text", "x".repeat(limit / 2 + 1));
+    let expected = FluentError::ResolverError(ResolverError::OutputLimitExceeded {
+        max_bytes: limit,
+    });
+    for key in ["metadata", "callback", "temporary"] {
+        let message = bundle.get_message(key).unwrap();
+        let pattern = message.value().unwrap();
+        let mut errors = Vec::new();
+        assert_eq!(bundle.format_pattern(pattern, Some(&args), &mut errors), "", "{key}");
+        assert_eq!(errors, vec![expected.clone()], "{key}");
+        let mut streamed = String::new();
+        errors.clear();
+        assert!(bundle.write_pattern(&mut streamed, pattern, Some(&args), &mut errors).is_err());
+        assert_eq!(errors, vec![expected.clone()], "{key}");
+    }
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+
+    args.set("n", number(limit / 2));
+    let mut errors = Vec::new();
+    let message = bundle.get_message("metadata").unwrap();
+    assert_eq!(bundle.format_pattern(message.value().unwrap(), Some(&args), &mut errors), "Called");
+    assert!(errors.is_empty());
+    let safe = bundle.get_message("safe").unwrap();
+    assert_eq!(bundle.format_pattern(safe.value().unwrap(), None, &mut errors), "Called");
+    assert!(errors.is_empty());
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
+}

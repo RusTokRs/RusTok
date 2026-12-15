@@ -18,6 +18,16 @@ pub const MAX_RESOLUTION_STEPS: usize = 4096;
 /// The same limit bounds the cumulative string argument materialization budget.
 pub const MAX_FORMATTED_BYTES: usize = 1024 * 1024;
 
+// Count all known owned string payloads that can be copied by the resolver.
+// Opaque custom values are host-owned and cannot be sized through FluentType.
+pub(super) fn argument_payload_bytes(value: &FluentValue<'_>) -> usize {
+    match value {
+        FluentValue::String(value) => value.len(),
+        FluentValue::Number(number) => number.options.currency.as_ref().map_or(0, String::len),
+        _ => 0,
+    }
+}
+
 /// A writer that rejects oversized chunks before forwarding or allocating them.
 /// Ordinary errors from the underlying writer are not classified as limit errors.
 pub(crate) struct BoundedWriter<'a, W> {
@@ -28,9 +38,13 @@ pub(crate) struct BoundedWriter<'a, W> {
 
 impl<'a, W: fmt::Write> BoundedWriter<'a, W> {
     pub(crate) fn new(inner: &'a mut W) -> Self {
+        Self::with_limit(inner, MAX_FORMATTED_BYTES)
+    }
+
+    pub(crate) fn with_limit(inner: &'a mut W, remaining: usize) -> Self {
         Self {
             inner,
-            remaining: MAX_FORMATTED_BYTES,
+            remaining: remaining.min(MAX_FORMATTED_BYTES),
             exceeded: false,
         }
     }
@@ -293,9 +307,7 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
         if matches!(result, FluentValue::Error) {
             self.add_error(ResolverError::FunctionFailed { id: id.to_string() });
         }
-        if let FluentValue::String(value) = &result
-            && !self.charge_argument_bytes(value.len())
-        {
+        if !self.charge_argument_bytes(argument_payload_bytes(&result)) {
             return Some(FluentValue::Error);
         }
         Some(result)

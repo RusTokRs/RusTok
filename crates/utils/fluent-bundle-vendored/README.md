@@ -175,3 +175,8 @@ Resolver error collection also bounds cumulative owned identifier payloads to
 of an authored identifier while producing little or no output. Exhaustion
 stops resolution with the existing fatal output-limit diagnostic; prior errors
 remain available.
+
+Temporary argument buffers begin with the remaining cumulative argument budget,
+not a fresh full output allowance. Numeric options' owned currency strings are
+charged before resolver copies and when returned by callbacks. Opaque custom
+values and allocations inside host callbacks remain outside this accounting.

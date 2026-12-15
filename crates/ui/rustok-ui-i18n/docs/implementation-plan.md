@@ -726,3 +726,13 @@ writing its placeholder. The existing fatal output-limit diagnostic stops
 resolution before retaining excess payload, while previously collected errors
 remain inspectable. Regression sources cover buffered and streaming output
 and a fresh successful resolution. Verification pending.
+
+### Remaining argument capacity and numeric metadata
+
+The resolver limits temporary literal/reference argument writers by the
+remaining cumulative argument capacity at entry. Oversized chunks are rejected
+before copying or evaluating subsequent placeables. Numeric currency metadata
+is charged before cloning argument values and on callback return. The bound
+covers known payloads, not arbitrary host callback allocations or opaque
+custom types. Regression sources exercise exact capacity, over-limit metadata,
+and early rejection before side effects in a temporary reference. Verification pending.

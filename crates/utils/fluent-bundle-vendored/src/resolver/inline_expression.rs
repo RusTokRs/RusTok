@@ -1,4 +1,4 @@
-use super::scope::{BoundedWriter, Scope};
+use super::scope::{BoundedWriter, Scope, argument_payload_bytes};
 use super::{ResolveValue, ResolverError, WriteValue};
 
 use std::borrow::Borrow;
@@ -215,7 +215,7 @@ impl<'bundle> ResolveValue<'bundle> for ast::InlineExpression<&'bundle str> {
                 // Decode into a bounded buffer instead of allocating from the
                 // authored length (which may include escapes).
                 let mut result = String::new();
-                let mut writer = BoundedWriter::new(&mut result);
+                let mut writer = BoundedWriter::with_limit(&mut result, scope.remaining_argument_bytes);
                 let status = unescape_unicode(&mut writer, value);
                 if writer.exceeded {
                     scope.fail_output_limit();
@@ -244,13 +244,12 @@ impl<'bundle> ResolveValue<'bundle> for ast::InlineExpression<&'bundle str> {
                             scope.add_error(self.into());
                             return FluentValue::Error;
                         }
-                        if let FluentValue::String(value) = arg {
-                            if value.len() > scope.remaining_argument_bytes {
-                                scope.fail_output_limit();
-                                return FluentValue::Error;
-                            }
-                            scope.remaining_argument_bytes -= value.len();
+                        let bytes = argument_payload_bytes(arg);
+                        if bytes > scope.remaining_argument_bytes {
+                            scope.fail_output_limit();
+                            return FluentValue::Error;
                         }
+                        scope.remaining_argument_bytes -= bytes;
                         return arg.clone();
                     }
                 } else if let Some(arg) = scope.args.and_then(|args| args.get(id.name)) {
@@ -258,13 +257,12 @@ impl<'bundle> ResolveValue<'bundle> for ast::InlineExpression<&'bundle str> {
                         scope.add_error(self.into());
                         return FluentValue::Error;
                     }
-                    if let FluentValue::String(value) = arg {
-                        if value.len() > scope.remaining_argument_bytes {
-                            scope.fail_output_limit();
-                            return FluentValue::Error;
-                        }
-                        scope.remaining_argument_bytes -= value.len();
+                    let bytes = argument_payload_bytes(arg);
+                    if bytes > scope.remaining_argument_bytes {
+                        scope.fail_output_limit();
+                        return FluentValue::Error;
                     }
+                    scope.remaining_argument_bytes -= bytes;
                     return arg.into_owned();
                 }
 
@@ -279,7 +277,7 @@ impl<'bundle> ResolveValue<'bundle> for ast::InlineExpression<&'bundle str> {
             _ => {
                 let before = scope.error_count;
                 let mut result = String::new();
-                let mut writer = BoundedWriter::new(&mut result);
+                let mut writer = BoundedWriter::with_limit(&mut result, scope.remaining_argument_bytes);
                 let status = self.write(&mut writer, scope);
                 if writer.exceeded {
                     scope.fail_output_limit();
