@@ -1694,8 +1694,9 @@ pub(crate) fn visit_unclassified_retries(
             };
             let [syn::Stmt::Expr(retry_expr, Some(_))] = owner.then_branch.stmts.as_slice() else { continue; };
             let Some((retry_target_expr, retry_receiver_expr)) = select_retry(retry_expr) else { continue; };
+            let Some(retry_core) = transparent(retry_expr, 128) else { incomplete = true; continue; };
             let Some(retry_node) = analysis.graph.nodes.iter().enumerate().find_map(|(retry_index, node)| {
-                matches!(&node.kind, NodeKind::Try(expression) if std::ptr::eq(*expression, retry_expr))
+                matches!(&node.kind, NodeKind::Try(expression) if std::ptr::eq(*expression, retry_core))
                     .then_some(NodeId(retry_index))
             }) else { incomplete = true; continue; };
             let retry_target = match operand(retry_target_expr, &mut work) {
