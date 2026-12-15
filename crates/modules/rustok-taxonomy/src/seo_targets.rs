@@ -4,13 +4,14 @@ use std::collections::BTreeMap;
 use uuid::Uuid;
 
 use rustok_seo_targets::{
-    ProductCategorySeoCopy, ProductCategorySeoCopyReader, SeoBulkSummaryPage,
+    ProductCategorySeoCopy, ProductCategorySeoCopyReader, ProductCategorySeoImageReader,
+    SeoBulkSummaryPage,
     SeoBulkSummaryRecord, SeoLoadedTargetRecord, SeoRouteMatchRecord,
     SeoSitemapCandidateRecord, SeoTargetAlternateRoute, SeoTargetBulkPageRequest,
     SeoTargetCapabilities, SeoTargetError, SeoTargetLoadRequest, SeoTargetOpenGraphRecord,
     SeoTargetProvider, SeoTargetResult as AnyResult, SeoTargetRouteResolveRequest,
     SeoTargetRuntimeContext, SeoTargetSitemapRequest, SeoTargetSlug, SeoTemplateFieldMap,
-    builtin_slug, schema,
+    builtin_slug, populate_image_template_fields, schema,
 };
 
 use crate::TaxonomyScopeType;
@@ -76,9 +77,9 @@ impl SeoTargetProvider for TaxonomyCategorySeoTargetProvider {
             return Ok(None);
         };
 
-        let copy = if category.scope_type == TaxonomyScopeType::Module
-            && category.scope_value.as_deref() == Some("product")
-        {
+        let is_product = category.scope_type == TaxonomyScopeType::Module
+            && category.scope_value.as_deref() == Some("product");
+        let copy = if is_product {
             let reader = runtime
                 .runtime_extensions
                 .get::<std::sync::Arc<dyn ProductCategorySeoCopyReader>>()
@@ -131,6 +132,30 @@ impl SeoTargetProvider for TaxonomyCategorySeoTargetProvider {
         template_fields.insert("route", route.as_str());
         template_fields.insert("locale", category.effective_locale.as_str());
 
+        let image = if is_product {
+            match runtime
+                .runtime_extensions
+                .get::<std::sync::Arc<dyn ProductCategorySeoImageReader>>()
+            {
+                Some(reader) => reader
+                    .read_public_image(
+                        runtime,
+                        request,
+                        &category.effective_locale,
+                        category.cover_media_id.map(|id| id.into_uuid()),
+                        category.image_media_id.map(|id| id.into_uuid()),
+                    )
+                    .await,
+                None => None,
+            }
+        } else {
+            None
+        };
+        let images = image.iter().cloned().collect::<Vec<_>>();
+        if is_product {
+            populate_image_template_fields(&mut template_fields, &images);
+        }
+
         let open_graph = SeoTargetOpenGraphRecord {
             title: Some(title.clone()),
             description: description.clone(),
@@ -138,12 +163,13 @@ impl SeoTargetProvider for TaxonomyCategorySeoTargetProvider {
             site_name: None,
             url: Some(route.clone()),
             locale: Some(category.effective_locale.clone()),
-            images: Vec::new(),
+            images,
         };
 
-        let structured_data = schema::collection_page(
+        let structured_data = schema::collection_page_with_image(
             category.name.as_str(),
             category.description.as_deref(),
+            image.as_ref(),
             category.effective_locale.as_str(),
         );
 

@@ -593,6 +593,21 @@ pub trait ProductCategorySeoCopyReader: Send + Sync {
     ) -> SeoTargetResult<ProductCategorySeoCopy>;
 }
 
+/// Public-delivery projection of an already admitted Product Category's Media
+/// references. The canonical attachment identities remain owned by Taxonomy.
+#[cfg(feature = "server")]
+#[async_trait]
+pub trait ProductCategorySeoImageReader: Send + Sync {
+    async fn read_public_image(
+        &self,
+        runtime: &SeoTargetRuntimeContext,
+        request: SeoTargetLoadRequest<'_>,
+        effective_locale: &str,
+        cover_media_id: Option<Uuid>,
+        image_media_id: Option<Uuid>,
+    ) -> Option<SeoTargetImageRecord>;
+}
+
 #[cfg(feature = "server")]
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum SeoTargetLoadScope {

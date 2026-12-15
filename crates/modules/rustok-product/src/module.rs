@@ -91,6 +91,9 @@ impl RusToKModule for ProductModule {
         let category_seo: std::sync::Arc<dyn rustok_seo_targets::ProductCategorySeoCopyReader> =
             std::sync::Arc::new(seo_targets::ProductCategorySeoReader);
         extensions.insert(category_seo);
+        let category_image: std::sync::Arc<dyn rustok_seo_targets::ProductCategorySeoImageReader> =
+            std::sync::Arc::new(seo_targets::ProductCategorySeoReader);
+        extensions.insert(category_image);
         extensions.insert(ProductRuntimeSelected);
         Ok(())
     }
@@ -130,6 +133,9 @@ mod tests {
         ProductModule.register_runtime_extensions(&mut extensions).unwrap();
         assert!(extensions
             .get::<std::sync::Arc<dyn rustok_seo_targets::ProductCategorySeoCopyReader>>()
+            .is_some());
+        assert!(extensions
+            .get::<std::sync::Arc<dyn rustok_seo_targets::ProductCategorySeoImageReader>>()
             .is_some());
     }
 

@@ -3,7 +3,7 @@ use crate::dto::{
 };
 use async_trait::async_trait;
 use rustok_api::{PortActor, PortContext};
-use rustok_seo_targets::{ProductCategorySeoCopy, ProductCategorySeoCopyReader, SeoTargetImageRecord};
+use rustok_seo_targets::{ProductCategorySeoCopy, ProductCategorySeoCopyReader, ProductCategorySeoImageReader, SeoTargetImageRecord};
 use sea_orm::{ConnectionTrait, DatabaseBackend};
 use rustok_seo_targets::{
     SeoBulkSummaryPage, SeoBulkSummaryRecord, SeoLoadedTargetRecord, SeoRouteMatchRecord,
@@ -62,6 +62,58 @@ impl ProductCategorySeoCopyReader for ProductCategorySeoReader {
                 meta_description: copy.meta_description,
             }
         }))
+    }
+}
+
+#[async_trait]
+impl ProductCategorySeoImageReader for ProductCategorySeoReader {
+    async fn read_public_image(
+        &self,
+        runtime: &SeoTargetRuntimeContext,
+        request: SeoTargetLoadRequest<'_>,
+        effective_locale: &str,
+        cover_media_id: Option<Uuid>,
+        image_media_id: Option<Uuid>,
+    ) -> Option<SeoTargetImageRecord> {
+        let provider = runtime.runtime_extensions.get::<MediaPublicImageProvider>()?;
+        let deadline = Instant::now() + COVER_READ_BUDGET;
+        for media_id in category_image_candidates(cover_media_id, image_media_id) {
+            let context = cover_port_context(
+                request.tenant_id,
+                request.channel_slug,
+                media_id,
+                effective_locale.to_owned(),
+            );
+            // Always use the public Media port, even for authoring previews.
+            // Taxonomy supplies identities, not trusted delivery URLs.
+            if let Some(image) =
+                resolve_public_cover(Some(provider), context, media_id, "", None, deadline).await
+            {
+                return Some(image);
+            }
+        }
+        None
+    }
+}
+
+fn category_image_candidates(cover: Option<Uuid>, image: Option<Uuid>) -> impl Iterator<Item = Uuid> {
+    let cover = cover.filter(|id| !id.is_nil());
+    let image = image.filter(|id| !id.is_nil() && Some(*id) != cover);
+    cover.into_iter().chain(image)
+}
+
+#[cfg(test)]
+mod category_image_tests {
+    use super::*;
+
+    #[test]
+    fn cover_precedes_thumbnail_without_duplicate_or_nil_reads() {
+        let cover = Uuid::new_v4();
+        let image = Uuid::new_v4();
+        assert_eq!(category_image_candidates(Some(cover), Some(image)).collect::<Vec<_>>(), vec![cover, image]);
+        assert_eq!(category_image_candidates(Some(cover), Some(cover)).collect::<Vec<_>>(), vec![cover]);
+        assert_eq!(category_image_candidates(Some(Uuid::nil()), Some(image)).collect::<Vec<_>>(), vec![image]);
+        assert!(category_image_candidates(None, None).next().is_none());
     }
 }
 
