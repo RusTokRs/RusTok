@@ -988,6 +988,57 @@ fn invalid_ref_and_thresholds_preserve_exit_codes() {
 }
 
 #[test]
+fn patch_rejects_git_metadata_and_outside_paths_before_writing_reports() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    let outside = TempDir::new().unwrap();
+    let external = outside.path().join("external.rs");
+    fs::write(&external, "include!(\"local.rs\");\n").unwrap();
+    fs::write(root.join(".git/source.rs"), "include!(\"local.rs\");\n").unwrap();
+
+    for path in [".git/source.rs", external.to_str().unwrap()] {
+        let output = doctor(root, &[
+            "--path", path, "--csv", "out.csv", "--markdown-report", "out.md",
+            "--patch", "out.patch", "--json",
+        ]);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("--patch requires safe"));
+        assert!(output.stdout.is_empty());
+        for report in ["out.csv", "out.md", "out.patch"] {
+            assert!(!root.join(report).exists());
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn patch_rejects_working_tree_symlinks_but_preserves_staged_blob_semantics() {
+    use std::os::unix::fs::symlink;
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    fs::create_dir(root.join("real")).unwrap();
+    fs::write(root.join("real/source.rs"), "include!(\"local.rs\");\n").unwrap();
+    fs::write(root.join("alias.rs"), "include!(\"local.rs\");\n").unwrap();
+    git(root, &["add", "alias.rs"]);
+    fs::remove_file(root.join("alias.rs")).unwrap();
+    symlink("real/source.rs", root.join("alias.rs")).unwrap();
+    symlink("real", root.join("linked")).unwrap();
+    for path in ["alias.rs", "linked/source.rs"] {
+        let output = doctor(root, &["--path", path, "--csv", "out.csv", "--patch", "out.patch"]);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("symbolic link"));
+        assert!(!root.join("out.csv").exists());
+        assert!(!root.join("out.patch").exists());
+    }
+
+    let output = doctor(root, &["--staged", "--patch", "staged.patch"]);
+    assert!(output.status.success(), "{output:?}");
+    git(root, &["apply", "--cached", "--check", "staged.patch"]);
+}
+
+#[test]
 fn patch_preserves_crlf_and_missing_final_newline() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();

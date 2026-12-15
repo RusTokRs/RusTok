@@ -225,6 +225,9 @@ annotations display the source-check kind or lint code and the compiler column
 when available. Source-only findings leave the column unspecified.
 Git selections examine full files. Patches preserve
 the scanned content and append comments with the original line numbers.
+Patch generation refuses absolute paths, parent traversal, Git metadata paths,
+and working-tree symlink paths. Staged patches continue to target index blobs.
+Invalid patch source paths return code 2 before writing any requested report.
 Requested report files are written even for an empty result and alongside JSON
 output. Report paths must be distinct from each other, scanned files, and the
 imported diagnostics file. Report destinations named Cargo.toml (including

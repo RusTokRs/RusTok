@@ -370,8 +370,10 @@ fn diff_path(prefix: &str, path: &str) -> String {
 }
 
 pub(crate) fn patch(
+    root: &Path,
     findings: &[Finding],
     sources: &BTreeMap<PathBuf, String>,
+    staged: bool,
 ) -> Result<String, String> {
     let mut files: BTreeMap<&str, Vec<&Finding>> = BTreeMap::new();
     for finding in findings
@@ -383,10 +385,29 @@ pub(crate) fn patch(
     let mut patch = String::new();
     for (file, mut findings) in files {
         let path = Path::new(file);
-        if path.is_absolute() || path.components().any(|part| part == Component::ParentDir) {
+        if path.is_absolute()
+            || path.components().any(|part| match part {
+                Component::Normal(name) => name.eq_ignore_ascii_case(".git"),
+                Component::CurDir => false,
+                _ => true,
+            })
+        {
             return Err(format!(
-                "--patch requires files inside the repository: {file}"
+                "--patch requires safe repository-relative source paths: {file}"
             ));
+        }
+        // Git refuses patches to symlinks and files below symlinked directories.
+        // Staged patches instead apply to index blobs, not the working tree.
+        if !staged {
+            let mut current = root.to_path_buf();
+            for part in path.components() {
+                current.push(part.as_os_str());
+                let metadata = fs::symlink_metadata(&current)
+                    .map_err(|error| format!("{}: {error}", current.display()))?;
+                if metadata.file_type().is_symlink() {
+                    return Err(format!("--patch source is a symbolic link or below one: {file}"));
+                }
+            }
         }
         let source = sources
             .get(path)

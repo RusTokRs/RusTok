@@ -711,6 +711,12 @@ fn execute(options: Options, stdout: &mut impl Write) -> Result<i32, String> {
             })
         }))
     };
+    // Validate and construct the patch before writing any requested report.
+    let patch = options
+        .patch
+        .as_ref()
+        .map(|_| report::patch(&root, &findings, &sources, options.staged))
+        .transpose()?;
     if let Some(path) = &options.csv {
         report::write(&root, path, &report::csv(&findings)?)?;
     }
@@ -721,8 +727,8 @@ fn execute(options: Options, stdout: &mut impl Write) -> Result<i32, String> {
             &report::markdown(&findings, count, &description, build_succeeded, &ast_failures),
         )?;
     }
-    if let Some(path) = &options.patch {
-        report::write(&root, path, &report::patch(&findings, &sources)?)?;
+    if let (Some(path), Some(content)) = (&options.patch, &patch) {
+        report::write(&root, path, content)?;
     }
     if options.json {
         let payload = JsonReport {
