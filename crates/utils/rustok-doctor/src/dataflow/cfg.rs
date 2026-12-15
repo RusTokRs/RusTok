@@ -879,6 +879,23 @@ impl<'ast> Lower<'ast> {
                 self.graph.connect(no, join, EdgeKind::Normal)?;
                 Ok(join)
             }
+            // Preserve operand evaluation without claiming overloaded
+            // equality is pure or assigning semantics to struct construction.
+            Expr::Binary(value) if matches!(&value.op, BinOp::Eq(_) | BinOp::Ne(_)) => {
+                let tail = self.expr(&value.left, from, depth)?;
+                let tail = self.expr(&value.right, tail, depth)?;
+                self.opaque(tail, expr.span())
+            }
+            Expr::Struct(value) if value.fields.iter().all(|field| field.attrs.is_empty()) => {
+                let mut tail = from;
+                for field in &value.fields {
+                    tail = self.expr(&field.expr, tail, depth)?;
+                }
+                if let Some(rest) = &value.rest {
+                    tail = self.expr(rest, tail, depth)?;
+                }
+                self.opaque(tail, expr.span())
+            }
             Expr::Binary(value) if matches!(&value.op, BinOp::AddAssign(_)) =>
                 self.opaque_kind(from, NodeKind::Compound(expr), expr.span()),
             Expr::Match(value) => self.match_arms(value, from, depth),

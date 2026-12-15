@@ -412,7 +412,7 @@ target work and evidence, not functionality that already exists.
   actual corpus results remain outstanding. The rehearsal is not a
   production selector, and no rule is approved for cutover.
 - Starting main: `594220efc52c99271c9812c949a1847aa5bad048`.
-- Latest implementation slice: D05.1 fail-closed arm-value provenance and bounded-owner-facts review (see D05.1; D04 verification remains pending).
+- Latest implementation slice: D05.1 identity field snapshot preview and release-mode rule review (see D05.1; D04 verification remains pending).
 - Initial binding core exists, compiled only in unit-test builds until the
   traversal consumer is ready. Production diagnostics and security selection
   are unchanged. Earlier stabilization remains unverified here.
@@ -1438,6 +1438,17 @@ checks pass and no permanent parallel analysis path exists for the same facts.
   only with bounded macro argument contracts; not counted as a migrated
   rule. Three fixtures authored, unrun; no production activation.
   Input main: `64de5e3a9592041a246a1eb160d2de78988010ba`.
+  Seventh implementation slice: preserve equality and struct operand
+  evaluation in the existing CFG while retaining the opaque operation
+  boundary. Test-only identity-field preview supplements (does not replace)
+  direct AST shape checks for IDENTITY-FIELD-SELF-CHECK and
+  TENANT-FIELD-IDENTITY-MISMATCH. Exact local aliases must trace to the
+  same field-read expression for self-check; different reads are not
+  equated. Tenant destination candidates require a distinct named role.
+  RELEASE-SECURITY-MODE-DRIFT remains lexical: its present contract is
+  an owner-location restriction on cfg!(debug_assertions), not a local
+  value-flow claim. Three regression fixtures authored, unrun; no rule
+  activation or resolved-type claims. Input main: `9500bfe10b94dec10753704770799c76c039879f`.
 - [ ] D05.2 — Transaction lifetime/finalization, outbox, event and cache
   ordering, retries, state transitions and mutation/result propagation:
   distinguish deferred execution and changed identities; do not claim actual

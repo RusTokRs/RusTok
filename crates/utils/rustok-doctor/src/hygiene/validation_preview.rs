@@ -743,6 +743,137 @@ fn identity_fallback_preview(path: &Path, original: &str) -> (Vec<super::parity_
     (witnesses, flow_incomplete || incomplete.get())
 }
 
+// D05.1: supplement direct field-shape checks with exact local field
+// snapshots. Direct-field diagnostics remain owned by the existing AST
+// checker; this preview reports only additional alias-based candidates.
+#[cfg(test)]
+fn identity_field_preview(path: &Path, original: &str) -> (Vec<super::parity_preview::Witness>, bool) {
+    use crate::catalog::rule::{RUST_IDENTITY_FIELD_SELF_CHECK, RUST_TENANT_FIELD_IDENTITY_MISMATCH};
+    use syn::visit::{self, Visit};
+
+    fn peel(mut expr: &Expr) -> Option<&Expr> {
+        for _ in 0..128 {
+            match expr {
+                Expr::Paren(value) if value.attrs.is_empty() => expr = &value.expr,
+                Expr::Group(value) if value.attrs.is_empty() => expr = &value.expr,
+                _ => return Some(expr),
+            }
+        }
+        None
+    }
+    fn local(expr: &Expr) -> bool {
+        matches!(peel(expr), Some(Expr::Path(path)) if path.attrs.is_empty()
+            && path.qself.is_none() && path.path.get_ident().is_some())
+    }
+    fn field_role(expr: &Expr) -> Option<&syn::Ident> {
+        let Expr::Field(field) = expr else { return None; };
+        if !field.attrs.is_empty() || !local(&field.base) { return None; }
+        let syn::Member::Named(name) = &field.member else { return None; };
+        matches!(name.to_string().as_str(), "tenant_id" | "organization_id" | "owner_id"
+            | "user_id" | "actor_id" | "account_id" | "channel_id" | "seller_id" | "order_id")
+            .then_some(name)
+    }
+    fn rejecting(guard: &syn::ExprIf) -> bool {
+        if !guard.attrs.is_empty() || guard.else_branch.is_some() { return false; }
+        let [syn::Stmt::Expr(Expr::Return(ret), _)] = guard.then_branch.stmts.as_slice() else { return false; };
+        if !ret.attrs.is_empty() { return false; }
+        let Some(Expr::Call(call)) = ret.expr.as_deref().and_then(peel) else { return false; };
+        call.attrs.is_empty() && call.args.len() == 1
+            && matches!(peel(&call.func), Some(Expr::Path(path)) if path.attrs.is_empty()
+                && path.qself.is_none() && path.path.is_ident("Err"))
+    }
+
+    enum Site {
+        Compare { left: usize, right: usize, anchor: proc_macro2::Span },
+        Tenant { operand: usize, anchor: proc_macro2::Span },
+    }
+    struct Sites<'ast> {
+        operands: Vec<&'ast Expr>,
+        sites: Vec<Site>,
+        remaining: usize,
+        depth: usize,
+        incomplete: bool,
+    }
+    impl<'ast> Visit<'ast> for Sites<'ast> {
+        fn visit_expr(&mut self, expr: &'ast Expr) {
+            if self.remaining == 0 || self.depth >= 128 {
+                self.incomplete = true;
+                return;
+            }
+            self.remaining -= 1;
+            self.depth += 1;
+            match expr {
+                Expr::If(guard) if rejecting(guard) => {
+                    if let Some(Expr::Binary(condition)) = peel(&guard.cond)
+                        && condition.attrs.is_empty()
+                        && matches!(condition.op, syn::BinOp::Eq(_) | syn::BinOp::Ne(_))
+                        && local(&condition.left) && local(&condition.right)
+                    {
+                        let left = self.operands.len();
+                        self.operands.push(&condition.left);
+                        let right = self.operands.len();
+                        self.operands.push(&condition.right);
+                        self.sites.push(Site::Compare { left, right, anchor: guard.span() });
+                    }
+                }
+                Expr::Struct(value) if value.attrs.is_empty()
+                    && value.fields.iter().all(|field| field.attrs.is_empty()) => {
+                    for field in &value.fields {
+                        if matches!(&field.member, syn::Member::Named(name) if name == "tenant_id")
+                            && local(&field.expr)
+                        {
+                            let operand = self.operands.len();
+                            self.operands.push(&field.expr);
+                            self.sites.push(Site::Tenant { operand, anchor: field.span() });
+                        }
+                    }
+                }
+                _ => {}
+            }
+            visit::visit_expr(self, expr);
+            self.depth -= 1;
+        }
+    }
+
+    let Ok(file) = syn::parse_file(original) else { return (Vec::new(), true); };
+    let Some(map) = SourceMap::new(original, &file) else { return (Vec::new(), true); };
+    let observed = super::parity_preview::Observed::scan(path, original);
+    let mut sites = Sites { operands: Vec::new(), sites: Vec::new(), remaining: 65_536, depth: 0, incomplete: false };
+    sites.visit_file(&file);
+    let mut origins = BTreeMap::new();
+    let flow_incomplete = dataflow::visit_selected_field_origins(&file, &sites.operands,
+        |index, origin, conditional| { origins.insert(index, (origin, conditional)); });
+    let starts: Vec<_> = std::iter::once(0)
+        .chain(original.match_indices('\n').map(|(offset, _)| offset + 1)).collect();
+    let mut incomplete = observed.parse_failed || sites.incomplete || flow_incomplete;
+    let mut witnesses = Vec::new();
+    for site in sites.sites {
+        let (rule, origin, anchor, conditional) = match site {
+            Site::Compare { left, right, anchor } => {
+                let (Some(&(left, left_conditional)), Some(&(right, right_conditional))) =
+                    (origins.get(&left), origins.get(&right)) else { continue; };
+                if !std::ptr::eq(left, right) || field_role(left).is_none() { continue; }
+                (RUST_IDENTITY_FIELD_SELF_CHECK, left, anchor, left_conditional || right_conditional)
+            }
+            Site::Tenant { operand, anchor } => {
+                let Some(&(origin, conditional)) = origins.get(&operand) else { continue; };
+                if !field_role(origin).is_some_and(|role| role != "tenant_id") { continue; }
+                (RUST_TENANT_FIELD_IDENTITY_MISMATCH, origin, anchor, conditional)
+            }
+        };
+        let (Some(source), Some(sink)) = (map.range(origin.span()), map.range(anchor))
+        else { incomplete = true; continue; };
+        let line = starts.partition_point(|start| *start <= sink.start);
+        witnesses.push(super::parity_preview::Witness {
+            key: (rule.id(), line), source, anchor: sink.start, sink,
+            excluded: !observed.ast.contains(&line), conditional, guard_uncertain: None,
+        });
+    }
+    witnesses.sort_by_key(|w| (w.key, w.anchor, w.source.start, w.source.end, w.sink.end));
+    witnesses.dedup();
+    (witnesses, incomplete)
+}
+
 // Narrow one-argument call shapes, like the legacy adjacent-statement
 // rules. Select the original AST operand, never a reconstructed name.
 fn target_call(mut expr: &Expr) -> Option<(&syn::Ident, &Expr)> {
@@ -2357,4 +2488,63 @@ fn f(scope: PermissionScope) -> bool {
     assert_eq!(excluded.len(), 1);
     assert!(excluded[0].excluded);
     assert!(fail_closed_preview(Path::new("src/service.rs"), "fn broken(").1);
+}
+
+#[test]
+fn identity_field_preview_tracks_shared_snapshot_and_wrong_tenant_role() {
+    use crate::catalog::rule::{RUST_IDENTITY_FIELD_SELF_CHECK, RUST_TENANT_FIELD_IDENTITY_MISMATCH};
+    let source = r#"fn guard(entity: Entity) -> Result<(), E> {
+    let left = entity.tenant_id;
+    let right = left;
+    if left != right { return Err(error); }
+    Ok(())
+}
+fn convert(entity: Entity) -> Record {
+    let owner = entity.owner_id;
+    let forwarded = owner;
+    Record { tenant_id: forwarded }
+}"#;
+    let (witnesses, _) = identity_field_preview(Path::new("src/service.rs"), source);
+    assert_eq!(witnesses.iter().filter(|w| !w.excluded).map(|w| w.key).collect::<BTreeSet<_>>(),
+        BTreeSet::from([(RUST_IDENTITY_FIELD_SELF_CHECK.id(), 4),
+            (RUST_TENANT_FIELD_IDENTITY_MISMATCH.id(), 10)]), "{witnesses:?}");
+    assert_eq!(&source[witnesses.iter().find(|w| w.key.0 == RUST_IDENTITY_FIELD_SELF_CHECK.id()).unwrap().source.clone()],
+        "entity.tenant_id");
+}
+
+#[test]
+fn identity_field_preview_does_not_equate_separate_reads_or_replaced_values() {
+    let source = r#"fn guard(entity: Entity, other: Entity) -> Result<(), E> {
+    let left = entity.tenant_id;
+    let right = other.tenant_id;
+    if left != right { return Err(error); }
+    Ok(())
+}
+fn convert(entity: Entity) -> Record {
+    let mut role = entity.owner_id;
+    role = entity.tenant_id;
+    Record { tenant_id: role }
+}
+fn correct(entity: Entity) -> Record {
+    let tenant = entity.tenant_id;
+    Record { tenant_id: tenant }
+}"#;
+    let (witnesses, _) = identity_field_preview(Path::new("src/service.rs"), source);
+    assert!(witnesses.is_empty(), "{witnesses:?}");
+}
+
+#[test]
+fn identity_field_preview_preserves_optional_and_test_boundaries() {
+    let source = r#"#[cfg(feature = "adapter")]
+fn convert(entity: Entity) -> Record {
+    let owner = entity.owner_id;
+    Record { tenant_id: owner }
+}"#;
+    let (witnesses, _) = identity_field_preview(Path::new("src/service.rs"), source);
+    assert_eq!(witnesses.len(), 1);
+    assert!(witnesses[0].conditional && !witnesses[0].excluded);
+    let (excluded, _) = identity_field_preview(Path::new("tests/service.rs"), source);
+    assert_eq!(excluded.len(), 1);
+    assert!(excluded[0].excluded);
+    assert!(identity_field_preview(Path::new("src/service.rs"), "fn broken(").1);
 }

@@ -1356,6 +1356,63 @@ pub(crate) fn visit_named_call_origins<P: Copy>(
     incomplete
 }
 
+// D05.1: resolve selected operand identities back to a single field-read
+// expression. Do not equate two separately evaluated projections, even
+// when their names are identical. Only linked local reads participate.
+#[cfg(test)]
+pub(crate) fn visit_selected_field_origins<'ast>(
+    file: &'ast syn::File,
+    operands: &[&'ast syn::Expr],
+    mut visit: impl FnMut(usize, &'ast syn::Expr, bool),
+) -> bool {
+    let flow = FileFlow::analyze(file);
+    let solved = FileSolutions::<()>::solve(&flow);
+    let mut incomplete = solved.incomplete;
+    let mut work = QueryBudget::default();
+    let mut seen = BTreeSet::new();
+    for (root, solution) in flow.roots.iter().zip(&solved.roots) {
+        let (Ok(analysis), Ok(solution)) = (&root.result, solution) else { continue; };
+        if work.charge(analysis.root.uses.len()).is_err() { return true; }
+        let paths: BTreeMap<_, _> = analysis.root.uses.iter().enumerate()
+            .map(|(index, usage)| (usage.path, index)).collect();
+        for (index, &operand) in operands.iter().enumerate() {
+            if work.charge(129).is_err() { return true; }
+            let Some(syn::Expr::Path(path)) = transparent(operand, 128) else { continue; };
+            let Some(&usage) = paths.get(&std::ptr::from_ref(path)) else { continue; };
+            seen.insert(index);
+            let Some(node) = analysis.use_nodes[usage] else { incomplete = true; continue; };
+            if !solution.at(node).is_some_and(State::is_reachable) { continue; }
+            let mut current = operand;
+            let mut visited = BTreeSet::new();
+            let mut conditional = root.optional;
+            let mut finished = false;
+            for _ in 0..128 {
+                if work.charge(128).is_err() { return true; }
+                let Some(expr) = transparent(current, 128) else { break; };
+                conditional |= analysis.root.optional_expressions.contains(&std::ptr::from_ref(expr));
+                if matches!(expr, syn::Expr::Field(field) if field.attrs.is_empty()) {
+                    visit(index, expr, conditional);
+                    finished = true;
+                    break;
+                }
+                let syn::Expr::Path(path) = expr else { finished = true; break; };
+                let Some(&usage) = paths.get(&std::ptr::from_ref(path)) else { break; };
+                if analysis.root.uses[usage].access != Access::Value { break; }
+                let UseLink::Reached { definitions, unknown } = &analysis.uses[usage] else { break; };
+                if *unknown || definitions.len() != 1 { break; }
+                let id = definitions[0];
+                if !visited.insert(id) { break; }
+                let Some(definition) = analysis.definitions.get(id.0) else { return true; };
+                let Some(node) = analysis.graph.node(definition.node) else { return true; };
+                let Some(value) = rhs(&node.kind, definition.kind) else { finished = true; break; };
+                current = value;
+            }
+            if !finished { incomplete = true; }
+        }
+    }
+    incomplete || seen.len() != operands.len()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
