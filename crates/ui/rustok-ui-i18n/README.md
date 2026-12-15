@@ -405,3 +405,14 @@ FTL resources may start with one UTF-8 BOM; LF and CRLF files are supported.
 The leading BOM counts toward the original source-byte limit, and parser
 error offsets retain their original positions. Duplicate-entry rejection is
 unchanged.
+
+### Value aliases and explicit attribute fallback
+
+Rust dotted message keys are aliases of kebab-case value identifiers, not
+implicit attribute paths. Use the explicit attribute APIs to address a message
+attribute, even when its spelling collides with a dashed value identifier.
+Each requested pattern follows the locale fallback chain independently. Missing
+patterns permit fallback; formatting failures in an existing pattern terminate
+the lookup. Eager and lazy facades share this rule. Unlike Rust's value-only
+aliases, next-fluent additionally supports dotted attribute paths, with value
+precedence within a bundle and bundle precedence across locales.
