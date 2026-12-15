@@ -197,6 +197,7 @@ export async function ProductGrid({
           currentSortDirection={currentSortDirection}
           currentAttributeFilters={currentAttributeFilters}
           facets={facets}
+          compactFacets={pagination?.standalone === true}
           hasAttributeOptions={attributeOptions.length > 0}
           facetsUnavailable={facetsUnavailable}
           currencyCode={currencyCode}

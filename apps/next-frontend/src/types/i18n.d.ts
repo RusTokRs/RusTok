@@ -268,6 +268,10 @@ export type AppMessageKey =
   | 'Catalog.empty'
   | 'Catalog-emptyPage'
   | 'Catalog.emptyPage'
+  | 'Catalog-facetShowFewer'
+  | 'Catalog.facetShowFewer'
+  | 'Catalog-facetShowMore'
+  | 'Catalog.facetShowMore'
   | 'Catalog-filterDisclosure'
   | 'Catalog.filterDisclosure'
   | 'Catalog-filtersUnavailable'
@@ -1472,6 +1476,10 @@ export interface AppMessageArgs {
   'Catalog.empty'?: Record<string, never>;
   'Catalog-emptyPage'?: Record<string, never>;
   'Catalog.emptyPage'?: Record<string, never>;
+  'Catalog-facetShowFewer'?: Record<string, never>;
+  'Catalog.facetShowFewer'?: Record<string, never>;
+  'Catalog-facetShowMore'?: Record<string, never>;
+  'Catalog.facetShowMore'?: Record<string, never>;
   'Catalog-filterDisclosure'?: Record<string, never>;
   'Catalog.filterDisclosure'?: Record<string, never>;
   'Catalog-filtersUnavailable'?: Record<string, never>;
@@ -2677,6 +2685,10 @@ export interface AppMessages {
   'Catalog.empty': Record<string, never>;
   'Catalog-emptyPage': Record<string, never>;
   'Catalog.emptyPage': Record<string, never>;
+  'Catalog-facetShowFewer': Record<string, never>;
+  'Catalog.facetShowFewer': Record<string, never>;
+  'Catalog-facetShowMore': Record<string, never>;
+  'Catalog.facetShowMore': Record<string, never>;
   'Catalog-filterDisclosure': Record<string, never>;
   'Catalog.filterDisclosure': Record<string, never>;
   'Catalog-filtersUnavailable': Record<string, never>;

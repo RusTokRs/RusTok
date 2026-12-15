@@ -18,6 +18,7 @@ import { Button, buttonVariants } from "@/shared/ui/base/button";
 import Link from "@/shared/locale/shopper-navigation";
 import { useStorefrontRouter as useRouter } from "@/shared/locale/shopper-navigation";
 import {
+  ChevronDown,
   ListFilter,
   SlidersHorizontal,
   RotateCcw,
@@ -32,8 +33,72 @@ import {
   buildCatalogFacetLabels,
   parseAttributeFilters,
   serializeAttributeFilters,
+  type CatalogFacetView,
 } from "../catalog/facets";
 import { catalogNavigationParams, resetCatalogFilters, type CatalogPageSize, type CatalogViewMode } from "../catalog/pagination";
+
+const visibleFacetBuckets = 6;
+
+function FacetBuckets({ facet, compact }: { facet: CatalogFacetView; compact: boolean }) {
+  const t = useTranslations("Catalog");
+  const disclosureId = useId();
+  const listId = `${disclosureId}-values`;
+  const hasOverflow = compact && facet.values.some((bucket, index) => index >= visibleFacetBuckets && !bucket.selected);
+
+  return (
+    <>
+      {hasOverflow && (
+        <input id={disclosureId} type="checkbox" aria-controls={listId} autoComplete="off"
+          className="peer/facet-buckets sr-only" />
+      )}
+      {/* A single list preserves the owner's order when values become visible or selected. */}
+      <ul id={listId} className="space-y-1 peer-checked/facet-buckets:[&>[data-overflow]]:block">
+        {facet.values.map((bucket, index) => {
+          const overflow = hasOverflow && index >= visibleFacetBuckets && !bucket.selected;
+          return (
+            <li key={bucket.value} data-overflow={overflow ? "" : undefined} className={overflow ? "hidden" : undefined}>
+              <Link
+                href={bucket.href}
+                prefetch={false}
+                aria-pressed={bucket.selected}
+                className={`flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-xs transition ${
+                  bucket.selected
+                    ? "bg-primary/10 font-medium text-foreground"
+                    : "text-muted-foreground hover:bg-accent hover:text-foreground"
+                }`}
+              >
+                <span className="min-w-0 [overflow-wrap:anywhere]">
+                  <span className="me-1.5 font-mono text-[10px] text-muted-foreground">
+                    {bucket.marker}
+                  </span>
+                  {bucket.label}
+                </span>
+                <span className="tabular-nums text-[11px] text-muted-foreground">
+                  {bucket.countLabel}
+                </span>
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+      {hasOverflow && (
+        <Label
+          htmlFor={disclosureId}
+          className={buttonVariants({
+            variant: "ghost",
+            size: "sm",
+            className: "h-9 max-w-full cursor-pointer whitespace-normal text-start peer-focus-visible/facet-buckets:ring-2 peer-focus-visible/facet-buckets:ring-ring peer-checked/facet-buckets:[&>[data-more]]:hidden peer-checked/facet-buckets:[&>[data-fewer]]:inline peer-checked/facet-buckets:[&>svg]:rotate-180",
+          })}
+        >
+          <span data-more="">{t("facetShowMore")}</span>
+          <span data-fewer="" className="hidden">{t("facetShowFewer")}</span>
+          <span className="sr-only">{": "}<bdi>{facet.label}</bdi></span>
+          <ChevronDown aria-hidden="true" className="size-3.5 shrink-0" />
+        </Label>
+      )}
+    </>
+  );
+}
 
 interface ProductFiltersProps {
   categoryOptions: ProductCatalogSearchOption[];
@@ -53,6 +118,7 @@ interface ProductFiltersProps {
   currentSortDirection?: string;
   currentAttributeFilters?: string[];
   facets?: ProductCatalogFacet[];
+  compactFacets?: boolean;
   hasAttributeOptions?: boolean;
   facetsUnavailable?: boolean;
   currencyCode?: string;
@@ -76,6 +142,7 @@ export function ProductFilters({
   currentSortDirection = "desc",
   currentAttributeFilters = [],
   facets = [],
+  compactFacets = false,
   hasAttributeOptions = false,
   facetsUnavailable = false,
   currencyCode,
@@ -300,32 +367,7 @@ export function ProductFilters({
                     </p>
                   )}
 
-                  <ul className="space-y-1">
-                    {facet.values.map((bucket) => (
-                      <li key={bucket.value}>
-                        <Link
-                          href={bucket.href}
-                          prefetch={false}
-                          aria-pressed={bucket.selected}
-                          className={`flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-xs transition ${
-                            bucket.selected
-                              ? "bg-primary/10 font-medium text-foreground"
-                              : "text-muted-foreground hover:bg-accent hover:text-foreground"
-                          }`}
-                        >
-                          <span className="min-w-0 [overflow-wrap:anywhere]">
-                            <span className="mr-1.5 font-mono text-[10px] text-muted-foreground">
-                              {bucket.marker}
-                            </span>
-                            {bucket.label}
-                          </span>
-                          <span className="tabular-nums text-[11px] text-muted-foreground">
-                            {bucket.countLabel}
-                          </span>
-                        </Link>
-                      </li>
-                    ))}
-                  </ul>
+                  <FacetBuckets facet={facet} compact={compactFacets} />
 
                   {facet.truncatedHint && (
                     <p className="text-[11px] text-muted-foreground">

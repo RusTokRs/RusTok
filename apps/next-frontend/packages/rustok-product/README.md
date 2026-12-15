@@ -29,6 +29,9 @@ Next.js storefront client package for the `rustok-product` module (`crates/modul
 - A fulfilled standalone catalog shows an applied price range alongside other
   active filters, even when the mobile sidebar is closed or no products match.
   Removing it keeps the selected currency and other catalog controls.
+- Standalone attribute facets show the first six owner buckets and every selected
+  bucket by default. The disclosure shows only additional buckets already returned
+  by the owner, without affecting counts, links, or the truncation hint.
 - URL-driven facet filtering (`ProductFilters`) with drill-down counting, multi-select toggling,
   and query serialization (`attribute_filters`). The panel requests at most eight distinct, valid
   owner codes in catalog order. Advanced attribute input also accepts open domains and attributes

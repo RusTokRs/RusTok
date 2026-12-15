@@ -485,7 +485,7 @@ pub fn ProductView() -> impl IntoView {
                                     &facet_controls,
                                     facet_labels,
                                 );
-                                view! { <CatalogFacetFilters view_model /> }.into_any()
+                                view! { <CatalogFacetFilters view_model compact=catalog_only /> }.into_any()
                             })
                         }}
                     </Suspense>
@@ -718,10 +718,13 @@ fn CatalogCategoryHeader(
 }
 
 /// Storefront facet panel: every bucket toggles one `code=value` selection in the URL, so the
-/// panel keeps no client-side state, deep links stay shareable, and unbounded facet domains keep
-/// the free-form filter input owned by the catalog controls.
+/// selection stays shareable. Native disclosure is presentation only; unbounded
+/// domains keep the free-form filter input owned by the catalog controls.
 #[component]
-pub fn CatalogFacetFilters(view_model: CatalogFacetFiltersViewModel) -> impl IntoView {
+pub fn CatalogFacetFilters(
+    view_model: CatalogFacetFiltersViewModel,
+    #[prop(optional)] compact: bool,
+) -> impl IntoView {
     if view_model.show_empty_state {
         return view! {
             <p class="mt-6 text-sm text-muted-foreground">{view_model.empty_message}</p>
@@ -733,6 +736,9 @@ pub fn CatalogFacetFilters(view_model: CatalogFacetFiltersViewModel) -> impl Int
     let clear_label = view_model.clear_label.clone();
     let clear_href = view_model.clear_href;
     let facets = view_model.facets;
+    let route_context = use_context::<UiRouteContext>().unwrap_or_default();
+    let more = t(route_context.locale.as_deref(), "product-list-facet-more", "Show more options");
+    let fewer = t(route_context.locale.as_deref(), "product-list-facet-fewer", "Show fewer options");
 
     view! {
         <section class="border-t border-border pt-3">
@@ -756,8 +762,12 @@ pub fn CatalogFacetFilters(view_model: CatalogFacetFiltersViewModel) -> impl Int
                     let facet_clear_href = facet.clear_href.clone();
                     let unbounded_hint = facet.unbounded_hint.clone();
                     let truncated_hint = facet.truncated_hint.clone();
+                    let facet_name = facet.label.clone();
+                    let (visible, remaining) = crate::core::split_catalog_facet_values(facet.values, compact);
+                    let more = more.clone();
+                    let fewer = fewer.clone();
                     view! {
-                        <div class="min-w-0 space-y-2">
+                        <div class="min-w-0 space-y-2" data-product-catalog-facet=compact.then_some(facet.code)>
                             <div class="flex items-center justify-between gap-2">
                                 <p class="truncate text-xs font-medium uppercase tracking-[0.16em] text-muted-foreground">
                                     {facet.label}
@@ -775,22 +785,22 @@ pub fn CatalogFacetFilters(view_model: CatalogFacetFiltersViewModel) -> impl Int
                                 <p class="text-xs text-muted-foreground">{hint}</p>
                             })}
                             <ul class="space-y-1">
-                                {facet.values.into_iter().map(|value| view! {
-                                    <li>
-                                        <a
-                                            class="flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-sm text-foreground transition hover:bg-muted"
-                                            data-product-catalog-link="" href=value.href
-                                            aria-pressed=value.selected.to_string()
-                                        >
-                                            <span class="flex min-w-0 items-center gap-2">
-                                                <span class="text-xs text-muted-foreground">{value.marker}</span>
-                                                <span class="truncate">{value.label}</span>
-                                            </span>
-                                            <span class="shrink-0 text-xs text-muted-foreground">{value.count_label}</span>
-                                        </a>
-                                    </li>
-                                }).collect_view()}
+                                {visible.into_iter().map(catalog_facet_bucket).collect_view()}
                             </ul>
+                            {(!remaining.is_empty()).then(|| view! {
+                                <details class="group space-y-1" data-product-catalog-facet-disclosure="">
+                                    <summary class=button_classes(ButtonVariant::Ghost, Size::Sm, Some(
+                                        "w-fit cursor-pointer list-none [&::-webkit-details-marker]:hidden"))>
+                                        <span class="group-open:hidden">{more}</span>
+                                        <span class="hidden group-open:inline">{fewer}</span>
+                                        <span class="sr-only">{": "}{facet_name}</span>
+                                        <Icon name=IconName::ChevronDown size=14 class="group-open:rotate-180" />
+                                    </summary>
+                                    <ul class="space-y-1">
+                                        {remaining.into_iter().map(catalog_facet_bucket).collect_view()}
+                                    </ul>
+                                </details>
+                            })}
                             {truncated_hint.map(|hint| view! {
                                 <p class="text-xs text-muted-foreground">{hint}</p>
                             })}
@@ -801,6 +811,22 @@ pub fn CatalogFacetFilters(view_model: CatalogFacetFiltersViewModel) -> impl Int
         </section>
     }
     .into_any()
+}
+
+fn catalog_facet_bucket(value: crate::core::CatalogFacetValueViewModel) -> impl IntoView {
+    view! {
+        <li>
+            <a class="flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-sm text-foreground transition hover:bg-muted"
+                data-product-catalog-link="" data-product-catalog-facet-value=value.value
+                href=value.href aria-pressed=value.selected.to_string()>
+                <span class="flex min-w-0 items-center gap-2">
+                    <span class="text-xs text-muted-foreground">{value.marker}</span>
+                    <span class="truncate">{value.label}</span>
+                </span>
+                <span class="shrink-0 text-xs text-muted-foreground">{value.count_label}</span>
+            </a>
+        </li>
+    }
 }
 
 #[component]

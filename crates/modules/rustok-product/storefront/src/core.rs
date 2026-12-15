@@ -907,6 +907,24 @@ pub struct CatalogFacetValueViewModel {
     pub href: String,
 }
 
+/// Keep the first owner buckets and every selected bucket visible. Partition
+/// once without cloning, repeating, or reordering buckets within either group.
+pub(crate) fn split_catalog_facet_values(
+    values: Vec<CatalogFacetValueViewModel>,
+    compact: bool,
+) -> (Vec<CatalogFacetValueViewModel>, Vec<CatalogFacetValueViewModel>) {
+    const COLLAPSED_BUCKETS: usize = 6;
+    let (mut visible, mut remaining) = (Vec::new(), Vec::new());
+    for (index, value) in values.into_iter().enumerate() {
+        if !compact || index < COLLAPSED_BUCKETS || value.selected {
+            visible.push(value);
+        } else {
+            remaining.push(value);
+        }
+    }
+    (visible, remaining)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CatalogFacetViewModel {
     pub code: String,
@@ -2173,6 +2191,27 @@ mod tests {
         for (key, value) in expected {
             assert_eq!(fields.get(key).map(String::as_str), Some(value));
         }
+    }
+
+    #[test]
+    fn compact_facets_keep_selected_buckets_visible_without_repeating_them() {
+        let values = (0..10).map(|index| CatalogFacetValueViewModel {
+            value: index.to_string(),
+            label: index.to_string(),
+            count_label: "2".to_owned(),
+            selected: index == 8,
+            marker: String::new(),
+            href: String::new(),
+        }).collect::<Vec<_>>();
+        let keys = |values: Vec<CatalogFacetValueViewModel>| {
+            values.into_iter().map(|value| value.value).collect::<Vec<_>>()
+        };
+        let (visible, remaining) = split_catalog_facet_values(values.clone(), true);
+        assert_eq!(keys(visible), ["0", "1", "2", "3", "4", "5", "8"]);
+        assert_eq!(keys(remaining), ["6", "7", "9"]);
+        let (visible, remaining) = split_catalog_facet_values(values.clone(), false);
+        assert_eq!(visible, values);
+        assert!(remaining.is_empty());
     }
 
     #[test]

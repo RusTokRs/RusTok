@@ -6,6 +6,9 @@ const linkSelector = "a[data-product-catalog-link]";
 const resultsFragment = "#product-results";
 const controlsSelector = "[data-product-catalog-controls]";
 const mobileFiltersSelector = "input[type=checkbox][data-product-catalog-mobile-filters]";
+const facetSelector = "[data-product-catalog-facet]";
+const facetDisclosureSelector = "details[data-product-catalog-facet-disclosure]";
+const facetValueSelector = "a[data-product-catalog-facet-value]";
 const allowedKeys = new Set([
     "search", "category_id", "tag_id", "brand_id", "brand_search", "view", "min_price", "max_price", "attribute_filters", "sort_by", "sort_direction", "page", "per_page", "currency",
 ]);
@@ -46,6 +49,43 @@ function busy(root, loading) {
     else results?.removeAttribute("aria-busy");
     const status = root.querySelector("[data-product-catalog-pending]");
     if (status) status.textContent = loading ? status.dataset.productCatalogPending : "";
+}
+
+function facetGroups(controls) {
+    const byCode = new Map();
+    for (const group of controls.querySelectorAll(facetSelector)) {
+        const code = group.dataset.productCatalogFacet;
+        if (code) byCode.set(code, byCode.has(code) ? null : group);
+    }
+    return byCode;
+}
+
+function restoreFacets(controls, nextControls, active) {
+    const previous = facetGroups(controls);
+    const incoming = facetGroups(nextControls);
+    let focus;
+    for (const [code, group] of previous) {
+        const nextGroup = incoming.get(code);
+        if (!group || !nextGroup) continue;
+        const details = group.querySelector(facetDisclosureSelector);
+        const nextDetails = nextGroup.querySelector(facetDisclosureSelector);
+        if (details?.open && nextDetails) nextDetails.open = true;
+
+        if (!group.contains(active)) continue;
+        const summary = nextDetails?.querySelector("summary");
+        if (active?.matches(facetValueSelector)) {
+            const value = active.dataset.productCatalogFacetValue;
+            const matches = Array.from(nextGroup.querySelectorAll(facetValueSelector))
+                .filter((link) => link.dataset.productCatalogFacetValue === value);
+            const link = matches.length === 1 ? matches[0] : undefined;
+            const disclosure = link?.closest(facetDisclosureSelector);
+            // An option just deselected can move behind a newly collapsed disclosure.
+            focus = link && (!disclosure || disclosure.open) ? link : summary;
+        } else if (active === details?.querySelector("summary")) {
+            focus = summary;
+        }
+    }
+    return focus;
 }
 
 async function visit(url, root, { fromHistory = false, revealPage = false } = {}) {
@@ -118,6 +158,7 @@ async function visit(url, root, { fromHistory = false, revealPage = false } = {}
         const nextField = wasInFilters && active?.id
             ? nextControls.querySelector("#" + CSS.escape(active.id))
             : null;
+        const nextFacetFocus = restoreFacets(controls, nextControls, active);
         if (previousToggle && nextToggle) nextToggle.checked = previousToggle.checked;
         if (!fromHistory && url.href !== location.href) history.pushState(null, "", url.href);
         replaced.replaceWith(replacement);
@@ -126,6 +167,8 @@ async function visit(url, root, { fromHistory = false, revealPage = false } = {}
         if (revealPage) {
             nextResults.focus({ preventScroll: true });
             nextResults.scrollIntoView({ behavior: "instant", block: "start", inline: "nearest" });
+        } else if (nextFacetFocus?.getClientRects().length) {
+            nextFacetFocus.focus({ preventScroll: true });
         } else if (nextField?.getClientRects().length) {
             nextField.focus({ preventScroll: true });
         } else if ((active === previousToggle || wasInFilters) && nextToggle?.getClientRects().length) {

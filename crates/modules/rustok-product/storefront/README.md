@@ -42,6 +42,10 @@ wires Cart SSR and the optional buyer assets explicitly.
   An unchanged Page Builder category
   layout stays mounted; switching to a different published layout uses a
   normal document navigation to deliver its CSP and assets.
+- The standalone catalog keeps the first six values and every selected value
+  visible per attribute. A native disclosure shows additional owner-returned
+  values, not the full domain; any truncation hint stays visible. Catalog AJAX
+  restores open disclosures for the same facet.
 - Request up to eight distinct, valid facet codes in catalog order. The advanced
   attribute input also accepts open domains and attributes outside the counted
   panel, through the same URL selection as the Product list.
