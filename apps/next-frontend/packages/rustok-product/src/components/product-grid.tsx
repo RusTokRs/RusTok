@@ -44,6 +44,9 @@ interface ProductGridProps {
   currentCategory?: string;
   currentTag?: string;
   currentBrand?: string;
+  minPrice?: string;
+  maxPrice?: string;
+  priceControl?: ReactNode;
   brandDirectory?: ReactNode;
   currentSortBy?: string;
   currentSortDirection?: string;
@@ -69,6 +72,9 @@ export async function ProductGrid({
   currentCategory = "",
   currentTag,
   currentBrand,
+  minPrice,
+  maxPrice,
+  priceControl,
   brandDirectory,
   currentSortBy = "published_at",
   currentSortDirection = "desc",
@@ -93,6 +99,8 @@ export async function ProductGrid({
     categoryId: currentCategory,
     tagId: currentTag,
     brandId: currentBrand,
+    minPrice,
+    maxPrice,
     currencyCode,
     sortBy: currentSortBy,
     sortDirection: currentSortDirection,
@@ -125,6 +133,9 @@ export async function ProductGrid({
           currentCategory={currentCategory}
           currentTag={currentTag}
           currentBrand={currentBrand}
+          minPrice={minPrice}
+          maxPrice={maxPrice}
+          priceControl={priceControl}
           brandDirectory={brandDirectory}
           currentSortBy={currentSortBy}
           currentSortDirection={currentSortDirection}

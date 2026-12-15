@@ -140,6 +140,7 @@ mod tests {
                     applied_brand_id: request.brand_id,
                     applied_tag_id: request.query.tag_id,
                     applied_price_filter: None,
+                    price_filter_available: None,
                     items: vec![],
                     total: 0,
                     page: request.query.page,
@@ -155,6 +156,7 @@ mod tests {
             applied_brand_id: request.brand_id,
             applied_tag_id: request.query.tag_id,
             applied_price_filter: None,
+            price_filter_available: None,
             items: vec![StorefrontProductListItem {
                 id: Uuid::from_u128(36),
                 status: ProductStatus::Active,

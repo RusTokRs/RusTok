@@ -724,14 +724,14 @@ async fn read_recommendations_for_detail(
 }
 
 #[cfg(feature = "ssr")]
-async fn storefront_brand_scope_enabled(scope: &ProductBuyerScope) -> Result<bool, ServerFnError> {
+async fn storefront_catalog_module_enabled(scope: &ProductBuyerScope, owner: &str) -> Result<bool, ServerFnError> {
     use rustok_api::module_policy::SharedModuleEffectivePolicyReader;
-    const REQUIRED_MODULES: [&str; 2] = ["product", "brand"];
+    let required = ["product", owner];
 
     let reader = scope.host.shared_get::<SharedModuleEffectivePolicyReader>()
         .ok_or_else(map_product_internal_error)?;
     let policy = reader.0.resolve(scope.tenant.id).await.map_err(|_| map_product_internal_error())?;
-    if !REQUIRED_MODULES.into_iter().all(|slug| {
+    if !required.into_iter().all(|slug| {
         policy.decisions.iter().any(|decision| decision.module_slug == slug && decision.enabled)
     }) {
         return Ok(false);
@@ -740,7 +740,7 @@ async fn storefront_brand_scope_enabled(scope: &ProductBuyerScope) -> Result<boo
     match (scope.request.channel_id, scope.request.channel_slug.as_deref()) {
         (Some(channel_id), Some(channel_slug)) if !channel_id.is_nil() && !channel_slug.trim().is_empty() => {
             let channels = rustok_channel::ChannelService::new(scope.host.db_clone());
-            for slug in REQUIRED_MODULES {
+            for slug in required {
                 if !channels.is_module_enabled_for_tenant(scope.tenant.id, channel_id, slug)
                     .await.map_err(|_| map_product_internal_error())?
                 {
@@ -764,7 +764,7 @@ async fn read_admitted_storefront_brand(
     use rustok_brand::BrandReadPort;
 
     tokio::time::timeout_at(scope.deadline, async {
-        if !storefront_brand_scope_enabled(scope).await.ok()? {
+        if !storefront_catalog_module_enabled(scope, "brand").await.ok()? {
             return None;
         }
         let brand_owner = rustok_brand::BrandService::new(scope.host.db_clone());
@@ -796,7 +796,7 @@ async fn storefront_catalog_brands_native(
         use rustok_brand::{BrandReadPort, BrandService};
         let scope = product_buyer_scope("storefront_catalog_brands").await?;
         tokio::time::timeout_at(scope.deadline, async {
-            if !storefront_brand_scope_enabled(&scope).await? {
+            if !storefront_catalog_module_enabled(&scope, "brand").await? {
                 return Ok(None);
             }
             let locale = scope.locale(locale.as_deref());
@@ -819,6 +819,30 @@ async fn storefront_catalog_brands_native(
     {
         let _ = (locale, search);
         Err(ServerFnError::new("Product catalog brands requires the SSR server"))
+    }
+}
+
+#[cfg(feature = "ssr")]
+pub(super) async fn catalog_price_filter_probe(
+    scope: &ProductBuyerScope,
+    requested: bool,
+    filter_active: bool,
+) -> Result<bool, ServerFnError> {
+    if filter_active {
+        let enabled = tokio::time::timeout_at(
+            scope.deadline, storefront_catalog_module_enabled(scope, "pricing"),
+        ).await.map_err(|_| map_product_internal_error())??;
+        if !enabled {
+            return Err(ServerFnError::new("Price filtering is not available in this storefront"));
+        }
+        Ok(requested)
+    } else if requested {
+        Ok(matches!(tokio::time::timeout(
+            std::time::Duration::from_millis(150),
+            storefront_catalog_module_enabled(scope, "pricing"),
+        ).await, Ok(Ok(true))))
+    } else {
+        Ok(false)
     }
 }
 

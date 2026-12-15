@@ -30,6 +30,9 @@ pub async fn fetch_products(
         controls.sort_direction,
         controls.attribute_filters,
         controls.currency_code,
+        controls.min_price,
+        controls.max_price,
+        Some(controls.probe_price_filter),
         page,
         Some(per_page),
     )
@@ -55,6 +58,7 @@ fn map_product_service_error(
 #[cfg(feature = "ssr")]
 fn map_product_list(value: rustok_product::StorefrontProductList) -> ProductList {
     ProductList {
+        price_filter_available: value.price_filter_available,
         items: value
             .items
             .into_iter()
@@ -91,6 +95,9 @@ async fn storefront_catalog_list_native(
     sort_direction: Option<String>,
     #[server(default)] attribute_filters: Vec<String>,
     currency_code: Option<String>,
+    #[server(default)] min_price: Option<String>,
+    #[server(default)] max_price: Option<String>,
+    #[server(default)] probe_price_filter: Option<bool>,
     page: u64,
     #[server(default)] per_page: Option<u64>,
 ) -> Result<ProductList, ServerFnError> {
@@ -111,6 +118,12 @@ async fn storefront_catalog_list_native(
         let requested_locale = scope.locale(locale.as_deref());
         native_server_adapter::require_admitted_catalog_brand(&scope, brand_id, &requested_locale).await?;
         let public_channel_slug = scope.request.channel_slug.clone();
+        let price_filter = rustok_product::StorefrontPriceFilter::from_wire(
+            currency_code.as_deref(), min_price.as_deref(), max_price.as_deref(),
+        ).map_err(native_server_adapter::map_product_port_error)?;
+        let probe_price_filter = native_server_adapter::catalog_price_filter_probe(
+            &scope, probe_price_filter.unwrap_or(false), price_filter.is_some(),
+        ).await?;
         let list_query = StorefrontProductListQuery::try_from_transport_with_attribute_filters(
             search,
             category_id,
@@ -121,6 +134,8 @@ async fn storefront_catalog_list_native(
         .map_err(|error| map_product_service_error(error, "storefront_catalog_list_input"))?
         .with_tag_id(tag_id)
         .with_pagination(page, per_page)
+        .with_price_filter(price_filter)
+        .with_price_filter_probe(probe_price_filter)
         .with_currency_code(currency_code)
         .map_err(|error| map_product_service_error(error, "storefront_catalog_list_input"))?;
         let list_runtime = scope
@@ -158,6 +173,9 @@ async fn storefront_catalog_list_native(
             return Err(ServerFnError::new("Product did not confirm the requested brand scope"));
         }
 
+        if !probe_price_filter {
+            products.price_filter_available = None;
+        }
         native_server_adapter::resolve_image_urls(
             &scope, &requested_locale,
             products.items.iter_mut().filter_map(|item| {
@@ -178,6 +196,9 @@ async fn storefront_catalog_list_native(
             sort_direction,
             attribute_filters,
             currency_code,
+            min_price,
+            max_price,
+            probe_price_filter,
             page,
             per_page,
         );

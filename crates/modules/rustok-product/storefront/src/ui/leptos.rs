@@ -89,6 +89,27 @@ pub fn ProductView() -> impl IntoView {
         }
     };
     catalog_input.brand_id = brand_id;
+    catalog_input.probe_price_filter = route_input.product_id.is_none() && route_input.handle.is_none();
+    if catalog_input.probe_price_filter {
+        let min = route_context.query_value("min_price").filter(|value| !value.is_empty()).map(|value| value.replace(',', "."));
+        let max = route_context.query_value("max_price").filter(|value| !value.is_empty()).map(|value| value.replace(',', "."));
+        if !crate::catalog_controls::valid_catalog_price_range(min.as_deref(), max.as_deref(), catalog_input.currency_code.as_deref()) {
+            let base = route_context.module_route_base(resolve_route_segment(route_context.route_segment.as_deref()).as_str());
+            let href = crate::core::clear_catalog_price_href(&base, &catalog_input);
+            return view! {
+                <div class="space-y-2">
+                    <rustok_ui_leptos::Alert>{t(route_input.locale.as_deref(), "product-list-price-invalid", "Enter a valid price range and currency.")}</rustok_ui_leptos::Alert>
+                    <a href=href class=button_classes(ButtonVariant::Outline, Size::Sm, None)>
+                        {t(route_input.locale.as_deref(), "product-list-price-clear", "Clear price range")}
+                    </a>
+                </div>
+            }.into_any();
+        }
+        catalog_input.min_price = min;
+        catalog_input.max_price = max;
+    }
+    let sidebar_min_price = catalog_input.min_price.clone();
+    let sidebar_max_price = catalog_input.max_price.clone();
     let current_brand_id = brand_id.map(|id| id.to_string());
     let current_tag_id = tag_id.map(|id| id.to_string());
     let control_labels = build_catalog_search_labels(route_input.locale.as_deref());
@@ -112,6 +133,7 @@ pub fn ProductView() -> impl IntoView {
     let facet_route_base = apply_ui_query_pairs(&facet_route_base, &[("brand_search", brand_search.clone())]);
     let page = parse_catalog_page(route_context.query_value("page"));
     let catalog_only = route_input.product_id.is_none() && route_input.handle.is_none();
+    let price_panel_context = StoredValue::new((brand_base.clone(), catalog_input.clone(), brand_search.clone(), route_input.locale.clone()));
     let brand_directory_context = StoredValue::new((brand_base, catalog_input.clone(), brand_search.clone(), route_input.locale.clone()));
     let brand_directory = Resource::new(
         move || brand_directory_context.with_value(|(_, _, search, locale)| (locale.clone(), search.clone())),
@@ -134,11 +156,13 @@ pub fn ProductView() -> impl IntoView {
                     ("currency", catalog_input.currency_code.clone()),
                     ("tag_id", current_tag_id.clone()),
                     ("brand_id", current_brand_id.clone()),
+                    ("min_price", sidebar_min_price.clone()),
+                    ("max_price", sidebar_max_price.clone()),
                 ],
             )
         });
     let category_navigation_context = StoredValue::new((
-        apply_ui_query_pairs(&facet_route_base, &[("tag_id", current_tag_id.clone()), ("brand_id", current_brand_id.clone())]),
+        apply_ui_query_pairs(&facet_route_base, &[("tag_id", current_tag_id.clone()), ("brand_id", current_brand_id.clone()), ("min_price", sidebar_min_price.clone()), ("max_price", sidebar_max_price.clone())]),
         current_category_id.clone(),
         catalog_input.currency_code.clone(),
         route_input.locale.clone(),
@@ -200,6 +224,12 @@ pub fn ProductView() -> impl IntoView {
     let fetch_request = build_fetch_request(&route_input);
 
     let breadcrumb_route = StoredValue::new(route_context.clone());
+    let price_failure_recovery = StoredValue::new(
+        (catalog_input.min_price.is_some() || catalog_input.max_price.is_some()).then(|| (
+            crate::core::clear_catalog_price_href(&facet_route_base, &catalog_input),
+            t(route_input.locale.as_deref(), "product-list-price-clear", "Clear price range"),
+        )),
+    );
     let catalog_retry = StoredValue::new(
         (route_input.product_id.is_none() && route_input.handle.is_none()).then(|| {
             (
@@ -389,6 +419,8 @@ pub fn ProductView() -> impl IntoView {
                             />
                             <p class="text-xs text-muted-foreground">{attribute_filters_help}</p>
                         </div>
+                        {sidebar_min_price.map(|value| view! { <input type="hidden" name="min_price" value=value /> })}
+                        {sidebar_max_price.map(|value| view! { <input type="hidden" name="max_price" value=value /> })}
                         {brand_search.map(|value| view! { <input type="hidden" name="brand_search" value=value /> })}
                         {current_brand_id.map(|value| view! { <input type="hidden" name="brand_id" value=value /> })}
                         {current_tag_id.map(|value| view! { <input type="hidden" name="tag_id" value=value /> })}
@@ -441,6 +473,14 @@ pub fn ProductView() -> impl IntoView {
                             Some(view! { <CatalogBrandPanel directory base controls search locale page /> })
                         })}
                     </Suspense>
+                    <Suspense fallback=|| ()>
+                        {move || Suspend::new(async move {
+                            let data = resource.await.ok()?;
+                            let (base, controls, brand_search, locale) = price_panel_context.get_value();
+                            let available = controls.probe_price_filter && data.products.price_filter_available == Some(true);
+                            Some(view! { <CatalogPriceRange base controls available brand_search locale /> })
+                        })}
+                    </Suspense>
                 </aside>
                 <div id="product-results" tabindex="-1" class="min-w-0 scroll-mt-24 aria-busy:opacity-60">
                     <Suspense fallback=|| view! { <div class="grid grid-cols-2 gap-3 sm:grid-cols-3"><div class="h-48 animate-pulse rounded-lg bg-muted"></div><div class="h-48 animate-pulse rounded-lg bg-muted"></div></div> }>
@@ -461,6 +501,10 @@ pub fn ProductView() -> impl IntoView {
                                                     class=button_classes(ButtonVariant::Outline, Size::Sm, None)>
                                                     {label}
                                                 </a>
+                                                {price_failure_recovery.get_value().map(|(href, label)| view! {
+                                                    <a data-product-catalog-link="" href=href
+                                                        class=button_classes(ButtonVariant::Outline, Size::Sm, Some("ms-2"))>{label}</a>
+                                                })}
                                                 {remove_brand.map(|(href, label)| view! {
                                                     <a data-product-catalog-link="" href=href
                                                         class=button_classes(ButtonVariant::Outline, Size::Sm, Some("ms-2"))>
@@ -480,6 +524,69 @@ pub fn ProductView() -> impl IntoView {
             </div>
         </section>
     }.into_any()
+}
+
+#[component]
+fn CatalogPriceRange(
+    base: String,
+    controls: crate::catalog_controls::CatalogListInput,
+    available: bool,
+    #[prop(optional_no_strip)] brand_search: Option<String>,
+    #[prop(optional_no_strip)] locale: Option<String>,
+) -> impl IntoView {
+    use rustok_ui_leptos::{Button, Input, Label};
+    let locale = locale.as_deref();
+    let active = controls.min_price.is_some() || controls.max_price.is_some();
+    let scoped = apply_ui_query_pairs(&base, &[("brand_search", brand_search.clone())]);
+    let clear_href = crate::core::clear_catalog_price_href(&scoped, &controls);
+    let clear = t(locale, "product-list-price-clear", "Clear price range");
+    let heading = t(locale, "product-list-price-range", "Price range");
+    let minimum = t(locale, "product-list-price-min", "Minimum price");
+    let maximum = t(locale, "product-list-price-max", "Maximum price");
+    let currency = t(locale, "product-list-price-currency", "Currency code");
+    let apply = t(locale, "product-list-price-apply", "Apply price range");
+    let invalid = t(locale, "product-list-price-invalid", "Enter a valid price range and currency.");
+    let fields = crate::core::catalog_brand_search_fields(&controls).into_iter()
+        .filter(|(key, _)| !matches!(*key, "min_price" | "max_price" | "currency"))
+        .chain([("brand_search", brand_search)]).collect::<Vec<_>>();
+    view! {
+        {(available || active).then(|| view! {
+            <section aria-label=heading.clone() class="space-y-2 rounded-lg border border-border p-3">
+                <h3 class="text-sm font-semibold">{heading}</h3>
+                {available.then(|| view! {
+                    <form method="get" action=base data-product-catalog-form=""
+                        data-product-catalog-price-invalid=invalid class="grid min-w-0 gap-2">
+                        {fields.into_iter().filter_map(|(key, value)| value.map(|value| view! {
+                            <input type="hidden" name=key value=value />
+                        })).collect_view()}
+                        <div class="min-w-0 space-y-1">
+                            <Label r#for="catalog-min-price">{minimum}</Label>
+                            <Input id="catalog-min-price" name="min_price" input_mode="decimal"
+                                default_value=controls.min_price render_value=true attr:maxlength="17"
+                                attr:pattern="[0-9]{1,10}([.,][0-9]{1,6})?" />
+                        </div>
+                        <div class="min-w-0 space-y-1">
+                            <Label r#for="catalog-max-price">{maximum}</Label>
+                            <Input id="catalog-max-price" name="max_price" input_mode="decimal"
+                                default_value=controls.max_price render_value=true attr:maxlength="17"
+                                attr:pattern="[0-9]{1,10}([.,][0-9]{1,6})?" />
+                        </div>
+                        <div class="min-w-0 space-y-1">
+                            <Label r#for="catalog-price-currency">{currency}</Label>
+                            <Input id="catalog-price-currency" name="currency" required=true
+                                default_value=controls.currency_code render_value=true
+                                attr:maxlength="3" attr:pattern="[A-Za-z]{3}" />
+                        </div>
+                        <Button r#type="submit" variant=ButtonVariant::Outline size=Size::Sm>{apply}</Button>
+                    </form>
+                })}
+                {active.then(|| view! {
+                    <a href=clear_href data-product-catalog-link=""
+                        class=button_classes(ButtonVariant::Link, Size::Sm, None)>{clear}</a>
+                })}
+            </section>
+        })}
+    }
 }
 
 #[component]

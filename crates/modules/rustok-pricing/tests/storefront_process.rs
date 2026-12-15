@@ -108,6 +108,7 @@ async fn exercise_processes(url: &str, product_binary: &str) -> Result<()> {
             ..Default::default()
         }
         .with_price_filter(StorefrontPriceFilter::from_wire(Some("USD"), Some("11.50"), Some("11.50")).unwrap())
+        .with_price_filter_probe(true)
         .with_pagination(page, per_page),
     };
     let refused = provider.list_filtered_published_products(
@@ -122,6 +123,7 @@ async fn exercise_processes(url: &str, product_binary: &str) -> Result<()> {
         context(tenant_id, 2000), request_for_range(1, 1),
     ).await?;
     assert_eq!(page.applied_price_filter, request_for_range(1, 1).query.price_filter);
+    assert_eq!(page.price_filter_available, Some(true));
     assert_eq!(page.total, 1);
     assert_eq!(page.items.iter().map(|item| item.id).collect::<Vec<_>>(), vec![card]);
     assert_eq!(page.items[0].price_from.as_ref().map(|price| price.amount), Some(Decimal::new(1150, 2)));

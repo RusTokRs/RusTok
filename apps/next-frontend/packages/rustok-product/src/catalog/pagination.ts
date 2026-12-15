@@ -8,6 +8,7 @@
  * You may not remove or alter this copyright notice or license header.
  */
 
+import { parseCatalogPriceRange, type CatalogPriceRange } from "./price-range";
 import { parsePricingUuid } from "@rustok/pricing-frontend/core";
 
 const MAX_CATALOG_PAGE = 2_147_483_647;
@@ -94,6 +95,14 @@ export function storefrontCatalogContext(query: CatalogQuery | URLSearchParams):
     if (key === "currency" && !/^[a-z]{3}$/i.test(value)) continue;
     result.set(key, key === "currency" ? value.toUpperCase() : value);
   }
+  const readBound = (key: string) => source.has(key)
+    ? source.getAll(key).length === 1 ? source.get(key) : null
+    : undefined;
+  const range = parseCatalogPriceRange(readBound("min_price"), readBound("max_price"), result.get("currency"));
+  if (range.kind === "active") {
+    if (range.range.minPrice !== undefined) result.set("min_price", range.range.minPrice);
+    if (range.range.maxPrice !== undefined) result.set("max_price", range.range.maxPrice);
+  }
   const pages = source.getAll("page");
   const page = parseCatalogPage(pages.length === 1 ? pages[0] : undefined);
   if (page > 1) result.set("page", String(page));
@@ -125,7 +134,7 @@ export function catalogPageHref(path: string, query: CatalogQuery, page: number)
   return catalogHref(path, params);
 }
 
-export interface CatalogRecoveryContext {
+export interface CatalogRecoveryContext extends CatalogPriceRange {
   categoryId: string;
   tagId?: string;
   brandId?: string;
@@ -146,6 +155,8 @@ function catalogRecoveryParams(context: CatalogRecoveryContext, search?: string)
     category_id: categoryId,
     tag_id: context.tagId,
     brand_id: context.brandId,
+    min_price: context.minPrice,
+    max_price: context.maxPrice,
     currency: context.currencyCode,
     sort_by: context.sortBy,
     sort_direction: context.sortDirection,
@@ -179,7 +190,7 @@ export function catalogAppliedAttributesHref(path: string, context: CatalogRecov
 export function resetCatalogFilters(path: string, query: CatalogQuery | URLSearchParams): string {
   const params = catalogQueryParams(query);
   for (const key of [
-    "search", "category_id", "tag_id", "brand_id", "sort_by", "sort_direction", "attribute_filters", "page",
+    "search", "category_id", "tag_id", "brand_id", "sort_by", "sort_direction", "attribute_filters", "min_price", "max_price", "page",
   ]) {
     params.delete(key);
   }

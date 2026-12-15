@@ -242,6 +242,7 @@ pub struct GqlProductListPrice {
 
 #[derive(SimpleObject)]
 pub struct GqlProductList {
+    pub price_filter_available: Option<bool>,
     pub items: Vec<GqlProductListItem>,
     pub total: u64,
     pub page: u64,

@@ -1011,10 +1011,10 @@ pub fn catalog_page_href(route: &UiRouteContext, base: &str, page: u64) -> Strin
     let mut params = route.query.clone();
     let tag_id = crate::catalog_controls::parse_catalog_tag_id(route.query_value("tag_id")).ok().flatten();
     let brand_id = crate::catalog_controls::parse_catalog_brand_id(route.query_value("brand_id")).ok().flatten();
-    if tag_id.is_some() || brand_id.is_some() {
+    if tag_id.is_some() || brand_id.is_some() || route.query_value("min_price").is_some() || route.query_value("max_price").is_some() {
         // A tag-scoped catalog visit is discovery state, not a buyer handoff.
         params.retain(|key, _| matches!(key.as_str(),
-            "search" | "category_id" | "tag_id" | "brand_id" | "sort_by" | "sort_direction" | "attribute_filters" | "currency" | "brand_search"));
+            "search" | "category_id" | "tag_id" | "brand_id" | "sort_by" | "sort_direction" | "attribute_filters" | "currency" | "brand_search" | "min_price" | "max_price"));
         if let Some(id) = tag_id { params.insert("tag_id".to_owned(), id.to_string()); }
         if let Some(id) = brand_id { params.insert("brand_id".to_owned(), id.to_string()); }
     }
@@ -1096,6 +1096,8 @@ pub(crate) fn catalog_zero_match_reset_href(
         ("category_id", category_id),
         ("tag_id", controls.tag_id.map(|id| id.to_string())),
         ("brand_id", controls.brand_id.map(|id| id.to_string())),
+        ("min_price", controls.min_price.clone()),
+        ("max_price", controls.max_price.clone()),
         ("currency", controls.currency_code.clone()),
         ("sort_by", controls.sort_by.clone()),
         ("sort_direction", controls.sort_direction.clone()),
@@ -1249,6 +1251,12 @@ pub(crate) fn catalog_brand_search(raw: Option<&str>) -> Option<String> {
         .map(str::to_owned)
 }
 
+pub(crate) fn clear_catalog_price_href(base: &str, controls: &CatalogListInput) -> String {
+    let mut fields = catalog_brand_search_fields(controls);
+    fields.retain(|(key, _)| !matches!(*key, "min_price" | "max_price"));
+    apply_ui_query_pairs(base, &fields)
+}
+
 pub(crate) fn catalog_brand_search_fields(controls: &CatalogListInput) -> Vec<(&'static str, Option<String>)> {
     catalog_discovery_fields(controls, controls.attribute_filters.as_slice())
 }
@@ -1267,6 +1275,8 @@ fn catalog_discovery_fields(controls: &CatalogListInput, filters: &[String]) -> 
         ("category_id", controls.category_id.clone()),
         ("tag_id", controls.tag_id.map(|id| id.to_string())),
         ("brand_id", controls.brand_id.map(|id| id.to_string())),
+        ("min_price", controls.min_price.clone()),
+        ("max_price", controls.max_price.clone()),
         ("sort_by", controls.sort_by.clone()),
         ("sort_direction", controls.sort_direction.clone()),
         ("attribute_filters", (!serialized.is_empty()).then_some(serialized)),
@@ -1955,6 +1965,9 @@ mod tests {
             category_id: Some("AAAAAAAA-1111-4444-ABCD-111111111111".into()),
             tag_id: None,
             brand_id: None,
+            min_price: None,
+            max_price: None,
+            probe_price_filter: false,
             sort_by: Some("created_at".into()),
             sort_direction: Some("asc".into()),
             attribute_filters: [" Color = red ", "color=red", "color=Red", "size=m", "stale=x"]
@@ -2017,6 +2030,9 @@ mod tests {
             category_id: Some("category-1".to_string()),
             tag_id: None,
             brand_id: None,
+            min_price: None,
+            max_price: None,
+            probe_price_filter: false,
             sort_by: Some("created_at".to_string()),
             sort_direction: Some("asc".to_string()),
             attribute_filters: filters.iter().map(|value| (*value).to_string()).collect(),

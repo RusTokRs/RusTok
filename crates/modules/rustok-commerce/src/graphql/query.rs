@@ -2010,6 +2010,7 @@ impl CommerceQuery {
         );
 
         Ok(GqlProductList {
+            price_filter_available: None,
             items,
             total: products.total,
             page,
@@ -2654,6 +2655,7 @@ impl CommerceQuery {
         );
 
         Ok(GqlProductList {
+            price_filter_available: None,
             items,
             total,
             page,

@@ -23,6 +23,8 @@ import { resolveSeoPageContextForRoute } from "@/shared/seo/runtime";
 import {
   buildCatalogFacetCodes,
   CatalogCategoryHeader,
+  CatalogPriceControl,
+  parseCatalogPriceRange,
   CatalogBrandDirectory,
   CatalogReadUnavailable,
   fetchStorefrontCatalogFacets,
@@ -83,16 +85,17 @@ export default async function ProductsCatalogPage({
   const { sortBy, sortDirection } = normalizeCatalogSort(query.sort_by, query.sort_direction);
   const page = parseCatalogPage(query.page);
   const perPage = 12;
-  const currencyCode =
-    typeof query.currency === "string"
-      ? query.currency.trim().toUpperCase()
-      : undefined;
+  const rawCurrency = typeof query.currency === "string" ? query.currency.trim() : undefined;
+  const currencyCode = rawCurrency && /^[A-Za-z]{3}$/.test(rawCurrency)
+    ? rawCurrency.toUpperCase() : undefined;
   const attributeFilters = parseAttributeFilters(
     typeof query.attribute_filters === "string"
       ? query.attribute_filters
       : undefined
   );
 
+  const price = parseCatalogPriceRange(query.min_price, query.max_price, rawCurrency);
+  const range = price.kind === "active" ? price.range : undefined;
   const filter = {
     search,
     categoryId,
@@ -101,18 +104,20 @@ export default async function ProductsCatalogPage({
     sortBy,
     sortDirection,
     currencyCode,
+    ...range,
     attributeFilters: attributeFilters.length > 0 ? attributeFilters : undefined,
   };
-  const { products, searchOptions } = await loadStorefrontCatalog(
-    storefrontGraphql,
-    locale,
-    { ...filter, page, perPage },
-    tenantSlug,
+  const result = price.kind === "invalid" ? null : await loadStorefrontCatalog(
+    storefrontGraphql, locale, { ...filter, page, perPage, probePriceFilter: true }, tenantSlug,
   );
+  const priceError = price.kind === "invalid" ? "invalid"
+    : range && result?.products.status === "rejected" ? "unavailable" : undefined;
+  const products = !priceError && result ? result.products : { status: "rejected" as const, reason: priceError };
+  const searchOptions = result?.searchOptions ?? { status: "rejected" as const, reason: priceError };
   const catalogText = await getTranslations("Catalog");
   const catalogPath = localizedPath(locale, "/products");
   const catalogQuery = catalogNavigationParams({
-    categoryId: categoryId ?? "", tagId, brandId, currencyCode, sortBy, sortDirection,
+    categoryId: categoryId ?? "", tagId, brandId, currencyCode, sortBy, sortDirection, ...range,
   }, serializeAttributeFilters(attributeFilters), search);
   const brandDirectoryControls = new URLSearchParams(catalogQuery);
   if (page > 1) brandDirectoryControls.set("page", String(page));
@@ -144,6 +149,7 @@ export default async function ProductsCatalogPage({
           categoryId={categoryId}
           tagId={tagId}
           brandId={brandId}
+          {...range}
           categoryOptions={options?.categoryOptions}
           currencyCode={currencyCode}
           decoration={!tagId && !brandId && products.status === "fulfilled" ? (
@@ -174,6 +180,17 @@ export default async function ProductsCatalogPage({
               currentCategory={categoryId}
               currentTag={tagId}
               currentBrand={brandId}
+              {...range}
+              priceControl={
+                <CatalogPriceControl
+                  key={JSON.stringify([currencyCode, range])}
+                  path={catalogPath}
+                  controls={catalogQuery.toString()}
+                  currency={currencyCode && /^[A-Z]{3}$/.test(currencyCode) ? currencyCode : undefined}
+                  range={range}
+                  available={products.value.priceFilterAvailable === true}
+                />
+              }
               brandDirectory={
                 <Suspense fallback={null}>
                   <CatalogBrandDirectory locale={locale} tenantSlug={tenantSlug} path={catalogPath}
@@ -189,7 +206,7 @@ export default async function ProductsCatalogPage({
             />
           </>
         ) : (
-          <CatalogReadUnavailable locale={locale} path={retryPath} page={page} controls={filter} />
+          <CatalogReadUnavailable locale={locale} path={retryPath} page={page} controls={filter} priceError={priceError} />
         )}
       </div>
     </main>

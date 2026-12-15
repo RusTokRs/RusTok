@@ -114,3 +114,6 @@ registerStorefrontModule({
 export * from "./catalog/buyer";
 
 export { CatalogBrandDirectory } from "./components/catalog-brand-directory";
+
+export { CatalogPriceControl } from "./components/catalog-price-control";
+export { parseCatalogPriceRange } from "./catalog/price-range";

@@ -372,6 +372,8 @@ pub struct StorefrontProductCatalogFilter {
     /// Inclusive exact decimal bound on the current catalog card's "from" price.
     pub min_price: Option<String>,
     pub max_price: Option<String>,
+    /// Request an optional capability observation from the selected Product owner.
+    pub probe_price_filter: Option<bool>,
     pub page: Option<u64>,
     pub per_page: Option<u64>,
 }
@@ -798,17 +800,28 @@ impl ProductCatalogQuery {
             filter.currency_code.as_deref(), filter.min_price.as_deref(), filter.max_price.as_deref(),
         ).map_err(|error| product_catalog_port_error(&port_context, error, "storefront_product_catalog_input"))?;
         // Scope admission and the one selected owner call spend the same resolver budget.
-        tokio::time::timeout_at(deadline, async {
+        let probe_price_filter = tokio::time::timeout_at(deadline, async {
             require_module_enabled(ctx, PRODUCT_MODULE_SLUG).await?;
             require_storefront_channel_enabled(ctx).await?;
             if let Some(brand_id) = brand_id {
                 admit_storefront_catalog_brand(ctx, tenant, request_context, brand_id, &port_context)
                     .await?;
             }
-            if price_filter.is_some() {
+            let probe_requested = filter.probe_price_filter.unwrap_or(false);
+            let admitted = if price_filter.is_some() {
                 admit_storefront_price_filter(ctx, request_context, &port_context, "storefront_product_catalog").await?;
-            }
-            Ok::<(), async_graphql::Error>(())
+                probe_requested
+            } else if probe_requested {
+                // Keep this optional policy probe within a small fraction of the
+                // catalog budget. Failed/missing policy cannot enable the form.
+                matches!(tokio::time::timeout(
+                    std::time::Duration::from_millis(150),
+                    admit_storefront_price_filter(ctx, request_context, &port_context, "storefront_product_catalog"),
+                ).await, Ok(Ok(())))
+            } else {
+                false
+            };
+            Ok::<bool, async_graphql::Error>(admitted)
         })
         .await
         .map_err(|_| timeout())??;
@@ -826,6 +839,7 @@ impl ProductCatalogQuery {
         .with_tag_id(filter.tag_id)
         .with_pagination(page, per_page)
         .with_price_filter(price_filter)
+        .with_price_filter_probe(probe_price_filter)
         .with_currency_code(filter.currency_code)
         .map_err(|error| map_product_service_error(error, "storefront_product_catalog_input"))?;
 
@@ -875,6 +889,7 @@ impl ProductCatalogQuery {
         }
 
         Ok(GqlProductList {
+            price_filter_available: probe_price_filter.then(|| products.price_filter_available.unwrap_or(false)),
             total: products.total,
             page: products.page,
             per_page: products.per_page,

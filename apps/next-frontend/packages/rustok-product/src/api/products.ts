@@ -58,12 +58,13 @@ export function storefrontProductHref(
 }
 
 const STOREFRONT_PRODUCTS_QUERY = `
-  query StorefrontProductCatalog($locale: String, $filter: StorefrontProductCatalogFilter, $brandId: UUID) {
+  query StorefrontProductCatalog($locale: String, $filter: StorefrontProductCatalogFilter, $brandId: UUID, $probePriceFilter: Boolean! = false) {
     storefrontProductCatalog(locale: $locale, filter: $filter, brandId: $brandId) {
       total
       page
       perPage
       hasNext
+      priceFilterAvailable @include(if: $probePriceFilter)
       items {
         id
         status
@@ -250,6 +251,9 @@ type CatalogFilterVariables = {
   categoryId?: string;
   tagId?: string;
   brandId?: string;
+  minPrice?: string;
+  maxPrice?: string;
+  probePriceFilter?: boolean;
   sortBy?: string;
   sortDirection?: string;
   attributeFilters?: string[];
@@ -268,6 +272,9 @@ function toCatalogFilterVariables(
     categoryId: filter.categoryId?.trim() || undefined,
     tagId: filter.tagId,
     brandId: filter.brandId,
+    minPrice: filter.minPrice,
+    maxPrice: filter.maxPrice,
+    ...(paginate && filter.probePriceFilter === true ? { probePriceFilter: true } : {}),
     sortBy: filter.sortBy || undefined,
     sortDirection: filter.sortDirection || undefined,
     attributeFilters: filter.attributeFilters?.length
@@ -380,12 +387,14 @@ export async function fetchStorefrontProducts(
       locale?: string;
       filter?: CatalogFilterVariables;
       brandId?: string;
+      probePriceFilter?: boolean;
     }
   >({
     query: STOREFRONT_PRODUCTS_QUERY,
     variables: {
       locale: locale.trim() || undefined,
       filter: toCatalogFilterVariables(filter, true),
+      ...(filter?.probePriceFilter === true ? { probePriceFilter: true } : {}),
       ...(brandId === undefined ? {} : { brandId: parsePricingUuid(brandId) }),
     },
     tenant: tenantSlug ?? undefined,

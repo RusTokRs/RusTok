@@ -135,6 +135,7 @@ export type StorefrontProductListResponse = {
   page: number;
   perPage: number;
   hasNext: boolean;
+  priceFilterAvailable?: boolean | null;
   items: StorefrontProductListItem[];
 };
 
@@ -193,6 +194,9 @@ export type StorefrontCatalogFilter = {
   categoryId?: string;
   tagId?: string;
   brandId?: string;
+  minPrice?: string;
+  maxPrice?: string;
+  probePriceFilter?: boolean;
   sortBy?: string;
   sortDirection?: string;
   attributeFilters?: string[];

@@ -14,11 +14,14 @@ interface CatalogReadUnavailableProps {
   locale: string;
   path: string;
   page: number;
+  priceError?: "invalid" | "unavailable";
   controls: {
     search?: string;
     categoryId?: string;
     tagId?: string;
     brandId?: string;
+    minPrice?: string;
+    maxPrice?: string;
     currencyCode?: string;
     sortBy: string;
     sortDirection: string;
@@ -26,7 +29,7 @@ interface CatalogReadUnavailableProps {
   };
 }
 
-export async function CatalogReadUnavailable({ locale, path, page, controls }: CatalogReadUnavailableProps) {
+export async function CatalogReadUnavailable({ locale, path, page, controls, priceError }: CatalogReadUnavailableProps) {
   const catalog = await forLocale(locale, "Catalog");
   const attributeFilters = serializeAttributeFilters(
     (controls.attributeFilters ?? []).filter((entry) => parseAttributeFilter(entry) !== null),
@@ -35,6 +38,8 @@ export async function CatalogReadUnavailable({ locale, path, page, controls }: C
     categoryId: controls.categoryId ?? "",
     tagId: controls.tagId,
     brandId: controls.brandId,
+    minPrice: controls.minPrice,
+    maxPrice: controls.maxPrice,
     currencyCode: controls.currencyCode,
     sortBy: controls.sortBy,
     sortDirection: controls.sortDirection,
@@ -44,14 +49,24 @@ export async function CatalogReadUnavailable({ locale, path, page, controls }: C
     ? catalogAppliedAttributesHref(path, { ...state, brandId: undefined }, attributeFilters, controls.search)
     : null;
 
+  const clearPrice = priceError || controls.minPrice !== undefined || controls.maxPrice !== undefined
+    ? catalogAppliedAttributesHref(path, { ...state, minPrice: undefined, maxPrice: undefined }, attributeFilters, controls.search)
+    : null;
   return (
     <div className="space-y-2 rounded-lg border border-border p-4">
-      <p role="alert" className="text-sm">{catalog("unavailable")}</p>
+      <p role="alert" className="text-sm">{catalog(priceError === "invalid" ? "priceRangeInvalid" : priceError === "unavailable" ? "priceRangeUnavailable" : "unavailable")}</p>
       <div className="flex flex-wrap gap-2">
-        <Button asChild variant="outline" size="sm">
-          <a href={href}>{catalog("shopRetry")}</a>
-        </Button>
-        {removeBrand && (
+        {!priceError && (
+          <Button asChild variant="outline" size="sm">
+            <a href={href}>{catalog("shopRetry")}</a>
+          </Button>
+        )}
+        {clearPrice && (
+          <Button asChild variant="outline" size="sm">
+            <Link href={clearPrice} prefetch={false}>{catalog("priceRangeClear")}</Link>
+          </Button>
+        )}
+        {removeBrand && !priceError && (
           <Button asChild variant="outline" size="sm">
             <Link href={removeBrand} prefetch={false}>{catalog("removeBrandFilter")}</Link>
           </Button>

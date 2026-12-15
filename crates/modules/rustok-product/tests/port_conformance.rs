@@ -211,6 +211,7 @@ impl ProductCatalogReadPort for MockProductCatalogReadPort {
             applied_brand_id: None,
             applied_tag_id: None,
             applied_price_filter: None,
+            price_filter_available: None,
             items: vec![StorefrontProductListItem {
                 id: product.id,
                 status: product.status,

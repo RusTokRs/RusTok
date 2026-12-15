@@ -41,6 +41,9 @@ interface ProductFiltersProps {
   currentCategory?: string;
   currentTag?: string;
   currentBrand?: string;
+  minPrice?: string;
+  maxPrice?: string;
+  priceControl?: ReactNode;
   brandDirectory?: ReactNode;
   currentSortBy?: string;
   currentSortDirection?: string;
@@ -58,6 +61,9 @@ export function ProductFilters({
   currentCategory = "",
   currentTag,
   currentBrand,
+  minPrice,
+  maxPrice,
+  priceControl,
   brandDirectory,
   currentSortBy = "published_at",
   currentSortDirection = "desc",
@@ -84,6 +90,8 @@ export function ProductFilters({
       categoryId: currentCategory,
       tagId: currentTag,
       brandId: currentBrand,
+      minPrice,
+      maxPrice,
       sortBy: currentSortBy,
       sortDirection: currentSortDirection,
       attributeFilters: currentAttributeFilters,
@@ -93,7 +101,7 @@ export function ProductFilters({
   );
 
   const appliedParams = () => catalogNavigationParams({
-    categoryId: currentCategory, tagId: currentTag, brandId: currentBrand, currencyCode,
+    categoryId: currentCategory, tagId: currentTag, brandId: currentBrand, minPrice, maxPrice, currencyCode,
     sortBy: currentSortBy, sortDirection: currentSortDirection,
   }, serializeAttributeFilters(currentAttributeFilters), currentSearch);
   const updateParam = (key: string, value: string) => {
@@ -122,7 +130,7 @@ export function ProductFilters({
 
   const hasActiveFilters =
     Boolean(currentSearch) ||
-    Boolean(currentCategory) || Boolean(currentTag) || Boolean(currentBrand) ||
+    Boolean(currentCategory) || Boolean(currentTag) || Boolean(currentBrand) || minPrice !== undefined || maxPrice !== undefined ||
     currentAttributeFilters.length > 0 ||
     currentSortBy !== "published_at" ||
     currentSortDirection !== "desc";
@@ -318,6 +326,7 @@ export function ProductFilters({
           )}
         </div>
       )}
+      {priceControl}
       {brandDirectory}
     </aside>
   );

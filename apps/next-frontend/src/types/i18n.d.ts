@@ -280,6 +280,22 @@ export type AppMessageKey =
   | 'Catalog.pageStatus'
   | 'Catalog-previousPage'
   | 'Catalog.previousPage'
+  | 'Catalog-priceRangeApply'
+  | 'Catalog.priceRangeApply'
+  | 'Catalog-priceRangeClear'
+  | 'Catalog.priceRangeClear'
+  | 'Catalog-priceRangeCurrency'
+  | 'Catalog.priceRangeCurrency'
+  | 'Catalog-priceRangeInvalid'
+  | 'Catalog.priceRangeInvalid'
+  | 'Catalog-priceRangeMax'
+  | 'Catalog.priceRangeMax'
+  | 'Catalog-priceRangeMin'
+  | 'Catalog.priceRangeMin'
+  | 'Catalog-priceRangeTitle'
+  | 'Catalog.priceRangeTitle'
+  | 'Catalog-priceRangeUnavailable'
+  | 'Catalog.priceRangeUnavailable'
   | 'Catalog-recentlyPublished'
   | 'Catalog.recentlyPublished'
   | 'Catalog-recoverEmptyResults'
@@ -1444,6 +1460,22 @@ export interface AppMessageArgs {
   'Catalog.pageStatus': { 'first': string | number | Date; 'last': string | number | Date; 'total': string | number | Date };
   'Catalog-previousPage'?: Record<string, never>;
   'Catalog.previousPage'?: Record<string, never>;
+  'Catalog-priceRangeApply'?: Record<string, never>;
+  'Catalog.priceRangeApply'?: Record<string, never>;
+  'Catalog-priceRangeClear'?: Record<string, never>;
+  'Catalog.priceRangeClear'?: Record<string, never>;
+  'Catalog-priceRangeCurrency'?: Record<string, never>;
+  'Catalog.priceRangeCurrency'?: Record<string, never>;
+  'Catalog-priceRangeInvalid'?: Record<string, never>;
+  'Catalog.priceRangeInvalid'?: Record<string, never>;
+  'Catalog-priceRangeMax'?: Record<string, never>;
+  'Catalog.priceRangeMax'?: Record<string, never>;
+  'Catalog-priceRangeMin'?: Record<string, never>;
+  'Catalog.priceRangeMin'?: Record<string, never>;
+  'Catalog-priceRangeTitle'?: Record<string, never>;
+  'Catalog.priceRangeTitle'?: Record<string, never>;
+  'Catalog-priceRangeUnavailable'?: Record<string, never>;
+  'Catalog.priceRangeUnavailable'?: Record<string, never>;
   'Catalog-recentlyPublished'?: Record<string, never>;
   'Catalog.recentlyPublished'?: Record<string, never>;
   'Catalog-recoverEmptyResults'?: Record<string, never>;
@@ -2609,6 +2641,22 @@ export interface AppMessages {
   'Catalog.pageStatus': { 'first': string | number | Date; 'last': string | number | Date; 'total': string | number | Date };
   'Catalog-previousPage': Record<string, never>;
   'Catalog.previousPage': Record<string, never>;
+  'Catalog-priceRangeApply': Record<string, never>;
+  'Catalog.priceRangeApply': Record<string, never>;
+  'Catalog-priceRangeClear': Record<string, never>;
+  'Catalog.priceRangeClear': Record<string, never>;
+  'Catalog-priceRangeCurrency': Record<string, never>;
+  'Catalog.priceRangeCurrency': Record<string, never>;
+  'Catalog-priceRangeInvalid': Record<string, never>;
+  'Catalog.priceRangeInvalid': Record<string, never>;
+  'Catalog-priceRangeMax': Record<string, never>;
+  'Catalog.priceRangeMax': Record<string, never>;
+  'Catalog-priceRangeMin': Record<string, never>;
+  'Catalog.priceRangeMin': Record<string, never>;
+  'Catalog-priceRangeTitle': Record<string, never>;
+  'Catalog.priceRangeTitle': Record<string, never>;
+  'Catalog-priceRangeUnavailable': Record<string, never>;
+  'Catalog.priceRangeUnavailable': Record<string, never>;
   'Catalog-recentlyPublished': Record<string, never>;
   'Catalog.recentlyPublished': Record<string, never>;
   'Catalog-recoverEmptyResults': Record<string, never>;
