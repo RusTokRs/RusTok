@@ -189,3 +189,8 @@ The resolver invokes the formatter only once per interpolation.
 The public `FluentValue::matches` helper also rejects inadmissible numeric
 operands on either side, including exact-value comparisons. Valid numbers
 continue to match independently of presentation scale and signed zero.
+
+Explicit `FluentValue::None` arguments now produce a missing-reference error
+when read. Callback results of `None` are failures, not successful empty
+interpolations or default selectors. Unused optional arguments, explicit
+empty strings and omitted term-local selectors retain their distinct meanings.

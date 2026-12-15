@@ -284,3 +284,59 @@ fn borrowed_fluent_values_use_the_same_admission_checks() {
         Err(FluentArgumentError::InvalidNumber)
     ));
 }
+
+#[test]
+fn absent_optional_values_fail_only_when_read_and_do_not_fall_through() {
+    const EN: &str = r#"
+account-title = English { $name }
+    .label = English label { $name }
+account-choice = { $name ->
+    [yes] English yes
+   *[other] English default
+}
+safe = Safe
+"#;
+    const FR: &str = r#"
+account-title = Français { $name }
+    .label = Libellé { $name }
+account-choice = { $name ->
+    [yes] Oui
+   *[other] Défaut
+}
+safe = Sûr
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en", EN), ("fr", FR)];
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    let absent = try_fluent_args!(name = None::<&str>).unwrap();
+    let empty = try_fluent_args!(name = "").unwrap();
+    let present = try_fluent_args!(name = Some("yes")).unwrap();
+
+    for key in ["account.title", "account-title", "account.choice"] {
+        for result in [
+            eager.try_format(Some("fr"), key, Some(&absent)),
+            lazy.try_format(Some("fr"), key, Some(&absent)),
+            prepared.try_format(Some("fr"), key, Some(&absent)),
+        ] {
+            assert!(matches!(
+                result,
+                Err(I18nError::FormattingFailed { locale, .. }) if locale == "fr"
+            ), "{key}");
+        }
+        assert_eq!(eager.format(Some("fr"), key, Some(&absent), "fallback"), "fallback");
+        assert_eq!(lazy.format(Some("fr"), key, Some(&absent), "fallback"), "fallback");
+        assert_eq!(prepared.format(Some("fr"), key, Some(&absent), "fallback"), "fallback");
+    }
+    for result in [
+        eager.try_format_attribute(Some("fr"), "account.title", "label", Some(&absent)),
+        lazy.try_format_attribute(Some("fr"), "account.title", "label", Some(&absent)),
+        prepared.try_format_attribute(Some("fr"), "account.title", "label", Some(&absent)),
+    ] {
+        assert!(matches!(result, Err(I18nError::FormattingFailed { locale, .. }) if locale == "fr"));
+    }
+    assert_eq!(prepared.try_format(Some("fr"), "safe", Some(&absent)).unwrap(), "Sûr");
+    assert_eq!(prepared.try_format(Some("fr"), "account.choice", Some(&empty)).unwrap(), "Défaut");
+    assert_eq!(prepared.try_format(Some("fr"), "account.choice", Some(&present)).unwrap(), "Oui");
+    assert!(prepared.try_format(Some("fr"), "account.title", Some(&empty)).is_ok());
+}

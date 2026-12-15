@@ -326,8 +326,9 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
             return Some(FluentValue::Error);
         }
         let result = function(&positional, &named);
-        if matches!(result, FluentValue::Error) {
+        if matches!(result, FluentValue::Error | FluentValue::None) {
             self.add_error(ResolverError::FunctionFailed { id: id.to_string() });
+            return Some(FluentValue::Error);
         }
         if !self.charge_argument_bytes(argument_payload_bytes(&result)) {
             return Some(FluentValue::Error);

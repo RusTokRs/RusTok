@@ -1754,3 +1754,51 @@ fn dangling_default_markers_fail_catalog_admission_before_resolution() {
         assert!(matches!(report.diagnostics(), [BundleBuildError::FluentParse { .. }]));
     }
 }
+
+#[test]
+fn raw_none_values_are_not_successful_interpolations_or_callback_results() {
+    use fluent_bundle::{FluentArgs, FluentBundle, FluentResource, FluentValue};
+    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+
+    const SOURCE: &str = r#"
+direct = { $n }
+selected = { $n ->
+   *[other] { TOUCH() }
+}
+nested = { TOUCH($n) }
+callback = { ABSENT() }
+callback-select = { ABSENT() ->
+   *[other] { TOUCH() }
+}
+callback-nested = { TOUCH(ABSENT()) }
+-optional = { $n ->
+   *[other] Optional
+}
+optional = { -optional }
+safe = Safe
+"#;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::clone(&calls);
+    let mut bundle = FluentBundle::new(vec!["en".parse().unwrap()]);
+    bundle.add_function("TOUCH", move |_, _| {
+        observed.fetch_add(1, Ordering::Relaxed);
+        "Called".into()
+    }).unwrap();
+    bundle.add_function("ABSENT", |_, _| FluentValue::None).unwrap();
+    bundle.add_resource(FluentResource::try_new(SOURCE.to_owned()).unwrap()).unwrap();
+    let mut args = FluentArgs::new();
+    args.set("n", FluentValue::None);
+    for key in ["direct", "selected", "nested", "callback", "callback-select", "callback-nested"] {
+        let message = bundle.get_message(key).unwrap();
+        let mut errors = Vec::new();
+        let _ = bundle.format_pattern(message.value().unwrap(), Some(&args), &mut errors);
+        assert!(!errors.is_empty(), "{key}");
+        assert_eq!(calls.load(Ordering::Relaxed), 0, "{key}");
+    }
+    for (key, expected) in [("optional", "Optional"), ("safe", "Safe")] {
+        let message = bundle.get_message(key).unwrap();
+        let mut errors = Vec::new();
+        assert_eq!(bundle.format_pattern(message.value().unwrap(), Some(&args), &mut errors), expected);
+        assert!(errors.is_empty());
+    }
+}

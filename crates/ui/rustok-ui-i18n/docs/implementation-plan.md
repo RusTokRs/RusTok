@@ -780,3 +780,13 @@ Polish and Portuguese regional rules. The Next adapter's unwrapped numeric
 variables still use Intl's default fractional rounding; explicit NUMBER
 preserves scale. That remaining parity gap needs a rebuilt Next resolver.
 Scoped verification pending.
+
+### Missing optional arguments and callback results
+
+A supplied `None` remains representable by checked argument construction,
+but reading it is a formatting failure, consistent with absent external
+arguments and Next's null/undefined handling. A callback returning None is
+also a failed call. Neither can silently select a default or invoke a parent
+callback. Unused optional values, empty strings and omitted term-local
+selectors retain their semantics. Added cross-facade alias, attribute and
+terminal fallback regressions plus raw callback regressions. Verification pending.
