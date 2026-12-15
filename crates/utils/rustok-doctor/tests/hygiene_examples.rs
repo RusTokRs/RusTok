@@ -2745,3 +2745,69 @@ fn fixture() {
         assert_eq!(actual, expected_lines, "{rule}");
     }
 }
+
+#[test]
+fn ast_rust_engineering_reviews_input_independent_contracts_and_forwarding() {
+    let source = r#"
+fn validate_payload(_payload: &Data) -> bool { true }
+fn authorize(_: User, _: Action) -> bool { false }
+fn validate_real(payload: &Data) -> bool { payload.is_valid() }
+fn validate_named(payload: &Data) -> bool { true }
+fn feature_disabled() -> bool { false }
+fn unrelated(_payload: &Data) -> bool { true }
+pub fn validate_public(_payload: &Data) -> bool { true }
+#[allow(dead_code)]
+fn validate_attributed(_payload: &Data) -> bool { true }
+fn lookup_record(_key: Key) -> Option<Data> { None }
+fn list_records(_: Query) -> Vec<Data> { Vec::new() }
+fn search_records(_query: Query) -> std::vec::Vec<Data> { vec![] }
+fn lookup_real(key: Key) -> Option<Data> { store.get(key) }
+fn lookup_custom(_key: Key) -> custom::Option<Data> { None }
+fn empty_default(_key: Key) -> Option<Data> { None }
+fn forwarding(value: Data, mode: Mode) -> Result<Data, Error> { backend::run(value, mode) }
+fn swapped(value: Data, mode: Mode) -> Result<Data, Error> { backend::run(mode, value) }
+fn changed(value: Data) -> Result<Data, Error> { backend::run(value.clone()) }
+fn local_call(value: Data) -> Result<Data, Error> { run(value) }
+pub fn public_forward(value: Data) -> Result<Data, Error> { backend::run(value) }
+impl Store for Adapter {
+    fn save(&self, _value: Data) -> Result<(), Error> { Ok(()) }
+    fn update(&mut self, _: Key, _: Data) -> Result<(), Error> { Ok(()) }
+    fn find_record(&self, _key: Key) -> Option<Data> { None }
+    fn validate_record(&self, _: &Data) -> bool { true }
+    fn flush(&self) -> Result<(), Error> { Ok(()) }
+    fn unrelated(&self, _: Data) -> Result<(), Error> { Ok(()) }
+    fn remove(&self, key: Key) -> Result<(), Error> { backend::remove(key) }
+}
+fn errors() {
+    let constant = operation().map_err(|_| "failed");
+    let variant = operation().map_err(|_| DomainError::Unavailable);
+    let sourced = operation().map_err(|error| DomainError::from(error));
+    let recorded = operation().map_err(|error| { record(error); DomainError::Unavailable });
+    let dynamic = operation().map_err(|_| classify());
+    let generic = operation().map_err::<Other>(|_| DomainError::Unavailable);
+}
+#[cfg(test)]
+fn validate_fixture(_: Data) -> bool { true }
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/contracts.rs"), source);
+    for (rule, expected) in [
+        ("P-RUST-CONSTANT-VALIDATION", &["fn validate_payload(", "fn authorize(", "fn validate_record("][..]),
+        ("P-RUST-EMPTY-LOOKUP-CONTRACT", &["fn lookup_record(", "fn list_records(", "fn search_records(", "fn find_record("][..]),
+        ("P-RUST-PASSTHROUGH-FUNCTION", &["fn forwarding("][..]),
+        ("P-RUST-IGNORED-ARGUMENT-SUCCESS", &["fn save(", "fn update("][..]),
+        ("P-RUST-ERROR-CAUSE-DISCARDED", &["let constant =", "let variant ="][..]),
+    ] {
+        let expected_lines: Vec<_> = source.lines().enumerate()
+            .filter(|(_, line)| expected.iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+            .map(|(index, _)| index + 1)
+            .collect();
+        let mut actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+            .map(|finding| {
+                assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+                assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+                finding.line
+            }).collect();
+        actual.sort_unstable();
+        assert_eq!(actual, expected_lines, "{rule}");
+    }
+}

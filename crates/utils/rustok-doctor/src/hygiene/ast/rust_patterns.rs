@@ -118,6 +118,36 @@ impl RustPatternVisitor<'_> {
         );
     }
 
+    fn check_input_independent_contract(&mut self, signature: &Signature, block: &syn::Block) {
+        if !explicitly_ignored_inputs(signature) {
+            return;
+        }
+        let name = signature.ident.to_string();
+        let line = signature.ident.span().start().line;
+        if predicate_method_name(&name) && boolean_return(&signature.output)
+            && constant_boolean_tail(block)
+        {
+            self.add(
+                line,
+                RUST_CONSTANT_VALIDATION,
+                "Validation Predicate Ignores Inputs",
+                Severity::High,
+                "A validation- or admission-shaped function with a bool return ignores every explicit input and returns a literal boolean without visible checks.",
+                "Verify the real validation or admission contract. Implement the required checks, or document the deliberate constant policy. Do not infer authorization from the function name alone.",
+            );
+        }
+        if lookup_method_name(&name) && empty_lookup_tail(&signature.output, block) {
+            self.add(
+                line,
+                RUST_EMPTY_LOOKUP_CONTRACT,
+                "Lookup Ignores Inputs and Returns Empty Result",
+                Severity::Medium,
+                "A lookup-shaped function ignores its explicit inputs and unconditionally returns None or an empty Vec without a visible lookup.",
+                "Review the owner contract. Implement the actual lookup or make an intentional empty provider explicit. Do not confuse a stub with an authoritative missing record.",
+            );
+        }
+    }
+
     fn report_ignored_argument_success(&mut self, line: usize) {
         self.add(
             line,
@@ -456,6 +486,19 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         self.check_async_mutex(&item.sig, &item.block);
         if matches!(&item.vis, syn::Visibility::Inherited) && item.sig.abi.is_none() {
             self.check_string_dispatch(&item.sig, &item.block);
+            if item.attrs.is_empty() {
+                self.check_input_independent_contract(&item.sig, &item.block);
+                if direct_forwarding_function(&item.sig, &item.block) {
+                    self.add(
+                        item.sig.ident.span().start().line,
+                        RUST_PASSTHROUGH_FUNCTION,
+                        "Private Function Only Forwards Inputs",
+                        Severity::Medium,
+                        "A private non-generic function directly forwards every argument in order to a qualified function and returns its result unchanged.",
+                        "Review whether the function owns a useful boundary, policy, naming or test seam. Inline only if the boundary adds no value; forwarding is not inherently incorrect.",
+                    );
+                }
+            }
             if item.attrs.is_empty() && item.sig.asyncness.is_some()
                 && item.sig.inputs.is_empty() && item.sig.generics.params.is_empty()
                 && item.sig.generics.where_clause.is_none()
@@ -517,6 +560,18 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         self.loop_depth = 0;
         self.async_context = item.sig.asyncness.is_some();
         self.check_async_mutex(&item.sig, &item.block);
+        if item.attrs.is_empty() && matches!(&item.vis, syn::Visibility::Inherited)
+            && item.sig.abi.is_none()
+        {
+            self.check_input_independent_contract(&item.sig, &item.block);
+            if operation_method_name(&item.sig.ident.to_string())
+                && explicitly_ignored_inputs(&item.sig)
+                && unit_result_type(&item.sig.output)
+                && unit_success_tail(&item.block)
+            {
+                self.report_ignored_argument_success(item.sig.ident.span().start().line);
+            }
+        }
         visit::visit_impl_item_fn(self, item);
         self.loop_depth = loop_depth;
         self.async_context = async_context;
@@ -1158,6 +1213,18 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
             {
                 self.report_redundant_refcell(item.span().start().line);
             }
+        }
+        if method == "map_err" && item.args.len() == 1 && item.turbofish.is_none()
+            && item.args.first().is_some_and(constant_error_mapping)
+        {
+            self.add(
+                item.span().start().line,
+                RUST_ERROR_CAUSE_DISCARDED,
+                "Error Replaced by Constant Without Source",
+                Severity::Medium,
+                "A map_err closure explicitly ignores its error and returns a constant string or qualified fieldless variant. The original error is not retained by this expression.",
+                "Preserve the source or record the required cause at the owning boundary. A deliberate redaction or domain translation may be appropriate; do not leak sensitive details.",
+            );
         }
         if method == "map_err" && item.args.len() == 1
             && item.args.first().is_some_and(stringifying_error)
@@ -2618,16 +2685,24 @@ fn unit_result_type(output: &ReturnType) -> bool {
         && matches!(arguments.args.iter().nth(1), Some(GenericArgument::Type(_)))
 }
 
-fn ignored_argument_success(signature: &Signature, block: &syn::Block) -> bool {
-    if !unit_result_type(&signature.output) || signature.inputs.is_empty()
-        || !signature.inputs.iter().all(|input| matches!(input,
-            FnArg::Typed(argument) if argument.attrs.is_empty() && (
-                matches!(&*argument.pat, syn::Pat::Wild(_))
-                || plain_binding(&argument.pat).is_some_and(|binding| binding.to_string().starts_with('_'))
-            )))
-    {
-        return false;
+fn explicitly_ignored_inputs(signature: &Signature) -> bool {
+    let mut has_input = false;
+    for input in &signature.inputs {
+        let FnArg::Typed(argument) = input else {
+            continue;
+        };
+        has_input = true;
+        if !argument.attrs.is_empty()
+            || !(matches!(&*argument.pat, syn::Pat::Wild(_))
+                || plain_binding(&argument.pat).is_some_and(|binding| binding.to_string().starts_with('_')))
+        {
+            return false;
+        }
     }
+    has_input
+}
+
+fn unit_success_tail(block: &syn::Block) -> bool {
     let [syn::Stmt::Expr(Expr::Call(call), None)] = block.stmts.as_slice() else {
         return false;
     };
@@ -2635,6 +2710,115 @@ fn ignored_argument_success(signature: &Signature, block: &syn::Block) -> bool {
         && matches!(call.args.first(), Some(Expr::Tuple(tuple)) if tuple.attrs.is_empty() && tuple.elems.is_empty())
         && matches!(call.func.as_ref(), Expr::Path(path) if path.qself.is_none()
             && path_matches(&path.path, &["Ok", "Result::Ok", "std::result::Result::Ok", "core::result::Result::Ok"]))
+}
+
+fn ignored_argument_success(signature: &Signature, block: &syn::Block) -> bool {
+    unit_result_type(&signature.output)
+        && explicitly_ignored_inputs(signature)
+        && unit_success_tail(block)
+}
+
+fn predicate_method_name(name: &str) -> bool {
+    matches!(name, "validate" | "is_valid" | "authorize" | "is_authorized" | "can_access" | "has_permission")
+        || ["validate_", "is_valid_", "authorize_", "is_authorized_", "has_permission_", "can_access_"]
+            .iter().any(|prefix| name.starts_with(prefix))
+}
+
+fn lookup_method_name(name: &str) -> bool {
+    matches!(name, "find" | "lookup" | "search" | "load" | "fetch" | "list")
+        || ["find_", "lookup_", "search_", "load_", "fetch_", "list_"]
+            .iter().any(|prefix| name.starts_with(prefix))
+}
+
+fn operation_method_name(name: &str) -> bool {
+    matches!(name, "save" | "write" | "insert" | "update" | "delete" | "remove" | "persist" | "validate" | "authorize")
+        || ["save_", "write_", "insert_", "update_", "delete_", "remove_", "persist_", "validate_", "authorize_"]
+            .iter().any(|prefix| name.starts_with(prefix))
+}
+
+fn boolean_return(output: &ReturnType) -> bool {
+    matches!(output, ReturnType::Type(_, ty) if matches!(ty.as_ref(), Type::Path(path)
+        if path.qself.is_none() && path_matches(&path.path, &["bool", "std::primitive::bool", "core::primitive::bool"])))
+}
+
+fn constant_boolean_tail(block: &syn::Block) -> bool {
+    matches!(block.stmts.as_slice(), [syn::Stmt::Expr(expression, None)]
+        if matches!(strip_parens(expression), Expr::Lit(literal)
+            if literal.attrs.is_empty() && matches!(&literal.lit, Lit::Bool(_))))
+}
+
+fn empty_lookup_tail(output: &ReturnType, block: &syn::Block) -> bool {
+    let ReturnType::Type(_, ty) = output else {
+        return false;
+    };
+    let [syn::Stmt::Expr(expression, None)] = block.stmts.as_slice() else {
+        return false;
+    };
+    let expression = strip_parens(expression);
+    if matches!(ty.as_ref(), Type::Path(path) if path.qself.is_none()
+        && path_matches(&path.path, &["Option", "std::option::Option", "core::option::Option"]))
+    {
+        return matches!(expression, Expr::Path(path) if path.qself.is_none() && path.attrs.is_empty()
+            && path_matches(&path.path, &["None", "Option::None", "std::option::Option::None", "core::option::Option::None"]));
+    }
+    known_type(ty) == Some("Vec")
+        && match expression {
+            Expr::Call(call) if call.attrs.is_empty() && call.args.is_empty() =>
+                matches!(call.func.as_ref(), Expr::Path(path) if path.qself.is_none()
+                    && path_matches(&path.path, &["Vec::new", "std::vec::Vec::new", "alloc::vec::Vec::new"])),
+            Expr::Macro(mac) => mac.attrs.is_empty() && mac.mac.tokens.is_empty()
+                && path_matches(&mac.mac.path, &["vec", "std::vec", "alloc::vec"]),
+            _ => false,
+        }
+}
+
+fn direct_forwarding_function(signature: &Signature, block: &syn::Block) -> bool {
+    if signature.asyncness.is_some() || signature.constness.is_some()
+        || signature.unsafety.is_some() || signature.abi.is_some()
+        || signature.variadic.is_some() || signature.inputs.is_empty()
+        || !signature.generics.params.is_empty() || signature.generics.where_clause.is_some()
+    {
+        return false;
+    }
+    let [syn::Stmt::Expr(Expr::Call(call), None)] = block.stmts.as_slice() else {
+        return false;
+    };
+    let Expr::Path(callee) = call.func.as_ref() else {
+        return false;
+    };
+    if !call.attrs.is_empty() || callee.qself.is_some() || callee.path.segments.len() < 2
+        || call.args.len() != signature.inputs.len()
+        || callee.path.segments.iter().any(|segment| !matches!(&segment.arguments, PathArguments::None))
+    {
+        return false;
+    }
+    signature.inputs.iter().zip(&call.args).all(|(input, value)| {
+        matches!(input, FnArg::Typed(argument) if argument.attrs.is_empty()
+            && plain_binding(&argument.pat).is_some()
+            && plain_binding(&argument.pat) == local_path_name(value))
+    })
+}
+
+fn constant_error_mapping(expression: &Expr) -> bool {
+    let Expr::Closure(closure) = strip_parens(expression) else {
+        return false;
+    };
+    if !closure.attrs.is_empty() || closure.asyncness.is_some() || closure.inputs.len() != 1
+        || !matches!(closure.inputs.first(), Some(syn::Pat::Wild(_)))
+    {
+        return false;
+    }
+    match strip_parens(&closure.body) {
+        Expr::Lit(literal) => literal.attrs.is_empty() && matches!(&literal.lit, Lit::Str(_)),
+        Expr::Path(path) => path.attrs.is_empty() && path.qself.is_none() && path.path.segments.len() >= 2
+            && path.path.segments.iter().all(|segment| matches!(&segment.arguments, PathArguments::None))
+            && path.path.segments.last().is_some_and(|segment| {
+                let name = segment.ident.to_string();
+                name.chars().next().is_some_and(char::is_uppercase)
+                    && name.chars().any(char::is_lowercase)
+            }),
+        _ => false,
+    }
 }
 
 fn scalar_inspection(call: &ExprMethodCall) -> bool {
@@ -2946,7 +3130,6 @@ fn fixed_array_size(ty: &Type) -> Option<u64> {
         .checked_mul(literal_length(&array.len)?)
 }
 
-#[derive(Default)]
 // Keep the lookup candidate local: no intervening mutation, nested branch,
 // method-based receiver identity, or unrelated key is assumed equivalent.
 fn immediate_same_key_insert(expression: &ExprIf) -> Option<String> {

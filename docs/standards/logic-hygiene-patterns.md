@@ -5089,6 +5089,26 @@ runtime behavior. These patterns are not blanket bans.
 - **Category:** Logic completeness. **Failure:** returning an identical constant from both branches can hide missing behavior or an unnecessary decision.
 - **Canonical review:** verify intended branch-specific behavior; preserve condition evaluation and side effects if simplifying.
 
+### P-RUST-CONSTANT-VALIDATION — Verify that validation actually examines its inputs
+
+- **Category:** Logic and admission completeness. **Failure:** a constant predicate ignoring its explicit inputs can silently accept invalid data or reject valid data.
+- **Canonical review:** implement the required validation or explicitly document a deliberate constant policy. Names alone do not establish an authorization contract.
+
+### P-RUST-EMPTY-LOOKUP-CONTRACT — Distinguish an empty provider from an implemented lookup
+
+- **Category:** Operation completeness. **Failure:** ignoring lookup inputs and returning None or an empty collection can disguise missing implementation as an authoritative absence.
+- **Canonical review:** implement the lookup or document and test the intentional empty provider contract.
+
+### P-RUST-PASSTHROUGH-FUNCTION — Review private forwarding boundaries for actual value
+
+- **Category:** Abstraction cost. **Failure:** forwarding-only helpers can accumulate indirection without adding a policy, type adaptation or useful ownership boundary.
+- **Canonical review:** retain deliberate adapters, stable names and test seams. Simplify only when the boundary does not add value.
+
+### P-RUST-ERROR-CAUSE-DISCARDED — Preserve error causes until a deliberate boundary
+
+- **Category:** Failure diagnostics. **Failure:** replacing an error with a constant while ignoring its cause loses distinctions and local diagnostic context.
+- **Canonical review:** retain source information or deliberately record and translate failures at the owning boundary. Preserve required redaction and do not leak secrets.
+
 ### P-RUST-IGNORED-ARGUMENT-SUCCESS — Verify success reports against visible work
 
 - **Category:** Logic and operation completeness. **Failure:** unconditionally returning Ok(()) while ignoring explicit inputs may report success without performing required work.
@@ -5310,7 +5330,7 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-IMMEDIATE-CONSTANT-ASYNC: detects immediate await of a non-move, attribute-free async block with a literal/unit-only tail. Deferred work and move capture are excluded.
 - P-RUST-BOXED-ASYNC-IMMEDIATE-AWAIT: detects immediate await of conventional Box::pin on a concrete async block. Recursive future sizing and other boxing requirements are unresolved.
 - P-RUST-IDENTICAL-CONSTANT-BRANCHES: detects ordinary if/else blocks with identical literal/unit-only tails; does not discard condition evaluation or infer side effects. If-let and else-if are excluded.
-- P-RUST-IGNORED-ARGUMENT-SUCCESS: detects attribute-free private free functions with conventional Result<(), E>, nonempty explicitly ignored inputs, and a sole Ok(()) tail. Does not prove required side effects or classify intentional no-ops.
+- P-RUST-IGNORED-ARGUMENT-SUCCESS: detects attribute-free private free functions with conventional Result<(), E>, nonempty explicitly ignored inputs, and a sole Ok(()) tail; also detects inherited-visibility implementation methods with operation-shaped names and ignored nonreceiver inputs. Does not prove required side effects or classify intentional no-ops.
 
 - P-RUST-SEQUENTIAL-HTTP-GET: detects adjacent attribute-free immutable local bindings of reqwest::get(literal).await? for distinct literal URLs and distinct names. Remote effects, independence and actual overlap benefits remain unresolved.
 - P-RUST-REPEATED-FILE-READ: detects qualified std/Tokio read, read_to_string and File::open with a literal path in repeated loop regions. File freshness, cursor and replacement semantics remain unresolved.
@@ -5322,6 +5342,11 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-CLONE-BEFORE-SEARCH: detects clone().into_iter() immediately consumed by find, find_map, position, any or all. Collection and Clone costs are unresolved.
 - P-RUST-ALLOCATING-SORT-KEY: detects sort_by_key/sort_unstable_by_key closures returning binding.to_string(). Cached keys, other key expressions and actual allocation costs are unresolved.
 - P-RUST-LINEAR-DEDUP-LOOP: detects a direct for body with a sole if !output.contains(&item) and sole output.push(item). Does not resolve output type, input cardinality or equality semantics.
+
+- P-RUST-CONSTANT-VALIDATION: detects attribute-free private free functions or inherited-visibility implementation methods with validation/admission-shaped names, conventional bool return, nonempty explicitly ignored nonreceiver inputs and a sole boolean literal tail. Names and constants are review evidence, not proof of missing authorization.
+- P-RUST-EMPTY-LOOKUP-CONTRACT: detects analogous lookup-shaped functions/methods returning conventional Option::None or an empty Vec via Vec::new or vec![]. Does not infer whether an empty provider is intentional.
+- P-RUST-PASSTHROUGH-FUNCTION: detects attribute-free private nonasync, nonconst, safe, ABI-less, nongeneric free functions forwarding all simple arguments unchanged and in order to a qualified function in a sole tail call. Does not establish whether a deliberate boundary is unnecessary.
+- P-RUST-ERROR-CAUSE-DISCARDED: detects map_err with a single wildcard-input closure returning a string literal or a qualified mixed-case path resembling a fieldless variant. Does not resolve the error type or redaction contract.
 
 General async mutex guard lifetimes, generic abstraction cost, Deref intent,
 Default domain invariants, dynamic dispatch hotness, CPU-bound workload cost,
