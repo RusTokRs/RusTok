@@ -264,6 +264,28 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
         w.write_char('}')
     }
 
+    /// Apply a custom formatter at most once, then guard the actual fallback.
+    pub(super) fn write_value<W: fmt::Write>(
+        &mut self,
+        w: &mut W,
+        value: &FluentValue<'_>,
+    ) -> fmt::Result
+    where
+        R: Borrow<FluentResource>,
+        M: MemoizerKind,
+    {
+        if let Some(formatter) = self.bundle.formatter
+            && let Some(formatted) = formatter(value, &self.bundle.intls)
+        {
+            return w.write_str(&formatted);
+        }
+        if matches!(value, FluentValue::Number(number) if number.exceeds_string_output_limit()) {
+            self.fail_output_limit();
+            return Ok(());
+        }
+        value.write_without_formatter(w, self)
+    }
+
     /// Resolve a registered function consistently for interpolation and selectors.
     /// None denotes an unknown function; Error denotes a failed known call.
     pub(super) fn resolve_function(

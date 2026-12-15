@@ -180,3 +180,8 @@ Temporary argument buffers begin with the remaining cumulative argument budget,
 not a fresh full output allowance. Numeric options' owned currency strings are
 charged before resolver copies and when returned by callbacks. Opaque custom
 values and allocations inside host callbacks remain outside this accounting.
+
+A custom value formatter that declines a number (`None`) now follows the same
+raw padding-limit check as a bundle without a formatter. A formatter that
+handles the value still controls its display, subject to the output limit.
+The resolver invokes the formatter only once per interpolation.

@@ -736,3 +736,11 @@ is charged before cloning argument values and on callback return. The bound
 covers known payloads, not arbitrary host callback allocations or opaque
 custom types. Regression sources exercise exact capacity, over-limit metadata,
 and early rejection before side effects in a temporary reference. Verification pending.
+
+### Partial custom formatter fallback
+
+Raw numeric interpolation checks padding when a custom formatter declines a
+value, not only when the formatter is absent. Numeric literals, arguments and
+function results use the checked fallback; successful custom formatting retains
+its behavior. Regression sources cover buffered and streaming output, declined
+and handled values, and subsequent valid interpolations. Verification pending.

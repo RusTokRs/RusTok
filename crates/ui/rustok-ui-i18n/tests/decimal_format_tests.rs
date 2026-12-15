@@ -925,3 +925,63 @@ fn raw_numeric_padding_limit_is_fatal_for_arguments_and_function_results() {
     assert_eq!(bundle.format_pattern(safe.value().unwrap(), None, &mut errors), "Safe");
     assert!(errors.is_empty());
 }
+
+#[test]
+fn declining_custom_formatter_cannot_bypass_raw_numeric_padding_limit() {
+    use fluent_bundle::{
+        FluentArgs, FluentBundle, FluentError, FluentResource, FluentValue,
+        resolver::ResolverError,
+        types::{FluentNumber, FluentNumberOptions},
+    };
+    use rustok_ui_i18n::MAX_FORMATTED_BYTES;
+
+    let mut bundle = FluentBundle::new(vec!["en".parse().unwrap()]);
+    let number = || FluentNumber::new(1.5, FluentNumberOptions {
+        minimum_fraction_digits: Some(usize::MAX),
+        ..Default::default()
+    });
+    bundle.add_function("PAD", move |_, _| number().into()).unwrap();
+    bundle.add_resource(FluentResource::try_new(
+        "value = { $n }\ncallback = { PAD() }\ntext = { $text }\nliteral = { 1.5 }\n".to_owned()
+    ).unwrap()).unwrap();
+    let mut args = FluentArgs::new();
+    args.set("n", number());
+    args.set("text", "original");
+    bundle.set_formatter(Some(|value, _| {
+        if matches!(value, FluentValue::String(_)) {
+            Some("custom".to_owned())
+        } else {
+            None
+        }
+    }));
+    let expected = FluentError::ResolverError(ResolverError::OutputLimitExceeded {
+        max_bytes: MAX_FORMATTED_BYTES,
+    });
+    for key in ["value", "callback"] {
+        let message = bundle.get_message(key).unwrap();
+        let pattern = message.value().unwrap();
+        let mut errors = Vec::new();
+        assert_eq!(bundle.format_pattern(pattern, Some(&args), &mut errors), "");
+        assert_eq!(errors, vec![expected.clone()]);
+        errors.clear();
+        let mut output = String::new();
+        assert!(bundle.write_pattern(&mut output, pattern, Some(&args), &mut errors).is_err());
+        assert_eq!(errors, vec![expected.clone()]);
+    }
+    for (key, expected) in [("text", "custom"), ("literal", "1.5")] {
+        let message = bundle.get_message(key).unwrap();
+        let mut errors = Vec::new();
+        assert_eq!(bundle.format_pattern(message.value().unwrap(), Some(&args), &mut errors), expected);
+        assert!(errors.is_empty());
+    }
+    // A formatter that handles the number is not using raw fraction padding.
+    bundle.set_formatter(Some(|value, _| {
+        matches!(value, FluentValue::Number(_)).then(|| "handled".to_owned())
+    }));
+    for key in ["value", "callback", "literal"] {
+        let message = bundle.get_message(key).unwrap();
+        let mut errors = Vec::new();
+        assert_eq!(bundle.format_pattern(message.value().unwrap(), Some(&args), &mut errors), "handled");
+        assert!(errors.is_empty());
+    }
+}

@@ -55,7 +55,10 @@ impl<'bundle> WriteValue<'bundle> for ast::InlineExpression<&'bundle str> {
                     scope.write_ref_error(w, self)
                 }
             }
-            Self::NumberLiteral { .. } => self.resolve(scope).write(w, scope),
+            Self::NumberLiteral { .. } => {
+                let value = self.resolve(scope);
+                scope.write_value(w, &value)
+            }
             Self::TermReference {
                 id,
                 attribute,
@@ -116,15 +119,7 @@ impl<'bundle> WriteValue<'bundle> for ast::InlineExpression<&'bundle str> {
                         Ok(())
                     }
                     Some(FluentValue::Error) => self.write_error(w),
-                    Some(value) => {
-                        if scope.bundle.formatter.is_none()
-                            && matches!(&value, FluentValue::Number(number) if number.exceeds_string_output_limit())
-                        {
-                            scope.fail_output_limit();
-                            return Ok(());
-                        }
-                        w.write_str(&value.into_string(scope))
-                    }
+                    Some(value) => scope.write_value(w, &value),
                     None => {
                         w.write_char('{')?;
                         self.write_error(w)?;
@@ -139,13 +134,18 @@ impl<'bundle> WriteValue<'bundle> for ast::InlineExpression<&'bundle str> {
                     if matches!(arg, FluentValue::Error) {
                         return scope.write_ref_error(w, self);
                     }
-                    if scope.bundle.formatter.is_none()
-                        && matches!(arg, FluentValue::Number(number) if number.exceeds_string_output_limit())
+                    // Keep the argument borrowed; do not clone its payload just
+                    // to obtain a mutable scope for reporting a limit failure.
+                    if let Some(formatter) = scope.bundle.formatter
+                        && let Some(value) = formatter(arg, &scope.bundle.intls)
                     {
+                        return w.write_str(&value);
+                    }
+                    if matches!(arg, FluentValue::Number(number) if number.exceeds_string_output_limit()) {
                         scope.fail_output_limit();
                         return Ok(());
                     }
-                    arg.write(w, scope)
+                    arg.write_without_formatter(w, scope)
                 } else {
                     // Interpolation requires a value even inside a term.
                     // Only selector resolution may omit a term parameter to
