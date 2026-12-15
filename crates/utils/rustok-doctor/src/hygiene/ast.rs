@@ -31,15 +31,6 @@ pub(super) struct AstFinding {
     pub suggested_fix: String,
 }
 
-pub(super) fn scan(
-    file: &syn::File,
-    lines: &[crate::source::SourceLine<'_>],
-    test_file: bool,
-    scan_production: bool,
-) -> Vec<AstFinding> {
-    scan_observed(file, lines, test_file, scan_production).0
-}
-
 pub(super) fn scan_observed(
     file: &syn::File,
     lines: &[crate::source::SourceLine<'_>],

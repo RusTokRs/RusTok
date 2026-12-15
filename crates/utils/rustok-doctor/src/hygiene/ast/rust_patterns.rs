@@ -14,10 +14,6 @@ use syn::{
     Signature, Token, Type, TypeParamBound, TypePath, UnOp, WherePredicate,
 };
 
-pub(super) fn scan(file: &syn::File, lines: &[crate::source::SourceLine<'_>]) -> Vec<AstFinding> {
-    scan_observed(file, lines).0
-}
-
 pub(super) fn scan_observed(
     file: &syn::File,
     lines: &[crate::source::SourceLine<'_>],
