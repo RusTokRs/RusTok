@@ -24,6 +24,7 @@ async fn admin_graphql_rejects_product_read_tenant_substitution() {
               catalogCategoryPlacement(tenantId: "{substituted_tenant_id}", categoryId: "{product_id}") {{ categoryId }}
               catalogCategoryCopy(tenantId: "{substituted_tenant_id}", categoryId: "{product_id}", locale: "en") {{ ownerRevision copy {{ name }} }}
               catalogCategorySeo(tenantId: "{substituted_tenant_id}", categoryId: "{product_id}", locale: "en") {{ resourceRevision copy {{ metaTitle }} }}
+              catalogCategoryDeletePreflight(tenantId: "{substituted_tenant_id}", categoryId: "{product_id}") {{ categoryId dependencies }}
               productAttributeSchemas(tenantId: "{substituted_tenant_id}", locale: "en") {{ total }}
               productEffectiveForm(tenantId: "{substituted_tenant_id}", productId: "{product_id}", locale: "en") {{ categoryId }}
               productAttributeValues(tenantId: "{substituted_tenant_id}", productId: "{product_id}", locale: "en") {{ attributeId }}
@@ -35,7 +36,7 @@ async fn admin_graphql_rejects_product_read_tenant_substitution() {
         )))
         .await;
 
-    assert_eq!(response.errors.len(), 12, "{:#?}", response.errors);
+    assert_eq!(response.errors.len(), 13, "{:#?}", response.errors);
     let messages = response
         .errors
         .into_iter()
@@ -46,7 +47,7 @@ async fn admin_graphql_rejects_product_read_tenant_substitution() {
             .iter()
             .filter(|message| message.as_str() == "Product reads must use the current tenant")
             .count(),
-        10,
+        11,
         "{messages:#?}"
     );
     assert_eq!(
@@ -147,6 +148,12 @@ async fn admin_graphql_rejects_foreign_actor_for_every_product_mutation() {
                 kind: "structural"
                 name: "Blocked"
               }})
+              deleteCategory: deleteCatalogCategory(idempotencyKey: "foreign-actor-delete-category-all", input: {{
+                categoryId: "{id}"
+                expectedOwnerRevision: "1"
+                expectedParentId: null
+                expectedPosition: 0
+              }})
               updateCategorySeo: updateCatalogCategorySeo(idempotencyKey: "foreign-actor-edit-category-seo-all", input: {{
                 categoryId: "{id}"
                 locale: "en"
@@ -218,7 +225,7 @@ async fn admin_graphql_rejects_foreign_actor_for_every_product_mutation() {
         )))
         .await;
 
-    assert_eq!(response.errors.len(), 18, "{:#?}", response.errors);
+    assert_eq!(response.errors.len(), 19, "{:#?}", response.errors);
     assert!(
         response
             .errors
@@ -889,4 +896,30 @@ async fn admin_catalog_graphql_applies_vendor_filter_before_pagination() {
         second_page["adminProductCatalog"]["items"][0]["vendor"],
         Value::from("Acme")
     );
+}
+
+#[tokio::test]
+async fn category_delete_graphql_requires_manage_permission() {
+    let (db, _, _) = setup().await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant_context(&db, tenant_id).await;
+    let schema = build_schema(
+        &db,
+        tenant_context(tenant_id),
+        request_context(tenant_id, "en"),
+        Some(auth_context(tenant_id)),
+    );
+    let category_id = Uuid::new_v4();
+    let read = schema.execute(Request::new(format!(
+        r#"{{ catalogCategoryDeletePreflight(tenantId: "{tenant_id}", categoryId: "{category_id}") {{ categoryId dependencies }} }}"#,
+    ))).await;
+    let write = schema.execute(Request::new(format!(
+        r#"mutation {{ deleteCatalogCategory(idempotencyKey: "read-only-category-delete", input: {{
+            categoryId: "{category_id}", expectedOwnerRevision: "1", expectedPosition: 0
+        }}) }}"#,
+    ))).await;
+    for response in [read, write] {
+        assert_eq!(response.errors.len(), 1, "{:#?}", response.errors);
+        assert_eq!(response.errors[0].message, "Permission denied: products:manage required");
+    }
 }

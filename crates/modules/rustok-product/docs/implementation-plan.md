@@ -117,6 +117,16 @@ Do not change UI code; record any client-only defect separately for maintainer r
   public redirect/tombstone policy, other external consumers, placement ABA, PostgreSQL
   regression and mounted delete/preflight remain open. Added unrun stale-revision
   Taxonomy source regression. This is not yet a public deletion API.
+- Commerce GraphQL now exposes `catalogCategoryDeletePreflight` and
+  `deleteCatalogCategory` through the selected schema read/write ports. Both require
+  products:manage and authenticated tenant admission; the dependency enum maps every
+  owner blocker. The preflight is advisory only. The delete mutation takes a positive
+  decimal owner revision from exact copy and the observed parent/position from placement,
+  and uses the existing scoped idempotency key without a pre-read or fallback. Owner
+  errors use the existing Product public error boundary. Source regressions extend
+  cross-tenant and cross-actor denial and cover read-only actor denial; unrun. Native
+  exposure, UI, PostgreSQL execution, redirect policy and downstream deletion fanout
+  remain unverified or pending.
 - Next backend slice: establish Product-authorized category mutation admission,
   exact current owner revision, descendant/schema impact under the existing tenant
   fence, dependent membership/deletion refusal, SEO and Media cleanup, and selected

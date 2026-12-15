@@ -306,6 +306,66 @@ pub struct GqlCatalogCategorySummary {
     pub name: String,
 }
 
+#[derive(Enum, Copy, Clone, Eq, PartialEq)]
+pub enum GqlCatalogCategoryDeleteDependency {
+    ChildCategory,
+    PrimaryProduct,
+    ProductAssignment,
+    VirtualProductAssignment,
+    VirtualSubtreeRule,
+    ClonedSchemaSource,
+    InheritedAttributeGroup,
+    ExternalAttributeGroupBinding,
+    LocalSchemaAssignment,
+    LocalAttributeGroup,
+    LocalAttributeBinding,
+    LocalSeo,
+    Image,
+    Cover,
+}
+
+impl From<rustok_product::services::CatalogCategoryDeleteDependency>
+    for GqlCatalogCategoryDeleteDependency
+{
+    fn from(value: rustok_product::services::CatalogCategoryDeleteDependency) -> Self {
+        use rustok_product::services::CatalogCategoryDeleteDependency as Owner;
+        match value {
+            Owner::ChildCategory => Self::ChildCategory,
+            Owner::PrimaryProduct => Self::PrimaryProduct,
+            Owner::ProductAssignment => Self::ProductAssignment,
+            Owner::VirtualProductAssignment => Self::VirtualProductAssignment,
+            Owner::VirtualSubtreeRule => Self::VirtualSubtreeRule,
+            Owner::ClonedSchemaSource => Self::ClonedSchemaSource,
+            Owner::InheritedAttributeGroup => Self::InheritedAttributeGroup,
+            Owner::ExternalAttributeGroupBinding => Self::ExternalAttributeGroupBinding,
+            Owner::LocalSchemaAssignment => Self::LocalSchemaAssignment,
+            Owner::LocalAttributeGroup => Self::LocalAttributeGroup,
+            Owner::LocalAttributeBinding => Self::LocalAttributeBinding,
+            Owner::LocalSeo => Self::LocalSeo,
+            Owner::Image => Self::Image,
+            Owner::Cover => Self::Cover,
+        }
+    }
+}
+
+#[derive(SimpleObject)]
+pub struct GqlCatalogCategoryDeletePreflight {
+    pub category_id: Uuid,
+    /// Advisory blockers, not an authorization or a promise that deletion will succeed.
+    pub dependencies: Vec<GqlCatalogCategoryDeleteDependency>,
+}
+
+impl From<rustok_product::services::CatalogCategoryDeletePreflight>
+    for GqlCatalogCategoryDeletePreflight
+{
+    fn from(value: rustok_product::services::CatalogCategoryDeletePreflight) -> Self {
+        Self {
+            category_id: value.category_id,
+            dependencies: value.dependencies.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
 #[derive(SimpleObject)]
 pub struct GqlCatalogCategorySeoCopy {
     pub meta_title: Option<String>,
@@ -1329,6 +1389,17 @@ pub struct CreateCatalogCategoryInput {
     pub rule_json: Option<String>,
     pub name: String,
     pub description: Option<String>,
+}
+
+/// Delete an empty category using the observed owner revision and placement.
+#[derive(InputObject)]
+pub struct DeleteCatalogCategoryInput {
+    pub category_id: Uuid,
+    /// Positive decimal owner revision from catalogCategoryCopy.
+    pub expected_owner_revision: String,
+    /// Null for a root; otherwise the observed parent from catalogCategoryPlacement.
+    pub expected_parent_id: Option<Uuid>,
+    pub expected_position: i32,
 }
 
 /// Replace both Product-owned SEO fields of one exact locale.

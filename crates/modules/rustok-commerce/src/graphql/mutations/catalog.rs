@@ -1559,6 +1559,38 @@ impl CommerceCatalogMutation {
         Ok(true)
     }
 
+    /// Hard-delete an empty leaf after owner-side dependency and revision checks.
+    async fn delete_catalog_category(
+        &self,
+        ctx: &Context<'_>,
+        idempotency_key: String,
+        input: DeleteCatalogCategoryInput,
+    ) -> Result<bool> {
+        require_module_enabled(ctx, MODULE_SLUG).await?;
+        require_commerce_permission(
+            ctx,
+            &[Permission::PRODUCTS_MANAGE],
+            "Permission denied: products:manage required",
+        )?;
+        let (tenant_id, user_id) = product_mutation_actor(ctx)?;
+        let expected_owner_revision =
+            parse_category_copy_owner_revision(&input.expected_owner_revision)?;
+        let port_context = product_schema_write_context(
+            ctx, (tenant_id, user_id), Some(input.category_id), idempotency_key,
+            "delete_category",
+        )?;
+        let domain_input = rustok_product::services::DeleteCatalogCategoryInput {
+            category_id: input.category_id,
+            expected_owner_revision,
+            expected_parent_id: input.expected_parent_id,
+            expected_position: input.expected_position,
+        };
+        product_schema_write_port(ctx, &port_context)?
+            .delete_category(port_context.clone(), domain_input)
+            .await
+            .map_err(|error| product_command_port_error(&port_context, error, "delete_category"))
+    }
+
     /// Replace both Product-owned SEO fields for one locale, including complete clear.
     async fn update_catalog_category_seo(
         &self,
