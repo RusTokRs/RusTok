@@ -43,6 +43,7 @@ impl ProductCatalogSchemaService {
         input.validate()?;
         validate_taxonomy_category_route(&input.slug, input.position)?;
         let translations = normalize_category_translations(&input.translations)?;
+        ensure_category_seo_backend(self.db.get_database_backend(), &translations)?;
         let category_id = current_product_operation_id().unwrap_or_else(generate_id);
         let txn = ProductWriteTransaction::begin(&self.db, self.event_bus.clone()).await?;
         lock_schema_for_policy_write(&txn, tenant_id).await?;
@@ -699,11 +700,10 @@ async fn write_category_seo_translation_in_tx(
     category_id: Uuid,
     translation: &CategoryTranslationInput,
 ) -> CommerceResult<()> {
-    if txn.get_database_backend() != DatabaseBackend::Postgres
-        || !category_translation_has_seo(translation)
-    {
+    if !category_translation_has_seo(translation) {
         return Ok(());
     }
+    ensure_category_seo_backend(txn.get_database_backend(), std::slice::from_ref(translation))?;
 
     txn.execute_raw(Statement::from_sql_and_values(
         DatabaseBackend::Postgres,
@@ -721,6 +721,20 @@ async fn write_category_seo_translation_in_tx(
         ],
     ))
     .await?;
+    Ok(())
+}
+
+fn ensure_category_seo_backend(
+    backend: DatabaseBackend,
+    translations: &[CategoryTranslationInput],
+) -> CommerceResult<()> {
+    if backend != DatabaseBackend::Postgres
+        && translations.iter().any(category_translation_has_seo)
+    {
+        return Err(CommerceError::Validation(
+            "Category SEO storage requires PostgreSQL".into(),
+        ));
+    }
     Ok(())
 }
 
@@ -894,8 +908,16 @@ fn normalize_category_translations(
                 locale,
                 name: name.to_string(),
                 description,
-                meta_title: translation.meta_title.clone(),
-                meta_description: translation.meta_description.clone(),
+                meta_title: translation
+                    .meta_title
+                    .as_ref()
+                    .filter(|value| !value.trim().is_empty())
+                    .cloned(),
+                meta_description: translation
+                    .meta_description
+                    .as_ref()
+                    .filter(|value| !value.trim().is_empty())
+                    .cloned(),
             })
         })
         .collect()
@@ -1187,6 +1209,27 @@ mod tests {
         )
         .expect_err("cyclic canonical hierarchy must fail closed");
         assert!(error.to_string().contains("contains a cycle"));
+    }
+
+    #[test]
+    fn category_seo_create_does_not_materialize_blank_copy() {
+        let mut input = translation("en", "Name");
+        input.meta_title = Some("   ".into());
+        input.meta_description = Some("\t\n".into());
+        let normalized = normalize_category_translations(&[input]).unwrap();
+        assert_eq!(normalized[0].meta_title, None);
+        assert_eq!(normalized[0].meta_description, None);
+        assert!(!category_translation_has_seo(&normalized[0]));
+        assert!(ensure_category_seo_backend(DatabaseBackend::Sqlite, &normalized).is_ok());
+    }
+
+    #[test]
+    fn category_seo_create_refuses_nonempty_copy_on_unsupported_storage() {
+        let mut input = translation("en", "Name");
+        input.meta_title = Some("SEO title".into());
+        let normalized = normalize_category_translations(&[input]).unwrap();
+        assert!(ensure_category_seo_backend(DatabaseBackend::Sqlite, &normalized).is_err());
+        assert!(ensure_category_seo_backend(DatabaseBackend::Postgres, &normalized).is_ok());
     }
 
     #[test]
