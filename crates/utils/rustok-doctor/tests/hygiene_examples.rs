@@ -2984,6 +2984,35 @@ fn length_conversion_advice_preserves_the_target_type() {
 }
 
 #[test]
+fn include_scan_accepts_rust_string_literals_and_macro_delimiters() {
+    let source = r####"const SAMPLE: &str = r##"include!(r#"fake.rs"#);"##;
+include!(r#"raw.rs"#);
+include!["escaped\u{2e}rs"];
+include! { "braced.rs" }
+include!("with-comma.rs",);
+include!(/* real comment */ r"comment.rs");
+include!(concat!("dynamic", ".rs"));
+include!("not-a-rust-file.txt");
+include!(b"byte.rs");
+include!(c"c-string.rs");
+"####;
+    let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
+    let includes: Vec<_> = findings.iter()
+        .filter(|finding| finding.pattern_id == "P-ZERO-INCLUDE")
+        .collect();
+    assert_eq!(includes.iter().map(|finding| finding.line).collect::<Vec<_>>(), [2, 3, 4, 5, 6]);
+    for (finding, module) in includes.iter().zip(["raw", "escaped", "braced", "with-comma", "comment"]) {
+        let fix = finding.suggested_fix.as_deref().unwrap();
+        if module == "with-comma" {
+            assert!(fix.contains("valid Rust module identifier"));
+        } else {
+            assert!(fix.contains(&format!("Declare mod {module};")));
+        }
+        assert_eq!(finding.confidence, rustok_doctor::Confidence::High);
+    }
+}
+
+#[test]
 fn include_scan_preserves_all_occurrences_on_the_same_line() {
     let source = r##"const SAMPLE: &str = r#"include!("fake.rs");"#;
 include!("first.rs"); include!("second.rs"); include!("first.rs");

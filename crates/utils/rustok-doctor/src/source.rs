@@ -207,7 +207,12 @@ pub(crate) fn lex(source: &str) -> SourceViews<'_> {
                 cursor += 1;
             }
             mask(&mut syntax, start, cursor);
-        } else if bytes[cursor] == b'"' {
+        } else if bytes[cursor] == b'"'
+            || (matches!(bytes[cursor], b'b' | b'c') && bytes.get(cursor + 1) == Some(&b'"'))
+        {
+            if bytes[cursor] != b'"' {
+                cursor += 1;
+            }
             cursor += 1;
             while cursor < bytes.len() {
                 if bytes[cursor] == b'\\' {
@@ -220,8 +225,11 @@ pub(crate) fn lex(source: &str) -> SourceViews<'_> {
                 }
             }
             mask(&mut syntax, start, cursor);
-        } else if bytes[cursor] == b'\'' {
-            if let Some(end) = char_literal_end(bytes, cursor) {
+        } else if bytes[cursor] == b'\''
+            || (bytes[cursor] == b'b' && bytes.get(cursor + 1) == Some(&b'\''))
+        {
+            let quote = cursor + usize::from(bytes[cursor] == b'b');
+            if let Some(end) = char_literal_end(bytes, quote) {
                 cursor = end;
                 mask(&mut syntax, start, cursor);
             } else {
@@ -270,6 +278,37 @@ mod tests {
         assert!(views[2].comment.contains("SAFETY: real"));
         assert!(!views[2].syntax.contains('🦀'));
         assert!(views[4].syntax.contains("panic!"));
+    }
+
+    #[test]
+    fn syntax_masks_complete_literals_without_hiding_lifetimes_or_labels() {
+        let source = r####"fn sample<'a>(value: &'a str) {
+    'outer: loop {
+        let _ = (b"}", c"// not a comment", b'{', '🦀', '\u{1f980}');
+        let _ = (br##"// { "# }"##, cr#"/* text */"#, r#"// panic!()"#);
+        break 'outer;
+    }
+    // real comment
+}"####;
+        let views = lex(source);
+        let lines = views.lines();
+        assert_eq!(views.syntax.len(), source.len());
+        assert_eq!(views.code.len(), source.len());
+        assert_eq!(lines[0].syntax, lines[0].original);
+        assert_eq!(lines[1].syntax, lines[1].original);
+        assert_eq!(lines[4].syntax, lines[4].original);
+        for line in &lines[2..4] {
+            for (original, masked) in line.original.bytes().zip(line.syntax.bytes()) {
+                if original == b' ' {
+                    assert_eq!(masked, b' ');
+                }
+            }
+            assert!(line.comment.trim().is_empty());
+            assert!(line.syntax.trim_start().starts_with("let _ = ("));
+            assert!(line.syntax.bytes().all(|byte| b" let_=(),;".contains(&byte)));
+            assert_eq!(line.code, line.original);
+        }
+        assert!(lines[6].comment.contains("real comment"));
     }
 
     #[test]

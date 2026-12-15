@@ -594,14 +594,23 @@ pub(crate) fn scan_crate_source_with_status(
     } else {
         ""
     };
-    let includes: BTreeMap<_, _> = re!(r#"\binclude\s*!\s*\(\s*"([^"\\]+\.rs)"\s*\)"#)
-        .captures_iter(code)
-        .filter_map(|capture| {
-            let matched = capture.get(0)?;
-            let included = capture.get(1)?;
-            syntax.as_bytes().get(matched.start())
-                .is_some_and(|byte| !byte.is_ascii_whitespace())
-                .then_some((matched.start(), (matched.as_str(), included.as_str())))
+    // Match the invocation in the syntax view, then parse the original literal
+    // from the code view at the same byte offsets. Literal contents cannot
+    // introduce fake invocations or closing delimiters.
+    let includes: BTreeMap<_, _> = re!(r"\binclude\s*!\s*(?:\(\s*,?\s*\)|\[\s*,?\s*\]|\{\s*,?\s*\})")
+        .find_iter(syntax)
+        .filter_map(|matched| {
+            let invocation = code.get(matched.range())?;
+            let (_, arguments) = invocation.split_once('!')?;
+            let arguments = arguments.trim();
+            let argument = arguments.get(1..arguments.len().checked_sub(1)?)?.trim();
+            let argument = argument.strip_suffix(',').unwrap_or(argument).trim_end();
+            let literal = syn::parse_str::<syn::LitStr>(argument).ok()?;
+            if !literal.suffix().is_empty() {
+                return None;
+            }
+            let included = literal.value();
+            included.ends_with(".rs").then_some((matched.start(), (invocation, included)))
         })
         .collect();
     let trigger_candidates = if scan.migration {
@@ -1008,7 +1017,7 @@ struct RuleContext<'a> {
     statement_offset: usize,
     reactive: &'a [usize],
     publication: bool,
-    includes: &'a BTreeMap<usize, (&'a str, &'a str)>,
+    includes: &'a BTreeMap<usize, (&'a str, String)>,
     has_shadow_shim: bool,
     has_unprepared_sql: bool,
     has_bounded_facts: bool,
@@ -1045,14 +1054,18 @@ fn check_rules(
     if !test_context && !scan.build_file {
         let start = lines[index].start;
         let end = start + lines[index].syntax.len() + 1;
-        for (_, &(matched, included)) in includes.range(start..end) {
-            let module = Path::new(included)
+        for (_, (matched, included)) in includes.range(start..end) {
+            let suggestion = Path::new(included)
                 .file_stem()
                 .and_then(|value| value.to_str())
-                .unwrap_or(included);
+                .filter(|module| syn::parse_str::<syn::Ident>(module).is_ok())
+                .map_or_else(
+                    || "Use a valid Rust module identifier and an explicit module path; expose only the required items.".to_owned(),
+                    |module| format!("Declare mod {module}; and expose only the required items."),
+                );
             scan.add(number, ZERO_INCLUDE, "Zero Include Slop", Severity::High,
                 format!("Forbidden file-stitching macro '{}'. Use canonical 'mod ...;' and public exports.", matched),
-                format!("Declare mod {module}; and expose only the required items."));
+                suggestion);
 
             if has_shadow_shim {
                 scan.add(number, SHADOW_MACRO_HIJACK, "Shadow Macro & Module Include Hijack", Severity::High,

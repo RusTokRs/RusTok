@@ -218,6 +218,9 @@ pattern cannot mislabel a different impact or diagnostic variant. The lexical
 views preserve byte offsets and distinguish real line/block comments from
 literals. Ordinary comments after a leading `#!` do not hide inner attributes,
 and all recognized literal `include!` occurrences on a line are reported.
+The syntax view masks complete byte, C-string, and character literals, preserving
+lifetimes and labels. Literal include paths support raw and escaped Rust strings,
+all three macro delimiter pairs, and an optional trailing comma.
 Nearby unsafe rationale is accepted only from real comments, not
 string content or comments on later lines outside the block.
 JSON includes an `evidence` object on each finding. Its `kind` is `lexical`, `ast`,
