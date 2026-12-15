@@ -985,3 +985,59 @@ fn declining_custom_formatter_cannot_bypass_raw_numeric_padding_limit() {
         assert!(errors.is_empty());
     }
 }
+
+#[test]
+fn plural_categories_preserve_decimal_scale_across_cldr_locales() {
+    const SOURCE: &str = r#"
+category = { NUMBER($n, minimumFractionDigits: 0) ->
+    [zero] zero
+    [one] one
+    [two] two
+    [few] few
+    [many] many
+   *[other] other
+}
+scaled = { NUMBER($n, minimumFractionDigits: 2) ->
+    [zero] zero
+    [one] one
+    [two] two
+    [few] few
+    [many] many
+   *[other] other
+}
+"#;
+    const BUNDLES: &[(&str, &str)] = &[
+        ("en", SOURCE), ("sl", SOURCE), ("lv", SOURCE), ("cy", SOURCE),
+        ("pl", SOURCE), ("pt-PT", SOURCE), ("pt-BR", SOURCE),
+    ];
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    for (locale, key, n, expected) in [
+        ("en", "category", 1.0001, "other"),
+        ("en", "category", -1.0, "one"),
+        ("sl", "scaled", 1.0, "few"),
+        ("sl", "category", 2.0, "two"),
+        ("sl", "category", 3.0, "few"),
+        ("lv", "category", 0.0, "zero"),
+        ("lv", "scaled", 0.11, "zero"),
+        ("lv", "scaled", 0.21, "one"),
+        ("cy", "category", 0.0, "zero"),
+        ("cy", "category", 3.0, "few"),
+        ("cy", "category", 6.0, "many"),
+        ("pl", "category", 12.0, "many"),
+        ("pl", "category", 22.0, "few"),
+        ("pl", "scaled", 2.0, "other"),
+        ("pt-PT", "category", 0.0, "other"),
+        ("pt-BR", "category", 0.0, "one"),
+    ] {
+        let args = fluent_args!(n = n);
+        for result in [
+            eager.try_format(Some(locale), key, Some(&args)),
+            lazy.try_format(Some(locale), key, Some(&args)),
+            prepared.try_format(Some(locale), key, Some(&args)),
+        ] {
+            assert_eq!(result.unwrap(), expected, "{locale} {key} {n}");
+        }
+    }
+}

@@ -182,6 +182,13 @@ impl<'source> FluentValue<'source> {
     where
         M: MemoizerKind,
     {
+        // Direct callers must not bypass the selector's numeric admission
+        // just because two invalid numbers compare equal as binary64 values.
+        if [self, other].into_iter().any(|value| {
+            matches!(value, FluentValue::Number(number) if PluralOperands::try_from(number).is_err())
+        }) {
+            return false;
+        }
         self.try_matches(other, scope).unwrap_or(false)
     }
 

@@ -185,3 +185,7 @@ A custom value formatter that declines a number (`None`) now follows the same
 raw padding-limit check as a bundle without a formatter. A formatter that
 handles the value still controls its display, subject to the output limit.
 The resolver invokes the formatter only once per interpolation.
+
+The public `FluentValue::matches` helper also rejects inadmissible numeric
+operands on either side, including exact-value comparisons. Valid numbers
+continue to match independently of presentation scale and signed zero.

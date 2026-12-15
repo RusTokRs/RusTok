@@ -770,3 +770,13 @@ accepting selects without an actual default variant. Valid default-only and
 non-final default variants retain their syntax. Regression sources cover
 recovery, messages, attributes, terms, and strict/lenient catalog admission.
 Scoped verification pending.
+
+### Direct numeric matching and cross-locale plural vectors
+
+The public Fluent value matching helper now rejects invalid numeric operands
+before exact comparison, consistent with runtime selector admission. Added
+shared NUMBER-based CLDR vectors for English, Slovenian, Latvian, Welsh,
+Polish and Portuguese regional rules. The Next adapter's unwrapped numeric
+variables still use Intl's default fractional rounding; explicit NUMBER
+preserves scale. That remaining parity gap needs a rebuilt Next resolver.
+Scoped verification pending.
