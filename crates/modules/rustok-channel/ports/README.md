@@ -23,13 +23,13 @@ These are source changes; execution evidence remains pending. See [standalone Ch
 
 ## Public module availability
 
-`ChannelPublicModuleReadPort` checks a tenant-scoped channel by ID or slug and
-observes active state and explicit module binding together. Missing ID or a
-foreign tenant's ID returns a typed not-found error. A nil ID is a validation
-error, not an absent identity. An unknown slug, inactive
-channel or explicit denial returns false. An active channel without an explicit
-module binding allows the module. Calls require a service actor, the public
-module-read claim and a bounded deadline.
+`ChannelPublicModuleReadPort` observes active state and explicit module
+binding in one read. The selector may be an ID, a normalized slug, or an
+ID with its exact stored slug. A missing or foreign ID returns typed not
+found for the ID-only selector. An unknown slug, mismatched pair, inactive
+channel or explicit denial returns false. A nil ID is a validation error.
+An active channel without an explicit binding allows the module. Calls
+require a service actor, the public module-read claim and a bounded deadline.
 
 `ChannelActiveIdentityReadPort` checks one exact Channel UUID against the
 tenant in a trusted service context. Inactive, missing and foreign IDs return

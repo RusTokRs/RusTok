@@ -136,9 +136,11 @@ impl CommerceQuery {
         let tenant = ctx.data::<TenantContext>()?;
         let request = ctx.data::<RequestContext>()?;
         let db = ctx.data::<DatabaseConnection>()?;
+        let host = ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
+            .map(|inputs| inputs.host());
         if !tenant.is_active
             || ctx.data_opt::<AuthContext>().is_some_and(|auth| auth.tenant_id != tenant.id)
-            || !shop_route_channel_admitted(db, tenant.id, request).await.map_err(|_| {
+            || !shop_route_channel_admitted(host, tenant.id, request).await.map_err(|_| {
                 <FieldError as GraphQLError>::internal_error("Shop availability could not be verified")
             })?
         {
@@ -2572,7 +2574,7 @@ impl CommerceQuery {
             view.storefront_brand_locale = admitted.then_some(locale);
             view.catalog_tags = tags.into_iter().filter_map(|tag| {
                 let name = tag.name.trim();
-                (!tag.id.is_nil() && !name.is_empty()).then(|| super::GqlStorefrontCatalogTag {
+                (!tag.id.is_nil() && !name.is_empty()).then(|| GqlStorefrontCatalogTag {
                     id: tag.id,
                     name: name.to_owned(),
                 })

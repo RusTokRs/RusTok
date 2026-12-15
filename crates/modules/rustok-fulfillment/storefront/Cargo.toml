@@ -23,6 +23,7 @@ ssr = [
 ]
 
 [dependencies]
+serde_json.workspace = true
 rustok-ui-core.workspace = true
 rustok-ui-i18n.workspace = true
 rustok-ui-transport.workspace = true

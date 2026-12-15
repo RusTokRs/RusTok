@@ -112,7 +112,7 @@ pub async fn read_admitted_shop_routes(
     if !tenant.is_active || tenant.id.is_nil() || tenant.id != request.tenant_id {
         return Ok(None);
     }
-    if !shop_route_channel_admitted(host.db(), tenant.id, &request).await.map_err(|_| ())? {
+    if !shop_route_channel_admitted(Some(&host), tenant.id, &request).await.map_err(|_| ())? {
         return Ok(None);
     }
     let selected = leptos_axum::extract::<rustok_api::OptionalChannel>().await.ok()

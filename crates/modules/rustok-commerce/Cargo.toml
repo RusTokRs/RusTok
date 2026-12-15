@@ -52,6 +52,7 @@ server = [
     "dep:rustok-web",
     "dep:rustok-api",
     "dep:rustok-channel",
+    "dep:rustok-channel-ports",
     "dep:rustok-telemetry",
     "dep:serde",
     "dep:serde_json",
@@ -114,6 +115,7 @@ chrono = { workspace = true, optional = true }
 rustok-web = { workspace = true, optional = true }
 rustok-api = { workspace = true, features = ["server"], optional = true }
 rustok-channel = { workspace = true, optional = true }
+rustok-channel-ports = { workspace = true, optional = true }
 rustok-telemetry = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }

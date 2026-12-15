@@ -724,3 +724,56 @@ async fn active_identity_port_is_tenant_scoped_and_independent_of_public_module_
     owner.set_channel_active(tenant, channel.id, false).await.unwrap();
     assert!(!port.is_channel_active(trusted, channel.id).await.unwrap());
 }
+
+#[tokio::test]
+async fn public_module_port_checks_exact_id_slug_pair_and_current_module_binding() {
+    use rustok_channel_ports::{
+        CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleSelector, ReadChannelPublicModule,
+    };
+    use sea_orm::{ConnectionTrait, Statement};
+
+    let db = setup_db_for_port_tests().await;
+    let tenant = Uuid::new_v4();
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "INSERT INTO tenants (id, name, slug) VALUES (?, 'Tenant', 'tenant')",
+        [tenant.into()],
+    )).await.unwrap();
+    let owner = crate::ChannelService::new(db.clone());
+    let channel = owner.create_channel(crate::CreateChannelInput {
+        tenant_id: tenant,
+        slug: "web".into(),
+        name: "Web".into(),
+        settings: None,
+    }).await.unwrap();
+    let other = owner.create_channel(crate::CreateChannelInput {
+        tenant_id: tenant,
+        slug: "mobile".into(),
+        name: "Mobile".into(),
+        settings: None,
+    }).await.unwrap();
+    owner.bind_module(channel.id, crate::BindChannelModuleInput {
+        module_slug: "product".into(),
+        is_enabled: false,
+        settings: None,
+    }).await.unwrap();
+    let port = crate::in_process_public_module_read_port(db);
+    let check = |tenant: Uuid, id: Uuid, slug: &str, module_slug: &str| {
+        port.is_public_module_available(
+            PortContext::new(tenant.to_string(), PortActor::service("commerce"), "en", "pair-test")
+                .with_claim(CHANNEL_PUBLIC_MODULE_READ_CLAIM)
+                .with_deadline(std::time::Duration::from_secs(2)),
+            ReadChannelPublicModule {
+                channel: ChannelPublicModuleSelector::IdAndSlug { id, slug: slug.into() },
+                module_slug: module_slug.into(),
+            },
+        )
+    };
+    assert!(check(tenant, channel.id, "web", "commerce").await.unwrap());
+    assert!(!check(tenant, channel.id, "web", "product").await.unwrap());
+    assert!(!check(tenant, other.id, "web", "commerce").await.unwrap());
+    assert!(!check(tenant, channel.id, " WEB ", "commerce").await.unwrap());
+    assert!(!check(Uuid::new_v4(), channel.id, "web", "commerce").await.unwrap());
+    owner.set_channel_active(tenant, channel.id, false).await.unwrap();
+    assert!(!check(tenant, channel.id, "web", "commerce").await.unwrap());
+}

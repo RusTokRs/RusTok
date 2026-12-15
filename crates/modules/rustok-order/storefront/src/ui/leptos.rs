@@ -189,11 +189,14 @@ fn ScopedOrderView(auth: AuthContext, scope: ClientAuthScope) -> impl IntoView {
                                         <section class="space-y-3">
                                             <h4 class="text-base font-semibold">{if is_ru { "События заказа" } else { "Order events" }}</h4>
                                             <ol class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                                                {events.into_iter().map(|(title, date)| view! {
-                                                    <li class="rounded-xl border border-border p-3">
-                                                        <div class="text-sm font-semibold">{title}</div>
-                                                        <time datetime=date.clone() class="mt-1 block break-all text-xs text-muted-foreground">{date}</time>
-                                                    </li>
+                                                {events.into_iter().map(|(title, date)| {
+                                                    let datetime = date.clone();
+                                                    view! {
+                                                        <li class="rounded-xl border border-border p-3">
+                                                            <div class="text-sm font-semibold">{title}</div>
+                                                            <time datetime=datetime class="mt-1 block break-all text-xs text-muted-foreground">{date}</time>
+                                                        </li>
+                                                    }
                                                 }).collect_view()}
                                             </ol>
                                         </section>

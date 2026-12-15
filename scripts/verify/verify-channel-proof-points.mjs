@@ -113,6 +113,22 @@ assertAll('crates/modules/rustok-blog/CRATE_API.md', [
   'channel visibility',
 ]);
 
+const shopRoutes = assertAll('crates/modules/rustok-commerce/src/storefront_shop_routes.rs', [
+  'ChannelPublicModuleSelector::IdAndSlug',
+  'shared_get::<Arc<dyn ChannelPublicModuleReadPort>>()',
+  'for module in ["commerce", "product"]',
+]);
+const shopAdmission = shopRoutes.split('pub async fn shop_route_channel_admitted(')[1].split('#[cfg(test)]')[0];
+if (shopAdmission.includes('ChannelService::new') || shopAdmission.includes('get_channel_by_slug')) {
+  fail('Shop route admission must use the host-selected Channel port');
+}
+assertAll('crates/modules/rustok-commerce/src/graphql/query.rs', [
+  'shop_route_channel_admitted(host, tenant.id, request)',
+]);
+assertAll('crates/modules/rustok-commerce/storefront/src/transport/mod.rs', [
+  'shop_route_channel_admitted(Some(&host), tenant.id, &request)',
+]);
+
 assertAll('crates/modules/rustok-commerce/src/controllers/store/mod.rs', [
   'is_module_enabled_for_request_channel',
   "The commerce module is not available for the current channel",
