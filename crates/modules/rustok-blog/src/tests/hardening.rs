@@ -149,8 +149,7 @@ pub(crate) fn post_input(slug: &str) -> CreatePostInput {
     }
 }
 
-/// Writes a Blog route row directly, which is how a stale route reaches the database
-/// when its post disappears outside the Blog delete path.
+/// Seeds a retired route without invoking a slug rename command.
 pub(crate) async fn insert_route(
     db: &DatabaseConnection,
     tenant_id: Uuid,
@@ -252,7 +251,7 @@ pub(crate) async fn outbox_event_count(db: &DatabaseConnection, event_type: &str
 async fn dangling_blog_route_does_not_resolve_to_a_redirect() {
     let (db, event_bus) = setup_hardening_schema().await;
     let tenant_id = Uuid::new_v4();
-    let deleted_target = Uuid::new_v4();
+    let deleted_target = create_draft_post(&db, &event_bus, tenant_id, "live-target").await;
     let source_route = insert_route(
         &db,
         tenant_id,
@@ -261,6 +260,29 @@ async fn dangling_blog_route_does_not_resolve_to_a_redirect() {
         deleted_target,
     )
     .await;
+
+    let guarded_delete = crate::entities::blog_post::Entity::delete_by_id(deleted_target)
+        .exec(&db)
+        .await
+        .expect_err("a normal delete must not orphan a route");
+    assert!(
+        guarded_delete
+            .to_string()
+            .contains("Blog post routes must be removed")
+    );
+    // Simulate a legacy external delete in this disposable SQLite database
+    // only. The guard lives in the production schema and is asserted above.
+    db.execute_unprepared("DROP TRIGGER blog_posts_route_delete_guard")
+        .await
+        .expect("legacy fixture should remove only the route-delete guard");
+    assert_eq!(
+        crate::entities::blog_post::Entity::delete_by_id(deleted_target)
+            .exec(&db)
+            .await
+            .expect("legacy delete should leave its retired route")
+            .rows_affected,
+        1,
+    );
 
     let resolved = post_service(&db, &event_bus)
         .get_post_by_slug(tenant_id, admin(), "en", "ghost-post")
@@ -572,7 +594,7 @@ async fn bounded_route_cleanup_reports_only_removed_bindings() {
 
     let (db, event_bus) = setup_hardening_schema().await;
     let tenant_id = Uuid::new_v4();
-    let target_id = Uuid::new_v4();
+    let target_id = create_draft_post(&db, &event_bus, tenant_id, "live-target").await;
     let first = insert_route(
         &db,
         tenant_id,
