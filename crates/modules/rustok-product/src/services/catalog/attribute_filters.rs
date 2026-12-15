@@ -222,6 +222,31 @@ pub(super) fn catalog_axis_assignment_condition(
            AND axis_variant.tenant_id = products.tenant_id
            AND axis_variant.product_id = products.id",
     );
+    append_axis_variant_predicates(&mut sql, &mut values, selection, None);
+    sql.push(')');
+    Some(custom_condition(backend, &sql, values))
+}
+
+/// The caller's FROM clause binds axis_variant and facet_selected. Match the
+/// bucket and the remaining selected axes against the very same Variant.
+pub(super) fn catalog_axis_bucket_condition(
+    backend: DbBackend,
+    tenant_id: Uuid,
+    selection: &rustok_product_ports::ProductVariantAxisSelection,
+    facet_attribute: Uuid,
+) -> Condition {
+    let mut values = vec![tenant_id.into()];
+    let mut sql = String::from("axis_variant.tenant_id = {p1}");
+    append_axis_variant_predicates(&mut sql, &mut values, selection, Some(facet_attribute));
+    custom_condition(backend, &sql, values)
+}
+
+fn append_axis_variant_predicates(
+    sql: &mut String,
+    values: &mut Vec<sea_orm::Value>,
+    selection: &rustok_product_ports::ProductVariantAxisSelection,
+    facet_attribute: Option<Uuid>,
+) {
     for choices in selection.pairs().chunk_by(|left, right| left.attribute_id == right.attribute_id) {
         values.push(choices[0].attribute_id.into());
         let attribute = format!("{{p{}}}", values.len());
@@ -230,6 +255,17 @@ pub(super) fn catalog_axis_assignment_condition(
             values.push(choice.option_id.into());
             options.push(format!("{{p{}}}", values.len()));
         }
+        let options = format!("selected.option_id IN ({})", options.join(", "));
+        append_axis_assignment_predicate(sql, &attribute, &options);
+    }
+    if let Some(attribute_id) = facet_attribute {
+        values.push(attribute_id.into());
+        let attribute = format!("{{p{}}}", values.len());
+        append_axis_assignment_predicate(sql, &attribute, "selected.option_id = facet_selected.option_id");
+    }
+}
+
+fn append_axis_assignment_predicate(sql: &mut String, attribute: &str, options: &str) {
         sql.push_str(&format!(
             " AND EXISTS (
                 SELECT 1 FROM product_variant_axes axis
@@ -251,7 +287,7 @@ pub(super) fn catalog_axis_assignment_condition(
                 WHERE axis.tenant_id = axis_variant.tenant_id
                   AND axis.product_id = axis_variant.product_id
                   AND axis.attribute_id = {attribute}
-                  AND selected.option_id IN ({options})
+                  AND {options}
                   AND NOT EXISTS (
                     SELECT 1 FROM product_variant_attribute_value_options other
                     WHERE other.tenant_id = selected.tenant_id
@@ -259,11 +295,7 @@ pub(super) fn catalog_axis_assignment_condition(
                       AND other.option_id <> selected.option_id
                   )
              )",
-            options = options.join(", "),
         ));
-    }
-    sql.push(')');
-    Some(custom_condition(backend, &sql, values))
 }
 
 fn build_attribute_filter_condition(

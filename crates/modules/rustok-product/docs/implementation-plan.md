@@ -212,6 +212,18 @@ work.
   public exposure. A focused category eligibility test is authored, not run.
   No GraphQL/REST/gRPC or client admission is enabled by this checkpoint.
   Cargo/PG/Flutter are unavailable locally, and Git DNS failed; source only.
+- Axis facet continuation (2026-12-15): adds the separate owner-only
+  `StorefrontVariantAxisFacet` response and `storefront_variant_axis_facets`
+  operation. Root predicates are retained, the facet's own axis selection is
+  removed, and the actual bucket and remaining axes are correlated through one
+  Variant. SQL counts distinct Product IDs before bucket truncation, shares
+  the assignment predicate with the list and reuses localized dictionary labels.
+  A facet with no active eligible assignments returns no buckets. A source
+  regression checks the correlation. Existing product facets do not yet accept
+  axis filters; combined facet snapshots, selected remote providers, per-SKU
+  visibility/stock/price, bounded schema resolver cost, and public adapters
+  remain open. No compilation or runtime evidence; Cargo/PG unavailable and
+  Git DNS access failed. No checkbox is closed.
 - Next: verify effective category admission from the existing schema resolver,
   verify selected channel/Variant visibility and the owner list with real
   PostgreSQL fixtures, then connect scope-specific facet operations before totals,

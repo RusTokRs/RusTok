@@ -162,6 +162,126 @@ impl super::CatalogService {
         .await
     }
 
+    /// Owner-only axis facets. The existing product facet contract is unchanged.
+    /// Each bucket binds the remaining axis choices to the same Variant as the
+    /// bucket value; root attribute predicates are never self-excluded here.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn storefront_variant_axis_facets(
+        &self,
+        tenant_id: Uuid,
+        locale: &str,
+        fallback_locale: Option<&str>,
+        public_channel_slug: Option<&str>,
+        list_query: &super::StorefrontProductListQuery,
+        selection: &rustok_product_ports::ProductVariantAxisSelection,
+        attribute_ids: &[Uuid],
+        brand_id: Option<Uuid>,
+        context: Option<&PortContext>,
+    ) -> CommerceResult<Vec<rustok_product_ports::StorefrontVariantAxisFacet>> {
+        if attribute_ids.len() > MAX_CATALOG_FACETS || attribute_ids.iter().any(Uuid::is_nil) {
+            return Err(CommerceError::Validation("Invalid axis facet attributes".into()));
+        }
+        if attribute_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        if list_query.price_filter.is_some() || list_query.probe_price_filter {
+            return Err(CommerceError::Validation(
+                "Scoped variant axis selection does not yet support catalog price filtering".into(),
+            ));
+        }
+        if self.category_parents_port.is_some() || self.taxonomy_port.is_none() {
+            return Err(rustok_core::error::Error::External(
+                "Scoped variant axis facets require transaction-bound Taxonomy schema admission".into(),
+            ).into());
+        }
+        super::types::validate_storefront_product_search(list_query.search.as_deref())?;
+        super::tags::validate_storefront_product_tag(list_query.tag_id)?;
+        super::helpers::validate_storefront_brand(brand_id)?;
+        let fallback = fallback_locale.unwrap_or(PLATFORM_FALLBACK_LOCALE);
+        let deadline = catalog_sql_deadline(Instant::now(), context.and_then(|ctx| ctx.deadline_ms));
+        let tx = begin_catalog_read_snapshot(&self.db).await?;
+        let result = async {
+            configure_catalog_read_sql(&tx, deadline).await?;
+            super::attribute_filters::admit_catalog_axis_selection(&tx, tenant_id, selection).await?;
+            let root_conditions = load_catalog_attribute_filter_conditions(
+                &tx, tenant_id, locale, fallback, &list_query.attribute_filters,
+            ).await?;
+            let subtree = match list_query.category_id {
+                Some(id) => Some(self.storefront_category_subtree_on(&tx, tenant_id, id, context, deadline).await?),
+                None => None,
+            };
+            let filters = CatalogFacetFilters {
+                search: list_query.search.as_deref(),
+                vendor: None,
+                category_id: list_query.category_id,
+                tag_id: list_query.tag_id,
+                brand_id,
+                price_filter: None,
+                attribute_filters: &list_query.attribute_filters,
+            };
+            let root = facet_products_condition(
+                tx.get_database_backend(), tenant_id,
+                CatalogFacetScope::Storefront { public_channel_slug },
+                &filters, root_conditions, subtree.as_deref(),
+            );
+            let taxonomy = self.taxonomy();
+            let mut seen = HashSet::new();
+            let mut facets = Vec::new();
+            for &attribute_id in attribute_ids.iter().filter(|id| seen.insert(**id)) {
+                configure_catalog_read_sql(&tx, deadline).await?;
+                let definition = FacetDefinitionRow::find_by_statement(Statement::from_sql_and_values(
+                    tx.get_database_backend(),
+                    "SELECT id, code, value_type, is_localized FROM product_attributes WHERE tenant_id = $1 AND id = $2 AND archived_at IS NULL AND is_filterable = TRUE AND value_type = 'select' AND scope IN ('variant', 'both')",
+                    vec![tenant_id.into(), attribute_id.into()],
+                )).one(&tx).await?.ok_or_else(|| CommerceError::Validation(
+                    "Axis facet attribute is not available".into(),
+                ))?;
+                let other = selection.without_axis(attribute_id);
+                let mut required = other.pairs().iter().map(|pair| pair.attribute_id).collect::<Vec<_>>();
+                required.push(attribute_id);
+                let categories = crate::ProductCatalogSchemaService::catalog_axis_categories_for_attributes_in(
+                    &tx, taxonomy.as_ref(), tenant_id, &required,
+                ).await?;
+                let mut condition = root.clone();
+                if categories.is_empty() {
+                    condition = condition.add(Expr::cust("1 = 0"));
+                } else {
+                    condition = condition.add(Expr::col((Alias::new("products"), Alias::new("primary_category_id"))).is_in(categories));
+                }
+                condition = condition.add(super::attribute_filters::catalog_axis_bucket_condition(
+                    tx.get_database_backend(), tenant_id, &other, attribute_id,
+                ));
+                configure_catalog_read_sql(&tx, deadline).await?;
+                let (total_products, mut buckets) = aggregate_axis_facet(&tx, attribute_id, &condition).await?;
+                let is_truncated = buckets.len() > MAX_CATALOG_FACET_VALUES;
+                buckets.truncate(MAX_CATALOG_FACET_VALUES);
+                let ids = buckets.iter().map(|row| row.option_id).collect::<Vec<_>>();
+                configure_catalog_read_sql(&tx, deadline).await?;
+                let labels = if ids.is_empty() { HashMap::new() } else {
+                    load_facet_option_labels(&tx, &ids, locale, fallback).await?
+                };
+                let attribute_labels = load_facet_attribute_labels(&tx, std::slice::from_ref(&definition), locale, fallback).await?;
+                facets.push(rustok_product_ports::StorefrontVariantAxisFacet {
+                    attribute_id,
+                    label: attribute_labels.get(&attribute_id).cloned().unwrap_or_else(|| definition.code.clone()),
+                    code: definition.code,
+                    total_products,
+                    is_truncated,
+                    values: buckets.into_iter().map(|row| StorefrontCatalogFacetValue {
+                        value: row.option_id.to_string(),
+                        label: labels.get(&row.option_id).cloned().unwrap_or_else(|| row.option_id.to_string()),
+                        count: row.product_count.max(0) as u64,
+                    }).collect(),
+                });
+            }
+            Ok::<_, CommerceError>(facets)
+        }.await;
+        match result {
+            Ok(facets) => { tx.commit().await?; Ok(facets) }
+            Err(error) => { tx.rollback().await?; Err(error) }
+        }
+    }
+
     /// Computes admin facet counts for the requested attribute codes.
     ///
     /// The admin scope counts every product of the tenant — drafts and archived rows included —
@@ -831,6 +951,39 @@ fn facet_products_condition(
     condition
 }
 
+/// Count the complete root population and each actual option bucket in SQL.
+/// The same correlated predicate supplies both totals; no pagination or SKU
+/// multiplicity can change the number of distinct Product identities.
+async fn aggregate_axis_facet(
+    db: &impl ConnectionTrait,
+    attribute_id: Uuid,
+    condition: &Condition,
+) -> CommerceResult<(u64, Vec<FacetOptionBucketRow>)> {
+    let mut base = Query::select();
+    base.from(Alias::new("products"))
+        .join_as(JoinType::InnerJoin, Alias::new("product_variants"), Alias::new("axis_variant"),
+            Expr::cust("axis_variant.product_id = products.id AND axis_variant.tenant_id = products.tenant_id"))
+        .join_as(JoinType::InnerJoin, Alias::new("product_variant_attribute_values"), Alias::new("facet_value"),
+            Expr::cust("facet_value.variant_id = axis_variant.id AND facet_value.tenant_id = axis_variant.tenant_id AND facet_value.detached_at IS NULL"))
+        .join_as(JoinType::InnerJoin, Alias::new("product_variant_attribute_value_options"), Alias::new("facet_selected"),
+            Expr::cust("facet_selected.value_id = facet_value.id AND facet_selected.tenant_id = facet_value.tenant_id"))
+        .and_where(Expr::col((Alias::new("facet_value"), Alias::new("attribute_id"))).eq(attribute_id))
+        .cond_where(condition.clone());
+    let backend = db.get_database_backend();
+    let mut total = base.clone();
+    total.expr_as(Expr::cust("COUNT(DISTINCT products.id)"), Alias::new("product_count"));
+    let total = FacetCountRow::find_by_statement(backend.build(&total)).one(db).await?
+        .ok_or_else(|| CommerceError::Database(sea_orm::DbErr::Custom("Axis facet total missing".into())))?;
+    base.column((Alias::new("facet_selected"), Alias::new("option_id")))
+        .expr_as(Expr::cust("COUNT(DISTINCT products.id)"), Alias::new("product_count"))
+        .group_by_col((Alias::new("facet_selected"), Alias::new("option_id")))
+        .order_by_expr(Expr::cust("product_count"), Order::Desc)
+        .order_by((Alias::new("facet_selected"), Alias::new("option_id")), Order::Asc)
+        .limit(MAX_CATALOG_FACET_VALUES as u64 + 1);
+    let buckets = FacetOptionBucketRow::find_by_statement(backend.build(&base)).all(db).await?;
+    Ok((total.product_count.max(0) as u64, buckets))
+}
+
 /// Attributes whose bucket vocabulary is bounded and therefore enumerable for a storefront UI.
 trait EnumerableFacet {
     fn is_enumerable_facet(&self) -> bool;
@@ -998,6 +1151,22 @@ fn facet_base_query(backend: DbBackend, attribute_id: &Uuid) -> sea_query::Selec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn axis_bucket_predicate_correlates_selected_and_bucket_assignments() {
+        use rustok_product_ports::{ProductVariantAxisSelection, VariantAxisValueInput};
+        let selection = ProductVariantAxisSelection::try_from(vec![VariantAxisValueInput {
+            attribute_id: Uuid::from_u128(3),
+            option_id: Uuid::from_u128(31),
+        }]).unwrap();
+        let sql = Query::select().column(Alias::new("id")).from(Alias::new("products"))
+            .cond_where(super::super::attribute_filters::catalog_axis_bucket_condition(
+                DbBackend::Sqlite, Uuid::from_u128(1), &selection, Uuid::from_u128(4),
+            )).to_string(sea_query::SqliteQueryBuilder);
+        assert_eq!(sql.matches("v.variant_id = axis_variant.id").count(), 2);
+        assert!(sql.contains("selected.option_id = facet_selected.option_id"));
+        assert!(sql.contains("v.detached_at IS NULL"));
+    }
 
     fn codes(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| (*value).to_string()).collect()

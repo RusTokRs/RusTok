@@ -29,10 +29,18 @@ fn catalog_axis_eligible_categories(
     policies: &AxisPolicySnapshot,
     selection: &rustok_product_ports::ProductVariantAxisSelection,
 ) -> Vec<Uuid> {
+    let attributes = selection.pairs().iter().map(|pair| pair.attribute_id).collect::<Vec<_>>();
+    catalog_axis_categories_for_attributes(policies, &attributes)
+}
+
+fn catalog_axis_categories_for_attributes(
+    policies: &AxisPolicySnapshot,
+    attribute_ids: &[Uuid],
+) -> Vec<Uuid> {
     let mut categories = policies.iter()
         .filter(|(_, attributes)| {
-            selection.pairs().iter().all(|pair| {
-                attributes.get(&pair.attribute_id).is_some_and(|policy| {
+            attribute_ids.iter().all(|attribute_id| {
+                attributes.get(attribute_id).is_some_and(|policy| {
                     *policy != VariantAxisPolicy::Forbidden
                 })
             })
@@ -374,7 +382,17 @@ impl ProductCatalogSchemaService {
         tenant_id: Uuid,
         selection: &rustok_product_ports::ProductVariantAxisSelection,
     ) -> CommerceResult<Vec<Uuid>> {
-        if selection.is_empty() {
+        let attribute_ids = selection.pairs().iter().map(|pair| pair.attribute_id).collect::<Vec<_>>();
+        Self::catalog_axis_categories_for_attributes_in(txn, taxonomy_port, tenant_id, &attribute_ids).await
+    }
+
+    pub(crate) async fn catalog_axis_categories_for_attributes_in(
+        txn: &DatabaseTransaction,
+        taxonomy_port: &dyn crate::ports::ProductTaxonomyPort,
+        tenant_id: Uuid,
+        attribute_ids: &[Uuid],
+    ) -> CommerceResult<Vec<Uuid>> {
+        if attribute_ids.is_empty() {
             return Err(CommerceError::Validation(
                 "Catalog axis category admission requires a nonempty selection".into(),
             ));
@@ -403,7 +421,7 @@ impl ProductCatalogSchemaService {
                 "Product axis eligibility returned a category outside the read snapshot",
             ));
         }
-        Ok(catalog_axis_eligible_categories(&policies, selection))
+        Ok(catalog_axis_categories_for_attributes(&policies, attribute_ids))
     }
 
     async fn axis_policy_snapshot_with_visibility_in(
