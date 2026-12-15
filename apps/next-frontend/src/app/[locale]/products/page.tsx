@@ -32,6 +32,8 @@ import {
   normalizeCatalogSort,
   parseAttributeFilters,
   parseCatalogPage,
+  parseCatalogView,
+  parseBrandDirectorySearch,
   parseCatalogTagId,
   parseCatalogBrandId,
   catalogNavigationParams,
@@ -84,6 +86,8 @@ export default async function ProductsCatalogPage({
   if (query.brand_id !== undefined && !brandId) notFound();
   const { sortBy, sortDirection } = normalizeCatalogSort(query.sort_by, query.sort_direction);
   const page = parseCatalogPage(query.page);
+  const view = parseCatalogView(query.view);
+  const brandSearch = parseBrandDirectorySearch(query.brand_search);
   const perPage = 12;
   const rawCurrency = typeof query.currency === "string" ? query.currency.trim() : undefined;
   const currencyCode = rawCurrency && /^[A-Za-z]{3}$/.test(rawCurrency)
@@ -117,7 +121,7 @@ export default async function ProductsCatalogPage({
   const catalogText = await getTranslations("Catalog");
   const catalogPath = localizedPath(locale, "/products");
   const catalogQuery = catalogNavigationParams({
-    categoryId: categoryId ?? "", tagId, brandId, currencyCode, sortBy, sortDirection, ...range,
+    categoryId: categoryId ?? "", tagId, brandId, currencyCode, sortBy, sortDirection, view, brandSearch, ...range,
   }, serializeAttributeFilters(attributeFilters), search);
   const brandDirectoryControls = new URLSearchParams(catalogQuery);
   if (page > 1) brandDirectoryControls.set("page", String(page));
@@ -147,6 +151,8 @@ export default async function ProductsCatalogPage({
         <CatalogCategoryHeader
           locale={locale}
           categoryId={categoryId}
+          view={view}
+          brandSearch={brandSearch}
           tagId={tagId}
           brandId={brandId}
           {...range}
@@ -173,6 +179,8 @@ export default async function ProductsCatalogPage({
               perPage={products.value.perPage}
               hasNext={products.value.hasNext}
               locale={locale}
+              view={view}
+              brandSearch={brandSearch}
               pagination={{ path: catalogPath, query: Object.fromEntries(catalogQuery) }}
               categoryOptions={options?.categoryOptions}
               attributeOptions={options?.attributeOptions}
@@ -206,7 +214,7 @@ export default async function ProductsCatalogPage({
             />
           </>
         ) : (
-          <CatalogReadUnavailable locale={locale} path={retryPath} page={page} controls={filter} priceError={priceError} />
+          <CatalogReadUnavailable locale={locale} path={retryPath} page={page} controls={{ ...filter, view, brandSearch }} priceError={priceError} />
         )}
       </div>
     </main>

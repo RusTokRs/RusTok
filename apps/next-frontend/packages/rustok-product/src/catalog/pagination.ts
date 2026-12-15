@@ -9,6 +9,7 @@
  */
 
 import { parseCatalogPriceRange, type CatalogPriceRange } from "./price-range";
+import { parseBrandDirectorySearch } from "./brand-directory-search";
 import { parsePricingUuid } from "@rustok/pricing-frontend/core";
 
 const MAX_CATALOG_PAGE = 2_147_483_647;
@@ -55,6 +56,27 @@ export const catalogSortOptions = [
   { by: "created_at", direction: "desc", label: "sortCreated" },
   { by: "created_at", direction: "asc", label: "sortCreatedOldest" },
 ] as const;
+
+export type CatalogViewMode = "grid" | "list";
+
+/** Grid is canonical when view is absent, unsupported, or repeated. */
+export function parseCatalogView(value: unknown): CatalogViewMode {
+  return value === "list" ? "list" : "grid";
+}
+
+export function catalogViewHref(path: string, query: CatalogQuery | URLSearchParams, page: number, view: CatalogViewMode): string {
+  const source = catalogQueryParams(query);
+  const params = new URLSearchParams();
+  for (const key of [
+    "search", "category_id", "tag_id", "brand_id", "brand_search", "attribute_filters",
+    "currency", "min_price", "max_price", "sort_by", "sort_direction",
+  ]) {
+    const values = source.getAll(key);
+    if (values.length === 1) params.set(key, values[0]);
+  }
+  if (view === "list") params.set("view", view);
+  return catalogPageHref(path, params, page);
+}
 
 export type CatalogQuery = Record<string, string | string[] | undefined>;
 
@@ -103,6 +125,8 @@ export function storefrontCatalogContext(query: CatalogQuery | URLSearchParams):
     if (range.range.minPrice !== undefined) result.set("min_price", range.range.minPrice);
     if (range.range.maxPrice !== undefined) result.set("max_price", range.range.maxPrice);
   }
+  const views = source.getAll("view");
+  if (views.length === 1 && parseCatalogView(views[0]) === "list") result.set("view", "list");
   const pages = source.getAll("page");
   const page = parseCatalogPage(pages.length === 1 ? pages[0] : undefined);
   if (page > 1) result.set("page", String(page));
@@ -127,7 +151,7 @@ export function newestPublishedCatalogHref(locale: string, categoryId: string | 
   }).toString());
 }
 
-export function catalogPageHref(path: string, query: CatalogQuery, page: number): string {
+export function catalogPageHref(path: string, query: CatalogQuery | URLSearchParams, page: number): string {
   const params = catalogQueryParams(query);
   if (page > 1) params.set("page", String(page));
   else params.delete("page");
@@ -136,6 +160,8 @@ export function catalogPageHref(path: string, query: CatalogQuery, page: number)
 
 export interface CatalogRecoveryContext extends CatalogPriceRange {
   categoryId: string;
+  view?: CatalogViewMode;
+  brandSearch?: string;
   tagId?: string;
   brandId?: string;
   currencyCode?: string;
@@ -150,8 +176,9 @@ function catalogRecoveryParams(context: CatalogRecoveryContext, search?: string)
   } catch {
     // A malformed selection cannot provide the scope for a new catalog URL.
   }
-  return storefrontCatalogContext({
+  const params = storefrontCatalogContext({
     search,
+    view: context.view,
     category_id: categoryId,
     tag_id: context.tagId,
     brand_id: context.brandId,
@@ -161,6 +188,9 @@ function catalogRecoveryParams(context: CatalogRecoveryContext, search?: string)
     sort_by: context.sortBy,
     sort_direction: context.sortDirection,
   });
+  const brandSearch = parseBrandDirectorySearch(context.brandSearch);
+  if (brandSearch) params.set("brand_search", brandSearch);
+  return params;
 }
 
 /** Recover an empty filtered result without leaving its category or currency context. */

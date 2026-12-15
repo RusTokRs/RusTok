@@ -10,7 +10,7 @@ import type { ReactNode } from "react";
  */
 
 import Link from "@/shared/locale/shopper-navigation";
-import { ChevronLeft, ChevronRight, PackageOpen, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, LayoutGrid, List, PackageOpen, X } from "lucide-react";
 import { Button } from "@/shared/ui/base/button";
 import { forLocale } from "@rustok/next-fluent/server";
 import type {
@@ -20,6 +20,8 @@ import type {
 } from "../api/types";
 import {
   catalogPageHref,
+  catalogViewHref,
+  type CatalogViewMode,
   catalogPageTargets,
   catalogSortOptions,
   clearCatalogSearchHref,
@@ -41,6 +43,8 @@ interface ProductGridProps {
   categoryOptions?: ProductCatalogSearchOption[];
   attributeOptions?: ProductCatalogSearchOption[];
   currentSearch?: string;
+  view?: CatalogViewMode;
+  brandSearch?: string;
   currentCategory?: string;
   currentTag?: string;
   currentBrand?: string;
@@ -69,6 +73,8 @@ export async function ProductGrid({
   categoryOptions = [],
   attributeOptions = [],
   currentSearch = "",
+  view = "grid",
+  brandSearch,
   currentCategory = "",
   currentTag,
   currentBrand,
@@ -86,6 +92,7 @@ export async function ProductGrid({
   pagination,
 }: ProductGridProps) {
   const t = await forLocale(locale, "Catalog");
+  const list = Boolean(pagination) && view === "list";
   const totalPages = Math.max(1, Math.ceil(total / perPage));
 
   const { previous, next } = catalogPageTargets(
@@ -97,6 +104,8 @@ export async function ProductGrid({
   const appliedSearch = currentSearch.trim();
   const recoveryContext = {
     categoryId: currentCategory,
+    view,
+    brandSearch,
     tagId: currentTag,
     brandId: currentBrand,
     minPrice,
@@ -130,6 +139,8 @@ export async function ProductGrid({
           categoryOptions={categoryOptions}
           locale={locale}
           currentSearch={currentSearch}
+          view={view}
+          brandSearch={brandSearch}
           currentCategory={currentCategory}
           currentTag={currentTag}
           currentBrand={currentBrand}
@@ -225,6 +236,23 @@ export async function ProductGrid({
                 })}
               </p>
             )}
+            <nav aria-label={t("viewMode")} className="flex flex-wrap gap-1">
+              {([
+                { mode: "grid", label: "viewGrid", Icon: LayoutGrid },
+                { mode: "list", label: "viewList", Icon: List },
+              ] as const).map(({ mode, label, Icon }) => (
+                <Button key={mode} asChild variant={view === mode ? "secondary" : "outline"} size="sm">
+                  <Link
+                    aria-current={view === mode ? "true" : undefined}
+                    href={catalogViewHref(pagination.path, pagination.query, currentPage, mode)}
+                    prefetch={false}
+                  >
+                    <Icon aria-hidden="true" className="size-4" />
+                    {t(label)}
+                  </Link>
+                </Button>
+              ))}
+            </nav>
             <details key={activeSort.label} className="ms-auto min-w-0 text-sm">
               <summary className="cursor-pointer rounded px-2 py-1 font-medium hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring">
                 {t("sortBy")}: {t(activeSort.label)}
@@ -274,7 +302,7 @@ export async function ProductGrid({
           </div>
         ) : (
           <>
-            <ul className="grid list-none grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4">
+            <ul className={list ? "grid list-none gap-3" : "grid list-none grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4"}>
               {products.map((product) => (
                 <li key={product.id} className="min-w-0">
                   <ProductCard
@@ -282,6 +310,7 @@ export async function ProductGrid({
                     locale={locale}
                     currencyCode={currencyCode}
                     catalogQuery={pagination?.query}
+                    layout={list ? "list" : undefined}
                   />
                 </li>
               ))}

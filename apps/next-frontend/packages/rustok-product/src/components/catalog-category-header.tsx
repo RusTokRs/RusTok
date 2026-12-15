@@ -15,14 +15,16 @@ import { forLocale } from "@rustok/next-fluent/server";
 import { localizedPath } from "@/shared/seo/site";
 import { Button } from "@/shared/ui/base/button";
 import type { ProductCatalogCategoryOption } from "../api/types";
-import { storefrontCatalogContext } from "../catalog/pagination";
+import { storefrontCatalogContext, type CatalogViewMode } from "../catalog/pagination";
 import { catalogCategoryNavigation } from "../catalog/shop-categories";
 
 export async function CatalogCategoryHeader({
-  locale, categoryId, tagId, brandId, minPrice, maxPrice, categoryOptions, currencyCode, decoration,
+  locale, categoryId, view, brandSearch, tagId, brandId, minPrice, maxPrice, categoryOptions, currencyCode, decoration,
 }: {
   locale: string;
   categoryId?: string;
+  view?: CatalogViewMode;
+  brandSearch?: string;
   tagId?: string;
   brandId?: string;
   minPrice?: string;
@@ -41,7 +43,8 @@ export async function CatalogCategoryHeader({
   function href(id?: string) {
     // Category browsing starts a fresh result set. Currency and the exact tag carry over;
     // page, search, sort, other facets, and buyer state do not carry over.
-    const params = storefrontCatalogContext({ currency: currencyCode, tag_id: tagId, brand_id: brandId, min_price: minPrice, max_price: maxPrice });
+    const params = storefrontCatalogContext({ currency: currencyCode, tag_id: tagId, brand_id: brandId, min_price: minPrice, max_price: maxPrice, view });
+    if (brandSearch) params.set("brand_search", brandSearch);
     if (id) params.set("category_id", id);
     const query = params.toString();
     const path = localizedPath(locale, "/products");

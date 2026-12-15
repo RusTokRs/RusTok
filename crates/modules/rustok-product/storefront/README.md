@@ -23,7 +23,10 @@ wires Cart SSR and the optional buyer assets explicitly.
   actions asynchronously and replaces only Product markup, keeping applied
   values in the URL and restoring them on browser Back/Forward. Plain links
   and GET forms work without JavaScript. Buyer controls, product links and
-  other modules are not intercepted. An unchanged Page Builder category
+  other modules are not intercepted. The toolbar switches Grid/List using
+  `view=list` as presentation state. It retains the current page and scope
+  and does not send the layout to the Product or Pricing owner. Embedded
+  previews remain grids. An unchanged Page Builder category
   layout stays mounted; switching to a different published layout uses a
   normal document navigation to deliver its CSP and assets.
 - Request up to eight distinct, valid facet codes in catalog order. The advanced

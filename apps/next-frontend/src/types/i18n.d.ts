@@ -350,6 +350,12 @@ export type AppMessageKey =
   | 'Catalog.unavailable'
   | 'Catalog-viewAll'
   | 'Catalog.viewAll'
+  | 'Catalog-viewGrid'
+  | 'Catalog.viewGrid'
+  | 'Catalog-viewList'
+  | 'Catalog.viewList'
+  | 'Catalog-viewMode'
+  | 'Catalog.viewMode'
   | 'Checkout-address'
   | 'Checkout.address'
   | 'Checkout-backToCatalog'
@@ -1530,6 +1536,12 @@ export interface AppMessageArgs {
   'Catalog.unavailable'?: Record<string, never>;
   'Catalog-viewAll'?: Record<string, never>;
   'Catalog.viewAll'?: Record<string, never>;
+  'Catalog-viewGrid'?: Record<string, never>;
+  'Catalog.viewGrid'?: Record<string, never>;
+  'Catalog-viewList'?: Record<string, never>;
+  'Catalog.viewList'?: Record<string, never>;
+  'Catalog-viewMode'?: Record<string, never>;
+  'Catalog.viewMode'?: Record<string, never>;
   'Checkout-address'?: Record<string, never>;
   'Checkout.address'?: Record<string, never>;
   'Checkout-backToCatalog'?: Record<string, never>;
@@ -2711,6 +2723,12 @@ export interface AppMessages {
   'Catalog.unavailable': Record<string, never>;
   'Catalog-viewAll': Record<string, never>;
   'Catalog.viewAll': Record<string, never>;
+  'Catalog-viewGrid': Record<string, never>;
+  'Catalog.viewGrid': Record<string, never>;
+  'Catalog-viewList': Record<string, never>;
+  'Catalog.viewList': Record<string, never>;
+  'Catalog-viewMode': Record<string, never>;
+  'Catalog.viewMode': Record<string, never>;
   'Checkout-address': Record<string, never>;
   'Checkout.address': Record<string, never>;
   'Checkout-backToCatalog': Record<string, never>;

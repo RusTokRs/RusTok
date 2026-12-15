@@ -24,7 +24,8 @@ import {
 } from "./api/products.ts";
 import {
   catalogAppliedAttributesHref, catalogPageHref, catalogPageTargets, clearCatalogSearchHref, newestPublishedCatalogHref, newestPublishedCatalogSort,
-  normalizeCatalogSort, parseCatalogPage, recoverEmptyCatalogHref, storefrontCatalogReturnHref,
+  catalogViewHref, normalizeCatalogSort, parseCatalogPage, parseCatalogView, recoverEmptyCatalogHref,
+  resetCatalogFilters, storefrontCatalogReturnHref,
 } from "./catalog/pagination.ts";
 import {
   buildProductSpecificationLabels,
@@ -34,6 +35,28 @@ import {
 
 import { appliedCatalogAttributeChips, buildCatalogFacetCodes, serializeAttributeFilters, toggleAttributeFilter } from "./catalog/facets.ts";
 import { productShareUrl } from "./catalog/share.ts";
+
+test("catalog layout keeps discovery and page without carrying buyer state", () => {
+  assert.equal(parseCatalogView("list"), "list");
+  assert.equal(parseCatalogView(["list", "list"]), "grid");
+  assert.equal(parseCatalogView("unexpected"), "grid");
+  const state = {
+    view: "invalid", search: "boots", brand_search: "Acme", min_price: "12.50", currency: "EUR",
+    attribute_filters: "color=red", sort_by: "created_at", cart_id: "private", variant_id: "private",
+  };
+  const url = new URL(catalogViewHref("/ru/products", state, 3, "list"), "https://shop.example");
+  assert.deepEqual(Object.fromEntries(url.searchParams), {
+    search: "boots", brand_search: "Acme", attribute_filters: "color=red", currency: "EUR",
+    min_price: "12.50", sort_by: "created_at", view: "list", page: "3",
+  });
+  assert.equal(new URL(catalogViewHref("/ru/products", url.searchParams, 3, "grid"), url).searchParams.has("view"), false);
+  const reset = new URL(resetCatalogFilters("/ru/products", url.searchParams), url);
+  assert.equal(reset.searchParams.get("view"), "list");
+  assert.equal(reset.searchParams.has("min_price"), false);
+  const back = new URL(storefrontCatalogReturnHref("ru", url.search), url);
+  assert.equal(back.searchParams.get("view"), "list");
+  assert.equal(back.searchParams.has("brand_search"), false);
+});
 
 test("catalog retry preserves the requested bounded page and normalized controls", () => {
   const category = "aaaaaaaa-1111-4444-abcd-111111111111";

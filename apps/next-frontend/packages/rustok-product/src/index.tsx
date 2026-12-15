@@ -79,7 +79,8 @@ export {
   loadStorefrontCatalog,
 } from "./api/products";
 
-export { normalizeCatalogSort, parseCatalogPage, parseCatalogTagId, parseCatalogBrandId, catalogNavigationParams } from "./catalog/pagination";
+export { parseBrandDirectorySearch } from "./catalog/brand-directory-search";
+export { normalizeCatalogSort, parseCatalogView, parseCatalogPage, parseCatalogTagId, parseCatalogBrandId, catalogNavigationParams } from "./catalog/pagination";
 
 export { CatalogSection } from "./components/catalog-section";
 export { ShopLanding } from "./components/shop-landing";

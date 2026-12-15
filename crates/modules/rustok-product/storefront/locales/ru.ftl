@@ -164,3 +164,7 @@ product-list-price-currency = Код валюты
 product-list-price-apply = Применить диапазон цен
 product-list-price-clear = Сбросить диапазон цен
 product-list-price-invalid = Укажите допустимый диапазон цен и валюту.
+
+product-list-view-grid = Сетка
+product-list-view-list = Список
+product-list-view-layout = Вид каталога

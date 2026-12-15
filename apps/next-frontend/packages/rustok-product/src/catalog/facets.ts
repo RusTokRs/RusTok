@@ -54,6 +54,7 @@ import {
   type FacetSource
 } from "@rustok/ui-grid";
 
+import type { CatalogViewMode } from "./pagination";
 import type {
   ProductCatalogFacet,
   ProductCatalogSearchOptions
@@ -64,6 +65,8 @@ export const CATALOG_ATTRIBUTE_FILTERS_PARAM = "attribute_filters";
 
 /** Route state the panel reads and rewrites; mirrors the storefront catalog controls. */
 export type CatalogFacetControls = {
+  view?: CatalogViewMode;
+  brandSearch?: string;
   search?: string | null;
   categoryId?: string | null;
   tagId?: string | null;
@@ -296,6 +299,8 @@ function buildCatalogQueryWithFilters(
     ["category_id", controls.categoryId],
     ["tag_id", controls.tagId],
     ["brand_id", controls.brandId],
+    ["brand_search", controls.brandSearch],
+    ["view", controls.view === "list" ? controls.view : null],
     ["min_price", controls.minPrice],
     ["max_price", controls.maxPrice],
     ["sort_by", controls.sortBy],

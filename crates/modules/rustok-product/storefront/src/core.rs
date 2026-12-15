@@ -1007,14 +1007,28 @@ pub fn parse_catalog_page(raw: Option<&str>) -> u64 {
         .unwrap_or(1)
 }
 
+pub(crate) fn catalog_list_view(route: &UiRouteContext) -> bool {
+    route.query_value("view") == Some("list")
+}
+
+pub(crate) fn catalog_view_href(route: &UiRouteContext, base: &str, list: bool) -> String {
+    let mut discovery = route.clone();
+    discovery.query.retain(|key, _| matches!(key.as_str(),
+        "search" | "category_id" | "tag_id" | "brand_id" | "brand_search" |
+        "attribute_filters" | "currency" | "min_price" | "max_price" | "sort_by" | "sort_direction"));
+    if list { discovery.query.insert("view".into(), "list".into()); }
+    catalog_page_href(&discovery, base, parse_catalog_page(route.query_value("page")))
+}
+
 pub fn catalog_page_href(route: &UiRouteContext, base: &str, page: u64) -> String {
     let mut params = route.query.clone();
+    if !catalog_list_view(route) { params.remove("view"); }
     let tag_id = crate::catalog_controls::parse_catalog_tag_id(route.query_value("tag_id")).ok().flatten();
     let brand_id = crate::catalog_controls::parse_catalog_brand_id(route.query_value("brand_id")).ok().flatten();
     if tag_id.is_some() || brand_id.is_some() || route.query_value("min_price").is_some() || route.query_value("max_price").is_some() {
         // A tag-scoped catalog visit is discovery state, not a buyer handoff.
         params.retain(|key, _| matches!(key.as_str(),
-            "search" | "category_id" | "tag_id" | "brand_id" | "sort_by" | "sort_direction" | "attribute_filters" | "currency" | "brand_search" | "min_price" | "max_price"));
+            "search" | "category_id" | "tag_id" | "brand_id" | "sort_by" | "sort_direction" | "attribute_filters" | "currency" | "view" | "brand_search" | "min_price" | "max_price"));
         if let Some(id) = tag_id { params.insert("tag_id".to_owned(), id.to_string()); }
         if let Some(id) = brand_id { params.insert("brand_id".to_owned(), id.to_string()); }
     }
@@ -1998,6 +2012,27 @@ mod tests {
         let ambiguous_values = ProductCatalogFacet { values: vec![red.clone(), red], ..facet.clone() };
         assert_eq!(active_catalog_attribute_filters(base, &controls, &[ambiguous_values], &options)[0].value_label, "red");
         assert_eq!(active_catalog_attribute_filters(base, &controls, &[facet.clone(), facet], &options)[0].code_label, "Color");
+    }
+
+    #[test]
+    fn catalogue_view_links_keep_discovery_and_page_without_buying_state() {
+        let route = UiRouteContext {
+            query: [
+                ("view".into(), "bogus".into()),
+                ("search".into(), "boots".into()),
+                ("min_price".into(), "1.25".into()),
+                ("currency".into(), "EUR".into()),
+                ("page".into(), "3".into()),
+                ("cart_id".into(), "private".into()),
+            ].into_iter().collect(),
+            ..Default::default()
+        };
+        let base = "/ru/modules/products";
+        assert!(!catalog_list_view(&route));
+        assert_eq!(catalog_view_href(&route, base, true),
+            format!("{base}?currency=EUR&min_price=1.25&page=3&search=boots&view=list"));
+        assert_eq!(catalog_view_href(&route, base, false),
+            format!("{base}?currency=EUR&min_price=1.25&page=3&search=boots"));
     }
 
     #[test]

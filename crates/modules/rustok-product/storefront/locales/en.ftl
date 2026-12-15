@@ -165,3 +165,7 @@ product-list-price-currency = Currency code
 product-list-price-apply = Apply price range
 product-list-price-clear = Clear price range
 product-list-price-invalid = Enter a valid price range and currency.
+
+product-list-view-grid = Grid
+product-list-view-list = List
+product-list-view-layout = Catalog layout

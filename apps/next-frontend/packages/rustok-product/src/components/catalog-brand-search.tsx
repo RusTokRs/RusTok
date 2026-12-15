@@ -24,6 +24,7 @@ export function CatalogBrandSearch({ path, controls, search }: { path: string; c
         const value = parseBrandDirectorySearch(new FormData(event.currentTarget).get("brand_search"));
         const params = new URLSearchParams(controls);
         if (value) params.set("brand_search", value);
+        else params.delete("brand_search");
         const href = params.size ? path + "?" + params : path;
         startTransition(() => router.push(href));
       }}

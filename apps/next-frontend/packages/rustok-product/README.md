@@ -4,7 +4,13 @@ Next.js storefront client package for the `rustok-product` module (`crates/modul
 
 ## Responsibilities
 
-- Renders storefront product catalog grids, featured product sections, and rich product detail views.
+- Renders storefront catalog Grid/List layouts, featured product sections, and rich product detail views.
+  The full catalog toolbar switches layout through `view=list`, preserving the current page and
+  discovery filters. Layout is presentation only and links back from Product detail retain it.
+  Embedded grids and recommendation cards do not inherit the catalog layout.
+- The standalone catalog can switch between the default Grid and `view=list` without
+  resetting the current results page or its controls. Catalog navigation and product
+  return links retain the view; embedded previews keep their existing grid.
 - Provides the built-in Shop overview: up to eight owner-projected root
   category links open the filtered catalog, and up to eight recently published
   products reuse the catalog grid. Category and product reads can fail
