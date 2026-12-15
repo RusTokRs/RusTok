@@ -191,10 +191,22 @@ pub(crate) fn checked_number<'a>(
         mark_format_failure(FormattingFailure::Number);
         return FluentValue::Error;
     }
-    let FluentValue::Number(number) = fluent_bundle::builtins::NUMBER(positional, named) else {
+    let FluentValue::Number(mut number) = fluent_bundle::builtins::NUMBER(positional, named) else {
         mark_format_failure(FormattingFailure::Number);
         return FluentValue::Error;
     };
+    // A minimum is a padding floor, not a request to erase scale already
+    // present on a literal or nested NUMBER. Only a maximum (or significant
+    // precision) may lower inherited fractional precision.
+    if named.get("minimumFractionDigits").is_some() {
+        let inherited = input.options.minimum_fraction_digits.unwrap_or(0);
+        let minimum = number.options.minimum_fraction_digits.unwrap_or(0);
+        let maximum = number
+            .options
+            .maximum_fraction_digits
+            .unwrap_or(MAX_FLUENT_FRACTION_DIGITS);
+        number.options.minimum_fraction_digits = Some(minimum.max(inherited.min(maximum)));
+    }
     match normalize_number(number, named) {
         Some(number) => FluentValue::Number(number),
         None => {

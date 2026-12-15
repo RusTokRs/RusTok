@@ -54,8 +54,14 @@ fn char_literal_end(bytes: &[u8], pos: usize) -> Option<usize> {
             b'x' => cursor += 3,
             b'u' if bytes.get(cursor + 1) == Some(&b'{') => {
                 cursor += 2;
-                while bytes.get(cursor).is_some_and(|byte| *byte != b'}') {
+                while bytes
+                    .get(cursor)
+                    .is_some_and(|byte| byte.is_ascii_hexdigit() || *byte == b'_')
+                {
                     cursor += 1;
+                }
+                if bytes.get(cursor) != Some(&b'}') {
+                    return None;
                 }
                 cursor += 1;
             }
@@ -87,7 +93,22 @@ pub(crate) fn lines(source: &str) -> Vec<SourceLine<'_>> {
         .iter()
         .map(|byte| if *byte == b'\n' { b'\n' } else { b' ' })
         .collect();
-    let mut cursor = 0;
+    let mut cursor = if source.starts_with('\u{feff}') { 3 } else { 0 };
+    if cursor != 0 {
+        mask(&mut code, 0, cursor);
+        mask(&mut syntax, 0, cursor);
+    }
+    // A script shebang is not Rust syntax. Inner attributes start with #![.
+    if bytes.get(cursor..cursor + 2) == Some(b"#!")
+        && !source[cursor + 2..].trim_start().starts_with('[')
+    {
+        let start = cursor;
+        while cursor < bytes.len() && bytes[cursor] != b'\n' {
+            cursor += 1;
+        }
+        mask(&mut code, start, cursor);
+        mask(&mut syntax, start, cursor);
+    }
 
     while cursor < bytes.len() {
         let start = cursor;
@@ -113,6 +134,7 @@ pub(crate) fn lines(source: &str) -> Vec<SourceLine<'_>> {
                     cursor += 1;
                 }
             }
+            comments[start..cursor].copy_from_slice(&bytes[start..cursor]);
             mask(&mut code, start, cursor);
             mask(&mut syntax, start, cursor);
         } else if let Some((body, hashes)) = raw_string_start(bytes, cursor) {
@@ -172,4 +194,38 @@ pub(crate) fn lines(source: &str) -> Vec<SourceLine<'_>> {
             comment: comment.to_owned(),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::lines;
+
+    #[test]
+    fn views_preserve_byte_offsets_and_real_comments() {
+        let source = "\u{feff}#!/bin/panic!(script)\r\n\
+            let текст = r##\"// SAFETY: fake /* 🦀 */\"##;\r\n\
+            /* outer /* nested */ SAFETY: real */ let c = '🦀';\r\n\
+            let invalid = '\\u{bad';\r\n\
+            panic!(\"real\");\r\n";
+        let views = lines(source);
+        for line in &views {
+            assert_eq!(line.original.len(), line.code.len());
+            assert_eq!(line.original.len(), line.syntax.len());
+            assert_eq!(line.original.len(), line.comment.len());
+        }
+        assert!(views[0].syntax.trim().is_empty());
+        assert!(!views[1].comment.contains("SAFETY:"));
+        assert!(views[2].comment.contains("SAFETY: real"));
+        assert!(!views[2].syntax.contains('🦀'));
+        assert!(views[4].syntax.contains("panic!"));
+    }
+
+    #[test]
+    fn inner_attribute_is_not_a_shebang() {
+        for attribute in ["#![cfg(test)]", "#! [cfg(test)]"] {
+            let source = format!("{attribute}\nfn test() {{}}\n");
+            let views = lines(&source);
+            assert_eq!(views[0].syntax, attribute);
+        }
+    }
 }

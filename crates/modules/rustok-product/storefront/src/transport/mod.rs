@@ -90,7 +90,9 @@ pub async fn fetch_products(
     })?;
     let preview_context =
         graphql_error_safety::GraphqlCallContext::fetch_products(&request, &controls);
-    let products = fetch_catalog_list(&request, controls, page, crate::core::CATALOG_PER_PAGE).await?;
+    let per_page = controls.per_page.filter(|size| crate::core::catalog_accepts_page_size(*size))
+        .unwrap_or(crate::core::CATALOG_PER_PAGE);
+    let products = fetch_catalog_list(&request, controls, page, per_page).await?;
     let selector = resolve_catalog_preview_selector(&request, products.items.first())
         .map_err(|_| storefront_identity_error("Invalid Product identifier"))?;
     let selected_product = match selector {

@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use crate::{Confidence, Finding, Severity};
+use crate::{Confidence, Evidence, Finding, Severity};
 
 fn severity(value: Severity) -> &'static str {
     match value {
@@ -27,10 +27,44 @@ pub(crate) fn build_status(success: bool) -> &'static str {
     }
 }
 
-fn groups(findings: &[Finding]) -> BTreeMap<&str, Vec<&Finding>> {
-    let mut result: BTreeMap<&str, Vec<&Finding>> = BTreeMap::new();
+fn column(finding: &Finding) -> Option<usize> {
+    match &finding.evidence {
+        Evidence::Rustc { column, .. } | Evidence::Clippy { column, .. } => Some(*column),
+        Evidence::Lexical | Evidence::Ast => None,
+    }
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct AstParseFailure {
+    pub file: String,
+    pub baseline: bool,
+    pub message: String,
+}
+
+pub(crate) fn ast_status(failures: &[AstParseFailure]) -> Vec<String> {
+    if failures.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = vec![format!(
+        "AST coverage incomplete: {} file version(s) could not be parsed; lexical checks continued.",
+        failures.len()
+    )];
+    lines.extend(failures.iter().map(|failure| {
+        let phase = if failure.baseline { "baseline" } else { "current" };
+        format!("- {phase} {:?}: {:?}", failure.file, failure.message)
+    }));
+    lines
+}
+
+type GroupKey<'a> = (&'a str, Severity, &'a str);
+
+fn groups(findings: &[Finding]) -> BTreeMap<GroupKey<'_>, Vec<&Finding>> {
+    let mut result = BTreeMap::<_, Vec<_>>::new();
     for finding in findings {
-        result.entry(finding.pattern_id).or_default().push(finding);
+        result
+            .entry((finding.pattern_id, finding.severity, finding.rule_name))
+            .or_default()
+            .push(finding);
     }
     result
 }
@@ -115,16 +149,17 @@ pub(crate) fn print(
     if summary_only {
         return;
     }
-    for (pattern, items) in groups(findings) {
+    for ((pattern, impact, name), items) in groups(findings) {
         println!(
             "=== [{}] {pattern}: {} ({} occurrence(s)) ===",
-            severity(items[0].severity),
-            items[0].rule_name,
+            severity(impact),
+            name,
             items.len()
         );
         for finding in items.iter().take(10) {
+            let column = column(finding).map_or_else(String::new, |value| format!(":{value}"));
             println!(
-                "  {}:{} [{}] ({})",
+                "  {}:{}{column} [{}] ({})",
                 finding.file,
                 finding.line,
                 confidence(finding.confidence),
@@ -157,6 +192,7 @@ pub(crate) fn csv(findings: &[Finding]) -> Result<String, String> {
             "suggested_fix",
             "confidence",
             "evidence",
+            "column",
         ])
         .map_err(|error| error.to_string())?;
     for finding in findings {
@@ -172,6 +208,7 @@ pub(crate) fn csv(findings: &[Finding]) -> Result<String, String> {
                 finding.suggested_fix.as_deref().unwrap_or(""),
                 confidence(finding.confidence),
                 finding.evidence.label(),
+                &column(finding).map_or_else(String::new, |value| value.to_string()),
             ])
             .map_err(|error| error.to_string())?;
     }
@@ -184,6 +221,7 @@ pub(crate) fn markdown(
     scanned: usize,
     target: &str,
     build_succeeded: Option<bool>,
+    ast_failures: &[AstParseFailure],
 ) -> String {
     let high = findings
         .iter()
@@ -195,6 +233,10 @@ pub(crate) fn markdown(
     ];
     if let Some(success) = build_succeeded {
         lines.extend([build_status(success).to_owned(), String::new()]);
+    }
+    if !ast_failures.is_empty() {
+        lines.extend(ast_status(ast_failures));
+        lines.push(String::new());
     }
     lines.extend([
         format!("- **Target:** `{target}`"),
@@ -221,17 +263,17 @@ pub(crate) fn markdown(
         "## Discovered Findings by Pattern".to_owned(),
         String::new(),
     ]);
-    for (pattern, items) in groups(findings) {
+    for ((pattern, impact, name), items) in groups(findings) {
         lines.push(format!(
             "### `[{}]` {pattern}: {} ({} occurrence(s))",
-            severity(items[0].severity),
-            items[0].rule_name,
+            severity(impact),
+            name,
             items.len()
         ));
         lines.extend([
             String::new(),
-            "| File | Line | Confidence | Evidence | Snippet | Recommendation |".to_owned(),
-            "|---|---|---|---|---|---|".to_owned(),
+            "| File | Line | Column | Confidence | Evidence | Snippet | Recommendation |".to_owned(),
+            "|---|---|---|---|---|---|---|".to_owned(),
         ]);
         for finding in &items {
             let snippet = finding.content.replace('|', "\\|").replace('`', "'");
@@ -243,10 +285,11 @@ pub(crate) fn markdown(
                 .replace('|', "\\|")
                 .replace('`', "'");
             lines.push(format!(
-                "| `{}:{}` | {} | {} | `{}` | `{}` | {} |",
+                "| `{}:{}` | {} | {} | {} | `{}` | `{}` | {} |",
                 finding.file,
                 finding.line,
                 finding.line,
+                column(finding).map_or_else(String::new, |value| value.to_string()),
                 confidence(finding.confidence),
                 finding.evidence.label(),
                 snippet.trim(),
@@ -379,8 +422,9 @@ pub(crate) fn annotations(findings: &[Finding], suggestions: bool) {
             .replace('\n', "%0A")
             .replace(':', "%3A")
             .replace(',', "%2C");
+        let column = column(finding).map_or_else(String::new, |value| format!(",col={value}"));
         println!(
-            "::{level} file={},line={},title={}::[{}] {message} ({})",
+            "::{level} file={},line={}{column},title={}::[{}] {message} ({})",
             file,
             finding.line,
             finding.pattern_id,

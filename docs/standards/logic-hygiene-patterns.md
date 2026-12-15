@@ -791,10 +791,12 @@ without evidence of a failure is recorded separately below.
 
 ### P-NIL-UUID-COMPARE — use .is_nil() instead of direct equality with Uuid::nil()
 
-- **Category:** Idiomatic Rust, performance and type invariants.
-- **Observed defect:** Production services used `== Uuid::nil()` or `!= Uuid::nil()`,
-  which instantiates a new Nil UUID value and runs a full 16-byte comparison
-  instead of the optimized, canonical `.is_nil()` / `!.is_nil()` check.
+- **Category:** Idiomatic Rust and identity invariants.
+- **Review candidate:** For a `uuid::Uuid` value, direct equality with `Uuid::nil()`
+  and the corresponding `.is_nil()` predicate are logically equivalent.
+  The preferred predicate expresses intent; the source match establishes
+  neither a correctness defect nor a measured performance difference.
+  Doctor reports the candidate as P2 heuristic.
 - **Canonical correction:** Use `id.is_nil()` or `!id.is_nil()`. Where a missing
   identifier represents absence, prefer `Option<Uuid>` over a Nil UUID sentinel.
 - **Verification:** Scoped compilation and Doctor hygiene scan.
@@ -2657,7 +2659,7 @@ let category = self.taxonomy()?
 * **Pattern Solution:**
   1. Use infallible native casts for widening integer conversions: `let length = value.len() as u64;`.
   2. Reserve `try_from` only for narrowing integer conversions (e.g. `u64 -> u32` or `usize -> i32`), and always propagate or handle the resulting error without `expect` or `unwrap`.
-* **Detection:** Doctor rule `P-TRY-FROM-LEN-PANIC`: direct regex match on `(?:u64|usize|i64|u32)::try_from\s*\([^)]*\.len\(\)\s*\)\s*\.(?:expect|unwrap)`.
+* **Detection:** Doctor rule `P-TRY-FROM-LEN-PANIC` reports heuristic length-conversion candidates, preserving the destination type. `u64` and `usize` conversions are P2 review candidates; `i64` and `u32` conversions are P1 because the range may be narrower. Direct regex match on `(?:u64|usize|i64|u32)::try_from\s*\([^)]*\.len\(\)\s*\)\s*\.(?:expect|unwrap)`.
 
 ---
 
@@ -2879,23 +2881,23 @@ The evidence column describes how to verify the invariant at its owner. “Manua
 | `P-CHECK-THEN-UNWRAP` | Reliability | Atomic pattern matching (if let / match) used instead of check-then-unwrap | High: if .is_some()/.is_ok() followed by .unwrap()/.expect() |
 | `P-COPY-DRIFT-MOUNT` | Module structure | The mounted path compiles the single owner file, not a hand-inlined copy | Manual: normalized duplicate-content match |
 | `P-BOUNDED-OWNER-FACTS` | Observability | Boundary adapters log bounded facts (presence, length, kind), not raw owner values | High: raw owner field in tracing macro alongside bounded sibling facts |
-| `P-TRY-FROM-LEN-PANIC` | Reliability | Infallible length conversions avoid panicking try_from | High: try_from on .len() followed by expect/unwrap |
+| `P-TRY-FROM-LEN-PANIC` | Reliability | Infallible length conversions avoid panicking try_from | Heuristic: try_from on .len() followed by expect/unwrap; target type determines impact |
 | `P-MIGRATION-PANIC` | Database integrity | Migrations return DbErr::Custom instead of crashing | High: unreachable! or panic! in migration files |
-| `P-DISTRIBUTED-LEASE-OWNER` | Distributed coordination | Lease tokens are unique across replicas | High: local worker counters without instance UUID in lease_owner |
+| `P-DISTRIBUTED-LEASE-OWNER` | Distributed coordination | Lease tokens are unique across replicas | Heuristic: worker-prefixed format; instance uniqueness needs owner evidence |
 | `P-ATOMIC-BACKPRESSURE` | Concurrency | Queue capacity reservations use compare-and-swap | High: load-then-increment race on queue capacity atomics |
 | `P-WORKER-READINESS-LIVENESS` | Observability | Readiness probes verify task-handle liveness | Manual |
-| `P-NIL-IDENTITY-FALLBACK` | Authorization | Critical identities fail closed without Nil fallback | High: unwrap_or_default or Uuid::nil on entity IDs |
-| `P-SQLITE-UNLOCKED-RACE` | Concurrency | SQLite transactions document immediate lock semantics | High: SQLite arms bypassing lock_exclusive without invariant |
+| `P-NIL-IDENTITY-FALLBACK` | Authorization | Critical identities fail closed without Nil fallback | Heuristic: unwrap_or_default or Uuid::nil on identity-shaped values |
+| `P-SQLITE-UNLOCKED-RACE` | Concurrency | SQLite transactions document immediate lock semantics | Heuristic: SQLite arms bypassing lock_exclusive without local invariant |
 | `P-SILENT-EVENT-DISCARD` | Reliability | Event and outbox dispatch failures propagate | High: let _ = or .ok() on outbox/event publish |
 | `P-LOOP-HELPER-AWAIT` | Performance | Queries in loops batched even through helper methods | Heuristic: database helper calls inside loop bodies |
 | `P-BYTE-SLICE-PANIC` | Reliability | Byte slice decoders verify length before constant range indexing | Heuristic: range index on buffer without bounds check |
-| `P-SHADOW-MACRO-HIJACK` | Architecture | Modules and macros not shadowed before textual inclusion | High: local shims or macro_rules! before include! |
+| `P-SHADOW-MACRO-HIJACK` | Architecture | Modules and macros not shadowed before textual inclusion | Heuristic: earlier local shim module or format/println macro before include! |
 | `P-SPLIT-INHERENT-IMPL-HACK` | Architecture | Inherent impl blocks not mechanically split across include! files | Heuristic AST: multiple literal Rust includes in one inherent impl |
 | `P-DEV-DEP-PROD-LEAK` | Build invariants | Production code only uses dependencies declared in [dependencies] | High: dev-only dependency referenced in non-test source |
 | `P-MAP-ERR-STRING-CONVERSION-MISMATCH` | Type safety | Error variant function pointers match parameter types | Heuristic: .map_err(Constructor) with string-variant on typed error |
-| `P-THISERROR-SOURCE-FIELD-COLLISION` | Error derivation | `#[from]` and `#[source]` are attached to valid error variants and fields without thiserror collisions | Heuristic: invalid `#[from]` on tuple/struct variant or mismatched error source attribute |
+| `P-THISERROR-SOURCE-FIELD-COLLISION` | Error derivation | `#[from]` and `#[source]` are attached to valid error variants and fields without thiserror collisions | Heuristic AST: explicit or implicit source selection of a string-shaped payload in an Error-derived struct or variant |
 | `P-LOSSY-JSON-NUMBER` | Numeric precision | Integer values and JSON numbers preserve exact precision without lossy `as f64` / `.as_f64()` casts | Heuristic: float coercion of integer types or `Value::as_f64()` comparisons |
-| `P-NIL-UUID-COMPARE` | Identity invariants | Nil UUID checks use `.is_nil()` rather than direct `==` / `!= Uuid::nil()` equality | High: `== Uuid::nil()` or `!= Uuid::nil()` |
+| `P-NIL-UUID-COMPARE` | Identity invariants | Nil UUID checks use `.is_nil()` rather than direct `==` / `!= Uuid::nil()` equality | P2 heuristic: `== Uuid::nil()` or `!= Uuid::nil()` |
 | `P-GRPC-DEADLINE-STATUS` | Transport timeouts | gRPC error mapping treats `Code::Cancelled` alongside `Code::DeadlineExceeded` as timeout | High: match arm with `Code::DeadlineExceeded` missing `Code::Cancelled` |
 | `P-SLOP-COMMENT` | Code clarity | Comments explain non-obvious domain invariants rather than restating adjacent code | Medium: mechanical captain-obvious comment prefixes (`// create a new ...`, `// helper function to ...`, etc.) |
 
@@ -4024,8 +4026,8 @@ inspect numeric values and whether the parsed document is ever written back.
 
 - **Category:** Domain error typing and macro attribute collision.
 - **Logic dimensions:** Branch completeness, anti-swallowing.
-- **Observed behavior:** In a struct or enum derived with `#[derive(thiserror::Error)]`, declaring a field named `source: String` (or `&str` / `Box<str>`) causes `thiserror`'s derive macro to infer `source` as an error cause (`std::error::Error::source`). Because `String` does not implement `std::error::Error`, the compiler rejects the derived code with `error[E0599]: the method as_dyn_error exists for reference &String, but its trait bounds were not satisfied`.
-- **Remediation:** Name the payload field `message`, `details`, or `cause`, or explicitly disable the automatic source inference by annotating the field with `#[source(false)]`.
+- **Observed behavior:** In a struct or enum derived with `#[derive(thiserror::Error)]`, declaring a field named `source: String` (or `&str` / `Box<str>`) without another explicit source causes `thiserror`'s derive macro to infer `source` as an error cause (`std::error::Error::source`). Because `String` does not implement `std::error::Error`, the compiler rejects the derived code with `error[E0599]: the method as_dyn_error exists for reference &String, but its trait bounds were not satisfied`.
+- **Remediation:** Name the payload field `message`, `details`, or `cause`, or use `r#source` with thiserror 2 to opt out of name-based inference without changing the public field name. Do not use `#[source(false)]`; thiserror 2.0.18 requires a path-only source attribute. Preserve real typed causes and serialization contracts.
 
 ```rust
 // Forbidden: collisions between field name and thiserror source inference
@@ -4035,7 +4037,7 @@ pub enum FieldDefinitionError {
     UnknownFieldType { source: String },
 }
 
-// Canonical remediation: use descriptive field name or explicit #[source(false)]
+// Canonical remediation: use a descriptive field name or thiserror 2 raw identifier
 #[derive(Debug, thiserror::Error)]
 pub enum FieldDefinitionError {
     #[error("unknown field type: {message}")]
@@ -4044,7 +4046,7 @@ pub enum FieldDefinitionError {
 ```
 
 Detection: `cargo xtask doctor hygiene --crate <crate>`.
-Doctor flags fields named `source` with string types inside types deriving `thiserror::Error`.
+Doctor uses AST evidence for string-shaped fields selected as the cause by an explicit `#[source]`/`#[from]` or the implicit `source` name. Explicit fields take precedence within each variant; `r#source` opts out of implicit selection in thiserror 2. Conditional field sets and unresolved types remain owner/compiler review topics.
 
 
 ## Distributed event delivery, leases, and backpressure
@@ -4222,6 +4224,28 @@ envelope, releases all queue permits, and exits before the shutdown deadline.
 - **Canonical remediation:** only expose column predicates supported by the owner list query; serialize those values into route state; restore them into the grid on SSR, hydration and browser history changes; execute the owner filter before count/order/offset/limit. Do not silently emulate a server predicate by filtering one fetched page. Until an owner predicate exists, do not expose that column as filterable.
 - **Fast detection:** inspect every `DataGrid` / `DataTableShell` with server pagination and trace each filter control to the request input. Confirm that `count` and page rows share the same filter set and that the UI does not run a local-only second filter.
 - **Verification:** seed matching and nonmatching products across multiple pages; filter on page 2; verify total, last page, Back/Forward restoration, clear-all, and parity between native and GraphQL/Next transports. Tests added for this case have not been executed.
+
+### P-STOREFRONT-DISCOVERY-ROUND-TRIP — Keep applied catalog state separate from buyer state
+
+- **Category / logic dimensions:** route correctness; state ownership and storefront parity.
+- **Observed failure:** the Next catalog passed navigation defaults without the
+  current page to product cards. Leptos used a separate partial allowlist, and
+  the detail page's fragment-only return could reveal a list where a catalog
+  price filter had not run.
+- **Canonical remediation:** build card links from the applied discovery context,
+  not filter-form defaults or the entire request. Use the same normalized
+  fields to rebuild the mounted catalog URL and reapply its owner reads.
+  Keep a bounded URL and exclude SKU, cart and quote state from the return:
+
+  ```text
+  card   = productRoute(productIdentity, appliedCatalogControls + currentPage)
+  return = catalogRoute(normalizeDiscovery(cardContext)) # no buyer selectors
+  ```
+
+- **Fast detection:** `rg -n 'catalogQuery=|storefrontCatalogReturnHref|product-results' apps/next-frontend/packages/rustok-product crates/modules/rustok-product/storefront`.
+  Trace a card on page two with an active range all the way to the real catalog read.
+- **Verification:** source regressions for applied query state and buyer-key
+  exclusion were authored, not run.
 
 ### P-UI-MANUAL-SERVER-GRID — Render server pages through the platform Grid
 
@@ -5420,6 +5444,50 @@ runtime behavior. These patterns are not blanket bans.
 - **Category:** Local data integrity and component boundary review. **Review:** Direct dedup_by_key with a sole wildcard-input closure returning a literal. Conventional consecutive deduplication collapses equal keys; intentional reduction and custom methods remain valid.
 - **Correction:** Verify owner update, serialization, query, cardinality and concurrency contracts before changing behavior. This is an advisory source candidate, not proof.
 
+### P-RUST-FORWARDING-AUTHORITY-OMITTED — Authority input missing from direct delegation
+
+- **Category:** Direct delegation and error boundary review. **Review:** Single same-named direct delegation omits a plain authority-shaped input. The receiver may already own the scope; no security bypass is established.
+- **Correction:** Verify actual owner signatures, authority, policy and error contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-FORWARDING-QUERY-PARAMETER-OMITTED — Query input missing from direct delegation
+
+- **Category:** Direct delegation and error boundary review. **Review:** Single same-named direct delegation omits a plain filter, sort or pagination input. Fixed boundary policy can be intentional.
+- **Correction:** Verify actual owner signatures, authority, policy and error contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-FORWARDING-CONFIG-LITERAL — Configuration input replaced by literal during delegation
+
+- **Category:** Direct delegation and error boundary review. **Review:** Equal-arity same-named direct delegation replaces an unused configuration-shaped parameter at its position with a literal. Actual configuration precedence is unresolved.
+- **Correction:** Verify actual owner signatures, authority, policy and error contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-FORWARDING-INPUT-OMITTED — Input missing from same-named direct delegation
+
+- **Category:** Direct delegation and error boundary review. **Review:** Single same-named direct delegation forwards fewer simple named inputs and omits an ordinary non-policy parameter. Receiver-bound or intentionally different contracts remain valid.
+- **Correction:** Verify actual owner signatures, authority, policy and error contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-FORWARDING-ARGUMENT-ORDER — Direct delegation reorders inputs
+
+- **Category:** Direct delegation and error boundary review. **Review:** Equal-arity same-named direct delegation forwards every input exactly once in a different order. Actual callee signature/types are unresolved; adapter reorder may be required.
+- **Correction:** Verify actual owner signatures, authority, policy and error contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-FORWARDING-DUPLICATE-ARGUMENT — Direct delegation repeats input and omits another
+
+- **Category:** Direct delegation and error boundary review. **Review:** Equal-arity same-named direct delegation repeats a simple parameter and omits another. Deliberate shared arguments remain valid.
+- **Correction:** Verify actual owner signatures, authority, policy and error contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-AUTH-ERROR-AS-NOT-FOUND — Access error translated into missing entity
+
+- **Category:** Direct delegation and error boundary review. **Review:** Unguarded explicit access-denial/authentication variant arm maps to Err(NotFound). Intentional concealment is permitted; check internal and public error contracts.
+- **Correction:** Verify actual owner signatures, authority, policy and error contracts before changing behavior. This is an advisory source candidate, not proof.
+
+### P-RUST-GRPC-ERROR-STATUS-MISMATCH — Error variant translated to incompatible gRPC status
+
+- **Category:** Direct delegation and error boundary review. **Review:** Unguarded explicit error variant maps to Err(tonic::Status::<contrasting status>(...)) for narrow NotFound/AlreadyExists or InvalidArgument/Unavailable pairs. Domain/transport policy remains owner review.
+- **Correction:** Verify actual owner signatures, authority, policy and error contracts before changing behavior. This is an advisory source candidate, not proof.
+
+Local statement-sequence rules conservatively stop at outer `cfg`/`cfg_attr` boundaries, including multi-statement lookahead and literal gaps. Test-only expression blocks and match arms are excluded from the native Rust-pattern visitor; mixed test/production cfg remains eligible. Direct delegation treats an explicit parameter used as the method receiver as consumed rather than omitted. Guarded patterns are not treated as unconditional error mappings.
+
+Nested conditional returns do not establish unconditional guards or first-item exits. When a cache removal followed by a mutation matches both the specific cache invalidation ordering and the generic partial-mutation rule, report only the specific cache ordering candidate for that pair.
+
 ### P-RUST-EMPTY-LOOKUP-CONTRACT — Distinguish an empty provider from an implemented lookup
 
 - **Category:** Operation completeness. **Failure:** ignoring lookup inputs and returning None or an empty collection can disguise missing implementation as an authoritative absence.
@@ -5584,7 +5652,7 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-PIN-UNSAFE-PROJECTION: detects unchecked Pin construction and projection operations; it does not prove the pointee's address-stability contract.
 - P-RUST-UNSAFE-BLOCK-INVARIANT: reports unsafe blocks without a nearby SAFETY: comment in a small source window. A nearby comment is not proof of soundness, and a documented invariant outside the window may produce a candidate.
 
-- P-RUST-REFERENCE-COUNTING-OVERUSE: detects Rc::new/Arc::new immediately viewed via a narrow read-only method, or assigned to an immutable untyped local whose subsequent visible block uses are exclusively narrow read methods. Moves, clone calls, unknown uses, macros, closures, nested items and shadowing invalidate local candidates. It does not prove that a representation or shared lifetime is unnecessary.
+- P-RUST-REFERENCE-COUNTING-OVERUSE: detects Rc::new/Arc::new immediately viewed via a narrow read-only method, or assigned to an immutable untyped local whose subsequent visible block uses are exclusively narrow read methods. Moves, clone calls, unknown uses, macros, closures, nested items and shadowing invalidate local candidates. The local suffix must contain at most 64 statements; conditional boundaries and incomplete scans invalidate the candidate. It does not prove that a representation or shared lifetime is unnecessary.
 - P-RUST-UNNECESSARY-NESTED-INDIRECTION: detects direct Box/Rc/Arc type nesting with conventional standard-library spellings. Aliases, custom pointer types, recursive representation and actual memory access costs are not resolved.
 - P-RUST-OVERALIGNMENT: reports explicit literal power-of-two repr(align(N)) of at least 64 bytes on structs, unions and enums. This threshold selects large alignment requests for review; it is not a cache-line size assumption or proof of unjustified padding.
 - P-RUST-LARGE-STACK-ALLOCATION: reports local explicitly typed primitive arrays or repeated primitive literals with a known fixed-width element size and literal length totaling at least 64 KiB. Constants, inferred unsuffixed numeric element types, target-dependent widths, nested arrays and macro expansion are not evaluated. This measures source-level element storage, not actual stack placement.
@@ -5729,6 +5797,14 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-JSON-STRING-DOUBLE-ENCODING: Adjacent local bindings use qualified serde_json to_string/to_string_pretty with ?; the second serializes the first binding directly or by shared reference. Deliberate JSON string envelopes remain valid.
 - P-RUST-VERSION-CONFLICT-ON-EQUALITY: Direct rejecting if compares expected and current version or revision names/fields with equality and returns a conventional conflict-shaped error. Actual optimistic locking semantics remain owner review.
 - P-RUST-CONSTANT-DEDUP-KEY: Direct dedup_by_key with a sole wildcard-input closure returning a literal. Conventional consecutive deduplication collapses equal keys; intentional reduction and custom methods remain valid.
+- P-RUST-FORWARDING-AUTHORITY-OMITTED: Single same-named direct delegation omits a plain authority-shaped input. The receiver may already own the scope; no security bypass is established.
+- P-RUST-FORWARDING-QUERY-PARAMETER-OMITTED: Single same-named direct delegation omits a plain filter, sort or pagination input. Fixed boundary policy can be intentional.
+- P-RUST-FORWARDING-CONFIG-LITERAL: Equal-arity same-named direct delegation replaces an unused configuration-shaped parameter at its position with a literal. Actual configuration precedence is unresolved.
+- P-RUST-FORWARDING-INPUT-OMITTED: Single same-named direct delegation forwards fewer simple named inputs and omits an ordinary non-policy parameter. Receiver-bound or intentionally different contracts remain valid.
+- P-RUST-FORWARDING-ARGUMENT-ORDER: Equal-arity same-named direct delegation forwards every input exactly once in a different order. Actual callee signature/types are unresolved; adapter reorder may be required.
+- P-RUST-FORWARDING-DUPLICATE-ARGUMENT: Equal-arity same-named direct delegation repeats a simple parameter and omits another. Deliberate shared arguments remain valid.
+- P-RUST-AUTH-ERROR-AS-NOT-FOUND: Unguarded explicit access-denial/authentication variant arm maps to Err(NotFound). Intentional concealment is permitted; check internal and public error contracts.
+- P-RUST-GRPC-ERROR-STATUS-MISMATCH: Unguarded explicit error variant maps to Err(tonic::Status::<contrasting status>(...)) for narrow NotFound/AlreadyExists or InvalidArgument/Unavailable pairs. Domain/transport policy remains owner review.
 - P-RUST-CONSTANT-VALIDATION: detects attribute-free private free functions or inherited-visibility implementation methods with validation/admission-shaped names, conventional bool return, nonempty explicitly ignored nonreceiver inputs and a sole boolean literal tail. Names and constants are review evidence, not proof of missing authorization.
 - P-RUST-EMPTY-LOOKUP-CONTRACT: detects analogous lookup-shaped functions/methods returning conventional Option::None or an empty Vec via Vec::new or vec![]. Does not infer whether an empty provider is intentional.
 - P-RUST-PASSTHROUGH-FUNCTION: detects attribute-free private nonasync, nonconst, safe, ABI-less, nongeneric free functions forwarding all simple arguments unchanged and in order to a qualified function in a sole tail call. Does not establish whether a deliberate boundary is unnecessary.

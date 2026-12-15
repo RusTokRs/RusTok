@@ -211,7 +211,7 @@ and are **not** implemented by the current runtime:
   minimum/maximum significant digits (1–21), and cardinal/ordinal selection.
   Explicit rounding uses half-expand and updates the selector value and visible
   fraction scale before plural selection. An explicit maximum fraction precision
-  clamps inherited literal/nested NUMBER scale instead of erasing it. Fraction and significant digit options
+  clamps inherited literal/nested NUMBER scale instead of erasing it. An explicit minimum is a padding floor and retains inherited scale within the maximum. Fraction and significant digit options
   cannot be mixed in the same call. Rounded values must remain representable by
   Fluent's bounded f64/u64 plural contract. Numeric FTL literals (including selector keys and
   function arguments) must preserve their decimal value through Fluent's f64 conversion;
@@ -253,15 +253,23 @@ and are **not** implemented by the current runtime:
   Fluent `DATETIME` support ISO dates, ISO wall times (optionally UTC Z), and UTC Unix
   milliseconds (integral numeric literals such as `0.0` are also accepted), with date styles
   short/medium/long/full and time styles short/medium.
-  No options means medium date. Without a zone the existing ISO wall-time/UTC
-  behavior is unchanged. An explicit IANA `timeZone` or Rust
+  Literal Fluent options `calendar`, `hourCycle` and `numberingSystem` override the
+  corresponding source-catalog preferences; the input remains ISO Gregorian.
+  A bounded per-bundle preference/style cache isolates these overrides.
+  No options means medium date. Without a zone, offset-free wall times retain
+  their fields and offset-bearing timestamps are converted to UTC, like Unix
+  milliseconds. Both paths accept 1–9 fractional digits. An explicit IANA `timeZone` or Rust
   `format_in_time_zone` / `format_unix_millis_in_time_zone` uses bundled chrono-tz
-  rules, including DST and historical offsets. Zoned strings accept Z, ±HH:MM and
+  rules, including DST and historical offsets. IANA identifiers are ASCII case-insensitive.
+  Zoned strings accept Z, ±HH:MM and
   optional 1–9 fractional digits. Offset-free local times in gaps or overlaps
   are rejected; date-only values are not instants. The host chooses the zone.
   Localized zone-name display, fractional-second display, individual ECMA-402
   fields and time styles long/full remain unsupported. The explicit formatter
   honors complete Unicode locale preferences, while Fluent uses the source catalog locale.
+  Malformed or unrecognized values rejected by ICU4X's strict preference parser
+  return a typed error instead of being silently discarded. Unknown unrelated locale keys
+  and ordinary CLDR language fallback remain governed by ICU4X.
 - **`normalize_admin_locale` is host policy inside this crate.** It collapses
   every request to `ru` or `en` and exists only for packages that have not yet
   migrated to a Fluent catalog. Do not use it in new code.

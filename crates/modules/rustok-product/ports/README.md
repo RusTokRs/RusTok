@@ -23,6 +23,8 @@ Publishes:
   This first owner path is bounded to 256 candidate Products and 2,048 variants
   with embedded Pricing. It refuses larger or remote-Pricing scopes instead of
   filtering a page, mixing price snapshots or falling back to an unselected owner.
+  An optional capability probe checks those same limits against the shared
+  drill-down population before a storefront presents Price controls.
 - Optional `grpc-client` and `grpc-server` tonic adapters.
 
 ## Deployment Configuration

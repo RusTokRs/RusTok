@@ -79,7 +79,8 @@ export {
   loadStorefrontCatalog,
 } from "./api/products";
 
-export { normalizeCatalogSort, parseCatalogPage, parseCatalogTagId, parseCatalogBrandId, catalogNavigationParams } from "./catalog/pagination";
+export { parseBrandDirectorySearch } from "./catalog/brand-directory-search";
+export { normalizeCatalogSort, parseCatalogView, parseCatalogPage, parseCatalogPageSize, parseCatalogTagId, parseCatalogBrandId, catalogNavigationParams } from "./catalog/pagination";
 
 export { CatalogSection } from "./components/catalog-section";
 export { ShopLanding } from "./components/shop-landing";
@@ -114,3 +115,6 @@ registerStorefrontModule({
 export * from "./catalog/buyer";
 
 export { CatalogBrandDirectory } from "./components/catalog-brand-directory";
+
+export { CatalogPriceControl } from "./components/catalog-price-control";
+export { parseCatalogPriceRange } from "./catalog/price-range";

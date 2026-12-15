@@ -479,3 +479,154 @@ fn tag_aware_posts(db: DatabaseConnection) -> PostService {
 }
 
 // A valid destination tenant/post is not permission to move an existing
+
+#[tokio::test]
+async fn sqlite_newsletter_content_uses_registered_blog_provider() {
+    newsletter_content_contract(rustok_test_utils::setup_test_db().await).await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicit RUSTOK_BLOG_TEST_DATABASE_URL and disposable-database permission"]
+async fn postgres_newsletter_content_uses_registered_blog_provider() {
+    with_postgres_database("blog_newsletter", |db, _| newsletter_content_contract(db)).await;
+}
+
+async fn newsletter_content_contract(db: DatabaseConnection) {
+    use rustok_api::HostRuntimeContext;
+    use rustok_core::ModuleRegistry;
+    use rustok_newsletter_ports::{
+        ContentFetchRequest, ContentSourceSlug, embedded::NewsletterContentSources,
+    };
+
+    support::apply_blog_schema(&db).await.unwrap();
+    let tenant = insert_tenant(&db).await;
+    let foreign = insert_tenant(&db).await;
+    let empty_tenant = insert_tenant(&db).await;
+
+    rustok_channel::ChannelService::new(db.clone())
+        .create_channel(rustok_channel::CreateChannelInput {
+            tenant_id: tenant,
+            slug: "web".into(),
+            name: "Web".into(),
+            settings: None,
+        })
+        .await
+        .unwrap();
+    let posts = PostService::new(
+        db.clone(),
+        TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
+    );
+    let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+    let now = chrono::Utc::now();
+    let mut created = Vec::new();
+    for (owner, title, published, restricted, age) in [
+        (tenant, "Older pinned post", true, false, 3),
+        (tenant, "Newest public post", true, false, 2),
+        (tenant, "Channel-only post", true, true, 1),
+        (tenant, "Draft post", false, false, 1),
+        (tenant, "Archived post", true, false, 1),
+        (foreign, "Foreign public post", true, false, 1),
+    ] {
+        let mut input = draft_post(title);
+        input.publish = published;
+        if title == "Newest public post" {
+            input.locale = "fr".into();
+        }
+        input.channel_slugs = restricted.then(|| vec!["web".into()]);
+        input.excerpt = Some("Public excerpt".into());
+        let id = posts
+            .create_post(owner, admin.clone(), input)
+            .await
+            .unwrap();
+        if published {
+            let update = Query::update()
+                .table(Alias::new("blog_posts"))
+                .value(
+                    Alias::new("published_at"),
+                    Expr::value((now - chrono::Duration::hours(age)).fixed_offset()),
+                )
+                .and_where(sea_orm::ExprTrait::eq(Expr::col(Alias::new("id")), id))
+                .to_owned();
+            db.execute_raw(db.get_database_backend().build(&update))
+                .await
+                .unwrap();
+        }
+        created.push(id);
+    }
+    posts
+        .pin_post(tenant, created[0], admin.clone())
+        .await
+        .unwrap();
+    posts
+        .archive_post(tenant, created[4], admin.clone(), None)
+        .await
+        .unwrap();
+
+    let host = ModuleRegistry::new()
+        .register(rustok_blog::BlogModule)
+        .build_runtime_extensions()
+        .unwrap()
+        .apply_to_host_runtime(HostRuntimeContext::new(db));
+    let sources = host.shared_get::<NewsletterContentSources>().unwrap();
+    let slug = ContentSourceSlug::new("blog").unwrap();
+    let source = sources.get(&slug).unwrap();
+    assert_eq!(source.owner(), "blog");
+    let provider = source.build(&host).unwrap();
+    let request = ContentFetchRequest {
+        tenant_id: tenant,
+        source_slug: slug,
+        locale: Some("fr".into()),
+        since: None,
+        limit: 10,
+    };
+
+    let items = provider.fetch_content(request.clone()).await.unwrap();
+    assert_eq!(
+        items.iter().map(|item| item.source_id).collect::<Vec<_>>(),
+        [created[1], created[0]]
+    );
+    assert_eq!(items[0].locale, "fr");
+    assert_eq!(items[1].locale, "en");
+    assert_eq!(items[0].summary.as_deref(), Some("Public excerpt"));
+    assert!(items[0].url.is_none());
+    assert_eq!(
+        items[0].storefront_route.as_ref().unwrap().as_str(),
+        rustok_blog::canonical_post_route("newest-public-post"),
+    );
+
+    let latest = provider
+        .fetch_content(ContentFetchRequest {
+            limit: 1,
+            ..request.clone()
+        })
+        .await
+        .unwrap();
+    assert_eq!(latest[0].source_id, created[1]);
+
+    let recent = provider
+        .fetch_content(ContentFetchRequest {
+            since: Some(now - chrono::Duration::minutes(150)),
+            ..request.clone()
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        recent.iter().map(|item| item.source_id).collect::<Vec<_>>(),
+        [created[1]]
+    );
+
+    posts
+        .unpublish_post(tenant, created[1], admin)
+        .await
+        .unwrap();
+    let remaining = provider.fetch_content(request).await.unwrap();
+    assert_eq!(
+        remaining
+            .iter()
+            .map(|item| item.source_id)
+            .collect::<Vec<_>>(),
+        [created[0]]
+    );
+    assert!(provider.has_content(tenant).await);
+    assert!(!provider.has_content(empty_tenant).await);
+}

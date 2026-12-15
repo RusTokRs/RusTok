@@ -924,3 +924,329 @@ mod tests {
     assert!(scan_source(Path::new("tests/integrity.rs"), "fn sample() { records.dedup_by_key(|_| 0); }")
         .iter().all(|f| !ids.contains(&f.pattern_id)));
 }
+
+
+#[test]
+fn detects_direct_delegation_and_error_boundary_candidates() {
+    let source = r#"
+fn load(tenant_id: Id, id: Id) -> Result<Value, Error> { backend::load(id) }
+fn list(filter: Filter, sort: Sort, page: Page) -> Result<Value, Error> { backend::list(page) }
+fn connect(timeout_ms: u64, id: Id) -> Result<Value, Error> { backend::connect(100, id) }
+fn save(input: Input, extra: Extra) -> Result<(), Error> { backend::save(input) }
+fn transfer(source: Id, target: Id) -> Result<(), Error> { backend::transfer(target, source) }
+fn copy(source: Id, target: Id) -> Result<(), Error> { backend::copy(source, source) }
+impl Adapter {
+    async fn load(&self, actor: Actor, id: Id) -> Result<Value, Error> {
+        self.inner.load(id).await
+    }
+}
+fn convert(error: Error) -> Result<(), ApiError> {
+    match error {
+        Error::Forbidden => Err(ApiError::NotFound),
+        Error::NotFound => Err(tonic::Status::already_exists("missing")),
+        Error::Unavailable => Err(tonic::Status::invalid_argument("temporary")),
+        _ => Err(ApiError::Internal),
+    }
+}
+"#;
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    for (id, lines) in [
+        ("P-RUST-FORWARDING-AUTHORITY-OMITTED", &[2, 9][..]),
+        ("P-RUST-FORWARDING-QUERY-PARAMETER-OMITTED", &[3][..]),
+        ("P-RUST-FORWARDING-CONFIG-LITERAL", &[4][..]),
+        ("P-RUST-FORWARDING-INPUT-OMITTED", &[5][..]),
+        ("P-RUST-FORWARDING-ARGUMENT-ORDER", &[6][..]),
+        ("P-RUST-FORWARDING-DUPLICATE-ARGUMENT", &[7][..]),
+        ("P-RUST-AUTH-ERROR-AS-NOT-FOUND", &[15][..]),
+        ("P-RUST-GRPC-ERROR-STATUS-MISMATCH", &[16, 17][..]),
+    ] {
+        let matching: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).collect();
+        assert_eq!(matching.iter().map(|f| f.line).collect::<Vec<_>>(), lines, "{id}");
+        assert!(matching.iter().all(|f| f.confidence == Confidence::Heuristic), "{id}");
+    }
+}
+
+#[test]
+fn component_rules_preserve_distinct_calls_and_explicit_error_contracts() {
+    let source = r#"
+fn load(tenant_id: Id, id: Id) -> Result<Value, Error> { backend::load(tenant_id, id) }
+fn list(filter: Filter, sort: Sort, page: Page) -> Result<Value, Error> { backend::list(filter, sort, page) }
+fn connect(timeout_ms: u64, id: Id) -> Result<Value, Error> { backend::connect(timeout_ms, id) }
+fn save(input: Input, extra: Extra) -> Result<(), Error> { backend::save_with_extra(input, extra) }
+fn copy(source: Id, target: Id) -> Result<(), Error> { backend::copy(source, transform(target)) }
+fn load_scoped(tenant_id: Id, id: Id) -> Result<Value, Error> {
+    authorize(tenant_id)?;
+    backend::load_scoped(id)
+}
+fn convert(error: Error) -> Result<(), ApiError> {
+    match error {
+        Error::Forbidden => Err(ApiError::Forbidden),
+        Error::NotFound => Err(tonic::Status::not_found("missing")),
+        Error::Unavailable => Err(tonic::Status::unavailable("temporary")),
+        Error::Forbidden if conceal => Err(ApiError::NotFound),
+        _ => Err(ApiError::Internal),
+    }
+}
+#[cfg(test)]
+mod tests {
+    fn load(tenant_id: Id, id: Id) -> Result<Value, Error> { backend::load(id) }
+}
+"#;
+    let ids = [
+        "P-RUST-FORWARDING-AUTHORITY-OMITTED",
+        "P-RUST-FORWARDING-QUERY-PARAMETER-OMITTED",
+        "P-RUST-FORWARDING-CONFIG-LITERAL",
+        "P-RUST-FORWARDING-INPUT-OMITTED",
+        "P-RUST-FORWARDING-ARGUMENT-ORDER",
+        "P-RUST-FORWARDING-DUPLICATE-ARGUMENT",
+        "P-RUST-AUTH-ERROR-AS-NOT-FOUND",
+        "P-RUST-GRPC-ERROR-STATUS-MISMATCH",
+    ];
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    let matches: Vec<_> = findings.iter().filter(|f| ids.contains(&f.pattern_id)).collect();
+    assert!(matches.is_empty(), "{matches:?}");
+    assert!(scan_source(Path::new("tests/contracts.rs"), "fn load(tenant_id: Id, id: Id) -> Result<Value, Error> { backend::load(id) }")
+        .iter().all(|f| !ids.contains(&f.pattern_id)));
+}
+
+
+#[test]
+fn forwarding_does_not_report_a_parameter_used_as_the_receiver() {
+    let source = r#"
+fn load(backend: Backend, id: Id) -> Result<Value, Error> {
+    backend.load(id)
+}
+async fn update(repo: Repo, tenant_id: Id, input: Input) -> Result<(), Error> {
+    repo.update(tenant_id, input).await
+}
+fn missing(backend: Backend, tenant_id: Id, id: Id) -> Result<Value, Error> {
+    backend.missing(id)
+}
+fn transfer(backend: Backend, source: Id, target: Id) -> Result<(), Error> {
+    backend.transfer(target, source)
+}
+"#;
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    for (id, expected) in [
+        ("P-RUST-FORWARDING-INPUT-OMITTED", &[][..]),
+        ("P-RUST-FORWARDING-AUTHORITY-OMITTED", &[8][..]),
+        ("P-RUST-FORWARDING-ARGUMENT-ORDER", &[11][..]),
+    ] {
+        let lines: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).map(|f| f.line).collect();
+        assert_eq!(lines, expected, "{id}");
+    }
+}
+
+#[test]
+fn conditional_statements_are_local_sequence_barriers() {
+    let source = r#"
+fn sample(input: Input) -> Result<(), Error> {
+    #[cfg(test)]
+    repo.save(input)?;
+    repo.save(input)?;
+    #[cfg(feature = "alternate")]
+    repo.save(input)?;
+    if !validate(input) { return Err(Error); }
+    #[cfg(feature = "replace")]
+    input = other;
+    repo.update(input)?;
+    let valid = validate(input);
+    #[cfg(feature = "marker")]
+    let marker = 1;
+    Ok(())
+}
+fn snapshot(input: Input) -> Result<State, Error> {
+    let previous = state.clone();
+    state.update(input)?;
+    #[cfg(feature = "legacy")]
+    return Ok(previous);
+    Ok(state)
+}
+fn ordinary(input: Input) -> Result<(), Error> {
+    repo.save(input)?;
+    repo.save(input)?;
+    Ok(())
+}
+"#;
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    for (id, expected) in [
+        ("P-RUST-REPEATED-MUTATION", &[26][..]),
+        ("P-RUST-STALE-VALIDATION", &[][..]),
+        ("P-RUST-VALIDATION-BEFORE-SUCCESS", &[][..]),
+        ("P-RUST-PRE-MUTATION-SNAPSHOT-RETURNED", &[][..]),
+    ] {
+        let lines: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).map(|f| f.line).collect();
+        assert_eq!(lines, expected, "{id}");
+    }
+}
+
+#[test]
+fn test_only_expressions_are_not_visited_but_optional_production_is() {
+    let source = r#"
+fn sample(a: bool, b: bool) {
+    #[cfg(test)]
+    { let _ = a && a; }
+    #[cfg(all(test, feature = "extra"))]
+    { let _ = b || !b; }
+    #[cfg(any(test, feature = "extra"))]
+    { let _ = a && a; }
+    let _ = match a {
+        #[cfg(test)]
+        true => { let _ = b || !b; 1 }
+        _ => 0,
+    };
+    let _ = b || !b;
+}
+"#;
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    for (id, expected) in [
+        ("P-RUST-REPEATED-CONDITION", &[8][..]),
+        ("P-RUST-CONTRADICTORY-CONDITION", &[14][..]),
+    ] {
+        let lines: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).map(|f| f.line).collect();
+        assert_eq!(lines, expected, "{id}");
+    }
+}
+
+#[test]
+fn guarded_error_patterns_do_not_claim_unconditional_translation() {
+    let source = r#"
+fn convert(error: Error) -> Result<(), ApiError> {
+    match error {
+        Error::Forbidden if conceal => Err(ApiError::NotFound),
+        Error::Unauthorized => Err(ApiError::NotFound),
+        _ => Err(ApiError::Internal),
+    }
+}
+"#;
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    let lines: Vec<_> = findings.iter()
+        .filter(|f| f.pattern_id == "P-RUST-AUTH-ERROR-AS-NOT-FOUND")
+        .map(|f| f.line).collect();
+    assert_eq!(lines, [5]);
+}
+
+
+#[test]
+fn nested_conditional_returns_do_not_establish_unconditional_guards() {
+    let source = r#"
+fn update(input: Input) -> Result<(), Error> {
+    if !validate(input) {
+        #[cfg(feature = "strict")]
+        return Err(Error);
+    }
+    input = other;
+    repo.update(input)?;
+    Ok(())
+}
+fn first(items: Vec<Input>) -> Result<(), Error> {
+    for item in items {
+        repo.save(item)?;
+        #[cfg(feature = "first_only")]
+        return Ok(());
+    }
+    Ok(())
+}
+fn ordinary(items: Vec<Input>) -> Result<(), Error> {
+    for item in items {
+        repo.save(item)?;
+        return Ok(());
+    }
+    Ok(())
+}
+"#;
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    for (id, expected) in [
+        ("P-RUST-STALE-VALIDATION", &[][..]),
+        ("P-RUST-LOOP-FIRST-SUCCESS", &[22][..]),
+    ] {
+        let lines: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).map(|f| f.line).collect();
+        assert_eq!(lines, expected, "{id}");
+    }
+}
+
+#[test]
+fn specific_cache_order_candidate_does_not_duplicate_generic_partial_mutation() {
+    let source = r#"
+async fn update(key: Key) -> Result<(), Error> {
+    cache.remove(key).await?;
+    repo.update(key).await?;
+    first_repo.save(key).await?;
+    second_repo.save(key).await?;
+    Ok(())
+}
+"#;
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    for (id, expected) in [
+        ("P-RUST-CACHE-INVALIDATION-BEFORE-MUTATION", &[4][..]),
+        ("P-RUST-PARTIAL-MUTATION-SEQUENCE", &[5, 6][..]),
+    ] {
+        let lines: Vec<_> = findings.iter().filter(|f| f.pattern_id == id).map(|f| f.line).collect();
+        assert_eq!(lines, expected, "{id}");
+    }
+}
+
+#[test]
+fn nested_conditional_evidence_is_not_an_unconditional_flow() {
+    let source = r#"async fn conditional(input: Input) -> Result<(), Error> {
+    let saved = repo.save(input).await;
+    if saved.is_err() {
+        #[cfg(feature = "retry")]
+        repo.save(input).await?;
+    }
+    let handle = tokio::spawn(async {
+        #[cfg(feature = "result")]
+        (Ok(()))
+    });
+    handle.await?;
+    let _ = items.all(async |_| true);
+    let _ = items.filter_map(async |_| None);
+    let _ = items.dedup_by_key(async |_| 1);
+    Ok(())
+}
+async fn unconditional(input: Input) -> Result<(), Error> {
+    let saved = repo.save(input).await;
+    if saved.is_err() { repo.save(input).await?; }
+    let handle = tokio::spawn(async { Ok(()) });
+    handle.await?;
+    let _ = items.all(|_| true);
+    let _ = items.filter_map(|_| None);
+    let _ = items.dedup_by_key(|_| 1);
+    Ok(())
+}
+"#;
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    for (rule, expected) in [
+        ("P-RUST-RETRY-UNCLASSIFIED-MUTATION", &[19][..]),
+        ("P-RUST-JOIN-INNER-RESULT-DISCARDED", &[21][..]),
+        ("P-RUST-CONSTANT-QUANTIFIER", &[22][..]),
+        ("P-RUST-FILTER-MAP-ALWAYS-NONE", &[23][..]),
+        ("P-RUST-CONSTANT-DEDUP-KEY", &[24][..]),
+    ] {
+        let actual: Vec<_> = findings.iter().filter(|f| f.pattern_id == rule)
+            .map(|f| f.line).collect();
+        assert_eq!(actual, expected, "{rule}");
+    }
+}
+
+#[test]
+fn forwarding_duplicate_arguments_distinguish_literals_from_repeated_names() {
+    let source = r#"fn duplicate(source: Id, target: Id, timeout_ms: u64) -> Result<(), Error> {
+    backend::duplicate(source, source, 100)
+}
+fn literal_only(source: Id, target: Id, timeout_ms: u64) -> Result<(), Error> {
+    backend::literal_only(source, target, 100)
+}
+fn two_literals(source: Id, target: Id, timeout_ms: u64) -> Result<(), Error> {
+    backend::two_literals(source, 100, 100)
+}
+fn none_defaults(source: Id, target: Id, timeout_ms: u64) -> Result<(), Error> {
+    backend::none_defaults(source, None, None)
+}
+"#;
+    let findings = scan_source(Path::new("src/service.rs"), source);
+    let duplicates: Vec<_> = findings.iter()
+        .filter(|f| f.pattern_id == "P-RUST-FORWARDING-DUPLICATE-ARGUMENT")
+        .map(|f| f.line).collect();
+    assert_eq!(duplicates, [1]);
+}

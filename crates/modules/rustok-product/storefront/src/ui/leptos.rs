@@ -8,7 +8,8 @@ use crate::core::{
     build_catalog_facet_filters_view_model, build_catalog_rail_view_model, build_fetch_request,
     build_product_catalog_rail_labels, build_selected_product_empty_view_model,
     build_selected_product_view_model, build_shell_view_model, build_transport_error_dom_evidence,
-    catalog_page_href, catalog_page_targets, catalog_pagination_labels, parse_catalog_page,
+    catalog_numbered_pages, catalog_page_href, catalog_page_targets, catalog_pagination_labels,
+    parse_catalog_page,
     resolve_route_segment,
 };
 use crate::i18n::t;
@@ -51,6 +52,8 @@ pub fn ProductView() -> impl IntoView {
         read_route_query_value(&route_context, "attribute_filters"),
     )
     .with_currency_code(read_route_query_value(&route_context, "currency"));
+    catalog_input.per_page = crate::core::catalog_page_size(route_context.query_value("per_page"));
+    let per_page_field = crate::core::catalog_page_size_field(catalog_input.per_page).1;
     let tag_id = match crate::catalog_controls::parse_catalog_tag_id(route_context.query_value("tag_id")) {
         Ok(tag_id) => tag_id,
         Err(_) => {
@@ -89,6 +92,27 @@ pub fn ProductView() -> impl IntoView {
         }
     };
     catalog_input.brand_id = brand_id;
+    catalog_input.probe_price_filter = route_input.product_id.is_none() && route_input.handle.is_none();
+    if catalog_input.probe_price_filter {
+        let Ok((min, max)) = crate::core::catalog_route_price_range(
+            &route_context, catalog_input.currency_code.as_deref(),
+        ) else {
+            let base = route_context.module_route_base(resolve_route_segment(route_context.route_segment.as_deref()).as_str());
+            let href = crate::core::clear_catalog_price_href(&base, &catalog_input);
+            return view! {
+                <div class="space-y-2">
+                    <rustok_ui_leptos::Alert>{t(route_input.locale.as_deref(), "product-list-price-invalid", "Enter a valid price range and currency.")}</rustok_ui_leptos::Alert>
+                    <a href=href class=button_classes(ButtonVariant::Outline, Size::Sm, None)>
+                        {t(route_input.locale.as_deref(), "product-list-price-clear", "Clear price range")}
+                    </a>
+                </div>
+            }.into_any();
+        };
+        catalog_input.min_price = min;
+        catalog_input.max_price = max;
+    }
+    let sidebar_min_price = catalog_input.min_price.clone();
+    let sidebar_max_price = catalog_input.max_price.clone();
     let current_brand_id = brand_id.map(|id| id.to_string());
     let current_tag_id = tag_id.map(|id| id.to_string());
     let control_labels = build_catalog_search_labels(route_input.locale.as_deref());
@@ -107,11 +131,20 @@ pub fn ProductView() -> impl IntoView {
     let options_locale = route_input.locale.clone().unwrap_or_default();
     let facet_route_base = route_context
         .module_route_base(resolve_route_segment(route_context.route_segment.as_deref()).as_str());
+    let list_view = crate::core::catalog_list_view(&route_context);
     let brand_search = crate::core::catalog_brand_search(route_context.query_value("brand_search"));
     let brand_base = facet_route_base.clone();
-    let facet_route_base = apply_ui_query_pairs(&facet_route_base, &[("brand_search", brand_search.clone())]);
+    let facet_route_base = apply_ui_query_pairs(&facet_route_base, &[("brand_search", brand_search.clone()), ("view", list_view.then(|| "list".to_owned())), ("per_page", per_page_field.clone())]);
     let page = parse_catalog_page(route_context.query_value("page"));
     let catalog_only = route_input.product_id.is_none() && route_input.handle.is_none();
+    let catalog_return_href = StoredValue::new((!catalog_only).then(|| {
+        let mut fields = crate::core::catalog_navigation_fields(&route_context, &catalog_input);
+        fields.push(crate::core::catalog_navigation_page(page));
+        let route_segment = resolve_route_segment(route_context.route_segment.as_deref());
+        let path = route_context.module_route_base(route_segment.as_str());
+        apply_ui_query_pairs(&format!("{path}#product-results"), &fields)
+    }));
+    let price_panel_context = StoredValue::new((brand_base.clone(), catalog_input.clone(), brand_search.clone(), route_input.locale.clone()));
     let brand_directory_context = StoredValue::new((brand_base, catalog_input.clone(), brand_search.clone(), route_input.locale.clone()));
     let brand_directory = Resource::new(
         move || brand_directory_context.with_value(|(_, _, search, locale)| (locale.clone(), search.clone())),
@@ -134,11 +167,13 @@ pub fn ProductView() -> impl IntoView {
                     ("currency", catalog_input.currency_code.clone()),
                     ("tag_id", current_tag_id.clone()),
                     ("brand_id", current_brand_id.clone()),
+                    ("min_price", sidebar_min_price.clone()),
+                    ("max_price", sidebar_max_price.clone()),
                 ],
             )
         });
     let category_navigation_context = StoredValue::new((
-        apply_ui_query_pairs(&facet_route_base, &[("tag_id", current_tag_id.clone()), ("brand_id", current_brand_id.clone())]),
+        apply_ui_query_pairs(&facet_route_base, &[("tag_id", current_tag_id.clone()), ("brand_id", current_brand_id.clone()), ("min_price", sidebar_min_price.clone()), ("max_price", sidebar_max_price.clone())]),
         current_category_id.clone(),
         catalog_input.currency_code.clone(),
         route_input.locale.clone(),
@@ -197,9 +232,16 @@ pub fn ProductView() -> impl IntoView {
     let facets_load_error = shell.load_error.clone();
     let detail_load_error = shell.load_error.clone();
     let back_to_catalog = t(route_input.locale.as_deref(), "product-list-backToCatalog", "Back to catalog");
+    let catalog_results = t(route_input.locale.as_deref(), "product-list-title", "Published products");
     let fetch_request = build_fetch_request(&route_input);
 
     let breadcrumb_route = StoredValue::new(route_context.clone());
+    let price_failure_recovery = StoredValue::new(
+        (catalog_input.min_price.is_some() || catalog_input.max_price.is_some()).then(|| (
+            crate::core::clear_catalog_price_href(&facet_route_base, &catalog_input),
+            t(route_input.locale.as_deref(), "product-list-price-clear", "Clear price range"),
+        )),
+    );
     let catalog_retry = StoredValue::new(
         (route_input.product_id.is_none() && route_input.handle.is_none()).then(|| {
             (
@@ -299,8 +341,8 @@ pub fn ProductView() -> impl IntoView {
                         };
                         view! {
                             <div id="product-details" class="mt-6 scroll-mt-24 space-y-3">
-                                {has_product.then(|| view! {
-                                    <a href="#product-results" class="inline-flex rounded text-sm font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+                                {catalog_return_href.get_value().filter(|_| has_product).map(|href| view! {
+                                    <a href=href rel="external" class="inline-flex rounded text-sm font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
                                         {back_to_catalog}
                                     </a>
                                 })}
@@ -315,7 +357,16 @@ pub fn ProductView() -> impl IntoView {
             </Suspense>
             <div data-product-catalog-controls=""
                 class="mt-6 grid min-w-0 items-start gap-5 lg:grid-cols-[15rem_minmax(0,1fr)] xl:gap-6">
-                <aside aria-label=filters_label class="min-w-0 space-y-4 rounded-lg border border-border bg-card p-4">
+                <input type="checkbox" id="product-catalog-mobile-filters"
+                    aria-controls="product-catalog-filter-panel" data-product-catalog-mobile-filters=""
+                    class="peer sr-only lg:hidden" />
+                <label for="product-catalog-mobile-filters"
+                    class="flex w-fit cursor-pointer items-center gap-2 rounded-lg border border-input bg-background px-3 py-2 text-sm font-medium peer-checked:[&>svg]:rotate-180 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-ring lg:hidden">
+                    {filters_label.clone()}
+                    <Icon name=IconName::ChevronDown size=16 class="shrink-0" />
+                </label>
+                <aside id="product-catalog-filter-panel" aria-label=filters_label
+                    class="hidden min-w-0 space-y-4 rounded-lg border border-border bg-card p-4 peer-checked:block lg:block">
                     <form method="get" data-product-catalog-form=ajax_catalog.then_some("true")
                         class="grid items-start gap-4 sm:grid-cols-2 lg:grid-cols-1">
                         <div class="min-w-0 space-y-2">
@@ -389,6 +440,10 @@ pub fn ProductView() -> impl IntoView {
                             />
                             <p class="text-xs text-muted-foreground">{attribute_filters_help}</p>
                         </div>
+                        {sidebar_min_price.map(|value| view! { <input type="hidden" name="min_price" value=value /> })}
+                        {sidebar_max_price.map(|value| view! { <input type="hidden" name="max_price" value=value /> })}
+                        {list_view.then(|| view! { <input type="hidden" name="view" value="list" /> })}
+                        {per_page_field.map(|size| view! { <input type="hidden" name="per_page" value=size /> })}
                         {brand_search.map(|value| view! { <input type="hidden" name="brand_search" value=value /> })}
                         {current_brand_id.map(|value| view! { <input type="hidden" name="brand_id" value=value /> })}
                         {current_tag_id.map(|value| view! { <input type="hidden" name="tag_id" value=value /> })}
@@ -430,7 +485,7 @@ pub fn ProductView() -> impl IntoView {
                                     &facet_controls,
                                     facet_labels,
                                 );
-                                view! { <CatalogFacetFilters view_model /> }.into_any()
+                                view! { <CatalogFacetFilters view_model compact=catalog_only /> }.into_any()
                             })
                         }}
                     </Suspense>
@@ -441,8 +496,17 @@ pub fn ProductView() -> impl IntoView {
                             Some(view! { <CatalogBrandPanel directory base controls search locale page /> })
                         })}
                     </Suspense>
+                    <Suspense fallback=|| ()>
+                        {move || Suspend::new(async move {
+                            let data = resource.await.ok()?;
+                            let (base, controls, brand_search, locale) = price_panel_context.get_value();
+                            let available = controls.probe_price_filter && data.products.price_filter_available == Some(true);
+                            Some(view! { <CatalogPriceRange base controls available brand_search locale /> })
+                        })}
+                    </Suspense>
                 </aside>
-                <div id="product-results" tabindex="-1" class="min-w-0 scroll-mt-24 aria-busy:opacity-60">
+                <div id="product-results" role="region" aria-label=catalog_results tabindex="-1"
+                    class="min-w-0 scroll-mt-24 rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring aria-busy:opacity-60">
                     <Suspense fallback=|| view! { <div class="grid grid-cols-2 gap-3 sm:grid-cols-3"><div class="h-48 animate-pulse rounded-lg bg-muted"></div><div class="h-48 animate-pulse rounded-lg bg-muted"></div></div> }>
                         {move || {
                             let resource = resource;
@@ -451,7 +515,7 @@ pub fn ProductView() -> impl IntoView {
                                 match resource.await {
                                     Ok(data) => view! {
                                         <CatalogRail catalog=data.products controls=results_controls.get_value()
-                                            catalog_options=catalog_options_resource catalog_facets=catalog_facets_resource />
+                                            standalone=catalog_only catalog_options=catalog_options_resource catalog_facets=catalog_facets_resource />
                                     }.into_any(),
                                     Err(err) => if let Some((href, label, remove_brand)) = catalog_retry.get_value() {
                                         view! {
@@ -461,6 +525,10 @@ pub fn ProductView() -> impl IntoView {
                                                     class=button_classes(ButtonVariant::Outline, Size::Sm, None)>
                                                     {label}
                                                 </a>
+                                                {price_failure_recovery.get_value().map(|(href, label)| view! {
+                                                    <a data-product-catalog-link="" href=href
+                                                        class=button_classes(ButtonVariant::Outline, Size::Sm, Some("ms-2"))>{label}</a>
+                                                })}
                                                 {remove_brand.map(|(href, label)| view! {
                                                     <a data-product-catalog-link="" href=href
                                                         class=button_classes(ButtonVariant::Outline, Size::Sm, Some("ms-2"))>
@@ -480,6 +548,71 @@ pub fn ProductView() -> impl IntoView {
             </div>
         </section>
     }.into_any()
+}
+
+#[component]
+fn CatalogPriceRange(
+    base: String,
+    controls: crate::catalog_controls::CatalogListInput,
+    available: bool,
+    #[prop(optional_no_strip)] brand_search: Option<String>,
+    #[prop(optional_no_strip)] locale: Option<String>,
+) -> impl IntoView {
+    use rustok_ui_leptos::{Button, Input, Label};
+    let locale = locale.as_deref();
+    let active = controls.min_price.is_some() || controls.max_price.is_some();
+    let list_view = use_context::<UiRouteContext>().is_some_and(|route| crate::core::catalog_list_view(&route));
+    let scoped = apply_ui_query_pairs(&base, &[("brand_search", brand_search.clone()), ("view", list_view.then(|| "list".to_owned()))]);
+    let clear_href = crate::core::clear_catalog_price_href(&scoped, &controls);
+    let clear = t(locale, "product-list-price-clear", "Clear price range");
+    let heading = t(locale, "product-list-price-range", "Price range");
+    let minimum = t(locale, "product-list-price-min", "Minimum price");
+    let maximum = t(locale, "product-list-price-max", "Maximum price");
+    let currency = t(locale, "product-list-price-currency", "Currency code");
+    let apply = t(locale, "product-list-price-apply", "Apply price range");
+    let invalid = t(locale, "product-list-price-invalid", "Enter a valid price range and currency.");
+    let fields = crate::core::catalog_brand_search_fields(&controls).into_iter()
+        .filter(|(key, _)| !matches!(*key, "min_price" | "max_price" | "currency"))
+        .chain([("brand_search", brand_search)]).collect::<Vec<_>>();
+    view! {
+        {(available || active).then(|| view! {
+            <section aria-label=heading.clone() class="space-y-2 rounded-lg border border-border p-3">
+                <h3 class="text-sm font-semibold">{heading}</h3>
+                {available.then(|| view! {
+                    <form method="get" action=base data-product-catalog-form=""
+                        data-product-catalog-price-invalid=invalid class="grid min-w-0 gap-2">
+                        {list_view.then(|| view! { <input type="hidden" name="view" value="list" /> })}
+                        {fields.into_iter().filter_map(|(key, value)| value.map(|value| view! {
+                            <input type="hidden" name=key value=value />
+                        })).collect_view()}
+                        <div class="min-w-0 space-y-1">
+                            <Label r#for="catalog-min-price">{minimum}</Label>
+                            <Input id="catalog-min-price" name="min_price" input_mode="decimal"
+                                default_value=controls.min_price render_value=true attr:maxlength="17"
+                                attr:pattern="[0-9]{1,10}([.,][0-9]{1,6})?" />
+                        </div>
+                        <div class="min-w-0 space-y-1">
+                            <Label r#for="catalog-max-price">{maximum}</Label>
+                            <Input id="catalog-max-price" name="max_price" input_mode="decimal"
+                                default_value=controls.max_price render_value=true attr:maxlength="17"
+                                attr:pattern="[0-9]{1,10}([.,][0-9]{1,6})?" />
+                        </div>
+                        <div class="min-w-0 space-y-1">
+                            <Label r#for="catalog-price-currency">{currency}</Label>
+                            <Input id="catalog-price-currency" name="currency" required=true
+                                default_value=controls.currency_code render_value=true
+                                attr:maxlength="3" attr:pattern="[A-Za-z]{3}" />
+                        </div>
+                        <Button r#type="submit" variant=ButtonVariant::Outline size=Size::Sm>{apply}</Button>
+                    </form>
+                })}
+                {active.then(|| view! {
+                    <a href=clear_href data-product-catalog-link=""
+                        class=button_classes(ButtonVariant::Link, Size::Sm, None)>{clear}</a>
+                })}
+            </section>
+        })}
+    }
 }
 
 #[component]
@@ -506,7 +639,8 @@ fn CatalogBrandPanel(
         !entry.id.is_nil() && !entry.name.trim().is_empty() && seen.insert(entry.id)
     }).collect::<Vec<_>>();
     let show_empty = entries.is_empty();
-    let scoped = apply_ui_query_pairs(&base, &[("brand_search", search.clone())]);
+    let list_view = use_context::<UiRouteContext>().is_some_and(|route| crate::core::catalog_list_view(&route));
+    let scoped = apply_ui_query_pairs(&base, &[("brand_search", search.clone()), ("view", list_view.then(|| "list".to_owned()))]);
     let fields = crate::core::catalog_brand_search_fields(&controls);
     let remove_brand = crate::core::clear_catalog_brand_href(&scoped, &controls);
     let remove_label = t(locale, "product-list-remove-brand", "Remove brand");
@@ -514,6 +648,7 @@ fn CatalogBrandPanel(
         <section aria-label=heading.clone() class="min-w-0 space-y-2 border-t border-border pt-3">
             <h3 class="text-sm font-semibold">{heading}</h3>
             <form method="get" action=base data-product-catalog-form="" class="space-y-2">
+                {list_view.then(|| view! { <input type="hidden" name="view" value="list" /> })}
                 {fields.into_iter().filter_map(|(field, value)| value.map(|value| view! {
                     <input type="hidden" name=field value=value />
                 })).collect_view()}
@@ -583,10 +718,13 @@ fn CatalogCategoryHeader(
 }
 
 /// Storefront facet panel: every bucket toggles one `code=value` selection in the URL, so the
-/// panel keeps no client-side state, deep links stay shareable, and unbounded facet domains keep
-/// the free-form filter input owned by the catalog controls.
+/// selection stays shareable. Native disclosure is presentation only; unbounded
+/// domains keep the free-form filter input owned by the catalog controls.
 #[component]
-pub fn CatalogFacetFilters(view_model: CatalogFacetFiltersViewModel) -> impl IntoView {
+pub fn CatalogFacetFilters(
+    view_model: CatalogFacetFiltersViewModel,
+    #[prop(optional)] compact: bool,
+) -> impl IntoView {
     if view_model.show_empty_state {
         return view! {
             <p class="mt-6 text-sm text-muted-foreground">{view_model.empty_message}</p>
@@ -598,6 +736,9 @@ pub fn CatalogFacetFilters(view_model: CatalogFacetFiltersViewModel) -> impl Int
     let clear_label = view_model.clear_label.clone();
     let clear_href = view_model.clear_href;
     let facets = view_model.facets;
+    let route_context = use_context::<UiRouteContext>().unwrap_or_default();
+    let more = t(route_context.locale.as_deref(), "product-list-facet-more", "Show more options");
+    let fewer = t(route_context.locale.as_deref(), "product-list-facet-fewer", "Show fewer options");
 
     view! {
         <section class="border-t border-border pt-3">
@@ -621,8 +762,12 @@ pub fn CatalogFacetFilters(view_model: CatalogFacetFiltersViewModel) -> impl Int
                     let facet_clear_href = facet.clear_href.clone();
                     let unbounded_hint = facet.unbounded_hint.clone();
                     let truncated_hint = facet.truncated_hint.clone();
+                    let facet_name = facet.label.clone();
+                    let (visible, remaining) = crate::core::split_catalog_facet_values(facet.values, compact);
+                    let more = more.clone();
+                    let fewer = fewer.clone();
                     view! {
-                        <div class="min-w-0 space-y-2">
+                        <div class="min-w-0 space-y-2" data-product-catalog-facet=compact.then_some(facet.code)>
                             <div class="flex items-center justify-between gap-2">
                                 <p class="truncate text-xs font-medium uppercase tracking-[0.16em] text-muted-foreground">
                                     {facet.label}
@@ -640,22 +785,22 @@ pub fn CatalogFacetFilters(view_model: CatalogFacetFiltersViewModel) -> impl Int
                                 <p class="text-xs text-muted-foreground">{hint}</p>
                             })}
                             <ul class="space-y-1">
-                                {facet.values.into_iter().map(|value| view! {
-                                    <li>
-                                        <a
-                                            class="flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-sm text-foreground transition hover:bg-muted"
-                                            data-product-catalog-link="" href=value.href
-                                            aria-pressed=value.selected.to_string()
-                                        >
-                                            <span class="flex min-w-0 items-center gap-2">
-                                                <span class="text-xs text-muted-foreground">{value.marker}</span>
-                                                <span class="truncate">{value.label}</span>
-                                            </span>
-                                            <span class="shrink-0 text-xs text-muted-foreground">{value.count_label}</span>
-                                        </a>
-                                    </li>
-                                }).collect_view()}
+                                {visible.into_iter().map(catalog_facet_bucket).collect_view()}
                             </ul>
+                            {(!remaining.is_empty()).then(|| view! {
+                                <details class="group space-y-1" data-product-catalog-facet-disclosure="">
+                                    <summary class=button_classes(ButtonVariant::Ghost, Size::Sm, Some(
+                                        "w-fit cursor-pointer list-none [&::-webkit-details-marker]:hidden"))>
+                                        <span class="group-open:hidden">{more}</span>
+                                        <span class="hidden group-open:inline">{fewer}</span>
+                                        <span class="sr-only">{": "}{facet_name}</span>
+                                        <Icon name=IconName::ChevronDown size=14 class="group-open:rotate-180" />
+                                    </summary>
+                                    <ul class="space-y-1">
+                                        {remaining.into_iter().map(catalog_facet_bucket).collect_view()}
+                                    </ul>
+                                </details>
+                            })}
                             {truncated_hint.map(|hint| view! {
                                 <p class="text-xs text-muted-foreground">{hint}</p>
                             })}
@@ -666,6 +811,22 @@ pub fn CatalogFacetFilters(view_model: CatalogFacetFiltersViewModel) -> impl Int
         </section>
     }
     .into_any()
+}
+
+fn catalog_facet_bucket(value: crate::core::CatalogFacetValueViewModel) -> impl IntoView {
+    view! {
+        <li>
+            <a class="flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-sm text-foreground transition hover:bg-muted"
+                data-product-catalog-link="" data-product-catalog-facet-value=value.value
+                href=value.href aria-pressed=value.selected.to_string()>
+                <span class="flex min-w-0 items-center gap-2">
+                    <span class="text-xs text-muted-foreground">{value.marker}</span>
+                    <span class="truncate">{value.label}</span>
+                </span>
+                <span class="shrink-0 text-xs text-muted-foreground">{value.count_label}</span>
+            </a>
+        </li>
+    }
 }
 
 #[component]
@@ -1380,6 +1541,7 @@ fn CatalogSortMenu(route_context: UiRouteContext, catalog_base: String) -> impl 
 fn CatalogRail(
     catalog: ProductList,
     controls: crate::catalog_controls::CatalogListInput,
+    standalone: bool,
     catalog_options: Resource<transport::TransportResult<crate::model::ProductCatalogSearchOptions>>,
     catalog_facets: Resource<Option<transport::TransportResult<Vec<crate::model::ProductCatalogFacet>>>>,
 ) -> impl IntoView {
@@ -1387,7 +1549,14 @@ fn CatalogRail(
     let locale = route_context.locale.clone();
     let route_segment = resolve_route_segment(route_context.route_segment.as_deref());
     let module_route_base = route_context.module_route_base(route_segment.as_str());
+    let list_view = crate::core::catalog_list_view(&route_context);
+    let grid_href = crate::core::catalog_view_href(&route_context, &module_route_base, false);
+    let list_href = crate::core::catalog_view_href(&route_context, &module_route_base, true);
+    let grid_label = t(locale.as_deref(), "product-list-view-grid", "Grid");
+    let list_label = t(locale.as_deref(), "product-list-view-list", "List");
+    let layout_label = t(locale.as_deref(), "product-list-view-layout", "Catalog layout");
     let discovery_base = apply_ui_query_pairs(&module_route_base, &[
+        ("view", list_view.then(|| "list".to_owned())),
         ("brand_search", crate::core::catalog_brand_search(route_context.query_value("brand_search"))),
     ]);
     let view_model = build_catalog_rail_view_model(
@@ -1399,15 +1568,16 @@ fn CatalogRail(
     );
 
     let (previous, next) = catalog_page_targets(
-        catalog.page,
-        catalog.per_page,
-        catalog.total,
-        catalog.has_next,
-        catalog.items.is_empty(),
+        catalog.page, catalog.has_next, catalog.items.is_empty(),
     );
-    let previous =
-        previous.map(|target| catalog_page_href(&route_context, &module_route_base, target));
-    let next = next.map(|target| catalog_page_href(&route_context, &module_route_base, target));
+    let navigation_fields = crate::core::catalog_navigation_fields(&route_context, &controls);
+    let page_href = |target| {
+        let mut fields = navigation_fields.clone();
+        fields.push(crate::core::catalog_navigation_page(target));
+        apply_ui_query_pairs(&format!("{module_route_base}#product-results"), &fields)
+    };
+    let previous = previous.map(page_href);
+    let next = next.map(page_href);
     let pagination = catalog_pagination_labels(locale.as_deref());
     let reset_filters = crate::core::catalog_zero_match_reset_href(&discovery_base, &controls, catalog.total);
     let applied_search = crate::core::applied_catalog_search(&discovery_base, &controls).map(|applied| {
@@ -1450,6 +1620,36 @@ fn CatalogRail(
             </a>
         }
     });
+    let price_filter = standalone.then(|| {
+        let currency = controls.currency_code.as_deref()?;
+        let min = controls.min_price.as_deref();
+        let max = controls.max_price.as_deref();
+        let (key, fallback) = match (min, max) {
+            (Some(min), Some(max)) => ("product-list-applied-price-between", format!("Price: {min}–{max} {currency}")),
+            (Some(min), None) => ("product-list-applied-price-min", format!("Price: from {min} {currency}")),
+            (None, Some(max)) => ("product-list-applied-price-max", format!("Price: up to {max} {currency}")),
+            (None, None) => return None,
+        };
+        let label = crate::i18n::format(locale.as_deref(), key, Some(&rustok_ui_i18n::fluent_args!(
+            "min" => min.unwrap_or_default().to_owned(),
+            "max" => max.unwrap_or_default().to_owned(),
+            "currency" => currency.to_owned(),
+        )), &fallback);
+        let clear = crate::i18n::format(locale.as_deref(), "product-list-remove-applied-price",
+            Some(&rustok_ui_i18n::fluent_args!("range" => label.clone())),
+            &format!("Clear price range: {label}"));
+        let href = crate::core::clear_catalog_price_href(&discovery_base, &controls);
+        Some(view! {
+            <a data-product-catalog-link="" href=href aria-label=clear
+                class=button_classes(ButtonVariant::Outline, Size::Sm,
+                    Some("h-auto max-w-full whitespace-normal text-start"))>
+                <bdi class="min-w-0 [overflow-wrap:anywhere]">{label}</bdi>
+                <span aria-hidden="true"><Icon name=IconName::X size=14 class="shrink-0" /></span>
+            </a>
+        })
+    }).flatten();
+    let controls_page_size = standalone
+        .then(|| controls.per_page.unwrap_or(crate::core::CATALOG_PER_PAGE));
     let active_filters = if controls.attribute_filters.is_empty() {
         None
     } else {
@@ -1480,6 +1680,35 @@ fn CatalogRail(
         })
     };
 
+    let page_size = controls_page_size.map(|size| {
+        let label = t(locale.as_deref(), "product-list-per-page", "Products per page");
+        view! {
+            <nav aria-label=label.clone() class="flex flex-wrap items-center gap-1">
+                <span class="text-sm text-muted-foreground">{label}":"</span>
+                {crate::core::CATALOG_PAGE_SIZES.into_iter().map(|choice| {
+                    let option_label = crate::i18n::format(
+                        locale.as_deref(), "product-list-per-page-option",
+                        Some(&rustok_ui_i18n::fluent_args!("size" => choice.to_string())),
+                        &format!("{choice} products per page"),
+                    );
+                    if choice == size {
+                        return view! {
+                            <span aria-current="true" class=button_classes(ButtonVariant::Secondary, Size::Sm, None)>
+                                <span class="sr-only">{option_label}</span><span aria-hidden="true">{choice}</span>
+                            </span>
+                        }.into_any();
+                    }
+                    let mut fields = navigation_fields.clone();
+                    fields.push(crate::core::catalog_page_size_field(Some(choice)));
+                    let href = apply_ui_query_pairs(&module_route_base, &fields);
+                    view! {
+                        <a data-product-catalog-link="" href=href aria-label=option_label
+                            class=button_classes(ButtonVariant::Outline, Size::Sm, None)>{choice}</a>
+                    }.into_any()
+                }).collect_view()}
+            </nav>
+        }
+    });
     let results_title = view_model.title;
     let total_label = view_model.total_label;
     let toolbar = view! {
@@ -1488,7 +1717,16 @@ fn CatalogRail(
                 <h3 class="text-sm font-semibold text-card-foreground">{results_title}</h3>
                 <span class="text-sm text-muted-foreground">{total_label}</span>
             </div>
-            <CatalogSortMenu route_context=route_context.clone() catalog_base=module_route_base />
+            <div class="ms-auto flex min-w-0 flex-wrap items-start gap-2">
+                <CatalogSortMenu route_context=route_context.clone() catalog_base=module_route_base.clone() />
+                {page_size}
+                <nav aria-label=layout_label class="flex flex-wrap gap-1">
+                    <a data-product-catalog-link="" href=grid_href aria-current=(!list_view).then_some("true")
+                        class=button_classes(if list_view { ButtonVariant::Outline } else { ButtonVariant::Secondary }, Size::Sm, None)>{grid_label}</a>
+                    <a data-product-catalog-link="" href=list_href aria-current=list_view.then_some("true")
+                        class=button_classes(if list_view { ButtonVariant::Secondary } else { ButtonVariant::Outline }, Size::Sm, None)>{list_label}</a>
+                </nav>
+            </div>
         </div>
     };
 
@@ -1500,15 +1738,16 @@ fn CatalogRail(
             view_model.empty_message
         };
         return view! {
-            <div class="space-y-4">
+            <div class="space-y-4" data-product-catalog-results-loaded="">
                 {applied_search}
                 {tag_filter}
                 {brand_filter}
+                {price_filter}
                 {active_filters}
                 {toolbar}
                 <article class="space-y-2 rounded-3xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
                     <p>{empty_message}</p>
-                    {previous.map(|href| view! { <a class="underline" data-product-catalog-link="" href=href>{pagination.first_page}</a> })}
+                    {previous.map(|href| view! { <a class="underline" data-product-catalog-link="" data-product-catalog-page="" href=href>{pagination.first_page}</a> })}
                     {reset_filters.map(|href| view! {
                         <a data-product-catalog-link="" href=href class=button_classes(ButtonVariant::Outline, Size::Sm, Some("h-auto whitespace-normal"))>
                             {t(locale.as_deref(), "product-list-reset-search-and-filters", "Reset search and filters")}
@@ -1520,40 +1759,69 @@ fn CatalogRail(
     }
 
     let has_links = previous.is_some() || next.is_some();
+    let number_links = has_links.then(|| {
+        let items = catalog_numbered_pages(catalog.page, catalog.per_page, catalog.total,
+            catalog.has_next, catalog.items.len());
+        if let Some(items) = items {
+            items.into_iter().map(|item| match item {
+                Some(page) => {
+                    let label = crate::i18n::format(locale.as_deref(), "product-list-page-number",
+                        Some(&rustok_ui_i18n::fluent_args!("page" => page.to_string())),
+                        &format!("Page {page}"));
+                    if page as u64 == catalog.page {
+                        return view! {
+                            <li>
+                                <span aria-current="page" class=button_classes(ButtonVariant::Secondary, Size::Sm,
+                                    Some("min-w-9 px-2 tabular-nums"))>
+                                    <span class="sr-only">{label}</span><span aria-hidden="true">{page}</span>
+                                </span>
+                            </li>
+                        }.into_any();
+                    }
+                    let href = page_href(page as u64);
+                    view! {
+                        <li><a data-product-catalog-link="" data-product-catalog-page="" href=href aria-label=label
+                            class=button_classes(ButtonVariant::Outline, Size::Sm,
+                                Some("min-w-9 px-2 tabular-nums"))>{page}</a></li>
+                    }.into_any()
+                }
+                None => view! {
+                    <li aria-hidden="true" class="px-1 text-muted-foreground">"…"</li>
+                }.into_any(),
+            }).collect_view().into_any()
+        } else {
+            view! {
+                <li><span aria-current="page" class="px-2 tabular-nums">{catalog.page}</span></li>
+            }.into_any()
+        }
+    });
     let price_missing_label = view_model.price_missing_label;
-    // Keep the discovery state on this combined list/detail route, not the previous SKU or quote.
-    let catalog_query = [
-        "search",
-        "category_id",
-        "attribute_filters",
-        "sort_by",
-        "sort_direction",
-        "page",
-        "currency",
-    ]
-    .map(|key| (key, read_route_query_value(&route_context, key)))
-    .into_iter()
-    .chain([("tag_id", route_context.query_value("tag_id").and_then(|tag| {
-        crate::catalog_controls::parse_catalog_tag_id(Some(tag)).ok().flatten().map(|id| id.to_string())
-    }))])
-    .chain([("brand_id", crate::catalog_controls::parse_catalog_brand_id(route_context.query_value("brand_id"))
-        .ok().flatten().map(|id| id.to_string()))])
-    .collect::<Vec<_>>();
+    let mut catalog_query = navigation_fields;
+    catalog_query.push(crate::core::catalog_navigation_page(catalog.page));
 
     view! {
-        <div class="space-y-4">
+        <div class="space-y-4" data-product-catalog-results-loaded="">
             {applied_search}
             {tag_filter}
             {brand_filter}
+            {price_filter}
             {active_filters}
             {toolbar}
             <CatalogCardGrid items=view_model.items locale price_missing_label
-                catalog_query=catalog_query.to_vec() />
+                catalog_query=catalog_query.to_vec() list=list_view />
             {has_links.then(|| view! {
-                <nav aria-label=pagination.navigation class="flex items-center gap-4 text-sm">
-                    {previous.map(|href| view! { <a class="underline" data-product-catalog-link="" href=href rel="prev">{pagination.previous_page}</a> })}
-                    <span>{catalog.page}</span>
-                    {next.map(|href| view! { <a class="underline" data-product-catalog-link="" href=href rel="next">{pagination.next_page}</a> })}
+                <nav aria-label=pagination.navigation>
+                    <ul class="flex flex-wrap items-center gap-2">
+                        {previous.map(|href| view! {
+                            <li><a data-product-catalog-link="" data-product-catalog-page="" href=href rel="prev"
+                                class=button_classes(ButtonVariant::Outline, Size::Sm, None)>{pagination.previous_page}</a></li>
+                        })}
+                        {number_links}
+                        {next.map(|href| view! {
+                            <li><a data-product-catalog-link="" data-product-catalog-page="" href=href rel="next"
+                                class=button_classes(ButtonVariant::Outline, Size::Sm, None)>{pagination.next_page}</a></li>
+                        })}
+                    </ul>
                 </nav>
             })}
         </div>
@@ -1607,11 +1875,12 @@ fn CatalogCardGrid(
     price_missing_label: String,
     #[prop(optional)] catalog_query: Vec<(&'static str, Option<String>)>,
     #[prop(optional)] preview: bool,
+    #[prop(optional)] list: bool,
 ) -> impl IntoView {
     let sale_label = t(locale.as_deref(), "product-list-sale", "Sale");
     let bundle_label = t(locale.as_deref(), "product-selected-bundle", "Bundle");
     view! {
-        <ul role="list" class="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4">
+        <ul role="list" class=if list { "grid grid-cols-1 gap-3" } else { "grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4" }>
             {items.into_iter().map(|product| {
                 let href = format!("{}#product-details", apply_ui_query_pairs(&product.href, &catalog_query));
                 let sale = product.on_sale.then(|| sale_label.clone());
@@ -1621,18 +1890,14 @@ fn CatalogCardGrid(
                     <li class="min-w-0">
                         <article class="h-full">
                             <Card class="h-full gap-0! overflow-hidden rounded-lg py-0! transition hover:border-primary/50 focus-within:border-primary">
-                                <a href=href class="group flex h-full flex-col rounded-lg -outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring">
-                                    <div class="relative flex aspect-square items-center justify-center bg-muted/30 p-3 sm:p-5">
+                                <a href=href class=if list { "group flex h-full min-w-0 items-stretch rounded-lg -outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring" } else { "group flex h-full flex-col rounded-lg -outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring" }>
+                                    <div class=if list { "relative flex aspect-square w-24 shrink-0 self-center items-center justify-center bg-muted/30 p-2 sm:w-36 sm:p-3" } else { "relative flex aspect-square items-center justify-center bg-muted/30 p-3 sm:p-5" }>
                                         {if let Some(image_url) = product.image_url {
                                             view! {
                                                 <img class="h-full w-full object-contain" src=image_url alt=product.image_alt loading="lazy" />
                                             }.into_any()
                                         } else {
-                                            view! {
-                                                <svg aria-hidden="true" class="size-10 text-muted-foreground" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                                                    <path d="m12 2 9 5v10l-9 5-9-5V7l9-5Zm0 10 9-5m-9 5L3 7m9 5v10"/>
-                                                </svg>
-                                            }.into_any()
+                                            view! { <Icon name=IconName::Package size=40 class="text-muted-foreground" /> }.into_any()
                                         }}
                                         {if sale.is_some() || bundle.is_some() {
                                             view! {
@@ -1649,14 +1914,24 @@ fn CatalogCardGrid(
                                             ().into_any()
                                         }}
                                     </div>
-                                    <CardContent class="flex flex-1 flex-col gap-1 p-3! sm:p-4!">
-                                        <p class="break-words text-xs text-muted-foreground">{product.vendor}</p>
-                                        {if preview {
-                                            view! { <h3 class="line-clamp-2 break-words text-sm font-semibold text-card-foreground group-hover:underline group-focus-visible:underline">{product.title}</h3> }.into_any()
+                                    <CardContent class=if list {
+                                        "flex min-w-0 flex-1 flex-col justify-center gap-1 p-3! sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:p-4!"
+                                    } else {
+                                        "flex min-w-0 flex-1 flex-col gap-1 p-3! sm:p-4!"
+                                    }>
+                                        <div class="flex min-w-0 flex-col gap-1">
+                                            <p class="break-words text-xs text-muted-foreground">{product.vendor}</p>
+                                            {if preview {
+                                                view! { <h3 class="line-clamp-2 break-words text-sm font-semibold text-card-foreground group-hover:underline group-focus-visible:underline">{product.title}</h3> }.into_any()
+                                            } else {
+                                                view! { <h4 class="line-clamp-2 break-words text-sm font-semibold text-card-foreground group-hover:underline group-focus-visible:underline">{product.title}</h4> }.into_any()
+                                            }}
+                                        </div>
+                                        <div class=if list {
+                                            "flex min-w-0 flex-wrap items-baseline gap-x-2 pt-1 sm:max-w-[40%] sm:justify-end sm:pt-0 sm:text-end"
                                         } else {
-                                            view! { <h4 class="line-clamp-2 break-words text-sm font-semibold text-card-foreground group-hover:underline group-focus-visible:underline">{product.title}</h4> }.into_any()
-                                        }}
-                                        <div class="mt-auto flex flex-wrap items-baseline gap-x-2 pt-2">
+                                            "mt-auto flex flex-wrap items-baseline gap-x-2 pt-2"
+                                        }>
                                             {match product.price_label {
                                                 Some(price_label) => view! {
                                                     <span class="break-words text-sm font-bold tabular-nums text-card-foreground">{price_label}</span>

@@ -4,7 +4,18 @@ Next.js storefront client package for the `rustok-product` module (`crates/modul
 
 ## Responsibilities
 
-- Renders storefront product catalog grids, featured product sections, and rich product detail views.
+- Renders storefront catalog Grid/List layouts, featured product sections, and rich product detail views.
+  The full catalog toolbar switches layout through `view=list`, preserving the current page and
+  discovery filters. Layout is presentation only and links back from Product detail retain it.
+  Embedded grids and recommendation cards do not inherit the catalog layout.
+  The filter sidebar is collapsed initially on narrow screens and permanent
+  on desktop. Both presentations share one set of controls and URL state.
+- The standalone catalog can switch between the default Grid and `view=list` without
+  resetting the current results page or its controls. Catalog navigation and product
+  return links retain the view; embedded previews keep their existing grid.
+- The standalone catalog supports 12 (default), 24, or 48 products per page.
+  Choosing a different size resets the page, not its discovery controls; the
+  default omits `per_page` from generated links.
 - Provides the built-in Shop overview: up to eight owner-projected root
   category links open the filtered catalog, and up to eight recently published
   products reuse the catalog grid. Category and product reads can fail
@@ -15,6 +26,12 @@ Next.js storefront client package for the `rustok-product` module (`crates/modul
   its ordinary catalog view, even when the preview is empty. The separate full
   catalog link retains the filter and newest-first sorting.
 - Registers the `product-featured-catalog` slot in `home:afterHero`.
+- A fulfilled standalone catalog shows an applied price range alongside other
+  active filters, even when the mobile sidebar is closed or no products match.
+  Removing it keeps the selected currency and other catalog controls.
+- Standalone attribute facets show the first six owner buckets and every selected
+  bucket by default. The disclosure shows only additional buckets already returned
+  by the owner, without affecting counts, links, or the truncation hint.
 - URL-driven facet filtering (`ProductFilters`) with drill-down counting, multi-select toggling,
   and query serialization (`attribute_filters`). The panel requests at most eight distinct, valid
   owner codes in catalog order. Advanced attribute input also accepts open domains and attributes
@@ -70,7 +87,10 @@ Next.js storefront client package for the `rustok-product` module (`crates/modul
   most 24 results; `brand_search` is sidebar state, not a Product filter.
 - Product detail breadcrumbs use clean localized Home and Catalog routes, plus the Product
   owner's primary Category only when the live catalog options supply its exact label. Missing
-  taxonomy leaves the basic trail intact; the separate catalog return keeps discovery filters.
+  taxonomy leaves the basic trail intact. The separate catalog return uses the initial Product
+  link's discovery controls, including the admitted catalog page and sidebar brand search.
+  Product card URLs omit attribute selections over their encoded discovery budget (8 KiB)
+  to reserve space for buyer selectors; the catalog return itself does not impose that budget.
 - A confirmed add retains the Cart drawer and offers a Checkout link beside Open cart while
   the same SKU, buyer, Cart owner and active nonempty Cart are still confirmed and Commerce
   and Cart remain enabled. The link is Cart-owned and pins only its ID; it never starts checkout.
@@ -120,8 +140,13 @@ Next.js storefront client package for the `rustok-product` module (`crates/modul
   page intact. When optional filters or counts fail, the catalog warns
   without hiding published rows. The detail read treats explicit null as a missing product,
   not an omitted response field. Catalog pagination changes only the URL page, falls back to
-  page one for malformed values, and provides a way back from empty later pages. A grid used
-  as an embedded preview does not produce links to another route's pagination.
+  page one for malformed values, and provides a way back from empty later pages.
+  The standalone Product catalog uses the shared compact page window when the
+  owner's total, slice size, and continuation agree; otherwise it shows only
+  adjacent navigation. These links preserve discovery state and do not
+  prefetch other result pages. Page links target the start of the results and
+  move keyboard focus after a successful page change; other catalog controls
+  do not opt into that focus change. Embedded previews do not expose pagination.
   The regular catalog shows the applied search above results, with a quick
   action to clear just that search and start from page one. The category,
   attribute filters, display currency, and sorting are kept. Active attribute

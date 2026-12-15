@@ -11,23 +11,35 @@ const repository = new URL('../../', import.meta.url);
 const owner = 'crates/modules/rustok-newsletter/';
 const manifestPath = 'rustok-module.toml';
 const registryPath = 'contracts/newsletter-fba-registry.json';
+const inventoryPath = 'crates/utils/rustok-migrations/src/lib.rs';
+const manifests = {
+  server: 'apps/server/Cargo.toml',
+  installer: 'crates/utils/rustok-installer-persistence/Cargo.toml',
+  migrator: 'crates/utils/rustok-migrations/Cargo.toml',
+  owner: owner + 'Cargo.toml',
+};
 
 function withFixture(mutate, check) {
   const root = mkdtempSync(join(tmpdir(), 'newsletter-fba-'));
-  const read = (relative) => readFileSync(new URL(owner + relative, repository), 'utf8');
+  const readRoot = (relative) => readFileSync(new URL(relative, repository), 'utf8');
+  const read = (relative) => readRoot(owner + relative);
   const write = (relative, data) => {
-    const path = join(root, owner, relative);
+    const path = join(root, relative);
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, data);
   };
   try {
     const fixture = { registry: JSON.parse(read(registryPath)), manifest: read(manifestPath) };
     fixture.module = read('src/module.rs');
+    fixture.inventory = readRoot(inventoryPath);
+    fixture.cargo = Object.fromEntries(Object.entries(manifests).map(([label, path]) => [label, readRoot(path)]));
     mutate(fixture);
-    for (const path of ['src/ports/mod.rs', 'src/lib.rs', 'ports/src/lib.rs', 'ports/src/embedded.rs']) write(path, read(path));
-    write('src/module.rs', fixture.module);
-    write(registryPath, JSON.stringify(fixture.registry));
-    write(manifestPath, fixture.manifest);
+    for (const path of ['src/ports/mod.rs', 'src/lib.rs', 'ports/src/lib.rs', 'ports/src/embedded.rs']) write(owner + path, read(path));
+    write(owner + 'src/module.rs', fixture.module);
+    write(inventoryPath, fixture.inventory);
+    write(owner + registryPath, JSON.stringify(fixture.registry));
+    write(owner + manifestPath, fixture.manifest);
+    for (const [label, path] of Object.entries(manifests)) write(path, fixture.cargo[label]);
     check(() => verifyNewsletterFba({ root: pathToFileURL(root + sep) }));
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -62,3 +74,45 @@ for (const [label, mutate, expected] of [
     withFixture(mutate, (verify) => assert.throws(verify, expected));
   });
 }
+
+
+function replaceFeatureEdge(fixture, manifest, from, to) {
+  assert.ok(fixture.cargo[manifest].includes(from));
+  fixture.cargo[manifest] = fixture.cargo[manifest].replace(from, to);
+}
+
+for (const [manifest, edge] of [
+  ['server', '"rustok-installer-persistence/newsletter-schema"'],
+  ['installer', '"rustok-migrations/newsletter-schema"'],
+  ['migrator', '"dep:rustok-newsletter"'],
+  ['owner', '"dep:sea-orm-migration"'],
+]) {
+  test(`Newsletter rejects a missing migration edge in the ${manifest} manifest`, () => {
+    withFixture((fixture) => replaceFeatureEdge(fixture, manifest, edge, '"unrelated"'),
+      (verify) => assert.throws(verify, /Newsletter migration wiring/));
+  });
+}
+
+test('Newsletter rejects migration wiring only present in the default server feature', () => {
+  withFixture((fixture) => {
+    const edge = '"rustok-installer-persistence/newsletter-schema"';
+    replaceFeatureEdge(fixture, 'server', edge, '"unrelated"');
+    replaceFeatureEdge(fixture, 'server', 'default = [', `default = [${edge},`);
+  }, (verify) => assert.throws(verify, /mod-newsletter must enable/));
+});
+
+test('Newsletter accepts a package-local server feature alias to the migration feature', () => {
+  withFixture((fixture) => {
+    const edge = '"rustok-installer-persistence/newsletter-schema"';
+    replaceFeatureEdge(fixture, 'server', edge, '"newsletter-boot-schema"');
+    replaceFeatureEdge(fixture, 'server', '[features]', `[features]\nnewsletter-boot-schema = [${edge}]`);
+  }, (verify) => assert.doesNotThrow(verify));
+});
+
+test('Newsletter rejects the migration owner reference if it only appears in a comment', () => {
+  withFixture((fixture) => {
+    const entry = /#\[cfg\(feature = "newsletter-schema"\)\]\s*super::ModuleMigrationSource::from_source\([^)]*NewsletterMigrationSource[^)]*\),/;
+    assert.match(fixture.inventory, entry);
+    fixture.inventory = fixture.inventory.replace(entry, (content) => `/* ${content} */`);
+  }, (verify) => assert.throws(verify, /canonical inventory must select the Newsletter owner source once/));
+});

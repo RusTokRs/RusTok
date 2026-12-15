@@ -149,6 +149,14 @@ pub(crate) mod rule {
         RUST_JSON_STRING_DOUBLE_ENCODING = "P-RUST-JSON-STRING-DOUBLE-ENCODING" => Source,
         RUST_VERSION_CONFLICT_ON_EQUALITY = "P-RUST-VERSION-CONFLICT-ON-EQUALITY" => Source,
         RUST_CONSTANT_DEDUP_KEY = "P-RUST-CONSTANT-DEDUP-KEY" => Source,
+        RUST_FORWARDING_AUTHORITY_OMITTED = "P-RUST-FORWARDING-AUTHORITY-OMITTED" => Source,
+        RUST_FORWARDING_QUERY_PARAMETER_OMITTED = "P-RUST-FORWARDING-QUERY-PARAMETER-OMITTED" => Source,
+        RUST_FORWARDING_CONFIG_LITERAL = "P-RUST-FORWARDING-CONFIG-LITERAL" => Source,
+        RUST_FORWARDING_INPUT_OMITTED = "P-RUST-FORWARDING-INPUT-OMITTED" => Source,
+        RUST_FORWARDING_ARGUMENT_ORDER = "P-RUST-FORWARDING-ARGUMENT-ORDER" => Source,
+        RUST_FORWARDING_DUPLICATE_ARGUMENT = "P-RUST-FORWARDING-DUPLICATE-ARGUMENT" => Source,
+        RUST_AUTH_ERROR_AS_NOT_FOUND = "P-RUST-AUTH-ERROR-AS-NOT-FOUND" => Source,
+        RUST_GRPC_ERROR_STATUS_MISMATCH = "P-RUST-GRPC-ERROR-STATUS-MISMATCH" => Source,
         RUST_COUNT_FOR_EXISTENCE = "P-RUST-COUNT-FOR-EXISTENCE" => Source,
         RUST_DISCARDED_RAW_OWNER = "P-RUST-DISCARDED-RAW-OWNER" => Source,
         RUST_DROP_BLOCKING = "P-RUST-DROP-BLOCKING" => Source,
@@ -275,9 +283,14 @@ struct CatalogReport<'a> {
 
 fn coverage(markdown: &str) -> Result<CatalogReport<'_>, String> {
     static IDS: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"\bP-[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+\b").expect("valid pattern ID regex")
+        Regex::new(r"(?m)^(?:#{1,6}[ \t]+[^\r\n]*?\b(P-[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)\b|\|[ \t]*`?(P-[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)`?[ \t]*\|)")
+            .expect("valid catalog entry regex")
     });
-    let documented: BTreeSet<_> = IDS.find_iter(markdown).map(|id| id.as_str()).collect();
+    let documented: BTreeSet<_> = IDS
+        .captures_iter(markdown)
+        .filter_map(|entry| entry.get(1).or_else(|| entry.get(2)))
+        .map(|id| id.as_str())
+        .collect();
     let active: BTreeMap<_, _> = rule::ACTIVE
         .iter()
         .map(|rule| (rule.id, rule.coverage))

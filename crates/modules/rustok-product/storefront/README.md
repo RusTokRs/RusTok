@@ -23,9 +23,29 @@ wires Cart SSR and the optional buyer assets explicitly.
   actions asynchronously and replaces only Product markup, keeping applied
   values in the URL and restoring them on browser Back/Forward. Plain links
   and GET forms work without JavaScript. Buyer controls, product links and
-  other modules are not intercepted. An unchanged Page Builder category
+  other modules are not intercepted. The toolbar switches Grid/List using
+  `view=list` as presentation state. It retains the current page and scope
+  and does not send the layout to the Product or Pricing owner. Embedded
+  previews remain grids. A successful catalog listing, even without matching
+  products, shows its applied price range above the results. Clearing that
+  range keeps the currency and other discovery filters and starts at page one.
+  The standalone catalog shows 12 (default), 24, or 48 products per page. Size
+  changes start at page one while retaining filters. Catalog pagination numbers
+  are bounded and appear only when the owner total, current slice and next-page flag agree. Otherwise
+  available previous/next links or the empty-page recovery remain. Page links
+  target the start of the results natively; the catalog enhancement focuses
+  and scrolls to results after a successful explicit page change only. A retry
+  retains that behavior without moving the viewport on a failed read.
+  On narrow screens the existing filters are under a native disclosure, closed
+  initially, with a permanent desktop sidebar. Catalog refresh keeps the panel
+  open and restores focus to an equivalent filter control when available.
+  An unchanged Page Builder category
   layout stays mounted; switching to a different published layout uses a
   normal document navigation to deliver its CSP and assets.
+- The standalone catalog keeps the first six values and every selected value
+  visible per attribute. A native disclosure shows additional owner-returned
+  values, not the full domain; any truncation hint stays visible. Catalog AJAX
+  restores open disclosures for the same facet.
 - Request up to eight distinct, valid facet codes in catalog order. The advanced
   attribute input also accepts open domains and attributes outside the counted
   panel, through the same URL selection as the Product list.
@@ -34,9 +54,11 @@ wires Cart SSR and the optional buyer assets explicitly.
   catalog grid continues to show the published results from the selected transport.
   Catalog cards use the shared Leptos UI primitives, a two-column mobile grid,
   and a single link to open the selected buyer panel. That link retains catalog
-  search, filters, sorting, page and display currency without copying the previous
-  product's SKU or quote selectors. The detail panel's Back to catalog link
-  focuses the results on the same page without issuing a new query.
+  search, category, tag, brand, attribute and price filters, brand search,
+  sorting, layout, page and display currency without copying the previous
+  product's SKU, Cart, or quote selectors. Back to catalog opens the mounted
+  catalog results with the same discovery state. The price range rides the
+  detail URL for return navigation only; it does not change the buyer quote.
   Detail breadcrumbs link to the localized home and clean Catalog route.
   A primary category appears only if its exact ID resolves in the existing
   Product catalog options. Its link carries only the category filter, while

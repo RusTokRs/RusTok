@@ -18,7 +18,10 @@ The local functional corrections are:
 - `src/types/number.rs`: plural operand conversion is fallible, validates the
   finite numeric range and visible fraction scale, and uses checked arithmetic
   when restoring minimum fraction digits. Invalid operands become typed resolver
-  errors instead of panics or silently selecting a default variant.
+  errors instead of panics or silently selecting a default variant. The raw
+  plural adapter also rejects unnormalized rounding/dimension options and
+  large integers whose shortest decimal spelling differs from their stored
+  value; the UI NUMBER callback owns normalization before selection.
 - `src/types/number.rs`: plain number stringification bounds minimum-fraction
   padding to the resolver's 1 MiB output limit, avoids allocation amplification,
   and treats zero minimum fraction digits as no additional decimal point.
@@ -135,3 +138,27 @@ comparisons/default scans and attribute comparisons against a shared 4096-step
 budget. Exhaustion reports `ResolutionLimitExceeded` once and stops further
 resolution; raw formatting discards the result and streaming returns an error.
 This is a counted-work proxy, not a bound on arbitrary callback runtime.
+
+The raw resolver now validates authored numeric literals before binary64
+conversion can hide a decimal change. Numeric selectors are admitted before
+any exact or category variant is compared, even when no plural categories are
+present. The high-level UI catalog validator still checks all branches and
+duplicate variants at catalog admission; the raw resolver checks evaluated
+expressions and reached variant keys.
+
+Reported selector failures no longer execute default branches. Unknown callees
+are checked before their arguments; argument evaluation stops on the first
+failure, and a term is never entered with a failed local parameter. Omitted
+term-local selectors still choose their default. These are local evaluation
+barriers; the raw resolver can still collect diagnostics from independent
+placeables when no fatal limit is hit.
+
+Term lookup now resolves the precise value/attribute target before evaluating
+arguments, with the existing counted attribute scan. Failed attribute lookup
+cannot invoke a callback supplied as an argument. Each successful nested term
+still installs its own parameters and restores the caller's frame on return.
+
+Placeable exhaustion is now fatal for raw formatting as well as facade
+lookups: buffered output is discarded and streaming returns a write error
+(already written bytes cannot be recalled). The same single-diagnostic and
+fresh-per-resolution guarantees apply to all three resolver budgets.

@@ -10,7 +10,7 @@ use crate::model::{
 use rustok_graphql::{GraphqlRequest, execute as execute_graphql, graphql_url};
 use serde::{Deserialize, Serialize};
 
-const STOREFRONT_PRODUCTS_QUERY: &str = "query StorefrontProductCatalog($locale: String, $filter: StorefrontProductCatalogFilter) { storefrontProductCatalog(locale: $locale, filter: $filter) { total page perPage hasNext items { id status title handle sellerId vendor productType tags primaryImage { mediaId url altText position } priceFrom { currencyCode amount compareAtAmount onSale } createdAt publishedAt } } }";
+const STOREFRONT_PRODUCTS_QUERY: &str = "query StorefrontProductCatalog($locale: String, $filter: StorefrontProductCatalogFilter) { storefrontProductCatalog(locale: $locale, filter: $filter) { total page perPage hasNext priceFilterAvailable items { id status title handle sellerId vendor productType tags primaryImage { mediaId url altText position } priceFrom { currencyCode amount compareAtAmount onSale } createdAt publishedAt } } }";
 const STOREFRONT_PRODUCT_QUERY: &str = "query StorefrontCommerceProduct($locale: String, $id: UUID, $handle: String, $includePrimaryBrand: Boolean!) { storefrontProduct(locale: $locale, id: $id, handle: $handle) { id status primaryCategoryId sellerId vendor productType tags catalogTags { id name } publishedAt brands { brandId isPrimary } primaryBrand @include(if: $includePrimaryBrand) { id name } images { id mediaId url altText position } translations { locale title handle description } variantAxes { id attributeId name position allowedValues { optionId value position } } variants { id imageId title sku inventoryQuantity inventoryPolicy combinationIdentity axisValues { attributeId optionId } inStock prices { currencyCode amount compareAtAmount onSale } } attributes { code label valueType isLocalized values { text } } } }";
 const STOREFRONT_SAME_BRAND_QUERY: &str = "query StorefrontSameBrand($locale: String, $filter: StorefrontProductCatalogFilter, $brandId: UUID!) { storefrontProductCatalog(locale: $locale, filter: $filter, brandId: $brandId) { items { id title status publishedAt primaryImage { mediaId url altText } } } }";
 const STOREFRONT_RECOMMENDATIONS_QUERY: &str = "query StorefrontProductRecommendations($productId: UUID!, $locale: String, $currencyCode: String) { storefrontProductRecommendations(productId: $productId, locale: $locale, currencyCode: $currencyCode) { related { ...RecommendationCard } accessories { ...RecommendationCard } } } fragment RecommendationCard on GqlStorefrontRelatedProduct { id title handle image { mediaId url altText position } priceFrom { currencyCode amount compareAtAmount onSale } }";
@@ -165,6 +165,12 @@ struct StorefrontProductsFilter {
     /// Display currency of the catalog-card price snapshot.
     #[serde(rename = "currencyCode")]
     currency_code: Option<String>,
+    #[serde(rename = "minPrice", skip_serializing_if = "Option::is_none")]
+    min_price: Option<String>,
+    #[serde(rename = "maxPrice", skip_serializing_if = "Option::is_none")]
+    max_price: Option<String>,
+    #[serde(rename = "probePriceFilter", skip_serializing_if = "Option::is_none")]
+    probe_price_filter: Option<bool>,
     page: Option<u64>,
     #[serde(rename = "perPage")]
     per_page: Option<u64>,
@@ -266,6 +272,9 @@ fn catalog_facets_filter(controls: &CatalogListInput) -> StorefrontProductsFilte
         sort_direction: controls.sort_direction.clone(),
         attribute_filters: controls.attribute_filters.clone(),
         currency_code: controls.currency_code.clone(),
+        min_price: controls.min_price.clone(),
+        max_price: controls.max_price.clone(),
+        probe_price_filter: None,
         page: None,
         per_page: None,
     }
@@ -325,6 +334,9 @@ pub(super) async fn fetch_products(
                 sort_direction: controls.sort_direction,
                 attribute_filters: controls.attribute_filters,
                 currency_code: controls.currency_code,
+                min_price: controls.min_price,
+                max_price: controls.max_price,
+                probe_price_filter: controls.probe_price_filter.then_some(true),
                 page: Some(page),
                 per_page: Some(per_page),
             },

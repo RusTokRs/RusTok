@@ -19,6 +19,10 @@ pub struct CatalogListInput {
     pub category_id: Option<String>,
     pub tag_id: Option<uuid::Uuid>,
     pub brand_id: Option<uuid::Uuid>,
+    pub min_price: Option<String>,
+    pub max_price: Option<String>,
+    pub probe_price_filter: bool,
+    pub per_page: Option<u64>,
     pub sort_by: Option<String>,
     pub sort_direction: Option<String>,
     pub attribute_filters: Vec<String>,
@@ -90,6 +94,10 @@ pub fn build_catalog_list_input(
         category_id: normalize_category_id(category_id),
         tag_id: None,
         brand_id: None,
+        min_price: None,
+        max_price: None,
+        probe_price_filter: false,
+        per_page: None,
         sort_by: normalize_sort_by(sort_by),
         sort_direction: normalize_sort_direction(sort_direction),
         attribute_filters: normalize_attribute_filters(attribute_filters),
@@ -333,5 +341,26 @@ mod tests {
             None,
         );
         assert_eq!(invalid, CatalogListInput::default());
+    }
+}
+
+pub(crate) fn valid_catalog_price_range(min: Option<&str>, max: Option<&str>, currency: Option<&str>) -> bool {
+    fn amount(value: &str) -> Option<u64> {
+        let (whole, fraction) = value.split_once('.').unwrap_or((value, ""));
+        if whole.is_empty() || whole.len() > 10 || !whole.bytes().all(|c| c.is_ascii_digit())
+            || fraction.len() > 6 || !fraction.bytes().all(|c| c.is_ascii_digit())
+            || (value.contains('.') && fraction.is_empty()) {
+            return None;
+        }
+        let fractional = if fraction.is_empty() { 0 } else {
+            fraction.parse::<u64>().ok()? * 10_u64.pow((6 - fraction.len()) as u32)
+        };
+        Some(whole.parse::<u64>().ok()? * 1_000_000 + fractional)
+    }
+    match (min.map(amount), max.map(amount)) {
+        (None, None) => true,
+        (Some(None), _) | (_, Some(None)) => false,
+        (Some(Some(min)), Some(Some(max))) => currency.is_some() && min <= max,
+        _ => currency.is_some(),
     }
 }

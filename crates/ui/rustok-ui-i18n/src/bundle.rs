@@ -152,24 +152,6 @@ fn build_fluent_bundle_with_schema(
             errors: errors.into_iter().map(|e| format!("{e:?}")).collect(),
         }
     })?;
-    // The runtime parser strips comments without checking their syntax. Keep
-    // full-parser diagnostics for suspicious comment declarations without
-    // re-parsing ordinary resources.
-    if ftl_source.lines().any(|line| {
-        line.starts_with('#')
-            && !["#", "##", "###"].iter().any(|prefix| {
-                line.strip_prefix(*prefix)
-                    .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
-            })
-    }) {
-        fluent_syntax::parser::parse(ftl_source).map_err(|(_, errors)| {
-            BundleBuildError::FluentParse {
-                locale: normalized_locale.to_string(),
-                errors: errors.into_iter().map(|e| format!("{e:?}")).collect(),
-            }
-        })?;
-    }
-
     let schemas = extract_entry_schemas(normalized_locale, resource.entries());
     // Retain Fluent's established AddResource diagnostic for conflicts in
     // its identifier namespace, including registered functions.

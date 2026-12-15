@@ -2,8 +2,8 @@
 
 ## Public surface
 
-- Modules: `domain`, `dto`, `entities`, `error`, `graphql`, `migrations`, `model`, `module`, `ports`, `provider`, `services`.
-- Types: `NewsletterModule`, `SubscriberService`, `CampaignService`, `SubscriberPortImpl`, `ContentProviderRegistry`, `NewsletterError`, `NewsletterResult<T>`.
+- Modules: `domain`, `dto`, `entities`, `error`, `graphql`, `migrations`, `model`, `module`, `ports`, `services`.
+- Types: `NewsletterModule`, `SubscriberService`, `CampaignService`, `SubscriberPortImpl`, `NewsletterError`, `NewsletterResult<T>`.
 - Core DTOs & Models: `SubscriberStatus`, `CampaignStatus`, `SubscribeInput`, `CreateCampaignInput`, `ScheduleCampaignInput`, `NewsletterContentItem`, `ContentFetchRequest`.
 
 ## Platform Capability Bindings
@@ -21,7 +21,19 @@
     supply current grants before dispatch. Resolve through `rustok_newsletter_ports::embedded::campaign_port_from_host`:
     it requires the Newsletter runtime extension and the host's effective
     module-policy reader. A disabled tenant is denied before service access.
-    Content reads require `Arc<ContentProviderRegistry>` in the host runtime.
+    For content reads, the campaign and every registered source are checked
+    in the campaign tenant. Missing or uninitialized sources return
+    `newsletter.content_source_unavailable`; a source without an enabled
+    owner returns `newsletter.content_source_disabled`. Newsletter does not
+    return a partial digest. A campaign with no sources returns an empty list.
+    Preview reads validate and canonicalize the caller's request locale before
+    invoking providers. Sources select translations and report their effective
+    locale; this does not set a campaign or subscriber delivery language.
+    Sources may supply a validated `storefront_route` independent of deployment.
+    It is the owner's route key, not an email URL. The storefront host must
+    apply its route mapping and trusted public base; Newsletter does not infer
+    a tenant or storefront from an admin request. The separate `url` field is
+    for sources that already know their canonical absolute URL.
     All three port writes require a non-empty `PortContext.idempotency_key`.
     For the same tenant, actor and operation, an exact retry replays the
     original draft ID or transition acknowledgement while the platform receipt
@@ -32,7 +44,11 @@
     work. A write timeout during commit does not prove rollback: retry the
     exact command with the same key and a fresh budget.
 - **Content Aggregation**:
-  - `ContentProviderRegistry` / `NewsletterContentProvider`: Dynamic digest content aggregator for Blog, Forum, and Products.
+  - Native source modules use `NewsletterContentSources::register` in their
+    standard module runtime-extension hook. The host records the module's
+    identity and rejects duplicate source slugs during startup. Neither
+    Newsletter nor the server needs a dependency on individual sources.
+    This path serves campaign content reads; it does not start email delivery.
 
 ## Domain Collaborations
 - **Core Platform**: Integrates with `rustok-core` module system and `rustok-api` port context and errors.

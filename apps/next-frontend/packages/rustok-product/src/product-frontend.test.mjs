@@ -23,8 +23,9 @@ import {
   storefrontProductSubject,
 } from "./api/products.ts";
 import {
-  catalogAppliedAttributesHref, catalogPageHref, catalogPageTargets, clearCatalogSearchHref, newestPublishedCatalogHref, newestPublishedCatalogSort,
-  normalizeCatalogSort, parseCatalogPage, recoverEmptyCatalogHref, storefrontCatalogReturnHref,
+  catalogAppliedAttributesHref, catalogPageHref, catalogPageTargets, clearCatalogPriceHref, clearCatalogSearchHref, newestPublishedCatalogHref, newestPublishedCatalogSort,
+  catalogPageSizeHref, catalogViewHref, normalizeCatalogSort, parseCatalogPage, parseCatalogPageSize, parseCatalogView, recoverEmptyCatalogHref,
+  resetCatalogFilters, standaloneCatalogCardQuery, standaloneCatalogPageTargets, storefrontCatalogReturnHref, verifiedCatalogLastPage,
 } from "./catalog/pagination.ts";
 import {
   buildProductSpecificationLabels,
@@ -34,6 +35,75 @@ import {
 
 import { appliedCatalogAttributeChips, buildCatalogFacetCodes, serializeAttributeFilters, toggleAttributeFilter } from "./catalog/facets.ts";
 import { productShareUrl } from "./catalog/share.ts";
+import { buyerHref } from "./catalog/buyer.ts";
+
+test("catalog layout keeps discovery and page without carrying buyer state", () => {
+  assert.equal(parseCatalogView("list"), "list");
+  assert.equal(parseCatalogView(["list", "list"]), "grid");
+  assert.equal(parseCatalogView("unexpected"), "grid");
+  const state = {
+    view: "invalid", search: "boots", brand_search: "Acme", min_price: "12.50", currency: "EUR",
+    attribute_filters: "color=red", sort_by: "created_at", cart_id: "private", variant_id: "private",
+  };
+  const url = new URL(catalogViewHref("/ru/products", state, 3, "list"), "https://shop.example");
+  assert.deepEqual(Object.fromEntries(url.searchParams), {
+    search: "boots", brand_search: "Acme", attribute_filters: "color=red", currency: "EUR",
+    min_price: "12.50", sort_by: "created_at", view: "list", page: "3",
+  });
+  assert.equal(new URL(catalogViewHref("/ru/products", url.searchParams, 3, "grid"), url).searchParams.has("view"), false);
+  const reset = new URL(resetCatalogFilters("/ru/products", url.searchParams), url);
+  assert.equal(reset.searchParams.get("view"), "list");
+  assert.equal(reset.searchParams.has("min_price"), false);
+  const back = new URL(storefrontCatalogReturnHref("ru", url.search), url);
+  assert.equal(back.searchParams.get("view"), "list");
+  assert.equal(back.searchParams.get("brand_search"), "Acme");
+});
+
+test("standalone page size resets only the page and round-trips with catalog controls", () => {
+  for (const invalid of [undefined, "12", "024", " 24", "49", "100", ["24", "24"]]) {
+    assert.equal(parseCatalogPageSize(invalid), 12);
+  }
+  assert.equal(parseCatalogPageSize("24"), 24);
+  assert.equal(parseCatalogPageSize("48"), 48);
+  const path = "/ru/products";
+  const origin = "https://shop.example";
+  const query = {
+    search: "winter", brand_search: "Acme", view: "list", sort_by: "created_at",
+    currency: "EUR", min_price: "1.5", attribute_filters: "color=red", page: "4",
+    per_page: ["24", "48"], cart_id: "private",
+  };
+  const changed = new URL(catalogPageSizeHref(path, query, 48), origin);
+  assert.deepEqual(Object.fromEntries(changed.searchParams), {
+    search: "winter", brand_search: "Acme", view: "list", sort_by: "created_at",
+    currency: "EUR", min_price: "1.5", attribute_filters: "color=red", per_page: "48",
+  });
+  assert.equal(new URL(catalogPageSizeHref(path, changed.searchParams, 12), origin).searchParams.has("per_page"), false);
+  assert.equal(new URL(catalogViewHref(path, changed.searchParams, 2, "grid"), origin).searchParams.get("per_page"), "48");
+  assert.equal(new URL(resetCatalogFilters(path, changed.searchParams), origin).searchParams.get("per_page"), "48");
+  const card = storefrontProductHref("ru", "cup", "aaaaaaaa-1111-4444-abcd-111111111111", "EUR", Object.fromEntries(changed.searchParams));
+  const back = new URL(storefrontCatalogReturnHref("ru", new URL(card, origin).search), origin);
+  assert.equal(back.searchParams.get("per_page"), "48");
+  assert.equal(new URL(storefrontCatalogReturnHref("ru", "?per_page=24&per_page=24"), origin).searchParams.has("per_page"), false);
+});
+
+test("removing active price bounds keeps the other catalog scope without a buyer URL cap", () => {
+  const categoryId = "aaaaaaaa-1111-4444-abcd-111111111111";
+  const tagId = "bbbbbbbb-1111-4444-abcd-111111111111";
+  const brandId = "cccccccc-1111-4444-abcd-111111111111";
+  const attrs = Array.from({ length: 6 }, (_, i) => `style${i}=${"é".repeat(256)}`).join(";");
+  for (const range of [{ minPrice: "0.000000" }, { maxPrice: "0" }, { minPrice: "1.230000", maxPrice: "3.50" }]) {
+    const href = clearCatalogPriceHref("/ru/products", {
+      categoryId, tagId, brandId, ...range, currencyCode: "EUR", brandSearch: "Acme",
+      sortBy: "created_at", sortDirection: "asc", view: "list", perPage: 48,
+    }, attrs, "boots");
+    const url = new URL(href, "https://shop.example");
+    assert.deepEqual(Object.fromEntries(url.searchParams), {
+      search: "boots", category_id: categoryId, tag_id: tagId, brand_id: brandId, currency: "EUR",
+      brand_search: "Acme", sort_by: "created_at", sort_direction: "asc", view: "list",
+      per_page: "48", attribute_filters: attrs,
+    });
+  }
+});
 
 test("catalog retry preserves the requested bounded page and normalized controls", () => {
   const category = "aaaaaaaa-1111-4444-abcd-111111111111";
@@ -160,6 +230,19 @@ test("catalog page routes use whole GraphQL Int values and recover after pages d
   assert.deepEqual(catalogPageTargets(2, 12, 25, false, false), { previous: 1, next: null });
   assert.deepEqual(catalogPageTargets(5, 12, 25, false, true), { previous: 1, next: null });
   assert.deepEqual(catalogPageTargets(1, 12, 0, false, true), { previous: null, next: null });
+});
+
+test("numbered catalog jumps require a consistent bounded owner slice", () => {
+  assert.equal(verifiedCatalogLastPage(5, 12, 120, true, 12), 10);
+  assert.equal(verifiedCatalogLastPage(3, 12, 25, false, 1), 3);
+  assert.equal(verifiedCatalogLastPage(3, 12, 25, true, 1), null);
+  assert.equal(verifiedCatalogLastPage(2, 12, 25, true, 1), null);
+  assert.equal(verifiedCatalogLastPage(4, 12, 25, false, 0), null);
+  assert.equal(verifiedCatalogLastPage(1, 0, 25, true, 12), null);
+  assert.equal(verifiedCatalogLastPage(1, 1, 2147483648, true, 1), null);
+  assert.deepEqual(standaloneCatalogPageTargets(2, true, false), { previous: 1, next: 3 });
+  assert.deepEqual(standaloneCatalogPageTargets(4, true, true), { previous: 1, next: null });
+  assert.deepEqual(standaloneCatalogPageTargets(2147483647, true, false), { previous: 2147483646, next: null });
 });
 
 test("shop category cards link the admitted roots and bounded direct children in owner order", () => {
@@ -383,28 +466,51 @@ test("buyer links and the return link round-trip only catalog discovery state", 
   const id = "00000000-0000-0000-0000-000000000001";
   const category = "00000000-0000-0000-0000-000000000002";
   const origin = "https://shop.example";
-  const href = storefrontProductHref("ru", "cup", id, "EUR", {
-    search: "Café & tea", category_id: category, sort_by: "created_at",
-    sort_direction: "asc", attribute_filters: "material=steel", page: "3",
+  const query = {
+    search: "Café & tea", category_id: category, tag_id: id, brand_id: id, brand_search: " Café ",
+    sort_by: "created_at", sort_direction: "asc", attribute_filters: "material=steel",
+    currency: "EUR", min_price: "12.50", max_price: "75", view: "list", page: "2",
     product_id: "other", variant_id: "other", cart_id: "other", return_to: "//other.test",
-  });
+  };
+  const href = storefrontProductHref("ru", "cup", id, "EUR", standaloneCatalogCardQuery(query, 3));
+  assert.equal(query.page, "2", "card link cannot mutate the original query");
+  assert.equal(standaloneCatalogCardQuery(query, 1).page, undefined);
   const product = new URL(href, origin);
   assert.equal(product.searchParams.get("product_id"), id);
   assert.equal(product.searchParams.has("variant_id"), false);
-  product.searchParams.set("variant_id", id);
-  product.searchParams.set("price_list_id", id);
-  const catalog = new URL(storefrontCatalogReturnHref("ru", product.search), origin);
+  const buyerEdit = new URL(buyerHref(product.pathname, product.search, id,
+    { values: {}, variant: null, status: "incomplete" },
+    { currencyCode: "EUR", priceListId: id }, "2"), origin);
+  buyerEdit.searchParams.set("variant_id", id);
+  buyerEdit.searchParams.set("cart_id", id);
+  assert.equal(buyerEdit.searchParams.get("quantity"), "2");
+  const catalog = new URL(storefrontCatalogReturnHref("ru", buyerEdit.search), origin);
   assert.equal(catalog.origin, origin);
   assert.equal(catalog.pathname, "/ru/products");
   assert.deepEqual(Object.fromEntries(catalog.searchParams), {
-    search: "Café & tea", category_id: category, sort_by: "created_at",
-    sort_direction: "asc", attribute_filters: "material=steel", currency: "EUR", page: "3",
+    search: "Café & tea", category_id: category, tag_id: id, brand_id: id, brand_search: "Café",
+    sort_by: "created_at", sort_direction: "asc", attribute_filters: "material=steel",
+    currency: "EUR", min_price: "12.50", max_price: "75", view: "list", page: "3",
   });
   assert.equal(storefrontCatalogReturnHref("en", "?page=2&page=9&category_id=invalid&return_to=//other.test"), "/en/products");
+  assert.equal(storefrontCatalogReturnHref("en", "?brand_search=one&brand_search=two"), "/en/products");
+  assert.equal(storefrontCatalogReturnHref("en", "?brand_search=" + "a".repeat(129)), "/en/products");
+  const attributeFilters = Array.from({ length: 6 }, (_, index) => `style=${"é".repeat(256 - index)}`).join(";");
+  const nearLimit = storefrontProductHref("en", "cup", id, "EUR", {
+    attribute_filters: attributeFilters.split(";").slice(0, 5).join(";"), page: "3",
+  });
+  assert.equal(new URL(nearLimit, origin).searchParams.has("attribute_filters"), true);
   const oversized = storefrontProductHref("en", "cup", id, "EUR", {
-    attribute_filters: "color=" + "é".repeat(1600), page: "3",
+    attribute_filters: attributeFilters, page: "3",
   });
   assert.equal(new URL(oversized, origin).searchParams.has("attribute_filters"), false);
+  // An existing incoming Product URL below the buyer limit must not be truncated again on the way back.
+  const incoming = new URLSearchParams({ attribute_filters: attributeFilters, page: "3", cart_id: id });
+  assert.equal(new URL(storefrontCatalogReturnHref("en", incoming.toString()), origin).searchParams.get("attribute_filters"), attributeFilters);
+  incoming.set("attribute_filters", Array(3).fill(attributeFilters).join(";"));
+  const boundedReturn = new URL(storefrontCatalogReturnHref("en", incoming.toString()), origin);
+  assert.equal(boundedReturn.searchParams.has("attribute_filters"), false);
+  assert.equal(boundedReturn.searchParams.get("page"), "3");
 });
 test("catalog links and the pricing read keep the Product UUID when locale slugs collide", async () => {
   const fallback = "00000000-0000-0000-0000-000000000001";

@@ -2865,3 +2865,293 @@ fn validate_fixture(_: Data) -> bool { true }
         assert_eq!(actual, expected_lines, "{rule}");
     }
 }
+
+
+#[test]
+fn reference_counting_review_stops_on_shadowing_conditional_and_incomplete_uses() {
+    let source = r#"
+fn clean() {
+    let owner = std::sync::Arc::new(value);
+    owner.as_ref();
+}
+fn shadowed() {
+    let owner = std::sync::Arc::new(value);
+    owner.as_ref();
+    let owner = other;
+    owner.as_ref();
+}
+fn conditional() {
+    let owner = std::sync::Arc::new(value);
+    owner.as_ref();
+    #[cfg(feature = "share")]
+    owner.clone();
+}
+fn nested() {
+    let owner = std::sync::Arc::new(value);
+    owner.as_ref();
+    if condition {
+        #[cfg(feature = "share")]
+        owner.clone();
+    }
+}
+"#;
+    let rule = "P-RUST-REFERENCE-COUNTING-OVERUSE";
+    let findings = rustok_doctor::scan_source(Path::new("src/ownership.rs"), source);
+    let actual: Vec<_> = findings.iter().filter(|finding| finding.pattern_id == rule)
+        .map(|finding| finding.line).collect();
+    assert_eq!(actual, [3]);
+
+    // Never report a candidate when its complete suffix exceeds the budget,
+    // even if all inspected prefix statements look harmless.
+    let mut long = String::from("fn long() {\nlet owner = std::sync::Arc::new(value);\nowner.as_ref();\n");
+    for _ in 0..64 {
+        long.push_str("let unrelated = 0;\n");
+    }
+    long.push_str("owner.clone();\n}\n");
+    let findings = rustok_doctor::scan_source(Path::new("src/ownership.rs"), &long);
+    assert!(findings.iter().all(|finding| finding.pattern_id != rule));
+}
+
+#[test]
+fn event_discard_is_advisory_and_excludes_propagated_results() {
+    let source = r#"async fn run() -> Result<(), Error> {
+    let _ = outbox.publish(event).await?;
+    let _ = outbox.publish(event)
+        .await?;
+    let _ = outbox.publish(event).await;
+    outbox.publish(event).await.ok();
+    Ok(())
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
+    let event_findings: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.pattern_id == "P-SILENT-EVENT-DISCARD")
+        .collect();
+    assert_eq!(event_findings.iter().map(|finding| finding.line).collect::<Vec<_>>(), [5, 6]);
+    assert!(event_findings.iter().all(|finding| finding.confidence == rustok_doctor::Confidence::Heuristic));
+}
+
+#[test]
+fn nil_uuid_comparison_is_an_idiom_review_not_a_proven_defect() {
+    let source = r#"fn is_missing(id: Uuid) -> bool {
+    id == Uuid::nil()
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
+    let finding = findings
+        .iter()
+        .find(|finding| finding.pattern_id == "P-NIL-UUID-COMPARE")
+        .expect("nil UUID comparison candidate");
+    assert_eq!(finding.severity, rustok_doctor::Severity::Medium);
+    assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+}
+
+#[test]
+fn length_conversion_advice_preserves_the_target_type() {
+    let source = r#"fn lengths(items: &[u8]) {
+    let a = u64::try_from(items.len()).unwrap();
+    let b = usize::try_from(items.len()).unwrap();
+    let c = i64::try_from(items.len()).unwrap();
+    let d = u32::try_from(items.len()).expect("fits");
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
+    let conversions: Vec<_> = findings.iter().filter(|f| f.pattern_id == "P-TRY-FROM-LEN-PANIC").collect();
+    assert_eq!(conversions.len(), 4);
+    for (finding, severity) in conversions.iter().zip([
+        rustok_doctor::Severity::Medium,
+        rustok_doctor::Severity::Medium,
+        rustok_doctor::Severity::High,
+        rustok_doctor::Severity::High,
+    ]) {
+        assert_eq!(finding.severity, severity);
+        assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+    }
+    assert!(conversions[3].suggested_fix.as_deref().unwrap().contains("Preserve the target integer type"));
+}
+
+#[test]
+fn include_scan_preserves_multiline_positions_and_ignores_literal_text() {
+    let source = r##"const EXAMPLE: &str = r#"include!("fake.rs");"#;
+fn unrelated() { let unrelated_shim = 1; }
+include!(
+    "first.rs"
+);
+mod pricing_shim {}
+include!("second.rs");
+"##;
+    let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
+    let includes: Vec<_> = findings.iter().filter(|f| f.pattern_id == "P-ZERO-INCLUDE").map(|f| f.line).collect();
+    assert_eq!(includes, [3, 7]);
+    let shadow: Vec<_> = findings.iter().filter(|f| f.pattern_id == "P-SHADOW-MACRO-HIJACK").collect();
+    assert_eq!(shadow.len(), 1);
+    assert_eq!(shadow[0].line, 7);
+    assert_eq!(shadow[0].confidence, rustok_doctor::Confidence::Heuristic);
+}
+
+#[test]
+fn lease_owner_format_is_a_review_candidate_not_proof_of_collision() {
+    let source = r#"fn run() {
+    claim_lease(format!("worker-{}", instance_id));
+    let example = "claim_lease(format!(\"worker-{}\", id))";
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
+    let leases: Vec<_> = findings.iter().filter(|f| f.pattern_id == "P-DISTRIBUTED-LEASE-OWNER").collect();
+    assert_eq!(leases.len(), 1);
+    assert_eq!(leases[0].line, 2);
+    assert_eq!(leases[0].confidence, rustok_doctor::Confidence::Heuristic);
+}
+
+#[test]
+fn unsafe_rationale_requires_a_real_comment_at_the_correct_block() {
+    let source = r##"fn run(p: *const u32) {
+    let missing = unsafe { let _ = "SAFETY: fake"; *p };
+    // SAFETY: pointer must remain valid for this access.
+    let documented = unsafe { *p };
+    let unrelated = unsafe { *p };
+    /* SAFETY: next access uses the same valid pointer. */
+    let block_comment = unsafe { *p };
+    let inside = unsafe {
+        /* SAFETY: pointer is valid for this access. */
+        *p
+    };
+}
+"##;
+    let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
+    let missing: Vec<_> = findings.iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-UNSAFE-BLOCK-INVARIANT")
+        .map(|finding| finding.line)
+        .collect();
+    assert_eq!(missing, [2, 5]);
+}
+
+#[test]
+fn production_ast_visitors_exclude_nested_test_only_expressions() {
+    let source = r#"extern "C" fn test_only_panic() {
+    #[cfg(test)]
+    { panic!("fixture"); }
+    match value {
+        #[cfg(test)]
+        0 => maybe().unwrap(),
+        _ => (),
+    }
+}
+extern "C" fn production_panic() {
+    #[cfg(any(test, feature = "optional"))]
+    panic!("also production");
+}
+impl Drop for Resource {
+    fn drop(&mut self) {
+        #[cfg(test)]
+        { std::thread::sleep(duration); panic!("fixture"); }
+        match value {
+            #[cfg(test)]
+            0 => std::thread::sleep(duration),
+            _ => (),
+        }
+        std::thread::sleep(duration);
+    }
+}
+async fn select_review() {
+    #[cfg(test)]
+    { tokio::select! { _ = writer.write_all(bytes) => {} } }
+    tokio::select! { _ = writer.write_all(bytes) => {} }
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
+    for (rule, lines) in [
+        ("P-RUST-FFI-UNWIND-BOUNDARY", &[10][..]),
+        ("P-RUST-DROP-BLOCKING", &[23][..]),
+        ("P-RUST-DROP-PANIC", &[][..]),
+        ("P-RUST-SELECT-CANCEL-UNSAFE", &[29][..]),
+    ] {
+        let actual: Vec<_> = findings.iter().filter(|f| f.pattern_id == rule)
+            .map(|f| f.line).collect();
+        assert_eq!(actual, lines, "{rule}");
+    }
+}
+
+#[test]
+fn lock_order_index_uses_earlier_methods_and_respects_conditional_barriers() {
+    let source = r#"impl Store {
+    fn first(&self) {
+        let a = self.a.lock();
+        let b = self.b.lock();
+    }
+    fn same_order(&self) {
+        let a = self.a.lock();
+        let b = self.b.lock();
+    }
+    fn conditional(&self) {
+        let b = self.b.lock();
+        #[cfg(feature = "release")]
+        drop(b);
+        let a = self.a.lock();
+    }
+    fn shadow(&self) {
+        let b = self.b.lock();
+        let b = 0;
+        drop(b);
+        let a = self.a.lock();
+    }
+    #[cfg(feature = "other")]
+    fn conditional_method(&self) {
+        let b = self.b.lock();
+        let a = self.a.lock();
+    }
+    fn reverse(&self) {
+        let b = self.b.lock();
+        let a = self.a.lock();
+    }
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/store.rs"), source);
+    let cycles: Vec<_> = findings.iter().filter(|f| f.pattern_id == "P-RUST-LOCK-ORDER-CYCLE").collect();
+    assert_eq!(cycles.len(), 1);
+    assert_eq!(cycles[0].line, 29);
+    assert!(cycles[0].message.contains("'first'"));
+    assert!(cycles[0].message.contains("'reverse'"));
+}
+
+#[test]
+fn thiserror_sources_follow_field_selection_not_textual_proximity() {
+    let source = r#"#[derive(
+    Debug, thiserror::Error
+)]
+struct TextError {
+    source: String,
+}
+#[derive(thiserror::Error)]
+struct RawText { r#source: String }
+#[derive(thiserror::Error)]
+struct ExplicitCause {
+    source: String,
+    #[source]
+    cause: std::io::Error,
+}
+#[derive(thiserror::Error)]
+enum Variants {
+    Text { source: Box<str> },
+    Raw { r#source: String },
+    Explicit { #[source] details: String },
+    Borrowed { source: &'static str },
+    Real { source: std::io::Error },
+}
+#[derive(thiserror::Error)]
+struct InvalidAttribute {
+    #[source(false)]
+    source: String,
+}
+struct Ordinary { source: String }
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/errors.rs"), source);
+    let collisions: Vec<_> = findings.iter()
+        .filter(|f| f.pattern_id == "P-THISERROR-SOURCE-FIELD-COLLISION")
+        .collect();
+    assert_eq!(collisions.iter().map(|f| f.line).collect::<Vec<_>>(), [5, 17, 19, 20, 26]);
+    assert!(collisions.iter().all(|f| f.confidence == rustok_doctor::Confidence::Heuristic));
+    assert!(collisions.iter().all(|f| f.evidence == rustok_doctor::Evidence::Ast
+        && !f.suggested_fix.as_deref().unwrap_or("").contains("source(false)")));
+}

@@ -72,7 +72,7 @@ pub struct Finding {
 
 struct Scan<'a> {
     file: String,
-    lines: Vec<source::SourceLine<'a>>,
+    lines: &'a [source::SourceLine<'a>],
     findings: Vec<Finding>,
     test_file: bool,
     build_file: bool,
@@ -98,15 +98,7 @@ impl Scan<'_> {
             rule_name,
             severity,
             confidence: if pattern_id == ZERO_INCLUDE
-                || pattern_id == SHADOW_MACRO_HIJACK
-                || pattern_id == TRY_FROM_LEN_PANIC
                 || pattern_id == MIGRATION_PANIC
-                || pattern_id == DISTRIBUTED_LEASE_OWNER
-                || pattern_id == NIL_IDENTITY_FALLBACK
-                || pattern_id == NIL_UUID_COMPARE
-                || pattern_id == SQLITE_UNLOCKED_RACE
-                || pattern_id == SILENT_EVENT_DISCARD
-                || pattern_id == THISERROR_SOURCE_FIELD_COLLISION
                 || pattern_id == DEV_DEP_PROD_LEAK
             {
                 Confidence::High
@@ -153,7 +145,7 @@ fn closing(open: u8) -> Option<u8> {
     }
 }
 
-fn discarded_result_propagates(statement: &str) -> bool {
+fn discarded_result_propagates(statement: &str) -> Option<bool> {
     let mut delimiters = Vec::new();
     for (offset, byte) in statement.bytes().enumerate() {
         if let Some(end) = closing(byte) {
@@ -161,10 +153,10 @@ fn discarded_result_propagates(statement: &str) -> bool {
         } else if delimiters.last() == Some(&byte) {
             delimiters.pop();
         } else if byte == b';' && delimiters.is_empty() {
-            return statement[..offset].trim_end().ends_with('?');
+            return Some(statement[..offset].trim_end().ends_with('?'));
         }
     }
-    false
+    None
 }
 
 fn bare_result_error_type(line: &str) -> Option<&'static str> {
@@ -473,6 +465,15 @@ pub fn scan_crate_source(
     content: &str,
     dev_only_crates: &BTreeSet<String>,
 ) -> Vec<Finding> {
+    scan_crate_source_with_status(path, content, dev_only_crates).0
+}
+
+/// Keep the public finding-only API while exposing incomplete AST coverage to the CLI.
+pub(crate) fn scan_crate_source_with_status(
+    path: &Path,
+    content: &str,
+    dev_only_crates: &BTreeSet<String>,
+) -> (Vec<Finding>, Option<String>) {
     let file = source::report_path(path);
     let name = path
         .file_name()
@@ -483,7 +484,12 @@ pub fn scan_crate_source(
         .components()
         .map(|part| part.as_os_str().to_string_lossy().to_lowercase())
         .collect();
-    let parsed = syn::parse_file(content).ok();
+    let parsed = syn::parse_file(content);
+    let ast_error = parsed
+        .as_ref()
+        .err()
+        .map(|error| format!("line {}: {error}", error.span().start().line));
+    let parsed = parsed.ok();
     let file_test_attribute = parsed
         .as_ref()
         .is_some_and(|file| ast::is_test_item(&file.attrs));
@@ -518,9 +524,10 @@ pub fn scan_crate_source(
         || parts
             .iter()
             .any(|part| matches!(part.as_str(), "cli" | "bin" | "xtask" | "rustok-doctor"));
+    let lines = source::lines(content);
     let mut scan = Scan {
         file,
-        lines: source::lines(content),
+        lines: &lines,
         findings: Vec::new(),
         test_file,
         build_file: name == "build.rs" || parts.iter().any(|part| part == "examples"),
@@ -546,17 +553,31 @@ pub fn scan_crate_source(
     let has_bounded_facts = re!(r"\b\w+_(?:present|length|len|non_nil|kind)\s*=").is_match(&syntax)
         || re!(r"(?s)\btracing\s*::\s*(?:trace|debug|info|warn|error)!\s*\([^;]*\b\w+_(?:present|length|len|non_nil|kind)\b")
             .is_match(&syntax);
-    let trigger_candidates = if scan.migration {
-        let code = scan
-            .lines
+    let code = if scan.migration || syntax.contains("include") {
+        scan.lines
             .iter()
             .map(|line| line.code.as_str())
             .collect::<Vec<_>>()
-            .join("\n");
+            .join("\n")
+    } else {
+        String::new()
+    };
+    let includes: BTreeMap<_, _> = re!(r#"\binclude\s*!\s*\(\s*"([^"\\]+\.rs)"\s*\)"#)
+        .captures_iter(&code)
+        .filter_map(|capture| {
+            let matched = capture.get(0)?;
+            let included = capture.get(1)?;
+            syntax.as_bytes().get(matched.start())
+                .is_some_and(|byte| !byte.is_ascii_whitespace())
+                .then_some((matched.start(), (matched.as_str(), included.as_str())))
+        })
+        .collect();
+    let trigger_candidates = if scan.migration {
         sql::column_update_triggers(&code, &syntax)
     } else {
         Vec::new()
     };
+    let mut has_shadow_shim = false;
     let mut offset = 0;
     let mut depth = 0usize;
     let test_attribute_lines = parsed.as_ref().map(ast::test_attribute_lines);
@@ -569,17 +590,15 @@ pub fn scan_crate_source(
     let mut static_delimiters = Vec::new();
     let mut async_depth = None;
     let mut pending_async = false;
-    let mut thiserror_depth = None;
-    let mut pending_thiserror = false;
     let mut in_fn_params = false;
     let mut fn_param_parens = 0usize;
     let mut guards: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     let mut sql_bindings = BTreeMap::new();
 
-    for index in 0..scan.lines.len() {
+    for (index, line) in lines.iter().enumerate() {
         let line_number = index + 1;
-        let syntax_line = scan.lines[index].syntax.clone();
-        let comment = scan.lines[index].comment.clone();
+        let syntax_line = line.syntax.as_str();
+        let comment = line.comment.as_str();
         let code_part = syntax_line.trim();
         let line_start = offset;
         let statement_offset = line_start + syntax_line.len() - syntax_line.trim_start().len();
@@ -597,9 +616,7 @@ pub fn scan_crate_source(
             && test_scopes.is_empty()
             && !pending_test
             && !test_attribute
-            && trigger_candidates
-                .iter()
-                .any(|position| *position >= line_start && *position < offset)
+            && has_offset(&trigger_candidates, line_start, offset)
         {
             scan.add(line_number, TRIGGER_ROW_CHANGE, "Column-Filtered Update Trigger", Severity::High,
                 "Column-filtered AFTER UPDATE trigger may miss changes made by a BEFORE trigger. Check the active migration chain and database semantics.",
@@ -634,7 +651,7 @@ pub fn scan_crate_source(
             let marker = re!(r"\b(?:todo|unimplemented)\s*!\s*[(\[{]")
                 .find(code_part)
                 .or_else(|| {
-                    re!(r"(?i)\b(?:FIXME|TODO|XXX)\b|in production you'd|not production(?: ready)?|dummy implementation|stub for now").find(&comment)
+                    re!(r"(?i)\b(?:FIXME|TODO|XXX)\b|in production you'd|not production(?: ready)?|dummy implementation|stub for now").find(comment)
                 });
             if let Some(marker) = marker {
                 scan.add(
@@ -727,41 +744,6 @@ pub fn scan_crate_source(
                 pending_static = false;
             } else {
                 pending_static = !terminated;
-            }
-        }
-
-        let thiserror_derive =
-            re!(r"#\s*\[\s*derive\s*\([^]]*\b(?:thiserror::)?Error\b").is_match(code_part);
-        if thiserror_derive {
-            pending_thiserror = true;
-        }
-        if pending_thiserror {
-            if opens > 0 {
-                thiserror_depth = Some(depth);
-                pending_thiserror = false;
-            } else if code_part.contains(';') {
-                pending_thiserror = false;
-            }
-        }
-        if thiserror_depth.is_some()
-            && !test_context
-            && re!(r"\bsource\s*:\s*(?:String|&str|Box<str>)\b").is_match(code_part)
-        {
-            let has_source_false = code_part.contains("#[source(false)]")
-                || scan.lines[..index]
-                    .iter()
-                    .rev()
-                    .take(3)
-                    .any(|prev| prev.syntax.contains("#[source(false)]"));
-            if !has_source_false {
-                scan.add(
-                    line_number,
-                    THISERROR_SOURCE_FIELD_COLLISION,
-                    "Colliding thiserror Source Field",
-                    Severity::High,
-                    "Field named 'source' with a String type inside a #[derive(thiserror::Error)] type. thiserror treats 'source' as the error cause (std::error::Error::source), causing E0599 compilation error.",
-                    "Rename field to 'message', 'details', or annotate it with #[source(false)].",
-                );
             }
         }
 
@@ -913,16 +895,19 @@ pub fn scan_crate_source(
                 async_depth,
                 depth,
                 statement_offset,
-                line_start,
-                line_end: offset,
                 reactive: &reactive,
-                publications: &publications,
+                publication: has_offset(&publications, line_start, offset),
+                include: includes.range(line_start..offset).next().map(|(_, value)| *value),
+                has_shadow_shim,
                 has_unprepared_sql,
                 has_bounded_facts,
                 dev_only_crates,
             },
             &mut sql_bindings,
         );
+
+        has_shadow_shim |= !test_context
+            && re!(r"\b(?:mod\s+\w+_shim\b|macro_rules\s*!\s*(?:format|println)\b)").is_match(code_part);
 
         depth = depth.saturating_add(opens).saturating_sub(closes);
         guards.retain(|_, guard| guard.1 <= depth);
@@ -940,16 +925,13 @@ pub fn scan_crate_source(
         if static_depth.is_some_and(|scope| depth <= scope) {
             static_depth = None;
         }
-        if thiserror_depth.is_some_and(|scope| depth <= scope) {
-            thiserror_depth = None;
-        }
     }
     if !scan.vendored
         && let Some(parsed) = parsed
     {
         for finding in ast::scan(
             &parsed,
-            content,
+            &lines,
             scan.test_file,
             !scan.test_file && !scan.build_file,
         ) {
@@ -970,7 +952,14 @@ pub fn scan_crate_source(
             });
         }
     }
-    scan.findings
+    (scan.findings, if scan.vendored { None } else { ast_error })
+}
+
+// Both offset lists are ordered by the source position.
+fn has_offset(positions: &[usize], start: usize, end: usize) -> bool {
+    positions
+        .get(positions.partition_point(|position| *position < start))
+        .is_some_and(|position| *position < end)
 }
 
 struct RuleContext<'a> {
@@ -981,10 +970,10 @@ struct RuleContext<'a> {
     async_depth: Option<usize>,
     depth: usize,
     statement_offset: usize,
-    line_start: usize,
-    line_end: usize,
     reactive: &'a [usize],
-    publications: &'a [usize],
+    publication: bool,
+    include: Option<(&'a str, &'a str)>,
+    has_shadow_shim: bool,
     has_unprepared_sql: bool,
     has_bounded_facts: bool,
     dev_only_crates: &'a BTreeSet<String>,
@@ -1003,56 +992,35 @@ fn check_rules(
         async_depth,
         depth,
         statement_offset,
-        line_start,
-        line_end,
         reactive,
-        publications,
+        publication,
+        include,
+        has_shadow_shim,
         has_unprepared_sql,
         has_bounded_facts,
         dev_only_crates,
     } = context;
     let number = index + 1;
-    let code = scan.lines[index].code.clone();
-    let syntax = scan.lines[index].syntax.clone();
+    let lines = scan.lines;
+    let code = lines[index].code.as_str();
+    let syntax = lines[index].syntax.as_str();
     let text = syntax.trim();
 
-    let include = re!(r#"\binclude\s*!\s*\(\s*"([^"\\]+\.rs)"\s*\)"#);
-    if !test_context && !scan.build_file && syntax.contains("include") {
-        let end = scan.lines.len();
-        let code_window = scan.lines[index..end]
-            .iter()
-            .map(|line| line.code.as_str())
-            .collect::<Vec<_>>()
-            .join("\n");
-        let syntax_window = scan.lines[index..end]
-            .iter()
-            .map(|line| line.syntax.as_str())
-            .collect::<Vec<_>>()
-            .join("\n");
-        if let Some(found) =
-            matched_with_literals(include, &code_window, &syntax_window).filter(|found| {
-                found
-                    .get(0)
-                    .is_some_and(|matched| matched.start() < code.len())
-            })
-        {
-            let included = &found[1];
-            let module = Path::new(included)
-                .file_stem()
-                .and_then(|value| value.to_str())
-                .unwrap_or(included);
-            scan.add(number, ZERO_INCLUDE, "Zero Include Slop", Severity::High,
-                format!("Forbidden file-stitching macro '{}'. Use canonical 'mod ...;' and public exports.", &found[0]),
-                format!("Declare mod {module}; and expose only the required items."));
+    if !test_context && !scan.build_file
+        && let Some((matched, included)) = include
+    {
+        let module = Path::new(included)
+            .file_stem()
+            .and_then(|value| value.to_str())
+            .unwrap_or(included);
+        scan.add(number, ZERO_INCLUDE, "Zero Include Slop", Severity::High,
+            format!("Forbidden file-stitching macro '{}'. Use canonical 'mod ...;' and public exports.", matched),
+            format!("Declare mod {module}; and expose only the required items."));
 
-            let has_shadow_shim = scan.lines[..index].iter().any(|prev| {
-                prev.syntax.contains("_shim") || prev.syntax.contains("macro_rules! format")
-            });
-            if has_shadow_shim {
-                scan.add(number, SHADOW_MACRO_HIJACK, "Shadow Macro & Module Include Hijack", Severity::High,
-                    format!("Shadow module or macro hijacking before include!('{}'). Local shims or macros used to alter ambient scope.", included),
-                    "Refactor underlying code with explicit typed parameters, traits, or error boundaries.");
-            }
+        if has_shadow_shim {
+            scan.add(number, SHADOW_MACRO_HIJACK, "Shadow Macro & Module Include Hijack", Severity::High,
+                format!("Possible ambient module or macro shadowing before include!('{}'). Verify whether the included source resolves through the local definition.", included),
+                "Verify name resolution and use explicit typed interfaces where ambient scope changes behavior.");
         }
     }
 
@@ -1143,7 +1111,7 @@ fn check_rules(
                     }
                 }
             }
-            let propagates = discarded_result_propagates(&statement);
+            let propagates = discarded_result_propagates(&statement).unwrap_or(false);
             if !propagates {
                 if let Some(capture) = re!(r"\blet\s+_\s*=\s*(?:\w+\.)?(?:transaction|txn|tx)\s*\.\s*(rollback|commit)\s*\(\s*\)\s*\.\s*await\b").captures(&statement) {
                 let operation = &capture[1];
@@ -1344,14 +1312,20 @@ fn check_rules(
             }
         }
 
-        if re!(r"\b(?:u64|usize|i64|u32)\s*::\s*try_from\s*\([^)]*\.len\(\)\s*\)\s*\.(?:expect|unwrap)\b").is_match(text) {
+        if let Some(capture) = re!(r"\b(u64|usize|i64|u32)\s*::\s*try_from\s*\([^)]*\.len\(\)\s*\)\s*\.(?:expect|unwrap)\b").captures(text) {
+            let target = &capture[1];
+            let (severity, fix) = match target {
+                "u64" => (Severity::Medium, "If the length is usize and the target width is at most 64 bits, a widening cast to u64 is lossless. Otherwise handle the conversion error."),
+                "usize" => (Severity::Medium, "If the length is already usize, remove the redundant conversion. Otherwise retain the target type and handle conversion failure."),
+                _ => (Severity::High, "Preserve the target integer type. Check the admitted length and propagate or handle the conversion error; do not replace a narrowing conversion with an unchecked cast."),
+            };
             scan.add(
                 number,
                 TRY_FROM_LEN_PANIC,
-                "Infallible Length Cast Panic Risk",
-                Severity::High,
-                "Using fallible try_from().expect() on .len(). Casting 'len as u64' is infallible on 32- and 64-bit systems.",
-                "Replace with 'value.len() as u64' to eliminate panic paths.",
+                "Length Conversion Panic Candidate",
+                severity,
+                format!("A length conversion to {target} is unwrapped. Verify the source type, target width and admitted range."),
+                fix,
             );
         }
 
@@ -1369,14 +1343,18 @@ fn check_rules(
             );
         }
 
-        if re!(r#"\b(?:claim_lease|claim_execution|acquire_lease)\s*\([^)]*format!\s*\(\s*"worker-[^"]*"\s*,[^)]*\)"#).is_match(text) {
+        if matched_with_literals(
+            re!(r#"\b(?:claim_lease|claim_execution|acquire_lease)\s*\([^;)]*format!\s*\(\s*"worker-[^"]*"\s*,[^;)]*\)"#),
+            code,
+            syntax,
+        ).is_some() {
             scan.add(
                 number,
                 DISTRIBUTED_LEASE_OWNER,
                 "Non-Unique Distributed Lease Owner",
                 Severity::High,
-                "Lease owner uses a process-local counter. Across concurrent replicas this causes split-brain and competing writers under the same owner token.",
-                "Include a per-instance Uuid::new_v4() or storage-issued fencing token in the lease_owner string.",
+                "Lease owner uses a worker-prefixed format string. Verify whether its arguments provide instance-level uniqueness and whether fencing is required.",
+                "Use a stable unique owner identity for the lease lifetime and enforce the storage fencing contract where required.",
             );
         }
 
@@ -1444,7 +1422,21 @@ fn check_rules(
         }
 
         if !test_context
-            && (re!(r"\blet\s+_\s*=\s*[^;]*(?:event_dispatcher|outbox|events_port|event_sink)\s*\.\s*(?:dispatch|publish|enqueue)\s*\(").is_match(text)
+            && (re!(r"\blet\s+_\s*=\s*[^;]*(?:event_dispatcher|outbox|events_port|event_sink)\s*\.\s*(?:dispatch|publish|enqueue)\s*\(")
+                .find(text)
+                .is_some_and(|matched| {
+                    let mut statement = text[matched.start()..].to_owned();
+                    let mut propagates = discarded_result_propagates(&statement);
+                    for following in scan.lines.iter().skip(index + 1).take(5) {
+                        if propagates.is_some() {
+                            break;
+                        }
+                        statement.push(' ');
+                        statement.push_str(following.syntax.trim());
+                        propagates = discarded_result_propagates(&statement);
+                    }
+                    propagates == Some(false)
+                })
                 || re!(r"[A-Za-z_]\w*\s*\.\s*(?:publish|enqueue)\s*\([^)]*\)\s*\.await\s*\.\s*ok\s*\(\s*\)\s*;").is_match(text))
         {
             scan.add(
@@ -1452,8 +1444,8 @@ fn check_rules(
                 SILENT_EVENT_DISCARD,
                 "Silent Domain Event Discard",
                 Severity::High,
-                "Silent discarding of event publication via 'let _ =' or '.ok()'. Failed event dispatch causes state desynchronization.",
-                "Propagate publication error with '?' or handle failure with transactional rollback.",
+                "Possible discarded event publication result via 'let _ =' or '.ok()'. Verify the result type and delivery contract.",
+                "Propagate required publication failures or handle them according to the owner delivery contract.",
             );
         }
 
@@ -1483,7 +1475,7 @@ fn check_rules(
     }
 
     if !test_context && (re!(r"\b(?:[A-Z0-9_]+_)?SHORT_ID_LEN(?:GTH)?\s*(?::\s*usize)?\s*=\s*12\b|\.\s*simple\s*\(\s*\)\s*\.\s*to_string\s*\(\s*\)\s*\[\s*0?\s*\.\.\s*12\s*\]").is_match(text)
-        || re!(r#"(?i)\b(?:route_)?short_(?:id|identity)"?\s+VARCHAR\s*\(\s*12\s*\)"#).is_match(&code))
+        || re!(r#"(?i)\b(?:route_)?short_(?:id|identity)"?\s+VARCHAR\s*\(\s*12\s*\)"#).is_match(code))
     {
         scan.add(number, ID_ENTROPY, "Bounded Identifier Entropy", Severity::Medium,
             "Possible 12-hex identifier. Verify generator entropy and the uniqueness scope.",
@@ -1537,8 +1529,8 @@ fn check_rules(
         let hint = re!(
             r#"(?i)(?:duplicate|unique|violates|constraint|foreign\s*key|not-null|23505|23503|23502|23514|42P01|P0001|deadlock|syntax\s*error|relation\s*"\w+"\s*does\s*not\s*exist)"#
         );
-        if matched_with_literals(direct, &code, &syntax).is_some()
-            || matched_with_literals(generic, &code, &syntax)
+        if matched_with_literals(direct, code, syntax).is_some()
+            || matched_with_literals(generic, code, syntax)
                 .is_some_and(|captures| hint.is_match(&captures[1]))
         {
             scan.add(number, SQLSTATE_DISCRIM, "SQLSTATE Error Mapping", Severity::High,
@@ -1622,8 +1614,8 @@ fn check_rules(
                 NIL_IDENTITY_FALLBACK,
                 "Critical Identity Fallback Leakage",
                 Severity::Critical,
-                "Defaulting critical identity to Nil/Default UUID. Missing entity authority must fail closed.",
-                "entity_id.ok_or(DomainError::IdentityRequired)?",
+                "Possible default identity fallback. Verify the value type and whether absence must fail closed.",
+                "Propagate missing required identity or preserve an explicitly documented optional/default identity contract.",
             );
         }
         if is_ui {
@@ -1636,8 +1628,8 @@ fn check_rules(
                 number,
                 NIL_UUID_COMPARE,
                 "Nil UUID Direct Equality Comparison",
-                Severity::High,
-                "Comparing UUID directly with Uuid::nil() via == or !=. Use .is_nil() or !.is_nil().",
+                Severity::Medium,
+                "Direct comparison with Uuid::nil(). For a uuid::Uuid value, consider the equivalent idiomatic .is_nil() check.",
                 "id.is_nil() / !id.is_nil()",
             );
         }
@@ -1729,10 +1721,7 @@ fn check_rules(
                 }
             }
         }
-        if publications
-            .iter()
-            .any(|offset| *offset >= line_start && *offset < line_end)
-        {
+        if publication {
             scan.add(number, OUTBOX_DETACHED, "Transactional Outbox Decoupling", Severity::High,
                 "Direct publication in a function with transaction evidence. Verify which mutation the event represents.",
                 "Write events for the mutation through the owner outbox in the same transaction.");

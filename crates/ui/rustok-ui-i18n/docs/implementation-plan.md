@@ -555,3 +555,89 @@ function/term calls, arguments, variant scans and attribute scans in a shared
 Regression sources cover numeric-only callback trees, streaming, variant and
 attribute searches, facade errors and subsequent successful resolutions.
 This policy is not a wall-clock limit; runtime verification remains open.
+
+### Fractional precision inheritance
+
+An explicit minimum fractional precision is a padding floor for decimal NUMBER,
+not an instruction to erase a literal or nested NUMBER's visible fractional
+scale. Preserve inherited scale up to the explicit maximum before normalizing
+the selector. Regression sources exercise eager, lazy and prepared lookup,
+maximum clamping and plural selection. Runtime verification remains open.
+
+### Targeted DateTime / TimeZone parity follow-up
+
+IANA time-zone names now accept ASCII case variations in both the direct formatter
+and Fluent DATETIME admission/runtime, matching Intl identifier comparison. The
+bounded bundled chrono-tz database remains the authority; invalid zones and DST
+ambiguities remain typed failures. Direct and catalog regressions were added.
+Scoped Rust verification is pending maintainer execution.
+
+The strict temporal input follow-up reuses the zoned ISO parser for unzoned
+DATETIME strings: offset-bearing values are displayed in UTC, offset-free
+wall times retain their fields, and fractional seconds share the same bounded
+grammar. Catalog admission and runtime use the same resolver. The Rust tests
+are pending execution.
+
+The Fluent DATETIME runtime follow-up applies the existing safe-number admission
+contract in the callback itself, including direct raw bundle formatting. Regression
+sources cover malformed raw FluentNumber options, fallback source-catalog locale,
+and terminal date/time errors in eager, lazy and prepared catalogs. No new host
+context or cache owner is introduced. Scoped verification remains pending.
+
+Calendar systems follow-up: direct date/time formatting now uses ICU4X's strict
+preference conversion instead of silently discarding invalid known preference
+values (this does not prove support for every syntactically valid numbering system). Calendar conversion and hour-cycle/numbering-system regression sources
+were added. The catalog locale remains extension-free; Fluent calendar overrides
+and exact cross-engine calendar/data parity are not implemented by this change.
+Scoped verification is pending.
+
+Fluent calendar preference follow-up: literal calendar, hourCycle and numberingSystem
+options use ICU4X's typed preferences in admission and runtime. Overrides preserve the
+source-catalog language. The default style cache is unchanged; an additional bounded
+64-entry per-bundle preference cache releases its lock before ICU construction and
+formatting. Exact supported data and runtime verification remain pending.
+
+Plural rules follow-up: the vendored ICU4X raw operand adapter rejects
+unnormalized rounding/dimension options and integer spellings that differ from
+the stored binary64 integer. The UI NUMBER path continues to own rounding and
+visible scale normalization. Regression sources cover signed operands, the
+19-digit boundary, cardinal/ordinal categories across en/ru/ar/ja, and source
+catalog fallback. Exact large decimal selection and compact/exponent operands
+are outside the supported Fluent numeric contract. Verification is pending.
+
+Exact numeric admission follow-up: raw vendored Fluent now rejects lossy
+source literals when resolved and validates numeric selectors before any
+variant matching, including exact-only/default-only selects. High-level
+catalog admission continues to inspect all branches and detect duplicate
+numeric variant keys. No new dependency or numeric engine is introduced.
+Regression execution remains pending.
+
+Resolver integrity follow-up: reported selector failures stop before variant
+execution, unknown callees are rejected before arguments, and argument
+resolution stops at the first failure. Failed term arguments never enter a
+partial local scope. Missing optional term selectors keep their documented
+default behavior. The vendored raw resolver retains independent-placeable
+diagnostics; ordinary UI lookups remain terminal on formatting errors.
+Scoped verification is pending.
+
+Term scope isolation follow-up: raw term resolution finds the precise
+attribute/value target before argument evaluation, charging each attribute
+comparison only once. Missing attribute selectors cannot execute callbacks
+through discarded arguments. Existing local-frame restoration remains intact;
+regression sources cover parent-local and external values after failure and
+successful attribute selection. Scoped verification is pending.
+
+Resolver resource limit follow-up: placeable exhaustion now joins work and
+UTF-8 output exhaustion in the common fatal-limit predicate. Buffered raw
+formatting discards its partial result; streaming reports a write failure
+without attempting subsequent callbacks. The regression source covers the
+100/101 boundary, both raw paths and independent subsequent resolution.
+Scoped verification is pending.
+
+Catalog admission follow-up: the vendored runtime parser validates the same
+comment prefixes and required separating space as the reference parser while
+still discarding comments and avoiding comment allocations. Invalid comments
+are diagnosed through ordinary parser recovery even in raw FluentResource.
+The UI bundle builder no longer needs a second conditional full parse for
+comment validation. Regression sources cover mixed valid/invalid comment
+blocks, CRLF, EOF, recovery and schema/bundle admission. Verification pending.

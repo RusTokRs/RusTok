@@ -67,6 +67,8 @@ pub struct StorefrontProductsData {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ProductList {
+    #[serde(rename = "priceFilterAvailable", default)]
+    pub price_filter_available: Option<bool>,
     pub items: Vec<ProductListItem>,
     pub total: u64,
     pub page: u64,

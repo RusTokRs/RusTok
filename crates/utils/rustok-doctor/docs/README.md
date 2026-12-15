@@ -9,7 +9,8 @@ provides a reusable library and a standalone binary. `xtask` delegates its
 Run `cargo xtask doctor coverage` from the repository. Use `--json` for
 a mapping by pattern ID and counts for source checks, Cargo diagnostics, and
 owner review. Coverage reads the working-tree hygiene catalog and reports
-whether every implemented diagnostic has documentation. A missing catalog entry
+whether every implemented diagnostic has a heading or a first-column pattern
+ID in a catalog table; a prose reference alone is not an entry. A missing catalog entry
 for an active rule returns exit code 2. Source and compiler findings still
 require the evidence applicable to their actual scope.
 
@@ -43,6 +44,12 @@ untracked files. `--diff REF` compares directly with the specified commit and
 selects tracked changes. A change to the development-only dependency set
 also checks otherwise unchanged Rust files under the affected manifest.
 
+The scanner compares the two versions of each file in the same worker,
+rather than retaining every baseline finding until the current scan completes.
+Filtering happens after baseline matching, so excluded findings still count
+toward the baseline's existing-findings total. Patch source snapshots are kept
+only for files with selected findings that have remediation suggestions.
+
 Each baseline occurrence offsets one finding with the same rule, diagnostic
 name, displayed source text, severity, and confidence in the corresponding file.
 Line number shifts preserve matches. Identical repeated occurrences are
@@ -62,7 +69,19 @@ The hygiene catalog owns the meaning and confidence of rules. The scanner
 combines lexical checks with a best-effort syn AST pass and reports candidates
 for owner review. It does not resolve Rust types, expand macros, run rustc, or
 follow interprocedural data flow. If a file cannot be parsed as a complete Rust
-source file, AST-only checks are skipped and lexical checks continue.
+source file, AST-only checks are skipped and lexical checks continue. The
+console and Markdown reports identify incomplete AST coverage; JSON exposes
+`ast_parse_failures` with the file, parser message and whether the failure
+occurred in the baseline. Advisory scans still emit findings normally, but
+`--strict` and `--fail-on` return operational exit code 2 if current or
+baseline AST coverage is incomplete. This does not add a diagnostic rule.
+The finding-only library API remains best effort. Length conversion findings
+preserve the target type; widening advice is conditional on the source type
+and target width. Lease-owner formats, identity defaults, SQLite lock arms,
+local include shims and Error-derived source fields remain heuristic because
+owner contracts, types and name resolution are not established by syntax. Direct equality with
+`Uuid::nil()` is an idiom review (P2 heuristic), not proof of incorrect
+identity handling or a measured performance regression.
 
 The central hygiene catalog also includes a curated Rust engineering inventory covering ownership and borrowing, zero-copy boundaries, allocations and collections, cache locality and layout, async/concurrency, API design, and unsafe invariants. These catalog-only entries are reported as `owner_review`; they do not imply an automatic source detector. Upstream Clippy names are reference candidates, not automatically enabled Doctor diagnostics.
 
@@ -112,14 +131,25 @@ Native asynchronous and state-consistency review additionally recognizes discard
 
 Native data-integrity review additionally recognizes patch defaults overwriting existing data, explicit data resets in struct updates, zero affected-row success, discarded affected-row counts, execution of an original query after filtering a clone, double JSON string encoding, conflict on equal expected/current versions, and constant deduplication keys. These patterns do not infer DTO schemas, omission/clear policy, query authorization, database cardinality, wire envelopes or optimistic-locking contracts.
 
-The AST pass currently emits heuristic findings for cancellation-unsafe method
+Native component-contract review additionally recognizes omitted authority/query/ordinary parameters, configuration literals, reordered or duplicated inputs in a narrow single-statement same-named direct delegation, explicit access-error to NotFound mapping, and contrasting qualified tonic status mappings. The pass does not resolve callee signatures, types, receiver-bound authority or transport concealment policy; deliberate adapters and fail-closed disclosure policies remain valid.
+
+Local sequence checks treat outer cfg/cfg_attr statements as conservative barriers, including lookahead and literal gaps; they do not combine facts across conditional compilation. Nested conditional retry statements and conditional async result tails are excluded from unconditional evidence. Constant collection predicate and key checks require a synchronous closure; an async closure returns a future rather than its body value. Direct delegation distinguishes repeated named inputs from repeated literals. Test-only expression blocks and match arms are excluded from the Rust-pattern traversal, while cfg(any(test, feature = ...)) remains eligible for production analysis. Direct delegation counts an explicit receiver parameter as used, and Syn 3 guarded patterns remain outside the unconditional error-mapping rules.
+
+Nested conditional returns do not establish unconditional guards or first-item loop exits. Local Rc/Arc read-use review omits candidates whose complete remaining block exceeds 64 statements or contains an unresolved conditional boundary; it never reports from an incomplete suffix. Specific cache invalidation ordering takes precedence over the generic partial-mutation candidate for the same pair.
+
+The AST pass checks thiserror source-field selection within each struct or enum variant (including explicit source/from fields and the raw-identifier opt-out in thiserror 2). Conditional field sets are left to owner/compiler review. The AST pass currently emits heuristic findings for cancellation-unsafe method
 calls in select! branch futures (excluding generic read/write names because
 those also identify cancellation-safe I/O methods), manual unsafe Send/Sync
 impls, panic-capable operations in non-unwinding extern functions, and reversed
 self-field lock acquisition order across methods in one impl. The lock-order
 check only models direct top-level local guard bindings and explicit
-drop(guard); it does not prove lock types or overlapping lifetimes. Test-only
-files, build scripts, vendored files, and inline test scopes are excluded from
+drop(guard); it does not prove lock types or overlapping lifetimes. It indexes
+opposite directed edges from earlier methods instead of comparing every
+method pair. Conditional statements and ambiguous binding shadowing stop the
+current guard sequence, and cfg/cfg_attr methods are excluded from cross-method
+comparison because their coexistence is not established. Test-only files,
+build scripts, vendored files, and inline test scopes (including nested
+expression blocks and match arms in FFI/destructor visitors) are excluded from
 these production findings.
 
 The lint exception rules inspect Rust `allow` and `expect` attributes, including
@@ -169,12 +199,18 @@ a Git commit. Target selection and source-reading failures exit with code 2.
 High-confidence findings meeting the requested threshold exit with code 1.
 
 Text, JSON, CSV, Markdown, GitHub annotations, and advisory patches report the
-same selected findings. The console summary lists up to ten examples per rule;
+same selected findings. The console summary lists up to ten examples per diagnostic group;
 JSON, CSV, Markdown, annotations, and patches include every selected finding.
+Console and Markdown group by pattern, severity and diagnostic name so one
+pattern cannot mislabel a different impact or diagnostic variant. The lexical
+views preserve byte offsets and distinguish real line/block comments from
+literals; nearby unsafe rationale is accepted only from real comments, not
+string content or comments on later lines outside the block.
 JSON includes an `evidence` object on each finding. Its `kind` is `lexical`, `ast`,
 `rustc`, or `clippy`. Compiler findings also include the lint `code` and the
 one-based, character-counted primary `column`. Text, CSV, Markdown, and GitHub
-annotations display the source-check kind or lint code.
+annotations display the source-check kind or lint code and the compiler column
+when available. Source-only findings leave the column unspecified.
 Git selections examine full files. Patches preserve
 the scanned content and append comments with the original line numbers.
 Requested report files are written even for an empty result and alongside JSON
@@ -184,11 +220,17 @@ GitHub annotations include remediation guidance when used with `--suggest-fixes`
 GitHub annotations and JSON use separate invocations. Unknown or ambiguous
 crate selectors return an operational error.
 
-Use `--severity P0|P1|P2` to filter findings, `--ignore-rule` for a
-comma-separated list of pattern IDs, and `--suggest-fixes` for guidance.
+Use `--severity P0|P1|P2` to filter by cumulative impact threshold,
+`--confidence high|heuristic` to select an evidence confidence, `--ignore-rule`
+for a comma-separated list of pattern IDs, and `--suggest-fixes` for guidance.
 `--strict` fails on high-confidence findings at any severity and `--fail-on`
-accepts the same severity thresholds. The potential impact and confidence
-fields have separate meanings.
+accepts the same cumulative severity thresholds. A severity filter narrower
+than the requested failure threshold, or a heuristic-only filter combined
+with either gate, is rejected with exit code 2. Explicit rule exclusions
+still apply to both reports and the gate. Impact and confidence are independent.
+Event publication discard candidates are heuristic: the scanner cannot
+resolve the result type or delivery policy and excludes directly propagated
+results when the wildcard statement is complete within its bounded scan.
 
 ```text
 cargo xtask doctor hygiene --crate product --json
@@ -257,3 +299,25 @@ cargo xtask doctor hygiene --path crates/modules/rustok-product/src
 cargo xtask doctor hygiene --staged --strict
 cargo xtask doctor hotspots --all --top 20 --json
 ```
+
+## Manual performance check
+
+From the repository root, run the ignored release-mode integration benchmark:
+
+```sh
+cargo test -p rustok-doctor --release --test cli benchmark_parallel_hygiene -- --ignored --nocapture
+```
+
+It creates a temporary deterministic workload (128 files, 8,192 functions),
+runs the standalone CLI three times each with one, two and four requested
+workers, prints elapsed milliseconds, and asserts identical JSON bytes.
+It includes CLI startup, source discovery, scanning and JSON output; it is
+not a microbenchmark or a memory measurement. Compare repeated runs on the
+same machine and release build; no timing threshold is enforced in CI.
+For real-repository throughput, build with `cargo build -p rustok-doctor --release`
+and time `target/release/rustok-doctor hygiene --all --threads N --json` with
+output redirected to a file outside the scanned tree. On Linux with GNU time,
+`/usr/bin/time -v` also reports peak resident memory; record the commit, machine,
+worker count, selected files and build profile when comparing results. JSON
+reports serialize directly to buffered stdout; object key ordering is not
+part of the report contract.

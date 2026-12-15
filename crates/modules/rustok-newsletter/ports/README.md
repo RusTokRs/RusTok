@@ -12,6 +12,31 @@ tenant-bound `PortContext` values with grants and a remaining deadline. Writes
 also require an idempotency key. See the [owner API](../CRATE_API.md) for behavior
 and the [registry](../contracts/newsletter-fba-registry.json) for evidence.
 
+### Contributing content from a native module
+
+In your module's `register_runtime_extensions` hook, use the embedded feature
+and call:
+
+```rust,ignore
+use rustok_newsletter_ports::{ContentSourceSlug, embedded::NewsletterContentSources};
+
+let slug = ContentSourceSlug::new("classifieds")
+    .map_err(|error| rustok_core::Error::Internal(error.to_string()))?;
+NewsletterContentSources::register(extensions, slug, make_classifieds_provider)
+```
+
+The factory receives `&rustok_api::HostRuntimeContext` and returns
+`Option<Arc<dyn NewsletterContentProvider>>`. Return `None` if your provider's
+runtime dependencies are unavailable. Depend on the ports package, not on the
+Newsletter implementation; the host collects this contribution automatically.
+The host derives the owning module from the registration hook. Two contributions
+cannot claim the same slug. Newsletter verifies the owner is enabled for the
+campaign tenant before invoking the factory. The provider must scope its read
+to the request tenant and return only publication-eligible content, using the
+registered slug and respecting the item limit. A source can return a validated
+`NewsletterStorefrontRoute` even without a configured public URL. Consumers
+must select a storefront and resolve its route before using it as a link.
+
 A separate workspace that consumes this package from the repository needs
 the same Fluent path patches as the RusToK workspace, because the shared
 API's locale types use the vendored Fluent crates.

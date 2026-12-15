@@ -2,12 +2,14 @@ use super::{ensure_public_blog_channel_enabled, post_is_readable, security_conte
 use crate::BlogPostStatus;
 use rustok_api::AuthContext;
 use rustok_api::{RequestContext, context::ChannelResolutionSource};
-use rustok_channel::{BindChannelModuleInput, ChannelService, CreateChannelInput, migrations};
+use rustok_channel::{BindChannelModuleInput, ChannelService, CreateChannelInput};
 use rustok_core::{SecurityActorKind, SecurityContext, UserRole};
 use rustok_test_utils::setup_test_db;
 use sea_orm::{ConnectionTrait, DatabaseConnection, Statement};
-use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
+
+#[path = "../../../tests/support/schema.rs"]
+mod schema;
 
 #[test]
 fn graphql_query_security_preserves_service_principal_identity() {
@@ -27,38 +29,9 @@ fn graphql_query_security_preserves_service_principal_identity() {
 }
 async fn setup_channel_db() -> DatabaseConnection {
     let db = setup_test_db().await;
-    db.execute_raw(Statement::from_string(
-        db.get_database_backend(),
-        r#"
-        CREATE TABLE tenants (
-            id TEXT PRIMARY KEY NOT NULL,
-            name TEXT NOT NULL,
-            slug TEXT NOT NULL UNIQUE,
-            domain TEXT NULL UNIQUE,
-            settings TEXT NOT NULL DEFAULT '{}',
-            default_locale TEXT NOT NULL DEFAULT 'en',
-            is_active BOOLEAN NOT NULL DEFAULT 1,
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-        )
-        "#,
-    ))
-    .await
-    .expect("tenants table should exist for channel foreign keys");
-    let manager = SchemaManager::new(&db);
-    for migration in migrations::migrations() {
-        if db.get_database_backend() == sea_orm::DatabaseBackend::Sqlite
-            && (migration.name() == "m20260730_000010_add_channel_index_revision"
-                || migration.name() == "m20260731_000011_add_channel_index_tombstones"
-                || migration.name() == "m20260807_000012_add_channel_index_identity_generation")
-        {
-            continue;
-        }
-        migration
-            .up(&manager)
-            .await
-            .expect("channel migration should apply");
-    }
+    schema::apply_blog_schema(&db, crate::migrations::migrations())
+        .await
+        .expect("Blog and Channel prerequisites should apply");
     db
 }
 

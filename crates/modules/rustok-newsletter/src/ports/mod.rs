@@ -5,7 +5,8 @@ use std::{future::Future, sync::Arc, time::Duration};
 use async_trait::async_trait;
 use rustok_api::{
     HostRuntimeContext, Permission, PortActorKind, PortContext, PortError, PortErrorKind,
-    has_effective_permission, module_policy::SharedModuleEffectivePolicyReader,
+    RuntimeLocale, has_effective_permission,
+    module_policy::{ModuleEffectivePolicyView, SharedModuleEffectivePolicyReader},
 };
 use rustok_outbox_storage::idempotency::{self, Admission, OwnerOperationScope};
 use sea_orm::{ActiveModelTrait, DatabaseConnection, DatabaseTransaction, TransactionTrait};
@@ -15,7 +16,6 @@ use uuid::Uuid;
 
 use crate::dto::{CreateCampaignInput, ScheduleCampaignInput, SubscribeInput};
 use crate::model::SubscriberStatus;
-use crate::provider::ContentProviderRegistry;
 use crate::services::{CampaignService, SubscriberService};
 use rustok_newsletter_ports::{ContentSourceSlug, NewsletterCampaignPort, NewsletterContentItem};
 
@@ -183,7 +183,7 @@ pub(crate) fn embedded_campaign_port(
     Some(Arc::new(CampaignPortImpl {
         db: host.db_clone(),
         policy: host.shared_get::<SharedModuleEffectivePolicyReader>()?,
-        content_registry: host.shared_get::<Arc<ContentProviderRegistry>>(),
+        host: host.clone(),
     }))
 }
 
@@ -236,7 +236,7 @@ struct CampaignWrite<'a> {
 struct CampaignPortImpl {
     db: DatabaseConnection,
     policy: SharedModuleEffectivePolicyReader,
-    content_registry: Option<Arc<ContentProviderRegistry>>,
+    host: HostRuntimeContext,
 }
 
 impl CampaignPortImpl {
@@ -245,6 +245,15 @@ impl CampaignPortImpl {
         context: &PortContext,
         required: Permission,
     ) -> Result<(Uuid, Uuid), PortError> {
+        let (tenant_id, user_id, _) = self.admit_with_policy(context, required).await?;
+        Ok((tenant_id, user_id))
+    }
+
+    async fn admit_with_policy(
+        &self,
+        context: &PortContext,
+        required: Permission,
+    ) -> Result<(Uuid, Uuid, ModuleEffectivePolicyView), PortError> {
         let (tenant_id, user_id) = admit_campaign(context, required)?;
         let policy = self.policy.0.resolve(tenant_id).await.map_err(|_| {
             PortError::unavailable(
@@ -262,7 +271,7 @@ impl CampaignPortImpl {
                 "Newsletter is not enabled for this tenant",
             ));
         }
-        Ok((tenant_id, user_id))
+        Ok((tenant_id, user_id, policy))
     }
 
     async fn write_once<T: Serialize + DeserializeOwned + Send>(
@@ -515,20 +524,21 @@ impl NewsletterCampaignPort for CampaignPortImpl {
         let deadline = CampaignDeadline::from_context(&context)?;
         deadline
             .run(async {
-                let (tenant_id, _) = self.admit(&context, Permission::NEWSLETTER_READ).await?;
+                let (tenant_id, _, policy) = self
+                    .admit_with_policy(&context, Permission::NEWSLETTER_READ)
+                    .await?;
                 if campaign_id.is_nil() {
                     return Err(PortError::validation(
                         "newsletter.invalid_id",
                         "Campaign ID must not be nil",
                     ));
                 }
-                let Some(registry) = &self.content_registry else {
-                    return Err(PortError::unavailable(
-                        "newsletter.content_registry_unavailable",
-                        "Newsletter content providers are not configured",
-                    ));
-                };
-
+                let locale = RuntimeLocale::new(&context.locale).map_err(|_| {
+                    PortError::validation(
+                        "newsletter.invalid_content_locale",
+                        "Campaign content requires a valid request locale",
+                    )
+                })?;
                 let service = CampaignService::new(self.db.clone());
                 let campaign = service
                     .get(tenant_id, campaign_id)
@@ -548,15 +558,8 @@ impl NewsletterCampaignPort for CampaignPortImpl {
                     })
                     .collect::<Result<Vec<_>, _>>()?;
 
-                registry
-                    .fetch_for_sources(tenant_id, &slugs, None, None, 10)
+                crate::provider::fetch_for_sources(&self.host, &policy, tenant_id, &slugs, &locale)
                     .await
-                    .map_err(|err| PortError {
-                        kind: rustok_api::PortErrorKind::Unavailable,
-                        code: "newsletter.content_fetch_failed".to_string(),
-                        message: err.to_string(),
-                        retryable: true,
-                    })
             })
             .await
     }
@@ -691,7 +694,7 @@ mod campaign_port_tests {
     };
     use rustok_newsletter_ports::{
         ContentFetchRequest, NewsletterApiError, NewsletterContentProvider,
-        embedded::campaign_port_from_host,
+        embedded::{NewsletterContentSources, campaign_port_from_host},
     };
 
     struct TestPolicy {
@@ -897,6 +900,111 @@ mod campaign_port_tests {
         );
     }
 
+    struct FixturePolicy {
+        newsletter_blocked: Uuid,
+        source_tenant: Uuid,
+        source_enabled: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    #[async_trait]
+    impl ModuleEffectivePolicyReader for FixturePolicy {
+        async fn resolve(
+            &self,
+            tenant_id: Uuid,
+        ) -> Result<ModuleEffectivePolicyView, ModuleEffectivePolicyReaderError> {
+            let mut policy = TestPolicy {
+                blocked: Some(self.newsletter_blocked),
+                unavailable: false,
+            }
+            .resolve(tenant_id)
+            .await?;
+            policy.decisions.push(ModuleEffectivePolicyDecisionView {
+                module_slug: "external-classifieds".into(),
+                enabled: tenant_id == self.source_tenant
+                    && self
+                        .source_enabled
+                        .load(std::sync::atomic::Ordering::Relaxed),
+                selection_source: ModuleEffectivePolicySelectionSource::TenantOverride,
+                policy_revision: "test".into(),
+                denial_reasons: vec![],
+            });
+            Ok(policy)
+        }
+    }
+
+    // Like any native extension, this module uses only platform registration
+    // plus the Newsletter ports package to contribute its content provider.
+    struct FixtureModule(&'static str);
+
+    impl rustok_core::MigrationSource for FixtureModule {
+        fn migrations(&self) -> Vec<Box<dyn rustok_core::MigrationTrait>> {
+            vec![]
+        }
+    }
+
+    impl rustok_core::RusToKModule for FixtureModule {
+        fn slug(&self) -> &'static str {
+            self.0
+        }
+        fn name(&self) -> &'static str {
+            "Classifieds fixture"
+        }
+        fn description(&self) -> &'static str {
+            "Native content source for contract tests"
+        }
+        fn version(&self) -> &'static str {
+            "0.0.0"
+        }
+
+        fn register_runtime_extensions(
+            &self,
+            extensions: &mut rustok_core::ModuleRuntimeExtensions,
+        ) -> rustok_core::Result<()> {
+            NewsletterContentSources::register(
+                extensions,
+                ContentSourceSlug::new("fixture").unwrap(),
+                |host| {
+                    let fixture = host.shared_get::<FixtureState>()?;
+                    fixture
+                        .initializations
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    Some(Arc::new(TestContent {
+                        tenant: fixture.tenant,
+                    }))
+                },
+            )
+        }
+    }
+
+    #[derive(Clone)]
+    struct FixtureState {
+        tenant: Uuid,
+        initializations: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    #[test]
+    fn native_newsletter_sources_reject_duplicate_slugs_and_outside_registration() {
+        let result = rustok_core::ModuleRegistry::new()
+            .register(FixtureModule("external-classifieds"))
+            .register(FixtureModule("other-classifieds"))
+            .build_runtime_extensions();
+        let error = result
+            .err()
+            .expect("duplicate slug must fail registration")
+            .to_string();
+        assert!(error.contains("Newsletter content source `fixture` already registered by"));
+
+        let mut extensions = rustok_core::ModuleRuntimeExtensions::default();
+        assert!(
+            NewsletterContentSources::register(
+                &mut extensions,
+                ContentSourceSlug::new("fixture").unwrap(),
+                |_| None,
+            )
+            .is_err()
+        );
+    }
+
     struct TestContent {
         tenant: Uuid,
     }
@@ -918,9 +1026,15 @@ mod campaign_port_tests {
                 title: "Fixture article".into(),
                 summary: None,
                 url: None,
+                storefront_route: Some(
+                    rustok_newsletter_ports::NewsletterStorefrontRoute::new(
+                        "/fixture?slug=article",
+                    )
+                    .unwrap(),
+                ),
                 image_url: None,
                 published_at: chrono::Utc::now(),
-                locale: "en".into(),
+                locale: request.locale.expect("campaign preview supplies a locale"),
                 metadata: None,
             }])
         }
@@ -933,13 +1047,28 @@ mod campaign_port_tests {
     #[tokio::test]
     async fn host_campaign_port_preserves_tenant_and_fails_closed() {
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        assert_native_content_host(db).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a fresh disposable NEWSLETTER_TEST_DATABASE_URL"]
+    async fn native_content_host_on_postgres() {
+        let url = std::env::var("NEWSLETTER_TEST_DATABASE_URL")
+            .expect("set NEWSLETTER_TEST_DATABASE_URL to a fresh disposable database");
+        let db = sea_orm::Database::connect(url).await.unwrap();
+        assert_native_content_host(db).await;
+    }
+
+    async fn assert_native_content_host(db: DatabaseConnection) {
         init_schema(&db).await;
         let tenant = Uuid::new_v4();
         let blocked = Uuid::new_v4();
+        let source_enabled = Arc::new(std::sync::atomic::AtomicBool::new(true));
         let runtime = host(db.clone()).with_shared_value(SharedModuleEffectivePolicyReader(
-            Arc::new(TestPolicy {
-                blocked: Some(blocked),
-                unavailable: false,
+            Arc::new(FixturePolicy {
+                newsletter_blocked: blocked,
+                source_tenant: tenant,
+                source_enabled: source_enabled.clone(),
             }),
         ));
         let port = campaign_port_from_host(&runtime).unwrap();
@@ -969,23 +1098,113 @@ mod campaign_port_tests {
             .fetch_campaign_content(operator(tenant), id)
             .await
             .unwrap_err();
-        assert_eq!(content.code, "newsletter.content_registry_unavailable");
-
-        let mut providers = ContentProviderRegistry::new();
-        providers.register(Arc::new(TestContent { tenant }));
-        let port =
-            campaign_port_from_host(&runtime.with_shared_value(Arc::new(providers))).unwrap();
-        let items = port
-            .fetch_campaign_content(operator(tenant), id)
+        assert_eq!(content.code, "newsletter.content_source_unavailable");
+        let empty = port
+            .create_campaign(operator(tenant), "Empty".into(), "Subject".into(), vec![])
             .await
             .unwrap();
+        assert!(
+            port.fetch_campaign_content(operator(tenant), empty)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        let initializations = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let runtime = rustok_core::ModuleRegistry::new()
+            .register(crate::NewsletterModule::new())
+            .register(FixtureModule("external-classifieds"))
+            .build_runtime_extensions()
+            .unwrap()
+            .apply_to_host_runtime(runtime);
+        let unready = campaign_port_from_host(&runtime)
+            .unwrap()
+            .fetch_campaign_content(operator(tenant), id)
+            .await
+            .unwrap_err();
+        assert_eq!(unready.code, "newsletter.content_source_unavailable");
+
+        let runtime = runtime.with_shared_value(FixtureState {
+            tenant,
+            initializations: initializations.clone(),
+        });
+        let port = campaign_port_from_host(&runtime).unwrap();
+
+        let disabled_source_tenant = Uuid::new_v4();
+        let disabled_campaign = port
+            .create_campaign(
+                operator(disabled_source_tenant),
+                "Disabled source".into(),
+                "Subject".into(),
+                vec![ContentSourceSlug::new("fixture").unwrap()],
+            )
+            .await
+            .unwrap();
+        let disabled = port
+            .fetch_campaign_content(operator(disabled_source_tenant), disabled_campaign)
+            .await
+            .unwrap_err();
+        assert_eq!(disabled.code, "newsletter.content_source_disabled");
+
+        let missing = port
+            .create_campaign(
+                operator(tenant),
+                "Missing source".into(),
+                "Subject".into(),
+                vec![
+                    ContentSourceSlug::new("fixture").unwrap(),
+                    ContentSourceSlug::new("missing").unwrap(),
+                ],
+            )
+            .await
+            .unwrap();
+        let missing = port
+            .fetch_campaign_content(operator(tenant), missing)
+            .await
+            .unwrap_err();
+        assert_eq!(missing.code, "newsletter.content_source_unavailable");
+        assert_eq!(
+            initializations.load(std::sync::atomic::Ordering::Relaxed),
+            0
+        );
+
+        for invalid_locale in ["", "und", "invalid locale!"] {
+            let mut caller = operator(tenant);
+            caller.locale = invalid_locale.into();
+            let error = port.fetch_campaign_content(caller, id).await.unwrap_err();
+            assert_eq!(error.kind, PortErrorKind::Validation);
+            assert_eq!(error.code, "newsletter.invalid_content_locale");
+        }
+        assert_eq!(
+            initializations.load(std::sync::atomic::Ordering::Relaxed),
+            0,
+        );
+
+        let mut caller = operator(tenant);
+        caller.locale = "FR-ca-u-nu-latn".into();
+        let items = port.fetch_campaign_content(caller, id).await.unwrap();
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].title, "Fixture article");
+        assert_eq!(items[0].locale, "fr-CA");
+        assert_eq!(
+            items[0].storefront_route.as_ref().unwrap().as_str(),
+            "/fixture?slug=article"
+        );
+        source_enabled.store(false, std::sync::atomic::Ordering::Relaxed);
+        let revoked = port
+            .fetch_campaign_content(operator(tenant), id)
+            .await
+            .unwrap_err();
+        assert_eq!(revoked.code, "newsletter.content_source_disabled");
         let foreign_read = port
             .fetch_campaign_content(operator(Uuid::new_v4()), id)
             .await
             .unwrap_err();
         assert_eq!(foreign_read.kind, PortErrorKind::NotFound);
+        assert_eq!(
+            initializations.load(std::sync::atomic::Ordering::Relaxed),
+            1
+        );
 
         port.schedule_campaign(
             operator(tenant),
@@ -1389,7 +1608,7 @@ mod campaign_port_tests {
         let port = CampaignPortImpl {
             db: db.clone(),
             policy: SharedModuleEffectivePolicyReader(Arc::new(PendingPolicy)),
-            content_registry: None,
+            host: HostRuntimeContext::new(db.clone()),
         };
         let input = CreateCampaignInput {
             title: "Draft".into(),

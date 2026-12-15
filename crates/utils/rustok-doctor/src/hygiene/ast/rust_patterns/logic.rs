@@ -12,6 +12,9 @@ enum Predicate<'a> {
 // Only direct names and ordinary equality comparisons; no calls, field reads,
 // indexing, dereferencing, pattern bindings, or inferred arithmetic relations.
 fn predicate(expr: &Expr) -> Option<(Predicate<'_>, bool)> {
+    if super::conditional_expression(expr) {
+        return None;
+    }
     match strip_parens(expr) {
         Expr::Path(path) if path.attrs.is_empty() => {
             Some((Predicate::Name(local_path_name(expr)?), true))
@@ -33,6 +36,9 @@ fn predicate(expr: &Expr) -> Option<(Predicate<'_>, bool)> {
 }
 
 fn name(expr: &Expr) -> Option<&Ident> {
+    if super::conditional_expression(expr) {
+        return None;
+    }
     match strip_parens(expr) {
         Expr::Path(path) if path.attrs.is_empty() => local_path_name(expr),
         _ => None,
@@ -58,6 +64,9 @@ fn discarded(statement: &Stmt) -> Option<&Expr> {
 }
 
 fn call_name(expr: &Expr) -> Option<&Ident> {
+    if super::conditional_expression(expr) {
+        return None;
+    }
     match strip_parens(expr) {
         Expr::Await(awaited) if awaited.attrs.is_empty() => call_name(&awaited.base),
         Expr::MethodCall(call) if call.attrs.is_empty() => Some(&call.method),
@@ -72,10 +81,10 @@ fn call_name(expr: &Expr) -> Option<&Ident> {
 }
 
 fn direct_return(block: &Block) -> Option<&Expr> {
-    let [Stmt::Expr(Expr::Return(ret), _)] = block.stmts.as_slice() else {
+    let [statement @ Stmt::Expr(Expr::Return(ret), _)] = block.stmts.as_slice() else {
         return None;
     };
-    if !ret.attrs.is_empty() {
+    if super::conditional_statement(statement) || !ret.attrs.is_empty() {
         return None;
     }
     ret.expr.as_deref()
@@ -90,7 +99,7 @@ fn result_constructor(expr: &Expr, constructor: &str) -> bool {
 }
 
 fn literal(expr: &Expr) -> bool {
-    matches!(strip_parens(expr), Expr::Lit(value) if value.attrs.is_empty() && matches!(&value.lit, Lit::Bool(_) | Lit::Int(_) | Lit::Float(_) | Lit::Str(_) | Lit::Char(_) | Lit::Byte(_)))
+    !super::conditional_expression(expr) && matches!(strip_parens(expr), Expr::Lit(value) if value.attrs.is_empty() && matches!(&value.lit, Lit::Bool(_) | Lit::Int(_) | Lit::Float(_) | Lit::Str(_) | Lit::Char(_) | Lit::Byte(_)))
 }
 
 fn simple_operand(expr: &Expr) -> bool {
@@ -105,14 +114,17 @@ fn local_binding(statement: &Stmt) -> Option<(&Ident, &Expr)> {
         return None;
     }
     let pattern = match &local.pat {
-        Pat::Type(typed) => typed.pat.as_ref(),
+        Pat::Type(typed) if typed.attrs.is_empty() => typed.pat.as_ref(),
+        Pat::Type(_) => return None,
         pattern => pattern,
     };
     let Pat::Ident(binding) = pattern else {
         return None;
     };
     let init = local.init.as_ref()?;
-    if binding.by_ref.is_some() || binding.subpat.is_some() || init.diverge.is_some() {
+    if !binding.attrs.is_empty() || binding.by_ref.is_some() || binding.subpat.is_some() || init.diverge.is_some()
+        || super::conditional_expression(&init.expr)
+    {
         return None;
     }
     Some((&binding.ident, &init.expr))
@@ -149,6 +161,9 @@ struct SimpleCall<'a> {
 // Track only one simple argument and a simple receiver or unqualified function.
 // In particular, do not compare arbitrary expressions that can execute code.
 fn simple_call(expr: &Expr) -> Option<SimpleCall<'_>> {
+    if super::conditional_expression(expr) {
+        return None;
+    }
     match strip_parens(expr) {
         Expr::Await(awaited) if awaited.attrs.is_empty() => {
             let mut call = simple_call(&awaited.base)?;
@@ -370,6 +385,9 @@ fn retry_on_error(statement: &Stmt) -> Option<(&Ident, SimpleCall<'_>)> {
     let [retry] = guard.then_branch.stmts.as_slice() else {
         return None;
     };
+    if super::conditional_statement(retry) {
+        return None;
+    }
     Some((name(&check.receiver)?, fallible_mutation(retry)?))
 }
 
@@ -396,6 +414,9 @@ fn success_field_receiver(statement: &Stmt) -> Option<&Ident> {
 
 
 fn constructor_argument<'a>(expr: &'a Expr, constructor: &str) -> Option<&'a Expr> {
+    if super::conditional_expression(expr) {
+        return None;
+    }
     let Expr::Call(call) = strip_parens(expr) else {
         return None;
     };
@@ -435,11 +456,17 @@ fn plain_pattern(pat: &Pat) -> Option<&Ident> {
 }
 
 fn direct_tail(expr: &Expr) -> Option<&Expr> {
+    if super::conditional_expression(expr) {
+        return None;
+    }
     match strip_parens(expr) {
         Expr::Block(block) if block.attrs.is_empty() && block.label.is_none() => {
-            let [Stmt::Expr(value, None)] = block.block.stmts.as_slice() else {
+            let [statement @ Stmt::Expr(value, None)] = block.block.stmts.as_slice() else {
                 return None;
             };
+            if super::conditional_statement(statement) {
+                return None;
+            }
             Some(strip_parens(value))
         }
         expression => Some(expression),
@@ -811,16 +838,23 @@ fn result_spawn(expr: &Expr) -> bool {
     if !call.attrs.is_empty() || !super::is_tokio_spawn(call) {
         return false;
     }
-    let Some(Expr::Async(block)) = call.args.first().map(strip_parens) else {
+    let Some(argument) = call.args.first() else {
+        return false;
+    };
+    if super::conditional_expression(argument) {
+        return false;
+    }
+    let Expr::Async(block) = strip_parens(argument) else {
         return false;
     };
     if !block.attrs.is_empty() {
         return false;
     }
-    let Some(Stmt::Expr(tail, None)) = block.block.stmts.last() else {
+    let Some(statement @ Stmt::Expr(tail, None)) = block.block.stmts.last() else {
         return false;
     };
-    constructor_argument(tail, "Ok").is_some() || constructor_argument(tail, "Err").is_some()
+    !super::conditional_statement(statement)
+        && (constructor_argument(tail, "Ok").is_some() || constructor_argument(tail, "Err").is_some())
 }
 
 fn singly_joined(statement: &Stmt) -> Option<&Ident> {
@@ -1042,6 +1076,145 @@ fn conflict_error(expr: &Expr) -> bool {
             matches!(segment.ident.to_string().as_str(), "Conflict" | "VersionConflict" | "RevisionConflict" | "StaleVersion" | "StaleRevision"))
 }
 
+
+fn forwarding_inputs(signature: &syn::Signature) -> Option<Vec<&Ident>> {
+    if signature.abi.is_some() || signature.variadic.is_some()
+        || !signature.generics.params.is_empty() || signature.generics.where_clause.is_some()
+    {
+        return None;
+    }
+    let inputs: Vec<_> = signature.inputs.iter().filter_map(|input| match input {
+        syn::FnArg::Typed(argument) => Some(argument),
+        syn::FnArg::Receiver(_) => None,
+    }).collect();
+    inputs.into_iter().map(|argument| {
+        if !argument.attrs.is_empty() {
+            return None;
+        }
+        let binding = plain_pattern(&argument.pat)?;
+        (!binding.to_string().starts_with('_')).then_some(binding)
+    }).collect()
+}
+
+// Restrict comparison to a single direct delegation to a same-named member
+// or qualified function. Do not interpret arbitrary expressions as arguments.
+fn forwarding_arguments<'a>(
+    signature: &syn::Signature,
+    block: &'a Block,
+) -> Option<(&'a syn::punctuated::Punctuated<Expr, syn::Token![,]>, Option<&'a Ident>)> {
+    let [statement @ Stmt::Expr(expr, ending)] = block.stmts.as_slice() else {
+        return None;
+    };
+    if super::conditional_statement(statement) {
+        return None;
+    }
+    let expr = match strip_parens(expr) {
+        Expr::Return(ret) if ret.attrs.is_empty() => ret.expr.as_deref()?,
+        expr if ending.is_none() => expr,
+        _ => return None,
+    };
+    let expr = match strip_parens(expr) {
+        Expr::Await(awaited) if awaited.attrs.is_empty() => strip_parens(&awaited.base),
+        expr => expr,
+    };
+    match expr {
+        Expr::MethodCall(call) if call.attrs.is_empty() && call.turbofish.is_none()
+            && call.method == signature.ident
+            && (name(&call.receiver).is_some_and(|receiver|
+                matches!(receiver.to_string().as_str(), "inner" | "backend" | "service" | "port" | "repo" | "client" | "adapter" | "delegate"))
+                || field_name(&call.receiver).is_some_and(|(base, _)| base == "self")) =>
+            Some((&call.args, name(&call.receiver))),
+        Expr::Call(call) if call.attrs.is_empty() => {
+            let Expr::Path(path) = strip_parens(&call.func) else {
+                return None;
+            };
+            if !path.attrs.is_empty() || path.qself.is_some() || path.path.segments.len() < 2
+                || !path.path.segments.last().is_some_and(|segment| segment.ident == signature.ident)
+                || path.path.segments.iter().any(|segment| !matches!(&segment.arguments, syn::PathArguments::None))
+            {
+                return None;
+            }
+            Some((&call.args, None))
+        }
+        _ => None,
+    }
+}
+
+fn authority_parameter(binding: &Ident) -> bool {
+    matches!(binding.to_string().as_str(),
+        "tenant_id" | "actor_id" | "actor" | "principal" | "auth" | "auth_context" | "authorization")
+}
+
+fn query_parameter(binding: &Ident) -> bool {
+    matches!(binding.to_string().as_str(),
+        "filter" | "filters" | "sort" | "sort_by" | "order_by" | "pagination" | "page" | "page_size" | "cursor" | "limit" | "offset")
+}
+
+fn config_parameter(binding: &Ident) -> bool {
+    matches!(binding.to_string().as_str(),
+        "config" | "settings" | "timeout" | "timeout_ms" | "max_retries" | "retry_limit" | "enabled" | "strict" | "verify")
+}
+
+fn variant_path_name(path: &syn::Path) -> Option<&Ident> {
+    if path.segments.len() < 2
+        || path.segments.iter().any(|segment| !matches!(&segment.arguments, syn::PathArguments::None))
+    {
+        return None;
+    }
+    path.segments.last().map(|segment| &segment.ident)
+}
+
+fn mapped_variant(pat: &Pat) -> Option<&Ident> {
+    match pat {
+        Pat::Path(path) if path.attrs.is_empty() && path.qself.is_none() => variant_path_name(&path.path),
+        Pat::TupleStruct(pattern) if pattern.attrs.is_empty() && pattern.qself.is_none()
+            && pattern.elems.iter().all(|elem| matches!(elem, Pat::Wild(wild) if wild.attrs.is_empty())) =>
+            variant_path_name(&pattern.path),
+        _ => None,
+    }
+}
+
+fn error_variant(expr: &Expr) -> Option<&Ident> {
+    let expr = direct_tail(expr)?;
+    let expr = match expr {
+        Expr::Return(ret) if ret.attrs.is_empty() => ret.expr.as_deref()?,
+        expr => expr,
+    };
+    let value = constructor_argument(expr, "Err")?;
+    match strip_parens(value) {
+        Expr::Path(path) if path.attrs.is_empty() && path.qself.is_none() => variant_path_name(&path.path),
+        Expr::Call(call) if call.attrs.is_empty() => {
+            let Expr::Path(path) = strip_parens(&call.func) else {
+                return None;
+            };
+            (path.attrs.is_empty() && path.qself.is_none()).then_some(())?;
+            variant_path_name(&path.path)
+        }
+        _ => None,
+    }
+}
+
+fn grpc_status_name(expr: &Expr) -> Option<&Ident> {
+    let value = direct_tail(expr)?;
+    let value = match value {
+        Expr::Return(ret) if ret.attrs.is_empty() => ret.expr.as_deref()?,
+        value => value,
+    };
+    let Expr::Call(call) = strip_parens(constructor_argument(value, "Err")?) else {
+        return None;
+    };
+    let Expr::Path(path) = strip_parens(&call.func) else {
+        return None;
+    };
+    if !call.attrs.is_empty() || !path.attrs.is_empty() || path.qself.is_some() || call.args.len() != 1
+        || path.path.segments.len() != 3
+        || path.path.segments[0].ident != "tonic" || path.path.segments[1].ident != "Status"
+    {
+        return None;
+    }
+    variant_path_name(&path.path)
+}
+
 impl RustPatternVisitor<'_> {
 
     fn check_numeric_binary(&mut self, item: &ExprBinary) {
@@ -1252,6 +1425,9 @@ impl RustPatternVisitor<'_> {
     }
 
     pub(super) fn check_logic_statement(&mut self, statement: &Stmt) {
+        if super::conditional_statement(statement) {
+            return;
+        }
         self.check_numeric_binding(statement);
         self.check_patch_assignment(statement);
         let Some(expr) = discarded(statement) else {
@@ -1381,6 +1557,8 @@ impl RustPatternVisitor<'_> {
             && let (Some(previous_receiver), Some(next_receiver)) = (previous.receiver, next.receiver)
             && previous_receiver != next_receiver && previous.argument == next.argument
             && !transaction_name(previous_receiver) && !transaction_name(next_receiver)
+            // Prefer the more specific cache-order diagnostic when applicable.
+            && cache_invalidation(first).is_none()
         {
             self.add(
                 line, RUST_PARTIAL_MUTATION_SEQUENCE, "Separate Mutation Receivers With Shared Target", super::Severity::Medium,
@@ -1439,13 +1617,13 @@ impl RustPatternVisitor<'_> {
             && check.argument == changed && decision != changed
             && check.receiver != Some(changed) && check.argument != decision
             && check.receiver != Some(decision)
-            && rest.first().and_then(negative_name_guard) == Some(decision)
+            && rest.first().filter(|stmt| !super::conditional_statement(stmt)).and_then(negative_name_guard) == Some(decision)
         {
             rest.get(1)
         } else {
             return;
         };
-        let Some(target) = target else {
+        let Some(target) = target.filter(|stmt| !super::conditional_statement(stmt)) else {
             return;
         };
         if fallible_mutation(target).is_some_and(|call| call.argument == changed) {
@@ -1466,6 +1644,9 @@ impl RustPatternVisitor<'_> {
             return;
         }
         for (offset, next) in rest.iter().take(4).enumerate() {
+            if super::conditional_statement(next) {
+                break;
+            }
             if offset > 0 {
                 if successful_exit(next) {
                     self.check_flow_pair(first, next);
@@ -1489,7 +1670,120 @@ impl RustPatternVisitor<'_> {
     }
 
 
+
+    pub(super) fn check_logic_forwarding(&mut self, signature: &syn::Signature, block: &Block) {
+        let (Some(mut inputs), Some((args, receiver))) = (forwarding_inputs(signature), forwarding_arguments(signature, block)) else {
+            return;
+        };
+        // A parameter used as the receiver has been consumed by the delegation
+        // even though it is absent from the explicit argument list.
+        inputs.retain(|binding| Some(*binding) != receiver);
+        if inputs.is_empty() || args.len() > inputs.len()
+            || args.iter().any(|arg| !literal(arg) && !named(arg, &["None"])
+                && !name(arg).is_some_and(|binding| inputs.contains(&binding)))
+        {
+            return;
+        }
+        let missing: Vec<_> = inputs.iter().copied()
+            .filter(|binding| !args.iter().any(|arg| name(arg) == Some(*binding))).collect();
+        let line = signature.ident.span().start().line;
+        if missing.iter().any(|binding| authority_parameter(binding)) {
+            self.add(
+                line, RUST_FORWARDING_AUTHORITY_OMITTED, "Authority Input Missing From Direct Delegation", super::Severity::High,
+                "A same-named direct delegation omits an explicit tenant/actor/authorization-shaped parameter.",
+                "Verify whether authority is already bound to the receiver or must be forwarded. Preserve the canonical tenant and actor scope; do not infer a bypass from names alone.",
+            );
+        }
+        if missing.iter().any(|binding| query_parameter(binding)) {
+            self.add(
+                line, RUST_FORWARDING_QUERY_PARAMETER_OMITTED, "Query Input Missing From Direct Delegation", super::Severity::Medium,
+                "A same-named direct delegation omits an explicit filter/sort/pagination-shaped parameter.",
+                "Verify whether the delegated boundary is required to preserve filtering, ordering and pagination. Keep intentional fixed policy explicit.",
+            );
+        }
+        if inputs.len() == args.len()
+            && inputs.iter().zip(args).any(|(binding, arg)| config_parameter(binding)
+                && missing.contains(binding) && literal(arg))
+        {
+            self.add(
+                line, RUST_FORWARDING_CONFIG_LITERAL, "Configuration Input Replaced by Literal During Delegation", super::Severity::Medium,
+                "A same-named direct delegation replaces a configuration-shaped parameter at its corresponding position with a literal.",
+                "Verify configuration precedence and whether an explicit fixed policy is intended. Forward the caller's admitted configuration when required.",
+            );
+        }
+        if args.len() < inputs.len() && args.iter().all(|arg| name(arg).is_some())
+            && missing.iter().any(|binding| !authority_parameter(binding) && !query_parameter(binding)
+                && !config_parameter(binding))
+        {
+            self.add(
+                line, RUST_FORWARDING_INPUT_OMITTED, "Input Missing From Same-Named Direct Delegation", super::Severity::Medium,
+                "A same-named direct delegation passes fewer arguments than the wrapper receives, and a simple non-policy input has no visible use.",
+                "Verify whether the receiver supplies the missing input or the delegated contract deliberately differs. Preserve required caller inputs.",
+            );
+        }
+        if inputs.len() == args.len() && missing.is_empty()
+            && inputs.iter().zip(args).any(|(binding, arg)| name(arg) != Some(*binding))
+        {
+            self.add(
+                line, RUST_FORWARDING_ARGUMENT_ORDER, "Direct Delegation Reorders Inputs", super::Severity::Medium,
+                "A same-named direct delegation passes every simple input exactly once but in a different order from the wrapper signature.",
+                "Verify the actual delegated parameter order and semantics. A deliberate adapter reorder is valid when the contracts differ.",
+            );
+        }
+        // With equally many input slots, every argument a named input, and
+        // at least one missing input, a repeated argument necessarily exists.
+        // For mixed literal/name arguments, compare only actual input slots;
+        // the accepted bare None constructor is not a forwarded parameter.
+        if inputs.len() == args.len() && !missing.is_empty()
+            && args.iter().filter(|arg| name(arg).is_some_and(|binding|
+                binding != "None" || inputs.contains(&binding))).count() > inputs.len() - missing.len()
+        {
+            self.add(
+                line, RUST_FORWARDING_DUPLICATE_ARGUMENT, "Direct Delegation Repeats Input and Omits Another", super::Severity::Medium,
+                "A same-named direct delegation repeats a simple input while another wrapper parameter is absent.",
+                "Verify the delegated argument mapping. Preserve deliberate fan-out or shared-argument contracts when documented.",
+            );
+        }
+    }
+
+    fn check_error_mapping(&mut self, item: &ExprMatch) {
+        if !item.attrs.is_empty() {
+            return;
+        }
+        for arm in &item.arms {
+            // Guarded patterns are not plain Path/TupleStruct patterns in Syn 3.
+            if !arm.attrs.is_empty() {
+                continue;
+            }
+            let pattern = variant_pattern(&arm.pat, "Err").unwrap_or(&arm.pat);
+            let Some(source) = mapped_variant(pattern) else {
+                continue;
+            };
+            if matches!(source.to_string().as_str(), "Forbidden" | "PermissionDenied" | "Unauthorized" | "Unauthenticated")
+                && error_variant(&arm.body).is_some_and(|target| target == "NotFound")
+            {
+                self.add(
+                    arm.span().start().line, RUST_AUTH_ERROR_AS_NOT_FOUND, "Access Error Translated Into Missing Entity", super::Severity::Medium,
+                    "An explicit access-denial or authentication error variant maps to a NotFound error variant.",
+                    "Verify the public concealment policy and internal error observability. Intentional non-disclosure is valid; preserve the distinction at the owning boundary.",
+                );
+            }
+            if let Some(status) = grpc_status_name(&arm.body)
+                && matches!((source.to_string().as_str(), status.to_string().as_str()),
+                    ("NotFound", "already_exists") | ("AlreadyExists", "not_found")
+                    | ("InvalidArgument", "unavailable") | ("Unavailable", "invalid_argument"))
+            {
+                self.add(
+                    arm.span().start().line, RUST_GRPC_ERROR_STATUS_MISMATCH, "Error Variant Translated to Incompatible gRPC Status", super::Severity::Medium,
+                    "An explicit conventionally named error variant maps to a qualified tonic Status with a contrasting existence or input/availability meaning.",
+                    "Verify the actual domain and transport status contract, including client retry behavior. Preserve intentional translation only when documented.",
+                );
+            }
+        }
+    }
+
     pub(super) fn check_logic_match(&mut self, item: &ExprMatch) {
+        self.check_error_mapping(item);
         if !item.attrs.is_empty() || item.arms.len() != 2
             || item.arms.iter().any(|arm| !arm.attrs.is_empty())
         {
@@ -1550,10 +1844,13 @@ impl RustPatternVisitor<'_> {
                 "Confirm the actual return type and admission policy. Fail closed or propagate an unavailable decision unless an explicit owner policy permits acceptance.",
             );
         }
+        if super::conditional_expression(argument) {
+            return;
+        }
         let Expr::Closure(closure) = strip_parens(argument) else {
             return;
         };
-        if !closure.attrs.is_empty() || closure.inputs.len() != 1
+        if !closure.attrs.is_empty() || closure.asyncness.is_some() || closure.inputs.len() != 1
             || !closure.inputs.first().is_some_and(|pat| matches!(pat, Pat::Wild(wild) if wild.attrs.is_empty()))
         {
             return;
@@ -1591,6 +1888,9 @@ impl RustPatternVisitor<'_> {
         let [first, second] = item.body.stmts.as_slice() else {
             return;
         };
+        if super::conditional_statement(first) || super::conditional_statement(second) {
+            return;
+        }
         if let Some(binding) = plain_pattern(&item.pat)
             && fallible_mutation(first).is_some_and(|call| call.argument == binding)
             && matches!(second, Stmt::Expr(Expr::Return(_), _))
@@ -1927,12 +2227,16 @@ impl RustPatternVisitor<'_> {
 
     pub(super) fn check_logic_block(&mut self, block: &Block) {
         for (index, pair) in block.stmts.windows(2).enumerate() {
+            if pair.iter().any(super::conditional_statement) {
+                continue;
+            }
+            let third = block.stmts.get(index + 2).filter(|stmt| !super::conditional_statement(stmt));
             self.check_flow_pair(&pair[0], &pair[1]);
             self.check_effect_pair(&pair[0], &pair[1]);
             self.check_data_sequence(&pair[0], &pair[1]);
-            self.check_async_state_sequence(&pair[0], &pair[1], block.stmts.get(index + 2));
+            self.check_async_state_sequence(&pair[0], &pair[1], third);
             self.check_domain_sequence(&pair[0], &pair[1]);
-            self.check_invariant_sequence(&pair[0], &pair[1], block.stmts.get(index + 2));
+            self.check_invariant_sequence(&pair[0], &pair[1], third);
             self.check_stale_validation(&pair[0], &pair[1], &block.stmts[index + 2..]);
             self.check_literal_gap(&pair[0], &block.stmts[index + 1..]);
             if let (Some((first, value)), Some((second, replacement))) =

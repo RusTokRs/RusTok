@@ -69,6 +69,7 @@ pub struct Scope<'bundle, 'ast, 'args, 'errors, R, M> {
     pub(crate) output_limit_hit: bool,
     remaining_steps: usize,
     pub(crate) work_limit_hit: bool,
+    placeable_limit_hit: bool,
     /// Makes the resolver bail.
     pub dirty: bool,
 }
@@ -91,6 +92,7 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
             output_limit_hit: false,
             remaining_steps: MAX_RESOLUTION_STEPS,
             work_limit_hit: false,
+            placeable_limit_hit: false,
             dirty: false,
         }
     }
@@ -138,6 +140,11 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
         true
     }
 
+    /// Every resource limit is fatal for both buffered and streaming output.
+    pub(crate) fn limit_hit(&self) -> bool {
+        self.output_limit_hit || self.work_limit_hit || self.placeable_limit_hit
+    }
+
     /// Charge both pattern and nested inline placeables to the same budget.
     /// After exhaustion, do not increment again or emit duplicate errors.
     pub(super) fn consume_placeable(&mut self) -> bool {
@@ -146,6 +153,7 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
         }
         if self.placeables >= MAX_PLACEABLES {
             self.dirty = true;
+            self.placeable_limit_hit = true;
             self.add_error(ResolverError::TooManyPlaceables);
             return false;
         }
@@ -173,7 +181,7 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
             self.traveled.push(pattern);
         }
         exp.write(w, self)?;
-        if self.work_limit_hit || self.output_limit_hit {
+        if self.limit_hit() {
             return Ok(());
         }
         if self.dirty {
@@ -244,6 +252,14 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
         if !self.consume_step() {
             return Some(FluentValue::Error);
         }
+        // Resolve the callee first: an unknown function cannot cause side
+        // effects through evaluation of its arguments.
+        let Some(function) = self.bundle.get_entry_function(id) else {
+            self.add_error(ResolverError::Reference(
+                super::errors::ReferenceKind::Function { id: id.to_string() },
+            ));
+            return None;
+        };
         let before = self.error_count;
         let (positional, named) = self.get_arguments(Some(arguments));
         if self.dirty || self.error_count != before {
@@ -251,12 +267,6 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
             // or passing a placeholder into another callback.
             return Some(FluentValue::Error);
         }
-        let Some(function) = self.bundle.get_entry_function(id) else {
-            self.add_error(ResolverError::Reference(
-                super::errors::ReferenceKind::Function { id: id.to_string() },
-            ));
-            return None;
-        };
         if positional
             .iter()
             .any(|value| matches!(value, FluentValue::Error))
@@ -290,17 +300,28 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
         if let Some(ast::CallArguments { positional, named }) = arguments {
             let mut resolved_positional = Vec::new();
             let mut resolved_named = FluentArgs::new();
+            let before = self.error_count;
             for expr in positional {
                 if !self.consume_step() {
-                    break;
+                    return (resolved_positional, resolved_named);
                 }
-                resolved_positional.push(expr.resolve(self));
+                let value = expr.resolve(self);
+                let failed = matches!(value, FluentValue::Error);
+                resolved_positional.push(value);
+                if failed || self.dirty || self.error_count != before {
+                    return (resolved_positional, resolved_named);
+                }
             }
             for arg in named {
                 if !self.consume_step() {
                     break;
                 }
-                resolved_named.set(arg.name.name, arg.value.resolve(self));
+                let value = arg.value.resolve(self);
+                let failed = matches!(value, FluentValue::Error);
+                resolved_named.set(arg.name.name, value);
+                if failed || self.dirty || self.error_count != before {
+                    break;
+                }
             }
             (resolved_positional, resolved_named)
         } else {

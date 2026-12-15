@@ -234,6 +234,12 @@ export type AppMessageKey =
   | 'Catalog.allCategories'
   | 'Catalog-appliedFilters'
   | 'Catalog.appliedFilters'
+  | 'Catalog-appliedPriceBetween'
+  | 'Catalog.appliedPriceBetween'
+  | 'Catalog-appliedPriceFrom'
+  | 'Catalog.appliedPriceFrom'
+  | 'Catalog-appliedPriceThrough'
+  | 'Catalog.appliedPriceThrough'
   | 'Catalog-appliedSearchLabel'
   | 'Catalog.appliedSearchLabel'
   | 'Catalog-applyAttributeFilters'
@@ -262,6 +268,12 @@ export type AppMessageKey =
   | 'Catalog.empty'
   | 'Catalog-emptyPage'
   | 'Catalog.emptyPage'
+  | 'Catalog-facetShowFewer'
+  | 'Catalog.facetShowFewer'
+  | 'Catalog-facetShowMore'
+  | 'Catalog.facetShowMore'
+  | 'Catalog-filterDisclosure'
+  | 'Catalog.filterDisclosure'
   | 'Catalog-filtersUnavailable'
   | 'Catalog.filtersUnavailable'
   | 'Catalog-firstPage'
@@ -276,22 +288,48 @@ export type AppMessageKey =
   | 'Catalog.outOfStock'
   | 'Catalog-pageNavigation'
   | 'Catalog.pageNavigation'
+  | 'Catalog-pageNumber'
+  | 'Catalog.pageNumber'
+  | 'Catalog-pageSize'
+  | 'Catalog.pageSize'
+  | 'Catalog-pageSizeOption'
+  | 'Catalog.pageSizeOption'
   | 'Catalog-pageStatus'
   | 'Catalog.pageStatus'
   | 'Catalog-previousPage'
   | 'Catalog.previousPage'
+  | 'Catalog-priceRangeApply'
+  | 'Catalog.priceRangeApply'
+  | 'Catalog-priceRangeClear'
+  | 'Catalog.priceRangeClear'
+  | 'Catalog-priceRangeCurrency'
+  | 'Catalog.priceRangeCurrency'
+  | 'Catalog-priceRangeInvalid'
+  | 'Catalog.priceRangeInvalid'
+  | 'Catalog-priceRangeMax'
+  | 'Catalog.priceRangeMax'
+  | 'Catalog-priceRangeMin'
+  | 'Catalog.priceRangeMin'
+  | 'Catalog-priceRangeTitle'
+  | 'Catalog.priceRangeTitle'
+  | 'Catalog-priceRangeUnavailable'
+  | 'Catalog.priceRangeUnavailable'
   | 'Catalog-recentlyPublished'
   | 'Catalog.recentlyPublished'
   | 'Catalog-recoverEmptyResults'
   | 'Catalog.recoverEmptyResults'
   | 'Catalog-removeAppliedFilter'
   | 'Catalog.removeAppliedFilter'
+  | 'Catalog-removeAppliedPrice'
+  | 'Catalog.removeAppliedPrice'
   | 'Catalog-removeBrandFilter'
   | 'Catalog.removeBrandFilter'
   | 'Catalog-removeTagFilter'
   | 'Catalog.removeTagFilter'
   | 'Catalog-resetFilters'
   | 'Catalog.resetFilters'
+  | 'Catalog-resultsRegion'
+  | 'Catalog.resultsRegion'
   | 'Catalog-saleBadge'
   | 'Catalog.saleBadge'
   | 'Catalog-searchPlaceholder'
@@ -334,6 +372,12 @@ export type AppMessageKey =
   | 'Catalog.unavailable'
   | 'Catalog-viewAll'
   | 'Catalog.viewAll'
+  | 'Catalog-viewGrid'
+  | 'Catalog.viewGrid'
+  | 'Catalog-viewList'
+  | 'Catalog.viewList'
+  | 'Catalog-viewMode'
+  | 'Catalog.viewMode'
   | 'Checkout-address'
   | 'Checkout.address'
   | 'Checkout-backToCatalog'
@@ -1398,6 +1442,12 @@ export interface AppMessageArgs {
   'Catalog.allCategories'?: Record<string, never>;
   'Catalog-appliedFilters'?: Record<string, never>;
   'Catalog.appliedFilters'?: Record<string, never>;
+  'Catalog-appliedPriceBetween': { 'currency': string | number | Date; 'max': string | number | Date; 'min': string | number | Date };
+  'Catalog.appliedPriceBetween': { 'currency': string | number | Date; 'max': string | number | Date; 'min': string | number | Date };
+  'Catalog-appliedPriceFrom': { 'currency': string | number | Date; 'min': string | number | Date };
+  'Catalog.appliedPriceFrom': { 'currency': string | number | Date; 'min': string | number | Date };
+  'Catalog-appliedPriceThrough': { 'currency': string | number | Date; 'max': string | number | Date };
+  'Catalog.appliedPriceThrough': { 'currency': string | number | Date; 'max': string | number | Date };
   'Catalog-appliedSearchLabel'?: Record<string, never>;
   'Catalog.appliedSearchLabel'?: Record<string, never>;
   'Catalog-applyAttributeFilters'?: Record<string, never>;
@@ -1426,6 +1476,12 @@ export interface AppMessageArgs {
   'Catalog.empty'?: Record<string, never>;
   'Catalog-emptyPage'?: Record<string, never>;
   'Catalog.emptyPage'?: Record<string, never>;
+  'Catalog-facetShowFewer'?: Record<string, never>;
+  'Catalog.facetShowFewer'?: Record<string, never>;
+  'Catalog-facetShowMore'?: Record<string, never>;
+  'Catalog.facetShowMore'?: Record<string, never>;
+  'Catalog-filterDisclosure'?: Record<string, never>;
+  'Catalog.filterDisclosure'?: Record<string, never>;
   'Catalog-filtersUnavailable'?: Record<string, never>;
   'Catalog.filtersUnavailable'?: Record<string, never>;
   'Catalog-firstPage'?: Record<string, never>;
@@ -1440,22 +1496,48 @@ export interface AppMessageArgs {
   'Catalog.outOfStock'?: Record<string, never>;
   'Catalog-pageNavigation'?: Record<string, never>;
   'Catalog.pageNavigation'?: Record<string, never>;
+  'Catalog-pageNumber': { 'page': string | number | Date };
+  'Catalog.pageNumber': { 'page': string | number | Date };
+  'Catalog-pageSize'?: Record<string, never>;
+  'Catalog.pageSize'?: Record<string, never>;
+  'Catalog-pageSizeOption': { 'size': string | number | Date };
+  'Catalog.pageSizeOption': { 'size': string | number | Date };
   'Catalog-pageStatus': { 'first': string | number | Date; 'last': string | number | Date; 'total': string | number | Date };
   'Catalog.pageStatus': { 'first': string | number | Date; 'last': string | number | Date; 'total': string | number | Date };
   'Catalog-previousPage'?: Record<string, never>;
   'Catalog.previousPage'?: Record<string, never>;
+  'Catalog-priceRangeApply'?: Record<string, never>;
+  'Catalog.priceRangeApply'?: Record<string, never>;
+  'Catalog-priceRangeClear'?: Record<string, never>;
+  'Catalog.priceRangeClear'?: Record<string, never>;
+  'Catalog-priceRangeCurrency'?: Record<string, never>;
+  'Catalog.priceRangeCurrency'?: Record<string, never>;
+  'Catalog-priceRangeInvalid'?: Record<string, never>;
+  'Catalog.priceRangeInvalid'?: Record<string, never>;
+  'Catalog-priceRangeMax'?: Record<string, never>;
+  'Catalog.priceRangeMax'?: Record<string, never>;
+  'Catalog-priceRangeMin'?: Record<string, never>;
+  'Catalog.priceRangeMin'?: Record<string, never>;
+  'Catalog-priceRangeTitle'?: Record<string, never>;
+  'Catalog.priceRangeTitle'?: Record<string, never>;
+  'Catalog-priceRangeUnavailable'?: Record<string, never>;
+  'Catalog.priceRangeUnavailable'?: Record<string, never>;
   'Catalog-recentlyPublished'?: Record<string, never>;
   'Catalog.recentlyPublished'?: Record<string, never>;
   'Catalog-recoverEmptyResults'?: Record<string, never>;
   'Catalog.recoverEmptyResults'?: Record<string, never>;
   'Catalog-removeAppliedFilter': { 'attribute': string | number | Date; 'value': string | number | Date };
   'Catalog.removeAppliedFilter': { 'attribute': string | number | Date; 'value': string | number | Date };
+  'Catalog-removeAppliedPrice': { 'price': string | number | Date };
+  'Catalog.removeAppliedPrice': { 'price': string | number | Date };
   'Catalog-removeBrandFilter'?: Record<string, never>;
   'Catalog.removeBrandFilter'?: Record<string, never>;
   'Catalog-removeTagFilter'?: Record<string, never>;
   'Catalog.removeTagFilter'?: Record<string, never>;
   'Catalog-resetFilters'?: Record<string, never>;
   'Catalog.resetFilters'?: Record<string, never>;
+  'Catalog-resultsRegion'?: Record<string, never>;
+  'Catalog.resultsRegion'?: Record<string, never>;
   'Catalog-saleBadge'?: Record<string, never>;
   'Catalog.saleBadge'?: Record<string, never>;
   'Catalog-searchPlaceholder'?: Record<string, never>;
@@ -1498,6 +1580,12 @@ export interface AppMessageArgs {
   'Catalog.unavailable'?: Record<string, never>;
   'Catalog-viewAll'?: Record<string, never>;
   'Catalog.viewAll'?: Record<string, never>;
+  'Catalog-viewGrid'?: Record<string, never>;
+  'Catalog.viewGrid'?: Record<string, never>;
+  'Catalog-viewList'?: Record<string, never>;
+  'Catalog.viewList'?: Record<string, never>;
+  'Catalog-viewMode'?: Record<string, never>;
+  'Catalog.viewMode'?: Record<string, never>;
   'Checkout-address'?: Record<string, never>;
   'Checkout.address'?: Record<string, never>;
   'Checkout-backToCatalog'?: Record<string, never>;
@@ -2563,6 +2651,12 @@ export interface AppMessages {
   'Catalog.allCategories': Record<string, never>;
   'Catalog-appliedFilters': Record<string, never>;
   'Catalog.appliedFilters': Record<string, never>;
+  'Catalog-appliedPriceBetween': { 'currency': string | number | Date; 'max': string | number | Date; 'min': string | number | Date };
+  'Catalog.appliedPriceBetween': { 'currency': string | number | Date; 'max': string | number | Date; 'min': string | number | Date };
+  'Catalog-appliedPriceFrom': { 'currency': string | number | Date; 'min': string | number | Date };
+  'Catalog.appliedPriceFrom': { 'currency': string | number | Date; 'min': string | number | Date };
+  'Catalog-appliedPriceThrough': { 'currency': string | number | Date; 'max': string | number | Date };
+  'Catalog.appliedPriceThrough': { 'currency': string | number | Date; 'max': string | number | Date };
   'Catalog-appliedSearchLabel': Record<string, never>;
   'Catalog.appliedSearchLabel': Record<string, never>;
   'Catalog-applyAttributeFilters': Record<string, never>;
@@ -2591,6 +2685,12 @@ export interface AppMessages {
   'Catalog.empty': Record<string, never>;
   'Catalog-emptyPage': Record<string, never>;
   'Catalog.emptyPage': Record<string, never>;
+  'Catalog-facetShowFewer': Record<string, never>;
+  'Catalog.facetShowFewer': Record<string, never>;
+  'Catalog-facetShowMore': Record<string, never>;
+  'Catalog.facetShowMore': Record<string, never>;
+  'Catalog-filterDisclosure': Record<string, never>;
+  'Catalog.filterDisclosure': Record<string, never>;
   'Catalog-filtersUnavailable': Record<string, never>;
   'Catalog.filtersUnavailable': Record<string, never>;
   'Catalog-firstPage': Record<string, never>;
@@ -2605,22 +2705,48 @@ export interface AppMessages {
   'Catalog.outOfStock': Record<string, never>;
   'Catalog-pageNavigation': Record<string, never>;
   'Catalog.pageNavigation': Record<string, never>;
+  'Catalog-pageNumber': { 'page': string | number | Date };
+  'Catalog.pageNumber': { 'page': string | number | Date };
+  'Catalog-pageSize': Record<string, never>;
+  'Catalog.pageSize': Record<string, never>;
+  'Catalog-pageSizeOption': { 'size': string | number | Date };
+  'Catalog.pageSizeOption': { 'size': string | number | Date };
   'Catalog-pageStatus': { 'first': string | number | Date; 'last': string | number | Date; 'total': string | number | Date };
   'Catalog.pageStatus': { 'first': string | number | Date; 'last': string | number | Date; 'total': string | number | Date };
   'Catalog-previousPage': Record<string, never>;
   'Catalog.previousPage': Record<string, never>;
+  'Catalog-priceRangeApply': Record<string, never>;
+  'Catalog.priceRangeApply': Record<string, never>;
+  'Catalog-priceRangeClear': Record<string, never>;
+  'Catalog.priceRangeClear': Record<string, never>;
+  'Catalog-priceRangeCurrency': Record<string, never>;
+  'Catalog.priceRangeCurrency': Record<string, never>;
+  'Catalog-priceRangeInvalid': Record<string, never>;
+  'Catalog.priceRangeInvalid': Record<string, never>;
+  'Catalog-priceRangeMax': Record<string, never>;
+  'Catalog.priceRangeMax': Record<string, never>;
+  'Catalog-priceRangeMin': Record<string, never>;
+  'Catalog.priceRangeMin': Record<string, never>;
+  'Catalog-priceRangeTitle': Record<string, never>;
+  'Catalog.priceRangeTitle': Record<string, never>;
+  'Catalog-priceRangeUnavailable': Record<string, never>;
+  'Catalog.priceRangeUnavailable': Record<string, never>;
   'Catalog-recentlyPublished': Record<string, never>;
   'Catalog.recentlyPublished': Record<string, never>;
   'Catalog-recoverEmptyResults': Record<string, never>;
   'Catalog.recoverEmptyResults': Record<string, never>;
   'Catalog-removeAppliedFilter': { 'attribute': string | number | Date; 'value': string | number | Date };
   'Catalog.removeAppliedFilter': { 'attribute': string | number | Date; 'value': string | number | Date };
+  'Catalog-removeAppliedPrice': { 'price': string | number | Date };
+  'Catalog.removeAppliedPrice': { 'price': string | number | Date };
   'Catalog-removeBrandFilter': Record<string, never>;
   'Catalog.removeBrandFilter': Record<string, never>;
   'Catalog-removeTagFilter': Record<string, never>;
   'Catalog.removeTagFilter': Record<string, never>;
   'Catalog-resetFilters': Record<string, never>;
   'Catalog.resetFilters': Record<string, never>;
+  'Catalog-resultsRegion': Record<string, never>;
+  'Catalog.resultsRegion': Record<string, never>;
   'Catalog-saleBadge': Record<string, never>;
   'Catalog.saleBadge': Record<string, never>;
   'Catalog-searchPlaceholder': Record<string, never>;
@@ -2663,6 +2789,12 @@ export interface AppMessages {
   'Catalog.unavailable': Record<string, never>;
   'Catalog-viewAll': Record<string, never>;
   'Catalog.viewAll': Record<string, never>;
+  'Catalog-viewGrid': Record<string, never>;
+  'Catalog.viewGrid': Record<string, never>;
+  'Catalog-viewList': Record<string, never>;
+  'Catalog.viewList': Record<string, never>;
+  'Catalog-viewMode': Record<string, never>;
+  'Catalog.viewMode': Record<string, never>;
   'Checkout-address': Record<string, never>;
   'Checkout.address': Record<string, never>;
   'Checkout-backToCatalog': Record<string, never>;

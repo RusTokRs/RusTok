@@ -3,7 +3,7 @@
 //! FTL resources can be parsed using one of two methods:
 //! * [`parse`] - parses an input into a complete Abstract Syntax Tree representation with all source information preserved.
 //! * [`parse_runtime`] - parses an input into a runtime optimized Abstract Syntax Tree
-//!   representation with comments stripped.
+//!   representation with comments stripped after syntax validation.
 //!
 //! # Example
 //!
@@ -12,7 +12,7 @@
 //! use fluent_syntax::ast;
 //!
 //! let ftl = r#"
-//! #### Resource Level Comment
+//! ### Resource Level Comment
 //!
 //! ## This is a message comment
 //! hello-world = Hello World!
@@ -178,7 +178,7 @@ pub type Result<S> = std::result::Result<ast::Resource<S>, (ast::Resource<S>, Ve
 /// use fluent_syntax::ast;
 ///
 /// let ftl = r#"
-/// #### Resource Level Comment
+/// ### Resource Level Comment
 ///
 /// ## This is a message comment
 /// hello-world = Hello World!
@@ -229,7 +229,7 @@ where
     core::Parser::new(input).parse()
 }
 
-/// Parses an input into an Abstract Syntax Tree representation with comments stripped.
+/// Parses an input into an Abstract Syntax Tree representation with comments stripped after syntax validation.
 ///
 /// This mode is intended for runtime use of Fluent. It currently strips all
 /// comments improving parsing performance and reducing the size of the AST tree.
@@ -241,7 +241,7 @@ where
 /// use fluent_syntax::ast;
 ///
 /// let ftl = r#"
-/// #### Resource Level Comment
+/// ### Resource Level Comment
 ///
 /// ## This is a message comment
 /// hello-world = Hello World!

@@ -46,6 +46,9 @@ pub trait NewsletterCampaignPort: Send + Sync {
     ) -> Result<(), PortError>;
 
     /// Fetch content items for a campaign from registered providers.
+    ///
+    /// Uses the caller's valid, canonicalized request locale for the preview.
+    /// Sources choose their own fallback and report the effective item locale.
     async fn fetch_campaign_content(
         &self,
         context: PortContext,
@@ -109,6 +112,59 @@ impl std::fmt::Display for ContentSourceSlug {
     }
 }
 
+/// A content owner's canonical route, independent of storefront deployment.
+///
+/// It identifies content; callers must resolve it against a trusted
+/// storefront and its route mapping, not against the current admin page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct NewsletterStorefrontRoute(String);
+
+impl NewsletterStorefrontRoute {
+    pub fn new(value: impl Into<String>) -> Result<Self, NewsletterApiError> {
+        let value = value.into();
+        if !value.starts_with('/')
+            || value.starts_with("//")
+            || value.len() > 512
+            || value.contains(['\\', '#'])
+            || value.chars().any(|c| c.is_whitespace() || c.is_control())
+        {
+            return Err(NewsletterApiError::InvalidStorefrontRoute);
+        }
+        let path = value
+            .split_once('?')
+            .map_or(value.as_str(), |(path, _)| path);
+        let folded = path.to_ascii_lowercase();
+        if folded.contains("%2f")
+            || folded.contains("%5c")
+            || folded
+                .split('/')
+                .any(|segment| matches!(segment, "." | ".." | "%2e" | "%2e." | ".%2e" | "%2e%2e"))
+        {
+            return Err(NewsletterApiError::InvalidStorefrontRoute);
+        }
+        Ok(Self(value))
+    }
+
+    pub fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+impl TryFrom<String> for NewsletterStorefrontRoute {
+    type Error = NewsletterApiError;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::new(value)
+    }
+}
+
+impl From<NewsletterStorefrontRoute> for String {
+    fn from(route: NewsletterStorefrontRoute) -> Self {
+        route.0
+    }
+}
+
 /// A single content item that a source module provides for newsletter inclusion.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NewsletterContentItem {
@@ -120,8 +176,10 @@ pub struct NewsletterContentItem {
     pub title: String,
     /// Short summary or excerpt suitable for newsletter display.
     pub summary: Option<String>,
-    /// Canonical URL for the content item.
+    /// A canonical absolute URL when the source knows its public origin.
     pub url: Option<String>,
+    /// A deployment-independent canonical route, not an absolute email link.
+    pub storefront_route: Option<NewsletterStorefrontRoute>,
     /// Optional featured image URL.
     pub image_url: Option<String>,
     /// When the content was published or last updated.
@@ -137,6 +195,7 @@ pub struct NewsletterContentItem {
 pub struct ContentFetchRequest {
     pub tenant_id: Uuid,
     pub source_slug: ContentSourceSlug,
+    /// Preferred locale, if provided. Providers retain their normal fallback policy.
     pub locale: Option<String>,
     pub since: Option<DateTime<Utc>>,
     pub limit: usize,
@@ -147,6 +206,8 @@ pub struct ContentFetchRequest {
 pub enum NewsletterApiError {
     #[error("invalid slug: {0}")]
     InvalidSlug(String),
+    #[error("invalid root-relative Newsletter storefront route")]
+    InvalidStorefrontRoute,
     #[error("invalid status: {0}")]
     InvalidStatus(String),
     #[error("provider not found: {0}")]
@@ -158,6 +219,40 @@ pub enum NewsletterApiError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn storefront_route_serializes_as_the_canonical_owner_key() {
+        let route = NewsletterStorefrontRoute::new("/modules/blog?slug=release-notes").unwrap();
+        let encoded = serde_json::to_value(&route).unwrap();
+        assert_eq!(encoded, "/modules/blog?slug=release-notes");
+        assert_eq!(
+            serde_json::from_value::<NewsletterStorefrontRoute>(encoded).unwrap(),
+            route
+        );
+    }
+
+    #[test]
+    fn storefront_route_rejects_non_local_and_ambiguous_paths() {
+        for value in [
+            "https://external.example/blog",
+            "//external.example/blog",
+            "/\\external.example/blog",
+            "/%2Fexternal.example/blog",
+            "/%5Cevil",
+            "/old/../new",
+            "/old/%2E./new",
+            " /blog",
+            "/blog#fragment",
+            "/blog?slug=foo\nbar",
+        ] {
+            assert!(NewsletterStorefrontRoute::new(value).is_err(), "{value:?}");
+            let wire = serde_json::to_value(value).unwrap();
+            assert!(
+                serde_json::from_value::<NewsletterStorefrontRoute>(wire).is_err(),
+                "{value:?}"
+            );
+        }
+    }
 
     #[test]
     fn content_source_slug_accepts_valid_values() {

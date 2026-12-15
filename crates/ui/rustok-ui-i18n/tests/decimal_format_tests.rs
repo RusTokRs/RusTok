@@ -389,6 +389,14 @@ fn maximum_fraction_digits_clamps_inherited_scale_without_erasing_it() {
     const SOURCE: &str = r#"
 kept = { NUMBER(1.00, maximumFractionDigits: 3) }
 clamped = { NUMBER(1.000, maximumFractionDigits: 1) }
+minimum-floor = { NUMBER(1.00, minimumFractionDigits: 1) }
+minimum-extended = { NUMBER(1.0, minimumFractionDigits: 3) }
+minimum-clamped = { NUMBER(1.000, minimumFractionDigits: 0, maximumFractionDigits: 1) }
+nested-floor = { NUMBER(NUMBER($n, minimumFractionDigits: 3), minimumFractionDigits: 1) }
+minimum-plural = { NUMBER(1.00, minimumFractionDigits: 0) ->
+    [one] one
+   *[other] other
+}
 nested = { NUMBER(NUMBER($n, minimumFractionDigits: 2), maximumFractionDigits: 3) }
 plural = { NUMBER(1.00, maximumFractionDigits: 3) ->
     [one] one
@@ -403,6 +411,11 @@ plural = { NUMBER(1.00, maximumFractionDigits: 3) ->
     for (key, expected) in [
         ("kept", "1.00"),
         ("clamped", "1.0"),
+        ("minimum-floor", "1.00"),
+        ("minimum-extended", "1.000"),
+        ("minimum-clamped", "1.0"),
+        ("nested-floor", "1.000"),
+        ("minimum-plural", "other"),
         ("nested", "1.00"),
         ("plural", "other"),
     ] {
@@ -648,5 +661,149 @@ fn vendored_fluent_plural_resolution_reports_invalid_operands_without_panicking(
             )),
             "invalid plural operands must produce a typed resolver error"
         );
+    }
+}
+
+#[test]
+fn plural_rules_preserve_visible_scale_and_source_locale() {
+    const SOURCE: &str = r#"
+cardinal = { $n ->
+    [zero] zero
+    [one] one
+    [two] two
+    [few] few
+    [many] many
+   *[other] other
+}
+scaled = { NUMBER($n, minimumFractionDigits: 2) ->
+    [one] one
+    [few] few
+    [many] many
+   *[other] other
+}
+ordinal = { NUMBER($n, type: "ordinal") ->
+    [one] one
+    [two] two
+    [few] few
+   *[other] other
+}
+"#;
+    const BUNDLES: &[(&str, &str)] = &[
+        ("en", SOURCE),
+        ("ru", SOURCE),
+        ("ar", SOURCE),
+        ("ja", SOURCE),
+    ];
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    for (locale, key, n, expected) in [
+        ("en", "ordinal", 22.0, "two"),
+        ("en", "ordinal", -23.0, "few"),
+        ("en", "ordinal", 11.0, "other"),
+        ("en", "scaled", 1.0, "other"),
+        ("ru", "cardinal", 21.0, "one"),
+        ("ru", "cardinal", -22.0, "few"),
+        ("ru", "cardinal", 11.0, "many"),
+        ("ru", "scaled", 1.0, "other"),
+        ("ar", "cardinal", 0.0, "zero"),
+        ("ar", "cardinal", 2.0, "two"),
+        ("ar", "cardinal", 7.0, "few"),
+        ("ar", "cardinal", 15.0, "many"),
+        ("ja", "cardinal", 1.0, "other"),
+        ("de", "ordinal", 22.0, "two"),
+    ] {
+        let args = fluent_args!(n = n);
+        for result in [
+            eager.try_format(Some(locale), key, Some(&args)),
+            lazy.try_format(Some(locale), key, Some(&args)),
+            prepared.try_format(Some(locale), key, Some(&args)),
+        ] {
+            assert_eq!(result.unwrap(), expected, "{locale} {key} {n}");
+        }
+    }
+}
+
+#[test]
+fn raw_plural_resolution_reports_unnormalized_rounding_options() {
+    use fluent_bundle::resolver::ResolverError;
+    use fluent_bundle::types::{FluentNumber, FluentNumberOptions};
+    use fluent_bundle::{FluentArgs, FluentBundle, FluentError, FluentResource};
+
+    let resource = FluentResource::try_new(
+        "value = { $n ->\n    [one] one\n   *[other] other\n}\n".to_string(),
+    )
+    .unwrap();
+    let mut bundle = FluentBundle::new(vec!["en".parse().unwrap()]);
+    bundle.add_resource(resource).unwrap();
+    let pattern = bundle.get_message("value").unwrap().value().unwrap();
+    let mut args = FluentArgs::new();
+    args.set("n", FluentNumber::new(1.4, FluentNumberOptions {
+        maximum_fraction_digits: Some(0),
+        ..Default::default()
+    }));
+    let mut errors = Vec::new();
+    let _ = bundle.format_pattern(pattern, Some(&args), &mut errors);
+    assert!(errors.iter().any(|error| matches!(
+        error,
+        FluentError::ResolverError(ResolverError::InvalidNumber)
+    )));
+}
+
+#[test]
+fn raw_resolver_rejects_lossy_literals_and_numeric_only_selector_bypasses() {
+    use fluent_bundle::resolver::ResolverError;
+    use fluent_bundle::types::{FluentNumber, FluentNumberOptions};
+    use fluent_bundle::{FluentArgs, FluentBundle, FluentError, FluentResource};
+
+    const SOURCE: &str = r#"
+literal = { 1.0000000000000001 }
+key = { $n ->
+    [1.0000000000000001] wrong
+   *[other] other
+}
+exact = { $n ->
+    [1] exact
+   *[other] other
+}
+default-only = { $n ->
+   *[other] other
+}
+valid = { $n ->
+    [1.00] exact
+   *[other] other
+}
+"#;
+    let resource = FluentResource::try_new(SOURCE.to_string()).unwrap();
+    let mut bundle = FluentBundle::new(vec!["en".parse().unwrap()]);
+    bundle.add_resource(resource).unwrap();
+    let mut args = FluentArgs::new();
+    args.set("n", 1);
+    for key in ["literal", "key"] {
+        let pattern = bundle.get_message(key).unwrap().value().unwrap();
+        let mut errors = Vec::new();
+        let _ = bundle.format_pattern(pattern, Some(&args), &mut errors);
+        assert!(errors.iter().any(|error| matches!(
+            error,
+            FluentError::ResolverError(ResolverError::InvalidNumber)
+        )), "{key}");
+    }
+    let pattern = bundle.get_message("valid").unwrap().value().unwrap();
+    let mut errors = Vec::new();
+    assert_eq!(bundle.format_pattern(pattern, Some(&args), &mut errors), "exact");
+    assert!(errors.is_empty());
+
+    args.set("n", FluentNumber::new(1.0, FluentNumberOptions {
+        maximum_fraction_digits: Some(0),
+        ..Default::default()
+    }));
+    for key in ["exact", "default-only"] {
+        let pattern = bundle.get_message(key).unwrap().value().unwrap();
+        let mut errors = Vec::new();
+        let _ = bundle.format_pattern(pattern, Some(&args), &mut errors);
+        assert!(errors.iter().any(|error| matches!(
+            error,
+            FluentError::ResolverError(ResolverError::InvalidNumber)
+        )), "{key}");
     }
 }

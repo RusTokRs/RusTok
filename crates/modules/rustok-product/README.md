@@ -523,7 +523,12 @@ The first path requires embedded Pricing and at most 256 Products
 and 2,048 variants in the applicable population. Broader populations
 and the standalone Pricing profile fail closed, rather than silently
 replacing prices, hiding other pages or showing unfiltered counts.
-Storefront UI controls are not enabled by this owner/API slice.
+The Next.js and Leptos catalog sidebars show price controls only after a
+positive capability observation from the selected Product owner and channel.
+The probe checks the shared drill-down population including all candidate
+variants, not the number of items on the current page. Controls use explicit
+currency, preserve the other catalog filters, and provide a clear action
+even when an older Price URL is no longer supported.
 
 ## Native storefront context admission (2026-10-18)
 

@@ -13,9 +13,9 @@ use syn::{
     Signature, Token, Type, TypeParamBound, TypePath, UnOp, WherePredicate,
 };
 
-pub(super) fn scan(file: &syn::File, source: &str) -> Vec<AstFinding> {
+pub(super) fn scan(file: &syn::File, lines: &[crate::source::SourceLine<'_>]) -> Vec<AstFinding> {
     let mut visitor = RustPatternVisitor {
-        source_lines: source.lines().collect(),
+        source_lines: lines,
         ..RustPatternVisitor::default()
     };
     visitor.visit_file(file);
@@ -26,9 +26,90 @@ pub(super) fn scan(file: &syn::File, source: &str) -> Vec<AstFinding> {
 struct RustPatternVisitor<'a> {
     findings: Vec<AstFinding>,
     reported: BTreeSet<(usize, &'static str)>,
-    source_lines: Vec<&'a str>,
+    source_lines: &'a [crate::source::SourceLine<'a>],
     loop_depth: usize,
     async_context: bool,
+}
+
+
+// Inspect outer attributes on the expression shapes used by the local
+// sequence rules. Do not walk a subtree here: nested cfg inside a closure or
+// block is not a cfg on the enclosing statement.
+pub(super) fn expression_attributes(expr: &Expr) -> &[syn::Attribute] {
+    match expr {
+        Expr::Assign(expr) => &expr.attrs,
+        Expr::Async(expr) => &expr.attrs,
+        Expr::Await(expr) => &expr.attrs,
+        Expr::Binary(expr) => &expr.attrs,
+        Expr::Block(expr) => &expr.attrs,
+        Expr::Call(expr) => &expr.attrs,
+        Expr::Cast(expr) => &expr.attrs,
+        Expr::Closure(expr) => &expr.attrs,
+        Expr::Field(expr) => &expr.attrs,
+        Expr::ForLoop(expr) => &expr.attrs,
+        Expr::Group(expr) => &expr.attrs,
+        Expr::If(expr) => &expr.attrs,
+        Expr::Index(expr) => &expr.attrs,
+        Expr::Lit(expr) => &expr.attrs,
+        Expr::Loop(expr) => &expr.attrs,
+        Expr::Macro(expr) => &expr.attrs,
+        Expr::Match(expr) => &expr.attrs,
+        Expr::MethodCall(expr) => &expr.attrs,
+        Expr::Paren(expr) => &expr.attrs,
+        Expr::Path(expr) => &expr.attrs,
+        Expr::Reference(expr) => &expr.attrs,
+        Expr::Return(expr) => &expr.attrs,
+        Expr::Struct(expr) => &expr.attrs,
+        Expr::Try(expr) => &expr.attrs,
+        Expr::Tuple(expr) => &expr.attrs,
+        Expr::Unary(expr) => &expr.attrs,
+        Expr::Unsafe(expr) => &expr.attrs,
+        Expr::While(expr) => &expr.attrs,
+        _ => &[],
+    }
+}
+
+pub(super) fn statement_attributes(statement: &syn::Stmt) -> &[syn::Attribute] {
+    match statement {
+        syn::Stmt::Local(local) => &local.attrs,
+        syn::Stmt::Expr(expr, _) => expression_attributes(expr),
+        syn::Stmt::Macro(item) => &item.attrs,
+        syn::Stmt::Item(_) => &[],
+    }
+}
+
+pub(super) fn conditional_attributes(attrs: &[syn::Attribute]) -> bool {
+    attrs.iter().any(|attr| attr.path().is_ident("cfg") || attr.path().is_ident("cfg_attr"))
+}
+
+fn conditional_expression(mut expr: &Expr) -> bool {
+    loop {
+        if conditional_attributes(expression_attributes(expr)) {
+            return true;
+        }
+        // Transparent wrappers can carry an outer attribute themselves.
+        // Do not enter call arguments, branches or deferred bodies.
+        expr = match expr {
+            Expr::Paren(value) => &value.expr,
+            Expr::Group(value) => &value.expr,
+            Expr::Await(value) => &value.base,
+            Expr::Try(value) => &value.expr,
+            Expr::Return(value) => match value.expr.as_deref() {
+                Some(value) => value,
+                None => return false,
+            },
+            _ => return false,
+        };
+    }
+}
+
+pub(super) fn conditional_statement(statement: &syn::Stmt) -> bool {
+    conditional_attributes(statement_attributes(statement))
+        || match statement {
+            syn::Stmt::Local(local) => local.init.as_ref().is_some_and(|init| conditional_expression(&init.expr)),
+            syn::Stmt::Expr(expr, _) => conditional_expression(expr),
+            _ => false,
+        }
 }
 
 impl RustPatternVisitor<'_> {
@@ -425,42 +506,31 @@ impl RustPatternVisitor<'_> {
         );
     }
 
-    fn has_nearby_safety_comment(&self, line: usize) -> bool {
-        if self
-            .source_lines
-            .get(line.saturating_sub(1))
-            .is_some_and(|source_line| source_line.contains("SAFETY:"))
+    fn has_nearby_safety_comment(&self, line: usize, end_line: usize) -> bool {
+        let index = line.saturating_sub(1);
+        if self.source_lines.get(index)
+            .is_some_and(|source_line| source_line.comment.contains("SAFETY:"))
         {
             return true;
         }
-        let start = line.saturating_sub(4);
-        let end = line.saturating_sub(1).min(self.source_lines.len());
-        for source_line in self.source_lines[start..end].iter().rev() {
-            let trimmed = source_line.trim();
-            if source_line.contains("SAFETY:") {
-                return true;
-            }
-            if !trimmed.is_empty()
-                && !trimmed.starts_with("//")
-                && !trimmed.starts_with("/*")
-                && !trimmed.starts_with('*')
-            {
+        let end = index.min(self.source_lines.len());
+        for source_line in self.source_lines[end.saturating_sub(3)..end].iter().rev() {
+            if !source_line.code.trim().is_empty() {
                 break;
+            }
+            if source_line.comment.contains("SAFETY:") {
+                return true;
             }
         }
 
+        // Do not borrow a rationale from the next block or statement.
         let start = line.min(self.source_lines.len());
-        let end = (line + 3).min(self.source_lines.len());
-        for source_line in &self.source_lines[start..end] {
-            let trimmed = source_line.trim();
-            if source_line.contains("SAFETY:") {
+        let end = line.saturating_add(3).min(end_line).min(self.source_lines.len());
+        for source_line in &self.source_lines[start..end.max(start)] {
+            if source_line.comment.contains("SAFETY:") {
                 return true;
             }
-            if !trimmed.is_empty()
-                && !trimmed.starts_with("//")
-                && !trimmed.starts_with("/*")
-                && !trimmed.starts_with('*')
-            {
+            if !source_line.code.trim().is_empty() {
                 break;
             }
         }
@@ -469,6 +539,12 @@ impl RustPatternVisitor<'_> {
 }
 
 impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
+    fn visit_expr(&mut self, expression: &'ast Expr) {
+        if !is_test_item(expression_attributes(expression)) {
+            visit::visit_expr(self, expression);
+        }
+    }
+
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
         let name = item.ident.to_string();
         if is_test_item(&item.attrs) || name == "test" || name == "tests" {
@@ -486,6 +562,9 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         self.loop_depth = 0;
         self.async_context = item.sig.asyncness.is_some();
         self.check_async_mutex(&item.sig, &item.block);
+        if item.attrs.is_empty() {
+            self.check_logic_forwarding(&item.sig, &item.block);
+        }
         if matches!(&item.vis, syn::Visibility::Inherited) && item.sig.abi.is_none() {
             self.check_string_dispatch(&item.sig, &item.block);
             if item.attrs.is_empty() {
@@ -562,6 +641,9 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         self.loop_depth = 0;
         self.async_context = item.sig.asyncness.is_some();
         self.check_async_mutex(&item.sig, &item.block);
+        if item.attrs.is_empty() {
+            self.check_logic_forwarding(&item.sig, &item.block);
+        }
         if item.attrs.is_empty() && matches!(&item.vis, syn::Visibility::Inherited)
             && item.sig.abi.is_none()
         {
@@ -702,6 +784,9 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     fn visit_block(&mut self, block: &'ast syn::Block) {
         self.check_logic_block(block);
         for pair in block.stmts.windows(2) {
+            if pair.iter().any(conditional_statement) {
+                continue;
+            }
             if self.async_context
                 && let (Some((first_binding, first_url, _)), Some((second_binding, second_url, line))) =
                     (literal_get_binding(&pair[0]), literal_get_binding(&pair[1]))
@@ -761,16 +846,31 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 "Consider min or max on the original iterator when equivalent. Preserve equal-key selection, comparison side effects, eager ordering and drop timing.",
             );
         }
+        // Bound repeated suffix walks. An incomplete scan cannot establish
+        // that every visible use is read-only, so omit that candidate instead
+        // of reporting from a prefix. This is a deliberate coverage trade-off.
+        const MAX_READ_USE_STATEMENTS: usize = 64;
         for (index, statement) in block.stmts.iter().enumerate() {
             let syn::Stmt::Local(local) = statement else { continue };
-            if is_test_item(&local.attrs) {
+            if conditional_statement(statement) || is_test_item(&local.attrs) {
+                continue;
+            }
+            let remaining = &block.stmts[index + 1..];
+            if remaining.len() > MAX_READ_USE_STATEMENTS {
                 continue;
             }
             let Some(binding) = plain_binding(&local.pat) else { continue };
             let Some(init) = &local.init else { continue };
+            if init.diverge.is_some() {
+                continue;
+            }
             let Some(owner) = reference_counted_new(&init.expr) else { continue };
             let mut uses = ReadUses::new(binding);
-            for next in &block.stmts[index + 1..] {
+            for next in remaining {
+                if conditional_statement(next) {
+                    uses.other = true;
+                    break;
+                }
                 uses.visit_stmt(next);
                 if uses.other {
                     break;
@@ -784,6 +884,9 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     }
 
     fn visit_stmt(&mut self, statement: &'ast syn::Stmt) {
+        if is_test_item(statement_attributes(statement)) {
+            return;
+        }
         self.check_logic_statement(statement);
         let discarded = match statement {
             syn::Stmt::Expr(expression, Some(_)) => Some(expression),
@@ -896,6 +999,9 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     }
 
     fn visit_expr_closure(&mut self, item: &'ast syn::ExprClosure) {
+        if is_test_item(&item.attrs) {
+            return;
+        }
         let loop_depth = self.loop_depth;
         let async_context = self.async_context;
         self.loop_depth = 0;
@@ -906,6 +1012,9 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     }
 
     fn visit_expr_async(&mut self, item: &'ast syn::ExprAsync) {
+        if is_test_item(&item.attrs) {
+            return;
+        }
         let loop_depth = self.loop_depth;
         let async_context = self.async_context;
         self.loop_depth = 0;
@@ -1716,7 +1825,7 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                     RUST_TRANSMUTE_OVERUSE,
                     "Raw Bit Reinterpretation",
                     Severity::High,
-                    format!("A call to '{}' bypasses ordinary conversion and target-type validity checks. Verify size, alignment, provenance, aliasing, lifetime, and that every target bit pattern is valid.", last.as_deref().unwrap_or("transmute")),
+                    format!("A call to '{}' bypasses ordinary conversion and target-type validity checks. Verify size, alignment, provenance, aliasing, lifetime, and that the actual resulting value is valid for its target type.", last.as_deref().unwrap_or("transmute")),
                     "Prefer From/Into, TryFrom/TryInto, byte-order-aware parsing, or a representation-checked abstraction. Keep transmute only with a complete local safety proof.",
                 );
             }
@@ -1747,7 +1856,7 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                     RUST_MAYBEUNINIT_PROOF,
                     "MaybeUninit Assume-Initialized Operation",
                     Severity::High,
-                    "An assume_init operation is called. It is sound only after every required field and non-padding byte contains a valid initialized value on every path.",
+                    "An assume_init operation is called. It is sound only when the exact target value satisfies its initialization and validity requirements on every path; padding need not be initialized.",
                     "Track exactly which elements are initialized and ensure cleanup drops only initialized elements. Prefer safe constructors unless the performance benefit justifies the unsafe proof.",
                 );
             }
@@ -1762,8 +1871,8 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                     RUST_PIN_UNSAFE_PROJECTION,
                     "Unchecked Pin Construction",
                     Severity::High,
-                    "Pin::new_unchecked is used. The caller must prove that the pointee will remain at a stable address for the entire pinned lifetime and that the pinning contract is upheld.",
-                    "Prefer Pin::new for Unpin values or a safe pinning constructor. If new_unchecked is required, document and enforce the address-stability invariant for the full lifetime.",
+                    "An unchecked Pin construction or projection is used. Verify address stability, structural pinning, lifetimes, and the contract of the exact operation.",
+                    "Use safe pin construction or projection when possible. For manual operations document and enforce the full pinning and Drop invariants.",
                 );
             }
 
@@ -1789,6 +1898,9 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     }
 
     fn visit_expr_assign(&mut self, item: &'ast syn::ExprAssign) {
+        if is_test_item(&item.attrs) {
+            return;
+        }
         if self.loop_depth > 0 && format_rebuilds_prefix(&item.left, &item.right) {
             self.add(
                 item.span().start().line,
@@ -1803,6 +1915,9 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     }
 
     fn visit_expr_cast(&mut self, item: &'ast syn::ExprCast) {
+        if is_test_item(&item.attrs) {
+            return;
+        }
         self.check_logic_cast(item);
         if item.attrs.is_empty() && float_cast_target(&item.ty)
             && let Expr::Binary(division) = strip_parens(&item.expr)
@@ -1822,6 +1937,9 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     }
 
     fn visit_expr_binary(&mut self, item: &'ast syn::ExprBinary) {
+        if is_test_item(&item.attrs) {
+            return;
+        }
         self.check_logic_binary(item);
         if item.attrs.is_empty()
             && matches!(&item.op, BinOp::Eq(_) | BinOp::Ne(_) | BinOp::Lt(_) | BinOp::Le(_) | BinOp::Gt(_) | BinOp::Ge(_))
@@ -1869,6 +1987,18 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         }
         self.check_logic_struct(item);
         visit::visit_expr_struct(self, item);
+    }
+
+    fn visit_expr_block(&mut self, item: &'ast syn::ExprBlock) {
+        if !is_test_item(&item.attrs) {
+            visit::visit_expr_block(self, item);
+        }
+    }
+
+    fn visit_arm(&mut self, item: &'ast syn::Arm) {
+        if !is_test_item(&item.attrs) {
+            visit::visit_arm(self, item);
+        }
     }
 
     fn visit_expr_match(&mut self, item: &'ast syn::ExprMatch) {
@@ -2019,7 +2149,7 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 "An unsafe block is empty or contains only an ordinary literal expression. No unsafe operation is visible in this narrow syntax.",
                 "Remove the unnecessary unsafe wrapper while preserving the block's expression and scope. Do not apply this rule to unresolved calls or macro expansions.",
             );
-        } else if !self.has_nearby_safety_comment(line) {
+        } else if !self.has_nearby_safety_comment(line, item.block.brace_token.span.close().start().line) {
             self.add(
                 line,
                 RUST_UNSAFE_BLOCK_INVARIANT,
@@ -2166,6 +2296,24 @@ struct DropRisks {
 }
 
 impl<'ast> Visit<'ast> for DropRisks {
+    fn visit_expr(&mut self, expression: &'ast Expr) {
+        if !is_test_item(expression_attributes(expression)) {
+            visit::visit_expr(self, expression);
+        }
+    }
+
+    fn visit_stmt(&mut self, statement: &'ast syn::Stmt) {
+        if !is_test_item(statement_attributes(statement)) {
+            visit::visit_stmt(self, statement);
+        }
+    }
+
+    fn visit_arm(&mut self, arm: &'ast syn::Arm) {
+        if !is_test_item(&arm.attrs) {
+            visit::visit_arm(self, arm);
+        }
+    }
+
     // A nested item, closure or future is not necessarily executed by Drop.
     fn visit_item(&mut self, _: &'ast syn::Item) {}
     fn visit_expr_closure(&mut self, _: &'ast syn::ExprClosure) {}
@@ -3051,7 +3199,7 @@ fn reference_counted_new(expr: &Expr) -> Option<&'static str> {
 
 fn plain_binding(pattern: &syn::Pat) -> Option<&syn::Ident> {
     let syn::Pat::Ident(binding) = pattern else { return None };
-    (binding.by_ref.is_none() && binding.mutability.is_none() && binding.subpat.is_none())
+    (binding.attrs.is_empty() && binding.by_ref.is_none() && binding.mutability.is_none() && binding.subpat.is_none())
         .then_some(&binding.ident)
 }
 
@@ -3069,6 +3217,30 @@ impl<'a> ReadUses<'a> {
 }
 
 impl<'ast> Visit<'ast> for ReadUses<'_> {
+    fn visit_expr(&mut self, expr: &'ast Expr) {
+        if self.other || conditional_expression(expr) {
+            self.other = true;
+            return;
+        }
+        visit::visit_expr(self, expr);
+    }
+
+    fn visit_local(&mut self, local: &'ast syn::Local) {
+        if conditional_attributes(&local.attrs) {
+            self.other = true;
+            return;
+        }
+        visit::visit_local(self, local);
+    }
+
+    fn visit_arm(&mut self, arm: &'ast syn::Arm) {
+        if conditional_attributes(&arm.attrs) {
+            self.other = true;
+            return;
+        }
+        visit::visit_arm(self, arm);
+    }
+
     fn visit_expr_method_call(&mut self, call: &'ast ExprMethodCall) {
         if let Expr::Path(path) = strip_parens(&call.receiver)
             && path.qself.is_none()
