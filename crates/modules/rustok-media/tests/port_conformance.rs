@@ -706,3 +706,43 @@ async fn embedded_and_loopback_grpc_providers_pass_the_same_port_suite() {
         .expect("loopback server should receive shutdown");
     server.await.expect("loopback server task should stop");
 }
+
+#[tokio::test]
+async fn taxonomy_release_fences_delayed_retain_even_when_the_hold_was_absent() {
+    let (service, _, database, _directory) = test_service().await;
+    let tenant = Uuid::new_v4();
+    seed_tenant(&database, tenant).await;
+    let asset = service.upload(png_upload(tenant, "retired.png")).await.unwrap();
+    let other = service.upload(png_upload(tenant, "other.png")).await.unwrap();
+    let write: &dyn MediaAssetWritePort = service.as_ref();
+    let read: &dyn MediaAssetReadPort = service.as_ref();
+    for initially_retained in [false, true] {
+        let input = MediaAssetReferenceInput {
+            owner_module: "taxonomy".into(), reference_id: Uuid::new_v4(),
+        };
+        let first = write_context(tenant, "first-retain").with_claim(TAXONOMY_MEDIA_REFERENCE_RETAIN);
+        if initially_retained {
+            write.retain_asset_reference(first.clone(), asset.id, input.clone()).await.unwrap();
+        }
+        let release = write_context(tenant, "retire").with_claim(TAXONOMY_MEDIA_REFERENCE_RELEASE);
+        write.release_asset_reference(release.clone(), asset.id, input.clone()).await.unwrap();
+        write.release_asset_reference(release, asset.id, input.clone()).await.unwrap();
+        let fresh = write_context(tenant, "delayed-retain").with_claim(TAXONOMY_MEDIA_REFERENCE_RETAIN);
+        assert_eq!(write.retain_asset_reference(fresh.clone(), asset.id, input.clone()).await.unwrap_err().kind,
+            PortErrorKind::Conflict);
+        assert_eq!(write.retain_asset_reference(
+            write_context(tenant, "rebind").with_claim(TAXONOMY_MEDIA_REFERENCE_RETAIN),
+            other.id, input.clone(),
+        ).await.unwrap_err().kind, PortErrorKind::Conflict);
+        if initially_retained {
+            // Receipt replay may return historical success, but cannot recreate a hold.
+            write.retain_asset_reference(first, asset.id, input.clone()).await.unwrap();
+        }
+        let lookup = rustok_media::MediaAssetReferenceLookupRequest {
+            owner_module: "taxonomy".into(), reference_ids: vec![input.reference_id],
+        };
+        assert!(read.lookup_asset_references(
+            read_context(tenant).with_claim(TAXONOMY_MEDIA_REFERENCE_READ), lookup,
+        ).await.unwrap().references.is_empty());
+    }
+}

@@ -8,6 +8,7 @@ mod m20261211_000007_create_media_object_write_intents;
 mod m20261211_000008_add_media_attempt_fences;
 mod m20261212_000009_bind_media_upload_owner;
 mod m20261215_000010_fence_taxonomy_reference_tenant_deletion;
+mod m20261215_000011_fence_retired_taxonomy_reference_generations;
 
 use rustok_core::{MigrationDependencyDescriptor, MigrationSource};
 use sea_orm_migration::{MigrationTrait, MigratorTrait};
@@ -49,6 +50,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261211_000008_add_media_attempt_fences::Migration),
         Box::new(m20261212_000009_bind_media_upload_owner::Migration),
         Box::new(m20261215_000010_fence_taxonomy_reference_tenant_deletion::Migration),
+        Box::new(m20261215_000011_fence_retired_taxonomy_reference_generations::Migration),
     ]
 }
 
@@ -59,5 +61,5 @@ pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
             "m20250101_000001_create_tenants",
             "m20250101_000002_create_users",
         ],
-    ), MigrationDependencyDescriptor::new("m20261215_000010_fence_taxonomy_reference_tenant_deletion", vec!["m20261212_000009_bind_media_upload_owner"])]
+    ), MigrationDependencyDescriptor::new("m20261215_000010_fence_taxonomy_reference_tenant_deletion", vec!["m20261212_000009_bind_media_upload_owner"]), MigrationDependencyDescriptor::new("m20261215_000011_fence_retired_taxonomy_reference_generations", vec!["m20261215_000010_fence_taxonomy_reference_tenant_deletion"])]
 }

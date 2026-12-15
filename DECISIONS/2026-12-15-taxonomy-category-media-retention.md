@@ -320,3 +320,18 @@ generations may still hold assets and must remain in reconciliation evidence.
 Deleted-category retirement, proof-bound hold cleanup, administrative transport,
 and production verification are still open. Rollback refuses to discard
 retirement evidence. Source regression definitions are unrun.
+
+Media now serializes Taxonomy retain/release on a permanent exact generation
+row, even before the first hold exists. An authorized release retires that
+generation in the same transaction as exact hold deletion (including when
+already absent). Late fresh retain commands and tuple rebinding are refused;
+historical retain receipts may replay but do not restore a hold. Other owner
+namespaces keep their existing behavior. The migration seeds current Taxonomy
+holds and refuses rollback with any generation history. Generation rows have
+no tenant/asset cascade. Quiesce old Media writers before migration/cutover;
+pre-migration release receipts do not prove retirement and require a fresh
+authorized release operation identity. This is not administrative release
+authority: Taxonomy must still prove local retirement and authorize the exact
+generation before invoking the Media release port. No cleanup caller or
+runtime activation is added. SQLite regression source is authored; PostgreSQL
+concurrency and real remote execution remain unverified.

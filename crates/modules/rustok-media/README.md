@@ -199,3 +199,18 @@ explicitly set `RUSTOK_MEDIA_TAXONOMY_REFERENCE_ACCESS=true` to grant all three
 capabilities to its existing authenticated bearer principal. This is not a new
 per-tenant or per-module credential system; enable only for an already trusted
 Media host. No activation or migration is implied. Regressions are unrun.
+
+Media now serializes Taxonomy retain/release on a permanent exact generation
+row, even before the first hold exists. An authorized release retires that
+generation in the same transaction as exact hold deletion (including when
+already absent). Late fresh retain commands and tuple rebinding are refused;
+historical retain receipts may replay but do not restore a hold. Other owner
+namespaces keep their existing behavior. The migration seeds current Taxonomy
+holds and refuses rollback with any generation history. Generation rows have
+no tenant/asset cascade. Quiesce old Media writers before migration/cutover;
+pre-migration release receipts do not prove retirement and require a fresh
+authorized release operation identity. This is not administrative release
+authority: Taxonomy must still prove local retirement and authorize the exact
+generation before invoking the Media release port. No cleanup caller or
+runtime activation is added. SQLite regression source is authored; PostgreSQL
+concurrency and real remote execution remain unverified.

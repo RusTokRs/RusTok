@@ -179,3 +179,18 @@ compares exact owner metadata and journal identities, and samples unresolved PUT
 HEAD observations. It does not authorize deletion or claim a consistent cross-store
 snapshot. Sample limits bound returned data, not full traversal; provider listing
 and DB failures fail the command. Optional `--verify-checksums` adds sequential streaming SHA-256 for listed canonical size-matched Ready blobs, bounded per object by the existing size policy and a 30-second deadline. Digest mismatch, body/range mismatch, invalid metadata and failed probes are distinct read-only findings. No automatic repair or deletion; missing objects remain reconciliation's responsibility. Lifecycle and CLI regression sources authored, execution pending. Local physical staging and multipart inventory remain separate provider-specific work.
+
+Media now serializes Taxonomy retain/release on a permanent exact generation
+row, even before the first hold exists. An authorized release retires that
+generation in the same transaction as exact hold deletion (including when
+already absent). Late fresh retain commands and tuple rebinding are refused;
+historical retain receipts may replay but do not restore a hold. Other owner
+namespaces keep their existing behavior. The migration seeds current Taxonomy
+holds and refuses rollback with any generation history. Generation rows have
+no tenant/asset cascade. Quiesce old Media writers before migration/cutover;
+pre-migration release receipts do not prove retirement and require a fresh
+authorized release operation identity. This is not administrative release
+authority: Taxonomy must still prove local retirement and authorize the exact
+generation before invoking the Media release port. No cleanup caller or
+runtime activation is added. SQLite regression source is authored; PostgreSQL
+concurrency and real remote execution remain unverified.
