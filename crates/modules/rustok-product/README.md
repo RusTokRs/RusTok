@@ -48,6 +48,13 @@ Product detail pricing, or legacy list pricing. See
 
 ## Known Limitations / Pending Implementation
 
+Category creation persists localized Product SEO title/description only on PostgreSQL.
+Blank optional SEO fields are treated as absent. A create with nonblank SEO on an
+unsupported storage backend is rejected before Taxonomy or Product writes rather than
+silently losing the submitted copy. Direct editing/clearing of existing category SEO,
+category reparenting/deletion, and mounted client parity remain review work; see the
+[functional review matrix](docs/implementation-plan.md#catalog-functional-review-2026-12-15).
+
 The host defaults to embedded Product for both reads and commands. Set
 `RUSTOK_PRODUCT_DEPLOYMENT=grpc` to select both remote providers, or use
 `RUSTOK_PRODUCT_CATALOG_PROVIDER` and `RUSTOK_PRODUCT_COMMAND_PROVIDER` to override
