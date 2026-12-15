@@ -693,6 +693,7 @@ ordinal = { NUMBER($n, type: "ordinal") ->
         ("ru", SOURCE),
         ("ar", SOURCE),
         ("ja", SOURCE),
+        ("und", SOURCE),
     ];
     let eager = UiMessages::new("en", BUNDLES);
     let lazy = LazyUiMessages::new("en", BUNDLES);
@@ -711,6 +712,7 @@ ordinal = { NUMBER($n, type: "ordinal") ->
         ("ar", "cardinal", 7.0, "few"),
         ("ar", "cardinal", 15.0, "many"),
         ("ja", "cardinal", 1.0, "other"),
+        ("und", "cardinal", 1.0, "one"),
         ("de", "ordinal", 22.0, "two"),
     ] {
         let args = fluent_args!(n = n);
@@ -984,7 +986,7 @@ fn declining_custom_formatter_cannot_bypass_raw_numeric_padding_limit() {
     bundle
         .add_resource(
             FluentResource::try_new(
-                "value = { $n }\ncallback = { PAD() }\ntext = { $text }\nliteral = { 1.5 }\n"
+                "value = { $n }\ncallback = { PAD() }\ntext = { $text }\nmixed = before { $text } after\nplain = Plain text\nliteral = { 1.5 }\n"
                     .to_owned(),
             )
             .unwrap(),
@@ -1018,7 +1020,12 @@ fn declining_custom_formatter_cannot_bypass_raw_numeric_padding_limit() {
         );
         assert_eq!(errors, vec![expected.clone()]);
     }
-    for (key, expected) in [("text", "custom"), ("literal", "1.5")] {
+    for (key, expected) in [
+        ("text", "custom"),
+        ("mixed", "before custom after"),
+        ("plain", "Plain text"),
+        ("literal", "1.5"),
+    ] {
         let message = bundle.get_message(key).unwrap();
         let mut errors = Vec::new();
         assert_eq!(
