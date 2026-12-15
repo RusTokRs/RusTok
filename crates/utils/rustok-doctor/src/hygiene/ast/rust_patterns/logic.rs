@@ -315,7 +315,7 @@ fn replacement(statement: &Stmt) -> Option<(&Ident, &Expr)> {
     local_binding(statement).or_else(|| assignment(statement))
 }
 
-pub(super) fn validation_result_replacement<'a>(
+pub(in crate::hygiene) fn validation_result_replacement<'a>(
     first: &'a Stmt,
     second: &'a Stmt,
 ) -> Option<(&'a Expr, &'a Expr)> {
@@ -348,7 +348,7 @@ fn negative_name_guard(statement: &Stmt) -> Option<&Ident> {
     name(&negated.expr)
 }
 
-pub(super) fn stale_validation_pair<'a>(
+pub(in crate::hygiene) fn stale_validation_pair<'a>(
     first: &'a Stmt,
     second: &'a Stmt,
     rest: &'a [Stmt],
